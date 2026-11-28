@@ -108,7 +108,6 @@ for script in \
   stage-hvf-windows-guest-payload.sh \
   build-guest-tools-volume.sh \
   hvf-disk-image-utils.sh \
-  build-hvf-windows-viogpu3d-injector.sh \
   build-hvf-windows-driver-injector.sh \
   check-hvf-windows-viogpu3d-package.sh \
   run-hvf-windows-scripted-install.sh run-hvf-windows-scripted-install-policy.sh \

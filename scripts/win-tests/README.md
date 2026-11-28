@@ -7,8 +7,8 @@ scripts/build-hvf-windows-d3d10-smoke.sh
 ```
 
 `bridgevm-d3d10-smoke.exe` verifies initialized-texture copy/readback and RTV
-clear/readback. Its default binds the RTV; `--unbound` preserves the regression
-gate for the pinned Mesa VirGL unbound-clear patch.
+clear/readback. Its default binds the RTV; `--unbound` clears an RTV that is
+not bound to the pipeline.
 
 `bridgevm-d3d10-draw-smoke.exe` dynamically loads the Windows inbox
 `d3dcompiler_47.dll`, compiles VS/PS 4.0 shaders, draws a fullscreen magenta

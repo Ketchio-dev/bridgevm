@@ -10,11 +10,3 @@ tests/integration/hvf-windows-installed-boot-p3-gpu-policy-smoke.sh
 tests/integration/hvf-windows-installed-boot-ramfb-display-cadence-smoke.sh
 tests/integration/hvf-runner-installed-boot-launch-policy-smoke.sh
 ```
-
-`hvf-windows-viogpu3d-render-stage-smoke.sh` is intentionally parser-only: it
-uses synthetic ARM64 PE headers and a dummy catalog to prove the pinned staging,
-INF registration, CopyFiles, stale-metadata rejection, and finalizer ordering
-contracts. It does not claim InfVerif, Inf2Cat, SignTool, or live Windows proof.
-`hvf-windows-viogpu3d-build-kit-smoke.sh` statically verifies the pinned x64
-Windows → ARM64 clang-cl build kit; the actual PowerShell/WDK run remains an
-external gate.

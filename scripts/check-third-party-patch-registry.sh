@@ -37,7 +37,7 @@ while IFS=$'\t' read -r patch_file component revision license scope output licen
   [[ "$revision" =~ ^[0-9a-f]{40}$ ]] ||
     fail "third-party patch revision is not an exact 40-hex commit: $patch_file"
   case "$scope" in
-    product-bundled|graphics-lab-artifact|internal-validation-only) ;;
+    product-bundled|internal-validation-only) ;;
     *) fail "third-party patch has an unknown distribution scope: $patch_file ($scope)" ;;
   esac
   case "$patch_file" in
@@ -47,11 +47,6 @@ while IFS=$'\t' read -r patch_file component revision license scope output licen
       expected_license=BSD-2-Clause-Patent
       expected_scope=product-bundled
       expected_license_text=crates/bridgevm-hvf/firmware/edk2-licenses.txt ;;
-    scripts/patches/virtio-win-mesa-*.patch)
-      expected_revision=cb531c440ff34a9c6334859dda0848132be49ec3
-      expected_license=MIT
-      expected_scope=graphics-lab-artifact
-      expected_license_text=docs/licenses/Mesa-patched-files-MIT.txt ;;
     scripts/patches/dxvk-macos-venus-relax.patch)
       expected_revision=6b20f622a77b87b2921fe5d2c1774d2f2ba3e9b7
       expected_license=Zlib
@@ -97,21 +92,6 @@ grep -qF '0001-armvirt-process-tpm-ppi.patch' scripts/build-hvf-edk2-secure-firm
   fail "the product firmware build is not bound to its registered patch"
 grep -qF 'b03a21a63e3bd001f52c527e5a57feddb53a690b' scripts/build-hvf-edk2-secure-firmware.sh ||
   fail "the product firmware build is not pinned to the registered revision"
-grep -qF 'cb531c440ff34a9c6334859dda0848132be49ec3' .github/workflows/windows-umd.yml ||
-  fail "the Graphics Lab workflow is not pinned to the registered Mesa revision"
-for mesa_patch in \
-  scripts/patches/virtio-win-mesa-unbound-clear.patch \
-  scripts/patches/virtio-win-mesa-submit-trace.patch; do
-  grep -qF "$mesa_patch" .github/workflows/windows-umd.yml ||
-    fail "the Graphics Lab workflow is not bound to its registered patch: $mesa_patch"
-done
-grep -qF 'package-windows-graphics-notices.py assemble' .github/workflows/windows-umd.yml ||
-  fail "the Windows UMD workflow does not invoke the notice packager"
-for notice_marker in Mesa-license.rst Mesa-upstream-licenses.zip \
-  BridgeVM-MODIFICATIONS.txt THIRD-PARTY-NOTICE-SHA256SUMS; do
-  grep -qF "$notice_marker" scripts/package-windows-graphics-notices.py ||
-    fail "the Windows UMD artifact omits its notice marker: $notice_marker"
-done
 while IFS=$'\t' read -r patch_file _ _ _ scope _ _ _ _; do
   [[ "$scope" == "internal-validation-only" ]] || continue
   patch_name="$(basename "$patch_file")"
@@ -125,8 +105,6 @@ grep -qF "THIRD-PARTY-PATCHES.tsv" THIRD-PARTY-NOTICES.md ||
   fail "THIRD-PARTY-NOTICES.md does not link the patch registry"
 grep -qF "THIRD-PARTY-PATCHES.tsv" docs/licensing-and-attribution.md ||
   fail "licensing guidance does not link the patch registry"
-python3 scripts/package-windows-graphics-notices.py self-test ||
-  fail "Windows graphics notice mutation self-test failed"
 
 if [[ $errors -ne 0 ]]; then
   echo "third-party patch registry: FAIL ($errors error(s))" >&2
