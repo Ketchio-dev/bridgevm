@@ -3,14 +3,16 @@ import SwiftUI
 /// Settings › Display's experimental 3D: the per-VM "Use 3D graphics (experimental)" choice (vm.json
 /// `experimental3DAllowed`, applied at the next start like the other per-VM settings), and the guest's
 /// 3D driver. viogpudo and viogpu3d both bind the 1AF4:1050 device, so installing the 3D driver turns
-/// 3D on from the next start, and removing it puts viogpudo back and turns 3D off.
+/// 3D on from the next start, and removing it puts viogpudo back and turns 3D off. Windows prefers
+/// viogpu3d (the newer driver date) wherever it is installed, so turning 3D off alone leaves the 2D
+/// device on a driver that cannot start there, and Windows on its basic display.
 struct HvfGraphics3DSetting: View {
     @ObservedObject var session: HvfEngineSession
     @State private var message: String?
     @State private var working: String?
     @State private var result: (text: String, ok: Bool)?
 
-    static let explanation = "Experimental. Windows uses an open-source GPU driver, and some apps may draw incorrectly. Turn this off to go back to the standard display. Changes apply the next time you start this VM."
+    static let explanation = "Experimental. Windows uses an open-source GPU driver, and some apps may draw incorrectly. Changes apply the next time you start this VM. After installing the 3D driver, choose Remove 3D Driver to go back to the standard display driver; turning this off alone leaves Windows with a basic display."
     static let installHelp = "Windows downloads the open-source, Microsoft-signed GPU driver from GitHub (\(HvfDisplayDriverInstall.Driver.viogpu3d.size)), checks that it’s the expected file, and installs it."
     static let removeHelp = "Windows removes the 3D driver and goes back to the standard display driver."
 

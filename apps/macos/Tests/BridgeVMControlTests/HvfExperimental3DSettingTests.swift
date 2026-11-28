@@ -51,6 +51,9 @@ final class HvfExperimental3DSettingTests: XCTestCase {
 
         XCTAssertTrue(session.applyExperimental3DToggle(false, publish: publish) == (false, nil))
         XCTAssertEqual(library.latestConfiguration(for: saved).experimental3DAllowed, false)
+        // Windows keeps the newer-dated 3D driver on the 2D device (live check): the switch alone is not the way back.
+        XCTAssertTrue(HvfGraphics3DSetting.explanation.contains("choose Remove 3D Driver to go back to the standard display driver"))
+        XCTAssertTrue(HvfGraphics3DSetting.explanation.contains("turning this off alone leaves Windows with a basic display"))
     }
 
     /// Installing the 3D driver turns 3D on from the next start, removing it turns 3D off; the change
