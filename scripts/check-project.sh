@@ -43,7 +43,6 @@ step "guest input and bounded output contracts" bash -c 'python3 tests/integrati
 step "workflow yaml" bash -c 'python3 scripts/check-workflow-yaml.py && python3 tests/integration/workflow-yaml-test.py'
 step "swift force casts" python3 scripts/check-swift-force-casts.py
 step "tests are reachable" python3 scripts/check-tests-are-reachable.py
-step "virgl integer attributes" scripts/check-virgl-integer-attributes.sh
 step "virtio queue narrowing" scripts/check-virtio-queue-narrowing.sh
 step "active IOSurface capture" tests/integration/active-iosurface-capture-smoke.py
 step "hvf coherence protocol" scripts/check-hvf-windows-coherence-protocol.sh

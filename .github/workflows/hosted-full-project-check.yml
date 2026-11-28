@@ -43,21 +43,19 @@ jobs:
         run: |
           echo "BRIDGEVM_3D_DIR=$RUNNER_TEMP/bridgevm-3d" >> "$GITHUB_ENV"
           echo "BRIDGEVM_VENUS_PREFIX=$RUNNER_TEMP/bridgevm-3d/prefix" >> "$GITHUB_ENV"
-      - name: Cache patched virglrenderer
-        id: virgl-cache
+      - name: Cache the pinned renderer
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bridgevm-3d
-          key: virgl-macos-15-arm64-2a173ee-${{ hashFiles('scripts/build-venus-host-deps.sh', 'scripts/patches/virglrenderer-macos-venus.patch') }}
+          key: virgl-macos-15-arm64-dd0652b-${{ hashFiles('scripts/build-3d-host-stack.sh') }}
       - name: Install deterministic check dependencies
         run: |
           brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers shellcheck ripgrep qemu
           python3 -m pip install --break-system-packages pyyaml
           command -v shellcheck rg
           python3 -c 'import yaml'
-      - name: Build patched virglrenderer
-        if: steps.virgl-cache.outputs.cache-hit != 'true'
-        run: scripts/build-venus-host-deps.sh
+      - name: Build the pinned renderer
+        run: scripts/build-3d-host-stack.sh --renderer-only
       - name: Verify native Venus artifacts
         run: scripts/verify-venus-native-artifacts.sh
       - name: Run exact deterministic project check

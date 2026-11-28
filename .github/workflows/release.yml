@@ -98,8 +98,10 @@ jobs:
           test "$(realpath /opt/homebrew/opt/libtpms)" = /opt/homebrew/Cellar/libtpms/0.10.2
           echo "BRIDGEVM_SWTPM_BIN=$swtpm" >> "$GITHUB_ENV"
 
-      - name: Build patched renderer
-        run: scripts/build-venus-host-deps.sh
+      # The public artifact carries the renderer only: no render server, DXMT
+      # or MoltenVK (BRIDGEVM_BUNDLE_3D_STACK stays unset).
+      - name: Build the pinned renderer
+        run: scripts/build-3d-host-stack.sh --renderer-only
 
       - name: Build and package the app
         run: |

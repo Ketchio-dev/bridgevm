@@ -30,18 +30,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
         with:
           key: hvf-performance-binary
-      - name: Cache patched renderer build
+      - name: Cache the pinned renderer build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bridgevm-3d
-          key: hvf-performance-renderer-2a173ee-${{ hashFiles('scripts/build-venus-host-deps.sh', 'scripts/patches/virglrenderer-macos-venus.patch') }}
+          key: hvf-performance-renderer-dd0652b-${{ hashFiles('scripts/build-3d-host-stack.sh') }}
       - name: Install renderer build dependencies
         run: |
           brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers
           python3 -m pip install --break-system-packages pyyaml
-      - name: Build patched renderer and release probe
+      - name: Build the pinned renderer and release probe
         run: |
-          scripts/build-venus-host-deps.sh
+          scripts/build-3d-host-stack.sh --renderer-only
           install -d "$RUNNER_TEMP/hvf-performance-dist"
           apps/macos/scripts/build-sign-hvf-windows-probe.sh --release \
             --output "$RUNNER_TEMP/hvf-performance-dist/hvf_gic_boot_probe" >/dev/null

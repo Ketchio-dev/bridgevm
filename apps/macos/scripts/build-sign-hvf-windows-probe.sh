@@ -28,6 +28,10 @@ Environment:
   BRIDGEVM_HVF_PROBE_CODESIGN_OPTIONS
                                     optional codesign --options value; defaults
                                     to runtime with --release
+  BRIDGEVM_BUNDLE_3D_STACK=1        with --bundle-frameworks, also bundle the
+                                    render server, DXMT and MoltenVK from a full
+                                    scripts/build-3d-host-stack.sh prefix
+                                    (development builds only)
 EOF
 }
 
@@ -94,25 +98,85 @@ verify_probe() {
   codesign -d --entitlements :- "$bin" 2>/dev/null |
     python3 "$ROOT/scripts/verify-signing-entitlements.py" "${required[@]}" --profile "$RELEASE"
   if [[ "$bin" == */Contents/Resources/target/release/examples/hvf_gic_boot_probe ]]; then
-    local frameworks="${bin%/Contents/Resources/target/release/examples/hvf_gic_boot_probe}/Contents/Frameworks"
-    local dependency
-    for dependency in libvirglrenderer.1.dylib libepoxy.0.dylib; do
-      [[ -f "$frameworks/$dependency" ]] || {
-        echo "hvf_gic_boot_probe bundled dependency is missing: $frameworks/$dependency" >&2
+    local contents="${bin%/Resources/target/release/examples/hvf_gic_boot_probe}"
+    local frameworks="$contents/Frameworks"
+    local bundled=("$frameworks/libvirglrenderer.1.dylib")
+    if [[ -e "$contents/Helpers/virgl_render_server" ]]; then
+      bundled+=("$contents/Helpers/virgl_render_server" "$frameworks/libdxmt-native.dylib" "$frameworks/libMoltenVK.dylib")
+      [[ -s "$contents/Resources/vulkan/icd.d/MoltenVK_icd.json" ]] || {
+        echo "hvf_gic_boot_probe bundled 3D stack lacks its MoltenVK ICD manifest" >&2
         exit 1
       }
-      codesign --verify --strict "$frameworks/$dependency" >/dev/null 2>&1 || {
-        echo "hvf_gic_boot_probe bundled dependency signature failed: $frameworks/$dependency" >&2
+    fi
+    local dependency
+    for dependency in "${bundled[@]}" "$frameworks/libepoxy.0.dylib"; do
+      [[ -f "$dependency" ]] || {
+        echo "hvf_gic_boot_probe bundled dependency is missing: $dependency" >&2
+        exit 1
+      }
+      codesign --verify --strict "$dependency" >/dev/null 2>&1 || {
+        echo "hvf_gic_boot_probe bundled dependency signature failed: $dependency" >&2
         exit 1
       }
     done
-    if otool -L "$bin" "$frameworks/libvirglrenderer.1.dylib" \
+    if otool -L "$bin" "${bundled[@]}" \
       | awk '/^[[:space:]]+\// { print }' \
       | grep -E '/Users/|/opt/homebrew/' >/dev/null; then
       echo "hvf_gic_boot_probe retains a development-host dylib path" >&2
       exit 1
     fi
   fi
+}
+
+sign_bundled() {
+  local codesign_args=(--force --sign "$IDENTITY")
+  if [[ -n "$CODESIGN_OPTIONS" ]]; then
+    codesign_args+=(--options "$CODESIGN_OPTIONS")
+  fi
+  codesign "${codesign_args[@]}" "$1" >/dev/null
+}
+
+# Development builds only, and only on request: the render server that runs
+# Venus and Neptune, DXMT (Direct3D 11 on Metal) and MoltenVK. DXMT is
+# LGPL-2.1-or-later; whether a public build carries it, and offers its source,
+# is the operator's licensing call, so BRIDGEVM_BUNDLE_3D_STACK stays unset in
+# release packaging.
+bundle_3d_stack() {
+  local prefix="$1"
+  local frameworks="$2"
+  local contents
+  contents="$(dirname "$frameworks")"
+  local server="$prefix/libexec/virgl_render_server"
+  local icd="$prefix/share/vulkan/icd.d/MoltenVK_icd.json"
+  local artifact
+  for artifact in "$server" "$prefix/lib/libdxmt-native.dylib" "$prefix/lib/libMoltenVK.dylib" "$icd"; do
+    [[ -f "$artifact" ]] || {
+      echo "BRIDGEVM_BUNDLE_3D_STACK=1 needs a full scripts/build-3d-host-stack.sh prefix; missing $artifact" >&2
+      exit 1
+    }
+  done
+  install -d "$contents/Helpers" "$contents/Resources/vulkan/icd.d" "$contents/Resources/licenses"
+  install -m 755 "$server" "$contents/Helpers/virgl_render_server"
+  install -m 755 "$prefix/lib/libdxmt-native.dylib" "$prefix/lib/libMoltenVK.dylib" "$frameworks/"
+  install_name_tool -id "@rpath/libdxmt-native.dylib" "$frameworks/libdxmt-native.dylib"
+  # The render server dlopens DXMT and MoltenVK by leaf name, which dyld also
+  # resolves against the executable's rpaths.
+  install_name_tool -add_rpath "@executable_path/../Frameworks" "$contents/Helpers/virgl_render_server"
+  local bundled_icd="$contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
+  sed 's#"\.\./\.\./\.\./lib/libMoltenVK\.dylib"#"../../../Frameworks/libMoltenVK.dylib"#' "$icd" > "$bundled_icd"
+  grep -qF '"../../../Frameworks/libMoltenVK.dylib"' "$bundled_icd" || {
+    echo "unexpected MoltenVK ICD manifest: $icd" >&2
+    exit 1
+  }
+  local license
+  for license in DXMT-LGPL-2.1-or-later.txt LLVM-Apache-2.0-WITH-LLVM-exception.txt \
+    MoltenVK-Apache-2.0.txt directx-native-Apache-2.0.txt; do
+    install -m 644 "$ROOT/docs/licenses/$license" "$contents/Resources/licenses/$license"
+  done
+  for artifact in "$frameworks/libdxmt-native.dylib" "$frameworks/libMoltenVK.dylib" \
+    "$contents/Helpers/virgl_render_server"; do
+    sign_bundled "$artifact"
+  done
 }
 
 bundle_runtime() {
@@ -142,14 +206,11 @@ bundle_runtime() {
   install_name_tool -change "$epoxy_source" "@loader_path/$epoxy_name" "$frameworks/$virgl_name"
   install_name_tool -id "@rpath/$epoxy_name" "$frameworks/$epoxy_name"
   install_name_tool -change "$virgl_source" "@loader_path/../../../../Frameworks/$virgl_name" "$bin"
-  local dependency
-  for dependency in "$frameworks/$epoxy_name" "$frameworks/$virgl_name"; do
-    local dependency_codesign=(--force --sign "$IDENTITY")
-    if [[ -n "$CODESIGN_OPTIONS" ]]; then
-      dependency_codesign+=(--options "$CODESIGN_OPTIONS")
-    fi
-    codesign "${dependency_codesign[@]}" "$dependency" >/dev/null
-  done
+  sign_bundled "$frameworks/$epoxy_name"
+  sign_bundled "$frameworks/$virgl_name"
+  if [[ "${BRIDGEVM_BUNDLE_3D_STACK:-}" == "1" ]]; then
+    bundle_3d_stack "$(dirname "$(dirname "$virgl_source")")" "$frameworks"
+  fi
 }
 
 if [[ -n "$VERIFY_ONLY" ]]; then
