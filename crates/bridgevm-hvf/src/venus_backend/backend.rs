@@ -164,8 +164,11 @@ fn run_venus_worker(
                 // do not have a virtqueue fence to trigger another VM exit.
                 // Poll on the renderer-owning thread so those waits progress.
                 backend.poll_fences();
-                for fence in backend.drain_completed_fences() {
-                    let _ = fence_tx.send(fence);
+                let fences = backend.drain_completed_fences();
+                if forward_idle_fences(fences, &backend.wake_contexts, &fence_tx) {
+                    if let Some(hook) = crate::virtio_gpu_3d::FENCE_DONE_HOOK.get() {
+                        hook();
+                    }
                 }
             }
             VenusWorkerWake::Idle => {}
@@ -174,9 +177,57 @@ fn run_venus_worker(
     }
 }
 
+/// Send fences the idle worker retired to the vCPUs' channel, in order.
+/// `true`: one belongs to `wake_contexts`, whose parked response should reach
+/// the guest now rather than at the next vCPU exit (`FENCE_DONE_HOOK`).
+fn forward_idle_fences(
+    fences: Vec<CompletedFence>,
+    wake_contexts: &BTreeSet<u32>,
+    fence_tx: &Sender<CompletedFence>,
+) -> bool {
+    let mut wake = false;
+    for fence in fences {
+        wake |= wake_contexts.contains(&fence.ctx_id);
+        let _ = fence_tx.send(fence);
+    }
+    wake
+}
+
 #[cfg(test)]
 mod threaded_worker_tests {
     use super::*;
+
+    fn fence(ctx_id: u32, fence_id: u64) -> CompletedFence {
+        CompletedFence {
+            ctx_id,
+            ring_idx: 0,
+            fence_id,
+        }
+    }
+
+    #[test]
+    fn idle_fences_wake_the_guest_only_for_waiting_contexts() {
+        // Context 11 is a Neptune or Venus context, context 12 a VirGL one.
+        let wake_contexts = BTreeSet::from([11]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(!forward_idle_fences(Vec::new(), &wake_contexts, &tx));
+        assert!(!forward_idle_fences(
+            vec![fence(12, 1)],
+            &wake_contexts,
+            &tx
+        ));
+        assert!(forward_idle_fences(
+            vec![fence(12, 2), fence(11, 1), fence(12, 3)],
+            &wake_contexts,
+            &tx
+        ));
+        let sent: Vec<_> = rx.try_iter().map(|f| (f.ctx_id, f.fence_id)).collect();
+        assert_eq!(
+            sent,
+            [(12, 1), (12, 2), (11, 1), (12, 3)],
+            "all sent, in order"
+        );
+    }
 
     #[test]
     fn idle_worker_wakes_without_a_message() {
@@ -508,6 +559,9 @@ pub struct VenusBackend {
     /// Contexts created with the Neptune capset, which may fence on
     /// `NEPTUNE_EVENT_RINGS`.
     pub(crate) neptune_contexts: BTreeSet<u32>,
+    /// Venus and Neptune contexts (`capset_wakes_vcpu`): the threaded worker
+    /// asks for a vCPU exit when its own poll retires one of their fences.
+    pub(crate) wake_contexts: BTreeSet<u32>,
     pub(crate) outstanding_fences: BTreeMap<u32, usize>,
     pub(crate) mapped_resources: BTreeMap<u32, VenusMappedResource>,
     pub(crate) resources: BTreeSet<u32>,
@@ -531,6 +585,7 @@ impl Clone for VenusBackend {
             capsets: self.capsets.clone(),
             contexts: self.contexts.clone(),
             neptune_contexts: self.neptune_contexts.clone(),
+            wake_contexts: self.wake_contexts.clone(),
             outstanding_fences: self.outstanding_fences.clone(),
             mapped_resources: self.mapped_resources.clone(),
             resources: BTreeSet::new(),
@@ -575,6 +630,7 @@ impl VenusBackend {
             capsets,
             contexts: Vec::new(),
             neptune_contexts: BTreeSet::new(),
+            wake_contexts: BTreeSet::new(),
             outstanding_fences: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
