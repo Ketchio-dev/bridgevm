@@ -35,7 +35,10 @@ impl VirtioGpu3d {
         }
         if let Some(wake) = &self.venus_work_wake {
             if !cmdbuf.is_empty()
-                && self.live_contexts.get(&hdr.ctx_id) == Some(&VIRTIO_GPU_CAPSET_VENUS)
+                && self
+                    .live_contexts
+                    .get(&hdr.ctx_id)
+                    .is_some_and(|&capset| capset_wakes_vcpu(capset))
             {
                 wake.submitted();
             }

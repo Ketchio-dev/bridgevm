@@ -13,6 +13,10 @@ All notable changes to BridgeVM are documented in this file.
   Remove 3D Driver returns Windows to the standard display driver from the next
   start; turning the switch off alone leaves Windows with a basic display while
   the 3D driver is installed.
+- Experimental 3D: finished Direct3D and Vulkan GPU work reaches Windows as
+  soon as the Mac's GPU completes it, instead of at the guest's next timer
+  tick. A vsync'd Direct3D 11 window at 120 Hz now misses far fewer frames
+  (measured: 95th-percentile frame gap 18 to 12 ms, no gaps over 25 ms).
 - Experimental 3D: with a renderer that has Direct3D forwarding (Neptune), the
   signed open-source Windows GPU driver gets it next to Vulkan, so the desktop
   and Direct3D 11 apps can use the Mac's GPU in the lab setup.

@@ -41,6 +41,8 @@ pub const VIRTIO_GPU_FLAG_FENCE: u32 = 1;
 pub const VIRTIO_GPU_FLAG_INFO_RING_IDX: u32 = 1 << 1;
 
 pub const VIRTIO_GPU_CAPSET_VENUS: u32 = 4;
+/// Neptune: Direct3D forwarding for the viogpu3d Neptune UMD.
+pub const VIRTIO_GPU_CAPSET_NEPTUNE: u32 = 7;
 pub(crate) const VIRTIO_GPU_CONTEXT_INIT_CAPSET_MASK: u32 = 0xff;
 
 pub const VIRTIO_GPU_CMD_GET_CAPSET_INFO: u32 = 0x0108;
