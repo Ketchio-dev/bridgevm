@@ -1,6 +1,8 @@
 use std::{env, path::PathBuf};
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=BRIDGEVM_VENUS_PREFIX");
+    println!("cargo:rerun-if-env-changed=HOME");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-lib=framework=AudioToolbox");
     }
