@@ -1,36 +1,52 @@
 import Foundation
 import SwiftUI
 
-/// One-click install of the Microsoft-signed Red Hat virtio-win display driver (viogpudo,
-/// Win11 ARM64). Nothing is bundled or pushed: on the user's action the guest downloads the
-/// pinned upstream archive itself, refuses any other bytes, adds only the three driver files
-/// with pnputil and records one `BVDRIVER result=<installed|staged|failed> detail=<...>` line.
+/// One-click install of a Microsoft-signed driver for the 1AF4:1050 virtio-gpu (`Driver`): the Red Hat
+/// virtio-win display driver (viogpudo, Win11 ARM64), or viogpu3d for experimental 3D. Nothing is
+/// bundled or pushed: on the user's action the guest downloads the pinned upstream archive itself,
+/// refuses any other bytes, adds only the driver's files with pnputil and records one
+/// `BVDRIVER result=<installed|staged|kept|failed> detail=<...>` line.
 ///
 /// The guest agent runs one command at a time, and clipboard, shared folders and the display
 /// applier wait behind it, so the install never runs inside an agent command: one short command
-/// locks `C:\ProgramData\BridgeVM\display-driver` to SYSTEM and Administrators, a second writes
-/// the installer there and starts it through Win32_Process.Create (no inherited agent handles),
-/// then short polls read its result.
+/// locks the driver's folder in `C:\ProgramData\BridgeVM` to SYSTEM and Administrators, a second
+/// writes the installer there and starts it through Win32_Process.Create (no inherited agent
+/// handles), then short polls read its result.
 enum HvfDisplayDriverInstall {
-    static let archiveURL = "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/upstream-virtio/attestation-virtio-win-prewhql-0.1-299.zip"
-    static let archiveBytes = 94_849_704
-    static let archiveSHA256 = "ff393c5338c35d1606a0108d2d818a29be48de373be7aac95b632aa5a46aead0"
-    static let archiveFolder = "Win11/ARM64/"
-    static let driverFiles = ["viogpudo.inf", "viogpudo.cat", "viogpudo.sys"]
+    /// One pinned driver: the archive Windows downloads, the files taken from its `archiveFolder`
+    /// (the INF first) and the service that shows it bound to the 1AF4:1050 device.
+    struct Driver: Equatable {
+        /// What the app calls it, the button that installs it and the download's size.
+        let name: String
+        let action: String
+        let size: String
+        let archiveURL: String
+        let archiveBytes: Int
+        let archiveSHA256: String
+        let archiveFolder: String
+        let files: [String]
+        let service: String
+        /// Its folder in `C:\ProgramData\BridgeVM`, and the kept download's name there.
+        let folder: String
+        let archiveName: String
+        var inf: String { files[0] }
+    }
     /// The app waits this long for one install, polling every `pollInterval`. The guest
     /// installer keeps going if the app stops waiting; a later click picks it up.
     static let installTimeout: TimeInterval = 15 * 60
     static let pollInterval: TimeInterval = 3
 
-    enum Status: String { case installed, staged, failed }
+    enum Status: String { case installed, staged, kept, failed }
 
     struct Outcome: Equatable {
         let status: Status
         let detail: String
+        var driver = Driver.viogpudo
 
         /// `installed` binds now; `staged` sits in the driver store and binds on the next boot
-        /// that has the 1AF4:1050 device. Both leave the driver in the guest.
-        var leavesDriverInGuest: Bool { status != .failed }
+        /// that has the 1AF4:1050 device. `kept` is in the driver store too, but Windows keeps the
+        /// device's newer-dated driver (`detail` starts with its service), so the next start changes nothing.
+        var takesEffect: Bool { status == .installed || status == .staged }
 
         /// The guest's `detail` for `installed` is `<device name> status=<PnP status>[; restart Windows
         /// to finish]`: the user gets what it means, not the device name and status token. A restart
@@ -39,7 +55,7 @@ enum HvfDisplayDriverInstall {
         var message: String {
             switch status {
             case .installed:
-                var text = "Installed the display driver."
+                var text = "Installed the \(driver.name)."
                 if let range = detail.range(of: "status="),
                    case let device = detail[range.upperBound...].prefix(while: { !$0.isWhitespace && $0 != ";" }),
                    !device.isEmpty, device != "OK" {
@@ -48,8 +64,13 @@ enum HvfDisplayDriverInstall {
                     text += " Shut down Windows and start the VM again to finish."
                 }
                 return text
-            case .staged: return "Added the display driver to Windows."
-            case .failed: return "Couldn’t install the display driver. \(detail)"
+            case .staged: return "Added the \(driver.name) to Windows."
+            case .kept:
+                if driver == .viogpudo && detail.lowercased().hasPrefix(Driver.viogpu3d.service.lowercased() + ";") {
+                    return "Windows kept the 3D driver, so choose Remove 3D Driver in Settings › Display to go back to the standard display driver."
+                }
+                return "Added the \(driver.name) to Windows, but Windows kept the display’s current driver."
+            case .failed: return "Couldn’t install the \(driver.name). \(detail)"
             }
         }
     }
@@ -63,18 +84,145 @@ enum HvfDisplayDriverInstall {
         case finished(Outcome)
     }
 
-    static let stillRunning = Outcome(status: .failed,
-        detail: "The installation hasn’t finished after 15 minutes. It may still be running in Windows. Choose Install Driver again to keep waiting.")
+
+    static func encodedPowerShell(_ script: String) -> String {
+        let encoded = Data(script.utf16.flatMap { [UInt8($0 & 0xff), UInt8($0 >> 8)] }).base64EncodedString()
+        return "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)"
+    }
+
+    static func progress(output: String, code: Int32, driver: Driver = .viogpudo) -> Progress {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        let prefix = "BVDRIVER "
+        guard let line = lines.last(where: { $0.hasPrefix(prefix) }) else {
+            let tail = lines.last(where: { !$0.isEmpty }) ?? ""
+            NSLog("Display driver install: no BVDRIVER result (exit %d): %@", code, tail)
+            return .finished(Outcome(status: .failed,
+                detail: "Windows didn’t answer" + (tail.isEmpty ? ", so try again when Windows is idle." : ": \(tail)"), driver: driver))
+        }
+        let rest = line.dropFirst(prefix.count)
+        let token = String(rest.prefix { !$0.isWhitespace })
+        if token == "ready" || token == "started" || token == "running" { return .running }
+        guard token.hasPrefix("result="), let status = Status(rawValue: String(token.dropFirst("result=".count))) else {
+            NSLog("Display driver install: unrecognized result: %@", line)
+            return .finished(Outcome(status: .failed, detail: "Windows gave an answer this version of BridgeVM doesn’t know, so update BridgeVM and try again.", driver: driver))
+        }
+        var detail = rest.dropFirst(token.count).trimmingCharacters(in: .whitespaces)
+        if detail.hasPrefix("detail=") { detail = String(detail.dropFirst("detail=".count)) }
+        if status == .failed {
+            NSLog("Display driver install failed in Windows: %@", detail)
+            detail = driver.windowsFailure
+        }
+        return .finished(Outcome(status: status, detail: detail, driver: driver))
+    }
+
+    @MainActor static func agentReady(_ session: HvfEngineSession) -> Bool {
+        guard session.serviceStarted, case .connected = session.connectionState else { return false }
+        return true
+    }
+
+    @MainActor static func unavailableReason(_ session: HvfEngineSession) -> String? {
+        guard case .connected = session.connectionState else { return "Start Windows and wait for it to connect." }
+        return session.serviceStarted ? nil : "Wait for Guest Tools to start in Windows."
+    }
+
+    /// Runs one agent command, waiting at most the given time for its reply.
+    typealias Runner = @MainActor (String, TimeInterval) async -> (output: String, code: Int32)
+
+    /// Locks the staging folder, launches the guest installer (or joins the running one), then
+    /// polls until it reports, for at most `timeout`; a reply may take whatever is left of it.
+    /// `clock` is the session's guestNow(), so a pause does not use up the budget.
+    @MainActor static func install(_ driver: Driver = .viogpudo, runner: Runner, pollInterval: TimeInterval = pollInterval,
+                                   timeout: TimeInterval = installTimeout,
+                                   clock: @MainActor () -> Date = Date.init) async -> Outcome {
+        let deadline = clock().addingTimeInterval(timeout)
+        var reply = await runner(driver.prepareCommand, timeout)
+        if progress(output: reply.output, code: reply.code, driver: driver) == .running {
+            reply = await runner(driver.launchCommand, deadline.timeIntervalSince(clock()))
+        }
+        while true {
+            if case let .finished(outcome) = progress(output: reply.output, code: reply.code, driver: driver) { return outcome }
+            guard deadline.timeIntervalSince(clock()) > pollInterval else { return driver.stillRunning() }
+            try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
+            reply = await runner(driver.pollCommand, deadline.timeIntervalSince(clock()))
+        }
+    }
+
+    /// Runs the install and reports the outcome; `onInstalled` sees only the outcomes that take
+    /// effect (installed or staged).
+    @MainActor static func start(_ driver: Driver = .viogpudo, runner: @escaping Runner, hardwareCursor: Bool = true,
+                                 clock: @escaping @MainActor () -> Date = Date.init,
+                                 onInstalled: @escaping @MainActor (Outcome) -> Void,
+                                 completion: @escaping @MainActor (Outcome) -> Void) {
+        Task { @MainActor in
+            let outcome = await install(driver, runner: runner, clock: clock)
+            // A viogpudo update rewrites the INF's HWCursor=0 (HvfDisplayDriverHardwareCursor.swift),
+            // which is what the VM's setting turned off wants.
+            if outcome.status == .installed && hardwareCursor && driver == .viogpudo { _ = await runner(hardwareCursorCommand, 60) }
+            if outcome.takesEffect { onInstalled(outcome) }
+            completion(outcome)
+        }
+    }
+
+    /// The app's agent command path: shell normalization, one control-file line, the
+    /// `BVAGENT CMD`/`END` reply, with the session's liveness (a `pgrep` on the disk path
+    /// cannot see the owned runtime, whose helper gets its disk through the environment).
+    @MainActor static func runInGuest(_ command: String, session: HvfEngineSession,
+                                      timeout: TimeInterval) async -> (output: String, code: Int32) {
+        let normalized: String
+        switch HvfGuestCommand.normalizeShell(command) {
+        case let .success(value): normalized = value
+        case let .failure(error): return (error.message, -1)
+        }
+        guard agentReady(session) else { return (HvfAgentServiceGate.serviceNotStartedMessage, -1) }
+        let log = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("run.log")
+        let offset = ((try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        let reader = HvfCommandReplyReader(command: normalized, offset: offset)
+        guard session.sendCtl(normalized) else {
+            NSLog("Guest command: couldn’t write to the control file %@", session.config.ctlFilePath)
+            return ("BridgeVM couldn’t send the command to Windows. Try again in a moment.", -1)
+        }
+        let deadline = session.guestNow().addingTimeInterval(timeout)
+        while session.guestNow() < deadline {
+            if let reply = reader.readReply(from: log) { return reply }
+            guard agentReady(session) else { return ("Windows disconnected while the command was running.", -1) }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return ("Timed out waiting for the Windows command.", -1)
+    }
+}
+
+extension HvfDisplayDriverInstall.Driver {
+    static let viogpudo = Self(name: "display driver", action: "Install Driver", size: "about 95 MB",
+        archiveURL: "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/upstream-virtio/attestation-virtio-win-prewhql-0.1-299.zip",
+        archiveBytes: 94_849_704, archiveSHA256: "ff393c5338c35d1606a0108d2d818a29be48de373be7aac95b632aa5a46aead0",
+        archiveFolder: "Win11/ARM64/", files: ["viogpudo.inf", "viogpudo.cat", "viogpudo.sys"],
+        service: "VioGpuDod", folder: "display-driver", archiveName: "virtio-win.zip")
+
+    /// viogpu3d v0.6 from the open-source viogpu-wddm project (BSD-2-Clause, provider Turing
+    /// Software), signed through Microsoft's attestation: the ARM64X kernel driver and its Direct3D
+    /// and Vulkan user-mode drivers, every file its INF copies.
+    static let viogpu3d = Self(name: "3D driver", action: "Install 3D Driver", size: "about 2.7 MB",
+        archiveURL: "https://github.com/utmapp/viogpu-wddm/releases/download/v0.6/viogpu3d-arm64x-signed.zip",
+        archiveBytes: 2_784_710, archiveSHA256: "723131a1d0a8b7f01037b7efe3b6ac7b90f034734460885fba0edd7d8c75425f",
+        archiveFolder: "drivers/viogpu3d/",
+        files: ["viogpu3d.inf", "viogpu3d.cat", "viogpu3d.sys", "neptune_umd.dll", "neptune_umd_arm64.dll",
+                "neptune_umd_ec.dll", "neptune_umd_x86.dll", "vulkan_virtio.dll", "vulkan_virtio_arm64.dll",
+                "vulkan_virtio_ec.dll", "virtio_icd.json", "vgpusrv.exe", "viogpuap.exe"],
+        service: "VioGpu3D", folder: "display-driver-3d", archiveName: "viogpu3d.zip")
+
+    func stillRunning() -> HvfDisplayDriverInstall.Outcome {
+        .init(status: .failed, detail: "The installation hasn’t finished after 15 minutes. It may still be running in Windows. Choose \(action) again to keep waiting.", driver: self)
+    }
 
     /// What the user sees for every failure the installer in Windows reports. Its own text is
     /// Windows' localized exception message or the installer's curl, pnputil and hash details,
     /// none of which says what to do, so it goes to the log only. Mostly the download failed.
-    static let windowsFailure = "Check that Windows can reach the internet, then choose Install Driver again."
+    var windowsFailure: String { "Check that Windows can reach the internet, then choose \(action) again." }
 
     /// install.ps1, the installer (Windows PowerShell 5.1, ASCII), in the locked
-    /// `C:\ProgramData\BridgeVM\display-driver` with `launch.token` (the current launch's random
+    /// `C:\ProgramData\BridgeVM\<folder>` with `launch.token` (the current launch's random
     /// token), `running.lock` (the installer's PID while it runs), `result-<token>.txt` and the kept
-    /// `virtio-win.zip`. Three modes:
+    /// download (`archiveName`). Three modes:
     /// - `Launch` (an agent command) starts `Run` through Win32_Process.Create, which gives it no
     ///   agent handles, and returns at once: `BVDRIVER started`, or `BVDRIVER running` when an
     ///   install is already running (a second click joins it). A new launch first writes a new
@@ -91,12 +239,12 @@ enum HvfDisplayDriverInstall {
     ///   `-A BridgeVM`. The length and hash pins refuse such a page or a truncated file before
     ///   anything is extracted; only a pin mismatch or a finished install deletes the archive.
     ///   The one result line appears whole (written aside, then renamed) before the lock goes.
-    static let script: String = {
-        let files = driverFiles.map { "'\($0)'" }.joined(separator: ", ")
+    var script: String {
+        let files = self.files.map { "'\($0)'" }.joined(separator: ", ")
         return #"""
         param([ValidateSet('Launch', 'Poll', 'Run')] [string]$Mode = 'Run', [string]$Token = '')
         $ErrorActionPreference = 'Stop'
-        $dir = Join-Path $env:ProgramData 'BridgeVM\display-driver'
+        $dir = Join-Path $env:ProgramData 'BridgeVM\\#(folder)'
         $lock = Join-Path $dir 'running.lock'
         $tokenFile = Join-Path $dir 'launch.token'
         function Format-Result([string]$Result, [string]$Detail) { 'BVDRIVER result=' + $Result + ' detail=' + (($Detail -replace '\s+', ' ').Trim()) }
@@ -109,7 +257,7 @@ enum HvfDisplayDriverInstall {
             if (Test-Path -LiteralPath $lock) { $id = [IO.File]::ReadAllText($lock).Trim() -as [int] }
             $process = $null
             if ($id -gt 0 -and $Token) { $process = Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId=' + $id) }
-            if ($null -ne $process -and $process.CommandLine -like ('*\BridgeVM\display-driver\install.ps1" -Mode Run -Token ' + $Token)) {
+            if ($null -ne $process -and $process.CommandLine -like ('*\BridgeVM\\#(folder)\install.ps1" -Mode Run -Token ' + $Token)) {
               'BVDRIVER running pid=' + $id
             } elseif ($Mode -eq 'Poll') {
               Format-Result 'failed' 'the installer stopped without a result (did Windows restart?); install again'
@@ -126,7 +274,7 @@ enum HvfDisplayDriverInstall {
           } catch { Format-Result 'failed' $_.Exception.Message }
           exit
         }
-        $zip = Join-Path $dir 'virtio-win.zip'
+        $zip = Join-Path $dir '\#(archiveName)'
         $work = Join-Path $dir 'driver'
         $log = Join-Path $dir 'curl.log'
         function Get-ZipLength { if (Test-Path -LiteralPath $zip) { (Get-Item -LiteralPath $zip).Length } else { 0 } }
@@ -164,21 +312,22 @@ enum HvfDisplayDriverInstall {
               [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $work $name), $true)
             }
           } finally { $archive.Dispose() }
-          $output = & pnputil.exe /add-driver (Join-Path $work 'viogpudo.inf') /install | Out-String
+          $output = & pnputil.exe /add-driver (Join-Path $work '\#(inf)') /install | Out-String
           $code = $LASTEXITCODE
           if (@(0, 259, 1641, 3010) -notcontains $code) { throw ('pnputil exit ' + $code + ': ' + $output) }
           $devices = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'PCI\VEN_1AF4&DEV_1050*' })
-          $bound = @($devices | Where-Object { $_.Service -eq 'VioGpuDod' })
-          if ($bound.Count -gt 0 -or $output -match 'installed on device') {
+          $bound = @($devices | Where-Object { $_.Service -eq '\#(service)' })
+          if ($devices.Count -eq 0) {
+            $result = 'staged'
+            $detail = 'no 1AF4:1050 device yet; it binds on the next boot with one'
+          } elseif ($bound.Count -gt 0 -or $output -match 'installed on device') {
             $result = 'installed'
             $device = @($bound + $devices)[0]
             $detail = $device.FriendlyName + ' status=' + $device.Status
             if ($code -eq 3010) { $detail += '; restart Windows to finish' }
-          } elseif ($devices.Count -eq 0) {
-            $result = 'staged'
-            $detail = 'no 1AF4:1050 device yet; it binds on the next boot with one'
           } else {
-            throw ('pnputil exit ' + $code + ' left the 1AF4:1050 device without VioGpuDod')
+            $result = 'kept'
+            $detail = [string]$devices[0].Service + '; pnputil exit ' + $code
           }
           Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
         } catch {
@@ -192,12 +341,12 @@ enum HvfDisplayDriverInstall {
         [IO.File]::Move($temp, (Join-Path $dir ('result-' + $Token + '.txt')))
         Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
         """#
-    }()
+    }
 
     /// The first agent command of every install. The agent runs elevated (bvagent-task.ps1:
     /// `-RunLevel Highest`), ordinary users may create folders in ProgramData and own what they
-    /// create, so before anything is written `C:\ProgramData\BridgeVM` and its `display-driver`
-    /// folder must be writable only by SYSTEM (S-1-5-18) and Administrators (S-1-5-32-544), owned
+    /// create, so before anything is written `C:\ProgramData\BridgeVM` and the driver's folder in it
+    /// must be writable only by SYSTEM (S-1-5-18) and Administrators (S-1-5-32-544), owned
     /// by Administrators, with nothing inherited. SIDs, not names: Windows ships localized.
     /// A folder already in exactly that state is reused (it keeps the partial download). Any other
     /// folder is renamed aside whole and a new one is created with the locked descriptor, so no
@@ -205,7 +354,7 @@ enum HvfDisplayDriverInstall {
     /// or deleting in place would act through one that another user swaps in. A reparse point, or
     /// a folder that does not read back locked, is refused. Prints `BVDRIVER ready` or one failed
     /// result line.
-    static let prepareCommand = encodedPowerShell(#"""
+    var prepareCommand: String { HvfDisplayDriverInstall.encodedPowerShell(#"""
         $ErrorActionPreference = 'Stop'
         try {
           $root = Join-Path $env:ProgramData 'BridgeVM'
@@ -218,7 +367,7 @@ enum HvfDisplayDriverInstall {
             $aces = $acl.GetAccessRules($true, $true, $sid) | ForEach-Object { '{0} {1} {2} {3} {4}' -f $_.IdentityReference, $_.AccessControlType, $_.FileSystemRights, $_.InheritanceFlags, $_.IsInherited }
             $acl.AreAccessRulesProtected -and $acl.GetOwner($sid).Value -eq 'S-1-5-32-544' -and (@($aces | Sort-Object) -join '; ') -eq 'S-1-5-18 Allow FullControl ContainerInherit, ObjectInherit False; S-1-5-32-544 Allow FullControl ContainerInherit, ObjectInherit False'
           }
-          foreach ($path in $root, (Join-Path $root 'display-driver')) {
+          foreach ($path in $root, (Join-Path $root '\#(folder)')) {
             if (Test-Path -LiteralPath $path) {
               if (Test-ReparsePoint $path) { throw "$path is a reparse point (a junction or link); remove it and install again" }
               if (-not (Test-Locked $path)) { [IO.Directory]::Move($path, $path + '.unlocked-' + [guid]::NewGuid().ToString('N')) }
@@ -228,138 +377,56 @@ enum HvfDisplayDriverInstall {
           }
           'BVDRIVER ready'
         } catch { 'BVDRIVER result=failed detail=' + (($_.Exception.Message -replace '\s+', ' ').Trim()) }
-        """#)
+        """#) }
 
     /// Writes install.ps1 into the folder `prepareCommand` has just locked (only SYSTEM and
     /// Administrators can change it since) and runs its Launch mode. One agent line under cmd.exe's
     /// 8,191-character limit (see HvfClipboardPasteCommandLimit): cmd's `set` carries the script
-    /// as UTF-8 base64, which has no cmd.exe special characters, and `-EncodedCommand`
-    /// (UTF-16LE base64) needs no quoting. The locking is its own command because it does not fit
-    /// in this line next to the script.
-    static let launchCommand = "set BVDRIVER_INSTALLER=\(Data(script.utf8).base64EncodedString())&& "
-        + encodedPowerShell(#"""
-        $ErrorActionPreference = 'Stop'
-        $file = Join-Path $env:ProgramData 'BridgeVM\display-driver\install.ps1'
-        [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:BVDRIVER_INSTALLER))
-        & $file -Mode Launch
-        """#)
-
-    static let pollCommand = encodedPowerShell(#"& (Join-Path $env:ProgramData 'BridgeVM\display-driver\install.ps1') -Mode Poll"#)
-
-    private static func encodedPowerShell(_ script: String) -> String {
-        let encoded = Data(script.utf16.flatMap { [UInt8($0 & 0xff), UInt8($0 >> 8)] }).base64EncodedString()
-        return "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)"
+    /// as base64 of its raw DEFLATE (RFC 1951) bytes, which has no cmd.exe special characters and
+    /// leaves room for viogpu3d's thirteen file names, and `-EncodedCommand` (UTF-16LE base64) needs
+    /// no quoting. The locking is its own command because it does not fit in this line next to the script.
+    var launchCommand: String {
+        "set BVDRIVER_INSTALLER=\(installerPayload)&& "
+            + HvfDisplayDriverInstall.encodedPowerShell(#"""
+            $ErrorActionPreference = 'Stop'
+            $file = Join-Path $env:ProgramData 'BridgeVM\\#(folder)\install.ps1'
+            $bytes = [Convert]::FromBase64String($env:BVDRIVER_INSTALLER)
+            $inflate = New-Object IO.Compression.DeflateStream((New-Object IO.MemoryStream(, $bytes)), ([IO.Compression.CompressionMode]::Decompress))
+            $out = [IO.File]::Create($file)
+            try { $inflate.CopyTo($out) } finally { $out.Dispose() }
+            & $file -Mode Launch
+            """#)
     }
 
-    static func progress(output: String, code: Int32) -> Progress {
-        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        let prefix = "BVDRIVER "
-        guard let line = lines.last(where: { $0.hasPrefix(prefix) }) else {
-            let tail = lines.last(where: { !$0.isEmpty }) ?? ""
-            NSLog("Display driver install: no BVDRIVER result (exit %d): %@", code, tail)
-            return .finished(Outcome(status: .failed,
-                detail: "Windows didn’t answer" + (tail.isEmpty ? ", so try again when Windows is idle." : ": \(tail)")))
+    /// `script`'s UTF-8 bytes, raw DEFLATE (Apple's `zlib` is RFC 1951 without a header, what .NET's
+    /// DeflateStream reads), base64.
+    var installerPayload: String {
+        // Compressing bytes in memory has no failure a valid script can hit.
+        guard let deflated = try? (Data(script.utf8) as NSData).compressed(using: .zlib) else {
+            preconditionFailure("DEFLATE of the installer script failed")
         }
-        let rest = line.dropFirst(prefix.count)
-        let token = String(rest.prefix { !$0.isWhitespace })
-        if token == "ready" || token == "started" || token == "running" { return .running }
-        guard token.hasPrefix("result="), let status = Status(rawValue: String(token.dropFirst("result=".count))) else {
-            NSLog("Display driver install: unrecognized result: %@", line)
-            return .finished(Outcome(status: .failed, detail: "Windows gave an answer this version of BridgeVM doesn’t know, so update BridgeVM and try again."))
-        }
-        var detail = rest.dropFirst(token.count).trimmingCharacters(in: .whitespaces)
-        if detail.hasPrefix("detail=") { detail = String(detail.dropFirst("detail=".count)) }
-        if status == .failed {
-            NSLog("Display driver install failed in Windows: %@", detail)
-            detail = windowsFailure
-        }
-        return .finished(Outcome(status: status, detail: detail))
+        return (deflated as Data).base64EncodedString()
     }
 
-    @MainActor static func agentReady(_ session: HvfEngineSession) -> Bool {
-        guard session.serviceStarted, case .connected = session.connectionState else { return false }
-        return true
-    }
-
-    @MainActor static func unavailableReason(_ session: HvfEngineSession) -> String? {
-        guard case .connected = session.connectionState else { return "Start Windows and wait for it to connect." }
-        return session.serviceStarted ? nil : "Wait for Guest Tools to start in Windows."
-    }
-
-    /// Runs one agent command, waiting at most the given time for its reply.
-    typealias Runner = @MainActor (String, TimeInterval) async -> (output: String, code: Int32)
-
-    /// Locks the staging folder, launches the guest installer (or joins the running one), then
-    /// polls until it reports, for at most `timeout`; a reply may take whatever is left of it.
-    /// `clock` is the session's guestNow(), so a pause does not use up the budget.
-    @MainActor static func install(runner: Runner, pollInterval: TimeInterval = pollInterval,
-                                   timeout: TimeInterval = installTimeout,
-                                   clock: @MainActor () -> Date = Date.init) async -> Outcome {
-        let deadline = clock().addingTimeInterval(timeout)
-        var reply = await runner(prepareCommand, timeout)
-        if progress(output: reply.output, code: reply.code) == .running {
-            reply = await runner(launchCommand, deadline.timeIntervalSince(clock()))
-        }
-        while true {
-            if case let .finished(outcome) = progress(output: reply.output, code: reply.code) { return outcome }
-            guard deadline.timeIntervalSince(clock()) > pollInterval else { return stillRunning }
-            try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
-            reply = await runner(pollCommand, deadline.timeIntervalSince(clock()))
-        }
-    }
-
-    /// Runs the install and reports the outcome; `onInstalled` sees only the outcomes that leave
-    /// the driver in the guest.
-    @MainActor static func start(runner: @escaping Runner, hardwareCursor: Bool = true,
-                                 clock: @escaping @MainActor () -> Date = Date.init,
-                                 onInstalled: @escaping @MainActor (Outcome) -> Void,
-                                 completion: @escaping @MainActor (Outcome) -> Void) {
-        Task { @MainActor in
-            let outcome = await install(runner: runner, clock: clock)
-            // A driver update rewrites the INF's HWCursor=0 (HvfDisplayDriverHardwareCursor.swift),
-            // which is what the VM's setting turned off wants.
-            if outcome.status == .installed && hardwareCursor { _ = await runner(hardwareCursorCommand, 60) }
-            if outcome.leavesDriverInGuest { onInstalled(outcome) }
-            completion(outcome)
-        }
-    }
-
-    /// The app's agent command path: shell normalization, one control-file line, the
-    /// `BVAGENT CMD`/`END` reply, with the session's liveness (a `pgrep` on the disk path
-    /// cannot see the owned runtime, whose helper gets its disk through the environment).
-    @MainActor static func runInGuest(_ command: String, session: HvfEngineSession,
-                                      timeout: TimeInterval) async -> (output: String, code: Int32) {
-        let normalized: String
-        switch HvfGuestCommand.normalizeShell(command) {
-        case let .success(value): normalized = value
-        case let .failure(error): return (error.message, -1)
-        }
-        guard agentReady(session) else { return (HvfAgentServiceGate.serviceNotStartedMessage, -1) }
-        let log = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("run.log")
-        let offset = ((try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? NSNumber)?.uint64Value ?? 0
-        let reader = HvfCommandReplyReader(command: normalized, offset: offset)
-        guard session.sendCtl(normalized) else {
-            NSLog("Guest command: couldn’t write to the control file %@", session.config.ctlFilePath)
-            return ("BridgeVM couldn’t send the command to Windows. Try again in a moment.", -1)
-        }
-        let deadline = session.guestNow().addingTimeInterval(timeout)
-        while session.guestNow() < deadline {
-            if let reply = reader.readReply(from: log) { return reply }
-            guard agentReady(session) else { return ("Windows disconnected while the command was running.", -1) }
-            try? await Task.sleep(nanoseconds: 250_000_000)
-        }
-        return ("Timed out waiting for the Windows command.", -1)
+    var pollCommand: String {
+        HvfDisplayDriverInstall.encodedPowerShell(#"& (Join-Path $env:ProgramData 'BridgeVM\\#(folder)\install.ps1') -Mode Poll"#)
     }
 }
 
 /// The per-VM `virtioDisplayDriverInstalled` flag, which attaches the 2D virtio-gpu from the next
-/// start. It is saved like the other per-VM settings, through `saveLibraryPreference`, which
-/// refuses while the VM runs (a running VM keeps the launch it was admitted with). The install
-/// always runs in a running guest, so the flag waits here, per VM for this app session, and the
-/// session saves it when it marks the VM stopped, whether or not the VM's view is open.
+/// start, and the 3D choice (`experimental3DAllowed`) that installing or removing the 3D driver makes.
+/// They are saved like the other per-VM settings, through `saveLibraryPreference`, which refuses
+/// while the VM runs (a running VM keeps the launch it was admitted with). The install always runs
+/// in a running guest, so the change waits here, per VM for this app session, and the session
+/// saves it when it marks the VM stopped, whether or not the VM's view is open.
 @MainActor
 enum HvfDisplayDriverFlag {
-    private(set) static var pendingVMs: Set<String> = []
+    /// What a VM's vm.json gets at the stop: the 2D driver flag, the 3D choice, or both.
+    struct Pending: Equatable {
+        var displayDriver = false
+        var use3D: Bool?
+    }
+    private(set) static var pending: [String: Pending] = [:]
 
     /// For an installed or staged outcome: saves now if the VM is stopped, otherwise once it is.
     @discardableResult
@@ -367,21 +434,31 @@ enum HvfDisplayDriverFlag {
                        publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let slug = session.config.libraryContext?.config.slug else { return nil }
         session.displayDriverRestartRequired = true
-        pendingVMs.insert(slug)
+        pending[slug, default: Pending()].displayDriver = true
         return saveIfStopped(session, publish: publish)
     }
 
-    /// Nil while the VM runs or once the flag is in vm.json; otherwise why the save failed, which
+    /// After the 3D driver is installed (on) or removed (off): 3D graphics follows from the next start.
+    @discardableResult
+    static func record3D(_ use3D: Bool, _ session: HvfEngineSession,
+                         publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
+        guard let slug = session.config.libraryContext?.config.slug else { return nil }
+        pending[slug, default: Pending()].use3D = use3D
+        return saveIfStopped(session, publish: publish)
+    }
+
+    /// Nil while the VM runs or once the change is in vm.json; otherwise why the save failed, which
     /// the session also keeps for the VM's view.
     @discardableResult
     static func saveIfStopped(_ session: HvfEngineSession,
                               publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        guard let slug = session.config.libraryContext?.config.slug, pendingVMs.contains(slug),
+        guard let slug = session.config.libraryContext?.config.slug, let change = pending[slug],
               session.libraryPreferencesEditable else { return nil }
-        let message = session.saveLibraryPreference("Display driver", publish: publish) {
-            $0.virtioDisplayDriverInstalled = true
+        let message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
+            if change.displayDriver { $0.virtioDisplayDriverInstalled = true }
+            if let use3D = change.use3D { $0.experimental3DAllowed = use3D }
         }
-        if message == nil { pendingVMs.remove(slug) }
+        if message == nil { pending[slug] = nil }
         if session.displayDriverFlagMessage != message { session.displayDriverFlagMessage = message }
         return message
     }
@@ -411,11 +488,11 @@ struct HvfDisplayDriverInstallButton: View {
             if installing && !compact {
                 Text("Windows is downloading and installing the display driver (about 95 MB). You can keep using the VM.")
                     .font(.caption).foregroundColor(.secondary)
-            } else if let outcome, !compact || !outcome.leavesDriverInGuest {
+            } else if let outcome, !compact || !outcome.takesEffect {
                 Text(outcome.message)
-                    .font(.caption).foregroundColor(outcome.leavesDriverInGuest ? .green : .orange)
+                    .font(.caption).foregroundColor(outcome.takesEffect ? .green : .orange)
                     .textSelection(.enabled)
-                if outcome.leavesDriverInGuest && session.persistsLibraryPreferences {
+                if outcome.takesEffect && session.persistsLibraryPreferences {
                     Text("The new display will be available the next time you start this VM.")
                         .font(.caption).foregroundColor(.secondary)
                 }

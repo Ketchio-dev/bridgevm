@@ -1,10 +1,5 @@
 import Foundation
 
-enum HvfPerformanceRisk: String, Equatable {
-    case balanced
-    case aggressive
-}
-
 struct HvfEngineConfig: Equatable {
     /// Matches the typed product runtime's launch-manifest CPU contract.
     static let supportedCPURange = 1...64
@@ -27,8 +22,8 @@ struct HvfEngineConfig: Equatable {
     /// Attach the Intel HDA audio device and play the guest's sound through the
     /// Mac speakers via CoreAudio. On by default for parity with a real machine.
     var audioEnabled: Bool = true
-    /// Enable the normal Windows display path proven by the live VirGL
-    /// evidence run. When disabled, the display is ramfb (plus `virtioGpu2d`).
+    /// The user's experimental 3D: the virtio-gpu 3D device (PCI 1AF4:1050, Venus) for the signed
+    /// viogpu3d driver. Off, the display is ramfb (plus `virtioGpu2d`).
     var virtioGpu3d: Bool
     /// Attach the 2D virtio-gpu display device (PCI 1AF4:1050) for a guest with
     /// the signed virtio-win display driver; ramfb stays. `virtioGpu3d` wins.
@@ -52,16 +47,11 @@ struct HvfEngineConfig: Equatable {
     /// How the live display maps the Command key (HvfHostKeyChord.swift); host-side only.
     var commandKeyMode: HvfCommandKeyMode = .mac
     var ctlFilePath: String
-    /// The app deliberately prefers the high-performance renderer lane. It is
-    /// a launch-policy switch only: falling back to balanced does not mutate
-    /// the guest disk, firmware vars, or driver package.
-    var performanceRisk: HvfPerformanceRisk = .aggressive
     /// Product vTPM state stays in the VM bundle but is encrypted by swtpm with
     /// a device-local Keychain key delivered over an inherited file descriptor.
     var vtpmStateDir: String? = nil
     var swtpmBin: String = VTPMStateSecurity.defaultSwtpmCommand()
     var vtpmKeyID: String? = nil
-    var allowsExperimental3D: Bool = false
     var libraryContext: HvfLibraryLaunchContext? = nil
 
     /// Retina resolution needs the 2D virtio display: the signed display driver with 3D off.
@@ -115,12 +105,9 @@ struct HvfEngineConfig: Equatable {
         if let watchdogMs {
             args.append(contentsOf: ["--watchdog-ms", String(watchdogMs)])
         }
+        // Venus, with the 3D stack hvf-runner finds beside itself (VenusStack::find).
         if virtioGpu3d {
-            args.append(contentsOf: [
-                "--virtio-gpu-3d",
-                "--virtio-gpu-device-id", "1050",
-                "--gpu-trace-protocol", "virgl"
-            ])
+            args.append(contentsOf: ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"])
         } else if virtioGpu2d {
             args.append("--virtio-gpu")
         }
@@ -185,9 +172,6 @@ struct HvfEngineConfig: Equatable {
             "--enable-xhci",
             "--input-control", "\(evidenceDir)/input.ctl"
         ])
-        if virtioGpu3d {
-            args.append(contentsOf: ["--performance-risk", performanceRisk.rawValue])
-        }
         if let vtpmStateDir {
             args.append(contentsOf: [
                 "--vtpm-state-dir", vtpmStateDir,
@@ -224,16 +208,49 @@ struct HvfEngineConfig: Equatable {
         if let guestResolution {
             args.append(contentsOf: ["--guest-resolution", guestResolution])
         }
+        // The wrapper's 3D protocol defaults to Venus.
         if virtioGpu3d {
-            args.append(contentsOf: [
-                "--virtio-gpu-3d",
-                "--virtio-gpu-device-id", "1050",
-                "--gpu-trace-protocol", "virgl"
-            ])
+            args.append(contentsOf: ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"])
         } else if virtioGpu2d {
             args.append("--virtio-gpu")
         }
         return args
+    }
+
+    /// This start's display: the user's 3D only when this copy of BridgeVM has the 3D stack, so
+    /// that a 3D device that can't draw never starts; otherwise the standard display.
+    func runnable3D(repoRoot: URL) -> HvfEngineConfig {
+        guard virtioGpu3d, !HvfGraphics3DStack.available(repoRoot: repoRoot) else { return self }
+        var config = self
+        config.virtioGpu3d = false
+        if let saved = libraryContext?.config { config.virtioGpu2d = saved.virtioDisplayDriverInstalled == true }
+        return config
+    }
+}
+
+/// The host side of experimental 3D: the render server, DXMT, MoltenVK and its Vulkan ICD file, where
+/// hvf-runner looks for them (VenusStack::find in bridgevm-hvf-runtime). In the app that is the bundle
+/// (`repoRoot` is its Contents/Resources); in a development checkout, ~/BridgeVM/3d/prefix, since
+/// the app hands hvf-runner no BRIDGEVM_* variables.
+enum HvfGraphics3DStack {
+    static let unavailableNotice = "This copy of BridgeVM doesn’t include 3D graphics, so Windows started with the standard display."
+
+    static func files(repoRoot: URL) -> [URL] {
+        let contents = repoRoot.standardizedFileURL.deletingLastPathComponent()
+        if repoRoot.standardizedFileURL.lastPathComponent == "Resources", contents.lastPathComponent == "Contents" {
+            return ["Helpers/virgl_render_server", "Frameworks/libdxmt-native.dylib", "Frameworks/libMoltenVK.dylib",
+                    "Resources/vulkan/icd.d/MoltenVK_icd.json"].map { contents.appendingPathComponent($0) }
+        }
+        let prefix = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("BridgeVM/3d/prefix")
+        return ["libexec/virgl_render_server", "lib/libdxmt-native.dylib", "lib/libMoltenVK.dylib",
+                "share/vulkan/icd.d/MoltenVK_icd.json"].map { prefix.appendingPathComponent($0) }
+    }
+
+    static func available(repoRoot: URL) -> Bool {
+        files(repoRoot: repoRoot).allSatisfy { url in
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        }
     }
 }
 

@@ -105,7 +105,7 @@ final class HvfWindowsSnapshotCommandTests: XCTestCase {
             virtioNet: true, virtioGpu3d: false, nvmeBufferedIO: false,
             ctlFilePath: bundle.appendingPathComponent("metadata/hvf.ctl").path,
             vtpmStateDir: bundle.appendingPathComponent("metadata/vtpm").path,
-            vtpmKeyID: "test-vm", allowsExperimental3D: false)
+            vtpmKeyID: "test-vm")
         return Fixture(root: root, repo: repo, bundle: bundle, config: config)
     }
 }

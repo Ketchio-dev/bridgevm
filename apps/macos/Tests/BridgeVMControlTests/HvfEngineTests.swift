@@ -80,7 +80,6 @@ final class HvfEngineConfigTests: XCTestCase {
         XCTAssertEqual(config?.smpCpus, 8)
         XCTAssertEqual(config?.virtioNet, true)
         XCTAssertTrue(config?.virtioGpu3d == false && config?.nvmeBufferedIO == false)
-        XCTAssertEqual(config?.performanceRisk, .aggressive)
         XCTAssertEqual(config?.vtpmStateDir, "/library/win11/bundle.vmbridge/metadata/vtpm")
         XCTAssertEqual(config?.vtpmKeyID, "win11")
         XCTAssertTrue(config?.wrapperArguments().contains("--swtpm-key-stdin") == true)
@@ -194,8 +193,9 @@ final class HvfEngineConfigTests: XCTestCase {
         XCTAssertTrue(args.contains("--nvme-buffered-io"))
         XCTAssertTrue(args.contains("--virtio-gpu-3d"))
         XCTAssertEqual(value(after: "--virtio-gpu-device-id", in: args), "1050")
-        XCTAssertEqual(value(after: "--gpu-trace-protocol", in: args), "virgl")
-        XCTAssertEqual(value(after: "--performance-risk", in: args), "aggressive")
+        // The wrapper's default protocol is Venus; the VirGL lane and its renderer risk are gone.
+        XCTAssertFalse(args.contains("--gpu-trace-protocol"))
+        XCTAssertFalse(args.contains("--performance-risk"))
         XCTAssertEqual(value(after: "--ram-mib", in: args), "8192")
         XCTAssertEqual(value(after: "--smp-cpus", in: args), "8")
         XCTAssertEqual(value(after: "--agent-share-host", in: args), "/Users/me/share")
@@ -782,7 +782,6 @@ final class HvfEngineSessionPathTests: XCTestCase {
             "--helper-evidence-dir", "/tmp/evidence",
             "--virtio-gpu-3d",
             "--virtio-gpu-device-id", "1050",
-            "--gpu-trace-protocol", "virgl",
             "--nvme-buffered-io",
             "--virtio-net",
             "--helper-hda",

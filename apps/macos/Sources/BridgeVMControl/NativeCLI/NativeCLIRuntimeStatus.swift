@@ -73,7 +73,7 @@ extension NativeRuntimeSessionObservation {
         }
         switch graphicsMode {
         case .basic3DOff?: lines.append("  Graphics: standard display, 3D off")
-        case .experimental3D?: lines.append("  Graphics: Graphics Lab 3D")
+        case .experimental3D?: lines.append("  Graphics: experimental 3D")
         case .unverified?, nil: break
         }
         if let exit = lastOwnedExit {

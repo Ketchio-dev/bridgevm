@@ -98,6 +98,7 @@ struct HvfVMSettingsSheet: View {
                 help("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")
                 HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
                 HvfHardwareCursorToggle(session: session)
+                HvfGraphics3DSetting(session: session)
             }
             .id(Destination.display)
             Section("Sharing") {

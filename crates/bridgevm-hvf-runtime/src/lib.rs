@@ -34,6 +34,6 @@ pub use vm_builder::{prepare, PreparedVm};
 pub use vm_event::{DrainedEvents, StampedEvent, VmEvent, VmEventQueue};
 pub use vm_process::{
     helper_env, spawn_helper, AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch,
-    ShareSurface,
+    ShareSurface, VenusStack,
 };
 pub use vtpm::{SwtpmProcess, VtpmConfig};

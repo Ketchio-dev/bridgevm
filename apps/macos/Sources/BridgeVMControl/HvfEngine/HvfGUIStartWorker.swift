@@ -32,6 +32,7 @@ enum HvfGUIStartWorker {
                 return .init(result: .refused(VMDiskHelper.busy), diagnostics: diagnostics)
             }
             let config = input.config.preparingSharedFolder { diagnostics.append($0) }
+                .runnable3D(repoRoot: input.repoRoot)
             if let failure = HvfRuntimeLaunchReadiness.failure(config: config,
                 repoRoot: input.repoRoot, diagnostic: { diagnostics.append($0) }),
                case let .failed(stage, detail) = failure {

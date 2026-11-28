@@ -8,7 +8,9 @@ extension LibraryModel {
         guard records.count <= NativeRuntimeCodec.maximumSessions else { throw NativeRuntimeError.snapshotUnavailable }
         return try records.map { record in
             let accepted = try record.sourceConfig.map { try NativeRuntimeConfigurationIdentity.digest(config: $0) }
-            let graphics = record.sourceConfig.map { $0.experimental3DAllowed == true ? NativeRuntimeSessionObservation.GraphicsMode.experimental3D : .basic3DOff }
+            // This app's own run says what it started with: without the 3D stack a 3D VM starts in 2D.
+            let threeD = record.session.ownedRunExperimental3D ?? record.sourceConfig.map { $0.experimental3DAllowed == true }
+            let graphics = threeD.map { $0 ? NativeRuntimeSessionObservation.GraphicsMode.experimental3D : .basic3DOff }
             let match: NativeRuntimeSessionObservation.ConfigurationMatch
             if let accepted, let requestedConfigurationIdentity {
                 match = accepted == requestedConfigurationIdentity ? .same : .different

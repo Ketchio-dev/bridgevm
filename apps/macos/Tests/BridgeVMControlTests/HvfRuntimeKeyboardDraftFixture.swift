@@ -45,7 +45,7 @@ final class HvfRuntimeKeyboardDraftFixture {
             virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: control.path,
             vtpmStateDir: root.appendingPathComponent("absent-vtpm").path,
             swtpmBin: root.appendingPathComponent("absent-swtpm").path,
-            vtpmKeyID: "keyboard-draft-fixture", allowsExperimental3D: false)
+            vtpmKeyID: "keyboard-draft-fixture")
         var session: HvfEngineSession? = HvfEngineSession(
             config: config, repoRoot: root.appendingPathComponent("absent-repo"),
             processIsRunning: { [access] _ in

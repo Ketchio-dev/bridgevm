@@ -50,7 +50,7 @@ final class HvfWindowsBackend: VMBackend {
             guestResolution: config.guestResolution,
             retinaResolution: config.retinaResolution,
             commandKeyMode: HvfCommandKeyMode(saved: config.commandKeyMode),
-            ctlFilePath: ctlFilePath, allowsExperimental3D: config.experimental3DAllowed ?? false
+            ctlFilePath: ctlFilePath
         )
     }
 }

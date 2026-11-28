@@ -89,25 +89,20 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         env.push(("BRIDGEVM_GUEST_RESOLUTION", resolution.clone()));
     }
     if let Some(gpu) = &surfaces.virtio_gpu_3d {
+        // Venus with the threaded renderer, as the signed viogpu3d driver was
+        // proven on, and a BAR2 EDK2 can assign. The render server inherits
+        // this environment: MoltenVK through the ICD file, DXMT for Direct3D.
+        let path = |path: &std::path::Path| path.display().to_string();
+        let stack = &gpu.stack;
         env.push(("BRIDGEVM_VIRTIO_GPU", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_GPU_3D", "1".to_string()));
-        env.push((
-            "BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL",
-            if gpu.virgl { "virgl" } else { "venus" }.to_string(),
-        ));
-        if surfaces.aggressive_performance {
-            env.push(("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER", "1".to_string()));
-            env.push(("BRIDGEVM_VIRTIO_GPU_ASYNC_SCANOUT", "1".to_string()));
-            env.push(("BRIDGEVM_VIRTIO_GPU_IOSURFACE_SCANOUT", "1".to_string()));
-        }
-        if !gpu.virgl {
-            // venus needs MoltenVK in process and a BAR2 EDK2 can assign.
-            env.push((
-                "BRIDGEVM_VULKAN_LIB",
-                "/opt/homebrew/lib/libMoltenVK.dylib".to_string(),
-            ));
-            env.push(("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB", "512".to_string()));
-        }
+        env.push(("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL", "venus".to_string()));
+        env.push(("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB", "512".to_string()));
+        env.push(("RENDER_SERVER_EXEC_PATH", path(&stack.render_server)));
+        env.push(("VK_ICD_FILENAMES", path(&stack.icd)));
+        env.push(("NPT_BACKEND", "dxmt".to_string()));
+        env.push(("NPT_D3D11_LIBRARY_PATH", path(&stack.dxmt)));
+        env.push(("NPT_DXGI_LIBRARY_PATH", path(&stack.dxmt)));
         match &gpu.device_id {
             Some(device_id) => env.push((
                 "BRIDGEVM_VIRTIO_GPU_PCI_DEVICE_ID",
@@ -115,10 +110,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
             )),
             None => env.push(("BRIDGEVM_VIRTIO_GPU_3D_BIND_ID", "1".to_string())),
         }
-        env.push((
-            "BRIDGEVM_VIRTIO_GPU_TRACE_JSONL",
-            evidence("virtio-gpu.jsonl"),
-        ));
+        if let Some(trace) = &gpu.trace_jsonl {
+            env.push(("BRIDGEVM_VIRTIO_GPU_TRACE_JSONL", path(trace)));
+        }
     } else if surfaces.virtio_gpu_2d {
         // The device alone, at its default 1AF4:1050 identity: no 3D backend,
         // bind alias or trace. ramfb above stays for firmware and driverless boots.

@@ -44,6 +44,7 @@ final class HvfEngineSession: ObservableObject {
     @Published var displayShowedFrame = false // the display window has shown this run's first frame
     /// Why Restart Now didn't restart: refused before the shutdown, or the start after it refused.
     @Published var displayDriverRestartNote: String?
+    @Published var graphics3DNoticeDismissedRun: UUID? // the run whose "no 3D in this copy" notice was closed
     var repoRoot: URL
     weak var library: LibraryModel?
     var workAdmission: LibraryWorkAdmission?

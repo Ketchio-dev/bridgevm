@@ -13,7 +13,6 @@ struct HvfEngineView: View {
     @State private var evidenceDir = ""
     @State private var watchdogEnabled = false
     @State private var watchdogMs = 900_000
-    @State private var virtioGpu3d = false
     @State private var nvmeBufferedIO = false
     @State private var ctlFilePath = ""
     @State private var ctlInput = ""
@@ -117,9 +116,6 @@ struct HvfEngineView: View {
             VStack(alignment: .leading, spacing: 12) {
                 pathRow("Target disk", text: $targetDiskPath, chooseDirectory: false)
                 pathRow("UEFI variables", text: $uefiVarsPath, chooseDirectory: false)
-                if session.config.allowsExperimental3D {
-                    Toggle("Graphics Lab 3D", isOn: $virtioGpu3d)
-                }
             }
             .padding(6)
         } label: {
@@ -328,7 +324,6 @@ struct HvfEngineView: View {
         config.uefiVarsPath = uefiVarsPath
         config.evidenceDir = evidenceDir
         config.watchdogMs = watchdogEnabled ? watchdogMs : nil
-        config.virtioGpu3d = virtioGpu3d
         config.nvmeBufferedIO = nvmeBufferedIO
         config.ctlFilePath = ctlFilePath
         return config
@@ -341,7 +336,6 @@ struct HvfEngineView: View {
         evidenceDir = cfg.evidenceDir
         watchdogEnabled = cfg.watchdogMs != nil
         watchdogMs = cfg.watchdogMs ?? 900_000
-        virtioGpu3d = cfg.virtioGpu3d
         nvmeBufferedIO = cfg.nvmeBufferedIO
         ctlFilePath = cfg.ctlFilePath
     }
@@ -369,7 +363,7 @@ struct HvfEngineView: View {
                                virtioNet: false,
                                virtioGpu3d: false,
                                nvmeBufferedIO: false,
-                               ctlFilePath: "\(evidence)/bvagent.ctl", allowsExperimental3D: true)
+                               ctlFilePath: "\(evidence)/bvagent.ctl")
     }
 }
 

@@ -147,11 +147,11 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             display_export_ms: 100,
             input_control: Some("/ev/input.ctl".into()),
             virtio_gpu_3d: Some(GpuSurface {
-                virgl: false,
                 device_id: None,
+                stack: VenusStack::bundled(Path::new("/BridgeVM.app/Contents")),
+                trace_jsonl: None,
             }),
             virtio_gpu_2d: false,
-            aggressive_performance: true,
             nvme_buffered_io: true,
             nvme_durable_flush: false,
             guest_resolution: None,
@@ -187,17 +187,8 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     // Input present means xHCI stays ON: no BRIDGEVM_DISABLE_XHCI.
     assert_eq!(get("BRIDGEVM_INPUT_CONTROL"), "/ev/input.ctl");
     assert!(!env.iter().any(|(k, _)| *k == "BRIDGEVM_DISABLE_XHCI"));
-    // The venus set matches the wrapper's defaults byte for byte.
     assert_eq!(get("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL"), "venus");
-    assert_eq!(
-        get("BRIDGEVM_VULKAN_LIB"),
-        "/opt/homebrew/lib/libMoltenVK.dylib"
-    );
     assert_eq!(get("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB"), "512");
-    assert_eq!(
-        get("BRIDGEVM_VIRTIO_GPU_TRACE_JSONL"),
-        "/ev/virtio-gpu.jsonl"
-    );
     // Clipboard, share, net, audio: the wrapper's exact contract.
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC"), "1");
     assert_eq!(
@@ -209,12 +200,16 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     assert_eq!(get("BRIDGEVM_VIRTIO_NET_BACKEND"), "nat");
     assert_eq!(get("BRIDGEVM_HDA_COREAUDIO"), "1");
     assert_eq!(get("BRIDGEVM_NVME_BUFFERED_IO"), "1");
-    // The aggressive lane uses IOSurface for the live display, while CPU
-    // readback stays at the display-export cadence for evidence/fallback.
-    // A zero interval means uncapped readback, not disabled readback.
-    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER"), "1");
-    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_ASYNC_SCANOUT"), "1");
-    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_IOSURFACE_SCANOUT"), "1");
+    // The threaded renderer the driver was proven on; the probe's async
+    // scanout default stays. Readback keeps the display-export cadence: a zero
+    // interval would mean uncapped readback, not disabled readback.
+    for lab_only in [
+        "BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER",
+        "BRIDGEVM_VIRTIO_GPU_ASYNC_SCANOUT",
+        "BRIDGEVM_VIRTIO_GPU_IOSURFACE_SCANOUT",
+    ] {
+        assert!(!env.iter().any(|(k, _)| *k == lab_only), "{lab_only}");
+    }
     let readbacks: Vec<&str> = env
         .iter()
         .filter(|(k, _)| *k == "BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS")
@@ -243,7 +238,6 @@ fn surfaced_spawns_append_to_the_run_log_across_generations() {
             input_control: None,
             virtio_gpu_3d: None,
             virtio_gpu_2d: false,
-            aggressive_performance: false,
             nvme_buffered_io: false,
             nvme_durable_flush: false,
             guest_resolution: None,
@@ -304,57 +298,120 @@ fn no_watchdog_is_the_app_mode_and_disables_rather_than_zeroes() {
 }
 
 #[test]
-fn the_app_ships_virgl_1050_and_the_env_says_so() {
-    let (disk, vars) = scratch("virgl");
+fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
+    let (disk, vars) = scratch("venus");
     let manifest = manifest_for(&disk, &vars);
-    let launch = HelperLaunch {
+    let contents = Path::new("/Applications/BridgeVM.app/Contents");
+    let surfaces = |trace_jsonl: Option<std::path::PathBuf>| DeviceSurfaces {
+        evidence_dir: "/ev".into(),
+        display_export_ms: 100,
+        input_control: None,
+        virtio_gpu_3d: Some(GpuSurface {
+            device_id: Some("1050".to_string()),
+            stack: VenusStack::bundled(contents),
+            trace_jsonl,
+        }),
+        virtio_gpu_2d: false,
+        nvme_buffered_io: true,
+        nvme_durable_flush: false,
+        guest_resolution: None,
+        clipboard_sync: false,
+        share: None,
+        virtio_net: false,
+        net_forwards: Vec::new(),
+        hda_audio: false,
+        hda_microphone: false,
+        agent_update: None,
+        host_diagnostic_stop: false,
+        guest_tools: None,
+    };
+    let launch = |surfaces| HelperLaunch {
         helper: "/bin/true".into(),
         firmware_code: "/fw/code.fd".into(),
         watchdog_ms: None,
         agent_control: None,
-        surfaces: Some(DeviceSurfaces {
-            evidence_dir: "/ev".into(),
-            display_export_ms: 100,
-            input_control: None,
-            virtio_gpu_3d: Some(GpuSurface {
-                virgl: true,
-                device_id: Some("1050".to_string()),
-            }),
-            virtio_gpu_2d: false,
-            aggressive_performance: true,
-            nvme_buffered_io: true,
-            nvme_durable_flush: false,
-            guest_resolution: None,
-            clipboard_sync: false,
-            share: None,
-            virtio_net: false,
-            net_forwards: Vec::new(),
-            hda_audio: false,
-            hda_microphone: false,
-            agent_update: None,
-            host_diagnostic_stop: false,
-            guest_tools: None,
-        }),
+        surfaces: Some(surfaces),
         swtpm_sockets: None,
     };
-    let env = helper_env(&manifest, &launch);
+    let env = helper_env(&manifest, &launch(surfaces(None)));
     let get = |k: &str| {
         env.iter()
             .find(|(name, _)| *name == k)
             .map(|(_, v)| v.clone())
             .unwrap_or_else(|| panic!("{k} missing"))
     };
-    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL"), "virgl");
+    let app = "/Applications/BridgeVM.app/Contents";
+    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL"), "venus");
     assert_eq!(get("BRIDGEVM_VIRTIO_GPU_PCI_DEVICE_ID"), "0x1050");
-    // virgl must NOT get the venus-only extras: MoltenVK in-process and the
-    // oversized BAR2 exist for Vulkan passthrough, not the GL path.
+    assert_eq!(
+        get("RENDER_SERVER_EXEC_PATH"),
+        format!("{app}/Helpers/virgl_render_server")
+    );
+    // The pinned renderer finds MoltenVK through the ICD file; nothing reads
+    // the old patch's BRIDGEVM_VULKAN_LIB.
     assert!(!env.iter().any(|(k, _)| *k == "BRIDGEVM_VULKAN_LIB"));
-    assert!(!env
-        .iter()
-        .any(|(k, _)| *k == "BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB"));
+    assert_eq!(
+        get("VK_ICD_FILENAMES"),
+        format!("{app}/Resources/vulkan/icd.d/MoltenVK_icd.json")
+    );
+    assert_eq!(get("NPT_BACKEND"), "dxmt");
+    let dxmt = format!("{app}/Frameworks/libdxmt-native.dylib");
+    assert_eq!(get("NPT_D3D11_LIBRARY_PATH"), dxmt);
+    assert_eq!(get("NPT_DXGI_LIBRARY_PATH"), dxmt);
     assert!(!env
         .iter()
         .any(|(k, _)| *k == "BRIDGEVM_VIRTIO_GPU_3D_BIND_ID"));
+    assert!(
+        !env.iter().any(|(_, v)| v.contains("/opt/homebrew")),
+        "the product path never reaches for a Homebrew install"
+    );
+    assert!(
+        !env.iter()
+            .any(|(k, _)| *k == "BRIDGEVM_VIRTIO_GPU_TRACE_JSONL"),
+        "no command trace unless asked for"
+    );
+    let traced = helper_env(&manifest, &launch(surfaces(Some("/ev/gpu.jsonl".into()))));
+    assert!(traced
+        .iter()
+        .any(|(k, v)| *k == "BRIDGEVM_VIRTIO_GPU_TRACE_JSONL" && v == "/ev/gpu.jsonl"));
     let _ = std::fs::remove_file(&disk);
     let _ = std::fs::remove_file(&vars);
+}
+
+#[test]
+fn the_3d_stack_comes_from_the_runners_bundle_or_else_a_development_prefix() {
+    let root = std::env::temp_dir().join(format!("bv-venus-stack-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let contents = root.join("BridgeVM.app/Contents");
+    let runner = contents.join("Resources/target/release/hvf-runner");
+    let prefix = root.join("prefix");
+    let create = |stack: &VenusStack| {
+        for path in [
+            &stack.render_server,
+            &stack.dxmt,
+            &stack.moltenvk,
+            &stack.icd,
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+    };
+    let bundled = VenusStack::bundled(&contents);
+    let dev = VenusStack::prefix(&prefix);
+    create(&dev);
+    // A bundle without the stack stays without it: no reach into a dev prefix.
+    assert_eq!(VenusStack::find(&runner, Some(&prefix)), None);
+    create(&bundled);
+    assert_eq!(
+        VenusStack::find(&runner, Some(&prefix)),
+        Some(bundled.clone())
+    );
+    // One missing file is no stack: the VM starts with its normal display.
+    std::fs::remove_file(&bundled.icd).unwrap();
+    assert_eq!(VenusStack::find(&runner, Some(&prefix)), None);
+    // A development runner uses the prefix, and nothing without one.
+    let dev_runner = root.join("src/target/release/hvf-runner");
+    assert_eq!(VenusStack::find(&dev_runner, Some(&prefix)), Some(dev));
+    assert_eq!(VenusStack::find(&dev_runner, None), None);
+    let _ = std::fs::remove_dir_all(&root);
 }

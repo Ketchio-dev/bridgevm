@@ -310,7 +310,7 @@ final class HvfDiskGrowTests: XCTestCase {
             clipboardSync: true, shareHostDir: nil, shareGuestDir: nil,
             virtioNet: true, virtioGpu3d: false, nvmeBufferedIO: false,
             ctlFilePath: bundle.appendingPathComponent("metadata/hvf.ctl").path,
-            vtpmStateDir: nil, vtpmKeyID: "test-vm", allowsExperimental3D: false)
+            vtpmStateDir: nil, vtpmKeyID: "test-vm")
         let plan = try XCTUnwrap(HvfDiskGrow.plan(config: config, repoRoot: repo))
         let marker = bundle.appendingPathComponent("metadata/disk-grown")
         XCTAssertEqual(plan.grownFlag, marker)

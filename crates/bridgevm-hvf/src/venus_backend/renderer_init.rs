@@ -344,14 +344,17 @@ pub(crate) mod host_gl {
     pub fn rebind_last_context() {}
 }
 
+/// Development defaults for a launcher that names no Vulkan ICD: Homebrew's
+/// MoltenVK. The app's runtime names the bundled ICD, so its render server
+/// never searches a Homebrew install.
 pub(crate) fn set_env_defaults() {
     if env::var_os("VK_ICD_FILENAMES").is_none() {
         env::set_var(
             "VK_ICD_FILENAMES",
             "/opt/homebrew/etc/vulkan/icd.d/MoltenVK_icd.json",
         );
+        append_env_default_path("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib");
     }
-    append_env_default_path("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib");
     // Neptune's supported backend is the native arm64 DXMT one; D3DMetal
     // cannot ship with the app. The render server picks the worker slice,
     // and the capset its feature bits, from this variable.

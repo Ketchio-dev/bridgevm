@@ -14,7 +14,8 @@ extension VMConfig {
     var hvfCPUs: Int { cpuCount ?? 4 }
 }
 extension HvfEngineConfig {
-    /// The 2D virtio-gpu rides on a guest with the signed display driver and 3D off.
+    /// The 2D virtio-gpu rides on a guest with the signed display driver and 3D off. vm.json's
+    /// `experimental3DAllowed` is the user's "Use 3D graphics (experimental)" choice.
     static func virtioGpu2d(for config: VMConfig) -> Bool {
         config.virtioDisplayDriverInstalled == true && config.experimental3DAllowed != true
     }
@@ -48,7 +49,7 @@ extension HvfEngineConfig {
             ctlFilePath: config.bundlePath + "/metadata/hvf.ctl",
             vtpmStateDir: config.bundlePath + "/metadata/vtpm",
             swtpmBin: VTPMStateSecurity.defaultSwtpmCommand(),
-            vtpmKeyID: config.slug, allowsExperimental3D: config.experimental3DAllowed ?? false,
+            vtpmKeyID: config.slug,
             libraryContext: HvfLibraryLaunchContext(config: config, rootURL: rootURL, e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted)
         )
     }

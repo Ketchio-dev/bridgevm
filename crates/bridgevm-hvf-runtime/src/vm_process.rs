@@ -9,7 +9,7 @@
 //! (PLAN.md R1); a guest SYSTEM_RESET must end the process for recreation.
 
 use crate::manifest::LaunchManifest;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 #[path = "vm_process_surfaces.rs"]
 mod surfaces;
@@ -37,9 +37,10 @@ pub struct HelperLaunch {
 /// What the product app wires beyond bare boot: display out, input in,
 /// and (when the guest image carries the driver) a virtio-gpu, 2D or 3D.
 ///
-/// These mirror the wrapper script's flags exactly -- same env contract,
-/// same defaults -- so a boot through the typed path presents the same
-/// device shape the evidence gates validated.
+/// These mirror the wrapper script's flags -- same env contract, same
+/// defaults -- so a boot through the typed path presents the same device
+/// shape the evidence gates validated. 3D differs: it takes its host stack
+/// from the app bundle and records no command trace unless asked.
 pub struct DeviceSurfaces {
     /// Directory for ramfb dumps, display exports, and the GPU trace.
     /// The helper's stdout/stderr also land here as `run.log`, appended
@@ -49,17 +50,12 @@ pub struct DeviceSurfaces {
     pub display_export_ms: u64,
     /// xHCI keyboard/pointer plus the live-input control file.
     pub input_control: Option<PathBuf>,
-    /// virtio-gpu 3D. The protocol and PCI identity follow the app's
-    /// shipping choice; venus additionally wires MoltenVK + BAR2 sizing.
+    /// The user's experimental 3D: virtio-gpu over the Venus protocol, with
+    /// the host 3D stack it needs.
     pub virtio_gpu_3d: Option<GpuSurface>,
     /// The 2D virtio-gpu display device (PCI 1AF4:1050) for a guest with the
     /// signed virtio-win display driver. `virtio_gpu_3d` wins when both are set.
     pub virtio_gpu_2d: bool,
-    /// The app's shipping renderer lane (wrapper --performance-risk
-    /// aggressive): direct renderer, async scanout, and IOSurface scanout.
-    /// CPU readback remains paced at the display-export cadence for evidence
-    /// and fallback consumers. Launch policy only -- media is untouched.
-    pub aggressive_performance: bool,
     /// Buffered NVMe I/O (the app ships it on).
     pub nvme_buffered_io: bool,
     /// The user's opt-in durable disk writes: every guest flush waits for `F_FULLFSYNC`.
@@ -89,13 +85,72 @@ pub struct DeviceSurfaces {
     pub host_diagnostic_stop: bool,
 }
 
-/// The 3D GPU's protocol and PCI identity.
+/// The 3D GPU: its PCI identity, host stack and optional command trace.
 pub struct GpuSurface {
-    /// virgl (the app's shipping protocol, device 1050) or venus.
-    pub virgl: bool,
     /// Explicit PCI device id (hex, no 0x -- "1050"/"10F7"); None binds the
     /// probe's default 3D identity.
     pub device_id: Option<String>,
+    pub stack: VenusStack,
+    /// A JSONL record of every virtio-gpu command, only when asked for: it
+    /// costs a file write per command.
+    pub trace_jsonl: Option<PathBuf>,
+}
+
+/// What the renderer needs on the host for Venus (Vulkan) and Neptune
+/// (Direct3D forwarding): the render server it spawns, DXMT (Direct3D 11 on
+/// Metal), MoltenVK and the Vulkan ICD file that names MoltenVK.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VenusStack {
+    pub render_server: PathBuf,
+    pub dxmt: PathBuf,
+    pub moltenvk: PathBuf,
+    pub icd: PathBuf,
+}
+
+impl VenusStack {
+    /// The app bundle's copy; `contents` is `BridgeVM.app/Contents`.
+    pub fn bundled(contents: &Path) -> Self {
+        Self {
+            render_server: contents.join("Helpers/virgl_render_server"),
+            dxmt: contents.join("Frameworks/libdxmt-native.dylib"),
+            moltenvk: contents.join("Frameworks/libMoltenVK.dylib"),
+            icd: contents.join("Resources/vulkan/icd.d/MoltenVK_icd.json"),
+        }
+    }
+
+    /// A development install prefix (bin, lib, libexec, share).
+    pub fn prefix(prefix: &Path) -> Self {
+        Self {
+            render_server: prefix.join("libexec/virgl_render_server"),
+            dxmt: prefix.join("lib/libdxmt-native.dylib"),
+            moltenvk: prefix.join("lib/libMoltenVK.dylib"),
+            icd: prefix.join("share/vulkan/icd.d/MoltenVK_icd.json"),
+        }
+    }
+
+    /// The bundle's stack when `runner` is the app's
+    /// `Contents/Resources/target/release/hvf-runner`, otherwise `dev_prefix`'s;
+    /// None unless every file is there, since a 3D device without them
+    /// cannot draw. A bundled runner never looks outside its bundle.
+    pub fn find(runner: &Path, dev_prefix: Option<&Path>) -> Option<Self> {
+        let resources = runner.ancestors().nth(3);
+        let contents = runner.ancestors().nth(4);
+        let in_bundle = resources.and_then(Path::file_name) == Some("Resources".as_ref())
+            && contents.and_then(Path::file_name) == Some("Contents".as_ref());
+        let stack = match contents {
+            Some(contents) if in_bundle => Self::bundled(contents),
+            _ => Self::prefix(dev_prefix?),
+        };
+        [
+            &stack.render_server,
+            &stack.dxmt,
+            &stack.moltenvk,
+            &stack.icd,
+        ]
+        .iter()
+        .all(|path| path.is_file())
+        .then_some(stack)
+    }
 }
 
 /// The app's agent files, the VM bundle's update record and the app session.
