@@ -7,6 +7,7 @@ use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_HOST3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_GET_CAPSET_INFO;
 use helpers::*;
 
+mod blob_present;
 mod blob_scanout;
 mod cursor_queue;
 mod descriptor_chain_trace;

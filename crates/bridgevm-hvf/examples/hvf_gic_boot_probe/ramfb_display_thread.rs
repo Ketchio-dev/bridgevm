@@ -58,7 +58,7 @@ impl ConfigSource for PlatformConfig {
         match try_lock_platform(&self.platform, HoldSite::Display) {
             Ok(platform) => {
                 self.last = platform.ramfb_config();
-                self.virtio_bound = platform.virtio_gpu_scanout().is_some();
+                self.virtio_bound = platform.virtio_gpu_scanout_bound();
             }
             Err(TryLockError::WouldBlock) => {}
             // A vCPU panicked while holding the platform: stop exporting.

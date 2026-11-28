@@ -32,7 +32,7 @@ struct OwnedScanout {
 }
 
 impl FrameSource {
-    fn take(platform: &VirtPlatform) -> Self {
+    fn take(platform: &mut VirtPlatform) -> Self {
         Self {
             ramfb: platform.ramfb_config(),
             gpu: platform.virtio_gpu_scanout().map(|scanout| OwnedScanout {
@@ -67,7 +67,7 @@ impl DisplayCheckpoints {
     /// Under the platform lock: the samples now due, the boot timer's serial
     /// scan, and the frame source they read (only when one is due).
     pub(crate) fn take(
-        platform: &VirtPlatform,
+        platform: &mut VirtPlatform,
         samples: &mut RamfbSampleLoop,
         boot_timer: &mut BootTimer,
         vcpu: HvVcpuT,
