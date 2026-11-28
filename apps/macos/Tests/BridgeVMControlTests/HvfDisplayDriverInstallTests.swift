@@ -179,10 +179,83 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
             [IO.File]::Move($temp, (Join-Path $dir ('result-' + $Token + '.txt')))
             Remove-Item -LiteralPath $lock -Force -ErrorAction SilentlyContinue
             """))
-        for result in ["'installed'", "'staged'", "'failed'"] {
+        for result in ["'installed'", "'staged'", "'kept'", "'failed'"] {
             XCTAssertTrue(script.contains("$result = \(result)"), result)
         }
         XCTAssertTrue(script.contains("$_.InstanceId -like 'PCI\\VEN_1AF4&DEV_1050*'"))
+    }
+}
+
+/// What the installer reports once pnputil has added the package: the script's own lines from
+/// pnputil on, run under PowerShell 7 with pnputil and Get-PnpDevice stubbed, in the three cases a
+/// Windows guest showed (PR #1218 live check).
+final class HvfDisplayDriverInstallBindingTests: XCTestCase {
+    private static let pwsh = ["/opt/homebrew/bin/pwsh", "/usr/local/bin/pwsh", "/usr/bin/pwsh"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) }
+
+    /// `present` are the 1AF4:1050 devices Get-PnpDevice -PresentOnly lists (service, status); without
+    /// -PresentOnly it also lists a phantom instance, as on a boot without the device.
+    private func resultLine(_ driver: HvfDisplayDriverInstall.Driver, pnputilExit: Int, pnputilOutput: String,
+                            present: [(service: String, status: String)]) throws -> String {
+        try XCTSkipIf(Self.pwsh == nil, "PowerShell 7 is not installed")
+        let script = driver.script
+        let start = try XCTUnwrap(script.range(of: "  $output = & pnputil.exe /add-driver")).lowerBound
+        let end = try XCTUnwrap(script.range(of: "  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue\n} catch {")).lowerBound
+        let formatResult = try XCTUnwrap(script.split(separator: "\n").first { $0.hasPrefix("function Format-Result") })
+        func device(_ service: String, _ status: String, _ instance: Int) -> String {
+            "[pscustomobject]@{ InstanceId = 'PCI\\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01\\3&\(instance)'; Service = '\(service)'; FriendlyName = 'Red Hat VirtIO GPU'; Status = '\(status)' }"
+        }
+        let listed = present.enumerated().map { device($0.element.service, $0.element.status, $0.offset) }
+        let harness = """
+            \(formatResult)
+            $work = '/tmp'
+            function pnputil.exe { $global:LASTEXITCODE = \(pnputilExit); '\(pnputilOutput)' }
+            function Get-PnpDevice { [CmdletBinding()] param([switch]$PresentOnly)
+              @(\(listed.joined(separator: ", ")))
+              if (-not $PresentOnly) { \(device("", "Unknown", 9)) }
+            }
+            try {
+            \(script[start..<end])
+            } catch {
+              $result = 'failed'
+              $detail = $_.Exception.Message
+            }
+            Format-Result $result $detail
+            """
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("bvdriver-bind-\(UUID().uuidString).ps1")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try harness.write(to: file, atomically: true, encoding: .utf8)
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: Self.pwsh ?? "")
+        process.arguments = ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", file.path]
+        process.standardOutput = pipe; process.standardError = pipe
+        try process.run(); process.waitUntilExit()
+        let output = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        return output.split(whereSeparator: \.isNewline).last { $0.hasPrefix("BVDRIVER ") }.map(String.init) ?? output
+    }
+
+    /// A newer-dated driver already on the device (viogpu3d v0.6 is 11/17/2026, viogpudo 04/17/2026)
+    /// keeps it: pnputil exits 259 with the package staged. That is not a failed download.
+    func testAPackageWindowsKeepsBehindAnotherDriverIsReportedAsKept() throws {
+        XCTAssertEqual(try resultLine(.viogpudo, pnputilExit: 259, pnputilOutput: "Driver package added successfully.",
+                                      present: [("VioGpu3D", "Error")]),
+                       "BVDRIVER result=kept detail=VioGpu3D; pnputil exit 259")
+    }
+
+    /// On a boot without the device pnputil may still say it installed on the phantom instance.
+    func testWithoutAPresentDeviceThePackageIsStagedEvenIfPnputilNamesAPhantom() throws {
+        XCTAssertEqual(try resultLine(.viogpu3d, pnputilExit: 0,
+                                      pnputilOutput: "Driver package installed on device: PCI\\VEN_1AF4&DEV_1050\\3&9", present: []),
+                       "BVDRIVER result=staged detail=no 1AF4:1050 device yet; it binds on the next boot with one")
+    }
+
+    func testADeviceThatTakesTheDriverIsInstalled() throws {
+        XCTAssertEqual(try resultLine(.viogpudo, pnputilExit: 0, pnputilOutput: "Driver package installed on device: PCI\\VEN_1AF4&DEV_1050\\3&0",
+                                      present: [("VioGpuDod", "OK")]),
+                       "BVDRIVER result=installed detail=Red Hat VirtIO GPU status=OK")
+        XCTAssertEqual(try resultLine(.viogpu3d, pnputilExit: 0, pnputilOutput: "Driver package installed on device: PCI\\VEN_1AF4&DEV_1050\\3&0",
+                                      present: [("VioGpu3D", "Error")]),
+                       "BVDRIVER result=installed detail=Red Hat VirtIO GPU status=Error")
     }
 }
 
@@ -205,7 +278,7 @@ final class HvfDisplayDriverInstallProgressTests: XCTestCase {
     func testParsesTheResultLines() {
         let installed = outcome("BVDRIVER result=installed detail=Red Hat VirtIO GPU DOD controller status=OK\r\n")
         XCTAssertEqual(installed, .init(status: .installed, detail: "Red Hat VirtIO GPU DOD controller status=OK"))
-        XCTAssertEqual(installed?.leavesDriverInGuest, true)
+        XCTAssertEqual(installed?.takesEffect, true)
         XCTAssertEqual(installed?.message, "Installed the display driver.", "no device name or status token")
         XCTAssertEqual(outcome("BVDRIVER result=installed detail=Red Hat VirtIO GPU DOD controller status=OK; restart Windows to finish")?.message,
                        "Installed the display driver. Shut down Windows and start the VM again to finish.")
@@ -214,12 +287,22 @@ final class HvfDisplayDriverInstallProgressTests: XCTestCase {
 
         let staged = outcome("BVDRIVER result=staged detail=no 1AF4:1050 device yet; it binds on the next boot with one")
         XCTAssertEqual(staged?.status, .staged)
-        XCTAssertEqual(staged?.leavesDriverInGuest, true)
+        XCTAssertEqual(staged?.takesEffect, true)
         XCTAssertEqual(staged?.message, "Added the display driver to Windows.")
+
+        // viogpudo behind the newer-dated 3D driver: no restart helps, Remove 3D Driver does.
+        let kept = outcome("BVDRIVER result=kept detail=VioGpu3D; pnputil exit 259")
+        XCTAssertEqual(kept?.status, .kept)
+        XCTAssertEqual(kept?.takesEffect, false)
+        XCTAssertEqual(kept?.message,
+                       "Windows kept the 3D driver, so choose Remove 3D Driver in Settings › Display to go back to the standard display driver.")
+        XCTAssertFalse(kept?.message.contains("internet") ?? true)
+        XCTAssertEqual(outcome("BVDRIVER result=kept detail=SomeGpu; pnputil exit 259")?.message,
+                       "Added the display driver to Windows, but Windows kept the display’s current driver.")
 
         let failed = outcome("BVDRIVER result=failed detail=download SHA-256 00AA does not match the pinned ff39")
         XCTAssertEqual(failed?.status, .failed)
-        XCTAssertEqual(failed?.leavesDriverInGuest, false)
+        XCTAssertEqual(failed?.takesEffect, false)
         // The installer's detail (or Windows' localized exception text) stays in the log.
         XCTAssertEqual(failed?.message,
                        "Couldn’t install the display driver. Check that Windows can reach the internet, then choose Install Driver again.")
@@ -293,7 +376,7 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
             return ("BVDRIVER running pid=7", 0)
         }, pollInterval: 0.02, timeout: 0.3)
         XCTAssertEqual(outcome, Install.Driver.viogpudo.stillRunning())
-        XCTAssertFalse(outcome.leavesDriverInGuest)
+        XCTAssertFalse(outcome.takesEffect)
         XCTAssertGreaterThan(polls, 1)
     }
 
@@ -390,9 +473,9 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
 final class HvfDisplayDriverFlagTests: XCTestCase {
     /// Installed and staged save the per-VM flag through the normal vm.json path when the session
     /// marks the VM stopped (the install itself runs in a running guest), with no view involved:
-    /// the user may have selected another VM before Windows shut down. Failed never saves it.
+    /// the user may have selected another VM before Windows shut down. Kept and failed never save it.
     func testInstalledOrStagedOutcomeIsSavedWhenTheSessionStopsAndFailedIsNot() async throws {
-        for (status, expected) in [("installed", true), ("staged", true), ("failed", false)] {
+        for (status, expected) in [("installed", true), ("staged", true), ("kept", false), ("failed", false)] {
             let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
             defer { fixture.clean() }
             let saved = fixture.config("windows-\(status)"); fixture.save(saved)

@@ -5,7 +5,7 @@ import SwiftUI
 /// virtio-win display driver (viogpudo, Win11 ARM64), or viogpu3d for experimental 3D. Nothing is
 /// bundled or pushed: on the user's action the guest downloads the pinned upstream archive itself,
 /// refuses any other bytes, adds only the driver's files with pnputil and records one
-/// `BVDRIVER result=<installed|staged|failed> detail=<...>` line.
+/// `BVDRIVER result=<installed|staged|kept|failed> detail=<...>` line.
 ///
 /// The guest agent runs one command at a time, and clipboard, shared folders and the display
 /// applier wait behind it, so the install never runs inside an agent command: one short command
@@ -36,7 +36,7 @@ enum HvfDisplayDriverInstall {
     static let installTimeout: TimeInterval = 15 * 60
     static let pollInterval: TimeInterval = 3
 
-    enum Status: String { case installed, staged, failed }
+    enum Status: String { case installed, staged, kept, failed }
 
     struct Outcome: Equatable {
         let status: Status
@@ -44,8 +44,9 @@ enum HvfDisplayDriverInstall {
         var driver = Driver.viogpudo
 
         /// `installed` binds now; `staged` sits in the driver store and binds on the next boot
-        /// that has the 1AF4:1050 device. Both leave the driver in the guest.
-        var leavesDriverInGuest: Bool { status != .failed }
+        /// that has the 1AF4:1050 device. `kept` is in the driver store too, but Windows keeps the
+        /// device's newer-dated driver (`detail` starts with its service), so the next start changes nothing.
+        var takesEffect: Bool { status == .installed || status == .staged }
 
         /// The guest's `detail` for `installed` is `<device name> status=<PnP status>[; restart Windows
         /// to finish]`: the user gets what it means, not the device name and status token. A restart
@@ -64,6 +65,11 @@ enum HvfDisplayDriverInstall {
                 }
                 return text
             case .staged: return "Added the \(driver.name) to Windows."
+            case .kept:
+                if driver == .viogpudo && detail.lowercased().hasPrefix(Driver.viogpu3d.service.lowercased() + ";") {
+                    return "Windows kept the 3D driver, so choose Remove 3D Driver in Settings › Display to go back to the standard display driver."
+                }
+                return "Added the \(driver.name) to Windows, but Windows kept the display’s current driver."
             case .failed: return "Couldn’t install the \(driver.name). \(detail)"
             }
         }
@@ -141,8 +147,8 @@ enum HvfDisplayDriverInstall {
         }
     }
 
-    /// Runs the install and reports the outcome; `onInstalled` sees only the outcomes that leave
-    /// the driver in the guest.
+    /// Runs the install and reports the outcome; `onInstalled` sees only the outcomes that take
+    /// effect (installed or staged).
     @MainActor static func start(_ driver: Driver = .viogpudo, runner: @escaping Runner, hardwareCursor: Bool = true,
                                  clock: @escaping @MainActor () -> Date = Date.init,
                                  onInstalled: @escaping @MainActor (Outcome) -> Void,
@@ -152,7 +158,7 @@ enum HvfDisplayDriverInstall {
             // A viogpudo update rewrites the INF's HWCursor=0 (HvfDisplayDriverHardwareCursor.swift),
             // which is what the VM's setting turned off wants.
             if outcome.status == .installed && hardwareCursor && driver == .viogpudo { _ = await runner(hardwareCursorCommand, 60) }
-            if outcome.leavesDriverInGuest { onInstalled(outcome) }
+            if outcome.takesEffect { onInstalled(outcome) }
             completion(outcome)
         }
     }
@@ -311,16 +317,17 @@ extension HvfDisplayDriverInstall.Driver {
           if (@(0, 259, 1641, 3010) -notcontains $code) { throw ('pnputil exit ' + $code + ': ' + $output) }
           $devices = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -like 'PCI\VEN_1AF4&DEV_1050*' })
           $bound = @($devices | Where-Object { $_.Service -eq '\#(service)' })
-          if ($bound.Count -gt 0 -or $output -match 'installed on device') {
+          if ($devices.Count -eq 0) {
+            $result = 'staged'
+            $detail = 'no 1AF4:1050 device yet; it binds on the next boot with one'
+          } elseif ($bound.Count -gt 0 -or $output -match 'installed on device') {
             $result = 'installed'
             $device = @($bound + $devices)[0]
             $detail = $device.FriendlyName + ' status=' + $device.Status
             if ($code -eq 3010) { $detail += '; restart Windows to finish' }
-          } elseif ($devices.Count -eq 0) {
-            $result = 'staged'
-            $detail = 'no 1AF4:1050 device yet; it binds on the next boot with one'
           } else {
-            throw ('pnputil exit ' + $code + ' left the 1AF4:1050 device without \#(service)')
+            $result = 'kept'
+            $detail = [string]$devices[0].Service + '; pnputil exit ' + $code
           }
           Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
         } catch {
@@ -481,11 +488,11 @@ struct HvfDisplayDriverInstallButton: View {
             if installing && !compact {
                 Text("Windows is downloading and installing the display driver (about 95 MB). You can keep using the VM.")
                     .font(.caption).foregroundColor(.secondary)
-            } else if let outcome, !compact || !outcome.leavesDriverInGuest {
+            } else if let outcome, !compact || !outcome.takesEffect {
                 Text(outcome.message)
-                    .font(.caption).foregroundColor(outcome.leavesDriverInGuest ? .green : .orange)
+                    .font(.caption).foregroundColor(outcome.takesEffect ? .green : .orange)
                     .textSelection(.enabled)
-                if outcome.leavesDriverInGuest && session.persistsLibraryPreferences {
+                if outcome.takesEffect && session.persistsLibraryPreferences {
                     Text("The new display will be available the next time you start this VM.")
                         .font(.caption).foregroundColor(.secondary)
                 }

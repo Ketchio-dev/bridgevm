@@ -64,9 +64,9 @@ struct HvfGraphics3DSetting: View {
                                       hardwareCursor: false, clock: { session.guestNow() },
                                       onInstalled: { _ in HvfDisplayDriverFlag.record3D(true, session) }) { outcome in
             working = nil
-            let next = outcome.leavesDriverInGuest && session.persistsLibraryPreferences
+            let next = outcome.takesEffect && session.persistsLibraryPreferences
                 ? " 3D graphics turns on the next time you start this VM." : ""
-            result = (outcome.message + next, outcome.leavesDriverInGuest)
+            result = (outcome.message + next, outcome.takesEffect)
         }
     }
 
