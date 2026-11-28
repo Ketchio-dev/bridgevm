@@ -106,6 +106,9 @@ impl VirtioGpu3dBackend for VenusBackend {
             if neptune {
                 self.neptune_contexts.insert(ctx_id);
             }
+            if crate::virtio_gpu_3d::capset_wakes_vcpu(flags) {
+                self.wake_contexts.insert(ctx_id);
+            }
             self.outstanding_fences.entry(ctx_id).or_default();
             true
         } else {
@@ -124,6 +127,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         }
         self.contexts.retain(|ctx| *ctx != ctx_id);
         self.neptune_contexts.remove(&ctx_id);
+        self.wake_contexts.remove(&ctx_id);
         self.outstanding_fences.remove(&ctx_id);
     }
 
@@ -582,6 +586,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             }
         }
         self.neptune_contexts.clear();
+        self.wake_contexts.clear();
         self.outstanding_fences.clear();
         self.shared.lock().unwrap().completed.clear();
     }
