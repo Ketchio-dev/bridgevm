@@ -493,10 +493,9 @@ build_installed_boot_env_args() {
         'BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=100'
       )
     fi
-    # The venus (Vulkan-passthrough) host backend needs MoltenVK loaded in
-    # process and a BAR2 sized so EDK2 can still assign it. The virgl path
-    # needs neither. Only wire these for the venus protocol; a caller-supplied
-    # value wins (venus prefix / alt MoltenVK).
+    # The venus (Vulkan-passthrough) host backend needs its render server and
+    # a BAR2 sized so EDK2 can still assign it. The virgl path needs neither.
+    # Only wire these for the venus protocol; a caller-supplied value wins.
     if [[ "$(virtio_gpu_3d_runtime_protocol)" == "venus" ]]; then
       # A packaged renderer can retain its build machine's libexec path.
       local venus_prefix="${BRIDGEVM_VENUS_PREFIX:-${BRIDGEVM_3D_DIR:-$HOME/BridgeVM/3d}/prefix}"
@@ -504,7 +503,6 @@ build_installed_boot_env_args() {
       if [[ -f "$render_server" && -x "$render_server" ]]; then
         ENV_ARGS+=("RENDER_SERVER_EXEC_PATH=$render_server")
       fi
-      ENV_ARGS+=("BRIDGEVM_VULKAN_LIB=${BRIDGEVM_VULKAN_LIB:-/opt/homebrew/lib/libMoltenVK.dylib}")
       ENV_ARGS+=("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB=${BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB:-512}")
     fi
     if [[ -n "${VIRTIO_GPU_PCI_DEVICE_ID:-}" ]]; then
