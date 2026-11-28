@@ -8,10 +8,10 @@ import Foundation
 /// the result feeds the normal payload path, which copies and seals both into the VM bundle.
 enum HvfWindowsDriverPayloadFetch {
     struct Source {
-        var url = HvfDisplayDriverInstall.archiveURL
-        var bytes = HvfDisplayDriverInstall.archiveBytes
-        var sha256 = HvfDisplayDriverInstall.archiveSHA256
-        var folder = HvfDisplayDriverInstall.archiveFolder
+        var url = HvfDisplayDriverInstall.Driver.viogpudo.archiveURL
+        var bytes = HvfDisplayDriverInstall.Driver.viogpudo.archiveBytes
+        var sha256 = HvfDisplayDriverInstall.Driver.viogpudo.archiveSHA256
+        var folder = HvfDisplayDriverInstall.Driver.viogpudo.archiveFolder
         /// `.default` follows the Mac's proxy settings; tests swap in a stub protocol.
         var configuration = URLSessionConfiguration.default
         /// The archive's file name without `.zip`, so a new pinned archive gets its own folder.

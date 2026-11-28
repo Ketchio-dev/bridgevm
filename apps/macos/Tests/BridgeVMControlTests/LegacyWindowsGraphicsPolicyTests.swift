@@ -14,7 +14,6 @@ final class LegacyWindowsGraphicsPolicyTests: XCTestCase {
 
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(config))
         XCTAssertFalse(launch.virtioGpu3d)
-        XCTAssertFalse(launch.allowsExperimental3D)
         for forbidden in ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050", "virgl"] {
             XCTAssertFalse(launch.wrapperArguments().contains(forbidden))
         }

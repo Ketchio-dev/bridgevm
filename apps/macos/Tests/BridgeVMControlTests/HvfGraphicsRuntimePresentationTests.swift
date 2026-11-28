@@ -24,7 +24,7 @@ final class HvfGraphicsRuntimePresentationTests: XCTestCase {
     func testStoppedExperimentalPolicyIsExplicitlyFuturePath() {
         let value = HvfGraphicsRuntimePresentation.classify(running: false, ownedRun3D: nil, saved3D: true)
         XCTAssertEqual(value, .nextLaunchExperimental)
-        XCTAssertEqual(value.label, "Next start · Graphics Lab · Experimental 3D")
+        XCTAssertEqual(value.label, "Next start · Experimental 3D")
     }
 
     /// The dashboard said "Graphics mode unknown" for every Windows the app itself started: it

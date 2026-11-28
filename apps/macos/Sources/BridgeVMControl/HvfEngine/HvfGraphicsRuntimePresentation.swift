@@ -20,9 +20,9 @@ enum HvfGraphicsRuntimePresentation: Equatable {
     var label: String {
         switch self {
         case .nextLaunchBasic: return "Next start · Basic display · 3D off"
-        case .nextLaunchExperimental: return "Next start · Graphics Lab · Experimental 3D"
+        case .nextLaunchExperimental: return "Next start · Experimental 3D"
         case .runningBasic: return "Current session · Basic display · 3D off"
-        case .runningExperimental: return "Current session · Graphics Lab · Experimental 3D"
+        case .runningExperimental: return "Current session · Experimental 3D"
         case .runningUnverified: return "Current session · Graphics mode unknown"
         }
     }

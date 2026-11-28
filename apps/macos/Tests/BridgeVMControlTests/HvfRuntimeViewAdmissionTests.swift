@@ -27,9 +27,9 @@ final class HvfRuntimeViewAdmissionTests: XCTestCase {
             shareGuestDir: "C:\\shared", virtioNet: false, audioEnabled: false,
             virtioGpu3d: false, nvmeBufferedIO: true,
             ctlFilePath: root.appendingPathComponent("control.ctl").path,
-            performanceRisk: .balanced, vtpmStateDir: root.appendingPathComponent("vtpm").path,
+            vtpmStateDir: root.appendingPathComponent("vtpm").path,
             swtpmBin: root.appendingPathComponent("swtpm").path, vtpmKeyID: name,
-            allowsExperimental3D: false, libraryContext: HvfLibraryLaunchContext(config: vm, rootURL: root))
+            libraryContext: HvfLibraryLaunchContext(config: vm, rootURL: root))
     }
 
     func testNonStoppedStatesRejectEditedConfigurationWithoutChangingSession() {

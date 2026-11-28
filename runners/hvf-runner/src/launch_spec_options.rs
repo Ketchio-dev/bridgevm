@@ -1,8 +1,39 @@
 //! One launch configuration builder shared by legacy and owned wire modes.
 use bridgevm_hvf_runtime::{
-    AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface,
+    AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface, VenusStack,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The 3D device, when asked for and the host 3D stack is there: the app
+/// bundle's, or for a development runner the wrapper's prefix. Without it the
+/// VM starts with its normal display instead of a 3D device that cannot draw.
+fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> Option<GpuSurface> {
+    if !args.virtio_gpu_3d {
+        return None;
+    }
+    let Some(stack) = VenusStack::find(runner, dev_prefix) else {
+        eprintln!("hvf-runner: this copy of BridgeVM doesn't include 3D graphics, so Windows starts with the standard display.");
+        return None;
+    };
+    Some(GpuSurface {
+        device_id: args.virtio_gpu_device_id.clone(),
+        stack,
+        trace_jsonl: args.gpu_trace.clone(),
+    })
+}
+
+/// scripts/run-hvf-windows-installed-boot-runner.sh's prefix.
+fn dev_prefix() -> Option<PathBuf> {
+    let var = |name| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    var("BRIDGEVM_VENUS_PREFIX")
+        .or_else(|| var("BRIDGEVM_3D_DIR").map(|dir| dir.join("prefix")))
+        .or_else(|| var("HOME").map(|home| home.join("BridgeVM/3d/prefix")))
+}
+
 pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
     let firmware = args
         .typed
@@ -19,12 +50,11 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             evidence_dir: dir.clone(),
             display_export_ms: 100,
             input_control: Some(dir.join("input.ctl")),
-            virtio_gpu_3d: args.virtio_gpu_3d.then(|| GpuSurface {
-                virgl: args.gpu_trace_protocol.as_deref() == Some("virgl"),
-                device_id: args.virtio_gpu_device_id.clone(),
-            }),
+            virtio_gpu_3d: std::env::current_exe()
+                .and_then(|exe| exe.canonicalize())
+                .ok()
+                .and_then(|runner| gpu_surface(args, &runner, dev_prefix().as_deref())),
             virtio_gpu_2d: args.virtio_gpu,
-            aggressive_performance: args.virtio_gpu_3d,
             nvme_buffered_io: args.nvme_buffered_io,
             nvme_durable_flush: args.nvme_durable_flush,
             guest_resolution: args.guest_resolution.clone(),
@@ -130,10 +160,45 @@ mod tests {
         let two_d = surfaces(&["--virtio-gpu"]);
         assert!(two_d.virtio_gpu_2d);
         assert!(two_d.virtio_gpu_3d.is_none());
+    }
+
+    /// 3D takes the stack beside the runner, and the trace only when asked for;
+    /// without the stack the VM keeps its normal display.
+    #[test]
+    fn experimental_3d_needs_the_bundled_stack_and_traces_only_on_request() {
+        let root = std::env::temp_dir().join(format!("bv-runner-3d-{}", std::process::id()));
+        let contents = root.join("BridgeVM.app/Contents");
+        let runner = contents.join("Resources/target/release/hvf-runner");
+        let parse = |flags: &[&str]| {
+            let mut argv = vec!["hvf-runner", "--launch-spec", "m.json", "--helper", "p"];
+            argv.extend(flags);
+            crate::Args::try_parse_from(argv).unwrap()
+        };
+        let three_d = parse(&["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"]);
+        let _ = std::fs::remove_dir_all(&root);
         assert!(
-            !two_d.aggressive_performance,
-            "the 3D renderer lane stays off"
+            super::gpu_surface(&three_d, &runner, None).is_none(),
+            "no stack, no 3D device"
         );
+        let stack = bridgevm_hvf_runtime::VenusStack::bundled(&contents);
+        for path in [
+            &stack.render_server,
+            &stack.dxmt,
+            &stack.moltenvk,
+            &stack.icd,
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let gpu = super::gpu_surface(&three_d, &runner, None).unwrap();
+        assert_eq!(gpu.stack, stack);
+        assert_eq!(gpu.device_id.as_deref(), Some("1050"));
+        assert!(gpu.trace_jsonl.is_none());
+        let traced = parse(&["--virtio-gpu-3d", "--gpu-trace", "/ev/gpu.jsonl"]);
+        let gpu = super::gpu_surface(&traced, &runner, None).unwrap();
+        assert_eq!(gpu.trace_jsonl.as_deref(), Some(Path::new("/ev/gpu.jsonl")));
+        assert!(super::gpu_surface(&parse(&[]), &runner, None).is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::super::GpuSurface;
+use super::super::{GpuSurface, VenusStack};
 use super::*;
 
 fn surfaces() -> DeviceSurfaces {
@@ -8,7 +8,6 @@ fn surfaces() -> DeviceSurfaces {
         input_control: None,
         virtio_gpu_3d: None,
         virtio_gpu_2d: false,
-        aggressive_performance: false,
         nvme_buffered_io: false,
         nvme_durable_flush: false,
         guest_resolution: None,
@@ -158,8 +157,9 @@ fn the_2d_display_device_adds_exactly_the_device_switch() {
 fn three_d_wins_when_both_gpu_surfaces_are_set() {
     let mut surfaces = surfaces();
     surfaces.virtio_gpu_3d = Some(GpuSurface {
-        virgl: true,
         device_id: Some("1050".to_string()),
+        stack: VenusStack::prefix("/prefix".as_ref()),
+        trace_jsonl: None,
     });
     let three_d = env(&surfaces);
     surfaces.virtio_gpu_2d = true;

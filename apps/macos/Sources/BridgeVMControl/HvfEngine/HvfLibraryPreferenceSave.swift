@@ -1,7 +1,7 @@
 import Foundation
 
 /// A library VM's runtime-view launch preferences (RAM and CPUs, clipboard sync, network, durable disk writes,
-/// microphone, display resolution, Retina resolution, Command key, shared folder, port forwards, display driver, Windows links) are saved in vm.json, so every start path (runtime view,
+/// microphone, display resolution, Retina resolution, Command key, shared folder, port forwards, display driver, 3D graphics, Windows links) are saved in vm.json, so every start path (runtime view,
 /// dashboard, native CLI, relaunch) uses them. The experimental non-library entry keeps
 /// view-local options.
 extension HvfEngineSession {
@@ -76,6 +76,7 @@ extension VMConfig {
         copy.retinaResolution = other.retinaResolution
         copy.commandKeyMode = other.commandKeyMode
         copy.virtioDisplayDriverInstalled = other.virtioDisplayDriverInstalled
+        copy.experimental3DAllowed = other.experimental3DAllowed
         copy.hardwareCursor = other.hardwareCursor
         copy.openGuestLinksOnMac = other.openGuestLinksOnMac
         copy.printToMac = other.printToMac
@@ -103,7 +104,11 @@ extension HvfEngineConfig {
         if saved.retinaResolution != previous.retinaResolution { rebound.retinaResolution = launch.retinaResolution }
         if saved.commandKeyMode != previous.commandKeyMode { rebound.commandKeyMode = launch.commandKeyMode }
         if saved.portForwards != previous.portForwards { rebound.portForwards = launch.portForwards }
-        if saved.virtioDisplayDriverInstalled != previous.virtioDisplayDriverInstalled { rebound.virtioGpu2d = launch.virtioGpu2d }
+        if saved.virtioDisplayDriverInstalled != previous.virtioDisplayDriverInstalled
+            || saved.experimental3DAllowed != previous.experimental3DAllowed {
+            rebound.virtioGpu3d = launch.virtioGpu3d
+            rebound.virtioGpu2d = launch.virtioGpu2d
+        }
         if saved.sharedFolderHostPath != previous.sharedFolderHostPath
             || saved.sharedFolderGuestPath != previous.sharedFolderGuestPath {
             rebound.shareHostDir = launch.shareHostDir

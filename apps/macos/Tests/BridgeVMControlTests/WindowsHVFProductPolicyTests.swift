@@ -107,7 +107,6 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
 
     private func assertThreeDOff(_ config: HvfEngineConfig) throws {
         XCTAssertFalse(config.virtioGpu3d)
-        XCTAssertFalse(config.allowsExperimental3D)
         let runner = config.runnerArguments(
             manifestPath: "/tmp/launch.json", runnerPath: "/tmp/runner",
             firmwareCodePath: "/tmp/code.fd", probePath: "/tmp/probe")

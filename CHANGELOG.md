@@ -6,6 +6,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- Experimental 3D graphics, per VM, in builds that include the 3D components:
+  Settings › Display › Use 3D graphics (experimental), then Install 3D Driver.
+  Windows downloads an open-source, Microsoft-signed GPU driver from GitHub
+  (about 2.7 MB) and checks it before installing. Apps may draw incorrectly;
+  turning the switch off or choosing Remove 3D Driver returns Windows to the
+  standard display from the next start.
 - Experimental 3D: with a renderer that has Direct3D forwarding (Neptune), the
   signed open-source Windows GPU driver gets it next to Vulkan, so the desktop
   and Direct3D 11 apps can use the Mac's GPU in the lab setup.

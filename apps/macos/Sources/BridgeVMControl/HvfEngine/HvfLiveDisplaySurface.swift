@@ -26,6 +26,7 @@ struct HvfLiveDisplaySurface: View {
                     HvfInputStoppedStrip(session: session)
                     HvfGuestToolsStrip(session: session)
                     HvfDisplayDriverNoticeView(session: session)
+                    HvfGraphics3DNoticeView(session: session)
                     HvfDiskSyncNoticeView(notice: session.diskSyncNotice)
                     HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
                     HvfDiskExtendNoticeView(session: session)

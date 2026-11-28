@@ -12,7 +12,6 @@ fn logged_surfaces(evidence_dir: std::path::PathBuf) -> DeviceSurfaces {
         input_control: None,
         virtio_gpu_3d: None,
         virtio_gpu_2d: false,
-        aggressive_performance: false,
         nvme_buffered_io: false,
         nvme_durable_flush: false,
         guest_resolution: None,

@@ -2,6 +2,8 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
+private let driver = HvfDisplayDriverInstall.Driver.viogpudo
+
 final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     private typealias Install = HvfDisplayDriverInstall
     private let powershell = "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
@@ -11,38 +13,42 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     }
 
     private func decodedPrepare() throws -> String {
-        XCTAssertTrue(Install.prepareCommand.hasPrefix(powershell))
-        return try XCTUnwrap(decodeUTF16(Install.prepareCommand.dropFirst(powershell.count)))
+        XCTAssertTrue(driver.prepareCommand.hasPrefix(powershell))
+        return try XCTUnwrap(decodeUTF16(driver.prepareCommand.dropFirst(powershell.count)))
     }
 
     /// Prepare locks the folders, the launch line writes install.ps1 and runs its Launch mode, the
     /// poll line runs Poll: three agent lines, each within cmd.exe's limit.
     func testPrepareLaunchAndPollAreEachOneAgentLineThatFitsCmd() throws {
-        for command in [Install.prepareCommand, Install.launchCommand, Install.pollCommand] {
+        for command in [driver.prepareCommand, driver.launchCommand, driver.pollCommand] {
             XCTAssertEqual(try HvfGuestCommand.normalizeShell(command).get(), command)
             XCTAssertTrue(command.utf8.count <= HvfClipboardPaste.maximumCommandCharacters, "\(command.utf8.count)")
             // Base64 and the fixed wrapper only: nothing cmd.exe would expand, quote or redirect.
             XCTAssertFalse(command.contains(where: { "\"%^|<>".contains($0) }))
         }
-        let parts = Install.launchCommand.components(separatedBy: "&& ")
+        let parts = driver.launchCommand.components(separatedBy: "&& ")
         XCTAssertEqual(parts.count, 2)
         let set = "set BVDRIVER_INSTALLER="
         XCTAssertTrue(parts[0].hasPrefix(set))
-        let script = try XCTUnwrap(Data(base64Encoded: String(parts[0].dropFirst(set.count))))
-        XCTAssertEqual(String(data: script, encoding: .utf8), Install.script)
+        let deflated = try XCTUnwrap(Data(base64Encoded: String(parts[0].dropFirst(set.count))))
+        let script = try (deflated as NSData).decompressed(using: .zlib) as Data
+        XCTAssertEqual(String(data: script, encoding: .utf8), driver.script)
         XCTAssertTrue(parts[1].hasPrefix(powershell))
         // No folder creation here: the folder is the one prepare has just locked.
         XCTAssertEqual(decodeUTF16(parts[1].dropFirst(powershell.count)), """
             $ErrorActionPreference = 'Stop'
             $file = Join-Path $env:ProgramData 'BridgeVM\\display-driver\\install.ps1'
-            [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($env:BVDRIVER_INSTALLER))
+            $bytes = [Convert]::FromBase64String($env:BVDRIVER_INSTALLER)
+            $inflate = New-Object IO.Compression.DeflateStream((New-Object IO.MemoryStream(, $bytes)), ([IO.Compression.CompressionMode]::Decompress))
+            $out = [IO.File]::Create($file)
+            try { $inflate.CopyTo($out) } finally { $out.Dispose() }
             & $file -Mode Launch
             """)
-        XCTAssertTrue(Install.pollCommand.hasPrefix(powershell))
-        XCTAssertEqual(decodeUTF16(Install.pollCommand.dropFirst(powershell.count)),
+        XCTAssertTrue(driver.pollCommand.hasPrefix(powershell))
+        XCTAssertEqual(decodeUTF16(driver.pollCommand.dropFirst(powershell.count)),
                        "& (Join-Path $env:ProgramData 'BridgeVM\\display-driver\\install.ps1') -Mode Poll")
         // Windows PowerShell 5.1 reads a BOM-less script in the ANSI code page.
-        XCTAssertTrue(Install.script.unicodeScalars.allSatisfy(\.isASCII))
+        XCTAssertTrue(driver.script.unicodeScalars.allSatisfy(\.isASCII))
         XCTAssertTrue(try decodedPrepare().unicodeScalars.allSatisfy(\.isASCII))
     }
 
@@ -85,14 +91,14 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
         XCTAssertEqual(HvfDisplayDriverInstall.progress(output: "BVDRIVER ready\r\n", code: 0), .running)
         XCTAssertEqual(HvfDisplayDriverInstall.progress(
             output: "BVDRIVER result=failed detail=C:\\ProgramData\\BridgeVM is a reparse point (a junction or link); remove it and install again", code: 0),
-            .finished(.init(status: .failed, detail: HvfDisplayDriverInstall.windowsFailure)))
+            .finished(.init(status: .failed, detail: HvfDisplayDriverInstall.Driver.viogpudo.windowsFailure)))
     }
 
     /// Each launch writes a new random token before it starts Run; a result counts only under that
     /// token's name and a lock only while its PID runs that token, so a stale or foreign
     /// result or lock is ignored.
     func testResultAndLockCountOnlyForThisLaunchsToken() throws {
-        let script = Install.script
+        let script = driver.script
         XCTAssertTrue(script.hasPrefix("param([ValidateSet('Launch', 'Poll', 'Run')] [string]$Mode = 'Run', [string]$Token = '')\n"))
         XCTAssertTrue(script.contains("if (Test-Path -LiteralPath $tokenFile) { $Token = [IO.File]::ReadAllText($tokenFile) }\n    $resultFile = Join-Path $dir ('result-' + $Token + '.txt')"))
         XCTAssertTrue(script.contains("if ($Mode -eq 'Poll' -and $Token -and (Test-Path -LiteralPath $resultFile)) { [IO.File]::ReadAllText($resultFile); exit }"))
@@ -106,7 +112,7 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     }
 
     func testLaunchStartsTheInstallerDetachedUnlessOneIsRunning() throws {
-        let script = Install.script
+        let script = driver.script
         XCTAssertTrue(script.contains("$dir = Join-Path $env:ProgramData 'BridgeVM\\display-driver'"))
         // The lock's PID counts only while it is still this launch's Run; a stale lock is ignored.
         XCTAssertTrue(script.contains("-Mode Run -Token ' + $Token)) {\n      'BVDRIVER running pid=' + $id\n    } elseif"))
@@ -120,13 +126,13 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     }
 
     func testPollPrintsTheResultFileElseRunningElseAFailure() {
-        let script = Install.script
+        let script = driver.script
         XCTAssertTrue(script.contains("if ($Mode -eq 'Poll' -and $Token -and (Test-Path -LiteralPath $resultFile)) { [IO.File]::ReadAllText($resultFile); exit }"))
         XCTAssertTrue(script.contains("} elseif ($Mode -eq 'Poll') {\n      Format-Result 'failed' 'the installer stopped without a result"))
     }
 
     func testRunResumesTheKeptPartialFileWithAFreshCurlRunPerAttempt() throws {
-        let script = Install.script
+        let script = driver.script
         XCTAssertTrue(script.contains("$zip = Join-Path $dir 'virtio-win.zip'"))
         XCTAssertTrue(script.contains("$curl = Join-Path $env:SystemRoot 'System32\\curl.exe'"))
         XCTAssertTrue(script.contains("while ((Get-ZipLength) -lt 94849704) {\n    $before = Get-ZipLength\n    & $curl -sS -A BridgeVM --fail --location --speed-limit 20000 --speed-time 20 --connect-timeout 30 -C '-' --stderr $log -o $zip 'https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/upstream-virtio/attestation-virtio-win-prewhql-0.1-299.zip'\n"))
@@ -142,7 +148,7 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     }
 
     func testRunChecksBothPinsBeforeExtractingOrInstalling() throws {
-        let script = Install.script
+        let script = driver.script
         XCTAssertTrue(script.contains("if ($length -ne 94849704) {"))
         XCTAssertTrue(script.contains("(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash"))
         XCTAssertTrue(script.contains("if ($hash -ne 'ff393c5338c35d1606a0108d2d818a29be48de373be7aac95b632aa5a46aead0') {"))
@@ -155,7 +161,7 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     }
 
     func testRunExtractsOnlyTheThreeDriverFilesAndInstallsThem() {
-        let script = Install.script
+        let script = driver.script
         XCTAssertTrue(script.contains("foreach ($name in 'viogpudo.inf', 'viogpudo.cat', 'viogpudo.sys') {"))
         XCTAssertTrue(script.contains("$archive.GetEntry('Win11/ARM64/' + $name)"))
         XCTAssertEqual(script.components(separatedBy: "ExtractToFile(").count - 1, 1)
@@ -165,7 +171,7 @@ final class HvfDisplayDriverInstallScriptTests: XCTestCase {
     }
 
     func testRunWritesOneWholeResultLineThenDropsTheLock() {
-        let script = Install.script
+        let script = driver.script
         XCTAssertEqual(script.components(separatedBy: "'BVDRIVER result='").count - 1, 1)
         XCTAssertTrue(script.hasSuffix("""
             $temp = Join-Path $dir ('result-' + $Token + '.tmp')
@@ -232,7 +238,7 @@ final class HvfDisplayDriverInstallProgressTests: XCTestCase {
         XCTAssertEqual(outcome("BVDRIVER result=maybe detail=x")?.status, .failed)
         XCTAssertFalse(outcome("BVDRIVER result=maybe detail=x")?.message.contains("BVDRIVER") ?? true)
         XCTAssertEqual(outcome("BVDRIVER pending")?.status, .failed)
-        XCTAssertEqual(outcome("BVDRIVER result=failed detail=Zugriff verweigert"), .init(status: .failed, detail: HvfDisplayDriverInstall.windowsFailure))
+        XCTAssertEqual(outcome("BVDRIVER result=failed detail=Zugriff verweigert"), .init(status: .failed, detail: HvfDisplayDriverInstall.Driver.viogpudo.windowsFailure))
     }
 }
 
@@ -260,7 +266,7 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
     func testRunnerRefusesWithoutWritingWhenTheAgentIsNotReady() async throws {
         let fixture = try Fixture()
         defer { fixture.remove() }
-        let reply = await Install.runInGuest(Install.launchCommand, session: fixture.session, timeout: 1)
+        let reply = await Install.runInGuest(driver.launchCommand, session: fixture.session, timeout: 1)
         XCTAssertEqual(reply.code, -1)
         XCTAssertEqual(reply.output, HvfAgentServiceGate.serviceNotStartedMessage)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.control.path))
@@ -276,17 +282,17 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
             XCTAssertTrue(timeout <= 30, "\(timeout)")
             return (replies.removeFirst(), 0)
         }, pollInterval: 0.01, timeout: 30)
-        XCTAssertEqual(sent, [Install.prepareCommand, Install.launchCommand, Install.pollCommand, Install.pollCommand])
+        XCTAssertEqual(sent, [driver.prepareCommand, driver.launchCommand, driver.pollCommand, driver.pollCommand])
         XCTAssertEqual(outcome, .init(status: .installed, detail: "Red Hat VirtIO GPU DOD controller status=OK"))
     }
 
     func testInstallStopsWaitingAtItsBound() async {
         var polls = 0
         let outcome = await Install.install(runner: { command, _ in
-            if command == Install.pollCommand { polls += 1 }
+            if command == driver.pollCommand { polls += 1 }
             return ("BVDRIVER running pid=7", 0)
         }, pollInterval: 0.02, timeout: 0.3)
-        XCTAssertEqual(outcome, Install.stillRunning)
+        XCTAssertEqual(outcome, Install.Driver.viogpudo.stillRunning())
         XCTAssertFalse(outcome.leavesDriverInGuest)
         XCTAssertGreaterThan(polls, 1)
     }
@@ -302,9 +308,9 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
             outcome = await Install.install(runner: { await Install.runInGuest($0, session: fixture.session, timeout: $1) },
                                             pollInterval: 0.01, timeout: 20)
         }
-        try await fixture.reply(to: Install.prepareCommand, with: "BVDRIVER ready", line: 1)
-        try await fixture.reply(to: Install.launchCommand, with: "BVDRIVER started pid=7", line: 2)
-        try await fixture.reply(to: Install.pollCommand, with: "BVDRIVER result=staged detail=Pilote préparé · 화면", line: 3)
+        try await fixture.reply(to: driver.prepareCommand, with: "BVDRIVER ready", line: 1)
+        try await fixture.reply(to: driver.launchCommand, with: "BVDRIVER started pid=7", line: 2)
+        try await fixture.reply(to: driver.pollCommand, with: "BVDRIVER result=staged detail=Pilote préparé · 화면", line: 3)
         let deadline = Date().addingTimeInterval(10)
         while outcome == nil, Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(outcome, .init(status: .staged, detail: "Pilote préparé · 화면"))
@@ -317,12 +323,12 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
             Install.start(
                 runner: { command, _ in
                     sent.append(command)
-                    return (command == Install.prepareCommand ? "BVDRIVER ready" : "BVDRIVER result=failed detail=pnputil exit 5", 0)
+                    return (command == driver.prepareCommand ? "BVDRIVER ready" : "BVDRIVER result=failed detail=pnputil exit 5", 0)
                 },
                 onInstalled: { _ in installed += 1 }
             ) { done.resume(returning: $0) }
         }
-        XCTAssertEqual(sent, [Install.prepareCommand, Install.launchCommand])
+        XCTAssertEqual(sent, [driver.prepareCommand, driver.launchCommand])
         XCTAssertEqual(outcome.status, .failed)
         XCTAssertEqual(installed, 0)
     }
@@ -336,8 +342,8 @@ final class HvfDisplayDriverInstallSessionTests: XCTestCase {
             sent.append(command)
             return ("BVDRIVER result=failed detail=\(refusal)\r\n", 0)
         }, pollInterval: 0.01, timeout: 30)
-        XCTAssertEqual(sent, [Install.prepareCommand])
-        XCTAssertEqual(outcome, .init(status: .failed, detail: Install.windowsFailure))
+        XCTAssertEqual(sent, [driver.prepareCommand])
+        XCTAssertEqual(outcome, .init(status: .failed, detail: Install.Driver.viogpudo.windowsFailure))
     }
 
     private struct Fixture {
@@ -409,7 +415,7 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
             XCTAssertTrue(library.hvfRuntimeDetailSession(for: latest) === session, status)
             XCTAssertNil(library.operationError, status)
             XCTAssertNil(session.displayDriverFlagMessage, status)
-            XCTAssertFalse(HvfDisplayDriverFlag.pendingVMs.contains(saved.slug), status)
+            XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug], status)
         }
     }
 
@@ -425,13 +431,13 @@ final class HvfDisplayDriverFlagTests: XCTestCase {
         probe.running = true // another process still holds the VM's disk
         session.markStopped()
         XCTAssertNil(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled)
-        XCTAssertTrue(HvfDisplayDriverFlag.pendingVMs.contains(saved.slug))
+        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], .init(displayDriver: true))
         XCTAssertNotNil(session.displayDriverFlagMessage)
 
         probe.running = false
         session.markStopped()
         XCTAssertEqual(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled, true)
         XCTAssertNil(session.displayDriverFlagMessage)
-        XCTAssertFalse(HvfDisplayDriverFlag.pendingVMs.contains(saved.slug))
+        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
     }
 }
