@@ -278,8 +278,8 @@ first.
 - Install the Homebrew packages `meson`, `ninja`, `pkgconf`, `libepoxy`,
   `molten-vk`, `vulkan-loader`, `vulkan-headers`, `openssl@3` and `zig`. Ensure
   the `python3` on your PATH can import PyYAML (`python3 -c 'import yaml'`). The
-  [renderer build script](../scripts/build-venus-host-deps.sh) checks its
-  inputs before fetching and building its pinned, patched renderer.
+  [3D host stack build script](../scripts/build-3d-host-stack.sh) checks its
+  inputs before fetching and building its pinned renderer.
 - The TPM packager requires **swtpm 0.10.1** and **libtpms 0.10.2**, installed
   under the versioned Apple-silicon Homebrew Cellar at `/opt/homebrew/Cellar`,
   with their dependency libraries and licence files. Check `swtpm --version`
@@ -300,7 +300,7 @@ git clone https://github.com/Ketchio-dev/bridgevm.git
 cd bridgevm
 export BRIDGEVM_3D_DIR="$PWD/target/native-host"
 export BRIDGEVM_VENUS_PREFIX="$BRIDGEVM_3D_DIR/prefix"
-scripts/build-venus-host-deps.sh
+scripts/build-3d-host-stack.sh --renderer-only
 scripts/verify-venus-native-artifacts.sh
 scripts/build-pinned-wimlib-runtime.sh --output "$PWD/target/wimlib-runtime"
 apps/macos/scripts/package-hvf-control-app.sh \
@@ -309,11 +309,18 @@ apps/macos/scripts/package-hvf-control-app.sh \
 open target/BridgeVM.app
 ```
 
-The two exported paths must agree: the renderer builder installs below
-`BRIDGEVM_3D_DIR`, while the Rust linker reads `BRIDGEVM_VENUS_PREFIX`. The
+The builder keeps its sources and build trees below `BRIDGEVM_3D_DIR` and
+installs into `BRIDGEVM_VENUS_PREFIX`, which the Rust linker reads. The
 packager always builds the Windows HVF probe with its `venus` feature and
 bundles the renderer libraries, including for a 3D-off guest. These are host
 build dependencies; 3D acceleration is excluded from General Preview and v1.
+
+For 3D development, run the builder without `--renderer-only`. It then also
+builds LLVM 15.0.7, DXMT and MoltenVK, which needs `cmake` and Xcode with its
+Metal toolchain (`xcodebuild -downloadComponent MetalToolchain` installs it).
+Packaging with `BRIDGEVM_BUNDLE_3D_STACK=1` adds the render server, DXMT and
+MoltenVK to that development build. Release builds never carry them: DXMT is
+LGPL-licensed, and shipping it publicly is an operator licensing decision.
 
 The [wimlib builder](../scripts/build-pinned-wimlib-runtime.sh) downloads the
 pinned wimlib source, checks its SHA-256 and builds the `wimlib-imagex` helper

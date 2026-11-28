@@ -80,7 +80,7 @@ jobs:
           swift_build=false
           printf '%s\n' "$files" | grep -qE '^(apps/macos/|\.github/workflows/ci\.yml$|scripts/(generate-xctest-manifest\.py|run-xctest-shim-suites?\.sh|swift-testing-toolchain\.sh|xctest-swiftc\.sh)$)' && swift_build=true
           venus=false
-          printf '%s\n' "$files" | grep -qE '^(crates/bridgevm-hvf/(src/|build\.rs$|Cargo\.toml$)|tools/venus-host-probe/|Cargo\.(toml|lock)$|scripts/.*(venus|virgl)|scripts/patches/|\.github/workflows/ci\.yml$)' && venus=true
+          printf '%s\n' "$files" | grep -qE '^(crates/bridgevm-hvf/(src/|build\.rs$|Cargo\.toml$)|tools/venus-host-probe/|Cargo\.(toml|lock)$|scripts/.*(venus|virgl|3d-host-stack)|scripts/patches/|\.github/workflows/ci\.yml$)' && venus=true
           printf 'rust=%s\nrust_build=%s\nhost_contracts=%s\nswift=%s\nswift_build=%s\nvenus=%s\n' "$rust" "$rust_build" "$host_contracts" "$swift" "$swift_build" "$venus" | tee -a "$GITHUB_OUTPUT"
 
   fmt:
@@ -184,25 +184,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
         with:
           key: venus-native
-      - name: Cache patched virglrenderer
-        id: virgl-cache
+      - name: Cache the pinned renderer
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bridgevm-3d
-          key: virgl-macos-15-arm64-2a173ee-${{ hashFiles('scripts/build-venus-host-deps.sh', 'scripts/patches/virglrenderer-macos-venus.patch') }}
+          key: virgl-macos-15-arm64-dd0652b-${{ hashFiles('scripts/build-3d-host-stack.sh') }}
+      # molten-vk and vulkan-loader are the Vulkan driver the host probe runs on.
       - name: Install Venus build dependencies
         run: |
           brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers
           python3 -m pip install --break-system-packages pyyaml
-      - name: Build patched virglrenderer
-        if: steps.virgl-cache.outputs.cache-hit != 'true'
-        run: scripts/build-venus-host-deps.sh
+      - name: Build the pinned renderer
+        run: scripts/build-3d-host-stack.sh --renderer-only
       - name: Verify native Venus artifacts
         run: scripts/verify-venus-native-artifacts.sh
-      - name: Verify sampler typing and integer source negation
-        run: |
-          scripts/check-virgl-buffer-sampler.sh
-          scripts/check-virgl-buffer-sampler.sh virgl-integer-negate-translate
       - name: Link and test Venus support
         run: cargo test -p bridgevm-hvf --lib --features venus --locked
       - name: Run Venus host probe
@@ -353,8 +348,6 @@ jobs:
         run: python3 scripts/check-doc-references.py
       - name: attribution and known-defect disclosure are intact
         run: bash scripts/check-attribution-honesty.sh
-      - name: the virgl integer-attribute rule stays provenance-scoped
-        run: bash scripts/check-virgl-integer-attributes.sh
       - name: HVF Windows Coherence protocol
         run: bash scripts/check-hvf-windows-coherence-protocol.sh
       - name: the gate scripts themselves are free of the enforced defect classes

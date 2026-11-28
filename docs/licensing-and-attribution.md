@@ -34,9 +34,10 @@ original. Name the API or specification instead.
 | --- | --- | --- |
 | BridgeVM-owned implementation | HVF lifecycle, memory map, PCIe/MMIO dispatch, GIC, NVMe, xHCI, virtio transports, ACPI/SMBIOS generators | Apache-2.0 source in this repository; behavior is justified by public specifications, declared contracts and BridgeVM evidence |
 | Required compatibility ABI | QEMU `virt` machine contract, `qemu,fw-cfg-mmio`, `QEMU`/`QEMU CFG` protocol literals | Names and byte values remain where bundled firmware requires interoperability; isolated in the machine contract and `fwcfg.rs`, not treated as source provenance |
-| Product-bundled modified third-party component | virglrenderer; TianoCore EDK2 secure firmware | Upstream licences and copyright retained; exact local patches, pinned revisions and patch digests remain visible |
+| Product-bundled modified third-party component | TianoCore EDK2 secure firmware | Upstream licences and copyright retained; exact local patches, pinned revisions and patch digests remain visible |
+| Unmodified pinned host 3D stack | virglrenderer (all builds); DXMT, LLVM inside DXMT, MoltenVK (development builds with `BRIDGEVM_BUNDLE_3D_STACK=1` only) | Built from exact upstream commits by `scripts/build-3d-host-stack.sh`; licence texts under `docs/licenses/` |
 | Graphics Lab modified component | Mesa Windows UMD | Absent from the General Preview; CI artifacts carry the upstream licence overview, complete licence archive, patch files and modification record |
-| Internal-only modified component | DXVK relaxation; virglrenderer draw probes | Used only for private live validation or diagnostics; no patched binary is shipped or uploaded as a public CI artifact |
+| Internal-only modified component | DXVK relaxation | Used only for private live validation or diagnostics; no patched binary is shipped or uploaded as a public CI artifact |
 | Other unmodified third-party component | swtpm/libtpms, dynamically linked support libraries and unmodified guest payloads | Kept outside BridgeVM-owned code and distributed only with the licences and notices recorded in `THIRD-PARTY-NOTICES.md` |
 | External compatibility executable | user-installed `qemu-system-*` | Launched only by the Compatibility Engine; not linked, embedded or redistributed by BridgeVM |
 
@@ -57,12 +58,12 @@ licence SHA-256 and patch SHA-256. The deterministic registry check fails on
 an unregistered patch, a missing patch, an unrecognised scope, a stale digest
 or a missing licence text.
 
-Two patched results are product-bundled: virglrenderer and the secure TianoCore
-EDK2 firmware. Two Mesa patches feed only the Windows UMD CI/Graphics Lab
+One patched result is product-bundled: the secure TianoCore EDK2 firmware. The
+host renderer is built unpatched from a pinned commit. Two Mesa patches feed only the Windows UMD CI/Graphics Lab
 artifact. One shared packager keeps its per-file licence archive, the unmodified
 virtio-win KMD licence, both patches and a digest-bound modification record in
-the CI, staged and finalized package. The DXVK relaxation and older
-virglrenderer draw probes remain internal-validation-only. Keeping these
+the CI, staged and finalized package. The DXVK relaxation remains
+internal-validation-only. Keeping these
 categories separate prevents an internal experiment from silently becoming a
 product dependency.
 
@@ -81,8 +82,11 @@ with the adjacent build receipt.
   embedded or shipped, so no QEMU obligation attaches to the distribution.
 - **Apple D3DMetal / Game Porting Toolkit.** Its licence prohibits
   redistribution and non-evaluation use.
-- **DXMT.** Not currently shipped. If a future release bundles it, LGPL requires
-  it to remain a separate dynamic library with its source published.
+- **DXMT in release builds.** Development builds carry DXMT, the render server
+  and MoltenVK only when packaged with `BRIDGEVM_BUNDLE_3D_STACK=1`; release
+  packaging never sets it. Shipping DXMT publicly is an operator licensing
+  decision. If made, LGPL requires it to remain a separate dynamic library with
+  its source offered.
 
 ## Copyleft and linkage
 
@@ -93,15 +97,18 @@ Nothing in the current closure is copyleft.
 
 The LGPL components that do ship are the swtpm dependency closure. Each is a
 separate `.dylib` under `Contents/Frameworks/`, linked dynamically so a user can
-replace it, which is what LGPL requires.
+replace it, which is what LGPL requires. A development build with the 3D stack
+adds DXMT the same way: a separate `libdxmt-native.dylib` that the render server
+loads by name. LLVM is statically linked inside DXMT under its permissive
+Apache-2.0 WITH LLVM-exception licence.
 
 ## How this is enforced
 
 | Check | What it proves | Needs |
 | --- | --- | --- |
 | `scripts/check-attribution-honesty.sh` | The notices file still answers the provenance and guest-OS questions; no tracked OS image; no source or document claims derivation from another VMM; promised licence texts exist; `deny.toml` admits no copyleft licence | the tree |
-| `scripts/check-third-party-patch-registry.sh` | Every tracked patch has exactly one scope, exact upstream revision, licence text, licence digest and patch digest; notices and licensing guidance link the registry | the tree |
-| `scripts/verify-app-third-party-notices.sh` | The bundled licence and notices match the repository byte for byte; every LGPL dylib is a separate Mach-O with a proven dynamic consumer; no static archives; the Rust inventory and licence-text bundle agree | a built `.app` |
+| `scripts/check-third-party-patch-registry.sh` | Every tracked patch has exactly one scope, exact upstream revision, licence text, licence digest and patch digest; notices and licensing guidance link the registry; the notices name every commit the 3D stack build pins | the tree |
+| `scripts/verify-app-third-party-notices.sh` | The bundled licence and notices match the repository byte for byte; every LGPL dylib is a separate Mach-O with a proven dynamic consumer; a bundled 3D stack carries its licence texts and keeps DXMT a separate runtime-loaded dylib; no static archives; the Rust inventory and licence-text bundle agree | a built `.app` |
 | `cargo deny check` | Every dependency licence is on the permissive allowlist | the lockfile |
 | `scripts/verify-rust-dependency-inventory.sh` and `scripts/verify-rust-license-bundle.sh` | The shipped inventory and licence texts cover the same package set | a generated inventory |
 

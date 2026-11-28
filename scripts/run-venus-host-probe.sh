@@ -12,12 +12,6 @@ if [[ -z "$server_path" ]]; then
     break
   done < <(find "$BRIDGEVM_VENUS_PREFIX" -name virgl_render_server -type f -perm -111 -print 2>/dev/null)
 fi
-if [[ -z "$server_path" ]]; then
-  candidate="$BRIDGEVM_3D_DIR/virglrenderer/build-venus/server/virgl_render_server"
-  if [[ -x "$candidate" ]]; then
-    server_path="$candidate"
-  fi
-fi
 if [[ -z "$server_path" || ! -x "$server_path" ]]; then
   printf 'FAIL: could not find executable virgl_render_server\n' >&2
   exit 1

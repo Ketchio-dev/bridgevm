@@ -58,6 +58,24 @@ do
   }
   printf 'lgpl_dynamic_link=%s consumer=%s\n' "$lgpl_lib" "$consumer"
 done
+# Development builds packaged with BRIDGEVM_BUNDLE_3D_STACK=1 also carry the
+# render server, DXMT and MoltenVK. DXMT is LGPL: it must stay a separate dylib
+# that the render server loads by name at runtime.
+if [[ -e "$APP/Contents/Helpers/virgl_render_server" ]]; then
+  for license in DXMT-LGPL-2.1-or-later.txt LLVM-Apache-2.0-WITH-LLVM-exception.txt \
+    MoltenVK-Apache-2.0.txt directx-native-Apache-2.0.txt; do
+    [[ -s "$resources/licenses/$license" ]] || {
+      echo "bundled 3D stack license is missing: $license" >&2
+      exit 1
+    }
+  done
+  if [[ ! -f "$frameworks/libdxmt-native.dylib" || -L "$frameworks/libdxmt-native.dylib" ]] ||
+    ! grep -aqF libdxmt-native.dylib "$APP/Contents/Helpers/virgl_render_server"; then
+    echo "LGPL component is not a replaceable, runtime-loaded dylib: libdxmt-native.dylib" >&2
+    exit 1
+  fi
+  printf 'lgpl_dynamic_load=libdxmt-native.dylib consumer=Helpers/virgl_render_server\n'
+fi
 printf 'notice_sha256=%s\n' "$(shasum -a 256 "$notice" | awk '{ print $1 }')"
 printf 'framework_count=%s\n' "$(find "$frameworks" -maxdepth 1 -type f -name '*.dylib' | wc -l | tr -d ' ')"
 echo 'third_party_notice_gate=pass'

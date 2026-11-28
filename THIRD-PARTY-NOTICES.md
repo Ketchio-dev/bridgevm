@@ -34,17 +34,18 @@ patch inventory. It records every tracked patch, exact upstream revision,
 licence, licence-text and patch digests, and one of three distribution scopes:
 
 - `product-bundled`: the patched result is present in a shipped app or firmware
-  image. This applies to the main virglrenderer patch and the TianoCore EDK2 TPM
-  PPI patch.
+  image. This applies to the TianoCore EDK2 firmware patches.
 - `graphics-lab-artifact`: the patched result may appear in the Windows UMD CI
   artifact or Graphics Lab package, but is absent from the General Preview.
   This applies to the two Mesa patches.
 - `internal-validation-only`: the patch is retained for diagnostics or live
   validation and is not applied to a product or public CI binary. This applies
-  to the DXVK relaxation patch and the older virglrenderer draw-probe patch.
+  to the DXVK relaxation patch.
 
 The product firmware build receipt contains the exact EDK2 patch digest. The
-product renderer build applies only the registered main virglrenderer patch.
+host 3D stack (virglrenderer, DXMT, LLVM, MoltenVK) carries no BridgeVM patch:
+`scripts/build-3d-host-stack.sh` builds each component unmodified from the
+pinned upstream commit listed below and refuses any other checkout.
 The Windows UMD CI artifact and every staged/finalized Graphics Lab package
 carry Mesa's upstream licence overview, a complete upstream `licenses/`
 archive, the exact virtio-win driver licence, the two BridgeVM patches and a
@@ -54,9 +55,11 @@ digest-bound modification record beside the resulting binaries.
 
 | Component | License | Linkage | Obligation |
 |---|---|---|---|
-| virglrenderer (freedesktop.org, with the registered product patch) | MIT | dynamic library (`libvirglrenderer.dylib`), loaded by the VMM process | ship license text, keep copyright notices and the visible patch |
-| MoltenVK (KhronosGroup) | Apache-2.0 | dynamic library loaded at runtime (`BRIDGEVM_VULKAN_LIB`, default `/opt/homebrew/lib/libMoltenVK.dylib`); not distributed in-app by default | if bundled: ship LICENSE + NOTICE |
-| Vulkan-Headers / venus protocol headers | Apache-2.0 / MIT | build-time headers | none beyond notice |
+| virglrenderer with Venus and Neptune (upstream `https://github.com/utmapp/virglrenderer` at `dd0652b13e589c4c124ea79123a3adcd85173f4f`, unmodified) | MIT | dynamic library (`libvirglrenderer.dylib`), loaded by the VMM process; its `virgl_render_server` helper is bundled only in development builds packaged with `BRIDGEVM_BUNDLE_3D_STACK=1` | ship license text, keep copyright notices |
+| DXMT, Direct3D 11 on Metal (upstream `https://github.com/utmapp/dxmt` at `1fe2e752c98207518a99c9322482f63ebb9f0232` with its submodules, unmodified; Copyright Feifan He for CodeWeavers; includes Microsoft's DXBCParser, MIT, and directx-native, Apache-2.0) | LGPL-2.1-or-later | separate dynamic library (`libdxmt-native.dylib`) that the render server loads by name at runtime; bundled only in development builds packaged with `BRIDGEVM_BUNDLE_3D_STACK=1`, absent from release builds | ship the LGPL text and notices (`docs/licenses/DXMT-LGPL-2.1-or-later.txt`), keep it a separate replaceable dylib, offer the corresponding source (the pinned upstream revision) |
+| LLVM 15.0.7 (upstream `llvmorg-15.0.7`, `8dfdcc7b7bf66834a761bd8de445840ef68e4d1a`) | Apache-2.0 WITH LLVM-exception | static libraries linked inside `libdxmt-native.dylib` (DXMT's shader converter); never shipped on their own | ship the licence text beside DXMT |
+| MoltenVK (upstream `https://github.com/utmapp/MoltenVK` at `b5680e33d7dca891667adea0b4c35ffe905d1a66`, unmodified; includes SPIRV-Cross and SPIRV-Tools, Apache-2.0, and cereal, BSD-3-Clause) | Apache-2.0 | dynamic library loaded at runtime by the render server; bundled (`libMoltenVK.dylib` plus `Resources/vulkan/icd.d/MoltenVK_icd.json`) only in development builds packaged with `BRIDGEVM_BUNDLE_3D_STACK=1`; other builds use the host's own Vulkan driver | if bundled: ship the licence texts (`docs/licenses/MoltenVK-Apache-2.0.txt`) |
+| Vulkan-Headers / venus protocol headers / directx-native headers | Apache-2.0 / MIT / Apache-2.0 | build-time headers | none beyond notice |
 | Locked Rust crate dependencies | licenses recorded per package (permissive allowlist enforced by `deny.toml`) | statically linked into BridgeVM executables as permitted by each package license | ship the generated `rust-dependencies.tsv` inventory and applicable attribution |
 | swtpm + libtpms (vTPM) | BSD-3-Clause | bundled helper binary + dylibs | ship license text |
 | wimlib-imagex 1.14.5 | GPL-3.0-or-later | separately executed bundled command-line helper; not linked into BridgeVM | ship the exact GPL text, complete corresponding source archive and build recipe beside the binary; preserve the user's right to replace and redistribute it |
@@ -101,14 +104,16 @@ path is a developer convenience that is excluded by `.gitignore`.
   the user installs themselves; no QEMU code is linked, embedded, or shipped in
   any BridgeVM artifact, so no QEMU licence obligation attaches to the
   distribution.
-- **DXMT (LGPL-2.1+)**: not currently shipped. If a future release bundles it
-  for the D3D11-on-Metal host renderer, it must remain a separate dynamic
-  library with its source (including modifications) published, per LGPL.
+- **DXMT (LGPL-2.1+) in release builds**: release packaging leaves
+  `BRIDGEVM_BUNDLE_3D_STACK` unset, so no public artifact carries DXMT, the
+  render server or MoltenVK. Shipping DXMT in a public build, with its source
+  offer, is an operator licensing decision that has not been made.
 
 All LGPL components above are shipped ONLY as separate `.dylib` files under
 `Contents/Frameworks/`; BridgeVM binaries link them dynamically (verify with
-`otool -L`), so relinking/replacement by the user is possible as LGPL
-requires. No LGPL code is statically linked into BridgeVM binaries.
+`otool -L`) or, for DXMT, load them by name at runtime, so relinking/replacement
+by the user is possible as LGPL requires. No LGPL code is statically linked
+into BridgeVM binaries.
 
 ## Verification
 
@@ -117,7 +122,8 @@ explained in [`docs/licensing-and-attribution.md`](docs/licensing-and-attributio
 
 - Host linkage is audited with `scripts/verify-app-third-party-notices.sh`:
   every LGPL library must be a separate `.dylib` and have a dynamic consumer
-  visible in `otool -L`; static archives are rejected.
+  visible in `otool -L` (a bundled DXMT must be named by the render server that
+  loads it); static archives are rejected.
 - The standalone wimlib helper is audited with
   `scripts/verify-bundled-wimlib-runtime.sh`: its signed binary, version,
   system-only dynamic dependencies, GPL text, exact source archive and build

@@ -47,11 +47,6 @@ while IFS=$'\t' read -r patch_file component revision license scope output licen
       expected_license=BSD-2-Clause-Patent
       expected_scope=product-bundled
       expected_license_text=crates/bridgevm-hvf/firmware/edk2-licenses.txt ;;
-    scripts/patches/virglrenderer-macos-venus.patch)
-      expected_revision=2a173eef8c044abeddd2a9e842f52659bedd5376
-      expected_license=MIT
-      expected_scope=product-bundled
-      expected_license_text=docs/licenses/virglrenderer-MIT.txt ;;
     scripts/patches/virtio-win-mesa-*.patch)
       expected_revision=cb531c440ff34a9c6334859dda0848132be49ec3
       expected_license=MIT
@@ -62,11 +57,6 @@ while IFS=$'\t' read -r patch_file component revision license scope output licen
       expected_license=Zlib
       expected_scope=internal-validation-only
       expected_license_text=docs/licenses/DXVK-zlib.txt ;;
-    scripts/patches/virglrenderer-macos-venus-bv-draw-probes.patch)
-      expected_revision=2a173eef8c044abeddd2a9e842f52659bedd5376
-      expected_license=MIT
-      expected_scope=internal-validation-only
-      expected_license_text=docs/licenses/virglrenderer-MIT.txt ;;
     *)
       fail "tracked patch has no independent classification rule: $patch_file"
       continue ;;
@@ -95,10 +85,14 @@ while IFS=$'\t' read -r patch_file component revision license scope output licen
 done < <(tail -n +2 "$registry")
 
 # Scope must agree with the build graph, not merely with prose.
-grep -qF 'virglrenderer-macos-venus.patch' scripts/build-venus-host-deps.sh ||
-  fail "the product renderer build is not bound to its registered patch"
-grep -qF '2a173eef8c044abeddd2a9e842f52659bedd5376' scripts/build-venus-host-deps.sh ||
-  fail "the product renderer build is not pinned to the registered revision"
+# The host 3D stack is built unpatched from pinned commits; the notices must
+# name the same commits the build checks out.
+for pin in VIRGL_COMMIT DXMT_COMMIT MOLTENVK_COMMIT LLVM_COMMIT; do
+  commit="$(sed -n "s/^readonly $pin=\([0-9a-f]\{40\}\).*/\1/p" scripts/build-3d-host-stack.sh)"
+  [[ -n "$commit" ]] || { fail "scripts/build-3d-host-stack.sh does not pin $pin"; continue; }
+  grep -qF "$commit" THIRD-PARTY-NOTICES.md ||
+    fail "THIRD-PARTY-NOTICES.md does not name the built $pin $commit"
+done
 grep -qF '0001-armvirt-process-tpm-ppi.patch' scripts/build-hvf-edk2-secure-firmware.sh ||
   fail "the product firmware build is not bound to its registered patch"
 grep -qF 'b03a21a63e3bd001f52c527e5a57feddb53a690b' scripts/build-hvf-edk2-secure-firmware.sh ||
