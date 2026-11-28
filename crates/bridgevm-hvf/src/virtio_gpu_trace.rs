@@ -1,19 +1,29 @@
 use std::{
     fmt,
     fs::{File, OpenOptions},
-    io::Write,
+    io::{BufWriter, Write},
     path::Path,
+    time::{Duration, Instant},
 };
+
+/// A file trace keeps records in memory, off the vCPU's write path, until
+/// this much is buffered, a record or a vCPU exit finds the oldest one this
+/// old (`flush_if_stale`), the final report flushes it, or the recorder drops.
+/// Every reader of the file reads it after the VMM has exited.
+const BUFFER_BYTES: usize = 64 * 1024;
+const FLUSH_AFTER: Duration = Duration::from_millis(250);
 
 pub(crate) struct VirtioGpuTraceRecorder {
     sink: Option<TraceSink>,
     seq: u64,
     line_scratch: String,
+    /// When the oldest record not yet flushed to the file was written.
+    unflushed_since: Option<Instant>,
 }
 
 enum TraceSink {
     Stdout,
-    File(File),
+    File(BufWriter<File>),
 }
 
 impl fmt::Debug for VirtioGpuTraceRecorder {
@@ -44,6 +54,7 @@ impl VirtioGpuTraceRecorder {
                 sink: Some(TraceSink::Stdout),
                 seq: 0,
                 line_scratch: String::new(),
+                unflushed_since: None,
             },
             Ok(value) if !value.trim().is_empty() && !trace_falsey(&value) => Self::file(value),
             _ => Self::disabled(),
@@ -55,6 +66,7 @@ impl VirtioGpuTraceRecorder {
             sink: None,
             seq: 0,
             line_scratch: String::new(),
+            unflushed_since: None,
         }
     }
 
@@ -65,9 +77,13 @@ impl VirtioGpuTraceRecorder {
             .open(path.as_ref())
         {
             Ok(file) => Self {
-                sink: Some(TraceSink::File(file)),
+                sink: Some(TraceSink::File(BufWriter::with_capacity(
+                    BUFFER_BYTES,
+                    file,
+                ))),
                 seq: 0,
                 line_scratch: String::new(),
+                unflushed_since: None,
             },
             Err(error) => {
                 eprintln!(
@@ -104,12 +120,34 @@ impl VirtioGpuTraceRecorder {
         match self.sink.as_mut().unwrap() {
             TraceSink::Stdout => {
                 print!("{}", self.line_scratch);
+                return;
             }
             TraceSink::File(file) => {
                 let _ = file.write_all(self.line_scratch.as_bytes());
-                let _ = file.flush();
             }
         }
+        match self.unflushed_since {
+            None => self.unflushed_since = Some(Instant::now()),
+            Some(_) => self.flush_if_stale(),
+        }
+    }
+
+    /// Flush when the oldest buffered record is `FLUSH_AFTER` old; cheap
+    /// enough for every vCPU exit.
+    pub(crate) fn flush_if_stale(&mut self) {
+        if self
+            .unflushed_since
+            .is_some_and(|since| since.elapsed() >= FLUSH_AFTER)
+        {
+            self.flush();
+        }
+    }
+
+    pub(crate) fn flush(&mut self) {
+        if let Some(TraceSink::File(file)) = self.sink.as_mut() {
+            let _ = file.flush();
+        }
+        self.unflushed_since = None;
     }
 }
 
@@ -217,6 +255,59 @@ mod tests {
         let _ = std::fs::remove_file(path);
         assert_eq!(contents.lines().count(), 2);
         assert!(contents.contains("\"event\":\"second\""));
+    }
+
+    #[test]
+    fn file_records_are_buffered_and_all_arrive_in_order_after_drop() {
+        let path = std::env::temp_dir().join(format!(
+            "bridgevm-virtio-gpu-trace-buffered-{}-{}.jsonl",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let mut recorder = VirtioGpuTraceRecorder::test_file(&path);
+        recorder.record("command", ",\"n\":1");
+        let read = || std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            read(),
+            "",
+            "a record waits in memory, not on the vCPU's write"
+        );
+        // More than the buffer holds: the overflow reaches the file meanwhile.
+        let records = 3 * BUFFER_BYTES / 40;
+        for n in 2..=records {
+            recorder.record("command", format!(",\"n\":{n}"));
+        }
+        assert!(!read().is_empty());
+        drop(recorder);
+
+        let contents = read();
+        let _ = std::fs::remove_file(&path);
+        let lines: Vec<&str> = contents.lines().collect();
+        assert_eq!(lines.len(), records);
+        for (index, line) in lines.iter().enumerate() {
+            let seq = index + 1;
+            assert!(line.starts_with(&format!("{{\"seq\":{seq},")), "{line}");
+            assert!(line.contains(&format!("\"n\":{seq} ")), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_stale_record_reaches_the_file_without_another_record() {
+        let path = std::env::temp_dir().join(format!(
+            "bridgevm-virtio-gpu-trace-stale-{}-{}.jsonl",
+            std::process::id(),
+            unique_suffix()
+        ));
+        let mut recorder = VirtioGpuTraceRecorder::test_file(&path);
+        recorder.record("command", "");
+        recorder.flush_if_stale();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "", "still fresh");
+        recorder.unflushed_since = Instant::now().checked_sub(FLUSH_AFTER);
+        recorder.flush_if_stale();
+        let contents = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(contents.lines().count(), 1);
+        assert!(recorder.unflushed_since.is_none());
     }
 
     fn unique_suffix() -> u128 {

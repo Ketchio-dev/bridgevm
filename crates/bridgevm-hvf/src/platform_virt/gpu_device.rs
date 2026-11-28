@@ -213,7 +213,15 @@ impl VirtPlatform {
             dev.service_deferred_3d_scanout();
             dev.drain_host_vblank(mem);
             dev.drain_completed_fences(mem);
+            dev.gpu.trace.flush_if_stale();
             self.flush_virtio_gpu_pending_msix();
+        }
+    }
+
+    /// Write the virtio-gpu trace's buffered records to its file.
+    pub fn flush_virtio_gpu_trace(&mut self) {
+        if let Some(dev) = self.virtio_gpu.as_mut() {
+            dev.gpu.trace.flush();
         }
     }
 }
