@@ -6,6 +6,10 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- Experimental 3D: with a renderer that has Direct3D forwarding (Neptune), the
+  signed open-source Windows GPU driver gets it next to Vulkan, so the desktop
+  and Direct3D 11 apps can use the Mac's GPU in the lab setup.
+
 - A running VM uses about 190 MB less memory. The 3 MiB firmware no longer
   fills a 64 MiB region, and the UEFI variable file is read straight into the
   flash device instead of through two 64 MiB copies that stayed resident

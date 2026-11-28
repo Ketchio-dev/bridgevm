@@ -93,10 +93,11 @@ extern "C" fn write_context_fence(cookie: *mut c_void, ctx_id: u32, ring_idx: u3
     });
 }
 
+/// Returns the protocol and whether Neptune (capset 7) came up with it.
 pub(crate) fn init_renderer(
     shared: Arc<Mutex<VenusShared>>,
     protocol: VirtioGpuRendererProtocol,
-) -> Result<VirtioGpuRendererProtocol, String> {
+) -> Result<(VirtioGpuRendererProtocol, bool), String> {
     // virglrenderer stores the callback cookie process-globally. Leak one Arc
     // clone so the raw cookie remains stable for callbacks until process exit.
     let cookie = Arc::into_raw(shared) as *mut c_void;
@@ -128,10 +129,23 @@ pub(crate) fn init_renderer(
         get_server_fd: None,
         get_egl_display: None,
     }));
-    let flags = protocol.init_flags();
-    let ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
+    let neptune_capset_size = match protocol {
+        VirtioGpuRendererProtocol::Venus => renderer_cap_set(VIRTIO_GPU_CAPSET_NEPTUNE).1,
+        VirtioGpuRendererProtocol::Virgl => 0,
+    };
+    let mut flags = protocol.init_flags_for(neptune_capset_size);
+    let mut ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
+    if ret != 0 && flags & VIRGL_RENDERER_NEPTUNE != 0 {
+        // A failed init cleans up, so the renderer can start again without
+        // Neptune and keep Vulkan.
+        eprintln!(
+            "virtio-gpu: Direct3D forwarding is off because the renderer failed to start it (ret={ret}); continuing with Vulkan only."
+        );
+        flags = protocol.init_flags();
+        ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
+    }
     if ret == 0 {
-        Ok(protocol)
+        Ok((protocol, flags & VIRGL_RENDERER_NEPTUNE != 0))
     } else {
         Err(format!(
             "virgl_renderer_init protocol={} flags=0x{flags:x} failed ret={ret}; resp_err={VIRTIO_GPU_RESP_ERR_UNSPEC:#x}",
@@ -338,6 +352,12 @@ pub(crate) fn set_env_defaults() {
         );
     }
     append_env_default_path("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib");
+    // Neptune's supported backend is the native arm64 DXMT one; D3DMetal
+    // cannot ship with the app. The render server picks the worker slice,
+    // and the capset its feature bits, from this variable.
+    if env::var_os("NPT_BACKEND").is_none() {
+        env::set_var("NPT_BACKEND", "dxmt");
+    }
 }
 
 pub(crate) fn append_env_default_path(key: &str, value: &str) {

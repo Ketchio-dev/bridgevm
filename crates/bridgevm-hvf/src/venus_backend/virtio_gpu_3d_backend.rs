@@ -2,47 +2,15 @@
 use super::*;
 
 use std::{
-    collections::BTreeMap,
     ffi::CString,
     os::raw::{c_int, c_void},
     ptr,
-    sync::{Mutex, OnceLock},
 };
 
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
     Submit3dResult, Transfer3dArgs, VirtioGpu3dBackend,
 };
-
-/// `BRIDGEVM_TRACE_VENUS_START=1`: print an FFI capset probe only when its
-/// result changed since the last probe of that capset id. `capset_count()`
-/// runs on every guest config read, so the interesting signal is the value
-/// (especially the venus capset flipping 0 -> nonzero after renderer init, or
-/// staying 0 at KMD config-read time), not the poll itself.
-pub(crate) fn venus_start_trace_capset_count_changed(
-    capset_id: u32,
-    max_version: u32,
-    max_size: u32,
-) -> bool {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    if !crate::virtio_gpu_trace::venus_start_trace_enabled() {
-        return false;
-    }
-    static LAST: OnceLock<Mutex<BTreeMap<u32, (u32, u32)>>> = OnceLock::new();
-    let last = LAST.get_or_init(|| Mutex::new(BTreeMap::new()));
-    static PROBES: AtomicU64 = AtomicU64::new(0);
-    PROBES.fetch_add(1, Ordering::Relaxed);
-    let mut last = match last.lock() {
-        Ok(guard) => guard,
-        Err(_) => return false,
-    };
-    let value = (max_version, max_size);
-    if last.get(&capset_id) == Some(&value) {
-        return false;
-    }
-    last.insert(capset_id, value);
-    true
-}
 
 pub(crate) fn venus_start_trace_ffi_reject(what: &str, capset_id: u32, version: u32, reason: &str) {
     if crate::virtio_gpu_trace::venus_start_trace_enabled() {
@@ -54,55 +22,15 @@ pub(crate) fn venus_start_trace_ffi_reject(what: &str, capset_id: u32, version: 
 
 impl VirtioGpu3dBackend for VenusBackend {
     fn capset_count(&self) -> u32 {
-        host_gl::rebind_last_context();
-        let capset_ids: &[u32] = match self.protocol {
-            VirtioGpuRendererProtocol::Venus => &[
-                VIRTIO_GPU_CAPSET_VENUS,
-                VIRTIO_GPU_CAPSET_VIRGL,
-                VIRTIO_GPU_CAPSET_VIRGL2,
-            ],
-            VirtioGpuRendererProtocol::Virgl => {
-                &[VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2]
-            }
-        };
-        let count = capset_ids
-            .iter()
-            .filter(|capset_id| {
-                let mut max_version = 0u32;
-                let mut max_size = 0u32;
-                unsafe {
-                    virgl_renderer_get_cap_set(**capset_id, &mut max_version, &mut max_size);
-                }
-                if venus_start_trace_capset_count_changed(**capset_id, max_version, max_size) {
-                    println!(
-                        "venus-start: ffi get_cap_set id={} max_version={max_version} max_size={max_size} (capset_count probe, value changed)",
-                        **capset_id
-                    );
-                }
-                max_size != 0
-            })
-            .count() as u32;
-        count
+        self.capsets.len() as u32
     }
 
     fn capset_info(&mut self, capset_index: u32) -> Option<CapsetInfo> {
-        host_gl::rebind_last_context();
-        let capset_id = self.protocol.capset_id_for_index(capset_index)?;
-        let mut max_version = 0u32;
-        let mut max_size = 0u32;
-        unsafe {
-            virgl_renderer_get_cap_set(capset_id, &mut max_version, &mut max_size);
-        }
+        let info = self.capsets.get(capset_index as usize).copied();
         if crate::virtio_gpu_trace::venus_start_trace_enabled() {
-            println!(
-                "venus-start: ffi capset_info index={capset_index} -> id={capset_id} max_version={max_version} max_size={max_size}"
-            );
+            println!("venus-start: capset_info index={capset_index} -> {info:?}");
         }
-        (max_size != 0).then_some(CapsetInfo {
-            capset_id,
-            max_version,
-            max_size,
-        })
+        info
     }
 
     fn capset(&mut self, capset_id: u32, version: u32) -> Option<Vec<u8>> {
@@ -113,24 +41,15 @@ impl VirtioGpu3dBackend for VenusBackend {
 
     fn capset_into(&mut self, capset_id: u32, version: u32, out: &mut Vec<u8>) -> bool {
         host_gl::rebind_last_context();
-        if !self.protocol.supports_capset_id(capset_id) {
-            venus_start_trace_ffi_reject(
-                "capset_into",
-                capset_id,
-                version,
-                "unsupported capset_id",
-            );
+        let Some(CapsetInfo {
+            max_version,
+            max_size,
+            ..
+        }) = self.advertised_capset(capset_id)
+        else {
+            venus_start_trace_ffi_reject("capset_into", capset_id, version, "not advertised");
             return false;
-        }
-        let mut max_version = 0u32;
-        let mut max_size = 0u32;
-        unsafe {
-            virgl_renderer_get_cap_set(capset_id, &mut max_version, &mut max_size);
-        }
-        if max_size == 0 {
-            venus_start_trace_ffi_reject("capset_into", capset_id, version, "max_size == 0");
-            return false;
-        }
+        };
         if version > max_version {
             venus_start_trace_ffi_reject(
                 "capset_into",
@@ -166,6 +85,14 @@ impl VirtioGpu3dBackend for VenusBackend {
         } else {
             requested
         };
+        let neptune = flags == VIRTIO_GPU_CAPSET_NEPTUNE;
+        if neptune && self.advertised_capset(VIRTIO_GPU_CAPSET_NEPTUNE).is_none() {
+            eprintln!(
+                "{}: rejecting Neptune context ctx={ctx_id}: capset 7 is not advertised",
+                self.protocol.label()
+            );
+            return false;
+        }
         let ret = unsafe {
             virgl_renderer_context_create_with_flags(
                 ctx_id,
@@ -176,6 +103,9 @@ impl VirtioGpu3dBackend for VenusBackend {
         };
         if ret == 0 {
             self.contexts.push(ctx_id);
+            if neptune {
+                self.neptune_contexts.insert(ctx_id);
+            }
             self.outstanding_fences.entry(ctx_id).or_default();
             true
         } else {
@@ -193,6 +123,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             virgl_renderer_context_destroy(ctx_id);
         }
         self.contexts.retain(|ctx| *ctx != ctx_id);
+        self.neptune_contexts.remove(&ctx_id);
         self.outstanding_fences.remove(&ctx_id);
     }
 
@@ -557,7 +488,7 @@ impl VirtioGpu3dBackend for VenusBackend {
 
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool {
         host_gl::rebind_last_context();
-        if ring_idx != 0 {
+        if !fence_ring_allowed(ring_idx, self.neptune_contexts.contains(&ctx_id)) {
             eprintln!(
                 "{}: rejecting unbound fence ring ctx={ctx_id} ring={ring_idx} fence={fence_id}",
                 self.protocol.label()
@@ -650,6 +581,7 @@ impl VirtioGpu3dBackend for VenusBackend {
                 virgl_renderer_context_destroy(ctx_id);
             }
         }
+        self.neptune_contexts.clear();
         self.outstanding_fences.clear();
         self.shared.lock().unwrap().completed.clear();
     }
