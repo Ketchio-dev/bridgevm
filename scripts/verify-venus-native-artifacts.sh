@@ -9,7 +9,10 @@ lib_path="$BRIDGEVM_VENUS_PREFIX/lib/libvirglrenderer.dylib"
 [[ -f "$lib_path" ]] || { echo "FAIL: missing $lib_path" >&2; exit 1; }
 
 otool -L "$lib_path"
-nm -U "$lib_path" | awk '{print $NF}' | grep -Fxq _virgl_renderer_init || {
+# Read all of nm's output: grep -q would exit at the first match and fail the
+# pipeline (pipefail) with a broken pipe.
+exports="$(nm -U "$lib_path" | awk '{print $NF}')"
+grep -Fxq _virgl_renderer_init <<<"$exports" || {
   echo "FAIL: $lib_path does not export virgl_renderer_init" >&2
   exit 1
 }
