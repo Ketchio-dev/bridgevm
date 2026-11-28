@@ -246,10 +246,58 @@ pub(crate) const VIRGL_RENDERER_NO_VIRGL: c_int = 1 << 7;
 pub(crate) const VIRGL_RENDERER_ASYNC_FENCE_CB: c_int = 1 << 8;
 pub(crate) const VIRGL_RENDERER_RENDER_SERVER: c_int = 1 << 9;
 pub(crate) const VIRGL_RENDERER_USE_GUEST_VRAM: c_int = 1 << 14;
+pub(crate) const VIRGL_RENDERER_NEPTUNE: c_int = 1 << 15;
 pub(crate) const VIRGL_RENDERER_CONTEXT_FLAG_CAPSET_ID_MASK: u32 = 0xff;
 pub(crate) const VIRTIO_GPU_CAPSET_VIRGL: u32 = 1;
 pub(crate) const VIRTIO_GPU_CAPSET_VIRGL2: u32 = 2;
 pub(crate) const VIRTIO_GPU_CAPSET_VENUS: u32 = 4;
+/// Neptune: Direct3D API forwarding for the viogpu3d Neptune UMD.
+pub(crate) const VIRTIO_GPU_CAPSET_NEPTUNE: u32 = 7;
+/// The renderer's Win32 event timelines on a Neptune context
+/// (NPT_EVENT_RING_BASE..NPT_MAX_TIMELINES). Each retires after its paired
+/// GPU work.
+pub(crate) const NEPTUNE_EVENT_RINGS: std::ops::RangeInclusive<u8> = 32..=63;
+
+/// The guest's capset table in GET_CAPSET_INFO index order: Venus first for
+/// the Vulkan ICD, then both VirGL capsets for the Windows WDDM miniport's
+/// `virgl-shadow-win32` present/copy context, then Neptune when the renderer
+/// was initialized with it. `get_cap_set` returns the renderer's
+/// (max_version, max_size); a size-0 capset is left out, so every index below
+/// the count names a capset the renderer serves.
+pub(crate) fn advertised_capsets(
+    protocol: VirtioGpuRendererProtocol,
+    neptune: bool,
+    mut get_cap_set: impl FnMut(u32) -> (u32, u32),
+) -> Vec<CapsetInfo> {
+    let candidates: &[u32] = match protocol {
+        VirtioGpuRendererProtocol::Venus => &[
+            VIRTIO_GPU_CAPSET_VENUS,
+            VIRTIO_GPU_CAPSET_VIRGL,
+            VIRTIO_GPU_CAPSET_VIRGL2,
+            VIRTIO_GPU_CAPSET_NEPTUNE,
+        ],
+        VirtioGpuRendererProtocol::Virgl => &[VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2],
+    };
+    candidates
+        .iter()
+        .copied()
+        .filter(|&capset_id| capset_id != VIRTIO_GPU_CAPSET_NEPTUNE || neptune)
+        .filter_map(|capset_id| {
+            let (max_version, max_size) = get_cap_set(capset_id);
+            (max_size != 0).then_some(CapsetInfo {
+                capset_id,
+                max_version,
+                max_size,
+            })
+        })
+        .collect()
+}
+
+/// Ring 0 is every context's GPU timeline; Neptune contexts also own the
+/// renderer's event timelines. Other rings have no renderer timeline here.
+pub(crate) fn fence_ring_allowed(ring_idx: u8, neptune_context: bool) -> bool {
+    ring_idx == 0 || (neptune_context && NEPTUNE_EVENT_RINGS.contains(&ring_idx))
+}
 
 #[repr(C)]
 pub struct virgl_renderer_resource_create_blob_args {
@@ -384,7 +432,9 @@ pub(crate) struct VenusShared {
     pub(crate) completed: Vec<CompletedFence>,
 }
 
-pub(crate) static INIT: OnceLock<Result<VirtioGpuRendererProtocol, String>> = OnceLock::new();
+/// The initialized protocol and whether Neptune came up with it.
+pub(crate) static INIT: OnceLock<Result<(VirtioGpuRendererProtocol, bool), String>> =
+    OnceLock::new();
 pub(crate) static SHARED: OnceLock<Arc<Mutex<VenusShared>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,30 +467,14 @@ impl VirtioGpuRendererProtocol {
         }
     }
 
-    pub(crate) fn capset_id_for_index(self, capset_index: u32) -> Option<u32> {
-        match (self, capset_index) {
-            (Self::Venus, 0) => Some(VIRTIO_GPU_CAPSET_VENUS),
-            // The Windows Venus WDDM miniport creates a second VirGL context
-            // named `virgl-shadow-win32` for kernel-mode present/copy work.
-            // Keep Venus first for the Vulkan ICD, then expose both legacy
-            // capsets so that shadow context is actually initialized.
-            (Self::Venus, 1) => Some(VIRTIO_GPU_CAPSET_VIRGL),
-            (Self::Venus, 2) => Some(VIRTIO_GPU_CAPSET_VIRGL2),
-            (Self::Virgl, 0) => Some(VIRTIO_GPU_CAPSET_VIRGL),
-            (Self::Virgl, 1) => Some(VIRTIO_GPU_CAPSET_VIRGL2),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn supports_capset_id(self, capset_id: u32) -> bool {
+    /// Init flags for a renderer that reports `neptune_capset_size` for
+    /// capset 7. Neptune runs in the Venus render server, so only the Venus
+    /// protocol asks for it; a renderer without Neptune reports size 0 and
+    /// gets the plain protocol flags.
+    pub(crate) fn init_flags_for(self, neptune_capset_size: u32) -> c_int {
         match self {
-            Self::Venus => matches!(
-                capset_id,
-                VIRTIO_GPU_CAPSET_VENUS | VIRTIO_GPU_CAPSET_VIRGL | VIRTIO_GPU_CAPSET_VIRGL2
-            ),
-            Self::Virgl => {
-                capset_id == VIRTIO_GPU_CAPSET_VIRGL || capset_id == VIRTIO_GPU_CAPSET_VIRGL2
-            }
+            Self::Venus if neptune_capset_size != 0 => self.init_flags() | VIRGL_RENDERER_NEPTUNE,
+            _ => self.init_flags(),
         }
     }
 
@@ -468,7 +502,12 @@ impl VirtioGpuRendererProtocol {
 pub struct VenusBackend {
     pub(crate) protocol: VirtioGpuRendererProtocol,
     pub(crate) shared: Arc<Mutex<VenusShared>>,
+    /// Fixed after renderer init; both capset_count and capset_info read it.
+    pub(crate) capsets: Vec<CapsetInfo>,
     pub(crate) contexts: Vec<u32>,
+    /// Contexts created with the Neptune capset, which may fence on
+    /// `NEPTUNE_EVENT_RINGS`.
+    pub(crate) neptune_contexts: BTreeSet<u32>,
     pub(crate) outstanding_fences: BTreeMap<u32, usize>,
     pub(crate) mapped_resources: BTreeMap<u32, VenusMappedResource>,
     pub(crate) resources: BTreeSet<u32>,
@@ -489,7 +528,9 @@ impl Clone for VenusBackend {
         Self {
             protocol: self.protocol,
             shared: self.shared.clone(),
+            capsets: self.capsets.clone(),
             contexts: self.contexts.clone(),
+            neptune_contexts: self.neptune_contexts.clone(),
             outstanding_fences: self.outstanding_fences.clone(),
             mapped_resources: self.mapped_resources.clone(),
             resources: BTreeSet::new(),
@@ -513,9 +554,9 @@ impl VenusBackend {
             .get_or_init(|| Arc::new(Mutex::new(VenusShared::default())))
             .clone();
         let init = INIT.get_or_init(|| init_renderer(shared.clone(), protocol));
-        match init {
-            Ok(active) if *active == protocol => {}
-            Ok(active) => {
+        let neptune = match init {
+            Ok((active, neptune)) if *active == protocol => *neptune,
+            Ok((active, _)) => {
                 return Err(format!(
                     "virglrenderer already initialized for protocol={}, cannot switch to protocol={}",
                     active.label(),
@@ -523,11 +564,17 @@ impl VenusBackend {
                 ));
             }
             Err(error) => return Err(error.clone()),
+        };
+        let capsets = advertised_capsets(protocol, neptune, renderer_cap_set);
+        if crate::virtio_gpu_trace::venus_start_trace_enabled() {
+            println!("venus-start: advertised capsets {capsets:?}");
         }
         Ok(Self {
             protocol,
             shared,
+            capsets,
             contexts: Vec::new(),
+            neptune_contexts: BTreeSet::new(),
             outstanding_fences: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
@@ -542,6 +589,23 @@ impl VenusBackend {
     pub fn protocol(&self) -> VirtioGpuRendererProtocol {
         self.protocol
     }
+
+    pub(crate) fn advertised_capset(&self, capset_id: u32) -> Option<CapsetInfo> {
+        self.capsets
+            .iter()
+            .copied()
+            .find(|info| info.capset_id == capset_id)
+    }
+}
+
+/// (max_version, max_size) the linked renderer reports for `capset_id`.
+/// virglrenderer allows this before virgl_renderer_init.
+pub(crate) fn renderer_cap_set(capset_id: u32) -> (u32, u32) {
+    let mut max_version = 0u32;
+    let mut max_size = 0u32;
+    // SAFETY: both out pointers are live locals.
+    unsafe { virgl_renderer_get_cap_set(capset_id, &mut max_version, &mut max_size) };
+    (max_version, max_size)
 }
 
 pub(crate) type VenusWorkerJob = Box<dyn FnOnce(&mut VenusBackend) + Send + 'static>;

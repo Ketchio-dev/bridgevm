@@ -1,25 +1,123 @@
 use super::*;
+use crate::virtio_gpu_3d::CapsetInfo;
+
+/// Capset (max_version, max_size) as a renderer reports it.
+fn renderer(table: &[(u32, u32, u32)]) -> impl FnMut(u32) -> (u32, u32) + '_ {
+    move |capset_id| {
+        table
+            .iter()
+            .find(|(id, ..)| *id == capset_id)
+            .map_or((0, 0), |&(_, version, size)| (version, size))
+    }
+}
+
+fn ids(capsets: &[CapsetInfo]) -> Vec<u32> {
+    capsets.iter().map(|info| info.capset_id).collect()
+}
+
+/// The fork renderer: all four capsets have a size.
+const NEPTUNE_RENDERER: &[(u32, u32, u32)] = &[
+    (VIRTIO_GPU_CAPSET_VENUS, 0, 160),
+    (VIRTIO_GPU_CAPSET_VIRGL, 1, 308),
+    (VIRTIO_GPU_CAPSET_VIRGL2, 2, 1136),
+    (VIRTIO_GPU_CAPSET_NEPTUNE, 0, 8),
+];
+
+/// Upstream virglrenderer: capset 7 reports size 0.
+const OLD_RENDERER: &[(u32, u32, u32)] = &[
+    (VIRTIO_GPU_CAPSET_VENUS, 0, 160),
+    (VIRTIO_GPU_CAPSET_VIRGL, 1, 308),
+    (VIRTIO_GPU_CAPSET_VIRGL2, 2, 1136),
+];
 
 #[test]
-fn venus_advertises_vulkan_and_windows_shadow_capsets() {
-    let protocol = VirtioGpuRendererProtocol::Venus;
+fn capset_index_skips_a_size_zero_middle_capset() {
+    let table = [
+        (VIRTIO_GPU_CAPSET_VENUS, 0, 160),
+        (VIRTIO_GPU_CAPSET_VIRGL, 1, 0),
+        (VIRTIO_GPU_CAPSET_VIRGL2, 2, 1136),
+    ];
+    let capsets = advertised_capsets(VirtioGpuRendererProtocol::Venus, false, renderer(&table));
+    // Index 1 must name VIRGL2: the guest reads count=2 and asks for 0 and 1.
     assert_eq!(
-        (0..4)
-            .map(|index| protocol.capset_id_for_index(index))
-            .collect::<Vec<_>>(),
-        vec![
-            Some(VIRTIO_GPU_CAPSET_VENUS),
-            Some(VIRTIO_GPU_CAPSET_VIRGL),
-            Some(VIRTIO_GPU_CAPSET_VIRGL2),
-            None,
+        ids(&capsets),
+        [VIRTIO_GPU_CAPSET_VENUS, VIRTIO_GPU_CAPSET_VIRGL2]
+    );
+    assert_eq!(capsets[1].max_version, 2);
+    assert_eq!(capsets[1].max_size, 1136);
+}
+
+#[test]
+fn neptune_capset_is_last_and_only_when_initialized_with_it() {
+    let venus = VirtioGpuRendererProtocol::Venus;
+    assert_eq!(
+        ids(&advertised_capsets(venus, true, renderer(NEPTUNE_RENDERER))),
+        [
+            VIRTIO_GPU_CAPSET_VENUS,
+            VIRTIO_GPU_CAPSET_VIRGL,
+            VIRTIO_GPU_CAPSET_VIRGL2,
+            VIRTIO_GPU_CAPSET_NEPTUNE,
         ]
     );
-    for capset_id in [
-        VIRTIO_GPU_CAPSET_VENUS,
-        VIRTIO_GPU_CAPSET_VIRGL,
-        VIRTIO_GPU_CAPSET_VIRGL2,
-    ] {
-        assert!(protocol.supports_capset_id(capset_id));
+    // The fork still reports capset 7 after an init without Neptune.
+    assert_eq!(
+        ids(&advertised_capsets(
+            venus,
+            false,
+            renderer(NEPTUNE_RENDERER)
+        )),
+        [
+            VIRTIO_GPU_CAPSET_VENUS,
+            VIRTIO_GPU_CAPSET_VIRGL,
+            VIRTIO_GPU_CAPSET_VIRGL2,
+        ]
+    );
+    assert_eq!(
+        ids(&advertised_capsets(
+            VirtioGpuRendererProtocol::Virgl,
+            true,
+            renderer(NEPTUNE_RENDERER)
+        )),
+        [VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2]
+    );
+}
+
+#[test]
+fn old_renderer_keeps_todays_flags_and_capsets() {
+    let venus = VirtioGpuRendererProtocol::Venus;
+    let todays_flags = VIRGL_RENDERER_USE_EXTERNAL_BLOB
+        | VIRGL_RENDERER_VENUS
+        | VIRGL_RENDERER_RENDER_SERVER
+        | VIRGL_RENDERER_USE_GUEST_VRAM
+        | VIRGL_RENDERER_THREAD_SYNC;
+    assert_eq!(venus.init_flags_for(0), todays_flags);
+    assert_eq!(
+        ids(&advertised_capsets(venus, false, renderer(OLD_RENDERER))),
+        [
+            VIRTIO_GPU_CAPSET_VENUS,
+            VIRTIO_GPU_CAPSET_VIRGL,
+            VIRTIO_GPU_CAPSET_VIRGL2,
+        ]
+    );
+    // A renderer with capset 7 adds exactly the Neptune flag, Venus only.
+    assert_eq!(
+        venus.init_flags_for(8),
+        todays_flags | VIRGL_RENDERER_NEPTUNE
+    );
+    let virgl = VirtioGpuRendererProtocol::Virgl;
+    assert_eq!(virgl.init_flags_for(8), virgl.init_flags());
+}
+
+#[test]
+fn only_neptune_contexts_fence_on_event_rings() {
+    assert!(fence_ring_allowed(0, false));
+    assert!(fence_ring_allowed(0, true));
+    for ring in [32, 47, 63] {
+        assert!(fence_ring_allowed(ring, true), "ring {ring}");
+        assert!(!fence_ring_allowed(ring, false), "ring {ring}");
+    }
+    for ring in [1, 31, 64, 255] {
+        assert!(!fence_ring_allowed(ring, true), "ring {ring}");
     }
 }
 
