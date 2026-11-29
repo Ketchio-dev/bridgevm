@@ -42,15 +42,11 @@ pub fn print_and_dump_with_virtio_gpu(
 
 pub fn print_checkpoint_for_platform(
     label: &str,
-    platform: &VirtPlatform,
+    platform: &mut VirtPlatform,
     mem: &dyn GuestMemoryMut,
 ) {
-    print_checkpoint_with_virtio_gpu(
-        label,
-        platform.virtio_gpu_scanout(),
-        platform.ramfb_config(),
-        mem,
-    );
+    let ramfb = platform.ramfb_config();
+    print_checkpoint_with_virtio_gpu(label, platform.virtio_gpu_scanout(), ramfb, mem);
 }
 
 fn print_and_dump_snapshot(frame: FrameSnapshot) {

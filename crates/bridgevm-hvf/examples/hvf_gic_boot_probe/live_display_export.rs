@@ -46,7 +46,7 @@ impl LiveDisplayExporter {
         self.path.is_some() && now >= self.next_due
     }
 
-    pub fn export_due(&mut self, platform: &VirtPlatform, now: Instant) {
+    pub fn export_due(&mut self, platform: &mut VirtPlatform, now: Instant) {
         if !self.due(now) {
             return;
         }

@@ -20,8 +20,16 @@ impl VirtPlatform {
         self.virtio_gpu.as_ref().map(VirtioPciGpu::stats)
     }
 
-    pub fn virtio_gpu_scanout(&self) -> Option<VirtioGpuScanout<'_>> {
-        self.virtio_gpu.as_ref().and_then(VirtioPciGpu::scanout)
+    /// The bound scanout's pixels, brought up to date first.
+    pub fn virtio_gpu_scanout(&mut self) -> Option<VirtioGpuScanout<'_>> {
+        self.virtio_gpu.as_mut().and_then(VirtioPciGpu::scanout)
+    }
+
+    /// Whether a virtio-gpu scanout is bound; cheap, copies no pixels.
+    pub fn virtio_gpu_scanout_bound(&self) -> bool {
+        self.virtio_gpu
+            .as_ref()
+            .is_some_and(VirtioPciGpu::scanout_bound)
     }
 
     /// Notify the VMM when the GPU forwards real Venus commands.

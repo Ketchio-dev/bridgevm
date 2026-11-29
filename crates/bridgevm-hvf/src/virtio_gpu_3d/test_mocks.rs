@@ -34,6 +34,7 @@ pub struct MockBackend {
     pub blob_iovecs: Vec<(u32, usize, usize)>,
     pub mapped: std::collections::BTreeMap<u32, MappedBlob>,
     pub unmapped: Vec<u32>,
+    pub scanout_maps: Vec<u32>,
     pub scanout_reads: Vec<(u32, u32, u32)>,
     pub scanout_blits: Vec<(u32, u32, u32)>,
     pub destroyed_resources: Vec<u32>,
@@ -175,8 +176,9 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
     }
 
     fn scanout_map(&mut self, resource_id: u32) -> Option<ScanoutMappedBlob> {
-        self.lock()
-            .unwrap()
+        let mut inner = self.lock().unwrap();
+        inner.scanout_maps.push(resource_id);
+        inner
             .mapped
             .get(&resource_id)
             .map(|mapped| ScanoutMappedBlob {

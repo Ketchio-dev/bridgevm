@@ -121,7 +121,13 @@ pub struct VirtioGpu {
     pub(crate) resources: BTreeMap<u32, GpuResource>,
     pub(crate) scanout_resource: Option<u32>,
     pub(crate) blob_scanout: Option<BlobScanout>,
+    /// Host mappings of HOST3D blobs bound as scanout, kept across flips and
+    /// released on unref, context destroy, reset or scanout disable.
+    pub(crate) scanout_mappings: BTreeMap<u32, BlobScanoutMapping>,
     pub(crate) scanout: Vec<u8>,
+    /// The part of `scanout` a HOST3D blob flush published straight to the
+    /// display file without copying here; filled when something reads `scanout`.
+    pub(crate) scanout_lag: Option<Rect>,
     pub(crate) fb_sink: Option<FbSink>,
     /// The guest's hardware cursor, published next to the display file (cursor.rs).
     pub(crate) cursor: GuestCursor,
@@ -228,7 +234,9 @@ impl VirtioGpu {
             resources: BTreeMap::new(),
             scanout_resource: None,
             blob_scanout: None,
+            scanout_mappings: BTreeMap::new(),
             scanout: vec![0; len],
+            scanout_lag: None,
             fb_sink: FbSink::from_env(),
             cursor: GuestCursor::from_env(),
             three_d: VirtioGpu3d::new(),
@@ -328,6 +336,8 @@ impl VirtioGpu {
         self.resources.clear();
         self.cursor.reset();
         self.scanout_resource = None;
+        // The scanout is cleared next; nothing to catch up.
+        self.scanout_lag = None;
         self.unbind_blob_scanout();
         self.scanout.clear();
         self.scanout.resize(scanout_len(width, height), 0);

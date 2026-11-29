@@ -73,14 +73,15 @@ impl VirtioGpu {
                 let hdr3d = CtrlHdr3d::parse(request).unwrap();
                 self.record_3d_command(hdr3d.typ);
                 if hdr3d.typ == VIRTIO_GPU_CMD_CTX_DESTROY {
-                    if let Some(resource_id) = self
+                    let ctx_resources: Vec<u32> = self
                         .blob_scanout
-                        .as_ref()
+                        .iter()
                         .map(|scanout| scanout.resource_id)
-                    {
-                        if self.three_d.ctx_has_resource(hdr3d.ctx_id, resource_id) {
-                            self.unbind_blob_scanout();
-                        }
+                        .chain(self.scanout_mappings.keys().copied())
+                        .filter(|&id| self.three_d.ctx_has_resource(hdr3d.ctx_id, id))
+                        .collect();
+                    for resource_id in ctx_resources {
+                        self.release_scanout_blob(resource_id);
                     }
                 }
                 if !self
