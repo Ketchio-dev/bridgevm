@@ -48,8 +48,8 @@ impl VirtioGpuQueueWake {
 impl VirtioPciGpu {
     /// Hand control-queue kicks to the thread `wake` unparks. Only the 3D
     /// device takes it; `false`, with nothing changed, on the 2D device.
-    /// The 3D device never queues an unlocked 2D copy (`set_unlocked_copy`),
-    /// so a pass needs no copy run outside the lock.
+    /// With unlocked copies on (`set_unlocked_copy`), a pass can leave a blob
+    /// flush's copy for the thread to run unlocked (unlocked_copy.rs).
     pub fn set_queue_wake(&mut self, wake: Arc<VirtioGpuQueueWake>) -> bool {
         if !self.gpu.three_d.has_backend() {
             return false;
@@ -60,7 +60,8 @@ impl VirtioPciGpu {
 
     /// The queue thread's pass, under the platform lock: the control queue
     /// as a kick ran it inline, then the fences retired since. The caller
-    /// drains the MSI-X.
+    /// drains the MSI-X and takes the copy the pass queued, which it
+    /// finishes before the next pass.
     pub fn service_queue(&mut self, mem: &mut dyn GuestMemoryMut) {
         debug_assert!(!self.gpu.copy_pending());
         self.gpu.process_control_queue(mem);

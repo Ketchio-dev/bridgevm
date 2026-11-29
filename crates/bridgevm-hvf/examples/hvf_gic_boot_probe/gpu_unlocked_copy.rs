@@ -1,6 +1,7 @@
 //! virtio-gpu 2D frame copies off the platform lock (the library's
 //! virtio_gpu/unlocked_copy.rs): the setting, and the kicking vCPU's run of
-//! each copy between two holds.
+//! each copy between two holds. The 3D device's blob flush copies take the
+//! same setting once its queue thread starts (gpu_queue_thread.rs).
 
 use crate::platform_lock_holds::HeldPlatform;
 use crate::*;
@@ -12,10 +13,7 @@ pub(crate) fn configure_gpu_unlocked_copy(platform: &mut VirtPlatform) {
     if platform.virtio_gpu_stats().is_none() {
         return;
     }
-    let var = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-    let checkpoint = var("BRIDGEVM_CHECKPOINT_STATE") || var("BRIDGEVM_RESTORE_STATE");
-    let setting = std::env::var("BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY").ok();
-    let wanted = gpu_unlocked_copy(setting.as_deref(), checkpoint);
+    let (wanted, checkpoint) = unlocked_copy_setting();
     let on = platform.set_virtio_gpu_unlocked_copy(wanted);
     println!(
         "virtio-gpu 2D copies: {}",
@@ -29,6 +27,23 @@ pub(crate) fn configure_gpu_unlocked_copy(platform: &mut VirtPlatform) {
             "under the platform lock (BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY=0)"
         }
     );
+}
+
+/// Whether copies may run unlocked, and whether checkpoints are configured.
+fn unlocked_copy_setting() -> (bool, bool) {
+    let var = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    let checkpoint = var("BRIDGEVM_CHECKPOINT_STATE") || var("BRIDGEVM_RESTORE_STATE");
+    let setting = std::env::var("BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY").ok();
+    (
+        gpu_unlocked_copy(setting.as_deref(), checkpoint),
+        checkpoint,
+    )
+}
+
+/// The 3D device's blob flush copies, on its queue thread: whether they run
+/// without the platform lock.
+pub(crate) fn configure_gpu_blob_copy(platform: &mut VirtPlatform) -> bool {
+    platform.set_virtio_gpu_unlocked_copy(unlocked_copy_setting().0)
 }
 
 fn gpu_unlocked_copy(setting: Option<&str>, checkpoint: bool) -> bool {

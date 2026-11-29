@@ -84,16 +84,17 @@ impl VirtPlatform {
         true
     }
 
-    /// 2D virtio-gpu frame copies run without the platform lock (live VMM
-    /// only; virtio_gpu/unlocked_copy.rs). Only the 2D device takes it: the 3D
-    /// paths share the scanout with their readbacks. Returns whether it is on.
+    /// virtio-gpu frame copies run without the platform lock (live VMM only;
+    /// virtio_gpu/unlocked_copy.rs): the 2D device's on the kicking vCPU, the
+    /// 3D device's blob flushes on its queue thread, so only after
+    /// [`Self::set_virtio_gpu_queue_wake`]. Returns whether it is on.
     pub fn set_virtio_gpu_unlocked_copy(&mut self, enabled: bool) -> bool {
         self.virtio_gpu
             .as_mut()
             .is_some_and(|gpu| gpu.set_unlocked_copy(enabled))
     }
 
-    /// The 2D copy the last virtio-gpu kick queued. The vCPU takes it before it
+    /// The copy the last virtio-gpu kick queued. The vCPU takes it before it
     /// unlocks the platform, runs it ([`GpuCopy::run`]) in its own view of
     /// guest RAM, locks again and hands it to [`Self::finish_virtio_gpu_copy`].
     /// Until then neither virtio-gpu queue runs; a copy never finished leaves
@@ -126,16 +127,33 @@ impl VirtPlatform {
     /// The queue thread's pass: the control queue and the fences retired
     /// since, taking only virtio-gpu's MSI-X into `out` for the caller to send
     /// once it unlocks. Other devices' messages stay for the vCPU drains.
+    /// Returns the blob flush copy the pass queued: the thread runs it
+    /// unlocked and hands it to [`Self::finish_virtio_gpu_copy_taking_msix`].
     pub fn service_virtio_gpu_queue_taking_msix(
         &mut self,
         mem: &mut dyn GuestMemoryMut,
         out: &mut Vec<MsixMessage>,
-    ) {
+    ) -> Option<GpuCopy> {
         let control = self.pcie.virtio_gpu_msix_control();
-        if let Some(dev) = self.virtio_gpu.as_mut() {
-            dev.service_queue(mem);
-            dev.drain_pending_msix_into(control.enabled, control.function_masked, out);
-        }
+        let dev = self.virtio_gpu.as_mut()?;
+        dev.service_queue(mem);
+        dev.drain_pending_msix_into(control.enabled, control.function_masked, out);
+        dev.take_copy()
+    }
+
+    /// [`Self::finish_virtio_gpu_copy`] for the queue thread: the MSI-X go
+    /// into `out`, as its pass's do.
+    pub fn finish_virtio_gpu_copy_taking_msix(
+        &mut self,
+        copy: GpuCopy,
+        mem: &mut dyn GuestMemoryMut,
+        out: &mut Vec<MsixMessage>,
+    ) -> Option<GpuCopy> {
+        let control = self.pcie.virtio_gpu_msix_control();
+        let dev = self.virtio_gpu.as_mut()?;
+        dev.finish_copy(copy, mem);
+        dev.drain_pending_msix_into(control.enabled, control.function_masked, out);
+        dev.take_copy()
     }
 
     pub fn virtio_gpu_host_visible_bar_base(&self) -> Option<u64> {

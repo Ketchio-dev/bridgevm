@@ -9,7 +9,7 @@ use crate::virtio_gpu_3d::VirtioGpu3dBackend;
 use crate::virtio_gpu_trace::VirtioGpuTraceRecorder;
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::Instant;
 
@@ -183,12 +183,13 @@ pub struct VirtioGpu {
     pub(crate) published_iosurface: Option<std::path::PathBuf>,
     pub(crate) scanout_blit_count: u64,
     pub(crate) scanout_blit_nanoseconds: u64,
-    /// 2D copies without the platform lock (unlocked_copy.rs); off until a
+    /// Frame copies without the platform lock (unlocked_copy.rs); off until a
     /// live VMM enables it.
     pub(crate) unlocked_copy: bool,
     pub(crate) copy: CopyState,
-    /// Bumped by every device reset, so a copy that ran across one posts nothing.
-    pub(crate) copy_epoch: u64,
+    /// Bumped by every device reset, so a copy that ran across one posts
+    /// nothing. A blob copy holds it while it reads the blob's mapping.
+    pub(crate) copy_epoch: Arc<Mutex<u64>>,
     /// Set on the 3D device: control-queue kicks wake a host thread instead
     /// of running inline (queue_wake.rs). A device reset keeps it.
     pub(crate) queue_wake: Option<Arc<VirtioGpuQueueWake>>,
@@ -297,7 +298,7 @@ impl VirtioGpu {
             scanout_readback_nanoseconds: 0,
             unlocked_copy: false,
             copy: CopyState::Idle,
-            copy_epoch: 0,
+            copy_epoch: Arc::default(),
             queue_wake: None,
         };
         gpu.trace_device_init(false);
@@ -325,8 +326,12 @@ impl VirtioGpu {
         // The renderer worker owns the readback buffer until it answers, so an
         // in-flight present must be collected before the device is torn down.
         self.finish_async_present();
-        // A copy running meanwhile (unlocked_copy.rs) belongs to the old device.
-        self.copy_epoch = self.copy_epoch.wrapping_add(1);
+        // A copy running meanwhile (unlocked_copy.rs) belongs to the old
+        // device. A blob copy may be reading its mapping, which the renderer's
+        // reset below frees: this waits for that read.
+        let mut epoch = super::unlocked_copy::lock_epoch(&self.copy_epoch);
+        *epoch = epoch.wrapping_add(1);
+        drop(epoch);
         // A device reset removes the active scanout, so it is safe to adopt a
         // host-requested mode that was still pending when the reset began.
         self.width = self.requested_width;

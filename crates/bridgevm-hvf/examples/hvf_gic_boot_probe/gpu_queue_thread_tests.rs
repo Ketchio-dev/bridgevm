@@ -20,12 +20,17 @@ struct FencePort {
 }
 
 impl QueuePort for FencePort {
-    fn service(&mut self, out: &mut Vec<MsixMessage>) {
+    fn service(&mut self, out: &mut Vec<MsixMessage>) -> bool {
         if self.retired.load(SeqCst) && !self.delivered {
             self.delivered = true;
             out.push(MESSAGE);
         }
         let _ = self.passes.send(());
+        false
+    }
+
+    fn copy(&mut self, _: &mut Vec<MsixMessage>) -> bool {
+        unreachable!("no pass queued a copy")
     }
 
     fn send(&mut self, message: MsixMessage) -> HvReturn {
