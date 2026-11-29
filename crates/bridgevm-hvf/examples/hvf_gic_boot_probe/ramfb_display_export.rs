@@ -8,7 +8,7 @@
 //! With a virtio-gpu device both write the file through one shared writer
 //! (one lock, one sequence). The device's frames win while its scanout is
 //! bound and it published within [`VIRTIO_IDLE`]; otherwise changed ramfb
-//! frames are published. The write checks that rule again under the file's
+//! frames are published, except a blank one over a bound scanout. The write checks that rule again under the file's
 //! lock, in one step, so a device frame published while the exporter read the
 //! guest's frame is never overwritten; the ramfb change then stays pending
 //! until ramfb owns the display again. Losing the scanout publishes nothing by
@@ -163,6 +163,15 @@ impl FramePublisher {
                 return false;
             }
         }
+        // Windows blanks the Basic Display's framebuffer when the agent detaches
+        // that display; the black must not replace an idle desktop on the
+        // device's bound scanout. Remembered as seen, so it is not read again.
+        if self.virtio_bound && is_blank(config, &self.scratch) {
+            let previous = self.published.take().map(|(_, bytes)| bytes);
+            let frame = std::mem::replace(&mut self.scratch, previous.unwrap_or_default());
+            self.published = Some((config, frame));
+            return false;
+        }
         let (width, height, stride) = (config.width, config.height, config.stride);
         let hold = self.hold();
         match self
@@ -196,6 +205,16 @@ impl FramePublisher {
         }
         false
     }
+}
+
+/// Every visible XRGB8888 pixel is black, whatever its X byte.
+fn is_blank(config: RamfbConfig, frame: &[u8]) -> bool {
+    let row = config.width as usize * 4;
+    frame.chunks(config.stride as usize).all(|line| {
+        line[..row.min(line.len())]
+            .chunks_exact(4)
+            .all(|pixel| pixel[..3] == [0, 0, 0])
+    })
 }
 
 impl FramePublisher {
