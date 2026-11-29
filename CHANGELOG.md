@@ -59,6 +59,9 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Development builds with the bundled 3D components no longer stop starting
+  VMs after the first 3D start (a log file broke the app's signature), and
+  never load 3D libraries from the machine that built them.
 - VoiceOver no longer reads internal codes such as "hvf-import-invalid",
   "timed-out" or "none" after the error on the New VM sheet and the state and
   startup error on the VM status card. It reads only the text on screen.

@@ -358,6 +358,8 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
     let dxmt = format!("{app}/Frameworks/libdxmt-native.dylib");
     assert_eq!(get("NPT_D3D11_LIBRARY_PATH"), dxmt);
     assert_eq!(get("NPT_DXGI_LIBRARY_PATH"), dxmt);
+    // No _dxmt.log in the helper's working directory, the app's Contents/Resources.
+    assert_eq!(get("DXMT_LOG_PATH"), "none");
     assert!(!env
         .iter()
         .any(|(k, _)| *k == "BRIDGEVM_VIRTIO_GPU_3D_BIND_ID"));

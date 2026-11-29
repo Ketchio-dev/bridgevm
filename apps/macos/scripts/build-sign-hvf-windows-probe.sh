@@ -125,6 +125,12 @@ verify_probe() {
       echo "hvf_gic_boot_probe retains a development-host dylib path" >&2
       exit 1
     fi
+    # A build-prefix rpath would let dlopen by leaf name (the renderer opens
+    # libdxmt-native.dylib that way) load a development copy.
+    if otool -l "$bin" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | grep -v '^@' >/dev/null; then
+      echo "hvf_gic_boot_probe retains an absolute rpath" >&2
+      exit 1
+    fi
   fi
 }
 
@@ -206,6 +212,10 @@ bundle_runtime() {
   install_name_tool -change "$epoxy_source" "@loader_path/$epoxy_name" "$frameworks/$virgl_name"
   install_name_tool -id "@rpath/$epoxy_name" "$frameworks/$epoxy_name"
   install_name_tool -change "$virgl_source" "@loader_path/../../../../Frameworks/$virgl_name" "$bin"
+  # build.rs links the renderer with an rpath to its build prefix.
+  if otool -l "$bin" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }' | grep -qxF "$(dirname "$virgl_source")"; then
+    install_name_tool -delete_rpath "$(dirname "$virgl_source")" "$bin"
+  fi
   sign_bundled "$frameworks/$epoxy_name"
   sign_bundled "$frameworks/$virgl_name"
   if [[ "${BRIDGEVM_BUNDLE_3D_STACK:-}" == "1" ]]; then
