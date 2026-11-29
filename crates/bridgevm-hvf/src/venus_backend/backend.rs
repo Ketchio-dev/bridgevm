@@ -6,6 +6,7 @@ use std::{
     env,
     os::raw::{c_char, c_int, c_uint, c_void},
     sync::{
+        atomic::{AtomicU64, Ordering},
         mpsc::{self, Receiver, Sender},
         Arc, Mutex, OnceLock,
     },
@@ -100,16 +101,27 @@ pub(crate) fn take_submit_diagnostic(renderer_status: i32) -> Submit3dDiagnostic
 }
 // Thread-confined renderer forwarding for SUBMIT_3D.
 
+/// Renderer-thread SUBMIT_3D failures. Their guest response was already OK.
+static SUBMIT_FAILURES: AtomicU64 = AtomicU64::new(0);
+
 impl ThreadedVenusBackend {
+    /// Posts the submit and answers OK without waiting: the caller holds the
+    /// platform lock, and a fenced response stays parked until its fence
+    /// retires anyway. Jobs run in order, so the submit still precedes its
+    /// fence and every later renderer call.
     pub(crate) fn submit_renderer_command(&self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult {
-        let cmdbuf_address = cmdbuf.as_ptr() as usize;
-        let cmdbuf_len = cmdbuf.len();
-        self.call(move |backend| {
-            // call() blocks, so the immutable command buffer stays alive.
-            let cmdbuf =
-                unsafe { std::slice::from_raw_parts(cmdbuf_address as *const u8, cmdbuf_len) };
-            backend.submit_3d(ctx_id, cmdbuf)
-        })
+        let cmdbuf = cmdbuf.to_vec();
+        self.dispatch(move |backend| {
+            let result = backend.submit_3d(ctx_id, &cmdbuf);
+            if !result.accepted {
+                let failures = SUBMIT_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+                eprintln!(
+                    "venus: SUBMIT_3D ctx={ctx_id} failed after its OK response (failure {failures}): {:?}",
+                    result.diagnostic
+                );
+            }
+        });
+        Submit3dResult::accepted()
     }
 }
 // Renderer-worker receive loop, fence forwarding and the 1 ms renderer poll.
@@ -312,6 +324,66 @@ mod threaded_worker_tests {
         polled_rx
             .recv_timeout(Duration::from_secs(1))
             .expect("poll_fences waited for the renderer worker");
+    }
+
+    #[test]
+    fn fenced_submit_does_not_wait_for_a_busy_renderer() {
+        // The worker is inside a long renderer call: nothing serves its channel.
+        let (sender, busy_worker) = mpsc::channel();
+        let (_fence_tx, fence_rx) = mpsc::channel();
+        let mut backend = ThreadedVenusBackend {
+            protocol: VirtioGpuRendererProtocol::Venus,
+            sender,
+            worker: None,
+            fence_rx,
+        };
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let submitted = backend.submit_3d(11, &[1, 2, 3, 4]).accepted;
+            let fenced = backend.create_fence(11, 0, 7);
+            let _ = done_tx.send((submitted, fenced));
+        });
+        let (submitted, fenced) = done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("SUBMIT_3D or its fence waited for the renderer worker");
+        assert!(submitted && fenced);
+        let posted = busy_worker
+            .try_iter()
+            .filter(|message| matches!(message, VenusWorkerMessage::Run(_)))
+            .count();
+        assert_eq!(posted, 2, "the submit and the fence are both queued");
+    }
+
+    #[test]
+    fn a_fence_the_renderer_refuses_retires_at_once() {
+        let shared = Arc::new(Mutex::new(VenusShared::default()));
+        let (sender, receiver) = mpsc::channel();
+        shared.lock().unwrap().wake_worker = Some(sender.clone());
+        let (fence_tx, fence_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut backend = renderer_free_backend(shared);
+            serve_venus_worker(&mut backend, &receiver, &fence_tx, &|| {});
+        });
+        let mut backend = ThreadedVenusBackend {
+            protocol: VirtioGpuRendererProtocol::Venus,
+            sender,
+            worker: Some(worker),
+            fence_rx,
+        };
+        // Ring 5 has no renderer timeline on a Venus context.
+        assert!(backend.create_fence(11, 5, 9));
+        let retired = backend
+            .fence_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("a refused fence never retired, so its guest response stays parked");
+        assert_eq!(
+            retired,
+            CompletedFence {
+                ctx_id: 11,
+                ring_idx: 5,
+                fence_id: 9,
+            }
+        );
     }
 
     #[test]
@@ -994,7 +1066,17 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
     }
 
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool {
-        self.call(move |backend| backend.create_fence(ctx_id, ring_idx, fence_id))
+        // Posted like SUBMIT_3D. A fence the renderer refuses retires at once
+        // instead, so the response parked on it still reaches the guest.
+        self.dispatch(move |backend| {
+            if !backend.create_fence(ctx_id, ring_idx, fence_id) {
+                // The drain counts it off like a renderer-retired fence.
+                *backend.outstanding_fences.entry(ctx_id).or_default() += 1;
+                let cookie = Arc::as_ptr(&backend.shared) as *mut c_void;
+                write_context_fence(cookie, ctx_id, ring_idx.into(), fence_id);
+            }
+        });
+        true
     }
 
     fn poll_fences(&mut self) {
