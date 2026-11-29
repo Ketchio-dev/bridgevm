@@ -476,7 +476,7 @@ build_installed_boot_env_args() {
     ENV_ARGS+=(
       'BRIDGEVM_VIRTIO_GPU=1'
       'BRIDGEVM_VIRTIO_GPU_3D=1'
-      "BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=$(virtio_gpu_3d_runtime_protocol)"
+      'BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=venus'
     )
     if [[ "${BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER:-0}" == "1" ]]; then
       ENV_ARGS+=('BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER=1')
@@ -493,18 +493,15 @@ build_installed_boot_env_args() {
         'BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=100'
       )
     fi
-    # The venus (Vulkan-passthrough) host backend needs its render server and
-    # a BAR2 sized so EDK2 can still assign it. The virgl path needs neither.
-    # Only wire these for the venus protocol; a caller-supplied value wins.
-    if [[ "$(virtio_gpu_3d_runtime_protocol)" == "venus" ]]; then
-      # A packaged renderer can retain its build machine's libexec path.
-      local venus_prefix="${BRIDGEVM_VENUS_PREFIX:-${BRIDGEVM_3D_DIR:-$HOME/BridgeVM/3d}/prefix}"
-      local render_server="${RENDER_SERVER_EXEC_PATH:-$venus_prefix/libexec/virgl_render_server}"
-      if [[ -f "$render_server" && -x "$render_server" ]]; then
-        ENV_ARGS+=("RENDER_SERVER_EXEC_PATH=$render_server")
-      fi
-      ENV_ARGS+=("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB=${BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB:-512}")
+    # The Venus host backend needs its render server and a BAR2 sized so
+    # EDK2 can still assign it; a caller-supplied value wins. A packaged
+    # renderer can retain its build machine's libexec path.
+    local venus_prefix="${BRIDGEVM_VENUS_PREFIX:-${BRIDGEVM_3D_DIR:-$HOME/BridgeVM/3d}/prefix}"
+    local render_server="${RENDER_SERVER_EXEC_PATH:-$venus_prefix/libexec/virgl_render_server}"
+    if [[ -f "$render_server" && -x "$render_server" ]]; then
+      ENV_ARGS+=("RENDER_SERVER_EXEC_PATH=$render_server")
     fi
+    ENV_ARGS+=("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB=${BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB:-512}")
     if [[ -n "${VIRTIO_GPU_PCI_DEVICE_ID:-}" ]]; then
       ENV_ARGS+=("BRIDGEVM_VIRTIO_GPU_PCI_DEVICE_ID=0x$VIRTIO_GPU_PCI_DEVICE_ID")
     else
@@ -638,8 +635,7 @@ write_p3_gpu_readiness() {
   } > "$readiness"
 
   set +e
-  BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL="$(virtio_gpu_3d_runtime_protocol)" \
-    "${args[@]}" >> "$readiness" 2>&1
+  "${args[@]}" >> "$readiness" 2>&1
   status="$?"
   set -e
 

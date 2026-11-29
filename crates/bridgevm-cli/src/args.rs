@@ -46,32 +46,11 @@ pub(crate) enum HvfCommand {
         name = "virtio-gpu-3d-host-preflight",
         alias = "virtio-gpu3d-host-preflight"
     )]
-    VirtioGpu3dHostPreflight(HvfVirtioGpu3dHostPreflightArgs),
+    VirtioGpu3dHostPreflight,
     /// Summarize a BridgeVM HVF virtio-gpu JSONL trace and optionally enforce the P3 gate.
     VirtioGpuTraceReport(HvfVirtioGpuTraceReportArgs),
     /// Validate one or more real-title logs against versioned manifests and a GPU trace.
     TitleGateReport(HvfTitleGateReportArgs),
-}
-
-#[derive(Debug, Parser)]
-pub(crate) struct HvfVirtioGpu3dHostPreflightArgs {
-    #[arg(long, value_enum, default_value_t = VirtioGpu3dHostPreflightProtocolChoice::Venus)]
-    pub(crate) protocol: VirtioGpu3dHostPreflightProtocolChoice,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub(crate) enum VirtioGpu3dHostPreflightProtocolChoice {
-    Venus,
-    Virgl,
-}
-
-impl From<VirtioGpu3dHostPreflightProtocolChoice> for VirtioGpu3dHostPreflightProtocol {
-    fn from(value: VirtioGpu3dHostPreflightProtocolChoice) -> Self {
-        match value {
-            VirtioGpu3dHostPreflightProtocolChoice::Venus => Self::Venus,
-            VirtioGpu3dHostPreflightProtocolChoice::Virgl => Self::Virgl,
-        }
-    }
 }
 
 #[derive(Debug, Parser)]
@@ -111,7 +90,6 @@ pub(crate) struct HvfTitleGateReportArgs {
 pub(crate) enum VirtioGpuTraceProtocolChoice {
     Auto,
     Venus,
-    Virgl,
 }
 
 impl VirtioGpuTraceProtocolChoice {
@@ -119,8 +97,6 @@ impl VirtioGpuTraceProtocolChoice {
         match self {
             Self::Auto => "auto",
             Self::Venus => "venus",
-
-            Self::Virgl => "virgl",
         }
     }
 }

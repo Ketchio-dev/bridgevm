@@ -238,7 +238,7 @@ real_policy_output="$(
     --enable-xhci \
     --virtio-gpu-3d \
     --gpu-trace "$TRACE" \
-    --gpu-trace-protocol virgl \
+    --gpu-trace-protocol venus \
     --require-gpu-trace-gate \
     --viogpu3d-dir "$VIOGPU3D" \
     --require-viogpu3d-readiness \
@@ -256,9 +256,9 @@ assert_contains "$real_policy_output" "BRIDGEVM_BOOT_TIMER_RAMFB_MS=250" "real-w
 assert_contains "$real_policy_output" "BRIDGEVM_BOOT_TIMER_DESKTOP_CHECKSUM64=0x1234abcd" "real-wrapper policy"
 assert_contains "$real_policy_output" "BRIDGEVM_VIRTIO_GPU=1" "real-wrapper policy"
 assert_contains "$real_policy_output" "BRIDGEVM_VIRTIO_GPU_3D=1" "real-wrapper policy"
-assert_contains "$real_policy_output" "BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=virgl" "real-wrapper policy"
+assert_contains "$real_policy_output" "BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=venus" "real-wrapper policy"
 assert_contains "$real_policy_output" "BRIDGEVM_VIRTIO_GPU_TRACE_JSONL=$TRACE" "real-wrapper policy"
-assert_contains "$real_policy_output" "BRIDGEVM_GPU_TRACE_PROTOCOL=virgl" "real-wrapper policy"
+assert_contains "$real_policy_output" "BRIDGEVM_GPU_TRACE_PROTOCOL=venus" "real-wrapper policy"
 assert_contains "$real_policy_output" "BRIDGEVM_REQUIRE_GPU_TRACE_GATE=1" "real-wrapper policy"
 assert_contains "$real_policy_output" "BRIDGEVM_VIOGPU3D_DIR=$VIOGPU3D" "real-wrapper policy"
 assert_contains "$real_policy_output" "BRIDGEVM_REQUIRE_VIOGPU3D_READINESS=1" "real-wrapper policy"

@@ -44,14 +44,12 @@ pub struct virgl_renderer_callbacks {
 }
 
 pub const VIRGL_RENDERER_THREAD_SYNC: c_int = 2;
-pub const VIRGL_RENDERER_USE_EXTERNAL_BLOB: c_int = 1 << 5;
 pub const VIRGL_RENDERER_VENUS: c_int = 1 << 6;
 pub const VIRGL_RENDERER_NO_VIRGL: c_int = 1 << 7;
 pub const VIRGL_RENDERER_ASYNC_FENCE_CB: c_int = 1 << 8;
 pub const VIRGL_RENDERER_RENDER_SERVER: c_int = 1 << 9;
 
 pub const VIRGL_RENDERER_CONTEXT_FLAG_CAPSET_ID_MASK: u32 = 0xff;
-pub const VIRTIO_GPU_CAPSET_VIRGL: u32 = 1;
 pub const VIRTIO_GPU_CAPSET_VENUS: u32 = 4;
 
 unsafe extern "C" {

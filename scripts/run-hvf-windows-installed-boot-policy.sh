@@ -20,7 +20,7 @@ print_installed_boot_policy() {
   fi
   if [[ "$VIRTIO_GPU_3D" == "1" ]]; then
     gpu_enabled_policy="1"
-    gpu_3d_protocol="$(virtio_gpu_3d_runtime_protocol)"
+    gpu_3d_protocol="venus"
     if [[ -n "$VIRTIO_GPU_PCI_DEVICE_ID" ]]; then
       gpu_bind_policy="<unset> (explicit device id 0x$VIRTIO_GPU_PCI_DEVICE_ID)"
     else

@@ -37,7 +37,7 @@ fn capset_index_skips_a_size_zero_middle_capset() {
         (VIRTIO_GPU_CAPSET_VIRGL, 1, 0),
         (VIRTIO_GPU_CAPSET_VIRGL2, 2, 1136),
     ];
-    let capsets = advertised_capsets(VirtioGpuRendererProtocol::Venus, false, renderer(&table));
+    let capsets = advertised_capsets(false, renderer(&table));
     // Index 1 must name VIRGL2: the guest reads count=2 and asks for 0 and 1.
     assert_eq!(
         ids(&capsets),
@@ -49,9 +49,8 @@ fn capset_index_skips_a_size_zero_middle_capset() {
 
 #[test]
 fn neptune_capset_is_last_and_only_when_initialized_with_it() {
-    let venus = VirtioGpuRendererProtocol::Venus;
     assert_eq!(
-        ids(&advertised_capsets(venus, true, renderer(NEPTUNE_RENDERER))),
+        ids(&advertised_capsets(true, renderer(NEPTUNE_RENDERER))),
         [
             VIRTIO_GPU_CAPSET_VENUS,
             VIRTIO_GPU_CAPSET_VIRGL,
@@ -61,24 +60,12 @@ fn neptune_capset_is_last_and_only_when_initialized_with_it() {
     );
     // The fork still reports capset 7 after an init without Neptune.
     assert_eq!(
-        ids(&advertised_capsets(
-            venus,
-            false,
-            renderer(NEPTUNE_RENDERER)
-        )),
+        ids(&advertised_capsets(false, renderer(NEPTUNE_RENDERER))),
         [
             VIRTIO_GPU_CAPSET_VENUS,
             VIRTIO_GPU_CAPSET_VIRGL,
             VIRTIO_GPU_CAPSET_VIRGL2,
         ]
-    );
-    assert_eq!(
-        ids(&advertised_capsets(
-            VirtioGpuRendererProtocol::Virgl,
-            true,
-            renderer(NEPTUNE_RENDERER)
-        )),
-        [VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2]
     );
 }
 
@@ -92,20 +79,18 @@ fn old_renderer_keeps_todays_flags_and_capsets() {
         | VIRGL_RENDERER_THREAD_SYNC;
     assert_eq!(venus.init_flags_for(0), todays_flags);
     assert_eq!(
-        ids(&advertised_capsets(venus, false, renderer(OLD_RENDERER))),
+        ids(&advertised_capsets(false, renderer(OLD_RENDERER))),
         [
             VIRTIO_GPU_CAPSET_VENUS,
             VIRTIO_GPU_CAPSET_VIRGL,
             VIRTIO_GPU_CAPSET_VIRGL2,
         ]
     );
-    // A renderer with capset 7 adds exactly the Neptune flag, Venus only.
+    // A renderer with capset 7 adds exactly the Neptune flag.
     assert_eq!(
         venus.init_flags_for(8),
         todays_flags | VIRGL_RENDERER_NEPTUNE
     );
-    let virgl = VirtioGpuRendererProtocol::Virgl;
-    assert_eq!(virgl.init_flags_for(8), virgl.init_flags());
 }
 
 #[test]

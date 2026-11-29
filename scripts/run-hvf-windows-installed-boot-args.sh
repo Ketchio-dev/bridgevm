@@ -230,8 +230,8 @@ parse_installed_boot_args() {
       --gpu-trace-protocol)
         [[ $# -ge 2 ]] || { usage; exit 2; }
         case "$2" in
-          auto|venus|virgl) GPU_TRACE_PROTOCOL="$2" ;;
-          *) echo "FAIL: --gpu-trace-protocol must be auto, venus, or virgl" >&2; exit 2 ;;
+          auto|venus) GPU_TRACE_PROTOCOL="$2" ;;
+          *) echo "FAIL: --gpu-trace-protocol must be auto or venus" >&2; exit 2 ;;
         esac
         shift 2
         ;;
@@ -471,14 +471,6 @@ validate_installed_boot_option_combinations() {
   if [[ -z "$POINTER_INPUT_ACTIONS" && ( -n "$POINTER_INPUT_MARKER" || -n "$POINTER_INPUT_FIRE_DELAY_MS" || -n "$POINTER_INPUT_RAMFB_DELAY_MS" ) ]]; then
     echo "FAIL: pointer-input marker/delay options require --pointer-input-actions" >&2
     exit 2
-  fi
-}
-
-virtio_gpu_3d_runtime_protocol() {
-  if [[ "${GPU_TRACE_PROTOCOL:-auto}" == "virgl" ]]; then
-    printf 'virgl\n'
-  else
-    printf 'venus\n'
   fi
 }
 

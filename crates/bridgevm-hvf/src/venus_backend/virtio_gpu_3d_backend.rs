@@ -75,16 +75,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         host_gl::rebind_last_context();
         let default_name = format!("bridgevm-{}", self.protocol.label());
         let name = CString::new(name).unwrap_or_else(|_| CString::new(default_name).unwrap());
-        let requested = context_init & VIRGL_RENDERER_CONTEXT_FLAG_CAPSET_ID_MASK;
-        // When CONTEXT_INIT was not negotiated, virtio-gpu defines the context
-        // as the renderer's default VirGL context. virglrenderer expresses that
-        // default as VIRGL2; passing a literal zero to the newer flags API is an
-        // invalid capset and returns EINVAL.
-        let flags = if self.protocol == VirtioGpuRendererProtocol::Virgl && requested == 0 {
-            VIRTIO_GPU_CAPSET_VIRGL2
-        } else {
-            requested
-        };
+        let flags = context_init & VIRGL_RENDERER_CONTEXT_FLAG_CAPSET_ID_MASK;
         let neptune = flags == VIRTIO_GPU_CAPSET_NEPTUNE;
         if neptune && self.advertised_capset(VIRTIO_GPU_CAPSET_NEPTUNE).is_none() {
             eprintln!(
