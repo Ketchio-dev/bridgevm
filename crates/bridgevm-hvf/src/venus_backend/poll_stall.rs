@@ -1,13 +1,12 @@
 //! Bounded fence-poll stall detection.
 //!
-//! On macOS there is no renderer sync thread (no eventfd), so
-//! `poll_fences` is the only thing that retires renderer fences and writes
-//! the shmem FEEDBACK slots Mesa spins on. That poll only advances when a
-//! vCPU exit drives the per-exit drain. A guest blocked on its first Venus
-//! ring round-trip (`vkEnumerateInstanceVersion` inside `vkCreateInstance`)
-//! is therefore ambiguous from the host side:
+//! Venus and Neptune fences retire on the renderer's per-context sync
+//! threads; `poll_fences` retires VirGL ones and runs about every millisecond
+//! on the renderer worker while a context is live (on vCPU exits in direct
+//! renderer mode). A guest stuck waiting for a fence is still ambiguous from
+//! the host side:
 //!
-//!   * the host stopped polling  -> no exits, nothing retires; or
+//!   * the host stopped polling  -> the worker is stuck in a renderer call;
 //!   * the host polled normally  -> the renderer never retired the fence.
 //!
 //! Those two have opposite fixes, so this records which one happened.

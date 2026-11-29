@@ -81,16 +81,37 @@ impl VenusBackend {
 
 extern "C" fn write_fence(_cookie: *mut c_void, _fence: u32) {}
 
-extern "C" fn write_context_fence(cookie: *mut c_void, ctx_id: u32, ring_idx: u32, fence_id: u64) {
+/// Runs on the renderer's per-context sync threads for Venus and Neptune
+/// fences, and inside virgl_renderer_poll() for VirGL ones. The renderer owner
+/// drains `completed` and keeps the outstanding-fence accounting.
+pub(crate) extern "C" fn write_context_fence(
+    cookie: *mut c_void,
+    ctx_id: u32,
+    ring_idx: u32,
+    fence_id: u64,
+) {
     if cookie.is_null() {
         return;
     }
     let shared = unsafe { &*(cookie as *const Mutex<VenusShared>) };
-    shared.lock().unwrap().completed.push(CompletedFence {
-        ctx_id,
-        ring_idx: ring_idx as u8,
-        fence_id,
-    });
+    let wake = {
+        let mut shared = shared.lock().unwrap();
+        shared.completed.push(CompletedFence {
+            ctx_id,
+            ring_idx: ring_idx as u8,
+            fence_id,
+        });
+        // The worker drains the whole list, so only the fence that makes it
+        // non-empty needs to wake it.
+        if shared.completed.len() == 1 {
+            shared.wake_worker.clone()
+        } else {
+            None
+        }
+    };
+    if let Some(wake) = wake {
+        let _ = wake.send(VenusWorkerMessage::FencesRetired);
+    }
 }
 
 /// Returns whether Neptune (capset 7) came up with the renderer.

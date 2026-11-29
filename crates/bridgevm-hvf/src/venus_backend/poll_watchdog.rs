@@ -7,6 +7,10 @@
 //! again, so nothing is ever observed. The run ends stalled having emitted
 //! zero records -- which is exactly what three 600 s runs showed.
 //!
+//! Polls now come from the renderer worker's 1 ms tick, not from vCPU exits,
+//! so a record means that worker is stuck in a renderer call or has had no
+//! live context for the whole threshold.
+//!
 //! This watchdog is sampled by an independent host thread, so it fires on
 //! elapsed time with **zero further polls**. That is the whole point; the
 //! passive detector cannot do it at any threshold.
