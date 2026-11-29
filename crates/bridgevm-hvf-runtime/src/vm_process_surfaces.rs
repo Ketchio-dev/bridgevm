@@ -103,6 +103,11 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         env.push(("NPT_BACKEND", "dxmt".to_string()));
         env.push(("NPT_D3D11_LIBRARY_PATH", path(&stack.dxmt)));
         env.push(("NPT_DXGI_LIBRARY_PATH", path(&stack.dxmt)));
+        // DXMT otherwise writes _dxmt.log into the working directory, which for
+        // the app is its own Contents/Resources: the file breaks the bundle's
+        // seal and every later start is refused. Its messages still reach
+        // run.log through stderr.
+        env.push(("DXMT_LOG_PATH", "none".to_string()));
         match &gpu.device_id {
             Some(device_id) => env.push((
                 "BRIDGEVM_VIRTIO_GPU_PCI_DEVICE_ID",
