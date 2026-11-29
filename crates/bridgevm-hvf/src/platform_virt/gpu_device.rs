@@ -119,9 +119,39 @@ impl VirtPlatform {
     /// which runs [`Self::service_virtio_gpu_queue_taking_msix`]. `false`,
     /// with nothing changed, without a 3D device.
     pub fn set_virtio_gpu_queue_wake(&mut self, wake: Arc<VirtioGpuQueueWake>) -> bool {
-        self.virtio_gpu
+        let set = self
+            .virtio_gpu
             .as_mut()
-            .is_some_and(|gpu| gpu.set_queue_wake(wake))
+            .is_some_and(|gpu| gpu.set_queue_wake(wake));
+        self.publish_virtio_gpu_control_notify();
+        set
+    }
+
+    /// Tell the queue wake where the guest decodes the control queue's notify
+    /// register now, after anything that can move or disable BAR4: a config
+    /// write, a reset, a restore, the wake's install. The address counts only
+    /// where this platform's dispatch routes it to that register.
+    pub(crate) fn publish_virtio_gpu_control_notify(&self) {
+        let Some(wake) = self.virtio_gpu.as_ref().and_then(VirtioPciGpu::queue_wake) else {
+            return;
+        };
+        let register = crate::pcie::PcieMmioTarget {
+            bdf: crate::pcie::VIRTIO_GPU_BDF,
+            bar_index: 4,
+            offset: crate::virtio_pci::PCI_NOTIFY_CFG_OFFSET,
+        };
+        let gpa = self
+            .pcie
+            .function_at(register.bdf)
+            .and_then(|function| function.mmio_bar_range(register.bar_index))
+            .map(|bar| bar.start + register.offset)
+            .filter(|&gpa| {
+                matches!(
+                    crate::machine::device_at(gpa),
+                    Some("pcie-mmio-32" | "pcie-mmio-64")
+                ) && self.pcie.mmio_target(gpa) == Some(register)
+            });
+        wake.set_control_notify(gpa);
     }
 
     /// The queue thread's pass: the control queue and the fences retired

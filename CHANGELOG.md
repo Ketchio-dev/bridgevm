@@ -6,6 +6,7 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- Experimental 3D display: when Windows hands the graphics device new commands, the virtual CPU no longer waits for the platform lock, which cuts the CPU time Windows spends in its kernel during a 75 Hz Direct3D window by about 7%.
 - Experimental 3D display: the host thread that runs Windows' graphics commands no longer makes the virtual CPUs wait while it hands work to the renderer or copies a finished frame to the window. On a 75 Hz Direct3D window this cuts the CPU time Windows spends in its kernel by about 30%.
 - Experimental 3D display: Windows' graphics commands now run on their own host thread, so the virtual CPU that sends one is free again at once. On a 75 Hz Direct3D window this halves the CPU time Windows spends in its graphics driver.
 - Experimental 3D display: each Windows frame now takes one fewer full-screen copy on its way to the window, and page flips no longer remap the frame buffer. On a 75 Hz Direct3D window this cuts the CPU time Windows spends in its display driver by about a third.

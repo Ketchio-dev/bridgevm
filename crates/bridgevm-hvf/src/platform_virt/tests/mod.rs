@@ -18,6 +18,7 @@ use helpers::*;
 
 mod device_routing;
 mod fw_cfg_and_pacing;
+mod gpu_queue_kick;
 mod hda_corb_interrupt;
 mod hda_diagnostic_records;
 mod hda_service_poll;

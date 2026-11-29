@@ -1132,6 +1132,12 @@ impl BootGeneration {
         } else {
             MmioOp::Read { size }
         };
+        if let MmioOp::Write { value, .. } = op {
+            if crate::gpu_queue_thread::kick_without_lock(ipa, value) {
+                hv_vcpu_set_reg(vcpu, HV_REG_PC, last_pc.wrapping_add(4));
+                return Ok(AfterExit::Automation);
+            }
+        }
         let trace_this_fwcfg = probe.config.trace_fwcfg
             && machine::FW_CFG.contains(ipa)
             && self.traces.fwcfg_trace_count < 512;

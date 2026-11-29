@@ -10,6 +10,9 @@
 //! did, delivers the fences retired since and takes virtio-gpu's MSI-X; it
 //! sends them after unlocking, through the vCPU drains' `deliver_pending_msix`.
 //!
+//! - The kick's exit takes no platform lock ([`kick_without_lock`]): it
+//!   would wait for a pass in progress, and that wait was most of the
+//!   kicking thread's guest kernel time.
 //! - Wakes coalesce: a kick or fence while one is pending does not unpark
 //!   again, and a pass takes every chain the avail ring holds.
 //! - A RESOURCE_FLUSH of a HOST3D blob scanout leaves its frame copy (4 MB at
@@ -35,7 +38,7 @@
 //! - A failed MSI send is counted and its first printed; the thread goes on.
 
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
@@ -94,6 +97,16 @@ impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
     }
 }
 
+/// The running thread's wake, for the vCPUs' kicks.
+static KICK: OnceLock<Arc<VirtioGpuQueueWake>> = OnceLock::new();
+
+/// A vCPU's MMIO write, before it locks the platform: `true` when it was the
+/// 3D device's control-queue kick, which only woke the queue thread.
+pub(crate) fn kick_without_lock(gpa: u64, value: u64) -> bool {
+    KICK.get()
+        .is_some_and(|wake| wake.kick_without_lock(gpa, value))
+}
+
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
@@ -131,6 +144,7 @@ impl GpuQueueThread {
                 "under the platform lock"
             }
         );
+        let _ = KICK.set(Arc::clone(&wake));
         let (ram, owner) = (ram as usize, Arc::clone(platform));
         Self::spawn(wake, move || ProbePort {
             platform: owner,

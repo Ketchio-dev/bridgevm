@@ -69,6 +69,7 @@ impl VirtPlatform {
         );
 
         self.pcie.restore_state(&input.read_blob());
+        self.publish_virtio_gpu_control_notify();
         self.nvme.restore_state(&input.read_blob());
         self.flash_vars.restore_state(&input.read_blob());
 
