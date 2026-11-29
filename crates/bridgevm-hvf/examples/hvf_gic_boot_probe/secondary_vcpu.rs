@@ -448,6 +448,12 @@ impl SecondaryRunLoopContext<'_> {
         } else {
             MmioOp::Read { size }
         };
+        if let MmioOp::Write { value, .. } = op {
+            if crate::gpu_queue_thread::kick_without_lock(ipa, value) {
+                unsafe { hv_vcpu_set_reg(vcpu, HV_REG_PC, pc.wrapping_add(4)) };
+                return Ok(Next::CheckExitCap);
+            }
+        }
         let (outcome, pending, nvme_io, gpu_copy) = {
             let mut platform_guard =
                 lock_platform(self.platform, self.smp_trace, index, HoldSite::Mmio(ipa));

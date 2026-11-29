@@ -335,6 +335,7 @@ impl VirtPlatform {
         // start report pacing fresh (the configured interval is preserved).
         self.xhci_dci3_last_emission = None;
         self.xhci_dci5_last_emission = None;
+        self.publish_virtio_gpu_control_notify();
         Ok(())
     }
 }

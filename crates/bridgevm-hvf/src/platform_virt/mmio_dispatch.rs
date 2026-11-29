@@ -189,6 +189,7 @@ impl VirtPlatform {
             MmioOp::Read { size } => MmioOutcome::ReadValue(self.pcie.cfg_read(ecam_offset, size)),
             MmioOp::Write { size, value } => {
                 self.pcie.cfg_write(ecam_offset, size, value);
+                self.publish_virtio_gpu_control_notify();
                 self.flush_nvme_pending_msix();
                 self.flush_xhci_pending_msix();
                 self.flush_hda_pending_msi();
