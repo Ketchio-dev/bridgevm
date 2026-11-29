@@ -6,6 +6,7 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- Experimental 3D display: Windows' graphics commands now run on their own host thread, so the virtual CPU that sends one is free again at once. On a 75 Hz Direct3D window this halves the CPU time Windows spends in its graphics driver.
 - Experimental 3D display: each Windows frame now takes one fewer full-screen copy on its way to the window, and page flips no longer remap the frame buffer. On a 75 Hz Direct3D window this cuts the CPU time Windows spends in its display driver by about a third.
 - Experimental 3D display: the host renderer now reports finished GPU work by itself, so the virtual CPUs no longer stop to ask it. On a 75 Hz Direct3D window this cuts the renderer thread's CPU use by about 40%.
 - With experimental 3D graphics, Windows now draws at the refresh rate of the

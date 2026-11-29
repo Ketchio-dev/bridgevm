@@ -18,6 +18,7 @@ mod hostmem;
 mod parked_chains;
 mod present_and_fences;
 mod queue_pending;
+mod queue_wake;
 mod read_into;
 mod resize;
 mod transfer_offset;

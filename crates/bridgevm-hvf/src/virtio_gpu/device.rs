@@ -189,6 +189,9 @@ pub struct VirtioGpu {
     pub(crate) copy: CopyState,
     /// Bumped by every device reset, so a copy that ran across one posts nothing.
     pub(crate) copy_epoch: u64,
+    /// Set on the 3D device: control-queue kicks wake a host thread instead
+    /// of running inline (queue_wake.rs). A device reset keeps it.
+    pub(crate) queue_wake: Option<Arc<VirtioGpuQueueWake>>,
 }
 
 pub(crate) fn parse_resolution_env() -> (u32, u32) {
@@ -295,6 +298,7 @@ impl VirtioGpu {
             unlocked_copy: false,
             copy: CopyState::Idle,
             copy_epoch: 0,
+            queue_wake: None,
         };
         gpu.trace_device_init(false);
         gpu

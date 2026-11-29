@@ -35,6 +35,7 @@ use super::*;
 use crate::agent_console::ServiceThread;
 use crate::boot_media_setup::attach_boot_media;
 use crate::final_report::persist_and_report_stop;
+use crate::gpu_queue_thread::GpuQueueThread;
 use crate::gpu_unlocked_copy::configure_gpu_unlocked_copy;
 use crate::guest_ram_backing::GuestRamBacking;
 use crate::hvf_setup::{create_gic, create_vm};
@@ -600,11 +601,6 @@ impl BootAutomation {
         let _ = bridgevm_hvf::net_nat::NET_RX_HOOK.set(Box::new(move || {
             hv_vcpus_exit(&vcpu, 1);
         }));
-        // The threaded renderer forwarded retired fences: vCPU0's drain
-        // delivers their parked responses at once.
-        let _ = bridgevm_hvf::virtio_gpu_3d::FENCE_DONE_HOOK.set(Box::new(move || {
-            hv_vcpus_exit(&vcpu, 1);
-        }));
         if let Some(state) = services.gpu_vblank_wake_state.as_ref() {
             services.gpu_vblank_wake.ensure_started(vcpu, Arc::clone(state));
         }
@@ -651,6 +647,11 @@ unsafe fn run_boots(
     let mut services = ProbeServices::start(config, &platform, vcpu);
     // Off vCPU0; joined on drop, before the guest RAM backing is unmapped.
     let ramfb_display = RamfbDisplayThread::start(&platform, ram, ram_size);
+    // Runs a 3D device's control queue off the kicking vCPU; same lifetime.
+    let gpu_queue = GpuQueueThread::start(&platform, ram, ram_size);
+    // The threaded renderer forwarded retired fences: the queue thread
+    // delivers their parked responses at once (or, without it, vCPU0's drain).
+    let _ = bridgevm_hvf::virtio_gpu_3d::FENCE_DONE_HOOK.set(gpu_queue.fence_done_hook(vcpu));
     // Polls HDA DMA every 5 ms while the guest's stream runs; same lifetime.
     let hda_service_tick = HdaServiceTick::start(&platform, ram, ram_size);
     // Saves the guest's UEFI variable changes during the run, across reboots.
@@ -696,8 +697,10 @@ unsafe fn run_boots(
             dump_on_reset(&mut resets_dumped, reboot_count, vcpu, ram, ram_size);
             match decide_system_reset(reboot_count, supervision.reboot_plan) {
                 SystemResetDecision::Reboot { next_reboot_count } => {
-                    // No HDA tick polls or sends an MSI across these resets.
+                    // No HDA tick or GPU queue pass polls or sends an MSI
+                    // across these resets.
                     let _hda_quiesced = hda_service_tick.quiesce();
+                    let _gpu_quiesced = gpu_queue.quiesce();
                     reboot_count = next_reboot_count;
                     supervision.boot_progress.record_reboot();
                     println!(
@@ -739,6 +742,7 @@ unsafe fn run_boots(
         #[cfg(feature = "venus")]
         drop(venus_work_wake);
         drop(ramfb_display);
+        drop(gpu_queue);
         drop(hda_service_tick);
         // No background vars save overlaps the stop-time one, which always runs.
         let mut media_lease = stop_before_final_save(vars_autosave, media_lease);

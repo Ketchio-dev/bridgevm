@@ -192,9 +192,9 @@ fn serve_venus_worker(
     }
 }
 
-/// Send retired fences to the vCPUs' channel in order, then ask for one vCPU
-/// exit (`FENCE_DONE_HOOK`). No vCPU polls for fences, so that exit's drain is
-/// what delivers their parked responses.
+/// Send retired fences to the device's channel in order, then run
+/// `FENCE_DONE_HOOK` once. Nothing polls for fences, so the queue-thread pass
+/// or vCPU exit that hook asks for is what delivers their parked responses.
 fn forward_fences(
     fences: Vec<CompletedFence>,
     fence_tx: &Sender<CompletedFence>,
@@ -1002,14 +1002,14 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         // here. The renderer's sync threads retire Venus and Neptune fences
         // (VIRGL_RENDERER_ASYNC_FENCE_CB) and wake the worker, whose 1 ms
         // poll retires VirGL ones. The worker sends them to `fence_rx` and
-        // then calls FENCE_DONE_HOOK, so a vCPU exit always follows a
-        // forwarded fence and its drain delivers the parked response.
+        // then calls FENCE_DONE_HOOK, so a queue-thread pass or a vCPU exit
+        // always follows a forwarded fence and delivers the parked response.
         //
         // This used to be a blocking call because a fence completing after
         // the exit that polled for it was never consumed while the guest
         // KMD sat in WFI: firstboot stage1 wedged at create3d/flush=0
-        // (p1gate-20260809-213953 and -230715). The hook's exit closes
-        // that window.
+        // (p1gate-20260809-213953 and -230715). The hook closes that
+        // window.
     }
 
     fn drain_completed_fences_into(&mut self, out: &mut Vec<CompletedFence>) {

@@ -5,8 +5,10 @@ use crate::display_fb::DisplayFramebuffer;
 use crate::fwcfg::GuestMemoryMut;
 use crate::machine::PCIE_MMIO_64_PREFETCH;
 use crate::mmio_data_abort::{q_store_pair_fault_ipa, Q_STORE_PAIR_BYTES};
+use crate::msix::MsixMessage;
 use crate::virtio_gpu::GpuCopy;
 use crate::virtio_gpu::VblankWakeState;
+use crate::virtio_gpu::VirtioGpuQueueWake;
 use crate::virtio_gpu::VirtioGpuResult;
 use crate::virtio_gpu::VirtioGpuScanout;
 use crate::virtio_gpu::VirtioGpuStats;
@@ -110,6 +112,30 @@ impl VirtPlatform {
         self.virtio_gpu.as_mut()?.finish_copy(copy, mem);
         self.flush_virtio_gpu_pending_msix();
         self.take_virtio_gpu_copy()
+    }
+
+    /// The 3D device's control-queue kicks wake the thread `wake` unparks,
+    /// which runs [`Self::service_virtio_gpu_queue_taking_msix`]. `false`,
+    /// with nothing changed, without a 3D device.
+    pub fn set_virtio_gpu_queue_wake(&mut self, wake: Arc<VirtioGpuQueueWake>) -> bool {
+        self.virtio_gpu
+            .as_mut()
+            .is_some_and(|gpu| gpu.set_queue_wake(wake))
+    }
+
+    /// The queue thread's pass: the control queue and the fences retired
+    /// since, taking only virtio-gpu's MSI-X into `out` for the caller to send
+    /// once it unlocks. Other devices' messages stay for the vCPU drains.
+    pub fn service_virtio_gpu_queue_taking_msix(
+        &mut self,
+        mem: &mut dyn GuestMemoryMut,
+        out: &mut Vec<MsixMessage>,
+    ) {
+        let control = self.pcie.virtio_gpu_msix_control();
+        if let Some(dev) = self.virtio_gpu.as_mut() {
+            dev.service_queue(mem);
+            dev.drain_pending_msix_into(control.enabled, control.function_masked, out);
+        }
     }
 
     pub fn virtio_gpu_host_visible_bar_base(&self) -> Option<u64> {
