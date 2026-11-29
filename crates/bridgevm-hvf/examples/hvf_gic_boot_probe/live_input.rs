@@ -178,7 +178,12 @@ impl LiveInputController {
         let Some(mut source) = self.source.take() else {
             return;
         };
-        let _ = source.try_with_exclusive(|file| self.read_new_commands_locked(file));
+        // The lock and the path check guard a read; an idle poll has nothing
+        // to read. vCPU0 runs this poll, and the lookup alone costs ~70 µs
+        // right after guest code ran on that core.
+        if source.pinned_len() != Some(self.offset) {
+            let _ = source.try_with_exclusive(|file| self.read_new_commands_locked(file));
+        }
         self.source = Some(source);
     }
 

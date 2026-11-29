@@ -32,6 +32,12 @@ impl InputControlFile {
         self.with_exclusive(|file| file.metadata().ok().map(|metadata| metadata.len()))?
     }
 
+    /// The pinned file's length without the lock or the path check; `None`
+    /// before the first open. Only for deciding there is nothing to read.
+    pub(crate) fn pinned_len(&self) -> Option<u64> {
+        Some(self.file.as_ref()?.metadata().ok()?.len())
+    }
+
     pub(crate) fn file(&mut self) -> Option<&mut File> {
         self.with_exclusive(|_| ())?;
         self.file.as_mut()
