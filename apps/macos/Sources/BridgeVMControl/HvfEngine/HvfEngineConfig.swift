@@ -40,6 +40,10 @@ struct HvfEngineConfig: Equatable {
     /// The user's Windows display resolution ("WxH"); nil lets the VMM keep the
     /// firmware's resolution or add its 1280x800 default.
     var guestResolution: String? = nil
+    /// The refresh rate of the Mac screen the VM window opens on, read at each start, never saved.
+    /// With 3D the virtio display's EDID offers it and the 3D driver paces Windows at it; the 2D
+    /// display and nil keep the VMM's 120 Hz EDID.
+    var displayRefreshHz: Int? = nil
     /// The user's opt-in, as vm.json holds it: nil never set, true on, false off again. On, a HiDPI
     /// screen's 2D virtio display asks for the window's backing pixels at the screen's scale; once set,
     /// every request names the Windows scale (HvfDisplayResizeRequest). The app alone applies it.
@@ -114,6 +118,11 @@ struct HvfEngineConfig: Equatable {
         if nvmeBufferedIO { args.append("--nvme-buffered-io") }
         if durableDiskWrites { args.append("--nvme-durable-flush") }
         if let guestResolution { args.append(contentsOf: ["--guest-resolution", guestResolution]) }
+        // Only the 3D driver paces Windows at the EDID's rate. The 2D display keeps today's EDID:
+        // Windows keys saved display settings by it, and a large window loses its preferred mode.
+        if virtioGpu3d, let displayRefreshHz {
+            args.append(contentsOf: ["--helper-display-refresh-hz", String(displayRefreshHz)])
+        }
         if virtioNet { args.append("--virtio-net") }
         if virtioNet {
             for forward in portForwards { args.append(contentsOf: ["--net-forward", "\(forward.host):\(forward.guest)"]) }

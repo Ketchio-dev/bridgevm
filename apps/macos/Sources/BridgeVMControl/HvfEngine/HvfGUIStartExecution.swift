@@ -43,7 +43,10 @@ final class HvfGUIStartExecution {
 
     func begin() {
         let session = session, ticket = ticket
-        let input = Input(config: ticket.configuration, repoRoot: session.repoRoot, policy: policy,
+        // This start's screen rate; the admitted configuration stays as the user saved it.
+        var config = ticket.configuration
+        config.displayRefreshHz = session.screenRefreshRate()
+        let input = Input(config: config, repoRoot: session.repoRoot, policy: policy,
             keyProvider: session.vtpmKeyProvider, processIsRunning: session.processIsRunning,
             launch: session.processLaunch, retryAfterRunnerDeath: session.runnerDiedWithoutCleanup,
             effectAdmission: ticket.effectAdmission,

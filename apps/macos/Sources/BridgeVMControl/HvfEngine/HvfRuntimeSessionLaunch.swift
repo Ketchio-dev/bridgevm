@@ -16,7 +16,8 @@ extension HvfEngineSession {
         runtimeTransitionInProgress = true
         defer { runtimeTransitionInProgress = false }
         var shareWarning: String?
-        let frozen = config.preparingSharedFolder { shareWarning = $0 }
+        var frozen = config.preparingSharedFolder { shareWarning = $0 }
+        frozen.displayRefreshHz = screenRefreshRate()
         if let failure = HvfRuntimeLaunchReadiness.failure(config: frozen, repoRoot: repoRoot,
             diagnostic: { append(.unknown($0)) }) {
             connectionState = .stopped

@@ -63,6 +63,9 @@ pub struct DeviceSurfaces {
     /// The user's Windows display resolution (`WxH`); None lets the VMM keep the
     /// firmware's resolution or add its 1280x800 default.
     pub guest_resolution: Option<String>,
+    /// The refresh rate of the Mac screen the VM window opens on, which the
+    /// virtio-gpu EDID advertises; None keeps the VMM's 120 Hz.
+    pub display_refresh_hz: Option<u32>,
     /// Host<->guest clipboard sync over the agent console.
     pub clipboard_sync: bool,
     /// Folder share over the agent console (host dir -> guest dir).

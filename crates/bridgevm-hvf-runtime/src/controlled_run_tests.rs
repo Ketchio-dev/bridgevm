@@ -15,6 +15,7 @@ fn logged_surfaces(evidence_dir: std::path::PathBuf) -> DeviceSurfaces {
         nvme_buffered_io: false,
         nvme_durable_flush: false,
         guest_resolution: None,
+        display_refresh_hz: None,
         clipboard_sync: false,
         share: None,
         virtio_net: false,

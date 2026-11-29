@@ -34,6 +34,10 @@ pub(crate) struct LaunchSpecArgs {
     /// else -- matching the wrapper's --swtpm-key-stdin contract.
     #[arg(long, requires = "helper_vtpm_state")]
     pub(crate) helper_vtpm_key_stdin: bool,
+    /// The refresh rate of the Mac screen the VM window opens on, which the
+    /// virtio-gpu EDID advertises (`BRIDGEVM_DISPLAY_REFRESH_HZ`).
+    #[arg(long, value_name = "HZ", requires = "helper")]
+    pub(crate) helper_display_refresh_hz: Option<u32>,
     #[arg(long, requires = "helper")]
     pub(crate) helper_hda: bool,
     /// The VM's microphone setting: with --helper-hda, the guest microphone
