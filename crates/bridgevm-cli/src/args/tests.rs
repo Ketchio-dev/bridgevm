@@ -9,7 +9,7 @@ fn hvf_virtio_gpu_trace_report_cli_accepts_trace_and_gate_flag() {
         "--trace",
         "/tmp/bridgevm-virtio-gpu.jsonl",
         "--protocol",
-        "virgl",
+        "venus",
         "--require-p3-gate",
     ])
     .unwrap();
@@ -19,7 +19,7 @@ fn hvf_virtio_gpu_trace_report_cli_accepts_trace_and_gate_flag() {
     };
 
     assert_eq!(args.trace, PathBuf::from("/tmp/bridgevm-virtio-gpu.jsonl"));
-    assert_eq!(args.protocol, VirtioGpuTraceProtocolChoice::Virgl);
+    assert_eq!(args.protocol, VirtioGpuTraceProtocolChoice::Venus);
     assert!(args.require_p3_gate);
 }
 
@@ -100,29 +100,10 @@ fn virtio_gpu_trace_report_groups_bounded_submit_failures_and_accepts_old_jsonl(
 fn hvf_virtio_gpu_3d_host_preflight_cli_accepts_command() {
     let cli = Cli::try_parse_from(["bridgevm", "hvf", "virtio-gpu-3d-host-preflight"]).unwrap();
 
-    let Command::Hvf(HvfCommand::VirtioGpu3dHostPreflight(args)) = cli.command else {
-        panic!("expected hvf virtio-gpu-3d-host-preflight command");
-    };
-
-    assert_eq!(args.protocol, VirtioGpu3dHostPreflightProtocolChoice::Venus);
-}
-
-#[test]
-fn hvf_virtio_gpu_3d_host_preflight_cli_accepts_virgl_protocol() {
-    let cli = Cli::try_parse_from([
-        "bridgevm",
-        "hvf",
-        "virtio-gpu-3d-host-preflight",
-        "--protocol",
-        "virgl",
-    ])
-    .unwrap();
-
-    let Command::Hvf(HvfCommand::VirtioGpu3dHostPreflight(args)) = cli.command else {
-        panic!("expected hvf virtio-gpu-3d-host-preflight command");
-    };
-
-    assert_eq!(args.protocol, VirtioGpu3dHostPreflightProtocolChoice::Virgl);
+    assert!(matches!(
+        cli.command,
+        Command::Hvf(HvfCommand::VirtioGpu3dHostPreflight)
+    ));
 }
 
 #[test]
@@ -148,16 +129,11 @@ fn virtio_gpu_trace_report_passes_p3_gate_on_complete_trace() {
     assert!(report.submit_3d_ok && report.submit_3d_nonzero_ok);
     assert!(report.backend_fence_parked);
     assert!(report.fence_lifecycle_observed());
-    assert!(report
-        .p3_blockers(VirtioGpuTraceProtocolChoice::Auto)
-        .is_empty());
-    assert!(report
-        .p3_blockers(VirtioGpuTraceProtocolChoice::Venus)
-        .is_empty());
+    assert!(report.p3_blockers().is_empty());
 }
 
 #[test]
-fn virtio_gpu_trace_report_protocol_gate_distinguishes_venus_and_virgl() {
+fn virtio_gpu_trace_report_gate_rejects_a_virgl_only_trace() {
     let path = unique_trace_path("bridgevm-cli-virtio-gpu-non-venus");
     fs::write(
         &path,
@@ -192,14 +168,12 @@ fn virtio_gpu_trace_report_protocol_gate_distinguishes_venus_and_virgl() {
     assert!(report.resource_create_3d_ok);
     assert!(report.resource_attach_backing_ok);
     assert!(!report.blob_create_ok);
-    assert!(report
-        .p3_blockers(VirtioGpuTraceProtocolChoice::Auto)
-        .is_empty());
-    assert!(report
-        .p3_blockers(VirtioGpuTraceProtocolChoice::Virgl)
-        .is_empty());
+    assert_eq!(
+        report.selected_protocol(VirtioGpuTraceProtocolChoice::Auto),
+        "unknown"
+    );
 
-    let venus_blockers = report.p3_blockers(VirtioGpuTraceProtocolChoice::Venus);
+    let venus_blockers = report.p3_blockers();
     assert!(venus_blockers
         .iter()
         .any(|blocker| blocker == "GET_CAPSET_INFO did not report VENUS capset id 4"));

@@ -69,7 +69,6 @@ for [current priorities](../STATUS.md#current-development-focus):
 
 Graphics Lab future research (excluded from General Preview and v1):
 
-- [Windows 3D plan](plans/hvf-p3-windows-3d-plan.md)
 - [3D architecture](plans/hvf-3d-engine-plan.md)
 - [Graphics and integration roadmap](plans/hvf-graphics-integration-gap-plan.md)
 - [GPU thread design](plans/hvf-gpu-thread-design-20260721.md)
@@ -112,6 +111,7 @@ material and they do not override current product state.
 Examples include:
 
 - [July Windows engine guide](history/windows-hvf/windows-guide-20260722.md), including its old gate table;
+- [Windows 3D plan](history/windows-hvf/hvf-p3-windows-3d-plan.md) — the retired VirGL lane;
 - [July in-app install through 3D desktop](windows-arm/evidence/app-install-to-3d-desktop-20260730.md)
   — historical graphics-enabled flow, not the current 3D-off product journey;
 - [Vulkan/D3D title measurement](windows-arm/evidence/a2-a3-title-fps-measurement-20260801.md)

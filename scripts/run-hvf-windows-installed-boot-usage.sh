@@ -29,12 +29,10 @@ usage() {
   --virtio-gpu-device-id ID
                           Override the virtio-gpu PCI device id for
                           --virtio-gpu-3d. Supported IDs: 1050, 10f7.
-                          Use 1050 for PR #943-style VirGL viogpu3d packages.
   --gpu-trace PATH        JSONL trace path for --virtio-gpu-3d. Default:
                           <evidence-dir>/virtio-gpu.jsonl.
-  --gpu-trace-protocol P  Trace gate protocol: auto, venus, or virgl.
-                          Default: auto. Explicit virgl also selects the
-                          CGL-backed VirGL host runtime.
+  --gpu-trace-protocol P  Trace gate protocol: auto or venus. Default: auto.
+                          Both gate on Venus, the only 3D runtime.
   --gpu-trace-submit-prefix N
                           Bytes of each SUBMIT_3D payload preserved in the
                           JSONL trace, 1..1048576 (default 32). Raise to

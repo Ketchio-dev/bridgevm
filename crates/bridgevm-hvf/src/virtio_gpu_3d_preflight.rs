@@ -14,49 +14,16 @@ use crate::virtio_gpu_3d::{
 };
 
 const VIRTIO_GPU_CAPSET_VENUS: u32 = 4;
-const VIRTIO_GPU_CAPSET_VIRGL: u32 = 1;
 const HOST_VISIBLE_SHM_OFFSET: u64 = 0x4000;
 const HOST_VISIBLE_SHM_WINDOW: u64 = 0x1_0000;
 const HOST_BLOB_RESOURCE_ID: u32 = 7;
 const HOST_BLOB_SIZE: u64 = 4096;
 const HVF_PAGE_SIZE: usize = 16 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VirtioGpu3dHostPreflightProtocol {
-    Venus,
-    Virgl,
-}
-
-impl VirtioGpu3dHostPreflightProtocol {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Venus => "venus",
-            Self::Virgl => "virgl",
-        }
-    }
-
-    fn display_name(self) -> &'static str {
-        match self {
-            Self::Venus => "VENUS",
-            Self::Virgl => "VIRGL",
-        }
-    }
-
-    fn capset_id(self) -> u32 {
-        match self {
-            Self::Venus => VIRTIO_GPU_CAPSET_VENUS,
-            Self::Virgl => VIRTIO_GPU_CAPSET_VIRGL,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VirtioGpu3dHostPreflight {
-    pub protocol: VirtioGpu3dHostPreflightProtocol,
     pub capset_info_ok: bool,
     pub venus_capset_id: bool,
-    pub virgl_capset_id: bool,
-    pub expected_capset_id_ok: bool,
     pub capset_ok: bool,
     pub ctx_create_ok: bool,
     pub blob_create_ok: bool,
@@ -82,16 +49,8 @@ impl VirtioGpu3dHostPreflight {
         output.push_str("Apple VZ: not used\n");
         output.push_str("Guest execution: not entered\n");
         output.push_str("Renderer: synthetic host-visible blob backend\n");
-        output.push_str(&format!("Requested protocol: {}\n", self.protocol.label()));
         output.push_str(&format!("GET_CAPSET_INFO OK: {}\n", self.capset_info_ok));
         output.push_str(&format!("VENUS capset id 4: {}\n", self.venus_capset_id));
-        output.push_str(&format!("VIRGL capset id 1: {}\n", self.virgl_capset_id));
-        output.push_str(&format!(
-            "{} expected capset id {}: {}\n",
-            self.protocol.display_name(),
-            self.protocol.capset_id(),
-            self.expected_capset_id_ok
-        ));
         output.push_str(&format!("GET_CAPSET OK: {}\n", self.capset_ok));
         output.push_str(&format!("CTX_CREATE OK: {}\n", self.ctx_create_ok));
         output.push_str(&format!(
@@ -130,21 +89,12 @@ impl VirtioGpu3dHostPreflight {
 }
 
 pub fn probe_virtio_gpu_3d_host_preflight() -> VirtioGpu3dHostPreflight {
-    probe_virtio_gpu_3d_host_preflight_for(VirtioGpu3dHostPreflightProtocol::Venus)
-}
-
-pub fn probe_virtio_gpu_3d_host_preflight_for(
-    protocol: VirtioGpu3dHostPreflightProtocol,
-) -> VirtioGpu3dHostPreflight {
     let allocation = match AlignedAllocation::new(HVF_PAGE_SIZE, HVF_PAGE_SIZE) {
         Some(allocation) => Arc::new(allocation),
         None => {
             return VirtioGpu3dHostPreflight {
-                protocol,
                 capset_info_ok: false,
                 venus_capset_id: false,
-                virgl_capset_id: false,
-                expected_capset_id_ok: false,
                 capset_ok: false,
                 ctx_create_ok: false,
                 blob_create_ok: false,
@@ -164,10 +114,7 @@ pub fn probe_virtio_gpu_3d_host_preflight_for(
         }
     };
 
-    let backend = Arc::new(Mutex::new(PreflightBackend::new(
-        allocation,
-        protocol.capset_id(),
-    )));
+    let backend = Arc::new(Mutex::new(PreflightBackend::new(allocation)));
     let port = Arc::new(Mutex::new(PreflightMapPort::default()));
     let mut gpu = VirtioGpu3d::with_backend(Box::new(backend.clone()));
     gpu.set_shm_map_port(Box::new(port.clone()), HOST_VISIBLE_SHM_WINDOW);
@@ -176,16 +123,13 @@ pub fn probe_virtio_gpu_3d_host_preflight_for(
     let capset_info_ok =
         response_type(&capset_info_response) == Some(VIRTIO_GPU_RESP_OK_CAPSET_INFO);
     let venus_capset_id = read_le_u32(&capset_info_response, 24) == Some(VIRTIO_GPU_CAPSET_VENUS);
-    let virgl_capset_id = read_le_u32(&capset_info_response, 24) == Some(VIRTIO_GPU_CAPSET_VIRGL);
-    let expected_capset_id_ok =
-        read_le_u32(&capset_info_response, 24) == Some(protocol.capset_id());
 
-    let capset_response = handle(&mut gpu, &get_capset_req(protocol.capset_id(), 1));
+    let capset_response = handle(&mut gpu, &get_capset_req(VIRTIO_GPU_CAPSET_VENUS, 1));
     let capset_ok = response_type(&capset_response) == Some(VIRTIO_GPU_RESP_OK_CAPSET);
 
     let ctx_create_response = handle(
         &mut gpu,
-        &ctx_create_req(1, protocol.capset_id(), b"p3-host-preflight"),
+        &ctx_create_req(1, VIRTIO_GPU_CAPSET_VENUS, b"p3-host-preflight"),
     );
     let ctx_create_ok = response_type(&ctx_create_response) == Some(VIRTIO_GPU_RESP_OK_NODATA);
 
@@ -248,12 +192,8 @@ pub fn probe_virtio_gpu_3d_host_preflight_for(
     push_blocker(&mut blockers, capset_info_ok, "GET_CAPSET_INFO failed");
     push_blocker(
         &mut blockers,
-        expected_capset_id_ok,
-        &format!(
-            "GET_CAPSET_INFO did not report {} capset id {}",
-            protocol.display_name(),
-            protocol.capset_id()
-        ),
+        venus_capset_id,
+        "GET_CAPSET_INFO did not report VENUS capset id 4",
     );
     push_blocker(&mut blockers, capset_ok, "GET_CAPSET failed");
     push_blocker(&mut blockers, ctx_create_ok, "CTX_CREATE failed");
@@ -299,11 +239,8 @@ pub fn probe_virtio_gpu_3d_host_preflight_for(
     );
 
     VirtioGpu3dHostPreflight {
-        protocol,
         capset_info_ok,
         venus_capset_id,
-        virgl_capset_id,
-        expected_capset_id_ok,
         capset_ok,
         ctx_create_ok,
         blob_create_ok,
@@ -456,17 +393,15 @@ impl Drop for AlignedAllocation {
 
 struct PreflightBackend {
     allocation: Arc<AlignedAllocation>,
-    capset_id: u32,
     submits: Vec<(u32, Vec<u8>)>,
     unmapped: Vec<u32>,
     completed: Vec<CompletedFence>,
 }
 
 impl PreflightBackend {
-    fn new(allocation: Arc<AlignedAllocation>, capset_id: u32) -> Self {
+    fn new(allocation: Arc<AlignedAllocation>) -> Self {
         Self {
             allocation,
-            capset_id,
             submits: Vec::new(),
             unmapped: Vec::new(),
             completed: Vec::new(),
@@ -476,9 +411,8 @@ impl PreflightBackend {
 
 impl VirtioGpu3dBackend for Arc<Mutex<PreflightBackend>> {
     fn capset_info(&mut self, capset_index: u32) -> Option<CapsetInfo> {
-        let capset_id = self.lock().unwrap().capset_id;
         (capset_index == 0).then_some(CapsetInfo {
-            capset_id,
+            capset_id: VIRTIO_GPU_CAPSET_VENUS,
             max_version: 1,
             max_size: 160,
         })
@@ -491,7 +425,7 @@ impl VirtioGpu3dBackend for Arc<Mutex<PreflightBackend>> {
     }
 
     fn capset_into(&mut self, capset_id: u32, version: u32, out: &mut Vec<u8>) -> bool {
-        if capset_id != self.lock().unwrap().capset_id || version != 1 {
+        if capset_id != VIRTIO_GPU_CAPSET_VENUS || version != 1 {
             return false;
         }
         let start = out.len();
@@ -501,7 +435,7 @@ impl VirtioGpu3dBackend for Arc<Mutex<PreflightBackend>> {
     }
 
     fn ctx_create(&mut self, _ctx_id: u32, context_init: u32, _name: &[u8]) -> bool {
-        context_init & 0xff == self.lock().unwrap().capset_id
+        context_init & 0xff == VIRTIO_GPU_CAPSET_VENUS
     }
 
     fn ctx_destroy(&mut self, _ctx_id: u32) {}
@@ -600,10 +534,8 @@ mod tests {
         let probe = probe_virtio_gpu_3d_host_preflight();
 
         assert!(probe.blockers.is_empty(), "{:?}", probe.blockers);
-        assert_eq!(probe.protocol, VirtioGpu3dHostPreflightProtocol::Venus);
         assert!(probe.capset_info_ok);
         assert!(probe.venus_capset_id);
-        assert!(probe.expected_capset_id_ok);
         assert!(probe.capset_ok);
         assert!(probe.ctx_create_ok);
         assert!(probe.blob_create_ok);
@@ -621,23 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn virtio_gpu_3d_host_preflight_can_request_virgl_capset_contract() {
-        let probe = probe_virtio_gpu_3d_host_preflight_for(VirtioGpu3dHostPreflightProtocol::Virgl);
-
-        assert!(probe.blockers.is_empty(), "{:?}", probe.blockers);
-        assert_eq!(probe.protocol, VirtioGpu3dHostPreflightProtocol::Virgl);
-        assert!(probe.capset_info_ok);
-        assert!(!probe.venus_capset_id);
-        assert!(probe.virgl_capset_id);
-        assert!(probe.expected_capset_id_ok);
-        assert!(probe.capset_ok);
-        assert!(probe.ctx_create_ok);
-        assert!(probe.submit_3d_ok);
-        assert_eq!(probe.submit_bytes, 8);
-        assert!(probe.fence_completed);
-    }
-
-    #[test]
     fn virtio_gpu_3d_host_preflight_render_text_reports_contract() {
         let output = probe_virtio_gpu_3d_host_preflight().render_text();
 
@@ -645,9 +560,7 @@ mod tests {
         assert!(output.contains("QEMU: not used"));
         assert!(output.contains("Guest execution: not entered"));
         assert!(output.contains("Renderer: synthetic host-visible blob backend"));
-        assert!(output.contains("Requested protocol: venus"));
         assert!(output.contains("VENUS capset id 4: true"));
-        assert!(output.contains("VENUS expected capset id 4: true"));
         assert!(output.contains("RESOURCE_MAP_BLOB OK: true"));
         assert!(output.contains("Fence completed: true"));
         assert!(output.contains("Blockers: none"));

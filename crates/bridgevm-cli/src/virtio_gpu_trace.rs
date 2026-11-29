@@ -286,7 +286,9 @@ impl VirtioGpuTraceReport {
         self.scanout_readback_throttled as f64 / observed as f64 * 100.0
     }
 
-    pub(crate) fn p3_blockers(&self, protocol: VirtioGpuTraceProtocolChoice) -> Vec<String> {
+    /// Both `--protocol auto` and `venus` gate on the Venus identity: the
+    /// HVF runtime has no other 3D protocol.
+    pub(crate) fn p3_blockers(&self) -> Vec<String> {
         let mut blockers = Vec::new();
         if !self.invalid_lines.is_empty() {
             blockers.push(format!(
@@ -335,28 +337,8 @@ impl VirtioGpuTraceReport {
             blockers
                 .push("missing fenced command plus fence create/completion/delivery".to_string());
         }
-        blockers.extend(self.protocol_blockers(protocol));
+        blockers.extend(self.venus_protocol_blockers());
         blockers
-    }
-
-    pub(crate) fn protocol_blockers(&self, protocol: VirtioGpuTraceProtocolChoice) -> Vec<String> {
-        match protocol {
-            VirtioGpuTraceProtocolChoice::Venus => self.venus_protocol_blockers(),
-            VirtioGpuTraceProtocolChoice::Virgl => self.virgl_protocol_blockers(),
-            VirtioGpuTraceProtocolChoice::Auto => {
-                let venus = self.venus_protocol_blockers();
-                let virgl = self.virgl_protocol_blockers();
-                if venus.is_empty() || virgl.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![format!(
-                        "trace did not satisfy VENUS or VIRGL protocol identity (VENUS: {}; VIRGL: {})",
-                        venus.join(", "),
-                        virgl.join(", ")
-                    )]
-                }
-            }
-        }
     }
 
     pub(crate) fn venus_protocol_blockers(&self) -> Vec<String> {
@@ -380,42 +362,10 @@ impl VirtioGpuTraceReport {
         blockers
     }
 
-    pub(crate) fn virgl_protocol_blockers(&self) -> Vec<String> {
-        let mut blockers = Vec::new();
-        if !self.resource_create_3d_ok {
-            blockers.push("missing successful RESOURCE_CREATE_3D".to_string());
-        }
-        if !self.resource_attach_backing_ok {
-            blockers.push("missing successful RESOURCE_ATTACH_BACKING".to_string());
-        }
-        if !self.virgl_capset_info_ok {
-            blockers
-                .push("GET_CAPSET_INFO did not report VIRGL/VIRGL2 capset id 1 or 2".to_string());
-        }
-        if !self.virgl_capset_ok {
-            blockers.push(
-                "missing successful GET_CAPSET for VIRGL/VIRGL2 capset id 1 or 2".to_string(),
-            );
-        }
-        if !self.virgl_ctx_create_ok {
-            blockers.push(
-                "missing CTX_CREATE with VIRGL/VIRGL2 context_init low byte 1 or 2".to_string(),
-            );
-        }
-        blockers
-    }
-
     pub(crate) fn selected_protocol(&self, protocol: VirtioGpuTraceProtocolChoice) -> &'static str {
-        let venus_ok = self.venus_protocol_blockers().is_empty();
-        let virgl_ok = self.virgl_protocol_blockers().is_empty();
         match protocol {
-            VirtioGpuTraceProtocolChoice::Venus if venus_ok => "venus",
+            _ if self.venus_protocol_blockers().is_empty() => "venus",
             VirtioGpuTraceProtocolChoice::Venus => "venus-missing",
-            VirtioGpuTraceProtocolChoice::Virgl if virgl_ok => "virgl",
-            VirtioGpuTraceProtocolChoice::Virgl => "virgl-missing",
-            VirtioGpuTraceProtocolChoice::Auto if venus_ok && virgl_ok => "venus+virgl",
-            VirtioGpuTraceProtocolChoice::Auto if venus_ok => "venus",
-            VirtioGpuTraceProtocolChoice::Auto if virgl_ok => "virgl",
             VirtioGpuTraceProtocolChoice::Auto => "unknown",
         }
     }

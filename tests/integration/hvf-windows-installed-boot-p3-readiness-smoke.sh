@@ -6,9 +6,9 @@ cd "$ROOT"
 
 STORE="$(mktemp -d "/tmp/bridgevm-installed-p3-readiness.XXXXXX")"
 VENUS="$STORE/venus"
-VIRGL="$STORE/virgl"
+VENUS_REGISTERED="$STORE/venus-registered"
 
-mkdir -p "$VENUS" "$VIRGL"
+mkdir -p "$VENUS" "$VENUS_REGISTERED"
 
 write_minimal_pe() {
   local path="$1"
@@ -56,37 +56,43 @@ INF
     cat >>"$dir/viogpu3d.inf" <<'INF'
 
 [DestinationDirs]
-VioGpu3D_Files.Usermode=11
+VioGpu3D_Files.Usermode=13
 
 [VioGpu3D_Inst.NT]
 CopyFiles=VioGpu3D_Files.Usermode
 AddReg=VioGpu3D_DeviceSettings
 
 [VioGpu3D_Files.Usermode]
-viogpu_d3d10.dll,viogpu_d3d10_arm64.dll,,0
-viogpu_wgl.dll,viogpu_wgl_arm64.dll,,0
-
-[SourceDisksNames.arm64]
-1="fixture disk",,,
-
-[SourceDisksFiles.arm64]
-viogpu_d3d10_arm64.dll=1,,
-viogpu_wgl_arm64.dll=1,,
+viogpu_d3d10.dll,,,0
+vulkan_virtio.dll,,,0
+virtio_icd.arm64.json,,,0
 
 [VioGpu3D_DeviceSettings]
-HKR,,UserModeDriverName,0x00010000,%11%\viogpu_d3d10.dll,%11%\viogpu_d3d10.dll,%11%\viogpu_d3d10.dll,%11%\viogpu_d3d10.dll
-HKR,,OpenGLDriverName,0x00010000,%11%\viogpu_wgl.dll
-HKR,,InstalledDisplayDrivers,0x00010000,viogpu_d3d10,viogpu_d3d10,viogpu_d3d10
-HKR,,OpenGLVersion,%REG_DWORD%,4096
-HKR,,OpenGLFlags,%REG_DWORD%,3
+HKR,,UserModeDriverName,0x00010000,%13%\viogpu_d3d10.dll,%13%\viogpu_d3d10.dll,%13%\viogpu_d3d10.dll,%13%\viogpu_d3d10.dll
+HKR,,InstalledDisplayDrivers,0x00010000,viogpu_d3d10
+HKR,,VulkanDriverName,0x00000000,%13%\virtio_icd.arm64.json
+HKR,,OpenGLVersion,0x00010001,4096
+HKR,,OpenGLFlags,0x00010001,3
+
+[SourceDisksNames.arm64]
+1="venus fixture disk",,,
+
+[SourceDisksFiles.arm64]
+viogpu_d3d10.dll=1,,
+vulkan_virtio.dll=1,,
+virtio_icd.arm64.json=1,,
 INF
-    write_minimal_pe "$dir/viogpu_d3d10_arm64.dll" 144 252
-    write_minimal_pe "$dir/viogpu_wgl_arm64.dll" 144 252
+    write_minimal_pe "$dir/viogpu_d3d10.dll" 144 252
+    write_minimal_pe "$dir/vulkan_virtio.dll" 144 252
+    printf '%s\n' '{"ICD":{"api_version":"1.4.0","library_arch":"64","library_path":".\\vulkan_virtio.dll"},"file_format_version":"1.0.1"}' \
+      >"$dir/virtio_icd.arm64.json"
+    # The D3D10 UMD name also matches the VirGL scan, so name the protocol.
+    printf 'VIOGPU3D_PROTOCOL=venus\n' >"$dir/bridgevm-package-provenance.env"
   fi
 }
 
 write_package "$VENUS" venus
-write_package "$VIRGL" virgl registered
+write_package "$VENUS_REGISTERED" venus registered
 
 source scripts/run-hvf-windows-installed-boot-args.sh
 source scripts/run-hvf-windows-installed-boot-runner.sh
@@ -116,45 +122,21 @@ assert_file_contains "$EVIDENCE_DIR/viogpu3d-package-manifest.txt" "protocol=ven
 assert_file_contains "$EVIDENCE_DIR/viogpu3d-package-manifest.txt" "expected_hwid=PCI\\VEN_1AF4&DEV_10F7" "venus package manifest"
 assert_file_contains "$EVIDENCE_DIR/viogpu3d-package-manifest.txt" $'file=sys\tsha256=' "venus package manifest"
 
-EVIDENCE_DIR="$STORE/virgl-evidence"
+EVIDENCE_DIR="$STORE/venus-registered-evidence"
 mkdir -p "$EVIDENCE_DIR"
-VIOGPU3D_DIR="$VIRGL"
+VIOGPU3D_DIR="$VENUS_REGISTERED"
 GPU_TRACE_PROTOCOL="auto"
 RUN_STATUS="0"
 
-if write_p3_gpu_readiness; then
-  fail "virgl readiness unexpectedly passed"
-fi
+write_p3_gpu_readiness || fail "registered Venus readiness unexpectedly failed"
 
-[[ "$RUN_STATUS" != "0" ]] || fail "virgl readiness did not raise RUN_STATUS"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "driver_protocol=virgl" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "package_protocol_device_model_preflight=PASS" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "package_protocol_device_model_expected_capset_id=1" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_backend_protocol=venus" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_backend_virgl_runtime=NOT_WIRED" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_renderer_virgl=NOT_PROBED" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "driver_render_candidate=true" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "end_to_end_windows_3d=NOT_PASSED" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "boot_ready=false" "virgl readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "synthetic device-model preflight PASS" "virgl readiness"
-
-EVIDENCE_DIR="$STORE/virgl-wired-evidence"
-mkdir -p "$EVIDENCE_DIR"
-VIOGPU3D_DIR="$VIRGL"
-GPU_TRACE_PROTOCOL="virgl"
-RUN_STATUS="0"
-
-write_p3_gpu_readiness || fail "virgl wired readiness unexpectedly failed"
-
-[[ "$RUN_STATUS" == "0" ]] || fail "virgl wired readiness changed RUN_STATUS to $RUN_STATUS"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_protocol=virgl" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "driver_protocol=virgl" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_backend_protocol=virgl" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_backend_virgl_runtime=WIRED" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "driver_render_candidate=true" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "end_to_end_windows_3d=NOT_PASSED" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "boot_ready=true" "virgl wired readiness"
-assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "status=0" "virgl wired readiness"
+[[ "$RUN_STATUS" == "0" ]] || fail "registered Venus readiness changed RUN_STATUS to $RUN_STATUS"
+assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "host_protocol=venus" "registered Venus readiness"
+assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "driver_protocol=venus" "registered Venus readiness"
+assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "driver_render_candidate=true" "registered Venus readiness"
+assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "end_to_end_windows_3d=NOT_PASSED" "registered Venus readiness"
+assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "boot_ready=true" "registered Venus readiness"
+assert_file_contains "$EVIDENCE_DIR/p3-gpu-readiness.txt" "status=0" "registered Venus readiness"
 
 EVIDENCE_DIR="$STORE/missing-evidence"
 mkdir -p "$EVIDENCE_DIR"

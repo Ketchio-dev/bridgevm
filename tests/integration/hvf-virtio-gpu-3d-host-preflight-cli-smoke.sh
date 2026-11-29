@@ -31,9 +31,7 @@ assert_contains "$output" "HVF virtio-gpu 3D host preflight" "host preflight out
 assert_contains "$output" "QEMU: not used" "host preflight output"
 assert_contains "$output" "Guest execution: not entered" "host preflight output"
 assert_contains "$output" "Renderer: synthetic host-visible blob backend" "host preflight output"
-assert_contains "$output" "Requested protocol: venus" "host preflight output"
 assert_contains "$output" "VENUS capset id 4: true" "host preflight output"
-assert_contains "$output" "VENUS expected capset id 4: true" "host preflight output"
 assert_contains "$output" "RESOURCE_MAP_BLOB OK: true" "host preflight output"
 assert_contains "$output" "SHM map called: true" "host preflight output"
 assert_contains "$output" "SUBMIT_3D OK: true" "host preflight output"
@@ -41,16 +39,5 @@ assert_contains "$output" "SUBMIT_3D bytes: 8" "host preflight output"
 assert_contains "$output" "Fence completed: true" "host preflight output"
 assert_contains "$output" "RESOURCE_UNMAP_BLOB OK: true" "host preflight output"
 assert_contains "$output" "Blockers: none" "host preflight output"
-
-virgl_output="$(
-  cargo run -q -p bridgevm-cli -- \
-    hvf virtio-gpu-3d-host-preflight --protocol virgl 2>&1
-)" || fail "virtio-gpu 3D VirGL host preflight failed: $virgl_output"
-
-assert_contains "$virgl_output" "Requested protocol: virgl" "VirGL host preflight output"
-assert_contains "$virgl_output" "VIRGL capset id 1: true" "VirGL host preflight output"
-assert_contains "$virgl_output" "VIRGL expected capset id 1: true" "VirGL host preflight output"
-assert_contains "$virgl_output" "SUBMIT_3D OK: true" "VirGL host preflight output"
-assert_contains "$virgl_output" "Blockers: none" "VirGL host preflight output"
 
 echo "PASS: HVF virtio-gpu 3D host preflight CLI smoke ($STORE)"

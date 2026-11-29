@@ -4,7 +4,7 @@
 //! own-HVF tools and report commands.
 
 use anyhow::{bail, Context, Result};
-use bridgevm_hvf::{probe_virtio_gpu_3d_host_preflight_for, VirtioGpu3dHostPreflightProtocol};
+use bridgevm_hvf::probe_virtio_gpu_3d_host_preflight;
 use clap::{Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
 use std::{

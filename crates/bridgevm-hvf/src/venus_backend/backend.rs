@@ -40,17 +40,14 @@ impl VenusBackend {
             return Submit3dResult::accepted();
         }
 
-        let diagnostic = Some(take_submit_diagnostic(ret));
         eprintln!(
             "{}: submit_cmd ctx={ctx_id} bytes={} ret={ret}",
             self.protocol.label(),
             cmdbuf.len()
         );
-        // The legacy VirGL path records renderer diagnostics without turning
-        // a vrend context error into a virtio command error.
         Submit3dResult {
-            accepted: self.protocol == VirtioGpuRendererProtocol::Virgl,
-            diagnostic,
+            accepted: false,
+            diagnostic: Some(take_submit_diagnostic(ret)),
         }
     }
 }
@@ -243,7 +240,6 @@ pub(crate) const VIRGL_RENDERER_VENUS: c_int = 1 << 6;
 /// Only the init-flag test names it: BridgeVM keeps virgl on.
 #[cfg(test)]
 pub(crate) const VIRGL_RENDERER_NO_VIRGL: c_int = 1 << 7;
-pub(crate) const VIRGL_RENDERER_ASYNC_FENCE_CB: c_int = 1 << 8;
 pub(crate) const VIRGL_RENDERER_RENDER_SERVER: c_int = 1 << 9;
 pub(crate) const VIRGL_RENDERER_USE_GUEST_VRAM: c_int = 1 << 14;
 pub(crate) const VIRGL_RENDERER_NEPTUNE: c_int = 1 << 15;
@@ -265,32 +261,26 @@ pub(crate) const NEPTUNE_EVENT_RINGS: std::ops::RangeInclusive<u8> = 32..=63;
 /// (max_version, max_size); a size-0 capset is left out, so every index below
 /// the count names a capset the renderer serves.
 pub(crate) fn advertised_capsets(
-    protocol: VirtioGpuRendererProtocol,
     neptune: bool,
     mut get_cap_set: impl FnMut(u32) -> (u32, u32),
 ) -> Vec<CapsetInfo> {
-    let candidates: &[u32] = match protocol {
-        VirtioGpuRendererProtocol::Venus => &[
-            VIRTIO_GPU_CAPSET_VENUS,
-            VIRTIO_GPU_CAPSET_VIRGL,
-            VIRTIO_GPU_CAPSET_VIRGL2,
-            VIRTIO_GPU_CAPSET_NEPTUNE,
-        ],
-        VirtioGpuRendererProtocol::Virgl => &[VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2],
-    };
-    candidates
-        .iter()
-        .copied()
-        .filter(|&capset_id| capset_id != VIRTIO_GPU_CAPSET_NEPTUNE || neptune)
-        .filter_map(|capset_id| {
-            let (max_version, max_size) = get_cap_set(capset_id);
-            (max_size != 0).then_some(CapsetInfo {
-                capset_id,
-                max_version,
-                max_size,
-            })
+    [
+        VIRTIO_GPU_CAPSET_VENUS,
+        VIRTIO_GPU_CAPSET_VIRGL,
+        VIRTIO_GPU_CAPSET_VIRGL2,
+        VIRTIO_GPU_CAPSET_NEPTUNE,
+    ]
+    .into_iter()
+    .filter(|&capset_id| capset_id != VIRTIO_GPU_CAPSET_NEPTUNE || neptune)
+    .filter_map(|capset_id| {
+        let (max_version, max_size) = get_cap_set(capset_id);
+        (max_size != 0).then_some(CapsetInfo {
+            capset_id,
+            max_version,
+            max_size,
         })
-        .collect()
+    })
+    .collect()
 }
 
 /// Ring 0 is every context's GPU timeline; Neptune contexts also own the
@@ -432,70 +422,53 @@ pub(crate) struct VenusShared {
     pub(crate) completed: Vec<CompletedFence>,
 }
 
-/// The initialized protocol and whether Neptune came up with it.
-pub(crate) static INIT: OnceLock<Result<(VirtioGpuRendererProtocol, bool), String>> =
-    OnceLock::new();
+/// Whether Neptune came up with the renderer.
+pub(crate) static INIT: OnceLock<Result<bool, String>> = OnceLock::new();
 pub(crate) static SHARED: OnceLock<Arc<Mutex<VenusShared>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirtioGpuRendererProtocol {
     Venus,
-    Virgl,
 }
 
 impl VirtioGpuRendererProtocol {
     pub fn from_env() -> Result<Self, String> {
         let value =
             env::var("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL").unwrap_or_else(|_| "venus".to_string());
-        Self::parse(&value).ok_or_else(|| {
-            format!("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL must be 'venus' or 'virgl', got: {value}")
-        })
+        Self::parse(&value)
+            .ok_or_else(|| format!("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL must be 'venus', got: {value}"))
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "venus" => Some(Self::Venus),
-            "virgl" => Some(Self::Virgl),
             _ => None,
         }
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Venus => "venus",
-            Self::Virgl => "virgl",
-        }
+        "venus"
     }
 
     /// Init flags for a renderer that reports `neptune_capset_size` for
-    /// capset 7. Neptune runs in the Venus render server, so only the Venus
-    /// protocol asks for it; a renderer without Neptune reports size 0 and
-    /// gets the plain protocol flags.
+    /// capset 7. Neptune runs in the Venus render server; a renderer without
+    /// Neptune reports size 0 and gets the plain Venus flags.
     pub(crate) fn init_flags_for(self, neptune_capset_size: u32) -> c_int {
-        match self {
-            Self::Venus if neptune_capset_size != 0 => self.init_flags() | VIRGL_RENDERER_NEPTUNE,
-            _ => self.init_flags(),
+        if neptune_capset_size == 0 {
+            self.init_flags()
+        } else {
+            self.init_flags() | VIRGL_RENDERER_NEPTUNE
         }
     }
 
     pub(crate) fn init_flags(self) -> c_int {
-        match self {
-            Self::Venus => {
-                // The macOS proxy has no eventfd worker. Its completed fences
-                // reach the guest through virgl_renderer_poll().
-                VIRGL_RENDERER_USE_EXTERNAL_BLOB
-                    | VIRGL_RENDERER_VENUS
-                    | VIRGL_RENDERER_RENDER_SERVER
-                    | VIRGL_RENDERER_USE_GUEST_VRAM
-                    | VIRGL_RENDERER_THREAD_SYNC
-            }
-            Self::Virgl => {
-                VIRGL_RENDERER_USE_EXTERNAL_BLOB
-                    | VIRGL_RENDERER_USE_GUEST_VRAM
-                    | VIRGL_RENDERER_THREAD_SYNC
-                    | VIRGL_RENDERER_ASYNC_FENCE_CB
-            }
-        }
+        // The macOS proxy has no eventfd worker. Its completed fences
+        // reach the guest through virgl_renderer_poll().
+        VIRGL_RENDERER_USE_EXTERNAL_BLOB
+            | VIRGL_RENDERER_VENUS
+            | VIRGL_RENDERER_RENDER_SERVER
+            | VIRGL_RENDERER_USE_GUEST_VRAM
+            | VIRGL_RENDERER_THREAD_SYNC
     }
 }
 
@@ -553,19 +526,10 @@ impl VenusBackend {
         let shared = SHARED
             .get_or_init(|| Arc::new(Mutex::new(VenusShared::default())))
             .clone();
-        let init = INIT.get_or_init(|| init_renderer(shared.clone(), protocol));
-        let neptune = match init {
-            Ok((active, neptune)) if *active == protocol => *neptune,
-            Ok((active, _)) => {
-                return Err(format!(
-                    "virglrenderer already initialized for protocol={}, cannot switch to protocol={}",
-                    active.label(),
-                    protocol.label()
-                ));
-            }
-            Err(error) => return Err(error.clone()),
-        };
-        let capsets = advertised_capsets(protocol, neptune, renderer_cap_set);
+        let neptune = INIT
+            .get_or_init(|| init_renderer(shared.clone(), protocol))
+            .clone()?;
+        let capsets = advertised_capsets(neptune, renderer_cap_set);
         if crate::virtio_gpu_trace::venus_start_trace_enabled() {
             println!("venus-start: advertised capsets {capsets:?}");
         }

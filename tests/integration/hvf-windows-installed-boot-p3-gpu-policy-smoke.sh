@@ -1126,19 +1126,6 @@ required_without_manifest_output="$(
 
 assert_contains "$required_without_manifest_output" "--require-title-gates requires at least one --title-manifest" "required title gates without manifest"
 
-virgl_output="$(
-  scripts/run-hvf-windows-installed-boot.sh \
-    --target "$TARGET" \
-    --vars "$VARS" \
-    --evidence-dir "$EVIDENCE" \
-    --virtio-gpu-3d \
-    --gpu-trace-protocol virgl \
-    --print-policy 2>&1
-)" || fail "installed boot unexpectedly rejected virgl protocol: $virgl_output"
-
-assert_contains "$virgl_output" "BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=virgl" "virgl policy"
-assert_contains "$virgl_output" "BRIDGEVM_GPU_TRACE_PROTOCOL=virgl" "virgl policy"
-
 VTIMER_RECOVERY="crates/bridgevm-hvf/examples/hvf_gic_boot_probe/probe_runtime/vtimer_recovery.rs"
 if grep -Eq 'hv_gic_set_icc_reg|clear_stale_running_priority' "$VTIMER_RECOVERY"; then
   fail "cancellation recovery must not rewrite Apple GIC active-priority state"
