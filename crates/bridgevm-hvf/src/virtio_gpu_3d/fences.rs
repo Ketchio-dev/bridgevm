@@ -25,9 +25,8 @@ impl VirtioGpu3d {
         let Some(backend) = self.backend.as_mut() else {
             return;
         };
-        // Venus on macOS retires fences synchronously: polling the backend may
-        // invoke the fence callback inline, then drain_completed_fences takes
-        // the callbacks queued by that poll.
+        // A direct backend's poll may retire fences inline; the drain then
+        // takes everything retired so far, wherever it was retired.
         if after_queue {
             backend.poll_fences_after_queue();
         } else {

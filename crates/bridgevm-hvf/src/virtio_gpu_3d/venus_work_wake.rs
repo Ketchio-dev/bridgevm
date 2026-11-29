@@ -5,17 +5,17 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 /// Contexts whose guest waits for finished renderer work, often in WFI, so
-/// that work brings a vCPU back at once: this wake in direct renderer mode,
-/// `FENCE_DONE_HOOK` in threaded mode. Venus and Neptune (D3D forwarding).
+/// that work brings a vCPU back at once in direct renderer mode (this wake).
+/// Venus and Neptune (D3D forwarding).
 pub(crate) fn capset_wakes_vcpu(capset: u32) -> bool {
     matches!(capset, VIRTIO_GPU_CAPSET_VENUS | VIRTIO_GPU_CAPSET_NEPTUNE)
 }
 
 /// Set by the live VMM to ask vCPU0 to leave `hv_vcpu_run`, like
 /// `nvme::FLUSH_DONE_HOOK`. A parked fenced response reaches the guest only
-/// from a vCPU's drain; the threaded renderer worker calls this after its own
-/// poll retires a fence of a `capset_wakes_vcpu` context, so a guest waiting
-/// for it does not wait for its next timer exit.
+/// from a vCPU's drain; the threaded renderer worker calls this after it
+/// forwards retired fences, so a guest waiting for one does not wait for its
+/// next timer exit. No vCPU polls the threaded renderer for fences.
 pub static FENCE_DONE_HOOK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 /// Work that may leave the Windows Venus driver waiting on shared feedback.

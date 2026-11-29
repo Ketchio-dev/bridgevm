@@ -97,9 +97,6 @@ impl VirtioGpu3dBackend for VenusBackend {
             if neptune {
                 self.neptune_contexts.insert(ctx_id);
             }
-            if crate::virtio_gpu_3d::capset_wakes_vcpu(flags) {
-                self.wake_contexts.insert(ctx_id);
-            }
             self.outstanding_fences.entry(ctx_id).or_default();
             true
         } else {
@@ -118,7 +115,6 @@ impl VirtioGpu3dBackend for VenusBackend {
         }
         self.contexts.retain(|ctx| *ctx != ctx_id);
         self.neptune_contexts.remove(&ctx_id);
-        self.wake_contexts.remove(&ctx_id);
         self.outstanding_fences.remove(&ctx_id);
     }
 
@@ -528,10 +524,9 @@ impl VirtioGpu3dBackend for VenusBackend {
         // passive detector structurally cannot -- polling stopping outright.
         self.poll_watchdog
             .observe_poll(self.contexts.len(), outstanding);
-        // The global dispatcher retires Venus proxy fences and services VirGL
-        // according to its fence mode.
-        // Do not gate this on outstanding virtqueue fences: renderer feedback
-        // and query progress also depend on polling.
+        // Retires VirGL (vrend) fences and advances their queries, so it is
+        // not gated on outstanding fences. Venus and Neptune fences retire on
+        // the renderer's sync threads (VIRGL_RENDERER_ASYNC_FENCE_CB).
         unsafe {
             virgl_renderer_poll();
         }
@@ -577,7 +572,6 @@ impl VirtioGpu3dBackend for VenusBackend {
             }
         }
         self.neptune_contexts.clear();
-        self.wake_contexts.clear();
         self.outstanding_fences.clear();
         self.shared.lock().unwrap().completed.clear();
     }

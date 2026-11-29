@@ -72,11 +72,14 @@ fn neptune_capset_is_last_and_only_when_initialized_with_it() {
 #[test]
 fn old_renderer_keeps_todays_flags_and_capsets() {
     let venus = VirtioGpuRendererProtocol::Venus;
+    // THREAD_SYNC | ASYNC_FENCE_CB: proxy fences retire on the renderer's
+    // per-context sync threads, not in a poll.
     let todays_flags = VIRGL_RENDERER_USE_EXTERNAL_BLOB
         | VIRGL_RENDERER_VENUS
         | VIRGL_RENDERER_RENDER_SERVER
         | VIRGL_RENDERER_USE_GUEST_VRAM
-        | VIRGL_RENDERER_THREAD_SYNC;
+        | VIRGL_RENDERER_THREAD_SYNC
+        | VIRGL_RENDERER_ASYNC_FENCE_CB;
     assert_eq!(venus.init_flags_for(0), todays_flags);
     assert_eq!(
         ids(&advertised_capsets(false, renderer(OLD_RENDERER))),

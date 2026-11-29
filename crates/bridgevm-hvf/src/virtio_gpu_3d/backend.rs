@@ -215,9 +215,7 @@ pub trait VirtioGpu3dBackend: Send {
     fn destroy_resource(&mut self, resource_id: u32);
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool;
     fn poll_fences(&mut self);
-    /// Poll after one complete virtqueue notification batch. Backends that
-    /// proxy renderer calls to another thread may keep idle polling local but
-    /// must preserve this explicit batch boundary.
+    /// Poll after one complete virtqueue notification batch.
     fn poll_fences_after_queue(&mut self) {
         self.poll_fences();
     }

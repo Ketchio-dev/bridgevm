@@ -600,8 +600,8 @@ impl BootAutomation {
         let _ = bridgevm_hvf::net_nat::NET_RX_HOOK.set(Box::new(move || {
             hv_vcpus_exit(&vcpu, 1);
         }));
-        // The threaded renderer retired a fence a Venus or Neptune guest waits
-        // on: vCPU0's drain delivers its parked response at once.
+        // The threaded renderer forwarded retired fences: vCPU0's drain
+        // delivers their parked responses at once.
         let _ = bridgevm_hvf::virtio_gpu_3d::FENCE_DONE_HOOK.set(Box::new(move || {
             hv_vcpus_exit(&vcpu, 1);
         }));
