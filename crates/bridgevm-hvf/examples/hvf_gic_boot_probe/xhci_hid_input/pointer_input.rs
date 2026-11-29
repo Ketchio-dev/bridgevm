@@ -211,7 +211,7 @@ impl XhciPointerInputTrigger {
         mut emit_checkpoint: F,
     ) -> bool
     where
-        F: FnMut(&VirtPlatform, &str, &dyn GuestMemoryMut),
+        F: FnMut(&mut VirtPlatform, &str, &dyn GuestMemoryMut),
     {
         let can_checkpoint = self.ready_for_ramfb_checkpoints_at(platform, now);
         if can_checkpoint {

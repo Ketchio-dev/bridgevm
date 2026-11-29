@@ -93,7 +93,7 @@ pub(crate) fn union_rect(a: Rect, b: Rect) -> Rect {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Rect {
     pub(crate) x: u32,
     pub(crate) y: u32,

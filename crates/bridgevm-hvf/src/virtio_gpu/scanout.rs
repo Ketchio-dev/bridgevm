@@ -1,6 +1,7 @@
 //! Scanout binding and flush: SET_SCANOUT, blob scanout, RESOURCE_FLUSH, framebuffer publish.
 
 use super::compositor_2d::composite_resource_to_scanout;
+use super::fb_sink_write::clip_to_frame;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
@@ -58,19 +59,53 @@ pub(crate) fn scanout_len(width: u32, height: u32) -> usize {
         .expect("virtio-gpu scanout size overflow")
 }
 
+/// A HOST3D blob covering the whole display publishes its flushes straight to
+/// the display file (`publish_blob_flush`).
+fn publishes_direct(blob: &BlobScanout, width: u32, height: u32) -> bool {
+    blob.mapping.is_some() && blob.width >= width && blob.height >= height
+}
+
+/// Copy `rect` (within `width` x `frame height`) of the mapped `blob` into an
+/// XRGB8888 `frame` that is `width` pixels wide.
+fn copy_host_blob_rect(blob: &BlobScanout, frame: &mut [u8], width: u32, rect: Rect) {
+    let Some(mapping) = blob.mapping else {
+        return;
+    };
+    // SAFETY: the mapping stays valid while it is in `scanout_mappings`.
+    let pixels = unsafe { std::slice::from_raw_parts(mapping.ptr, mapping.len) };
+    let x_end = rect.x.saturating_add(rect.width).min(blob.width);
+    let y_end = rect.y.saturating_add(rect.height).min(blob.height);
+    composite_host_blob_to_scanout(pixels, frame, width, blob, rect, x_end, y_end);
+}
+
 impl VirtioGpu {
     /// The bound scanout's pixels. While a 2D flush copies without the lock
     /// (unlocked_copy.rs) `bytes` is empty; readers check its length.
-    pub fn scanout(&self) -> Option<VirtioGpuScanout<'_>> {
-        (self.scanout_resource.is_some() || self.blob_scanout.is_some()).then_some(
-            VirtioGpuScanout {
-                bytes: &self.scanout,
-                width: self.width,
-                height: self.height,
-                stride: self.width * 4,
-                fourcc: DRM_FORMAT_XRGB8888,
-            },
-        )
+    pub fn scanout(&mut self) -> Option<VirtioGpuScanout<'_>> {
+        self.sync_scanout_lag();
+        self.scanout_bound().then_some(VirtioGpuScanout {
+            bytes: &self.scanout,
+            width: self.width,
+            height: self.height,
+            stride: self.width * 4,
+            fourcc: DRM_FORMAT_XRGB8888,
+        })
+    }
+
+    /// Whether a scanout is bound, without bringing its pixels up to date.
+    pub fn scanout_bound(&self) -> bool {
+        self.scanout_resource.is_some() || self.blob_scanout.is_some()
+    }
+
+    /// Copy what direct blob flushes published since the last read into `scanout`.
+    pub(crate) fn sync_scanout_lag(&mut self) {
+        let Some(lag) = self.scanout_lag.take() else {
+            return;
+        };
+        debug_assert!(self.blob_scanout.is_some(), "lag outlived its blob");
+        if let Some(blob) = self.blob_scanout.as_ref() {
+            copy_host_blob_rect(blob, &mut self.scanout, self.width, lag);
+        }
     }
 
     pub(crate) fn set_scanout_into(
@@ -181,27 +216,26 @@ impl VirtioGpu {
         }
 
         self.bump_present_epoch();
-        self.unbind_blob_scanout();
         let mapping = if blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D {
-            let Some(mapped) = self.three_d.scanout_map_blob(resource_id) else {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-                return;
-            };
-            if mapped.host_ptr.is_null() || (mapped.size as u64) < footprint {
-                self.three_d.scanout_unmap_blob(resource_id);
+            let mapping = self
+                .scanout_mapping(resource_id)
+                .filter(|mapping| mapping.len as u64 >= footprint);
+            if mapping.is_none() {
+                self.unbind_blob_scanout();
                 response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
                 return;
             }
-            Some(BlobScanoutMapping {
-                ptr: mapped.host_ptr,
-                len: mapped.size,
-            })
+            mapping
         } else {
             None
         };
+        // A flip keeps the previous blob mapped (scanout_mappings).
+        let previous = self.blob_scanout.take();
+        let lag = self.scanout_lag.take();
+        let geometry = (self.width, self.height);
         self.adopt_requested_display_resolution(width, height);
         self.scanout_resource = None;
-        self.blob_scanout = Some(BlobScanout {
+        let blob = BlobScanout {
             resource_id,
             width,
             height,
@@ -209,8 +243,69 @@ impl VirtioGpu {
             stride,
             offset,
             mapping,
-        });
+        };
+        // `scanout` still lags the previous blob. A resize cleared it; a new
+        // blob that covers the display stands in for the old one's pixels;
+        // otherwise catch up from the old blob before it is replaced.
+        if let (Some(lag), Some(previous)) = (lag, previous) {
+            if geometry == (self.width, self.height) {
+                if publishes_direct(&blob, self.width, self.height) {
+                    self.scanout_lag = Some(full_rect(self.width, self.height));
+                } else {
+                    copy_host_blob_rect(&previous, &mut self.scanout, self.width, lag);
+                }
+            }
+        }
+        self.blob_scanout = Some(blob);
         response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+    }
+
+    /// The host mapping of HOST3D blob `resource_id`, mapped on first use.
+    fn scanout_mapping(&mut self, resource_id: u32) -> Option<BlobScanoutMapping> {
+        if let Some(mapping) = self.scanout_mappings.get(&resource_id) {
+            return Some(*mapping);
+        }
+        let mapped = self.three_d.scanout_map_blob(resource_id)?;
+        if mapped.host_ptr.is_null() {
+            self.three_d.scanout_unmap_blob(resource_id);
+            return None;
+        }
+        let mapping = BlobScanoutMapping {
+            ptr: mapped.host_ptr,
+            len: mapped.size,
+        };
+        self.scanout_mappings.insert(resource_id, mapping);
+        Some(mapping)
+    }
+
+    /// Publish a flush of a blob that covers the display straight from its
+    /// mapping to the display file: only the flushed rect, with its damage.
+    /// `scanout` catches up when something reads it. `false`: not such a blob.
+    fn publish_blob_flush(&mut self, rect: Rect) -> bool {
+        let (width, height) = (self.width, self.height);
+        let Some(blob) = self
+            .blob_scanout
+            .as_ref()
+            .filter(|blob| publishes_direct(blob, width, height))
+        else {
+            return false;
+        };
+        let mut changed = clip_to_frame(rect, width, height);
+        if let Some(sink) = self.fb_sink.as_mut() {
+            let stride = width * 4;
+            let fill = |frame: &mut [u8], region| copy_host_blob_rect(blob, frame, width, region);
+            // The file can need the whole frame (its newest frame is another writer's).
+            if let Some(written) =
+                sink.write_damage_with(width, height, stride, DRM_FORMAT_XRGB8888, changed, fill)
+            {
+                changed = written;
+            }
+        }
+        self.scanout_lag = match self.scanout_lag {
+            Some(lag) => Some(union_rect(lag, changed)),
+            None => (changed.width > 0 && changed.height > 0).then_some(changed),
+        };
+        true
     }
 
     pub(crate) fn resource_flush_into(
@@ -338,7 +433,13 @@ impl VirtioGpu {
             .as_ref()
             .is_some_and(|scanout| scanout.resource_id == resource_id)
         {
-            self.composite_blob_scanout(mem, rect);
+            if !self.publish_blob_flush(rect) {
+                self.sync_scanout_lag();
+                self.composite_blob_scanout(mem, rect);
+                self.publish_scanout_fb_damage(rect);
+            }
+            response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+            return;
         }
         self.publish_scanout_fb();
         response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
@@ -395,11 +496,35 @@ impl VirtioGpu {
         }
     }
 
+    /// The scanout stops being a blob: bring `scanout` up to date, then
+    /// release every blob mapping kept for flips.
     pub(crate) fn unbind_blob_scanout(&mut self) {
-        if let Some(scanout) = self.blob_scanout.take() {
-            if scanout.mapping.is_some() {
-                self.three_d.scanout_unmap_blob(scanout.resource_id);
-            }
+        self.sync_scanout_lag();
+        self.blob_scanout = None;
+        for resource_id in std::mem::take(&mut self.scanout_mappings).into_keys() {
+            self.three_d.scanout_unmap_blob(resource_id);
         }
+    }
+
+    /// `resource_id` is going away (unref, or its context is destroyed).
+    pub(crate) fn release_scanout_blob(&mut self, resource_id: u32) {
+        if self
+            .blob_scanout
+            .as_ref()
+            .is_some_and(|scanout| scanout.resource_id == resource_id)
+        {
+            self.unbind_blob_scanout();
+        } else if self.scanout_mappings.remove(&resource_id).is_some() {
+            self.three_d.scanout_unmap_blob(resource_id);
+        }
+    }
+}
+
+fn full_rect(width: u32, height: u32) -> Rect {
+    Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
     }
 }

@@ -41,6 +41,45 @@ impl FbSink {
         }
     }
 
+    /// Publish `damage` with `fill` writing the pixels straight into the file:
+    /// `fill(frame, rect)` writes `rect` of the `stride`-pitched frame. `rect`
+    /// is `damage` clipped to the frame when the file's newest frame is this
+    /// writer's with the same layout, else the whole frame. Returns that
+    /// `rect` (empty: nothing changed), or `None` when nothing was published.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn write_damage_with(
+        &mut self,
+        width: u32,
+        height: u32,
+        stride: u32,
+        fourcc: u32,
+        damage: Rect,
+        fill: impl FnOnce(&mut [u8], Rect),
+    ) -> Option<Rect> {
+        let mut written = None;
+        let fill = |frame: &mut [u8], rect: Rect| {
+            written = Some(rect);
+            fill(frame, rect);
+        };
+        let result = self.write_frame(
+            width,
+            height,
+            stride,
+            fourcc,
+            Some(damage),
+            Duration::ZERO,
+            fill,
+        );
+        match result {
+            Ok(Wrote::Frame) => Some(written.unwrap_or_else(empty_rect)),
+            Ok(_) => None,
+            Err(err) => {
+                eprintln!("virtio-gpu fb export failed: {err}");
+                None
+            }
+        }
+    }
+
     /// Publish one frame under the lock every writer of the file shares,
     /// unless another writer published the file's newest frame less than
     /// `hold` ago: that check and the write are one step under the lock, so no
@@ -62,12 +101,41 @@ impl FbSink {
         let Some(frame_len) = (height as usize).checked_mul(stride as usize) else {
             return Ok(Wrote::Invalid);
         };
-        let Some(needed) = HEADER_LEN.checked_add(frame_len) else {
-            return Ok(Wrote::Invalid);
-        };
         if bytes.len() < frame_len {
             return Ok(Wrote::Invalid);
         }
+        let copy = |frame: &mut [u8], rect: Rect| {
+            if rect == full_frame(width, height) {
+                frame.copy_from_slice(&bytes[..frame_len]);
+                return;
+            }
+            let row_len = rect.width as usize * PIXEL_BYTES;
+            for y in rect.y..rect.y + rect.height {
+                let offset = y as usize * stride as usize + rect.x as usize * PIXEL_BYTES;
+                frame[offset..offset + row_len].copy_from_slice(&bytes[offset..offset + row_len]);
+            }
+        };
+        self.write_frame(width, height, stride, fourcc, damage, hold, copy)
+    }
+
+    /// `write_inner` with the pixels written by `fill` (see `write_damage_with`).
+    #[allow(clippy::too_many_arguments)]
+    fn write_frame(
+        &mut self,
+        width: u32,
+        height: u32,
+        stride: u32,
+        fourcc: u32,
+        damage: Option<Rect>,
+        hold: Duration,
+        fill: impl FnOnce(&mut [u8], Rect),
+    ) -> std::io::Result<Wrote> {
+        let Some(frame_len) = (height as usize).checked_mul(stride as usize) else {
+            return Ok(Wrote::Invalid);
+        };
+        let Some(needed) = HEADER_LEN.checked_add(frame_len) else {
+            return Ok(Wrote::Invalid);
+        };
         let shared = Arc::clone(&self.shared);
         let mut shared = FbShared::lock(&shared);
         let other = shared.newest.filter(|(writer, _)| *writer != self.writer);
@@ -80,12 +148,15 @@ impl FbSink {
             ours && !new_mapping && self.layout_matches(width, height, stride, fourcc);
         self.begin_frame(&mut shared.seq, width, height, stride, fourcc);
         let changed = match damage.filter(|_| same_layout) {
-            Some(rect) => self.copy_damage(bytes, width, height, stride, rect),
-            None => {
-                self.copy_full(bytes, frame_len);
-                full_frame(width, height)
-            }
+            Some(rect) => clip_to_frame(rect, width, height),
+            None => full_frame(width, height),
         };
+        if changed.width > 0 && changed.height > 0 {
+            // SAFETY: the mapping holds the header and `frame_len` pixel bytes.
+            let frame =
+                unsafe { std::slice::from_raw_parts_mut(self.map.add(HEADER_LEN), frame_len) };
+            fill(frame, changed);
+        }
         self.stamp_damage(shared.seq, changed);
         self.finish_frame(&mut shared.seq);
         shared.newest = Some((self.writer, Instant::now()));
@@ -180,52 +251,6 @@ impl FbSink {
         }
     }
 
-    fn copy_full(&mut self, bytes: &[u8], frame_len: usize) {
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.map.add(HEADER_LEN), frame_len)
-        };
-    }
-
-    /// Copies the rows of `rect` clipped to the frame; returns that clipped rect (empty: nothing changed).
-    fn copy_damage(
-        &mut self,
-        bytes: &[u8],
-        width: u32,
-        height: u32,
-        stride: u32,
-        rect: Rect,
-    ) -> Rect {
-        let x0 = rect.x.min(width) as usize;
-        let x1 = rect.x.saturating_add(rect.width).min(width) as usize;
-        let y0 = rect.y.min(height) as usize;
-        let y1 = rect.y.saturating_add(rect.height).min(height) as usize;
-        if x1 <= x0 || y1 <= y0 {
-            return Rect {
-                x: 0,
-                y: 0,
-                width: 0,
-                height: 0,
-            };
-        }
-        let row_len = (x1 - x0) * PIXEL_BYTES;
-        for y in y0..y1 {
-            let offset = y * stride as usize + x0 * PIXEL_BYTES;
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    bytes.as_ptr().add(offset),
-                    self.map.add(HEADER_LEN + offset),
-                    row_len,
-                )
-            };
-        }
-        Rect {
-            x: x0 as u32,
-            y: y0 as u32,
-            width: (x1 - x0) as u32,
-            height: (y1 - y0) as u32,
-        }
-    }
-
     fn finish_frame(&mut self, seq: &mut u64) {
         self.stamp_publish_time();
         std::sync::atomic::fence(Ordering::Release);
@@ -240,6 +265,32 @@ fn full_frame(width: u32, height: u32) -> Rect {
         y: 0,
         width,
         height,
+    }
+}
+
+fn empty_rect() -> Rect {
+    Rect {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    }
+}
+
+/// `rect` clipped to a `width` x `height` frame; empty (0x0 at the origin) when nothing is left.
+pub(crate) fn clip_to_frame(rect: Rect, width: u32, height: u32) -> Rect {
+    let x0 = rect.x.min(width);
+    let x1 = rect.x.saturating_add(rect.width).min(width);
+    let y0 = rect.y.min(height);
+    let y1 = rect.y.saturating_add(rect.height).min(height);
+    if x1 <= x0 || y1 <= y0 {
+        return empty_rect();
+    }
+    Rect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
     }
 }
 

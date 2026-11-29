@@ -6,7 +6,8 @@ mod geometry;
 use geometry::*;
 
 impl VirtioPciGpu {
-    pub fn snapshot_state(&self) -> Vec<u8> {
+    pub fn snapshot_state(&mut self) -> Vec<u8> {
+        self.gpu.sync_scanout_lag();
         let gpu = &self.gpu;
         let mut out = crate::checkpoint::StateWriter::new();
         out.write_u32(2);
@@ -149,6 +150,8 @@ impl VirtioPciGpu {
         }
         self.gpu.scanout = input.read_blob();
 
+        // The restored pixels replace whatever a blob flush left to catch up.
+        self.gpu.scanout_lag = None;
         self.gpu.unbind_blob_scanout();
         self.gpu.three_d.reset();
         self.gpu.pending_fenced.clear();

@@ -4,7 +4,7 @@ use super::*;
 use crate::msix::MsixMessage;
 
 impl VirtPlatform {
-    pub fn snapshot_state(&self) -> Vec<u8> {
+    pub fn snapshot_state(&mut self) -> Vec<u8> {
         let mut out = crate::checkpoint::StateWriter::new();
         out.write_u32(1);
 
@@ -28,7 +28,7 @@ impl VirtPlatform {
         }
 
         out.write_bool(self.virtio_gpu.is_some());
-        if let Some(device) = &self.virtio_gpu {
+        if let Some(device) = &mut self.virtio_gpu {
             out.write_blob(&device.snapshot_state());
         }
 

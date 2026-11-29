@@ -119,8 +119,12 @@ impl VirtioPciGpu {
         self.gpu.drain_completed_fences(mem);
     }
 
-    pub fn scanout(&self) -> Option<VirtioGpuScanout<'_>> {
+    pub fn scanout(&mut self) -> Option<VirtioGpuScanout<'_>> {
         self.gpu.scanout()
+    }
+
+    pub fn scanout_bound(&self) -> bool {
+        self.gpu.scanout_bound()
     }
 
     pub fn access(

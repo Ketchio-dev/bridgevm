@@ -157,14 +157,7 @@ impl VirtioGpu {
         out: &mut Vec<u8>,
     ) {
         if let Some(resource_id) = read_le_u32(request, 24) {
-            if self
-                .blob_scanout
-                .as_ref()
-                .map(|scanout| scanout.resource_id)
-                == Some(resource_id)
-            {
-                self.unbind_blob_scanout();
-            }
+            self.release_scanout_blob(resource_id);
             self.resources.remove(&resource_id);
             self.three_d.unref_resource(resource_id);
             if self.scanout_resource == Some(resource_id) {
