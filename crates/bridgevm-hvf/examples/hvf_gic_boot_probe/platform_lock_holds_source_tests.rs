@@ -69,13 +69,14 @@ fn every_lock_site_beside_the_tick_holds_through_the_record() {
         (count(autosave, copy), count(autosave, "lock_platform(")),
         (1, 1)
     );
-    // The virtio-gpu queue thread's two: its start's wake install and each pass.
+    // The virtio-gpu queue thread's three: its start's wake install, each
+    // pass, and each finish of a blob flush copy it ran unlocked.
     let queue = include_str!("gpu_queue_thread.rs");
     let pass = "lock_platform(&self.platform, None, 0, HoldSite::GpuQueue)";
     let install = "lock_platform(platform, None, 0, HoldSite::GpuQueue)";
     assert_eq!(
         [pass, install, "lock_platform(", "platform.lock()"].map(|needle| count(queue, needle)),
-        [1, 1, 2, 0]
+        [2, 1, 3, 0]
     );
     let tick = include_str!("hda_service_tick.rs");
     let port = "service_once(&self.platform, &PLATFORM_HOLDS, &mut self.memory, now)";

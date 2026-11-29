@@ -7,9 +7,10 @@ use super::helpers::*;
 use crate::virtio_gpu_3d;
 use crate::virtio_gpu_3d::MockBackend;
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_HOST3D;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const W: u32 = 4;
 const H: u32 = 3;
@@ -85,6 +86,36 @@ fn flip(dev: &mut VirtioPciGpu, mem: &mut TestMem, id: u32) {
     command(dev, mem, &set);
 }
 
+/// The queue thread starts: control kicks only wake it, and blob flushes
+/// copy without the platform lock.
+fn start_queue_thread(dev: &mut VirtioPciGpu) {
+    assert!(dev.set_queue_wake(Arc::default()));
+    dev.set_unlocked_copy(true);
+}
+
+/// The guest kicks `request` (at submit_control's rings), then the queue
+/// thread's pass runs it under the lock.
+fn kick_then_pass(dev: &mut VirtioPciGpu, mem: &mut TestMem, request: &[u8]) {
+    submit_control_readable_descs(dev, mem, &[request], 24);
+    dev.service_queue(mem);
+}
+
+fn used_idx(mem: &TestMem) -> u16 {
+    u16::from_le_bytes(mem.read(0x4000_3002, 2).try_into().unwrap())
+}
+
+/// The display file's pixels.
+fn published(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap()[64..64 + SIZE].to_vec()
+}
+
+/// A whole BGRA frame of `pixel`, and how the display file shows it.
+fn draw(buffer: &mut [u8], pixel: [u8; 3]) -> Vec<u8> {
+    let [b, g, r] = pixel;
+    buffer.copy_from_slice(&[b, g, r, 0xff].repeat((W * H) as usize));
+    [b, g, r, 0].repeat((W * H) as usize)
+}
+
 fn unref(dev: &mut VirtioPciGpu, mem: &mut TestMem, id: u32) {
     let mut unref = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_UNREF);
     unref.extend_from_slice(&id.to_le_bytes());
@@ -145,6 +176,126 @@ fn blob_flush_publishes_only_its_rect_with_that_damage() {
         expected.as_slice(),
         "readers catch up"
     );
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_blob_flush_copies_on_the_queue_thread_and_completes_at_its_finish() {
+    let Guest {
+        mut dev,
+        backend,
+        mut mem,
+        mut buffers,
+    } = guest_with_blobs(&[45]);
+    let path = fb_path();
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    flip(&mut dev, &mut mem, 45);
+    command(&mut dev, &mut mem, &flush_req(45, rect(0, 0, W, H)));
+    let old = published(&path);
+    start_queue_thread(&mut dev);
+
+    let new = draw(&mut buffers[0], [0x44, 0x55, 0x66]);
+    let used = used_idx(&mem);
+    kick_then_pass(&mut dev, &mut mem, &flush_req(45, rect(0, 0, W, H)));
+    let mut copy = dev
+        .take_copy()
+        .expect("the blob flush left its copy for the queue thread");
+    assert_eq!(published(&path), old, "nothing copied under the lock");
+    copy.run(&mem);
+    assert_eq!(published(&path), new, "the unlocked copy published it");
+    assert_eq!(used_idx(&mem), used, "the flush completes at the finish");
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(used_idx(&mem), used + 1);
+    assert_eq!(
+        read_le_u32(&mem.read(0x4000_9000, 4), 0),
+        Some(VIRTIO_GPU_RESP_OK_NODATA)
+    );
+    assert!(dev.take_copy().is_none());
+    assert_eq!(
+        dev.scanout().unwrap().bytes,
+        new.as_slice(),
+        "readers catch up"
+    );
+
+    // A device reset between the take and the finish.
+    draw(&mut buffers[0], [0x77, 0x88, 0x99]);
+    kick_then_pass(&mut dev, &mut mem, &flush_req(45, rect(0, 0, W, H)));
+    let mut copy = dev.take_copy().expect("the second flush's copy");
+    pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
+    assert_eq!(
+        backend.lock().unwrap().unmapped,
+        [45],
+        "the reset released it"
+    );
+    // The renderer's reset freed the blob; its memory holds something else.
+    buffers[0].fill(0xee);
+    copy.run(&mem);
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(used_idx(&mem), used + 1, "the old chain is not posted");
+    assert_eq!(published(&path), new, "nothing read after the reset");
+    assert!(
+        dev.gpu.fb_sink.is_some(),
+        "the display file's writer is back"
+    );
+    assert!(!dev.gpu.scanout_bound());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_device_reset_waits_for_a_blob_copy_reading_the_mapping() {
+    let Guest {
+        mut dev,
+        backend,
+        mut mem,
+        mut buffers,
+    } = guest_with_blobs(&[46]);
+    let path = fb_path();
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    flip(&mut dev, &mut mem, 46);
+    start_queue_thread(&mut dev);
+    let frame = draw(&mut buffers[0], [0x12, 0x34, 0x56]);
+    // Another writer of the file, as the ramfb exporter is: holding its lock
+    // stops the copy in the middle of its read.
+    let other_writer = dev.gpu.fb_sink.as_ref().unwrap().share();
+    let display_file_lock = other_writer.lock_shared();
+    let used = used_idx(&mem);
+    kick_then_pass(&mut dev, &mut mem, &flush_req(46, rect(0, 0, W, H)));
+    let mut copy = dev
+        .take_copy()
+        .expect("the blob flush left its copy for the queue thread");
+    let reset_done = AtomicBool::new(false);
+    let copy = std::thread::scope(|s| {
+        let queue_thread = s.spawn(move || {
+            copy.run(&TestMem::new(0, 0));
+            copy
+        });
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while dev.gpu.copy_epoch.try_lock().is_ok() {
+            assert!(Instant::now() < give_up, "the copy never started reading");
+            std::thread::yield_now();
+        }
+        // Another vCPU resets the device meanwhile.
+        let vcpu = s.spawn(|| {
+            pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
+            reset_done.store(true, Ordering::SeqCst);
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!reset_done.load(Ordering::SeqCst), "the reset waits");
+        assert!(backend.lock().unwrap().unmapped.is_empty(), "still mapped");
+        drop(display_file_lock);
+        let copy = queue_thread.join().unwrap();
+        vcpu.join().unwrap();
+        copy
+    });
+    assert_eq!(
+        backend.lock().unwrap().unmapped,
+        [46],
+        "unmapped after the read"
+    );
+    assert_eq!(published(&path), frame, "the read finished first");
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(used_idx(&mem), used, "the old chain is not posted");
+    assert!(dev.gpu.fb_sink.is_some());
     std::fs::remove_file(path).unwrap();
 }
 

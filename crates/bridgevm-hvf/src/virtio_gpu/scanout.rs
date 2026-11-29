@@ -21,7 +21,7 @@ pub struct VirtioGpuScanout<'a> {
     pub fourcc: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BlobScanout {
     pub(crate) resource_id: u32,
     pub(crate) width: u32,
@@ -71,16 +71,33 @@ fn copy_host_blob_rect(blob: &BlobScanout, frame: &mut [u8], width: u32, rect: R
     let Some(mapping) = blob.mapping else {
         return;
     };
-    // SAFETY: the mapping stays valid while it is in `scanout_mappings`.
+    // SAFETY: the mapping stays valid while it is in `scanout_mappings`; a
+    // device reset waits for an unlocked copy's read (unlocked_copy.rs).
     let pixels = unsafe { std::slice::from_raw_parts(mapping.ptr, mapping.len) };
     let x_end = rect.x.saturating_add(rect.width).min(blob.width);
     let y_end = rect.y.saturating_add(rect.height).min(blob.height);
     composite_host_blob_to_scanout(pixels, frame, width, blob, rect, x_end, y_end);
 }
 
+/// Publish `changed` of the mapped `blob`, which covers the `width` x
+/// `height` display, into the display file. Returns what was written: the
+/// file can need the whole frame (its newest frame is another writer's).
+pub(crate) fn write_blob_flush(
+    sink: &mut FbSink,
+    blob: &BlobScanout,
+    width: u32,
+    height: u32,
+    changed: Rect,
+) -> Rect {
+    let fill = |frame: &mut [u8], region| copy_host_blob_rect(blob, frame, width, region);
+    sink.write_damage_with(width, height, width * 4, DRM_FORMAT_XRGB8888, changed, fill)
+        .unwrap_or(changed)
+}
+
 impl VirtioGpu {
     /// The bound scanout's pixels. While a 2D flush copies without the lock
-    /// (unlocked_copy.rs) `bytes` is empty; readers check its length.
+    /// (unlocked_copy.rs) `bytes` is empty; readers check its length. A blob
+    /// flush copying meanwhile reaches `bytes` after its finish.
     pub fn scanout(&mut self) -> Option<VirtioGpuScanout<'_>> {
         self.sync_scanout_lag();
         self.scanout_bound().then_some(VirtioGpuScanout {
@@ -280,32 +297,35 @@ impl VirtioGpu {
 
     /// Publish a flush of a blob that covers the display straight from its
     /// mapping to the display file: only the flushed rect, with its damage.
-    /// `scanout` catches up when something reads it. `false`: not such a blob.
+    /// `scanout` catches up when something reads it. On the 3D device's queue
+    /// thread the copy runs without the platform lock (unlocked_copy.rs).
+    /// `false`: not such a blob.
     fn publish_blob_flush(&mut self, rect: Rect) -> bool {
         let (width, height) = (self.width, self.height);
         let Some(blob) = self
             .blob_scanout
-            .as_ref()
             .filter(|blob| publishes_direct(blob, width, height))
         else {
             return false;
         };
-        let mut changed = clip_to_frame(rect, width, height);
-        if let Some(sink) = self.fb_sink.as_mut() {
-            let stride = width * 4;
-            let fill = |frame: &mut [u8], region| copy_host_blob_rect(blob, frame, width, region);
-            // The file can need the whole frame (its newest frame is another writer's).
-            if let Some(written) =
-                sink.write_damage_with(width, height, stride, DRM_FORMAT_XRGB8888, changed, fill)
-            {
-                changed = written;
-            }
+        let changed = clip_to_frame(rect, width, height);
+        if self.queue_blob_flush(blob, changed) {
+            return true;
         }
+        let written = match self.fb_sink.as_mut() {
+            Some(sink) => write_blob_flush(sink, &blob, width, height, changed),
+            None => changed,
+        };
+        self.lag_scanout(written);
+        true
+    }
+
+    /// `changed` reached the display file but not `scanout` yet.
+    pub(crate) fn lag_scanout(&mut self, changed: Rect) {
         self.scanout_lag = match self.scanout_lag {
             Some(lag) => Some(union_rect(lag, changed)),
             None => (changed.width > 0 && changed.height > 0).then_some(changed),
         };
-        true
     }
 
     pub(crate) fn resource_flush_into(
