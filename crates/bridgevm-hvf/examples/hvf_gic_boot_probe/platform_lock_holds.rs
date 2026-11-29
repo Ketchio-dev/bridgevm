@@ -8,8 +8,9 @@
 //! can run while the tick does now holds the lock as a [`HeldPlatform`]: the
 //! vCPUs' pre-run drains and data-abort exits, vCPU0's automation block and
 //! UART preload, the ramfb display exporter's config copy, the agent
-//! service's drain of the guest agent's bytes and the UEFI vars saver's
-//! bank copy. The tick counts each attempt that finds the lock held
+//! service's drain of the guest agent's bytes, the UEFI vars saver's
+//! bank copy and the virtio-gpu queue thread's passes. The tick counts each
+//! attempt that finds the lock held
 //! ([`PlatformHolds::note_busy`]); a hold that such an attempt fell inside
 //! is charged to its holder as it ends, still
 //! under the lock: one hold, the attempts it blocked, whether it lasted more
@@ -88,6 +89,9 @@ pub(crate) enum HoldSite {
     AgentService,
     /// The UEFI vars saver's change check and bank copy (vars_autosave.rs).
     VarsAutosave,
+    /// The virtio-gpu queue thread's control-queue pass and its start
+    /// (gpu_queue_thread.rs).
+    GpuQueue,
 }
 
 impl HoldSite {
@@ -103,6 +107,7 @@ impl HoldSite {
             (Self::Display, _) => "ramfb display platform mutex",
             (Self::AgentService, _) => "agent service platform mutex",
             (Self::VarsAutosave, _) => "UEFI vars autosave platform mutex",
+            (Self::GpuQueue, _) => "virtio-gpu queue thread platform mutex",
         }
     }
 }
@@ -112,7 +117,7 @@ impl HoldSite {
 pub(crate) enum Holder {
     PreRun,
     Nvme,
-    /// Any BAR of the virtio-gpu function.
+    /// Any BAR of the virtio-gpu function, and the queue thread's passes.
     Gpu,
     Tpm,
     Mmio,
@@ -150,6 +155,7 @@ impl Holder {
         match site {
             HoldSite::PreRun => Self::PreRun,
             HoldSite::Mmio(ipa) => mmio_holder(ipa, platform),
+            HoldSite::GpuQueue => Self::Gpu,
             HoldSite::Automation => Self::Automation,
             HoldSite::UartPreload
             | HoldSite::Display

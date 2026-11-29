@@ -28,7 +28,11 @@ impl VirtioGpu {
     pub(crate) fn notify_queue(&mut self, queue_index: u16, mem: &mut dyn GuestMemoryMut) {
         self.trace_queue_notify(queue_index);
         match usize::from(queue_index) {
-            QUEUE_CONTROL => self.process_control_queue(mem),
+            // The 3D device's queue thread runs it (queue_wake.rs).
+            QUEUE_CONTROL => match &self.queue_wake {
+                Some(wake) => wake.wake(),
+                None => self.process_control_queue(mem),
+            },
             QUEUE_CURSOR => self.process_cursor_queue(mem),
             _ => {}
         }
