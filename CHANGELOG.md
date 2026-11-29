@@ -59,6 +59,8 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- The VM window no longer turns black after Windows switches off its basic
+  display while the desktop is idle; the desktop stays visible.
 - Development builds with the bundled 3D components no longer stop starting
   VMs after the first 3D start (a log file broke the app's signature), and
   never load 3D libraries from the machine that built them.

@@ -202,6 +202,33 @@ fn losing_the_device_scanout_keeps_its_frame_until_ramfb_changes() {
     cleanup(&path);
 }
 
+/// Windows blanks the Basic Display's framebuffer when the agent detaches that
+/// display. Live (2D, 1280x800), that black frame replaced an idle desktop on
+/// the bound virtio-gpu scanout in the app's display file.
+#[test]
+fn a_blank_ramfb_frame_never_covers_a_bound_scanout() {
+    let path = scratch_path();
+    let (mut publisher, mut device) = with_device(&path);
+    let mut ram = ram_with(&frame(1));
+    assert!(publisher.publish_changed(Some(config()), &ram));
+    publisher.note_virtio_scanout(true);
+    virtio_frame(&mut device, 0x55);
+    std::thread::sleep(VIRTIO_IDLE);
+    // Black with any X byte: 0x00000000 and 0xff000000 pixels.
+    let blank: Vec<u8> = (0..32).map(|i| if i % 8 == 7 { 0xff } else { 0 }).collect();
+    assert!(ram.write_bytes(FB_ADDR, &blank));
+    assert!(!publisher.publish_changed(Some(config()), &ram), "blank");
+    assert!(!publisher.publish_changed(Some(config()), &ram), "still blank");
+    let (header, sequence, pixels) = read_fb(&path);
+    let device_frame = (header[2], sequence, &pixels[..16]);
+    assert_eq!(device_frame, (2, 4, &[0x55; 16][..]), "the device's frame stays");
+    // Anything drawn there afterwards (bootmgr, BitLocker) still wins.
+    assert!(ram.write_bytes(FB_ADDR + 4, &[0x01]));
+    assert!(publisher.publish_changed(Some(config()), &ram), "drawn");
+    assert_eq!(read_fb(&path).1, 6);
+    cleanup(&path);
+}
+
 /// Guest memory whose frame read stands in for a vCPU: once armed, the device
 /// publishes a frame while the exporter copies the guest's, after the
 /// exporter's ownership check and before its write.
