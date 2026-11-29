@@ -1,7 +1,80 @@
 //! EDID mode-advertisement coverage: the guest builds its entire display mode
 //! list from these bytes, so their content decides whether resize is possible.
 
-use crate::virtio_gpu::display::edid::build_edid;
+use crate::virtio_gpu::display::edid::{build_edid, refresh_hz_from_value};
+
+/// Size and refresh rate as viogpu3d v0.6 reads them (ParseEdidTiming): the
+/// first detailed timing with a clock, otherwise a DisplayID type I (1.x) timing.
+/// Its vsync timer runs at this rate, snapped to whole Hz within 0.05 Hz.
+fn driver_timing(edid: &[u8]) -> ((u64, u64), f64) {
+    let le = |bytes: &[u8]| bytes.iter().rev().fold(0u64, |v, b| v << 8 | u64::from(*b));
+    for d in edid[54..126].chunks(18) {
+        let clock_hz = le(&d[0..2]) * 10_000;
+        if clock_hz == 0 {
+            continue;
+        }
+        let (h, hb) = (le(&[d[2], d[4] >> 4]), le(&[d[3], d[4] & 0x0f]));
+        let (v, vb) = (le(&[d[5], d[7] >> 4]), le(&[d[6], d[7] & 0x0f]));
+        return ((h, v), clock_hz as f64 / ((h + hb) * (v + vb)) as f64);
+    }
+    for block in edid[128..].chunks(128).take(usize::from(edid[126])) {
+        if block[0] != 0x70 || block[1] >= 0x20 {
+            continue;
+        }
+        let end = 5 + usize::from(block[2]);
+        let mut off = 5;
+        while off + 3 <= end {
+            let len = usize::from(block[off + 2]);
+            if block[off] == 0x03 && len >= 20 {
+                let t = &block[off + 3..off + 23];
+                let clock_hz = (le(&t[0..3]) + 1) * 10_000;
+                let (h, hb) = (le(&t[4..6]) + 1, le(&t[6..8]) + 1);
+                let (v, vb) = (le(&t[12..14]) + 1, le(&t[14..16]) + 1);
+                return ((h, v), clock_hz as f64 / ((h + hb) * (v + vb)) as f64);
+            }
+            off += 3 + len;
+        }
+    }
+    panic!("no timing the driver reads: {edid:02x?}");
+}
+
+#[test]
+fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
+    // The guest vsyncs at this rate, so a 60 Hz screen must not get 120 Hz
+    // (twice the GPU work) and a large window must not drop to 60 Hz.
+    let sum = |bytes: &[u8]| bytes.iter().fold(0u8, |s, b| s.wrapping_add(*b));
+    for (width, height) in [(1280, 800), (3456, 2234)] {
+        for hz in [60, 120, 144] {
+            let edid = build_edid(width, height, hz);
+            let case = format!("{width}x{height}@{hz}");
+            let ((w, h), rate) = driver_timing(&edid);
+            assert_eq!((w, h), (u64::from(width), u64::from(height)), "{case}");
+            assert!((rate - f64::from(hz)).abs() < 0.05, "{case}: {rate}");
+            assert_eq!(edid.len(), 128 * (1 + usize::from(edid[126])), "{case}");
+            assert!(edid.chunks(128).all(|block| sum(block) == 0), "{case}");
+            if edid[126] == 2 {
+                // The DisplayID section has its own checksum.
+                let did = &edid[256..];
+                assert_eq!(sum(&did[1..6 + usize::from(did[2])]), 0, "{case}");
+            }
+            // The range limits (tag 0xfd) include the rate.
+            let mut descriptors = edid[54..126].chunks(18);
+            let limits = descriptors.find(|d| d[..4] == [0, 0, 0, 0xfd]).unwrap();
+            assert!((limits[5]..=limits[6]).contains(&(hz as u8)), "{case}");
+        }
+    }
+    // The CTA block stays block 1 for viogpudo; DisplayID follows only when
+    // the 16-bit descriptor clock cannot hold the rate (3456x2234 above 60 Hz).
+    assert_eq!(build_edid(1280, 800, 144).len(), 256);
+    assert_eq!(build_edid(3456, 2234, 60).len(), 256);
+    assert_eq!(build_edid(3456, 2234, 120)[128], 0x02);
+
+    assert_eq!(refresh_hz_from_value(None), 120, "unset: today's rate");
+    assert_eq!(refresh_hz_from_value(Some("60")), 60);
+    assert_eq!(refresh_hz_from_value(Some(" 144\n")), 144);
+    assert_eq!(refresh_hz_from_value(Some("1000")), 240);
+    assert_eq!(refresh_hz_from_value(Some("fast")), 120);
+}
 
 #[test]
 fn edid_advertises_enough_modes_for_the_guest_to_resize_into() {
@@ -9,7 +82,7 @@ fn edid_advertises_enough_modes_for_the_guest_to_resize_into() {
     // the standard-timing slots (VioGpuVidPN::AddEdidModes). With only 720x400
     // and 800x600 advertised, the guest enumerated a single mode and had nothing
     // to switch to, which is what blocked dynamic resize.
-    let edid = build_edid(1280, 800);
+    let edid = build_edid(1280, 800, 120);
 
     assert_eq!(edid[35], 0xef);
     assert_eq!(edid[36], 0xef);
@@ -42,7 +115,7 @@ fn edid_lists_3840x2160_where_viogpudo_reads_it_at_driver_start() {
     // driver start (16 MiB at least) and refuses larger modes later; live,
     // 3456x2234 (30.9 MB) failed with ERROR_NOT_ENOUGH_MEMORY against 16 MiB.
     // A 3840x2160 VIC makes that 33,177,600 bytes.
-    let edid = build_edid(1280, 800);
+    let edid = build_edid(1280, 800, 120);
     assert_eq!(edid[126], 1, "one extension block");
     let ext = &edid[128..];
     assert_eq!((ext[0], ext[1]), (0x02, 0x03), "CTA-861 revision 3");

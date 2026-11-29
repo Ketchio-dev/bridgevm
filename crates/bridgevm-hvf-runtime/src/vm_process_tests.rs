@@ -155,6 +155,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             nvme_buffered_io: true,
             nvme_durable_flush: false,
             guest_resolution: None,
+            display_refresh_hz: None,
             clipboard_sync: true,
             share: Some(ShareSurface {
                 host_dir: "/host/share".into(),
@@ -241,6 +242,7 @@ fn surfaced_spawns_append_to_the_run_log_across_generations() {
             nvme_buffered_io: false,
             nvme_durable_flush: false,
             guest_resolution: None,
+            display_refresh_hz: None,
             clipboard_sync: false,
             share: None,
             virtio_net: false,
@@ -315,6 +317,7 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
         nvme_buffered_io: true,
         nvme_durable_flush: false,
         guest_resolution: None,
+        display_refresh_hz: None,
         clipboard_sync: false,
         share: None,
         virtio_net: false,

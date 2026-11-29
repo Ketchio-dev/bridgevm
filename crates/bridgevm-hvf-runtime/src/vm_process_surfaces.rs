@@ -88,6 +88,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     if let Some(resolution) = &surfaces.guest_resolution {
         env.push(("BRIDGEVM_GUEST_RESOLUTION", resolution.clone()));
     }
+    if let Some(hz) = surfaces.display_refresh_hz {
+        env.push(("BRIDGEVM_DISPLAY_REFRESH_HZ", hz.to_string()));
+    }
     if let Some(gpu) = &surfaces.virtio_gpu_3d {
         // Venus with the threaded renderer, as the signed viogpu3d driver was
         // proven on, and a BAR2 EDK2 can assign. The render server inherits

@@ -98,7 +98,7 @@ fn edid_preferred_timing(edid: &[u8]) -> ((u32, u32), u32, u32) {
 
 #[test]
 fn edid_preferred_timing_is_120_hz_with_valid_ranges_and_checksum() {
-    let edid = build_edid(1280, 800);
+    let edid = build_edid(1280, 800, 120);
     let ((h_active, v_active), refresh_hz, _) = edid_preferred_timing(&edid);
 
     assert_eq!((h_active, v_active), (1280, 800));
@@ -111,10 +111,10 @@ fn edid_preferred_timing_is_120_hz_with_valid_ranges_and_checksum() {
 }
 
 #[test]
-fn edid_describes_a_retina_size_at_60_hz_instead_of_clamping_the_clock() {
-    // 3456x2234 (a 16-inch MacBook Pro screen at 2x) needs 1,094 MHz at
-    // 120 Hz, beyond the field's 655.35 MHz, so it must not be clamped.
-    let edid = build_edid(3456, 2234);
+fn edid_describes_a_retina_size_at_60_hz_in_the_detailed_timing() {
+    // 3456x2234 (a 16-inch MacBook Pro screen at 2x) fits the field's
+    // 655.35 MHz at 60 Hz; at 120 Hz (1,094 MHz) it goes in a DisplayID block.
+    let edid = build_edid(3456, 2234, 60);
     let (size, refresh_hz, pixel_clock_10khz) = edid_preferred_timing(&edid);
 
     assert_eq!(size, (3456, 2234));
@@ -126,7 +126,7 @@ fn edid_describes_a_retina_size_at_60_hz_instead_of_clamping_the_clock() {
         0
     );
     // 2560x1600 still fits at 120 Hz.
-    assert_eq!(edid_preferred_timing(&build_edid(2560, 1600)).1, 119);
+    assert_eq!(edid_preferred_timing(&build_edid(2560, 1600, 120)).1, 119);
 }
 
 #[test]

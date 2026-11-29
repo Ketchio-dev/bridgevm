@@ -6,6 +6,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- With experimental 3D graphics, Windows now draws at the refresh rate of the
+  Mac screen the VM starts on (for example 60 Hz on a 60 Hz monitor, 144 Hz on a
+  144 Hz one) instead of always 120 Hz, at any window size. A 60 Hz or 75 Hz
+  screen no longer does extra graphics work for frames it cannot show. Moving
+  the window to another screen takes effect at the next start. The standard
+  display is unchanged.
 - Experimental 3D graphics, per VM, in builds that include the 3D components:
   Settings › Display › Use 3D graphics (experimental), then Install 3D Driver.
   Windows downloads an open-source, Microsoft-signed GPU driver from GitHub

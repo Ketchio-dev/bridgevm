@@ -58,6 +58,7 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             nvme_buffered_io: args.nvme_buffered_io,
             nvme_durable_flush: args.nvme_durable_flush,
             guest_resolution: args.guest_resolution.clone(),
+            display_refresh_hz: args.typed.helper_display_refresh_hz,
             clipboard_sync: args.agent_clipboard_sync,
             share: args
                 .agent_share_host
@@ -145,6 +146,13 @@ mod tests {
         let mut argv = vec!["hvf-runner", "--launch-spec", "m.json", "--helper", "p"];
         argv.extend(["--net-forward", "80"]);
         assert!(crate::Args::try_parse_from(argv).is_err());
+    }
+
+    #[test]
+    fn the_owned_launch_carries_the_mac_screens_refresh_rate() {
+        assert_eq!(surfaces(&[]).display_refresh_hz, None);
+        let rate = surfaces(&["--virtio-gpu", "--helper-display-refresh-hz", "60"]);
+        assert_eq!(rate.display_refresh_hz, Some(60));
     }
 
     #[test]

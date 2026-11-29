@@ -112,6 +112,8 @@ pub struct VirtioGpu {
     /// This may lead the active geometry while the guest changes modes.
     pub(crate) requested_width: u32,
     pub(crate) requested_height: u32,
+    /// The EDID's refresh rate, the Mac screen's (`BRIDGEVM_DISPLAY_REFRESH_HZ`).
+    pub(crate) refresh_hz: u32,
     pub(crate) pci: VirtioPciState<(), QUEUE_COUNT>,
     pub(crate) events_read: u32,
     pub(crate) events_clear: u32,
@@ -190,6 +192,15 @@ pub(crate) fn parse_resolution_env() -> (u32, u32) {
     })
 }
 
+fn refresh_hz_from_env() -> u32 {
+    let value = std::env::var("BRIDGEVM_DISPLAY_REFRESH_HZ").ok();
+    let hz = super::display::refresh_hz_from_value(value.as_deref());
+    if let Some(value) = value {
+        eprintln!("virtio-gpu: EDID refresh {hz} Hz (BRIDGEVM_DISPLAY_REFRESH_HZ={value})");
+    }
+    hz
+}
+
 pub(crate) fn parse_resolution(value: &str) -> Option<(u32, u32)> {
     let (width, height) = value.trim().split_once('x')?;
     let width = width.parse::<u32>().ok()?;
@@ -209,6 +220,7 @@ impl VirtioGpu {
             height,
             requested_width: width,
             requested_height: height,
+            refresh_hz: refresh_hz_from_env(),
             pci: VirtioPciState::new(),
             events_read: 0,
             events_clear: 0,

@@ -1,9 +1,21 @@
 //! EDID construction: the byte format the guest driver parses to decide which
 //! display modes exist.
 
-/// The base block for `width`x`height` and one CTA-861 extension.
-pub(crate) fn build_edid(width: u32, height: u32) -> [u8; 256] {
-    let mut edid = [0u8; 256];
+/// The rate the EDID advertises when the host names none: the 120 Hz every
+/// guest got before the app passed its screen's rate.
+const DEFAULT_REFRESH_HZ: u32 = 120;
+
+/// `BRIDGEVM_DISPLAY_REFRESH_HZ`, the Mac screen's refresh rate, kept to 30..=240 Hz.
+pub(crate) fn refresh_hz_from_value(value: Option<&str>) -> u32 {
+    value
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .map_or(DEFAULT_REFRESH_HZ, |hz| hz.clamp(30, 240))
+}
+
+/// The base block for `width`x`height` at `refresh_hz`, one CTA-861 extension
+/// and, for a raster too fast for the base block's clock field, a DisplayID one.
+pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
+    let mut edid = vec![0u8; 256];
     edid[0..8].copy_from_slice(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
     edid[8..10].copy_from_slice(&encode_manufacturer("BVM"));
     edid[10..12].copy_from_slice(&0x0001u16.to_le_bytes());
@@ -53,22 +65,24 @@ pub(crate) fn build_edid(width: u32, height: u32) -> [u8; 256] {
         edid[39 + slot * 2] = bytes[1];
     }
 
-    // The pixel clock field is 16 bits of 10 kHz (655.35 MHz): 120 Hz fits up
-    // to about 2560x1600, larger sizes get 60 Hz rather than a clamped clock.
-    let refresh_hz = if required_pixel_clock_10khz(width, height, 120) <= u64::from(u16::MAX) {
-        120
+    // viogpu3d vsyncs at the rate of the first detailed timing with a clock,
+    // else of a DisplayID timing (ParseEdidTiming). The descriptor's clock
+    // field is 16 bits of 10 kHz (655.35 MHz): 120 Hz fits up to about
+    // 2560x1600. A faster raster leaves the slot empty and goes in a DisplayID
+    // extension, so the guest keeps the screen's rate at any size.
+    let pixel_clock_10khz = required_pixel_clock_10khz(width, height, refresh_hz);
+    let fits = pixel_clock_10khz <= u64::from(u16::MAX);
+    edid[54..72].copy_from_slice(&if fits {
+        detailed_timing_descriptor(width, height, refresh_hz)
     } else {
-        60
-    };
-    let dtd = detailed_timing_descriptor(width, height, refresh_hz);
-    let pixel_clock_10khz = u16::from_le_bytes([dtd[0], dtd[1]]);
-    let max_pixel_clock_10mhz = pixel_clock_10khz.div_ceil(1_000) as u8;
-    edid[54..72].copy_from_slice(&dtd);
+        monitor_descriptor(0x10, &[]) // dummy descriptor
+    });
+    let max_pixel_clock_10mhz = pixel_clock_10khz.div_ceil(1_000).min(255) as u8;
     edid[72..90].copy_from_slice(&monitor_descriptor(
         0xfd,
         &[
-            48,
-            144,
+            refresh_hz.min(48) as u8,
+            refresh_hz.max(144) as u8,
             30,
             160,
             max_pixel_clock_10mhz,
@@ -84,10 +98,43 @@ pub(crate) fn build_edid(width: u32, height: u32) -> [u8; 256] {
     ));
     edid[90..108].copy_from_slice(&monitor_descriptor_text(0xfc, b"BridgeVM GPU"));
     edid[108..126].copy_from_slice(&monitor_descriptor_text(0xfe, b"virtio-gpu"));
-    edid[126] = 1; // extension blocks
+    edid[126] = if fits { 1 } else { 2 }; // extension blocks
     edid[127] = checksum(&edid[..127]);
     edid[128..].copy_from_slice(&cta_extension());
+    if !fits {
+        edid.extend_from_slice(&displayid_extension(width, height, pixel_clock_10khz));
+    }
     edid
+}
+
+/// A DisplayID 1.3 extension with one type I detailed timing: the raster the
+/// base block's descriptor would describe, with a 24-bit clock field. It comes
+/// after the CTA block, which viogpudo reads at block 1; viogpu3d drops it
+/// before Windows sees the EDID (NormalizeHostEdid). QEMU's generator writes
+/// large modes the same way.
+fn displayid_extension(width: u32, height: u32, pixel_clock_10khz: u64) -> [u8; 128] {
+    debug_assert!(pixel_clock_10khz < 1 << 24);
+    let (h_blank, v_blank) = blanking(width, height);
+    let mut ext = [0u8; 128];
+    ext[0] = 0x70; // DisplayID extension tag
+    ext[1] = 0x13; // version 1.3
+    ext[2] = 3 + 20; // section bytes: one data block
+    ext[3] = 0x03; // standalone display; [4] no further sections
+    ext[5..8].copy_from_slice(&[0x03, 0x00, 20]); // type I detailed timing, revision 0
+    let timing = &mut ext[8..28];
+    // Every field is stored minus one.
+    timing[0..3].copy_from_slice(&(pixel_clock_10khz as u32 - 1).to_le_bytes()[..3]);
+    // Preferred, progressive, aspect ratio from the pixel counts.
+    timing[3] = 0x88;
+    // Sync as the descriptor has it: 48/32 pixels, 3/5 lines.
+    let fields = [width, h_blank, 48, 32, height, v_blank, 3, 5];
+    for (slot, value) in fields.into_iter().enumerate() {
+        timing[4 + slot * 2..6 + slot * 2].copy_from_slice(&(value as u16 - 1).to_le_bytes());
+    }
+    timing[9] |= 0x80; // positive horizontal sync, negative vertical, as byte 17's 0x1a
+    ext[28] = checksum(&ext[1..28]); // the DisplayID section's own checksum
+    ext[127] = checksum(&ext[..127]);
+    ext
 }
 
 /// A CTA-861 extension whose only content is a video data block listing
@@ -158,15 +205,8 @@ pub(crate) fn detailed_timing_descriptor(width: u32, height: u32, refresh_hz: u3
     let h_sync_width = 32u32.min(h_blank.saturating_sub(h_sync_offset).max(1));
     let v_sync_offset = 3u32;
     let v_sync_width = 5u32;
-    let requested_pixel_clock_10khz = required_pixel_clock_10khz(width, height, refresh_hz);
-    let pixel_clock_10khz = requested_pixel_clock_10khz.min(u64::from(u16::MAX));
-    if requested_pixel_clock_10khz > u64::from(u16::MAX) {
-        eprintln!(
-            "virtio-gpu EDID: {width}x{height}@{refresh_hz} requires pixel clock \
-             {requested_pixel_clock_10khz}0 kHz; clamping to {}0 kHz",
-            u16::MAX
-        );
-    }
+    let pixel_clock_10khz = required_pixel_clock_10khz(width, height, refresh_hz);
+    debug_assert!(pixel_clock_10khz <= u64::from(u16::MAX));
 
     let mut dtd = [0u8; 18];
     dtd[0..2].copy_from_slice(&(pixel_clock_10khz as u16).to_le_bytes());

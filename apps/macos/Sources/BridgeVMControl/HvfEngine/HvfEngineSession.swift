@@ -54,6 +54,9 @@ final class HvfEngineSession: ObservableObject {
     var guiStartExecution: HvfGUIStartExecution?
     var guiStartCleanupOnly = false
     var guiStartWorker: HvfGUIStartExecution.Worker = HvfGUIStartWorker.run
+    /// The screen the VM window opens on, the one with the window the user started it from.
+    /// Windows reads the rate once, when its display driver starts.
+    var screenRefreshRate: @MainActor () -> Int? = { NSScreen.main?.maximumFramesPerSecond }
     var mutationReservation: HvfRuntimeMutationReservation?
     var snapshotDeletions = 0 // HvfWindowsSnapshotExecution.deleteSnapshot, which needs no reservation
     var ownedStartNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
