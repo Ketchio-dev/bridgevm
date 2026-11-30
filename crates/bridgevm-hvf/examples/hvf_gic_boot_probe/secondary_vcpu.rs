@@ -275,6 +275,7 @@ impl SecondaryRunLoopContext<'_> {
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(true);
         }
+        crate::vcpu_latency::before_run();
         let mut drain_pc = 0u64;
         unsafe {
             hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);

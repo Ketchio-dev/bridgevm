@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::virtio_gpu::{FbSink, Wrote};
+#[path = "display_fb_activity.rs"]
+pub mod activity;
 #[path = "display_fb_requests.rs"]
 pub mod requests;
 

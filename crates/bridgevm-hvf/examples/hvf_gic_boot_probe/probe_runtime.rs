@@ -873,6 +873,7 @@ impl BootGeneration {
         hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
         self.last_pre_run_pc = drain_pc;
         self.pause_if_requested(probe)?;
+        crate::vcpu_latency::before_run();
         // After a resume vCPU0 takes the shifted vTimer offset on its
         // own thread, outside hv_vcpu_run (pause_gate.rs).
         crate::pause_gate::GATE.take_offset(&mut self.cpu0_offset_version, |offset| {
