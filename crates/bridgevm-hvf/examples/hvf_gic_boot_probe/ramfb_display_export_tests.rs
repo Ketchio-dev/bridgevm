@@ -390,6 +390,59 @@ fn a_watched_frame_is_read_only_after_a_guest_write() {
     cleanup(&path);
 }
 
+static TEAR_WATCH: crate::ramfb_dirty_watch::FbWatch =
+    crate::ramfb_dirty_watch::FbWatch::new(allow);
+
+/// Guest memory where the guest is drawing `next` while the exporter copies: the first copy
+/// gets the first half of `next` over the old frame, and the guest's store faults on the watch.
+struct DrawsDuringCopy {
+    ram: TestRam,
+    next: Vec<u8>,
+    copies: Cell<usize>,
+}
+
+impl GuestMemoryMut for DrawsDuringCopy {
+    fn write_bytes(&mut self, gpa: u64, data: &[u8]) -> bool {
+        self.ram.write_bytes(gpa, data)
+    }
+
+    fn read_bytes(&self, gpa: u64, len: usize) -> Option<Vec<u8>> {
+        let copy = self.copies.replace(self.copies.get() + 1);
+        let mut bytes = self.ram.read_bytes(gpa, len)?;
+        if copy == 0 {
+            bytes[..16].copy_from_slice(&self.next[..16]);
+            assert!(TEAR_WATCH.take_write_fault(FB_ADDR, 0x9200_004f));
+        } else {
+            bytes.copy_from_slice(&self.next);
+        }
+        Some(bytes)
+    }
+
+    fn host_ptr(&self, gpa: u64, len: usize) -> Option<*mut u8> {
+        self.ram.host_ptr(gpa, len)
+    }
+}
+
+#[test]
+fn a_frame_the_guest_writes_during_the_copy_is_copied_again_not_published_torn() {
+    let path = scratch_path();
+    let mut publisher = publisher(&path).with_watch(&TEAR_WATCH);
+    assert!(publisher.publish_changed(Some(config()), &ram_with(&frame(1))));
+    let mut ram = DrawsDuringCopy {
+        ram: ram_with(&frame(1)),
+        next: frame(9),
+        copies: Cell::new(0),
+    };
+    // The guest starts drawing the next frame; the exporter's copy catches it halfway.
+    assert!(ram.write_bytes(FB_ADDR, &[0xee]));
+    assert!(TEAR_WATCH.take_write_fault(FB_ADDR, 0x9200_004f));
+    assert!(publisher.publish_changed(Some(config()), &ram));
+    assert_eq!(read_fb(&path).2[..32], frame(9)[..], "the whole next frame, not half of it");
+    assert_eq!(ram.copies.get(), 2, "copied again once the guest stopped writing");
+    TEAR_WATCH.release();
+    cleanup(&path);
+}
+
 fn never(ipa: u64, len: u64, _: u64) -> bool {
     panic!("protected {ipa:#x}+{len:#x}, outside guest RAM")
 }

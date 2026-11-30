@@ -39,6 +39,13 @@ const MAX_FRAME_BYTES: usize = 64 << 20;
 /// bootmgr or BitLocker draw on ramfb), so changed ramfb frames win.
 const VIRTIO_IDLE: Duration = Duration::from_secs(1);
 
+/// Windows' Basic Display copies each frame into ramfb with the CPU, so a copy taken while it
+/// writes is torn: on a live 1280x800 animation 3.4% of published frames showed the top half
+/// one guest frame ahead of the bottom. A copy the guest wrote into is taken again this much
+/// later, at most [`SETTLE_TRIES`] times; then it is published as it is.
+const SETTLE_WAIT: Duration = Duration::from_millis(1);
+const SETTLE_TRIES: usize = 4;
+
 /// Cadence shared with the PPM exporter: `BRIDGEVM_DISPLAY_EXPORT_MS`, 100 ms
 /// to 60 s, otherwise 500 ms.
 pub fn display_export_interval() -> Duration {
@@ -155,7 +162,7 @@ impl FramePublisher {
             return false;
         }
         self.scratch.resize(len, 0);
-        if !mem.read_into(config.addr, &mut self.scratch) {
+        if !self.read_settled(config.addr, mem) {
             return false;
         }
         if let Some((published, bytes)) = &self.published {
@@ -218,6 +225,27 @@ fn is_blank(config: RamfbConfig, frame: &[u8]) -> bool {
 }
 
 impl FramePublisher {
+    /// Copy the guest's frame into `scratch`; while the watch saw the guest write it during the
+    /// copy, wait [`SETTLE_WAIT`] and copy again. A write after the last try leaves the frame
+    /// dirty, so the next tick reads it again.
+    fn read_settled(&mut self, addr: u64, mem: &dyn GuestMemoryMut) -> bool {
+        for tries in 0..=SETTLE_TRIES {
+            if !mem.read_into(addr, &mut self.scratch) {
+                return false;
+            }
+            let Some(watch) = self.watch else {
+                return true;
+            };
+            if tries == SETTLE_TRIES || !watch.written() {
+                return true;
+            }
+            std::thread::sleep(SETTLE_WAIT);
+            // Protect the pages again: the next copy is clean unless the guest writes again.
+            watch.may_have_changed(Some((addr, self.scratch.len() as u64)), mem);
+        }
+        true
+    }
+
     /// An idle desktop is the common case: compare the live guest pixels with
     /// the published frame where they lie, so an unchanged frame costs one
     /// compare and no copy. A frame the guest changes mid-compare is caught on
