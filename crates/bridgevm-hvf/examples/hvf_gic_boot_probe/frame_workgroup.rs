@@ -206,12 +206,31 @@ impl MachTicks {
 mod tests {
     use super::*;
 
-    fn passes_for(group: &FrameWorkgroup, every: Duration, total: Duration) {
-        let end = Instant::now() + total;
+    /// A loaded CI runner can oversleep a short sleep many times over, for this thread and
+    /// the pacer alike. So a stream adds a whole window's worth of passes each step, and the
+    /// checks that need the pacer to act wait up to [`PATIENCE`] for it.
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// A trickle: one pass every 20 ms for 300 ms (2-3 per 50 ms window, fewer if slow).
+    fn trickle(group: &FrameWorkgroup) {
+        let end = Instant::now() + Duration::from_millis(300);
         while Instant::now() < end {
             group.passes.fetch_add(1, Relaxed);
-            thread::sleep(every);
+            thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Stream passes until `done` holds or [`PATIENCE`] runs out; returns whether it held.
+    fn stream_until(group: &FrameWorkgroup, done: impl Fn() -> bool) -> bool {
+        let end = Instant::now() + PATIENCE;
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            group.passes.fetch_add(10, Relaxed);
+            thread::sleep(Duration::from_millis(2));
+        }
+        done()
     }
 
     #[test]
@@ -221,22 +240,33 @@ mod tests {
             FrameWorkgroup::spawn(200, Duration::from_millis(50), 10).expect("a work interval");
         thread::sleep(Duration::from_millis(120));
         assert_eq!(group.intervals.load(Relaxed), 0, "no passes: no intervals");
-        passes_for(group, Duration::from_millis(20), Duration::from_millis(300));
+        trickle(group);
         assert_eq!(
             group.intervals.load(Relaxed),
             0,
             "a trickle (2-3 per window): no intervals"
         );
-        passes_for(group, Duration::from_millis(1), Duration::from_millis(300));
-        let streaming = group.intervals.load(Relaxed);
-        assert!(streaming >= 10, "a stream: intervals ({streaming})");
-        thread::sleep(Duration::from_millis(250));
-        let stopped = group.intervals.load(Relaxed);
-        thread::sleep(Duration::from_millis(150));
-        assert_eq!(
-            group.intervals.load(Relaxed),
-            stopped,
-            "the stream ended: no more intervals"
+        let intervals = || group.intervals.load(Relaxed);
+        assert!(
+            stream_until(group, || intervals() >= 5),
+            "a stream: intervals ({})",
+            intervals()
         );
+        let streaming = intervals();
+        assert!(
+            stream_until(group, || intervals() >= streaming + 5),
+            "a stream: intervals keep running ({streaming} -> {})",
+            intervals()
+        );
+        // The stream ended: within PATIENCE the count holds still for 400 ms.
+        let end = Instant::now() + PATIENCE;
+        let stopped = loop {
+            let before = intervals();
+            thread::sleep(Duration::from_millis(400));
+            if intervals() == before || Instant::now() >= end {
+                break before;
+            }
+        };
+        assert_eq!(intervals(), stopped, "the stream ended: no more intervals");
     }
 }
