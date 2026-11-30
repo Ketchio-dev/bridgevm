@@ -6,6 +6,7 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- Standard display: the window no longer shows torn frames, where the top of the picture is one Windows frame ahead of the bottom. Windows draws each frame into the display memory piece by piece; BridgeVM now copies a frame again when Windows was still drawing it. On a full-screen animation this took torn frames from about 4% to none.
 - Experimental 3D display: while Windows streams frames, the virtual CPUs now tell macOS they run on a frame deadline, so they move to the Mac's performance cores. A 75 Hz Direct3D window then costs Windows about half the CPU time and the virtual machine less than half. The slowest frames improve by about 2 ms. The Mac uses about 0.2 W more CPU power while frames stream and nothing extra when the screen is still. `BRIDGEVM_FRAME_WORKGROUP=0` turns this off.
 - When no new keyboard or pointer input has arrived, the virtual machine's check of its input file no longer takes the file lock or looks up the path. Each check stalls the first virtual CPU for about 14 µs instead of 110 µs, 30 times a second.
 - Experimental 3D display: when Windows hands the graphics device new commands, the virtual CPU no longer waits for the platform lock, which cuts the CPU time Windows spends in its kernel during a 75 Hz Direct3D window by about 7%.

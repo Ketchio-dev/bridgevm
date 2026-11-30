@@ -158,6 +158,12 @@ impl FbWatch {
         }
     }
 
+    /// The guest wrote the watched frame since the exporter last protected it, so a copy taken
+    /// meanwhile may hold parts of two frames. Never true without an armed watch.
+    pub(crate) fn written(&self) -> bool {
+        self.state().dirty
+    }
+
     /// The exporter could not publish what it read: read it again next tick.
     pub(crate) fn mark_dirty(&self) {
         self.state().dirty = true;
