@@ -40,11 +40,16 @@ final class HvfFramebufferFrameRequester: @unchecked Sendable {
     }
 
     /// The view reads the marker while it holds the mapping. The worker only uses the pinned file descriptor.
+    /// The mapped file's writer answers frame requests.
+    @MainActor
+    func answers(_ mapping: HvfFramebufferMapping) -> Bool {
+        HvfFramebufferFrameReader.readUInt32(mapping.pointer, at: 0) == 0x42564642
+            && HvfFramebufferFrameReader.readUInt32(mapping.pointer, at: 40) == Self.marker
+    }
+
     @MainActor
     func post(_ mapping: HvfFramebufferMapping, path: String?) {
-        guard let path,
-              HvfFramebufferFrameReader.readUInt32(mapping.pointer, at: 0) == 0x42564642,
-              HvfFramebufferFrameReader.readUInt32(mapping.pointer, at: 40) == Self.marker else {
+        guard let path, answers(mapping) else {
             return
         }
         let request = Request(mapping: mapping, path: path, timestamp: clock())

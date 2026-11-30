@@ -28,6 +28,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         }
     }
     var lastProcessedSeq: UInt64 = .max
+    var freshFrameWait = HvfFramebufferFreshFrameWait()
     private let imageFactory: HvfFramebufferImageFactory
     var frameReader = HvfFramebufferFrameReader()
     /// Where 2D frames are copied and shown from; nil once IOSurfaces cannot be made (then CGImages).
@@ -187,10 +188,21 @@ final class FBLayerView: HvfFramebufferTextInput {
         }
 
         guard ensureMapping(), let mapping = framebufferMapping else {
+            freshFrameWait.reset()
             invalidateDisplay()
             return .unmapped
         }
-        defer { if framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) } }
+        // While frames stream, ask first and show the answer on this tick (HvfFramebufferFreshFrameWait.swift).
+        let askedFirst = freshFrameWait.streaming && frameRequester.answers(mapping)
+        if askedFirst {
+            frameRequester.post(mapping, path: framebufferPath)
+            _ = freshFrameWait.waitForNewFrame(mapping.pointer, shown: lastProcessedSeq)
+        }
+        var presented = false
+        defer {
+            freshFrameWait.noteTick(presented: presented)
+            if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
+        }
         let (read, contents) = readFrame(mapping)
         guard case let .frame(width, height, sequence, published) = read else {
             if case .invalid = read {
@@ -205,6 +217,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         let previous = lastProcessedSeq
         layer.contents = contents
         lastProcessedSeq = sequence
+        presented = true
         guestSize = CGSize(width: CGFloat(width), height: CGFloat(height))
         placeContents()
         return .presented(sequence: sequence, previous: previous, published: published)
@@ -629,6 +642,7 @@ extension FBLayerView {
         frameRequester.reset()
         framebufferMapping = nil
         lastProcessedSeq = .max
+        freshFrameWait.reset()
     }
 }
 #endif
