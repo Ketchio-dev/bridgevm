@@ -41,7 +41,7 @@ final class HvfFramebufferFreshFrameWaitTests: XCTestCase {
         wait.pause = {}
         wait.loadSequence = { _ in 10 }
         header.withUnsafeBytes { XCTAssertFalse(wait.waitForNewFrame($0.baseAddress!, shown: 10)) }
-        XCTAssertLessThanOrEqual(now, 400_000 + HvfFramebufferFreshFrameWait.budgetNanoseconds + 400_000)
+        XCTAssertTrue(now <= 400_000 + HvfFramebufferFreshFrameWait.budgetNanoseconds + 400_000, "stopped at the budget")
     }
 }
 #endif
