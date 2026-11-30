@@ -145,6 +145,8 @@ impl GpuQueueThread {
             }
         );
         let _ = KICK.set(Arc::clone(&wake));
+        // Before the queue thread starts: it joins the group in raise_vcpu_qos.
+        crate::frame_workgroup::start(bridgevm_hvf::virtio_gpu::display_refresh_hz());
         let (ram, owner) = (ram as usize, Arc::clone(platform));
         Self::spawn(wake, move || ProbePort {
             platform: owner,
@@ -234,6 +236,7 @@ fn run(mut port: impl QueuePort, wake: &VirtioGpuQueueWake, shared: &Shared) {
             let _gate = shared.gate.lock().unwrap_or_else(PoisonError::into_inner);
             let mut copying = port.service(&mut messages);
             passes += 1;
+            crate::frame_workgroup::note_queue_pass();
             loop {
                 sent.send_all(&mut port, &mut messages);
                 if !copying {

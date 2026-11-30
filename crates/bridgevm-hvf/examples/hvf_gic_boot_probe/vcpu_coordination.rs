@@ -284,9 +284,10 @@ impl SecondaryVcpuSet {
 mod tests;
 
 /// User-initiated QoS for a vCPU thread: the guest's own work, which the user
-/// is waiting on. At the default QoS macOS may run it on an efficiency core
-/// while the Mac is busy; this keeps it on performance cores and still below
-/// the Mac's own interface (user-interactive). A failure leaves the default.
+/// is waiting on, still below the Mac's own interface (user-interactive). QoS
+/// alone does not keep light load off the efficiency cores; a 3D VM's threads
+/// also join its frame work interval (frame_workgroup.rs). A failure leaves
+/// the default.
 pub(crate) fn raise_vcpu_qos() {
     use libc::qos_class_t::QOS_CLASS_USER_INITIATED;
     // SAFETY: sets only the calling thread's own QoS class; no pointers.
@@ -294,6 +295,7 @@ pub(crate) fn raise_vcpu_qos() {
     if status != 0 {
         eprintln!("vCPU thread: QoS not raised: {status}");
     }
+    crate::frame_workgroup::join();
 }
 
 #[cfg(test)]

@@ -18,6 +18,11 @@ mod cursor_file;
 mod descriptor_chain_trace;
 mod device;
 pub(crate) mod display;
+
+/// The display refresh the EDID advertises: `BRIDGEVM_DISPLAY_REFRESH_HZ`, the Mac screen's.
+pub fn display_refresh_hz() -> u32 {
+    display::refresh_hz_from_value(std::env::var("BRIDGEVM_DISPLAY_REFRESH_HZ").ok().as_deref())
+}
 mod fb_sink;
 mod fb_sink_header;
 mod fb_sink_write;
