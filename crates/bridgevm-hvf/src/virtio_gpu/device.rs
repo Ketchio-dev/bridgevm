@@ -203,9 +203,8 @@ pub(crate) fn parse_resolution_env() -> (u32, u32) {
 }
 
 fn refresh_hz_from_env() -> u32 {
-    let value = std::env::var("BRIDGEVM_DISPLAY_REFRESH_HZ").ok();
-    let hz = super::display::refresh_hz_from_value(value.as_deref());
-    if let Some(value) = value {
+    let hz = super::display_refresh_hz();
+    if let Ok(value) = std::env::var("BRIDGEVM_DISPLAY_REFRESH_HZ") {
         eprintln!("virtio-gpu: EDID refresh {hz} Hz (BRIDGEVM_DISPLAY_REFRESH_HZ={value})");
     }
     hz

@@ -141,6 +141,8 @@ probe_modules!(
     "hvf_gic_boot_probe/probe_setup.rs" => probe_setup,
 );
 // CoreAudio exists only on macOS; probe_setup.rs installs the sink there.
+#[path = "hvf_gic_boot_probe/frame_workgroup.rs"]
+mod frame_workgroup;
 #[cfg(target_os = "macos")]
 #[path = "hvf_gic_boot_probe/hda_coreaudio.rs"]
 mod hda_coreaudio;
