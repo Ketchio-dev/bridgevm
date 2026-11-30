@@ -6,6 +6,7 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Changed
 
+- Standard display: animations and scrolling are smoother. While Windows is drawing, the virtual CPUs wake from their timers on time, so Windows draws 56-57 frames a second instead of 51-55, and fewer frames stay on screen for two refreshes (30% instead of 34-42% on a 75 Hz screen). An idle desktop is unchanged.
 - Standard display: while Windows is drawing, the window now shows each frame one screen refresh sooner. On a 75 Hz screen 96% of frames reach the screen within 17 ms of Windows drawing them, against 17-33 ms before; the app uses no more CPU or energy.
 - Standard display: the window no longer shows torn frames, where the top of the picture is one Windows frame ahead of the bottom. Windows draws each frame into the display memory piece by piece; BridgeVM now copies a frame again when Windows was still drawing it. On a full-screen animation this took torn frames from about 4% to none.
 - Experimental 3D display: while Windows streams frames, the virtual CPUs now tell macOS they run on a frame deadline, so they move to the Mac's performance cores. A 75 Hz Direct3D window then costs Windows about half the CPU time and the virtual machine less than half. The slowest frames improve by about 2 ms. The Mac uses about 0.2 W more CPU power while frames stream and nothing extra when the screen is still. `BRIDGEVM_FRAME_WORKGROUP=0` turns this off.

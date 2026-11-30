@@ -146,6 +146,8 @@ mod frame_workgroup;
 #[cfg(target_os = "macos")]
 #[path = "hvf_gic_boot_probe/hda_coreaudio.rs"]
 mod hda_coreaudio;
+#[path = "hvf_gic_boot_probe/vcpu_latency.rs"]
+mod vcpu_latency;
 use agent_console::AgentConsoleHarness;
 use arm64_trace::print_translated_instruction_words;
 use live_display_export::LiveDisplayExporter;

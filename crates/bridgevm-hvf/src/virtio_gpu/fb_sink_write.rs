@@ -160,6 +160,7 @@ impl FbSink {
         self.stamp_damage(shared.seq, changed);
         self.finish_frame(&mut shared.seq);
         shared.newest = Some((self.writer, Instant::now()));
+        crate::display_fb::activity::note_frame();
         Ok(Wrote::Frame)
     }
 
