@@ -153,6 +153,49 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(record["bench"], {})
         self.assertIn("display: exit=2", record["errors"][0])
 
+    def test_agent_rtt_requires_the_full_probe_to_succeed(self):
+        for replies in ([(0, "bv\r\n")] * 5, [(0, "bv\r\n"), (9, "command failed")]):
+            with self.subTest(replies=replies):
+                clock = Clock()
+                answers = iter(replies)
+
+                def run(command, deadline):
+                    if command != "echo bv":
+                        return 0, "BVBENCH cursor-hz 120.0 Hz\r\n"
+                    clock.sleep(1)
+                    return next(answers)
+
+                engine = types.SimpleNamespace(run=run, inject_moves=lambda points: None)
+                record = {"bench": {}, "errors": []}
+                with mock.patch.object(vm_bench.time, "monotonic", clock.monotonic):
+                    vm_bench.pointer_test(engine, record)
+                if len(replies) == 5:
+                    self.assertEqual(record["errors"], [])
+                    self.assertEqual(record["bench"], {"cursor-hz": 120.0, "agent-cmd-hz": 1.0,
+                                                       "agent-rtt-p50": 1000.0, "agent-rtt-p95": 1000.0})
+                else:
+                    self.assertEqual(record["errors"], ["agent rtt: exit=9 command failed"])
+                    self.assertEqual(record["bench"], {"cursor-hz": 120.0})
+
+    def test_historical_partial_agent_rtt_is_left_out_of_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for engine, rtt, errors in (("bridgevm", 10.0, ["agent rtt: exit=9 command failed"]),
+                                        ("qemu", 100.0, [])):
+                path = Path(tmp) / f"{engine}.json"
+                bench = {"cursor-hz": 120.0, "agent-cmd-hz": 0.2 if errors else 10.0,
+                         "agent-rtt-p50": rtt, "agent-rtt-p95": rtt}
+                boot = dict(boot=2, clean_exit=True, errors=errors, bench=bench)
+                path.write_text(vm_bench.json.dumps({"identity": {"engine": engine}, "boots": [boot]}))
+                paths.append(str(path))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                vm_bench.compare(*paths)
+            samples = vm_bench.summary(paths[0])["samples"]
+        self.assertEqual(samples, {"cursor-hz": [120.0]})
+        row = next(line for line in printed.getvalue().splitlines() if line.startswith("agent-rtt-p95"))
+        self.assertEqual(row.split(), ["agent-rtt-p95", "None", "100.0"])
+
     def test_a_shutdown_that_never_completes_is_an_error_and_no_shutdown_sample(self):
         record = self.boot(NeverOff())
         self.assertNotIn("shutdown_ms", record)
