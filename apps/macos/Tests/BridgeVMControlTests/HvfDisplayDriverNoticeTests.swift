@@ -52,6 +52,38 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
         XCTAssertEqual(session.displayDriverNotice, .unbound, "A new run may report its own failure")
     }
 
+    func testReinstallRequiringRestartReplacesTheMissingDriverNotice() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        var saved = fixture.config("notice-reinstall")
+        saved.virtioDisplayDriverInstalled = true
+        fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
+        for event in BvAgentEvent.parse(lines: ["BVAGENT CMD DISPLAYMODE 1600 900 exit=0",
+            #"| BVDISPLAY target=1600x900 virtio=none before=1280x800 after=1280x800 primary=\\.\DISPLAY1 layout=none detached=none force=none result=-2"#,
+            "BVAGENT END DISPLAYMODE 1600 900"]) { session.handle(event) }
+        XCTAssertEqual(session.displayDriverNotice, .unbound)
+
+        // pnputil reported 3010. Until Windows restarts, there needn't be any new display reply.
+        let driver = HvfDisplayDriverInstall.Driver.viogpudo
+        let outcome = await withCheckedContinuation { (done: CheckedContinuation<HvfDisplayDriverInstall.Outcome, Never>) in
+            HvfDisplayDriverInstall.start(runner: { command, _ in
+                if command == driver.prepareCommand { return ("BVDRIVER ready", 0) }
+                if command == driver.launchCommand { return ("BVDRIVER started pid=7", 0) }
+                XCTAssertEqual(command, driver.pollCommand)
+                return ("BVDRIVER result=installed detail=Red Hat VirtIO GPU DOD controller status=OK; restart Windows to finish", 0)
+            }, hardwareCursor: false, onInstalled: { _ in HvfDisplayDriverFlag.record(session) }) { done.resume(returning: $0) }
+        }
+        defer { session.markStopped() }
+        XCTAssertEqual(outcome.status, .installed)
+        XCTAssertTrue(session.displayDriverRestartRequired)
+        XCTAssertEqual(session.displayDriverNotice, .restart,
+                       "The completed reinstall needs Restart Now, not another Install Driver offer.")
+    }
+
     func testDisplayAdapterFieldParser() {
         XCTAssertEqual(HvfDisplayDriverNotice.virtio(in: "BVDISPLAY target=1600x900 virtio=none result=-2"), .some(.none))
         XCTAssertEqual(HvfDisplayDriverNotice.virtio(in: "BVDISPLAY target=1600x900 virtio=found result=0"), .found)
@@ -90,9 +122,9 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
         XCTAssertNil(session.displayDriverNotice)
     }
 
-    func testInstalledDriverHidesNotice() {
+    func testSavedDriverHidesTheInstallOfferButNotAPendingRestart() {
         XCTAssertNil(shown(installed: true))
-        XCTAssertNil(shown(installed: true, restartRequired: true))
+        XCTAssertEqual(shown(installed: true, restartRequired: true), .restart)
     }
 
     func testAgentNotReadyHidesNotice() {

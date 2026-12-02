@@ -29,14 +29,17 @@ enum HvfDisplayDriverNotice: Equatable {
 
     static func shown(libraryBacked: Bool, agentReady: Bool, installed: Bool?, experimental3D: Bool,
                       dismissed: Bool, restartRequired: Bool) -> Self? {
-        guard libraryBacked, agentReady, installed != true, !experimental3D, !dismissed else { return nil }
-        return restartRequired ? .restart : .install
+        guard libraryBacked, agentReady, !experimental3D, !dismissed else { return nil }
+        if restartRequired { return .restart }
+        return installed == true ? nil : .install
     }
 }
 
 extension HvfEngineSession {
     var displayDriverNotice: HvfDisplayDriverNotice? {
-        if displayDriverUnbound, config.libraryContext?.config.virtioDisplayDriverInstalled == true,
+        // Until restart, adapter replies can still describe the state before the reinstall.
+        if !displayDriverRestartRequired, displayDriverUnbound,
+           config.libraryContext?.config.virtioDisplayDriverInstalled == true,
            !displayDriverUnboundDismissed { return .unbound }
         return HvfDisplayDriverNotice.shown(libraryBacked: config.libraryContext != nil,
             agentReady: HvfDisplayDriverInstall.agentReady(self),
