@@ -114,7 +114,7 @@ def net_download(url: str, sha256: str) -> str:
     return (
         f"$u='{url}'; $c=New-Object Net.WebClient; $null=$c.DownloadData($u);"
         "$s=[Diagnostics.Stopwatch]::StartNew(); $d=$c.DownloadData($u); $s.Stop();"
-        "'BVBENCH net-download {0:F1} MB/s' -f ($d.Length/1MB/$s.Elapsed.TotalSeconds);"
+        "'BVBENCH net-download {0:F1} MiB/s' -f ($d.Length/1MB/$s.Elapsed.TotalSeconds);"
         "$h=-join ([Security.Cryptography.SHA256]::Create().ComputeHash($d) | % { $_.ToString('x2') });"
         f"'BVBENCH net-download-sha256-match {{0}} bool' -f [int]($h -eq '{sha256}');"
         "'BVBENCH net-download-mib {0} MiB' -f ($d.Length/1MB)"
@@ -310,6 +310,7 @@ def _self_test() -> None:
     decoded = base64.b64decode(command_line("x").rsplit(" ", 1)[1]).decode("utf-16-le")
     assert "CurrentCulture=[Globalization.CultureInfo]::InvariantCulture; x" in decoded
     net = net_download("http://h/blob", "ab" * 32)
+    assert "'BVBENCH net-download {0:F1} MiB/s'" in net
     assert "'BVBENCH net-download-sha256-match {0} bool' -f [int]($h -eq '" + "ab" * 32 + "')" in net
     assert parse_bvbench("BVBENCH net-download-sha256-match 1 bool\r\n") == {"net-download-sha256-match": (1.0, "bool")}
     idle = stall_idle(8000)
