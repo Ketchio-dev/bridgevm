@@ -26,15 +26,16 @@ final class HvfFramebufferFrameRequester: @unchecked Sendable {
     private var latest: Request?
     private var retireLease = false
     private let lease = HvfFramebufferRequestLease()
-    private let notification = DispatchSource.makeUserDataOrSource(
-        queue: DispatchQueue(label: "dev.bridgevm.frame-request", qos: .userInitiated))
+    private let notification: DispatchSourceUserDataOr
     private let writeRequest: @Sendable (Int32, UInt64) -> Void
 
-    init(writeRequest: @escaping @Sendable (Int32, UInt64) -> Void = { descriptor, timestamp in
-        var request = timestamp.littleEndian
-        _ = withUnsafeBytes(of: &request) { Darwin.pwrite(descriptor, $0.baseAddress, 8, 32) }
-    }) {
+    init(queue: DispatchQueue = DispatchQueue(label: "dev.bridgevm.frame-request", qos: .userInitiated),
+         writeRequest: @escaping @Sendable (Int32, UInt64) -> Void = { descriptor, timestamp in
+             var request = timestamp.littleEndian
+             _ = withUnsafeBytes(of: &request) { Darwin.pwrite(descriptor, $0.baseAddress, 8, 32) }
+         }) {
         self.writeRequest = writeRequest
+        notification = DispatchSource.makeUserDataOrSource(queue: queue)
         notification.setEventHandler { [weak self] in self?.sendLatest() }
         notification.activate()
     }
@@ -55,6 +56,12 @@ final class HvfFramebufferFrameRequester: @unchecked Sendable {
         let request = Request(mapping: mapping, path: path, timestamp: clock())
         lock.withLock { latest = request }
         notification.or(data: 1)
+    }
+
+    /// Drop only the mailbox entry; the worker owns any request it has already taken.
+    @MainActor
+    func discardPending() {
+        lock.withLock { latest = nil }
     }
 
     @MainActor

@@ -177,8 +177,14 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     /// What the tick did, for the session's `app display pacing:` record (HvfFramebufferDisplayTick.swift).
-    @discardableResult func refreshFrame(at timestamp: TimeInterval) -> HvfDisplayTick {
+    @discardableResult func refreshFrame(at timestamp: TimeInterval, target: TimeInterval = .infinity) -> HvfDisplayTick {
         synchronizeTextInputTarget()
+        // The probe reports a full disk before it finishes parking the guest.
+        let canRequestFrame = session?.pause.holdsInput != true && session?.diskFullPath == nil
+        // A retained frame can still be shown, but it doesn't tell us the guest is drawing again.
+        let pauseGeneration = session?.displayPauseGeneration ?? 0
+        if !canRequestFrame || pauseGeneration != lastDisplayPauseGeneration { resetFrameRequests() }
+        lastDisplayPauseGeneration = pauseGeneration
         defer {
             flushPendingPointerMove()
             updateGuestCursor(pointer: hostPointer(), reload: true)
@@ -193,15 +199,20 @@ final class FBLayerView: HvfFramebufferTextInput {
             return .unmapped
         }
         // While frames stream, ask first and show the answer on this tick (HvfFramebufferFreshFrameWait.swift).
-        let askedFirst = freshFrameWait.streaming && frameRequester.answers(mapping)
+        let askedFirst = canRequestFrame && freshFrameWait.streaming && frameRequester.answers(mapping)
         if askedFirst {
             frameRequester.post(mapping, path: framebufferPath)
-            _ = freshFrameWait.waitForNewFrame(mapping.pointer, shown: lastProcessedSeq)
+            // Still request a frame if this tick is late, but don't wait for it.
+            if CACurrentMediaTime() < target {
+                _ = freshFrameWait.waitForNewFrame(mapping.pointer, shown: lastProcessedSeq)
+            }
         }
         var presented = false
         defer {
-            freshFrameWait.noteTick(presented: presented)
-            if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
+            if canRequestFrame {
+                freshFrameWait.noteTick(presented: presented)
+                if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
+            }
         }
         let (read, contents) = readFrame(mapping)
         guard case let .frame(width, height, sequence, published) = read else {
@@ -221,6 +232,13 @@ final class FBLayerView: HvfFramebufferTextInput {
         guestSize = CGSize(width: CGFloat(width), height: CGFloat(height))
         placeContents()
         return .presented(sequence: sequence, previous: previous, published: published)
+    }
+
+    private var lastDisplayPauseGeneration: UInt64 = 0
+
+    private func resetFrameRequests() {
+        freshFrameWait.reset()
+        frameRequester.discardPending()
     }
 
     /// Reads the newest frame into the display's IOSurfaces, or into a CGImage once they cannot be made.
@@ -603,7 +621,10 @@ extension FBLayerView {
         let covered = !window.occlusionState.contains(.visible) && !window.hasActiveWindowSharingSession
         guard link.isPaused != covered else { return }
         pointerMoves.reset()
-        if covered { session?.appPacing.displayWasCovered() }
+        if covered {
+            resetFrameRequests()
+            session?.appPacing.displayWasCovered()
+        }
         link.isPaused = covered
         // A hidden window reports no size (reportDisplaySize), so a screen-scale change while it was
         // minimised or hidden, as when its display was unplugged, goes out now. A size already sent is dropped.
@@ -613,8 +634,9 @@ extension FBLayerView {
     func stopDisplayLink() {
         windowSharingObservation = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
-        if #available(macOS 14.0, *) {
-            frameDisplayLink?.invalidate()
+        if #available(macOS 14.0, *), let link = frameDisplayLink {
+            resetFrameRequests()
+            link.invalidate()
             frameDisplayLink = nil
         }
     }
