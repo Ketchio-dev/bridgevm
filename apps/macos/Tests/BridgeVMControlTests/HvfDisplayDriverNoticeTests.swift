@@ -75,7 +75,8 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
                 if command == driver.launchCommand { return ("BVDRIVER started pid=7", 0) }
                 XCTAssertEqual(command, driver.pollCommand)
                 return ("BVDRIVER result=installed detail=Red Hat VirtIO GPU DOD controller status=OK; restart Windows to finish", 0)
-            }, hardwareCursor: false, onInstalled: { _ in HvfDisplayDriverFlag.record(session) }) { done.resume(returning: $0) }
+            }, hardwareCursor: false, pollInterval: 0.01,
+                onInstalled: { _ in HvfDisplayDriverFlag.record(session) }) { done.resume(returning: $0) }
         }
         defer { session.markStopped() }
         XCTAssertEqual(outcome.status, .installed)

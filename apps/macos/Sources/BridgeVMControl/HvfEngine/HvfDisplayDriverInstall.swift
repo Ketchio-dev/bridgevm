@@ -150,11 +150,12 @@ enum HvfDisplayDriverInstall {
     /// Runs the install and reports the outcome; `onInstalled` sees only the outcomes that take
     /// effect (installed or staged).
     @MainActor static func start(_ driver: Driver = .viogpudo, runner: @escaping Runner, hardwareCursor: Bool = true,
+                                 pollInterval: TimeInterval = pollInterval,
                                  clock: @escaping @MainActor () -> Date = Date.init,
                                  onInstalled: @escaping @MainActor (Outcome) -> Void,
                                  completion: @escaping @MainActor (Outcome) -> Void) {
         Task { @MainActor in
-            let outcome = await install(driver, runner: runner, clock: clock)
+            let outcome = await install(driver, runner: runner, pollInterval: pollInterval, clock: clock)
             // A viogpudo update rewrites the INF's HWCursor=0 (HvfDisplayDriverHardwareCursor.swift),
             // which is what the VM's setting turned off wants.
             if outcome.status == .installed && hardwareCursor && driver == .viogpudo { _ = await runner(hardwareCursorCommand, 60) }
