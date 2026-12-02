@@ -211,10 +211,10 @@ class BridgeVM(Engine):
         if self.args.audio:  # the HDA device without a host sink: silent on the host
             env["BRIDGEVM_HDA"] = "1"
         env.update(item.split("=", 1) for item in self.args.bvm_env)
-        runner_log = open(boot_dir / "runner.log", "w")
-        self.t0 = time.monotonic()
-        self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=runner_log, stderr=subprocess.STDOUT,
-                                     start_new_session=True)
+        with open(boot_dir / "runner.log", "w") as runner_log:
+            self.t0 = time.monotonic()
+            self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=runner_log, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
         self.vmm_pid = None
 
     def _lines(self, deadline: float, poll: float = 0.25):
@@ -386,7 +386,7 @@ def pointer_test(engine: Engine, record: dict) -> None:
         code, text = engine.run(echo, time.monotonic() + 30)
         if code != 0 or "bv" not in text:
             record["errors"].append(f"agent rtt: exit={code} {text.strip()[:120]}")
-            break
+            return  # a partial window cannot supply RTT or command-rate scores
         rtts.append((time.monotonic() - started) * 1000)
     if rtts:
         rtts.sort()
@@ -848,6 +848,10 @@ def summary(path: str) -> dict:
             legacy = re.match(r"^[\w-]+: exit=0 no value: (.*)", error, re.S)
             if legacy:
                 boot["bench"].update({k: v for k, (v, _) in parse_bvbench(legacy[1]).items()})
+        # Older receipts could include RTT scores from before a failed echo in the same probe.
+        if any(error.startswith("agent rtt: exit=") for error in boot["errors"]):
+            for metric in ("agent-cmd-hz", "agent-rtt-p50", "agent-rtt-p95"):
+                boot["bench"].pop(metric, None)
         # Existing receipts may have collected a rate without validating the payload.
         if not verified_download(boot["bench"]):
             boot["bench"].pop("net-download", None)
