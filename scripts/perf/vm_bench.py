@@ -331,17 +331,25 @@ def circle(count: int, hz: float, start: float):
             for i in range(count)]
 
 
+def verified_download(values: dict[str, float]) -> bool:
+    return (values.get("net-download-sha256-match") == 1
+            and values.get("net-download-mib") == len(_Blob.payload) / (1 << 20))
+
+
 def record_guest_metrics(record: dict, name: str, code: int, text: str) -> bool:
     """A completed guest command contributes its metric lines only when it succeeded."""
     record.setdefault("bench_exit_codes", {})[name] = code
     if code:
         record["errors"].append(f"{name}: exit={code}: {text.strip()[:300]}")
         return False
-    values = parse_bvbench(text)
+    values = {metric: value for metric, (value, _) in parse_bvbench(text).items()}
     if not values:
         record["errors"].append(f"{name}: exit=0 no value: {text.strip()[:300]}")
         return False
-    record["bench"].update({metric: value for metric, (value, _) in values.items()})
+    if name == "net-download" and ("net-download" not in values or not verified_download(values)):
+        record["errors"].append(f"{name}: payload verification failed: {text.strip()[:300]}")
+        return False
+    record["bench"].update(values)
     return True
 
 
@@ -840,6 +848,9 @@ def summary(path: str) -> dict:
             legacy = re.match(r"^[\w-]+: exit=0 no value: (.*)", error, re.S)
             if legacy:
                 boot["bench"].update({k: v for k, (v, _) in parse_bvbench(legacy[1]).items()})
+        # Existing receipts may have collected a rate without validating the payload.
+        if not verified_download(boot["bench"]):
+            boot["bench"].pop("net-download", None)
     keys = ["ready_wall_ms", "boot_timer_desktop_ms", "idle_cpu_pct", "rss_mib", "guest_off_ms", "shutdown_ms"]
     table = {k: [b[k] for b in boots if k in b] for k in keys}
     for name in sorted({n for b in boots for n in b["bench"]}):

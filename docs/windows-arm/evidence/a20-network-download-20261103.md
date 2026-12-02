@@ -13,9 +13,9 @@ host's SHA-256 of the payload.
 
 | run | engine | bytes received | SHA-256 match | throughput |
 |---|---|---:|---|---:|
-| 1 | BridgeVM | 256 MiB | yes | 298.9 MB/s |
-| 2 | BridgeVM | 256 MiB | yes | 338.1 MB/s |
-| ref | QEMU/HVF 11.0.2, `-nic user,model=virtio-net-pci` | 256 MiB | yes | 255.7, 226.5 MB/s |
+| 1 | BridgeVM | 256 MiB | yes | 298.9 MiB/s |
+| 2 | BridgeVM | 256 MiB | yes | 338.1 MiB/s |
+| ref | QEMU/HVF 11.0.2, `-nic user,model=virtio-net-pci` | 256 MiB | yes | 255.7, 226.5 MiB/s |
 
 Runs were interleaved BridgeVM, QEMU/HVF, BridgeVM, QEMU/HVF. 2 of 2
 BridgeVM runs met the A20 statement. The image, its path and the payload

@@ -113,6 +113,32 @@ class VmBenchContract(unittest.TestCase):
         self.assertNotIn("rejected", scores)
         self.assertNotIn("unrelated", scores)
 
+    def test_network_throughput_requires_a_complete_hash_verified_download(self):
+        def receipt(rate, verified, size):
+            return (f"BVBENCH net-download {rate} MiB/s\n"
+                    f"BVBENCH net-download-sha256-match {verified} bool\n"
+                    f"BVBENCH net-download-mib {size} MiB\n")
+
+        good = dict(boot=1, errors=[], bench={})
+        self.assertTrue(vm_bench.record_guest_metrics(good, "net-download", 0, receipt(300, 1, 256)))
+        self.assertEqual(good["bench"]["net-download"], 300)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            for verified, size in ((0, 256), (1, 200)):
+                with self.subTest(verified=verified, size=size):
+                    bad = dict(boot=2, errors=[], bench={})
+                    text = receipt(900, verified, size)
+                    self.assertFalse(vm_bench.record_guest_metrics(bad, "net-download", 0, text))
+                    self.assertNotIn("net-download", bad["bench"])
+                    self.assertIn("net-download: payload verification failed", bad["errors"][0])
+                    # Existing JSON had no verification at collection time; never aggregate its 900 MiB/s.
+                    old = dict(boot=3, errors=[], bench={
+                        k: v for k, (v, _) in vm_bench.parse_bvbench(text).items()})
+                    path.write_text(vm_bench.json.dumps({"identity": {"engine": "mock"}, "boots": [
+                        dict(boot=1, errors=[], bench={}), dict(good, boot=2), old]}))
+                    scores = vm_bench.summary(str(path))["samples"]
+                    self.assertEqual(scores["net-download"], [300])
+
     def test_failed_display_workload_does_not_sample_unrelated_host_frames(self):
         # The guest may fail before the three-second delay to start frame sampling.
         engine = mock.Mock(spec=vm_bench.BridgeVM)
