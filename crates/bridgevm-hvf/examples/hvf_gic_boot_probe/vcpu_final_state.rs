@@ -240,8 +240,8 @@ fn report_vcpu_final_state(mem: &dyn GuestMemoryMut, state: &VcpuFinalState) {
     }
     for (start, end) in [(0usize, 8usize), (8, 16), (16, 24), (24, 31)] {
         print!("VCPU-FINAL[{}]-GPRS[x{start}..x{}]:", state.index, end - 1);
-        for index in start..end {
-            print_register(&format!("x{index}"), state.x[index]);
+        for (index, &register) in state.x.iter().enumerate().take(end).skip(start) {
+            print_register(&format!("x{index}"), register);
         }
         println!();
     }
