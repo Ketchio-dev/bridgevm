@@ -717,7 +717,9 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
             pass  # invalid: no more guest commands, straight to the shutdown
         shutdown_boot(engine, record)
     except BaseException as error:
-        record["errors"].append(f"boot: {type(error).__name__}: {error}")
+        reason = f"boot: {type(error).__name__}: {error}"
+        record["errors"].append(reason)
+        record.setdefault("invalid", reason)
         if getattr(engine, "proc", None) is not None and engine.proc.poll() is None:
             os.killpg(engine.proc.pid, signal.SIGKILL)
             engine.proc.wait()
@@ -846,10 +848,14 @@ def summary(path: str) -> dict:
     data = json.loads(Path(path).read_text())
     measured = [b for b in data["boots"] if b["boot"] > 1 or len(data["boots"]) == 1]
     for boot in measured:
-        # Older receipts recorded an unclean shutdown without setting invalid.
-        if boot.get("clean_exit") is False and "invalid" not in boot:
-            boot["invalid"] = next((e for e in boot["errors"] if e.startswith("shutdown:")),
-                                   "shutdown: clean exit not confirmed")
+        # Older receipts could record an aborted boot or unclean shutdown without setting invalid.
+        if "invalid" not in boot:
+            aborted = next((e for e in boot["errors"] if e.startswith("boot: ")), None)
+            if aborted:
+                boot["invalid"] = aborted
+            elif boot.get("clean_exit") is False:
+                boot["invalid"] = next((e for e in boot["errors"] if e.startswith("shutdown:")),
+                                       "shutdown: clean exit not confirmed")
     boots = [b for b in measured if "invalid" not in b]
     for boot in boots:  # results written before multi-metric scripts were recorded
         for error in boot["errors"]:

@@ -207,6 +207,25 @@ class VmBenchContract(unittest.TestCase):
         row = next(line for line in printed.getvalue().splitlines() if line.startswith("agent-rtt-p95"))
         self.assertEqual(row.split(), ["agent-rtt-p95", "None", "100.0"])
 
+    def test_shutdown_request_failure_keeps_raw_metrics_but_never_scores_the_boot(self):
+        engine = CleanShutdown()
+        engine.run = mock.Mock(return_value=(0, "BVBENCH process-spawn 400.0 proc/s"))
+        engine.request_shutdown = mock.Mock(side_effect=BrokenPipeError("control channel closed"))
+        with mock.patch.dict(BOOT_ARGS, skip_suite=False, only="process-spawn"):
+            record = self.boot(engine)
+        self.assertEqual(record["bench"], {"process-spawn": 400.0})
+        self.killpg.assert_called_once_with(4242, signal.SIGKILL)
+        self.assertEqual(record["invalid"], "boot: BrokenPipeError: control channel closed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            historical = dict(record)
+            del historical["invalid"]  # older harness still wrote the raw boot error and scores
+            valid = dict(boot=3, errors=[], bench={"process-spawn": 42.0})
+            path.write_text(vm_bench.json.dumps({"identity": {"engine": "mock"}, "boots": [historical, valid]}))
+            result = vm_bench.summary(str(path))
+        self.assertEqual(result["samples"], {"process-spawn": [42.0]})
+        self.assertEqual(result["invalid"], ["boot 2: boot: BrokenPipeError: control channel closed"])
+
     def test_a_shutdown_that_never_completes_is_an_error_and_no_shutdown_sample(self):
         record = self.boot(NeverOff())
         self.assertNotIn("shutdown_ms", record)
