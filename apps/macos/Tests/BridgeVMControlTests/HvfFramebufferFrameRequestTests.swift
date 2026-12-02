@@ -25,7 +25,8 @@ final class HvfFramebufferFrameRequestTests: XCTestCase {
     }
 
     func testPauseTransitionsReadAvailableFramesWithoutWaitingOrRearmingTheHeuristic() async throws {
-        for pause: HvfPauseState in [.pausing(sentAt: 1), .paused, .resuming(sentAt: 2)] {
+        // .running exercises the gap between the probe's disk-full warning and its paused acknowledgment.
+        for pause: HvfPauseState in [.pausing(sentAt: 1), .paused, .resuming(sentAt: 2), .running] {
             try await withView(marker: 0x5145_5242) { view, path, _ in
                 let session = try XCTUnwrap(view.session)
                 view.frameRequester.clock = { 1 }
@@ -34,16 +35,25 @@ final class HvfFramebufferFrameRequestTests: XCTestCase {
                 XCTAssertEqual(first, 1)
                 XCTAssertTrue(view.freshFrameWait.streaming)
                 let shown = try HvfFramebufferAvailabilityFixture.contents(view)
+                let transition = pause == .running ? "disk-full parking" : "\(pause)"
                 view.frameRequester.clock = {
-                    XCTFail("A tick in \(pause) must not offer a frame request")
+                    XCTFail("A tick during \(transition) must not offer a frame request")
                     return 2
                 }
                 view.freshFrameWait.loadSequence = { _ in
-                    XCTFail("A tick in \(pause), or immediately after it, must not wait for a frame")
+                    XCTFail("A tick during \(transition), or immediately after it, must not wait for a frame")
                     return 0
                 }
 
-                session.pause = pause
+                if pause == .running {
+                    let log = path.deletingLastPathComponent().appendingPathComponent("run.log")
+                    try Data("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\n".utf8).write(to: log)
+                    session.poll()
+                    XCTAssertNotNil(session.diskFullPath)
+                    XCTAssertEqual(session.pause, .running, "The warning alone does not change Pause UI or input")
+                } else {
+                    session.pause = pause
+                }
                 XCTAssertEqual(view.refreshFrame(at: 1), .repeated)
                 XCTAssertTrue(try HvfFramebufferAvailabilityFixture.contents(view) === shown)
                 XCTAssertFalse(view.freshFrameWait.streaming)
@@ -53,12 +63,85 @@ final class HvfFramebufferFrameRequestTests: XCTestCase {
                 XCTAssertFalse(view.freshFrameWait.streaming, "Presenting a retained frame must not restart the wait")
                 XCTAssertEqual(try Self.request(path), first, "The paused ticks left the request word alone")
 
-                session.pause = .running
+                if pause == .running {
+                    session.pauseReported("BVPAUSE refused: a vCPU did not stop within 2s; the VM runs on")
+                } else {
+                    session.pause = .running
+                }
                 view.frameRequester.clock = { 3 }
                 XCTAssertEqual(view.refreshFrame(at: 3), .repeated)
                 let resumed = try await Self.nextRequest(path, after: first)
                 XCTAssertEqual(resumed, 3, "The first running tick requests a frame without waiting")
             }
+        }
+    }
+
+    func testCoveringDisplayForgetsStreamAcrossPauseAndResume() async throws {
+        final class Window: NSWindow {
+            var covered = false
+            override var occlusionState: NSWindow.OcclusionState { covered ? [] : [.visible] }
+        }
+        try await withView(marker: HvfFramebufferFrameRequester.marker) { view, _, _ in
+            let session = try XCTUnwrap(view.session)
+            session.beginOwnedInputBoot()
+            session.connectionState = .booting
+            let window = Window(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                                styleMask: [], backing: .buffered, defer: true)
+            window.contentView = view
+            defer { window.contentView = nil }
+            let link = try XCTUnwrap(view.frameDisplayLink)
+            view.refreshFrame(at: 0)
+            XCTAssertTrue(view.freshFrameWait.streaming)
+
+            window.covered = true
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            XCTAssertTrue(link.isPaused)
+            XCTAssertEqual(session.requestPause(), .requested)
+            session.pauseReported("BVPAUSE paused")
+            XCTAssertEqual(session.requestResume(), .requested)
+            session.pauseReported("BVPAUSE resumed paused_ms=60000 vtimer_offset=0x2b")
+            XCTAssertEqual(session.pause, .running)
+
+            window.covered = false
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            XCTAssertFalse(link.isPaused)
+            XCTAssertTrue(view.frameDisplayLink === link)
+            var offers = 0
+            view.frameRequester.clock = { offers += 1; return 2 }
+            view.freshFrameWait.loadSequence = { _ in
+                XCTFail("The first tick after reveal must not wait on the pre-pause stream")
+                return 0
+            }
+            XCTAssertEqual(view.refreshFrame(at: 1), .repeated)
+            XCTAssertEqual(offers, 1)
+            XCTAssertFalse(view.freshFrameWait.streaming)
+        }
+    }
+
+    func testOnePollCanPauseAndResumeBeforeTheNextVisibleTick() async throws {
+        try await withView(marker: HvfFramebufferFrameRequester.marker) { view, path, _ in
+            let session = try XCTUnwrap(view.session)
+            view.frameRequester.clock = { 1 }
+            view.refreshFrame(at: 0)
+            _ = try await Self.nextRequest(path, after: 0)
+            XCTAssertTrue(view.freshFrameWait.streaming)
+
+            let log = path.deletingLastPathComponent().appendingPathComponent("run.log")
+            let paused = "BVPAUSE paused", resumed = "BVPAUSE resumed paused_ms=100 vtimer_offset=0x2b"
+            try Data("\(paused)\n\(resumed)\n".utf8).write(to: log)
+            session.poll()
+            XCTAssertEqual(session.pause, .running)
+            XCTAssertTrue(session.events.contains(.unknown(paused)))
+            XCTAssertTrue(session.events.contains(.unknown(resumed)))
+
+            view.frameRequester.clock = { 2 }
+            view.freshFrameWait.loadSequence = { _ in
+                XCTFail("The pre-pause frame stream must not cause a wait after resume")
+                return 0
+            }
+            XCTAssertEqual(view.refreshFrame(at: 1), .repeated)
+            let request = try await Self.nextRequest(path, after: 1)
+            XCTAssertEqual(request, 2, "the first running tick still requests a frame")
         }
     }
 
@@ -128,6 +211,45 @@ final class HvfFramebufferFrameRequestTests: XCTestCase {
             let written = try await Self.nextRequest(path, after: 0)
             XCTAssertEqual(requests.count, 2)
             XCTAssertEqual(written, 13, "The write must use the final offered timestamp")
+        }
+    }
+
+    func testPausedTickDiscardsQueuedRequestButLetsActiveWriteFinish() async throws {
+        let writing = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let sender = DispatchQueue(label: "test.bridgevm.paused-frame-request")
+        let requester = HvfFramebufferFrameRequester(queue: sender) { descriptor, timestamp in
+            if timestamp == 1 {
+                writing.signal()
+                _ = release.wait(timeout: .now() + 5)
+            }
+            Self.write(descriptor, timestamp)
+        }
+        try await withView(marker: HvfFramebufferFrameRequester.marker, requester: requester) { view, path, _ in
+            defer { release.signal() }
+            let session = try XCTUnwrap(view.session)
+            requester.clock = { 1 }
+            view.refreshFrame(at: 0)
+            let active = await waitOffCooperativePool(writing, seconds: 2)
+            XCTAssertTrue(active)
+            guard active else { return }
+            requester.clock = { 2 }
+            view.refreshFrame(at: 1, target: 0)
+
+            session.pauseReported("BVPAUSE paused")
+            XCTAssertEqual(view.refreshFrame(at: 2), .repeated)
+            XCTAssertEqual(try Self.request(path), 0, "The first write is still blocked")
+            release.signal()
+            let drained = DispatchSemaphore(value: 0)
+            sender.async { drained.signal() }
+            let completed = await waitOffCooperativePool(drained, seconds: 2)
+            XCTAssertTrue(completed)
+            XCTAssertEqual(try Self.request(path), 1, "Only the already active write may finish")
+
+            session.pauseReported("BVPAUSE resumed paused_ms=500 vtimer_offset=0x2b")
+            requester.clock = { 3 }
+            view.refreshFrame(at: 3)
+            let resumed = try await Self.nextRequest(path, after: 2)
+            XCTAssertEqual(resumed, 3)
         }
     }
 

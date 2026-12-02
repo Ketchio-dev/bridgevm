@@ -86,16 +86,21 @@ final class HvfEngineSession: ObservableObject {
     @Published var guestBoot = 0 // bumps at every guest reset record and at every run start or end
     @Published var pause = HvfPauseState.running { // what the probe last said about Pause (HvfGuestPause)
         didSet {
+            if pause.holdsInput && !oldValue.holdsInput { displayPauseGeneration &+= 1 }
             guestRunClock.hold(pause.holdsInput, host: hostNow())
             updateSleepPrevention()
         }
     }
+    /// A pause and resume can be reported in one log poll, with no display tick between them.
+    private(set) var displayPauseGeneration: UInt64 = 0
     /// The host clock behind guestNow(): uptime (ownedStartNow), which stops while the Mac sleeps, as the guest does. On
     /// the wall clock an input receipt still awaited at sleep expired on wake and stopped all input.
     lazy var hostNow: () -> Date = { [unowned self] in Date(timeIntervalSinceReferenceDate: self.ownedStartNow()) }
     var guestRunClock = HvfGuestRunClock()
     @Published var pauseNotice: String? // a Pause or Resume that did not happen, or a full drive's pause
-    var diskFullPath: String? // `BVSTORAGE full … path=`: the `BVPAUSE paused` that follows is for that full drive
+    var diskFullPath: String? { // `BVSTORAGE full … path=` arrives before `BVPAUSE paused`
+        didSet { if diskFullPath != nil && oldValue == nil { displayPauseGeneration &+= 1 } }
+    }
     var runtimeTransitionInProgress = false
     var timer: Timer?
     var tailReader = TailOffsetReader()
