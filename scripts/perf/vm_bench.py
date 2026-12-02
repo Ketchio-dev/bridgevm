@@ -737,15 +737,18 @@ def shutdown_boot(engine: Engine, record: dict) -> None:
         time.sleep(0.1)
     off = not engine.vmm_alive()
     if not off:
-        record["errors"].append(f"shutdown: the VMM still ran {SHUTDOWN_TIMEOUT_S} s after the request")
+        reason = f"shutdown: the VMM still ran {SHUTDOWN_TIMEOUT_S} s after the request"
+        record["errors"].append(reason)
+        record.setdefault("invalid", reason)
     elapsed_ms = round((time.monotonic() - stop_started) * 1000)
     exited = engine.stop(time.monotonic() + SHUTDOWN_TIMEOUT_S)
     status = engine.proc.returncode
     record["clean_exit"] = off and exited and status == 0
     if record["clean_exit"]:
         record["shutdown_ms"] = elapsed_ms
-    elif exited and status != 0:
-        reason = f"shutdown: VMM exited with status {status}"
+    elif off or exited and status != 0:
+        reason = (f"shutdown: VMM exited with status {status}" if exited
+                  else "shutdown: the runner did not exit without a forced stop")
         record["errors"].append(reason)
         record.setdefault("invalid", reason)
     if isinstance(engine, BridgeVM) and engine.log.exists():  # the probe's end-of-run counts
@@ -842,7 +845,12 @@ def run(args) -> None:
 def summary(path: str) -> dict:
     data = json.loads(Path(path).read_text())
     measured = [b for b in data["boots"] if b["boot"] > 1 or len(data["boots"]) == 1]
-    boots = [b for b in measured if "invalid" not in b]  # --overlap-guard marked it
+    for boot in measured:
+        # Older receipts recorded an unclean shutdown without setting invalid.
+        if boot.get("clean_exit") is False and "invalid" not in boot:
+            boot["invalid"] = next((e for e in boot["errors"] if e.startswith("shutdown:")),
+                                   "shutdown: clean exit not confirmed")
+    boots = [b for b in measured if "invalid" not in b]
     for boot in boots:  # results written before multi-metric scripts were recorded
         for error in boot["errors"]:
             legacy = re.match(r"^[\w-]+: exit=0 no value: (.*)", error, re.S)
