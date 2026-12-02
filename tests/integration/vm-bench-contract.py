@@ -340,6 +340,7 @@ class VmBenchContract(unittest.TestCase):
             finally:
                 os.chdir(caller)
         self.assertEqual(launched["cwd"], vm_bench.ROOT)
+        self.assertTrue(launched["stdout"].closed, "only the runner should keep its stdout descriptor")
         cmd = launched["cmd"]
         paths = [cmd[cmd.index(flag) + 1] for flag in ("--target", "--vars", "--evidence-dir",
                                                        "--agent-service-control", "--input-control")]

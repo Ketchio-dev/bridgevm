@@ -211,10 +211,10 @@ class BridgeVM(Engine):
         if self.args.audio:  # the HDA device without a host sink: silent on the host
             env["BRIDGEVM_HDA"] = "1"
         env.update(item.split("=", 1) for item in self.args.bvm_env)
-        runner_log = open(boot_dir / "runner.log", "w")
-        self.t0 = time.monotonic()
-        self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=runner_log, stderr=subprocess.STDOUT,
-                                     start_new_session=True)
+        with open(boot_dir / "runner.log", "w") as runner_log:
+            self.t0 = time.monotonic()
+            self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=runner_log, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
         self.vmm_pid = None
 
     def _lines(self, deadline: float, poll: float = 0.25):
