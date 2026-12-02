@@ -75,6 +75,17 @@ class NeverOff(vm_bench.Engine):
         return False
 
 
+class CleanShutdown(NeverOff):
+    def request_shutdown(self):
+        self.proc.returncode = 0
+
+    def vmm_alive(self):
+        return self.proc.returncode != 0
+
+    def stop(self, deadline):
+        return True
+
+
 class VmBenchContract(unittest.TestCase):
     def boot(self, engine):
         clock = Clock()
@@ -84,7 +95,7 @@ class VmBenchContract(unittest.TestCase):
             return vm_bench.one_boot(engine, Path("boot-2"), types.SimpleNamespace(**BOOT_ARGS))
 
     def test_guest_exit_status_controls_which_metrics_reach_the_summary(self):
-        engine = NeverOff()
+        engine = CleanShutdown()
         # A command can print a valid metric before a later guest operation fails.
         engine.run = mock.Mock(side_effect=[
             (9, "BVBENCH disk-small-files-flushed 125.0 files/s"),
@@ -201,6 +212,19 @@ class VmBenchContract(unittest.TestCase):
         self.assertNotIn("shutdown_ms", record)
         self.assertEqual(record["errors"], ["shutdown: the VMM still ran 240 s after the request"])
         self.assertFalse(record["clean_exit"])
+        self.assertIn("still ran 240 s", record["invalid"])
+
+    def test_unconfirmed_shutdowns_cannot_supply_scores_even_in_old_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            legacy = dict(boot=2, errors=[], bench={"process-spawn": 42.0})
+            timeout = dict(legacy, boot=3, clean_exit=False, ready_wall_ms=1,
+                           bench={"process-spawn": 400.0},
+                           errors=["shutdown: the VMM still ran 240 s after the request"])
+            path.write_text(vm_bench.json.dumps({"identity": {"engine": "mock"}, "boots": [legacy, timeout]}))
+            result = vm_bench.summary(str(path))
+        self.assertEqual(result["samples"], {"process-spawn": [42.0]})
+        self.assertEqual(result["invalid"], ["boot 3: shutdown: the VMM still ran 240 s after the request"])
 
     def test_a_runner_that_fails_during_shutdown_does_not_supply_scores(self):
         class Runner(vm_bench.Engine):
@@ -264,7 +288,7 @@ class VmBenchContract(unittest.TestCase):
         for dns, invalid in (("BVDNS adapters=1 5/2=127.0.0.1 5/23=::1", None),
                              ("BVDNS adapters=1 5/2=127.0.0.1 5/23=fec0:0:0:ffff::1", "the guest DNS block did not apply")):
             with self.subTest(dns=dns), mock.patch.dict(BOOT_ARGS, guest_dns_block=True):
-                engine = NeverOff()
+                engine = CleanShutdown()
                 engine.run = lambda command, deadline, dns=dns: (0, dns if "BVDNS" in decoded(command) else net)
                 record = self.boot(engine)
                 self.assertEqual(record.get("invalid"), invalid)
