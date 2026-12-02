@@ -734,7 +734,7 @@ extension LibraryModel {
             guard let id = request.operationID.flatMap(UUID.init(uuidString:)) else {
                 throw NativeRuntimeError.invalidMessage
             }
-            switch store.reserve(vmID: saved.slug, operationID: id, bundlePath: saved.bundlePath) {
+            switch store.reserve(vmID: saved.slug, operationID: id) {
             case let .accepted(operation):
                 guard libraryWorkRefusal(slug: saved.slug, excludingInstall: operation,
                     owns: { _, current in current == saved }) == nil else {

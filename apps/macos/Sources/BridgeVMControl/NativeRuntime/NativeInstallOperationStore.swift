@@ -14,15 +14,14 @@ final class NativeInstallOperationStore {
 
     init(capacity: Int = 256) { self.capacity = capacity }
 
-    func reserve(vmID: String, operationID: UUID, bundlePath: String? = nil,
+    func reserve(vmID: String, operationID: UUID,
                  now: Double = ProcessInfo.processInfo.systemUptime) -> Admission {
         if let known = records[vmID] {
             if known.operationID == operationID || known.reservesWork { return .existing(known) }
         } else if !makeRoomForOperation() {
             return .refused(.ledgerFull)
         }
-        let operation = NativeInstallOperation(operationID: operationID, acceptedUptime: now,
-            admittedBundle: bundlePath.flatMap { NativeRuntimeFileIdentity(directoryAt: $0) })
+        let operation = NativeInstallOperation(operationID: operationID, acceptedUptime: now)
         records[vmID] = operation
         return .accepted(operation)
     }
@@ -38,8 +37,7 @@ final class NativeInstallOperationStore {
               records[vmID]?.reservesWork != true else { return }
         // GUI work is already running; tracking it must not depend on CLI ledger admission.
         if records[vmID] == nil { _ = makeRoomForOperation() }
-        let operation = NativeInstallOperation(operationID: UUID(), acceptedUptime: now,
-            admittedBundle: session.admittedBundle)
+        let operation = NativeInstallOperation(operationID: UUID(), acceptedUptime: now)
         operation.adopt(session)
         records[vmID] = operation
     }
