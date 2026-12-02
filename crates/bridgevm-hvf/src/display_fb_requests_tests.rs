@@ -3,9 +3,10 @@ use crate::display_fb::DisplayFramebuffer;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::virtio_gpu::{FbSink, Rect};
 use std::fs::OpenOptions;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 fn test_path() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -49,44 +50,83 @@ fn a_writer_marks_its_file_and_reads_the_request_word_once_mapped() {
     assert_eq!(words(&path), (0, FRAME_REQUEST_MARKER));
     post(&path, 0x1234_5678_9abc);
     assert_eq!(fb.frame_request(), Some(0x1234_5678_9abc));
+    drop(fb);
+    assert_eq!(words(&path), (0x1234_5678_9abc, 0), "watch stopped");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]
-fn the_virtio_gpu_sink_neither_marks_nor_overwrites_the_request_words() {
+fn the_marker_follows_ramfb_virtio_and_back_on_one_inode() {
     let path = test_path();
-    let mut sink = FbSink::at_path(path.clone());
-    sink.write(1, 1, 4, DRM_FORMAT_XRGB8888, &[1, 2, 3, 4]);
-    assert_eq!(words(&path), (0, 0), "the device's sink takes no requests");
-    // A file that a ramfb writer once marked and a reader asked through.
-    post(&path, 5);
-    let file = OpenOptions::new().write(true).open(&path).unwrap();
-    let marker = FRAME_REQUEST_MARKER.to_le_bytes();
-    file.write_all_at(&marker, FRAME_REQUEST_MARKER_OFFSET as u64)
+    let mut device = FbSink::at_path(path.clone());
+    let mut ramfb = DisplayFramebuffer::sharing(&device);
+    ramfb
+        .publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[1; 4])
         .unwrap();
-    sink.write(1, 1, 4, DRM_FORMAT_XRGB8888, &[5, 6, 7, 8]);
+    assert!(ramfb.accept_frame_requests());
+    let inode = std::fs::metadata(&path).unwrap().ino();
+    post(&path, 5);
+    device.write(1, 1, 4, DRM_FORMAT_XRGB8888, &[]);
+    assert_eq!(words(&path), (5, FRAME_REQUEST_MARKER), "no device frame");
     let whole = Rect {
         x: 0,
         y: 0,
         width: 1,
         height: 1,
     };
-    sink.write_damage(1, 1, 4, DRM_FORMAT_XRGB8888, &[9; 4], whole);
-    assert_eq!(words(&path), (5, FRAME_REQUEST_MARKER));
-    let file = std::fs::read(&path).unwrap();
+    device.write_damage(1, 1, 4, DRM_FORMAT_XRGB8888, &[2; 4], whole);
+    assert_eq!(words(&path), (5, 0), "virtio owns the newest frame");
+    assert!(!ramfb
+        .publish_yielding(Duration::MAX, 1, 1, 4, DRM_FORMAT_XRGB8888, &[3; 4])
+        .unwrap());
+    assert_eq!(words(&path), (5, 0), "a held ramfb write changes nothing");
+    ramfb
+        .publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[3; 4])
+        .unwrap();
     assert_eq!(
-        (
-            &file[64..],
-            u64::from_le_bytes(file[24..32].try_into().unwrap())
-        ),
-        (&[9u8; 4][..], 6)
+        words(&path),
+        (5, FRAME_REQUEST_MARKER),
+        "ramfb owns it again"
     );
-    drop(sink);
+    let file = std::fs::read(&path).unwrap();
+    assert_eq!(u64::from_le_bytes(file[24..32].try_into().unwrap()), 6);
+    assert_eq!(&file[64..], &[3; 4]);
+    assert_eq!(std::fs::metadata(&path).unwrap().ino(), inode);
+    drop(ramfb);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]
-fn publishing_never_writes_the_request_words() {
+fn late_registration_and_old_writer_drop_do_not_change_the_newest_writers_marker() {
+    let path = test_path();
+    let mut device = FbSink::at_path(path.clone());
+    let mut ramfb = DisplayFramebuffer::sharing(&device);
+    ramfb
+        .publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[1; 4])
+        .unwrap();
+    // The device can publish between ramfb's first frame and watch registration.
+    device.write(1, 1, 4, DRM_FORMAT_XRGB8888, &[2; 4]);
+    assert!(
+        ramfb.accept_frame_requests(),
+        "registered for future frames"
+    );
+    assert_eq!(words(&path), (0, 0), "cannot mark a virtio frame");
+    let mut next = ramfb.share();
+    next.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[3; 4]).unwrap();
+    assert!(next.accept_frame_requests());
+    drop(ramfb);
+    assert_eq!(
+        words(&path),
+        (0, FRAME_REQUEST_MARKER),
+        "new watcher remains"
+    );
+    drop(next);
+    assert_eq!(words(&path), (0, 0));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn growth_and_an_inode_replacement_keep_the_watch_and_marker_with_the_original_file() {
     let path = test_path();
     let mut fb = DisplayFramebuffer::at_path(&path);
     fb.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[1, 2, 3, 4])
@@ -96,15 +136,27 @@ fn publishing_never_writes_the_request_words() {
     fb.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[5, 6, 7, 8])
         .unwrap();
     assert_eq!(words(&path), (77, FRAME_REQUEST_MARKER));
-    // A larger frame remaps the file in place; the words stay.
-    fb.publish(4, 4, 16, DRM_FORMAT_XRGB8888, &[9; 64]).unwrap();
-    assert_eq!(words(&path), (77, FRAME_REQUEST_MARKER));
-    assert_eq!(fb.frame_request(), Some(77));
-    // The next process's writer continues the file and sees them too.
-    drop(fb);
+    let original = path.with_file_name("original.fb");
+    std::fs::rename(&path, &original).unwrap();
     let mut next = DisplayFramebuffer::at_path(&path);
-    next.publish(4, 4, 16, DRM_FORMAT_XRGB8888, &[3; 64])
-        .unwrap();
-    assert_eq!(words(&path), (77, FRAME_REQUEST_MARKER));
+    next.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[3; 4]).unwrap();
+    assert!(next.accept_frame_requests());
+    // Even on first mapping by a shared writer, keep the original inode.
+    let mut peer = fb.share();
+    peer.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[4; 4]).unwrap();
+    assert_eq!(words(&original), (77, 0));
+    assert_eq!(words(&path), (0, FRAME_REQUEST_MARKER));
+    let watched = fb.frame_request_file().unwrap();
+    assert_eq!(
+        watched.metadata().unwrap().ino(),
+        std::fs::metadata(&original).unwrap().ino()
+    );
+    fb.publish(4, 4, 16, DRM_FORMAT_XRGB8888, &[9; 64]).unwrap();
+    assert_eq!(words(&original), (77, FRAME_REQUEST_MARKER));
+    assert_eq!(fb.frame_request(), Some(77));
+    drop(fb);
+    assert_eq!(words(&original), (77, 0));
+    assert_eq!(words(&path), (0, FRAME_REQUEST_MARKER));
+    drop(next);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }

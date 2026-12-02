@@ -73,12 +73,10 @@ impl DisplayFramebuffer {
         }
     }
 
-    /// Publish one complete frame. The first publish by a writer, exactly like
-    /// the virtio-gpu sink's first write in a process, opens the path in place,
-    /// grows it to fit the frame but never shrinks it, and continues its sequence;
-    /// a later frame that needs more room does the same. `InvalidInput` means
-    /// the geometry overflows or `bytes` is shorter than `height * stride`, and
-    /// nothing was written.
+    /// Publish one complete frame. The first publish among shared writers opens
+    /// the path in place and continues its sequence. Frames grow that file as
+    /// needed but never shrink it. `InvalidInput` means the geometry overflows
+    /// or `bytes` is shorter than `height * stride`, and nothing was written.
     pub fn publish(
         &mut self,
         width: u32,

@@ -162,6 +162,7 @@ fn an_app_that_never_asks_still_gets_frames_on_the_deadline() {
     });
     assert!(ticks.load(Ordering::SeqCst) >= 4);
     drop(thread);
+    assert_eq!(marker(&path), 0, "a stopped exporter no longer answers");
     cleanup(&path);
 }
 
