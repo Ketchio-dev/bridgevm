@@ -8,8 +8,9 @@ extension FBLayerView {
     /// the tick's outcome and its duration; it changes nothing the view shows or requests.
     @objc func step(_ link: CADisplayLink) {
         let started = HvfAppPacingClock.now()
-        let tick = refreshFrame(at: link.timestamp)
-        session?.appPacing.display(tick, timestamp: link.timestamp, target: link.targetTimestamp,
+        let timestamp = link.timestamp, target = link.targetTimestamp
+        let tick = refreshFrame(at: timestamp, target: target)
+        session?.appPacing.display(tick, timestamp: timestamp, target: target,
                                    link: ObjectIdentifier(link), work: HvfAppPacingClock.now() &- started)
         // Present the retained final frame once. A new boot on this same view restarts the link.
         if session?.connectionState == .stopped { stopDisplayLink() }

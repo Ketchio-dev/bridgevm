@@ -177,8 +177,11 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     /// What the tick did, for the session's `app display pacing:` record (HvfFramebufferDisplayTick.swift).
-    @discardableResult func refreshFrame(at timestamp: TimeInterval) -> HvfDisplayTick {
+    @discardableResult func refreshFrame(at timestamp: TimeInterval, target: TimeInterval = .infinity) -> HvfDisplayTick {
         synchronizeTextInputTarget()
+        let paused = session?.pause.holdsInput == true
+        // A retained frame can still be shown, but it doesn't tell us the guest is drawing again.
+        if paused { freshFrameWait.reset() }
         defer {
             flushPendingPointerMove()
             updateGuestCursor(pointer: hostPointer(), reload: true)
@@ -193,15 +196,20 @@ final class FBLayerView: HvfFramebufferTextInput {
             return .unmapped
         }
         // While frames stream, ask first and show the answer on this tick (HvfFramebufferFreshFrameWait.swift).
-        let askedFirst = freshFrameWait.streaming && frameRequester.answers(mapping)
+        let askedFirst = !paused && freshFrameWait.streaming && frameRequester.answers(mapping)
         if askedFirst {
             frameRequester.post(mapping, path: framebufferPath)
-            _ = freshFrameWait.waitForNewFrame(mapping.pointer, shown: lastProcessedSeq)
+            // Still request a frame if this tick is late, but don't wait for it.
+            if CACurrentMediaTime() < target {
+                _ = freshFrameWait.waitForNewFrame(mapping.pointer, shown: lastProcessedSeq)
+            }
         }
         var presented = false
         defer {
-            freshFrameWait.noteTick(presented: presented)
-            if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
+            if !paused {
+                freshFrameWait.noteTick(presented: presented)
+                if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
+            }
         }
         let (read, contents) = readFrame(mapping)
         guard case let .frame(width, height, sequence, published) = read else {

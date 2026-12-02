@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import QuartzCore
 import XCTest
 @testable import BridgeVMControl
 
@@ -20,6 +21,67 @@ final class HvfFramebufferFrameRequestTests: XCTestCase {
             var written = try Data(contentsOf: path)
             written.replaceSubrange(32..<40, with: Data(count: 8))
             XCTAssertEqual(written, original, "only the request word is written")
+        }
+    }
+
+    func testPauseTransitionsReadAvailableFramesWithoutWaitingOrRearmingTheHeuristic() async throws {
+        for pause: HvfPauseState in [.pausing(sentAt: 1), .paused, .resuming(sentAt: 2)] {
+            try await withView(marker: 0x5145_5242) { view, path, _ in
+                let session = try XCTUnwrap(view.session)
+                view.frameRequester.clock = { 1 }
+                view.refreshFrame(at: 0)
+                let first = try await Self.nextRequest(path, after: 0)
+                XCTAssertEqual(first, 1)
+                XCTAssertTrue(view.freshFrameWait.streaming)
+                let shown = try HvfFramebufferAvailabilityFixture.contents(view)
+                view.frameRequester.clock = {
+                    XCTFail("A tick in \(pause) must not offer a frame request")
+                    return 2
+                }
+                view.freshFrameWait.loadSequence = { _ in
+                    XCTFail("A tick in \(pause), or immediately after it, must not wait for a frame")
+                    return 0
+                }
+
+                session.pause = pause
+                XCTAssertEqual(view.refreshFrame(at: 1), .repeated)
+                XCTAssertTrue(try HvfFramebufferAvailabilityFixture.contents(view) === shown)
+                XCTAssertFalse(view.freshFrameWait.streaming)
+
+                try HvfFramebufferAvailabilityFixture.update(UInt64(4), offset: 24, path: path)
+                XCTAssertEqual(view.refreshFrame(at: 2), .presented(sequence: 4, previous: 2, published: 0))
+                XCTAssertFalse(view.freshFrameWait.streaming, "Presenting a retained frame must not restart the wait")
+                XCTAssertEqual(try Self.request(path), first, "The paused ticks left the request word alone")
+
+                session.pause = .running
+                view.frameRequester.clock = { 3 }
+                XCTAssertEqual(view.refreshFrame(at: 3), .repeated)
+                let resumed = try await Self.nextRequest(path, after: first)
+                XCTAssertEqual(resumed, 3, "The first running tick requests a frame without waiting")
+            }
+        }
+    }
+
+    func testLateStreamingTickRequestsAndReadsAvailableFrameWithoutWaiting() async throws {
+        try await withView(marker: 0x5145_5242) { view, path, _ in
+            view.frameRequester.clock = { 1 }
+            view.refreshFrame(at: 0)
+            _ = try await Self.nextRequest(path, after: 0)
+            var waitChecks = 0
+            view.freshFrameWait.loadSequence = { _ in waitChecks += 1; return 0 }
+            try HvfFramebufferAvailabilityFixture.update(UInt64(4), offset: 24, path: path)
+
+            view.frameRequester.clock = { 2 }
+            let target = CACurrentMediaTime() - 1
+            XCTAssertEqual(view.refreshFrame(at: target - 1.0 / 60, target: target),
+                           .presented(sequence: 4, previous: 2, published: 0))
+            XCTAssertEqual(waitChecks, 0)
+            let posted = try await Self.nextRequest(path, after: 1)
+            XCTAssertEqual(posted, 2, "A late tick still offers a request")
+
+            let now = CACurrentMediaTime()
+            XCTAssertEqual(view.refreshFrame(at: now, target: now + 60), .repeated)
+            XCTAssertEqual(waitChecks, 1, "An on-time streaming tick still checks for a new frame")
         }
     }
 
