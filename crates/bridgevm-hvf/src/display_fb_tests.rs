@@ -76,6 +76,34 @@ fn an_unusable_path_is_an_error_not_a_panic() {
 }
 
 #[test]
+fn shared_writers_retry_the_path_after_a_failed_first_mapping() {
+    let dir = test_dir();
+    let path = dir.join("display.fb");
+    let fifo = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: the path names an absent entry in this test's scratch directory.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let mut fb = DisplayFramebuffer::at_path(&path);
+    let mut peer = fb.share();
+    let first = fb.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[1; 4]);
+    let held_unusable_file = fb.frame_request_file().is_some();
+    std::fs::remove_file(&path).unwrap();
+    let retry = fb.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[2; 4]);
+    let peer_retry = peer.publish(1, 1, 4, DRM_FORMAT_XRGB8888, &[3; 4]);
+    let frame = std::fs::read(&path);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(first.is_err(), "the FIFO cannot be a framebuffer");
+    assert!(
+        !held_unusable_file,
+        "no watchable file until the first mapping"
+    );
+    retry.unwrap();
+    peer_retry.unwrap();
+    let frame = frame.unwrap();
+    assert_eq!(le_u64(&frame, 24), 4, "the retries share the new backing");
+    assert_eq!(&frame[64..], &[3; 4]);
+}
+
+#[test]
 fn a_later_writer_restarts_the_same_file_in_place() {
     // Process recreation: the old writer is gone, the reader may still map the
     // file, and the new process's first publish reuses the path and inode.

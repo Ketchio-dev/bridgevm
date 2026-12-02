@@ -31,7 +31,7 @@ const PAUSED_RECHECK: Duration = Duration::from_millis(250);
 /// Between requests deadline-paced: a tick that overruns resynchronises
 /// instead of bursting.
 pub(super) fn export_loop(
-    mut publisher: FramePublisher,
+    publisher: FramePublisher,
     mut source: impl ConfigSource,
     mem: &dyn GuestMemoryMut,
     interval: Duration,
@@ -42,6 +42,8 @@ pub(super) fn export_loop(
     let (mut next, mut polls, mut published) = (started, 0u64, 0u64);
     let mut slowest = Duration::ZERO;
     let mut requests = FrameRequests::default();
+    // Drop the publisher (and its request marker) before closing the watch.
+    let mut publisher = publisher;
     loop {
         let (deadline, requested) = match wake.wait(next) {
             Wake::Stop => break,
@@ -101,17 +103,17 @@ impl FrameRequests {
             return;
         }
         let target = &mut publisher.target;
-        let file = File::open(target.path())
-            .ok()
-            .filter(|file| wake.watch(file));
-        match file {
-            Some(file) if target.accept_frame_requests() => {
-                self.last = target.frame_request().unwrap_or(0);
+        let file = target.frame_request_file().filter(|file| wake.watch(file));
+        if let Some(file) = file {
+            // Snapshot any old request before advertising, so the first new request isn't lost.
+            self.last = target.frame_request().unwrap_or(0);
+            if target.accept_frame_requests() {
                 self.watched = Some(file);
                 println!("ramfb display export: answering frame requests");
+                return;
             }
-            _ => eprintln!("ramfb display export: frame requests unanswered, deadline only"),
         }
+        eprintln!("ramfb display export: frame requests unanswered, deadline only");
     }
 
     /// When the request word changed since the last look: the instant the

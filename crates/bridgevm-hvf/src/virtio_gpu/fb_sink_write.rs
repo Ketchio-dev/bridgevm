@@ -138,12 +138,11 @@ impl FbSink {
         };
         let shared = Arc::clone(&self.shared);
         let mut shared = FbShared::lock(&shared);
-        let other = shared.newest.filter(|(writer, _)| *writer != self.writer);
-        if other.is_some_and(|(_, at)| at.elapsed() < hold) {
+        let ours = shared.is_newest(self.writer);
+        if !ours && shared.newest.is_some_and(|(_, at)| at.elapsed() < hold) {
             return Ok(Wrote::Held);
         }
-        let new_mapping = self.ensure_mapping(needed, &mut shared.seq)?;
-        let ours = matches!(shared.newest, Some((writer, _)) if writer == self.writer);
+        let new_mapping = self.ensure_mapping(needed, &mut shared)?;
         let same_layout =
             ours && !new_mapping && self.layout_matches(width, height, stride, fourcc);
         self.begin_frame(&mut shared.seq, width, height, stride, fourcc);
@@ -158,31 +157,40 @@ impl FbSink {
             fill(frame, changed);
         }
         self.stamp_damage(shared.seq, changed);
+        if !ours {
+            self.set_frame_request_marker(self.accepts_frame_requests);
+        }
         self.finish_frame(&mut shared.seq);
         shared.newest = Some((self.writer, Instant::now()));
         crate::display_fb::activity::note_frame();
         Ok(Wrote::Frame)
     }
 
-    fn ensure_mapping(&mut self, needed: usize, seq: &mut u64) -> std::io::Result<bool> {
+    fn ensure_mapping(&mut self, needed: usize, shared: &mut FbShared) -> std::io::Result<bool> {
         if !self.map.is_null() && self.capacity >= needed {
             return Ok(false);
         }
-        self.reset_mapping();
-        if let Some(parent) = self
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-        {
-            std::fs::create_dir_all(parent)?;
-        }
-        // Never truncate or shrink: a reader mapping the old length faults past EOF.
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&self.path)?;
+        let mut opened = None;
+        let file = if let Some(file) = &shared.file {
+            file
+        } else {
+            if let Some(parent) = self
+                .path
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            opened.insert(
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&self.path)?,
+            )
+        };
+        // Never shrink: a reader mapping the old length faults past EOF.
         let existing = file.metadata()?.len();
         if existing < needed as u64 {
             file.set_len(needed as u64)?;
@@ -200,16 +208,21 @@ impl FbSink {
         if map == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error());
         }
-        self.file = Some(file);
+        // A failed first attempt must let both writers reopen the path on retry.
+        if opened.is_some() {
+            shared.file = opened;
+        }
+        // Keep the last frame's mapping on failure so its owner can still clear the marker.
+        self.reset_mapping();
         self.map = map.cast();
         self.map_len = needed;
         self.capacity = needed;
         // Continue an earlier writer's sequence so the reader never skips our first frame.
-        if *seq == 0
+        if shared.seq == 0
             && existing >= HEADER_LEN as u64
             && unsafe { read_u32(self.map, 0) } == 0x4256_4642
         {
-            *seq = self.sequence().load(Ordering::Acquire) & !1;
+            shared.seq = self.sequence().load(Ordering::Acquire) & !1;
         }
         Ok(true)
     }
@@ -221,7 +234,6 @@ impl FbSink {
         self.map = std::ptr::null_mut();
         self.map_len = 0;
         self.capacity = 0;
-        self.file = None;
     }
 
     fn layout_matches(&self, width: u32, height: u32, stride: u32, fourcc: u32) -> bool {
