@@ -112,6 +112,7 @@ class Engine:
             return False
 
     def stop(self, deadline: float) -> bool:
+        """True if the process exited without the deadline kill."""
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
                 return True
@@ -726,11 +727,19 @@ def shutdown_boot(engine: Engine, record: dict) -> None:
         if "guest_off_ms" not in record and getattr(engine, "guest_off_seen", lambda: False)():
             record["guest_off_ms"] = round((time.monotonic() - stop_started) * 1000)
         time.sleep(0.1)
-    if engine.vmm_alive():  # no shutdown time: the shutdown never completed
+    off = not engine.vmm_alive()
+    if not off:
         record["errors"].append(f"shutdown: the VMM still ran {SHUTDOWN_TIMEOUT_S} s after the request")
-    else:
-        record["shutdown_ms"] = round((time.monotonic() - stop_started) * 1000)
-    record["clean_exit"] = engine.stop(time.monotonic() + SHUTDOWN_TIMEOUT_S)
+    elapsed_ms = round((time.monotonic() - stop_started) * 1000)
+    exited = engine.stop(time.monotonic() + SHUTDOWN_TIMEOUT_S)
+    status = engine.proc.returncode
+    record["clean_exit"] = off and exited and status == 0
+    if record["clean_exit"]:
+        record["shutdown_ms"] = elapsed_ms
+    elif exited and status != 0:
+        reason = f"shutdown: VMM exited with status {status}"
+        record["errors"].append(reason)
+        record.setdefault("invalid", reason)
     if isinstance(engine, BridgeVM) and engine.log.exists():  # the probe's end-of-run counts
         log = engine.log.read_bytes()
         counts = re.findall(rb"virtio-gpu cursor updates=(\d+) moves=(\d+) hides=(\d+)", log)

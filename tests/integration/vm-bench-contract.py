@@ -13,6 +13,7 @@ import io
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import types
@@ -131,6 +132,31 @@ class VmBenchContract(unittest.TestCase):
         self.assertNotIn("shutdown_ms", record)
         self.assertEqual(record["errors"], ["shutdown: the VMM still ran 240 s after the request"])
         self.assertFalse(record["clean_exit"])
+
+    def test_a_runner_that_fails_during_shutdown_does_not_supply_scores(self):
+        class Runner(vm_bench.Engine):
+            vmm_pid = None
+
+            def request_shutdown(self):
+                self.proc.stdin.close()
+
+        for status in (0, 7):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+                [sys.executable, "-c", f"import sys; sys.stdin.read(); sys.exit({status})"],
+                stdin=subprocess.PIPE,
+            ) as proc:
+                engine = Runner()
+                engine.proc = proc
+                record = dict(boot=1, errors=[], bench={"process-spawn": 42.0})
+                vm_bench.shutdown_boot(engine, record)
+                self.assertEqual(record["clean_exit"], status == 0)
+                self.assertEqual("shutdown_ms" in record, status == 0)
+                if status != 0:
+                    self.assertIn("shutdown: VMM exited with status 7", record["errors"])
+                path = Path(tmp) / "results.json"
+                path.write_text(vm_bench.json.dumps({"identity": {"engine": "mock"}, "boots": [record]}))
+                scores = vm_bench.summary(str(path))["median"]
+                self.assertEqual("process-spawn" in scores, status == 0)
 
     def test_the_overlap_guard_marks_a_boot_whose_process_outlives_its_window_invalid(self):
         engine = NeverOff()
