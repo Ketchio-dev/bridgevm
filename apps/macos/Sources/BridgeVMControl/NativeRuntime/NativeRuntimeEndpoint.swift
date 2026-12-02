@@ -5,6 +5,12 @@ struct NativeRuntimeFileIdentity: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
     init(_ value: stat) { device = value.st_dev; inode = value.st_ino }
+
+    init?(directoryAt path: String) {
+        var value = stat()
+        guard lstat(path, &value) == 0, value.st_mode & S_IFMT == S_IFDIR else { return nil }
+        self.init(value)
+    }
 }
 
 final class NativeRuntimeEndpoint: @unchecked Sendable {

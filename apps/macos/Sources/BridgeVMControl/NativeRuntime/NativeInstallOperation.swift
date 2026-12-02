@@ -4,14 +4,19 @@ import Foundation
 final class NativeInstallOperation {
     let operationID: UUID
     let acceptedUptime: Double
+    private let admittedBundle: NativeRuntimeFileIdentity?
     private var preparationTask: Task<Void, Never>?
     private(set) var session: HvfWindowsInstallSession?
     private var terminal: (NativeInstallObservation.Phase, String?, [String])?
 
-    init(operationID: UUID, acceptedUptime: Double = ProcessInfo.processInfo.systemUptime) {
+    init(operationID: UUID, acceptedUptime: Double = ProcessInfo.processInfo.systemUptime,
+         admittedBundle: NativeRuntimeFileIdentity? = nil) {
         self.operationID = operationID
         self.acceptedUptime = acceptedUptime
+        self.admittedBundle = admittedBundle
     }
+
+    var isCompleted: Bool { terminal?.0 == .done }
 
     var reservesWork: Bool {
         if terminal != nil { return false }
@@ -38,6 +43,18 @@ final class NativeInstallOperation {
         if session.start(admit: { self.terminal == nil }) != nil { return true }
         self.session = nil
         return false
+    }
+
+    func complete(_ session: HvfWindowsInstallSession) {
+        guard self.session === session, session.stage == .done, !session.isRunning else { return }
+        terminal = (.done, nil, boundedLogs(session.logLines))
+        self.session = nil
+    }
+
+    func matchesCompletedTarget(_ config: VMConfig?) -> Bool {
+        guard let admittedBundle, let config, config.engineKind == .hvfEngine,
+              config.installPending == false else { return false }
+        return admittedBundle == NativeRuntimeFileIdentity(directoryAt: config.bundlePath)
     }
 
     func fail(_ message: String) {

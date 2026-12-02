@@ -40,6 +40,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     let recovery: HvfWindowsInstallRecoveryWorker
     var continuationAdmission: (@MainActor () -> String?)?
     var admissionPending = false
+    private(set) var admittedBundle: NativeRuntimeFileIdentity?
     /// An attempt runs for about half an hour, mostly unattended: like a running VM it keeps the Mac
     /// from idle sleep (the "Keep Mac awake" setting), which would freeze the build or Windows setup.
     var attemptActive = false { didSet { sleepPrevention.update(sleepPreventionID, active: attemptActive) } }
@@ -234,6 +235,7 @@ extension HvfWindowsInstallSession {
         admissionPending = true
         defer { admissionPending = false }
         guard workAdmission?(true) == nil, admit() else { return nil }
+        admittedBundle = NativeRuntimeFileIdentity(directoryAt: plan.bundlePath)
         attemptActive = true
         cancelled = false
         commitStarted = false

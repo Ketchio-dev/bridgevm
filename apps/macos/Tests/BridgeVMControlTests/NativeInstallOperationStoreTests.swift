@@ -30,6 +30,25 @@ final class NativeInstallOperationStoreTests: XCTestCase {
         XCTAssertTrue(store.isActive(vmID: "vm", excluding: nil))
     }
 
+    func testCapacityEvictsCompletedHistoryBeforeRefusingNewWork() throws {
+        let store = NativeInstallOperationStore(capacity: 2)
+        guard case .accepted = store.reserve(vmID: "live", operationID: UUID(), now: 1),
+              case let .accepted(completed) = store.reserve(vmID: "done", operationID: UUID(), now: 2)
+        else { return XCTFail("expected two admissions") }
+        let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan())
+        session.transition(to: .preparingSource)
+        completed.adopt(session)
+        session.completeInstallation()
+        store.complete(vmID: "done", session: session)
+        XCTAssertEqual(try completed.observation().phase, .done)
+
+        guard case .accepted = store.reserve(vmID: "new", operationID: UUID(), now: 3),
+              case .failure(.targetUnavailable) = store.operation(vmID: "done")
+        else { return XCTFail("expected completed history to be evicted") }
+        XCTAssertTrue(store.isActive(vmID: "live", excluding: nil))
+        XCTAssertTrue(store.isActive(vmID: "new", excluding: nil))
+    }
+
     func testCapacity() throws {
         let store = NativeInstallOperationStore(capacity: 1)
         guard case .accepted = store.reserve(vmID: "vm", operationID: UUID())

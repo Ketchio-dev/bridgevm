@@ -21,6 +21,20 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         return nil
     }
 
+    /// Stand in for durable publication, then exercise the real callback without booting the queued installer.
+    private func publishCompletion(_ session: HvfWindowsInstallSession, config: VMConfig,
+                                   fixture: HvfWindowsInstallStoreFixture) throws -> VMConfig {
+        var finished = config
+        finished.installPending = false
+        let bundle = URL(fileURLWithPath: config.bundlePath)
+        try FileManager.default.moveItem(
+            at: bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName),
+            to: bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName))
+        XCTAssertTrue(VMLibrary.save(finished, rootURL: fixture.root))
+        session.completeInstallation()
+        return finished
+    }
+
     func testAcceptedInstallStartsOneRetainedSessionAndCanBeCancelled() async throws {
         let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
         defer { fixture.clean() }
@@ -74,6 +88,83 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         let cancel = request(.installCancel, config: config, library: handle.identity, app: app)
         XCTAssertEqual(try library.requestOwnedInstall(cancel, validateOwner: {}).disposition, .cancelAccepted)
         await fixture.finishCancelled(session)
+    }
+
+    func testInstallStatusReportsDoneAfterCompletionReload() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        let library = fixture.library()
+        let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.root, create: false)
+        let app = UUID().uuidString, operationID = UUID()
+        let accepted = try library.requestOwnedInstall(request(.install, config: config,
+            library: handle.identity, app: app, operationID: operationID), validateOwner: {})
+        let observedSession = await waitForSession(fixture, library: library, slug: config.slug)
+        let session = try XCTUnwrap(observedSession)
+
+        let finished = try publishCompletion(session, config: config, fixture: fixture)
+        XCTAssertEqual(library.vms.first { $0.slug == config.slug }?.installPending, false)
+        XCTAssertNil(library.windowsInstallSessions.record(for: config.slug))
+        XCTAssertNil(accepted.operation.session)
+
+        let status = request(.installStatus, config: config, library: handle.identity, app: app)
+        let result = try library.requestOwnedInstall(status, validateOwner: {})
+        XCTAssertEqual(result.disposition, .status)
+        XCTAssertTrue(result.operation === accepted.operation)
+        XCTAssertFalse(result.operation.reservesWork)
+        let observation = try result.operation.observation()
+        XCTAssertEqual(observation.operationID, operationID.uuidString)
+        XCTAssertEqual(observation.phase, .done)
+        XCTAssertFalse(observation.canCancel)
+        XCTAssertTrue(observation.logTail.contains("Windows installation complete."))
+
+        let cancel = request(.installCancel, config: config, library: handle.identity, app: app)
+        XCTAssertThrowsError(try library.requestOwnedInstall(cancel, validateOwner: {})) {
+            XCTAssertEqual($0 as? NativeInstallControlRefusal, .cancellationUnavailable)
+        }
+        let reinstall = request(.install, config: config, library: handle.identity, app: app, operationID: UUID())
+        XCTAssertThrowsError(try library.requestOwnedInstall(reinstall, validateOwner: {})) {
+            XCTAssertEqual($0 as? NativeInstallControlRefusal, .unsupportedTarget)
+        }
+
+        // A new app instance must not manufacture a receipt from the existing done marker.
+        let newAppStatus = request(.installStatus, config: config, library: handle.identity, app: UUID().uuidString)
+        XCTAssertThrowsError(try fixture.library().requestOwnedInstall(newAppStatus, validateOwner: {})) {
+            XCTAssertEqual($0 as? NativeInstallControlRefusal, .targetUnavailable)
+        }
+
+        try fixture.removeRegistration(finished)
+        library.reload()
+        XCTAssertThrowsError(try library.requestOwnedInstall(status, validateOwner: {})) {
+            XCTAssertEqual($0 as? NativeInstallControlRefusal, .targetUnavailable)
+        }
+    }
+
+    func testCompletedGUIInstallStatusRejectsSamePathBundleReplacementWithoutReload() async throws {
+        let fixture = HvfWindowsInstallStoreFixture(), config = fixture.config()
+        defer { fixture.clean() }
+        try fixture.save(config)
+        let library = fixture.library()
+        let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.root, create: false)
+        let status = request(.installStatus, config: config, library: handle.identity, app: UUID().uuidString)
+        let session = library.windowsInstallSession(for: config)
+        let started = try XCTUnwrap(session.start())
+        await started.value
+        let adopted = try library.requestOwnedInstall(status, validateOwner: {}).operation
+        let finished = try publishCompletion(session, config: config, fixture: fixture)
+        XCTAssertTrue(try library.requestOwnedInstall(status, validateOwner: {}).operation === adopted)
+        XCTAssertEqual(try adopted.observation().phase, .done)
+
+        // Leave vm.json and the done marker unchanged, but replace the bundle directory.
+        let manager = FileManager.default
+        let bundle = URL(fileURLWithPath: config.bundlePath)
+        let original = bundle.deletingLastPathComponent().appendingPathComponent("original-bundle")
+        try manager.moveItem(at: bundle, to: original)
+        try manager.copyItem(at: original, to: bundle)
+        XCTAssertEqual(try NativeCLIStatusConfigReader.read(library: handle, id: config.slug), finished)
+        XCTAssertThrowsError(try library.requestOwnedInstall(status, validateOwner: {})) {
+            XCTAssertEqual($0 as? NativeInstallControlRefusal, .targetUnavailable)
+        }
     }
 
     /// The CLI publishes vm.json while the app is running; install must find it without a relaunch.

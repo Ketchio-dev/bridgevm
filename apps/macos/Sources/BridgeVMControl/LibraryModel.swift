@@ -721,6 +721,8 @@ extension LibraryModel {
         if vms.first(where: { $0.slug == request.vmID })
             != (try? NativeCLIStatusConfigReader.read(library: library, id: request.vmID)) { reload() }
         let store = windowsInstallSessions.cliOperations
+        // An unchanged vm.json does not prove the bundle at that path is still the same directory.
+        store.discardStaleCompletion(vmID: request.vmID, config: vms.first { $0.slug == request.vmID })
         if let session = windowsInstallSessions.record(for: request.vmID)?.session {
             store.adopt(vmID: request.vmID, session: session)
         }
@@ -732,7 +734,7 @@ extension LibraryModel {
             guard let id = request.operationID.flatMap(UUID.init(uuidString:)) else {
                 throw NativeRuntimeError.invalidMessage
             }
-            switch store.reserve(vmID: saved.slug, operationID: id) {
+            switch store.reserve(vmID: saved.slug, operationID: id, bundlePath: saved.bundlePath) {
             case let .accepted(operation):
                 guard libraryWorkRefusal(slug: saved.slug, excludingInstall: operation,
                     owns: { _, current in current == saved }) == nil else {

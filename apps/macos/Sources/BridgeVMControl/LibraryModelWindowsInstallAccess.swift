@@ -52,6 +52,10 @@ extension LibraryModel {
         }
         session.workAdmission = { admission(false, $0) }
         session.continuationAdmission = { admission(true, false) }
-        session.onCompleted = { [weak self] in self?.reload() }
+        session.onCompleted = { [weak self, weak session] in
+            guard let self, let session else { return }
+            windowsInstallSessions.cliOperations.complete(vmID: slug, session: session)
+            reload()
+        }
     }
 }
