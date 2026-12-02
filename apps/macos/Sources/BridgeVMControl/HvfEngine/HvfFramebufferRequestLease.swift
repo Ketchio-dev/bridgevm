@@ -9,7 +9,7 @@ final class HvfFramebufferRequestLease {
     func descriptor(for mapping: HvfFramebufferMapping, path: String) -> Int32? {
         if self.mapping !== mapping { reset() }
         if descriptor >= 0 { return descriptor }
-        let opened = Darwin.open(path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        let opened = Darwin.open(path, O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard opened >= 0 else { return nil }
         guard HvfFramebufferFileIdentity.length(opened, matching: path) != nil, mapping.owns(opened) else {
             Darwin.close(opened)

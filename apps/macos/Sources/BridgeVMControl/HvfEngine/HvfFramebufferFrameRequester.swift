@@ -12,6 +12,7 @@ import Foundation
 /// and the next tick shows it. Without the mark nothing is written, so an older
 /// writer keeps its own cadence. Only the request word changes.
 /// `lock` protects the mailbox and the dispatch source serializes the file lease and writes.
+/// The mailbox retains the read-only mapping until the sender identifies the file to write.
 final class HvfFramebufferFrameRequester: @unchecked Sendable {
     static let marker: UInt32 = 0x5145_5242
     @MainActor var clock: () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
@@ -26,20 +27,20 @@ final class HvfFramebufferFrameRequester: @unchecked Sendable {
     private var latest: Request?
     private var retireLease = false
     private let lease = HvfFramebufferRequestLease()
-    private let notification = DispatchSource.makeUserDataOrSource(
-        queue: DispatchQueue(label: "dev.bridgevm.frame-request", qos: .userInitiated))
+    private let notification: DispatchSourceUserDataOr
     private let writeRequest: @Sendable (Int32, UInt64) -> Void
 
-    init(writeRequest: @escaping @Sendable (Int32, UInt64) -> Void = { descriptor, timestamp in
-        var request = timestamp.littleEndian
-        _ = withUnsafeBytes(of: &request) { Darwin.pwrite(descriptor, $0.baseAddress, 8, 32) }
-    }) {
+    init(queue: DispatchQueue = DispatchQueue(label: "dev.bridgevm.frame-request", qos: .userInitiated),
+         writeRequest: @escaping @Sendable (Int32, UInt64) -> Void = { descriptor, timestamp in
+             var request = timestamp.littleEndian
+             _ = withUnsafeBytes(of: &request) { Darwin.pwrite(descriptor, $0.baseAddress, 8, 32) }
+         }) {
         self.writeRequest = writeRequest
+        notification = DispatchSource.makeUserDataOrSource(queue: queue)
         notification.setEventHandler { [weak self] in self?.sendLatest() }
         notification.activate()
     }
 
-    /// The view reads the marker while it holds the mapping. The worker only uses the pinned file descriptor.
     /// The mapped file's writer answers frame requests.
     @MainActor
     func answers(_ mapping: HvfFramebufferMapping) -> Bool {
@@ -74,9 +75,15 @@ final class HvfFramebufferFrameRequester: @unchecked Sendable {
             return work
         }
         if reset { lease.reset() }
-        // An in-flight write still names the pinned old file if the view replaces its mapping.
+        // A virtio takeover can clear the marker on the same inode while this request is queued.
         guard let request, let descriptor = lease.descriptor(for: request.mapping, path: request.path) else { return }
-        writeRequest(descriptor, request.timestamp)
+        // Validate by reading the pinned file: a delayed worker may outlive the view's mapping checks.
+        // Read to the end of the header so a truncated file cannot retain a live marker.
+        let answers = withUnsafeTemporaryAllocation(byteCount: 24, alignment: MemoryLayout<UInt32>.alignment) { header in
+            Darwin.pread(descriptor, header.baseAddress, header.count, 40) == header.count
+                && UInt32(littleEndian: header.load(as: UInt32.self)) == Self.marker
+        }
+        if answers { writeRequest(descriptor, request.timestamp) }
     }
 
     deinit { notification.cancel() }

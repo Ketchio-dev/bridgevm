@@ -25,7 +25,7 @@ pub(crate) struct FbSink {
 /// locked, so the reader's seqlock never sees two writers at once.
 #[derive(Debug, Default)]
 pub(crate) struct FbShared {
-    /// Open once, so both writers and the request watch stay on the same inode.
+    /// The first successful mapping pins the inode for both writers and the request watch.
     pub(super) file: Option<File>,
     /// Sequence after the last completed publish: 0 before the first, then even.
     pub(crate) seq: u64,

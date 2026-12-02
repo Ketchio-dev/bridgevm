@@ -170,6 +170,7 @@ impl FbSink {
         if !self.map.is_null() && self.capacity >= needed {
             return Ok(false);
         }
+        let mut opened = None;
         let file = if let Some(file) = &shared.file {
             file
         } else {
@@ -180,7 +181,7 @@ impl FbSink {
             {
                 std::fs::create_dir_all(parent)?;
             }
-            shared.file.insert(
+            opened.insert(
                 OpenOptions::new()
                     .read(true)
                     .write(true)
@@ -206,6 +207,10 @@ impl FbSink {
         };
         if map == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error());
+        }
+        // A failed first attempt must let both writers reopen the path on retry.
+        if opened.is_some() {
+            shared.file = opened;
         }
         // Keep the last frame's mapping on failure so its owner can still clear the marker.
         self.reset_mapping();
