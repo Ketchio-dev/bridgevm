@@ -4,6 +4,7 @@ import Foundation
 final class NativeInstallOperation {
     let operationID: UUID
     let acceptedUptime: Double
+    private var completedBundle: NativeRuntimeFileIdentity?
     private var preparationTask: Task<Void, Never>?
     private(set) var session: HvfWindowsInstallSession?
     private var terminal: (NativeInstallObservation.Phase, String?, [String])?
@@ -12,6 +13,8 @@ final class NativeInstallOperation {
         self.operationID = operationID
         self.acceptedUptime = acceptedUptime
     }
+
+    var isCompleted: Bool { terminal?.0 == .done }
 
     var reservesWork: Bool {
         if terminal != nil { return false }
@@ -38,6 +41,20 @@ final class NativeInstallOperation {
         if session.start(admit: { self.terminal == nil }) != nil { return true }
         self.session = nil
         return false
+    }
+
+    func complete(_ session: HvfWindowsInstallSession) {
+        guard self.session === session, session.stage == .done, !session.isRunning else { return }
+        // A GUI retry keeps its operation UUID but admits the current bundle for the new attempt.
+        completedBundle = session.admittedBundle
+        terminal = (.done, nil, boundedLogs(session.logLines))
+        self.session = nil
+    }
+
+    func matchesCompletedTarget(_ config: VMConfig?) -> Bool {
+        guard let completedBundle, let config, config.engineKind == .hvfEngine,
+              config.installPending == false else { return false }
+        return completedBundle == NativeRuntimeFileIdentity(directoryAt: config.bundlePath)
     }
 
     func fail(_ message: String) {

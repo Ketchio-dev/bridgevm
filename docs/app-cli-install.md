@@ -33,8 +33,11 @@ owner, library identity, saved configuration, request metadata, and plan again.
 A changed input produces a terminal failure and no installation session.
 
 `install-status` reads the retained phase, cancellation availability, failure and
-a bounded tail of recent host installation logs. `install-cancel` requests
-cancellation only while the retained operation permits it. Cancellation during
+a bounded tail of recent host installation logs. After the app reports `done`, that
+result is recent history in the running app, not a permanent receipt. It may be
+forgotten when the app quits, admits more work, or no longer finds the same VM
+bundle. `install-cancel` requests cancellation only while the retained operation
+permits it. Cancellation during
 plan preparation prevents session creation. Once finalization or recovery owns
 installation media, the existing recovery rules decide what must be preserved;
 the CLI cannot force-delete media or journals.

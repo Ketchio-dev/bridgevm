@@ -721,6 +721,8 @@ extension LibraryModel {
         if vms.first(where: { $0.slug == request.vmID })
             != (try? NativeCLIStatusConfigReader.read(library: library, id: request.vmID)) { reload() }
         let store = windowsInstallSessions.cliOperations
+        // An unchanged vm.json does not prove the bundle at that path is still the same directory.
+        store.discardStaleCompletion(vmID: request.vmID, config: vms.first { $0.slug == request.vmID })
         if let session = windowsInstallSessions.record(for: request.vmID)?.session {
             store.adopt(vmID: request.vmID, session: session)
         }
