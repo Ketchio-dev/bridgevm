@@ -422,6 +422,11 @@ impl AgentConsoleHarness {
             return;
         }
         let held = self.last_synced.holds(text.as_deref(), digest, html_held);
+        let emptied = admitted.as_deref() == Some("") && !copied_image;
+        if emptied {
+            // Never published, but the guest no longer holds the last sync.
+            self.last_synced.guest_emptied();
+        }
         if held || (text.is_none() && !copied_image) {
             if echo && held {
                 // A completed push back from the guest: still the Mac's copy.
