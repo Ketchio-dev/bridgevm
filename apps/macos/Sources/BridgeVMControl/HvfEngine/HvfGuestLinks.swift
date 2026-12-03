@@ -231,10 +231,17 @@ extension HvfEngineSession {
     }
 
     /// The output of a registration or `LINKWATCH` command: a failure becomes the links notice, so the
-    /// setting does not stay on while nothing can work.
+    /// setting does not stay on while nothing can work. The notice asks for a Windows restart, so a
+    /// watch that starts later (the next boot) clears it.
     func guestLinksSetupReported(_ output: String) {
-        guard guestLinksWanted, let detail = HvfGuestLinks.setupFailure(in: output) else { return }
-        guestLinkNotice.show(.setupFailed(detail: detail.isEmpty ? nil : detail))
+        guard guestLinksWanted else { return }
+        if let detail = HvfGuestLinks.setupFailure(in: output) {
+            guestLinkNotice.show(.setupFailed(detail: detail.isEmpty ? nil : detail))
+        } else if case .setupFailed? = guestLinkNotice.shown,
+                  output.split(whereSeparator: \.isNewline).contains(where: {
+                      $0.trimmingCharacters(in: .whitespaces) == "BVLINKS watch=on" }) {
+            guestLinkNotice.show(nil)
+        }
     }
 
     /// A probe `BVAGENT OPENURL` line: opened at most once a second while the setting is on, else ignored.
