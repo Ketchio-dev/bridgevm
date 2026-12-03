@@ -434,6 +434,8 @@ enum HvfDisplayDriverFlag {
     static func record(_ session: HvfEngineSession,
                        publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let slug = session.config.libraryContext?.config.slug else { return nil }
+        // Dismissing the install offer does not dismiss the next action after installation.
+        session.displayDriverNoticeDismissed = false
         session.displayDriverRestartRequired = true
         pending[slug, default: Pending()].displayDriver = true
         return saveIfStopped(session, publish: publish)
