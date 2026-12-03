@@ -117,6 +117,39 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertEqual(file.sharedFolderGuestPath, "C:\\work")
     }
 
+    func testOlderSettingsSheetCannotRestoreRemovedPortForwards() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config()
+        saved.portForwards = "8080:80, 3390:3389"
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        // The Library and Windows display can both open Settings while Guest Tools is connected.
+        // Simulate only the service event; live changes append to the fixture’s control file.
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        let librarySheet = HvfVMSettingsDraft(session: session)
+        let displaySheet = HvfVMSettingsDraft(session: session)
+        displaySheet.forwards = "8080:80, 3391:3389"
+
+        librarySheet.forwards = "3390:3389"
+        XCTAssertTrue(librarySheet.finish())
+        XCTAssertFalse(displaySheet.finish(), "Done must not restore a rule another sheet removed")
+        XCTAssertEqual(HvfPortForwards.text(session.config.portForwards), "3390:3389")
+        XCTAssertNotNil(displaySheet.forwardsMessage)
+        XCTAssertEqual(displaySheet.forwards, "3390:3389")
+
+        displaySheet.forwards = "3391:3389"
+        XCTAssertTrue(displaySheet.finish())
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        let lines = try String(contentsOf: control, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("BVNETFORWARD") }, ["BVNETFORWARD 3390:3389", "BVNETFORWARD 3391:3389"])
+        session.connectionState = .stopped
+        session.markStopped()
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).portForwards, "3391:3389")
+    }
+
     func testInvalidPortForwardKeepsSettingsOpenOnlyWhileNetworkingIsOn() throws {
         let f = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { f.clean() }

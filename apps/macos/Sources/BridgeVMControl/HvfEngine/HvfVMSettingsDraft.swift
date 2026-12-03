@@ -24,8 +24,9 @@ final class HvfVMSettingsDraft: ObservableObject {
         shareEnabled = session.config.shareHostDir != nil
         host = session.config.shareHostDir ?? ""
         guest = session.config.shareGuestDir ?? "C:\\bridgevm-share"
-        forwards = HvfPortForwards.text(session.config.portForwards)
-        savedForwards = HvfPortForwards.text(session.config.portForwards)
+        let initialForwards = HvfPortForwards.text(session.config.portForwards)
+        forwards = initialForwards
+        savedForwards = initialForwards
         savedShare = Self.sharedFolder(in: session.config)
     }
 
@@ -102,11 +103,36 @@ final class HvfVMSettingsDraft: ObservableObject {
         return result.message == nil
     }
 
+    // The running session can already be using rules that won't reach vm.json until it stops.
+    var currentForwards: String { HvfPortForwards.text(session.config.portForwards) }
+
+    func refreshForwards() {
+        let current = currentForwards
+        guard forwards == savedForwards, current != savedForwards else { return }
+        showForwards(current)
+        forwardsMessage = nil
+    }
+
+    private func showForwards(_ text: String) {
+        savedForwards = text
+        forwards = text
+    }
+
     @discardableResult func commitForwards() -> Bool {
+        refreshForwards()
         guard forwards != savedForwards else { forwardsMessage = nil; return true }
+        let current = currentForwards
+        if current != savedForwards {
+            // A focus change or dismissal can submit the whole list, including rules the user didn't edit.
+            let alreadySaved = HvfPortForwards.parse(forwards).map(HvfPortForwards.text) == current
+            showForwards(current)
+            forwardsMessage = alreadySaved ? nil : "Another window changed the port forwards. Check the current rules, then make your edit again."
+            return alreadySaved
+        }
         let result = session.applyPortForwards(forwards)
         forwardsMessage = result.message
-        if result.message == nil { forwards = result.text; savedForwards = result.text }
+        // A write can land even when its durability could not be confirmed. Keep its warning.
+        if result.message == nil || currentForwards != current { showForwards(result.text) }
         return result.message == nil
     }
 
