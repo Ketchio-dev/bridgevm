@@ -122,6 +122,10 @@ class Engine:
         return False
 
 
+class QemuReplyLost(Exception):
+    """The next QEMU RUN could consume the reply to an earlier command."""
+
+
 class Qemu(Engine):
     def __init__(self, args, disk: Path, vars_fd: Path):
         self.args, self.disk, self.vars_fd = args, disk, vars_fd
@@ -155,7 +159,10 @@ class Qemu(Engine):
         return {"ready_wall_ms": round((time.monotonic() - self.t0) * 1000)}
 
     def run(self, command: str, deadline: float) -> tuple[int, str]:
-        return self.wire.run(command, deadline)
+        try:
+            return self.wire.run(command, deadline)
+        except OSError as error:  # includes timeout and disconnect; OUT carries no request ID
+            raise QemuReplyLost(f"QEMU agent reply was lost: {error}") from error
 
     def request_shutdown(self) -> None:
         self.wire.send("RUN " + base64.b64encode(SHUTDOWN.encode()).decode())
@@ -730,6 +737,10 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
                     record["errors"].append(f"hw-cursor: {type(error).__name__}: {error}")
         except NoAnswer:
             pass  # invalid: no more guest commands, straight to the shutdown
+        except QemuReplyLost as error:
+            reason = str(error)
+            record["errors"].append(reason)
+            record.setdefault("invalid", reason)
         shutdown_boot(engine, record)
     except BaseException as error:
         reason = f"boot: {type(error).__name__}: {error}"
@@ -871,6 +882,12 @@ def summary(path: str) -> dict:
             elif boot.get("clean_exit") is False:
                 boot["invalid"] = next((e for e in boot["errors"] if e.startswith("shutdown:")),
                                        "shutdown: clean exit not confirmed")
+            elif data["identity"]["engine"] == "qemu":
+                # The old socket reader could take a late reply as the next command's result.
+                lost = next((e for e in boot["errors"] if re.search(
+                    r": (?:TimeoutError: )?no reply for: |: (?:ConnectionError: )?agent socket closed$", e)), None)
+                if lost:
+                    boot["invalid"] = f"QEMU agent reply was lost: {lost}"
     boots = [b for b in measured if "invalid" not in b]
     for boot in boots:  # results written before multi-metric scripts were recorded
         for error in boot["errors"]:

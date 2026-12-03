@@ -13,6 +13,7 @@ import io
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -328,6 +329,52 @@ class VmBenchContract(unittest.TestCase):
             record = self.boot(engine)
         self.assertEqual(record["invalid"], "a bench process was still running when idle opened")
         self.assertIn("overlap guard before idle: processes [9] still running", record["errors"])
+
+    def test_qemu_timeout_cannot_feed_a_late_reply_to_the_next_workload(self):
+        engine = CleanShutdown()
+        qemu = vm_bench.Qemu(None, None, None)
+        qemu.wire = vm_bench.AgentWire.__new__(vm_bench.AgentWire)
+        qemu.wire.buf = b""
+        host, guest = socket.socketpair()
+        with host, guest:
+            qemu.wire.sock = host
+            commands = []
+
+            def run(command, deadline):
+                commands.append(command)
+                if len(commands) != 1:
+                    return qemu.run("echo display", deadline)
+                try:
+                    return qemu.run("echo desktop", 0)  # the first workload reached its reply deadline
+                finally:
+                    reply = base64.b64encode(b"BVBENCH desktop-width 1280 px")
+                    guest.sendall(b"OUT 0 " + reply + b"\n")  # arrives after the deadline
+
+            engine.run = run
+            with mock.patch.dict(BOOT_ARGS, desktop_mode="native", display=True, resize=None):
+                boot = self.boot(engine)
+        self.assertTrue(boot["clean_exit"])
+        self.assertEqual(len(commands), 1, f"unexpected later results: {boot['bench']}")
+        self.assertEqual(boot["bench"], {})
+        self.assertIn("QEMU agent reply was lost", boot["invalid"])
+
+    def test_old_qemu_reply_timeout_cannot_supply_scores(self):
+        def old_receipt(engine):
+            return {"identity": {"engine": engine}, "boots": [
+                dict(boot=1, errors=[], bench={}),
+                dict(boot=2, clean_exit=True, errors=["desktop-mode: TimeoutError: no reply for: echo desktop"],
+                     bench={"desktop-width": 1280}),
+                dict(boot=3, clean_exit=True, errors=[], bench={"desktop-width": 1920}),
+            ]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            for engine, expected in (("qemu", [1920]), ("bridgevm", [1280, 1920])):
+                with self.subTest(engine=engine):
+                    path.write_text(vm_bench.json.dumps(old_receipt(engine)))
+                    scores = vm_bench.summary(str(path))
+                    self.assertEqual(scores["samples"]["desktop-width"], expected)
+                    self.assertEqual(len(scores["invalid"]), int(engine == "qemu"))
 
     def test_a_guard_with_no_answer_ends_the_boot_invalid_through_its_shutdown(self):
         # A late guard reply would stay in QEMU's agent stream and become the next command's output.
