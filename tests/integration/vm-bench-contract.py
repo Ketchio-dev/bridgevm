@@ -603,6 +603,25 @@ class VmBenchContract(unittest.TestCase):
             vm_bench.main()
         self.assertEqual(run.call_args.args[0].only, argv[-1])
 
+    def test_empty_campaigns_fail_before_clone_or_boot(self):
+        base = ["vm_bench.py", "run", "--engine", "qemu", "--disk", "d", "--vars", "v", "--out", "o"]
+        for flags, message in ((["--boots", "0"], "--boots must be at least 1"),
+                               (["--only", "net-download"], "net-download requires --net"),
+                               (["--only", ","], "--only must name a workload"),
+                               (["--skip-suite", "--only", "process-spawn"], "--only cannot be used with --skip-suite")):
+            with self.subTest(flags=flags), mock.patch.object(sys, "argv", base + flags), \
+                    mock.patch.object(vm_bench, "run") as run, mock.patch.object(vm_bench.signal, "signal"), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as status:
+                    vm_bench.main()
+                self.assertEqual(status.exception.code, 2)
+                self.assertIn(message, err.getvalue())
+                run.assert_not_called()
+        with mock.patch.object(sys, "argv", base + ["--boots", "1", "--net", "--only", "net-download"]), \
+                mock.patch.object(vm_bench, "run") as run, mock.patch.object(vm_bench.signal, "signal"):
+            vm_bench.main()
+        self.assertEqual(run.call_args.args[0].only, "net-download")
+
     def test_guest_off_is_the_power_off_line_the_probe_prints_before_persisting_media(self):
         runtime = (ROOT / "crates/bridgevm-hvf/examples/hvf_gic_boot_probe/probe_runtime.rs").read_text()
         printed = runtime.find(f'println!("{GUEST_OFF}");')
