@@ -84,6 +84,39 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertNil(file.portForwards)
     }
 
+    func testSecondSettingsSheetUsesLatestMacFolderWhenEditingWindowsDestination() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config()
+        saved.sharedFolderHostPath = f.root.appendingPathComponent("First").path
+        saved.sharedFolderGuestPath = "C:\\shared"
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let first = HvfVMSettingsDraft(session: session)
+        let second = HvfVMSettingsDraft(session: session)
+        let editing = HvfVMSettingsDraft(session: session)
+        editing.guest = "C:\\unfinished"
+
+        let newHost = f.root.appendingPathComponent("Second").path
+        first.host = newHost
+        XCTAssertTrue(first.finish())
+        XCTAssertTrue(second.commitShare(), "Focusing and leaving the unedited field must not save")
+        XCTAssertEqual(second.host, newHost)
+        editing.refreshShare()
+        XCTAssertEqual(editing.guest, "C:\\unfinished", "Don’t erase a draft while the user is still editing")
+        XCTAssertFalse(editing.commitShare(), "An edit started before the other save must not restore the old folder")
+        XCTAssertNotNil(editing.shareMessage)
+        XCTAssertEqual(editing.host, newHost)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).sharedFolderGuestPath, "C:\\shared")
+
+        second.guest = "C:\\work"
+        XCTAssertTrue(second.finish())
+        let file = try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug)
+        XCTAssertEqual(file.sharedFolderHostPath, newHost)
+        XCTAssertEqual(file.sharedFolderGuestPath, "C:\\work")
+    }
+
     func testInvalidPortForwardKeepsSettingsOpenOnlyWhileNetworkingIsOn() throws {
         let f = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { f.clean() }

@@ -26,9 +26,30 @@ final class HvfVMSettingsDraft: ObservableObject {
         guest = session.config.shareGuestDir ?? "C:\\bridgevm-share"
         forwards = HvfPortForwards.text(session.config.portForwards)
         savedForwards = HvfPortForwards.text(session.config.portForwards)
-        savedShare = session.config.shareHostDir.map {
-            HvfSharedFolderSelection(hostPath: $0, guestPath: session.config.shareGuestDir ?? "")
-        }
+        savedShare = Self.sharedFolder(in: session.config)
+    }
+
+    var currentShare: HvfSharedFolderSelection? { Self.sharedFolder(in: session.config) }
+
+    private static func sharedFolder(in config: HvfEngineConfig) -> HvfSharedFolderSelection? {
+        config.shareHostDir.map { HvfSharedFolderSelection(hostPath: $0, guestPath: config.shareGuestDir ?? "") }
+    }
+
+    private var shareSelection: HvfSharedFolderSelection? {
+        shareEnabled ? HvfSharedFolderSelection(hostPath: host, guestPath: guest) : nil
+    }
+
+    func refreshShare() {
+        guard shareSelection == savedShare, currentShare != savedShare else { return }
+        showShare(currentShare)
+        shareMessage = nil
+    }
+
+    private func showShare(_ selection: HvfSharedFolderSelection?) {
+        savedShare = selection
+        shareEnabled = selection != nil
+        host = selection?.hostPath ?? ""
+        guest = selection?.guestPath ?? "C:\\bridgevm-share"
     }
 
     func refreshName() {
@@ -62,11 +83,22 @@ final class HvfVMSettingsDraft: ObservableObject {
     }
 
     @discardableResult func commitShare() -> Bool {
-        let selection = shareEnabled ? HvfSharedFolderSelection(hostPath: host, guestPath: guest) : nil
+        refreshShare()
+        let selection = shareSelection
         guard selection != savedShare else { shareMessage = nil; return true }
+        let current = currentShare
+        if current != savedShare {
+            // A focus change or dismissal can submit the pair. Never save a draft based on a stale pair.
+            showShare(current)
+            guard current != selection else { shareMessage = nil; return true }
+            shareMessage = "Another window changed the shared folder. Check the current settings, then make your edit again."
+            return false
+        }
         let result = session.applySharedFolderSelection(selection)
         shareMessage = result.message
-        if result.message == nil { savedShare = result.selection }
+        // A write can land even if its durability could not be confirmed. Keep the warning, but do
+        // not mistake our own published selection for a change from another window on the next edit.
+        if result.selection == selection { savedShare = selection }
         return result.message == nil
     }
 

@@ -37,6 +37,43 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertTrue(nameFieldIsVisible())
     }
 
+    func testOpenSharingFieldFollowsAnotherSettingsSave() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config()
+        saved.sharedFolderHostPath = f.root.appendingPathComponent("Before").path
+        saved.sharedFolderGuestPath = "C:\\share"
+        f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        var sheet = HvfVMSettingsSheet(session: session)
+        sheet.captureHeight = 2400
+        let host = NSHostingView(rootView: sheet)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 2400),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+
+        func shownHost() -> String? {
+            FirstRunOptionalRecoveryFixture.fields(host).first { $0.stringValue.hasPrefix(f.root.path + "/") }?.stringValue
+        }
+        func waitForHost(_ expected: String?, line: UInt = #line) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while shownHost() != expected && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+                host.layoutSubtreeIfNeeded()
+            }
+            XCTAssertEqual(shownHost(), expected, line: line)
+        }
+        try await waitForHost(saved.sharedFolderHostPath)
+        let other = HvfVMSettingsDraft(session: session)
+        let newHost = f.root.appendingPathComponent("After").path
+        other.host = newHost
+        XCTAssertTrue(other.finish())
+        try await waitForHost(newHost)
+    }
+
     func testOffscreenSettingsCaptures() async throws {
         guard let output = ProcessInfo.processInfo.environment["BRIDGEVM_SETTINGS_SHEET_OUTPUT"] else {
             throw XCTSkip("Opt-in offscreen settings capture")
