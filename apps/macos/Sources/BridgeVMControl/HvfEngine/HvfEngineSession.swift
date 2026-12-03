@@ -812,7 +812,10 @@ extension HvfEngineSession {
             config.clipboardSync = enabled
             return (enabled, nil)
         }
-        let message = saveClipboardSyncPreference(enabled, publish: publish)
+        // Through saveNow, so a live choice whose save at the stop failed can't come back at the next stop.
+        let message = HvfHostSettingLiveSave.saveNow("Share clipboard", session: self, publish: publish) {
+            $0.clipboardSyncEnabled = enabled ? nil : false
+        }
         return (config.libraryContext?.config.clipboardSyncEnabled ?? true, message)
     }
 
