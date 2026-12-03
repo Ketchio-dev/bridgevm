@@ -1010,9 +1010,20 @@ def main() -> None:
     c.add_argument("a")
     c.add_argument("b")
     args = parser.parse_args()
-    unknown = set((getattr(args, "only", None) or "").split(",")) - {n for n, _ in SUITE} - {"net-download", ""}
-    if unknown:  # a typo would boot every VM of a campaign and measure nothing
-        parser.error(f"--only: unknown tests {sorted(unknown)}; known: {[n for n, _ in SUITE] + ['net-download']}")
+    if args.mode == "run":
+        if args.boots < 1:
+            parser.error("--boots must be at least 1")
+        if args.only is not None:
+            selected = set(args.only.split(",")) - {""}
+            known = [n for n, _ in SUITE] + ["net-download"]
+            if args.skip_suite:
+                parser.error("--only cannot be used with --skip-suite")
+            if not selected:
+                parser.error("--only must name a workload")
+            if unknown := selected - set(known):
+                parser.error(f"--only: unknown tests {sorted(unknown)}; known: {known}")
+            if "net-download" in selected and not args.net:
+                parser.error("--only: net-download requires --net")
     if getattr(args, "resize", None):
         if not re.fullmatch(r"[1-9]\d*x[1-9]\d*(@[1-9]\d*)?", args.resize):
             parser.error(f"--resize: expected WxH or WxH@P, got {args.resize!r}")
