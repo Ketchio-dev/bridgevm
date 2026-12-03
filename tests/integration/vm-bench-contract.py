@@ -455,6 +455,21 @@ class VmBenchContract(unittest.TestCase):
                 self.assertEqual(record["errors"][0], f"overlap guard before {window}: no answer")
                 self.assertNotIn("boot: ", " ".join(record["errors"]))
 
+    def test_failed_guest_guard_commands_cannot_admit_a_boot(self):
+        cases = (
+            (dict(overlap_guard=True), "BVGUARD pids=", "overlap guard"),
+            (dict(guest_dns_block=True), "BVDNS adapters=1 5/2=127.0.0.1 5/23=::1", "guest DNS block"),
+        )
+        for options, marker, guard in cases:
+            with self.subTest(guard=guard), mock.patch.dict(BOOT_ARGS, **options):
+                engine = CleanShutdown()
+                engine.run = mock.Mock(return_value=(7, marker + "\ncommand failed"))
+                record = self.boot(engine)
+                self.assertTrue(record["clean_exit"])
+                self.assertIn(guard, record.get("invalid", ""))
+                self.assertTrue(any("exit=7" in error for error in record["errors"]))
+                engine.run.assert_called_once()
+
     def test_the_guest_dns_block_marks_a_boot_whose_guest_keeps_a_dns_server_invalid(self):
         net = "BVNET rx=10 tx=5"
         for dns, invalid in (("BVDNS adapters=1 5/2=127.0.0.1 5/23=::1", None),
