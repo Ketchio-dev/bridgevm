@@ -85,6 +85,27 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
                        "The completed reinstall needs Restart Now, not another Install Driver offer.")
     }
 
+    func testDriverInstalledFromSettingsShowsRestartAfterDismissingTheInstallOffer() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config("dismissed-install-offer")
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.serviceStarted = true
+        defer { session.markStopped() }
+        XCTAssertEqual(session.displayDriverNotice, .install)
+        session.displayDriverNoticeDismissed = true
+        XCTAssertNil(session.displayDriverNotice)
+
+        // The Settings button uses this same completion after installing the driver.
+        HvfDisplayDriverFlag.record(session)
+        XCTAssertEqual(session.displayDriverNotice, .restart)
+        session.displayDriverNoticeDismissed = true
+        XCTAssertNil(session.displayDriverNotice, "The new restart notice is still dismissible")
+    }
+
     func testDisplayAdapterFieldParser() {
         XCTAssertEqual(HvfDisplayDriverNotice.virtio(in: "BVDISPLAY target=1600x900 virtio=none result=-2"), .some(.none))
         XCTAssertEqual(HvfDisplayDriverNotice.virtio(in: "BVDISPLAY target=1600x900 virtio=found result=0"), .found)
