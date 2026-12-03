@@ -77,6 +77,7 @@ struct HvfVMSettingsSheet: View {
         .accessibilityIdentifier("bridgevm.runtime.settings")
         .onAppear(perform: draft.didAppear)
         .onChange(of: session.config.libraryContext?.config.name) { draft.refreshName() }
+        .onChange(of: draft.currentShare) { draft.refreshShare() }
         .onDisappear(perform: draft.didDisappear)
         .interactiveDismissDisabled()
     }
