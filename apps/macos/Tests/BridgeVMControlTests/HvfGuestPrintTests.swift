@@ -328,6 +328,30 @@ final class HvfGuestPrintTests: XCTestCase {
         }
     }
 
+    /// Printing turned off while Windows runs: the "couldn't add the printer" advice no longer applies.
+    func testTurningPrintingOffClearsThePrinterFailedNotice() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let (session, _, library, saved) = try session(fixture)
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        session.handle(.commandOutput(label: "PRINTWATCH", body: "BVPRINT printer=failed detail=The specified driver does not exist."))
+        XCTAssertEqual(session.printNotice.shown, .printerFailed)
+        XCTAssertTrue(session.applyPrintToggle(false) == (false, nil))
+        session.handle(.commandOutput(label: "PRINTWATCH off", body: "BVPRINT printer=absent"))
+        XCTAssertNil(session.printNotice.shown)
+        // A removal that fails is still said.
+        session.handle(.commandOutput(label: "PRINTWATCH off", body: "BVPRINT printer=remove-failed detail=x"))
+        XCTAssertEqual(session.printNotice.shown, .notRemoved)
+        // The choice made while Windows ran is saved at the stop.
+        session.connectionState = .stopped
+        session.markStopped()
+        XCTAssertEqual(library.latestConfiguration(for: saved).printToMac, false)
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
+    }
+
     /// On (the default): every agent start sends PRINTWATCH. Turned off: PRINTWATCH off once per app session, and
     /// no job opens. On again: PRINTWATCH.
     func testAgentStartWatchesByDefaultAndRemovesThePrinterOnceWhenTurnedOff() throws {
