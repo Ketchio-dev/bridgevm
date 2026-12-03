@@ -15,6 +15,18 @@ final class HvfModifierChordResolverTests: XCTestCase {
                                        modifiers: modifiers, mapping: mapping)
     }
 
+    /// ⌥⌦ deletes the next word on a Mac, the mirror of ⌥⌫; Windows' Ctrl+Delete does that, Alt+Delete nothing.
+    func testMacLikeOptionForwardDeleteDeletesTheNextWord() throws {
+        XCTAssertEqual(chord(0x75, "\u{f728}", .option, mac), .key("ctrl+delete"))
+        XCTAssertEqual(chord(0x75, "\u{f728}", [.option, .shift], mac), .key("alt+shift+delete"), "exact modifiers only")
+        XCTAssertEqual(chord(0x75, "\u{f728}", .option, windows), .key("alt+delete"), "Windows key mode stays literal")
+        // The real event: Fn+Option+Delete on a laptop keyboard.
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [.option, .function], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{f728}", charactersIgnoringModifiers: "\u{f728}", isARepeat: false, keyCode: 0x75))
+        XCTAssertEqual(HvfHostKeyCommand.resolve(event: event, mapping: mac), .key("ctrl+delete"))
+    }
+
     /// keyCode, charactersIgnoringModifiers, modifiers, Mac-like action, Windows-key action.
     func testCommandMapsToCtrlOrTheWindowsKeyByMode() {
         let rows: [(UInt16, String, EventModifiers, String, String)] = [

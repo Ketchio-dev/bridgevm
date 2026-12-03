@@ -60,6 +60,7 @@ extension HvfHostKeyCommand {
         "cmd+shift+left": "shift+home", "cmd+shift+right": "shift+end",
         "cmd+shift+up": "ctrl+shift+home", "cmd+shift+down": "ctrl+shift+end",
         "opt+left": "ctrl+left", "opt+right": "ctrl+right", "opt+backspace": "ctrl+backspace",
+        "opt+delete": "ctrl+delete",
         "opt+shift+left": "ctrl+shift+left", "opt+shift+right": "ctrl+shift+right"
     ]
 
