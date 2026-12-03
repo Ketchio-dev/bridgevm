@@ -34,4 +34,17 @@ final class HvfAudioNoticeTests: XCTestCase {
         session.resetObservedRuntimeState(clearEvents: true)
         XCTAssertNil(session.audioNotice.text, "a new run starts afresh")
     }
+    /// The notice asks for a restart. Product runs recreate the VMM process at a Windows restart, which
+    /// opens sound and the microphone again, so their notices go; an in-process reboot keeps them.
+    func testAWindowsRestartThatRecreatesTheVMMClearsTheAudioNotice() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture()
+        defer { f.clean() }
+        let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
+        let off = "HDA CoreAudio output: off for this run, the Mac's audio output did not start (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); Windows runs without sound, restart the VM to try again"
+        for event in BvAgentEvent.parse(lines: [off, "PSCI SYSTEM_RESET: reboot 1/8"]) { session.handle(event) }
+        XCTAssertNotNil(session.audioNotice.text, "an in-process reboot does not reopen the Mac output")
+        let next = [HvfGuestResetRecord.processRecreation + "\r", "HDA CoreAudio output: s16le 48000 Hz stereo, enabled"]
+        for event in BvAgentEvent.parse(lines: next) { session.handle(event) }
+        XCTAssertNil(session.audioNotice.text)
+    }
 }
