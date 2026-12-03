@@ -517,8 +517,6 @@ final class HvfEngineSession: ObservableObject {
         if guiStartCleanupOnly { pollGUIStartCleanup(); return }
         let logURL = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log")
         let lines = tailReader.readNewLines(from: logURL)
-        if lines.contains(where: { $0.hasPrefix("BVGUESTTOOLS failed") }) { guestToolsMessage = HvfGuestTools.failed }
-        else if lines.contains(where: { $0.hasPrefix("BVGUESTTOOLS attached") }) { guestToolsMessage = HvfGuestTools.attached }
         finishLegacyPaste(lines: lines)
         answerGuestCaret(lines: lines)
         for event in agentEvents.parse(lines) {

@@ -37,6 +37,10 @@ extension HvfEngineSession {
             serviceStarted = false
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale
             ownedController?.guestServiceLost()
+        case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
+            guestToolsMessage = HvfGuestTools.failed
+        case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS attached"):
+            guestToolsMessage = HvfGuestTools.attached
         case let .unknown(line) where line.hasPrefix(Self.resetAcknowledgement):
             resetAcknowledged()
         case let .unknown(line) where line.hasPrefix("BVPAUSE "):
