@@ -214,10 +214,12 @@ class BridgeVM(Engine):
             cmd += ["--display-export-ms", "100", "--ramfb-display-export-ms", "33",
                     "--display-export-fb", str(self.display_fb)]
         epoch = calendar.timegm(time.strptime(self.args.guest_date, "%Y-%m-%dT%H:%M:%S"))
-        env = dict(os.environ, BRIDGEVM_PREBUILT_PROBE=str(self.args.probe), BRIDGEVM_GUEST_RTC_EPOCH=str(epoch))
+        env = dict(os.environ)
         if self.args.audio:  # the HDA device without a host sink: silent on the host
             env["BRIDGEVM_HDA"] = "1"
         env.update(item.split("=", 1) for item in self.args.bvm_env)
+        # The receipt identifies the staged binary and configured guest date, not caller overrides.
+        env.update(BRIDGEVM_PREBUILT_PROBE=str(self.args.probe), BRIDGEVM_GUEST_RTC_EPOCH=str(epoch))
         with open(boot_dir / "runner.log", "w") as runner_log:
             self.t0 = time.monotonic()
             self.proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=runner_log, stderr=subprocess.STDOUT,
@@ -1011,7 +1013,7 @@ def main() -> None:
     r.add_argument("--ready-timeout", type=float, default=600)
     r.add_argument("--keep-media", action="store_true")
     r.add_argument("--bvm-env", action="append", default=[], metavar="KEY=VALUE",
-                   help="extra BridgeVM probe environment forwarded by the runner (experiments)")
+                   help="extra BridgeVM probe environment (use --probe and --guest-date for campaign identity)")
     # The canonical images' account passwords expire after their preparation date.
     r.add_argument("--guest-date", default="2026-08-01T00:00:00", help="guest RTC start, UTC")
     c = sub.add_parser("compare")

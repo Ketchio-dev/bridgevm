@@ -582,6 +582,39 @@ class VmBenchContract(unittest.TestCase):
         for path in paths + [launched["env"]["BRIDGEVM_PREBUILT_PROBE"]]:
             self.assertTrue(Path(path).is_absolute(), path)
 
+    def test_bench_runner_uses_the_staged_probe_and_date_in_its_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            original = root / "probe"
+            original.write_bytes(b"chosen probe")
+            other = root / "other"
+            other.write_bytes(b"different probe")
+            out = root / "run"
+            args = types.SimpleNamespace(engine="bridgevm", out=out, probe=original, disk=root / "disk",
+                                         vars=root / "vars", boots=1, net=False, keep_media=False,
+                                         cpus=4, ram_mib=6144, boot_timer_ms=60000, no_xhci=False,
+                                         display=False, audio=False, guest_date="2026-08-01T00:00:00",
+                                         bvm_env=[f"BRIDGEVM_PREBUILT_PROBE={other}", "BRIDGEVM_GUEST_RTC_EPOCH=0",
+                                                  "BRIDGEVM_NVME_UNLOCKED_IO=1"])
+
+            def launch(engine, boot_dir, _args):
+                engine.start(boot_dir)
+                return {"boot": 1}
+
+            with mock.patch.object(vm_bench, "identity", return_value={"engine": "bridgevm"}), \
+                    mock.patch.object(vm_bench, "clone"), mock.patch.object(vm_bench.subprocess, "run"), \
+                    mock.patch.object(vm_bench, "one_boot", side_effect=launch), \
+                    mock.patch.object(vm_bench.subprocess, "Popen") as popen:
+                vm_bench.run(args)
+            env = popen.call_args.kwargs["env"]
+            receipt = vm_bench.json.loads((out / "results.json").read_text())
+            launched = Path(env["BRIDGEVM_PREBUILT_PROBE"])
+            self.assertEqual(vm_bench.hashlib.sha256(launched.read_bytes()).hexdigest(),
+                             receipt["identity"]["probe_sha256"])
+            self.assertEqual(launched, out.resolve() / "bin/hvf_gic_boot_probe")
+            self.assertEqual(env["BRIDGEVM_GUEST_RTC_EPOCH"], "1785542400")
+            self.assertEqual(env["BRIDGEVM_NVME_UNLOCKED_IO"], "1")
+
     def test_interrupted_receipt_write_keeps_the_previous_boot_readable(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             out = Path(tmp) / "run"
