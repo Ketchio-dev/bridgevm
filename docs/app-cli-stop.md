@@ -48,7 +48,8 @@ cancel an admitted stop. The app keeps the newest 256 finished operation records
 for status queries; operations still in progress are always kept. Restarting the
 app does not restore old operation tickets. A refused stop prints one plain
 sentence saying why and what to do (for example that the VM is not running in
-the app, or that the app only observes it).
+the app, that the app is still preparing to start it, or that the app only
+observes it).
 
 The JSON result includes `schema`, `scope`, `vmID`, `libraryPath`, `target`,
 `operationID`, `complete`, `observation`, and `unavailableReason`; absent optional

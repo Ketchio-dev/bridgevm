@@ -15,7 +15,9 @@ extension LibraryModel {
             if let accepted, let requestedConfigurationIdentity {
                 match = accepted == requestedConfigurationIdentity ? .same : .different
             } else { match = .unknown }
-            return record.session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
+            var status = record.session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
+            if record.session.hasPendingRuntimeStart { status.pendingStart = true }
+            return status
         }
     }
 }

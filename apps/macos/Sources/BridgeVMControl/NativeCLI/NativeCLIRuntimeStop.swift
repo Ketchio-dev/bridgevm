@@ -43,6 +43,9 @@ struct NativeCLIRuntimeStop: Encodable {
 
     static func selectTarget(_ status: NativeRuntimeResponse) throws -> NativeRuntimeStopTarget {
         let active = status.sessions.filter { $0.ownership == .owned }
+        if active.isEmpty, status.sessions.contains(where: { $0.pendingStart == true }) {
+            throw NativeRuntimeStopRefused.startPending
+        }
         if active.isEmpty, status.sessions.contains(where: { $0.ownership == .attachedObservation }) {
             throw NativeRuntimeStopRefused.unsupportedRuntime
         }
@@ -63,6 +66,9 @@ extension NativeCLIRuntimeStop {
     var text: String {
         if unavailableReason == NativeRuntimeStopRefused.targetUnavailable.reason {
             return "\(vmID) isn’t running in BridgeVM, so there was nothing to stop.\n"
+        }
+        if unavailableReason == NativeRuntimeStopRefused.startPending.reason {
+            return NativeRuntimeStopRefused.startPending.reason + "\n"
         }
         var lines = [complete ? "Stopped \(vmID)." : "Couldn’t confirm that \(vmID) stopped."]
         if !complete, let status = observation?.phase.cliStatus { lines.append("Status: \(status)") }

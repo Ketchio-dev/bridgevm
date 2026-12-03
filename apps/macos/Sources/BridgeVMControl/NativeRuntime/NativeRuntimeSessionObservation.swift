@@ -26,4 +26,6 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     let ownedProcess: NativeRuntimeProcessObservation?
     let lastOwnedExit: NativeRuntimeExitObservation?
     let graphicsMode: GraphicsMode?
+    /// True while the app prepares a start (e.g. waits on a keychain prompt); omitted otherwise and by older apps.
+    var pendingStart: Bool? = nil
 }
