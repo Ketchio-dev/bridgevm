@@ -152,7 +152,7 @@ enum HvfWindowsSnapshotCommand {
 
     /// Create already hashed both members into the manifest; restore verifies them before use.
     static func nameCreated(_ plan: Plan) -> String? {
-        if let name = plan.name, !name.isEmpty {
+        if let name = plan.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             do {
                 try name.write(to: HvfWindowsSnapshotStore.nameFile(plan.snapshot), atomically: true, encoding: .utf8)
             } catch {

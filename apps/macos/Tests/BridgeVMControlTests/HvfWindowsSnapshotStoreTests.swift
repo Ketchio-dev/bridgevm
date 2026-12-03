@@ -74,6 +74,25 @@ final class HvfWindowsSnapshotStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: moved.appendingPathComponent("latest.snapshot").path))
     }
 
+    /// A name of spaces only (an accidental space) lists under the date, not as a blank title.
+    func testWhitespaceOnlyNameIsListedUnderItsDate() throws {
+        let bundle = temporaryBundle(); defer { try? FileManager.default.removeItem(at: bundle) }
+        let snapshot = try entry(bundle, "20261204-100000.snapshot", date: 0)
+        let plan = HvfWindowsSnapshotCommand.Plan(executable: URL(fileURLWithPath: "/usr/bin/false"),
+            disk: bundle.appendingPathComponent("disks/hvf-target.raw"),
+            vars: bundle.appendingPathComponent("metadata/hvf-vars.fd"),
+            snapshot: snapshot, vmID: "test", name: "  ")
+        XCTAssertNil(HvfWindowsSnapshotCommand.nameCreated(plan))
+        let listed = try XCTUnwrap(Store.list(bundle: bundle).first)
+        XCTAssertNil(listed.name)
+        XCTAssertEqual(listed.label, HvfWindowsSnapshotModel.dateText(listed.date))
+        // One saved before this fix still lists under its date; a real name keeps its words.
+        try " \n".write(to: Store.nameFile(snapshot), atomically: true, encoding: .utf8)
+        XCTAssertNil(try XCTUnwrap(Store.list(bundle: bundle).first).name)
+        try " Before update ".write(to: Store.nameFile(snapshot), atomically: true, encoding: .utf8)
+        XCTAssertEqual(try XCTUnwrap(Store.list(bundle: bundle).first).name, "Before update")
+    }
+
     private func temporaryBundle() -> URL {
         FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("snapshot-store-\(UUID())")
     }
