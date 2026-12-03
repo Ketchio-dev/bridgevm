@@ -505,17 +505,19 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0) -> dict:
     return out
 
 
-def resize_display(engine: Engine, record: dict, request: str) -> None:
-    """--resize: the requested guest mode (and scale) must apply before the display test; a mode or scale that did
-    not apply is an error in the record. Then 5 s for Windows' repaint at the new size."""
+def resize_display(engine: Engine, record: dict, request: str) -> bool:
+    """Confirm the requested mode and scale before scoring the display, then wait for Windows to repaint."""
     mode, _, scale = request.partition("@")
     seen = engine.resize(request, time.monotonic() + 120)
     record["resize"] = seen
     if not re.search(rf" after={mode} .*result=0$", seen.get("display", "")):
         record["errors"].append(f"resize {request}: mode not applied: {seen.get('display', 'no BVDISPLAY')}"[:300])
-    elif scale and not re.search(rf" after={scale} .*result=0$", seen.get("dpi", "")):
+        return False
+    if scale and not re.search(rf" after={scale} .*result=0$", seen.get("dpi", "")):
         record["errors"].append(f"resize {request}: scale not applied: {seen.get('dpi', 'no BVDPI')}"[:300])
+        return False
     time.sleep(5)
+    return True
 
 
 def display_test(engine: Engine, record: dict) -> None:
@@ -661,9 +663,8 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
                     record["errors"].append(f"audio: {type(error).__name__}: {error}")
             if args.display:
                 try:
-                    if args.resize:
-                        resize_display(engine, record, args.resize)
-                    display_test(engine, record)
+                    if not args.resize or resize_display(engine, record, args.resize):
+                        display_test(engine, record)
                 except (TimeoutError, RuntimeError, ConnectionError, OSError) as error:
                     record["errors"].append(f"display: {type(error).__name__}: {error}")
             if args.shutdown_diag:  # how the previous shutdown of this disk spent its time (guest's own log)
@@ -869,6 +870,12 @@ def summary(path: str) -> dict:
         if any(error.startswith("agent rtt: exit=") for error in boot["errors"]):
             for metric in ("agent-cmd-hz", "agent-rtt-p50", "agent-rtt-p95"):
                 boot["bench"].pop(metric, None)
+        # Before resize was required, the display workload could run at the wrong mode or scale.
+        if any(error.startswith("resize ") for error in boot["errors"]):
+            boot["bench"].pop("guest-render-fps", None)
+            for metric in list(boot["bench"]):
+                if metric.startswith("display-"):
+                    del boot["bench"][metric]
         # Existing receipts may have collected a rate without validating the payload.
         if not verified_download(boot["bench"]):
             boot["bench"].pop("net-download", None)

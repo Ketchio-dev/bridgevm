@@ -178,6 +178,41 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(record["bench"], {})
         self.assertIn("display: exit=2", record["errors"][0])
 
+    def test_display_scores_require_the_requested_resize_to_apply(self):
+        engine = CleanShutdown()
+        engine.run = mock.Mock(return_value=(0, "BVBENCH guest-render-fps 60.0 fps"))
+        mode = "BVDISPLAY target=1920x1080 before=1280x800 after=1920x1080 result=0"
+        scale = "BVDPI target=150 before=100 after=150 result=0"
+        for receipt, error in (
+            ({"display": mode.replace("after=1920x1080", "after=1280x800")}, "mode not applied"),
+            ({"display": mode, "dpi": scale.replace("after=150", "after=100")}, "scale not applied"),
+            ({"display": mode, "dpi": scale}, None),
+        ):
+            with self.subTest(error=error):
+                engine.resize = mock.Mock(return_value=receipt)
+                engine.run.reset_mock()
+                with mock.patch.dict(BOOT_ARGS, display=True, resize="1920x1080@150"):
+                    boot = self.boot(engine)
+                self.assertTrue(boot["clean_exit"])
+                self.assertEqual(boot["resize"], receipt)
+                if error is None:
+                    engine.run.assert_called_once()
+                    self.assertEqual(boot["bench"], {"guest-render-fps": 60.0})
+                    self.assertFalse(boot["errors"])
+                else:
+                    engine.run.assert_not_called()
+                    self.assertEqual(boot["bench"], {})
+                    self.assertIn(error, boot["errors"][0])
+
+                    # Old receipts scored the display anyway; preserve independent pointer/boot data.
+                    boot["bench"] = {"guest-render-fps": 60.0, "display-fps": 60.0, "display-frame-ms-p95": 16.7,
+                                     "pointer-display-fps": 30.0}
+                    with tempfile.TemporaryDirectory() as tmp:
+                        result = Path(tmp) / "results.json"
+                        result.write_text(vm_bench.json.dumps({"identity": {"engine": "mock"}, "boots": [boot]}))
+                        self.assertEqual(vm_bench.summary(str(result))["median"],
+                                         {"ready_wall_ms": 1, "shutdown_ms": 0, "pointer-display-fps": 30.0})
+
     def test_agent_rtt_requires_the_full_probe_to_succeed(self):
         for replies in ([(0, "bv\r\n")] * 5, [(0, "bv\r\n"), (9, "command failed")]):
             with self.subTest(replies=replies):
