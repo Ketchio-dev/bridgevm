@@ -856,7 +856,7 @@ def stage_probe(source: Path, bin_dir: Path) -> Path:
 
 def run(args) -> None:
     out = Path(args.out).resolve()  # the BridgeVM runner starts in ROOT
-    results = {"identity": identity(args), "boots": []}
+    results = {"identity": identity(args), "planned_boots": args.boots, "boots": []}
     out.mkdir(parents=True)
     disk, vars_fd = out / "disk.raw", out / "vars.fd"
     if args.engine == "bridgevm":
@@ -884,7 +884,9 @@ def run(args) -> None:
 
 def summary(path: str) -> dict:
     data = json.loads(Path(path).read_text())
-    measured = [b for b in data["boots"] if b["boot"] > 1 or len(data["boots"]) == 1]
+    # New receipts retain the campaign's intent even if it stops after the warm-up.
+    single_boot_run = data.get("planned_boots", len(data["boots"])) == 1
+    measured = [b for b in data["boots"] if single_boot_run or b["boot"] > 1]
     for boot in measured:
         # Older receipts could record an aborted boot or unclean shutdown without setting invalid.
         if "invalid" not in boot:
