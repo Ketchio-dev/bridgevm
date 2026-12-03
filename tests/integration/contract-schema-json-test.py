@@ -3,7 +3,9 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,6 +75,19 @@ class DeviationModules(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.check()
             self.module["deviations"][0][key] = old
+
+    def test_project_check_rejects_git_redirection_before_running_fixtures(self):
+        # Run the real entry point in a disposable tree, without any of its child checks.
+        root = Path(self.tmp.name)
+        script = root / "scripts/check-project.sh"
+        script.parent.mkdir()
+        shutil.copyfile(ROOT / "scripts/check-project.sh", script)
+        env = dict(os.environ, GIT_DIR=str(root / "external.git"), GIT_WORK_TREE=str(root))
+        result = subprocess.run(["bash", str(script), "--fast"], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unset Git repository overrides", result.stderr)
+        self.assertEqual(result.stdout, "")
 
     def test_module_only_change_invalidates_capability_freshness(self):
         root = Path(self.tmp.name)
