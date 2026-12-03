@@ -302,3 +302,33 @@ fn a_guest_syn_to_the_gateway_opens_no_host_connection() {
     assert!(nat.outbound_ipv4_handler().tcp_flows.is_empty());
     assert_eq!(nat.stats().tcp_noflow_drops, 1);
 }
+
+/// The app clears its "Windows isn't accepting" notice at each live change (forwardsChanged), and the
+/// VMM keeps a rule that stays: its next refusal must say forward-unanswered again.
+#[test]
+fn a_kept_rule_says_an_unanswered_port_again_after_a_live_change() {
+    let (mut nat, port) = forwarding_nat();
+    let _first = client(port);
+    let (nat_port, nat_isn) = syn(&mut nat);
+    nat.transmit(&tcp_guest_frame(
+        GATEWAY_IP,
+        nat_port,
+        GUEST_PORT,
+        0,
+        nat_isn.wrapping_add(1),
+        TCP_FLAG_RST | TCP_FLAG_ACK,
+        &[],
+    ));
+    assert!(nat.outbound_ipv4_handler().forwards[0].unanswered);
+    let kept = PortForward {
+        host: 0,
+        guest: GUEST_PORT,
+    };
+    nat.outbound_ipv4_handler_mut().set_forwards(&[kept]);
+    assert_eq!(
+        nat.outbound_ipv4_handler().forward_host_ports(),
+        [port],
+        "kept listener"
+    );
+    assert!(!nat.outbound_ipv4_handler().forwards[0].unanswered);
+}
