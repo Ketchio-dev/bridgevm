@@ -558,13 +558,16 @@ def display_test(engine: Engine, record: dict) -> None:
         record["bench"].update(host)
 
 
-def guard_pids(engine: Engine):
-    """The agent's PowerShell children other than the guard itself, or None when the guest gives no answer."""
+def guard_pids(engine: Engine, record: dict):
+    """The agent's PowerShell children other than the guard itself, or None without a successful answer."""
     try:
-        _, text = engine.run(command_line(OVERLAP_GUARD), time.monotonic() + 60)
+        code, text = engine.run(command_line(OVERLAP_GUARD), time.monotonic() + 60)
     except (TimeoutError, RuntimeError, ConnectionError, OSError):
         return None
-    match = re.search(r"BVGUARD pids=([0-9,]*)", text)
+    if code:
+        record["errors"].append(f"overlap guard: exit={code}: {text.strip()[:200]}")
+        return None
+    match = re.search(r"^BVGUARD pids=([0-9,]*)\r?$", text, re.M)
     return None if match is None else {int(p) for p in match.group(1).split(",") if p}
 
 
@@ -582,7 +585,7 @@ def guard_lost(record: dict, window: str) -> NoAnswer:
 
 def overlap_check(engine: Engine, record: dict, baseline, window: str) -> None:
     """--overlap-guard: a guest process started after READY and still alive as `window` opens marks the boot invalid."""
-    pids = guard_pids(engine)
+    pids = guard_pids(engine, record)
     if pids is None:
         raise guard_lost(record, window)
     if pids - baseline:
@@ -593,11 +596,16 @@ def overlap_check(engine: Engine, record: dict, baseline, window: str) -> None:
 def harness_command(engine: Engine, record: dict, script: str, timeout_s: float, what: str) -> str:
     """The output of a harness command; no answer makes the boot invalid and raises NoAnswer."""
     try:
-        return engine.run(command_line(script), time.monotonic() + timeout_s)[1]
+        code, text = engine.run(command_line(script), time.monotonic() + timeout_s)
     except (TimeoutError, RuntimeError, ConnectionError, OSError) as error:
         record["errors"].append(f"{what}: no answer: {type(error).__name__}: {error}"[:300])
         record.setdefault("invalid", f"the {what} gave no answer")
         raise NoAnswer(what) from error
+    if code:
+        record["errors"].append(f"{what}: exit={code}: {text.strip()[:200]}")
+        record.setdefault("invalid", f"the {what} failed")
+        raise NoAnswer(what)
+    return text
 
 
 def dns_block(engine: Engine, record: dict) -> None:
@@ -637,7 +645,7 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
             if args.guest_dns_block:
                 dns_block(engine, record)
                 guest_net_bytes(engine, record, "ready")
-            baseline = guard_pids(engine) if args.overlap_guard else None
+            baseline = guard_pids(engine, record) if args.overlap_guard else None
             if args.overlap_guard and baseline is None:
                 raise guard_lost(record, "the settle window")
             time.sleep(args.settle_s)
