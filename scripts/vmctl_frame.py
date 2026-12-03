@@ -21,6 +21,12 @@ def capture(source, timeout=5):
             continue
         source.seek(0)
         header = source.read(64)
+        if len(header) != 64:
+            raise ValueError("Incomplete framebuffer header.")
+        # A resize can start after the first sequence read. Recheck before
+        # interpreting geometry, then again after reading the pixels.
+        if header[24:32] != sequence_bytes:
+            continue
         magic, version, width, height, stride, fourcc = struct.unpack_from("<6I", header)
         if (magic, version, fourcc) != (0x42564642, 1, 0x34325258):
             raise ValueError("Expected a version-1 XRGB8888 2D framebuffer.")
