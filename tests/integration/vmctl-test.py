@@ -230,6 +230,16 @@ class GuestTests(unittest.TestCase):
             vmctl.send_text(guest, "한🙂")
         self.assertEqual(guest.run.call_count, 2)
 
+    def test_powershell_keeps_script_directives_before_executable_code(self):
+        source = "using namespace System.Text\nparam()\n[Encoding]::UTF8.WebName\n"
+        first, second = vmctl.powershell(source), vmctl.powershell(source)
+        self.assertNotEqual(first, second, "Independent exec requests need distinct replies")
+        for command in (first, second):
+            payload = base64.b64decode(command.rsplit(" ", 1)[1]).decode("utf-16-le")
+            comment, body = payload.split("\n", 1)
+            self.assertTrue(comment.startswith("# vmctl "))
+            self.assertEqual(body, source)
+
     def test_oversize_shell_source_is_rejected_before_sending(self):
         with self.assertRaisesRegex(vmctl.ControlError, "cmd.exe limit"):
             vmctl.powershell("Write-Output '" + "x" * 5000 + "'")
