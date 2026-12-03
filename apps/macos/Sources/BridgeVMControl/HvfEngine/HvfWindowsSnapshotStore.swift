@@ -31,8 +31,8 @@ enum HvfWindowsSnapshotStore {
                     .resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
             let date = timestamp(url.lastPathComponent) ?? manifestDate
             let sidecar = nameFile(url)
-            let name = HvfWindowsSnapshotCommand.regularFile(sidecar)
-                ? try? String(contentsOf: sidecar, encoding: .utf8) : nil
+            let name = (HvfWindowsSnapshotCommand.regularFile(sidecar)
+                ? try? String(contentsOf: sidecar, encoding: .utf8) : nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return Entry(url: url, date: date, name: name?.isEmpty == false ? name : nil)
         }.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
     }
