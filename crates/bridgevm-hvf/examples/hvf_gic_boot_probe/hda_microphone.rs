@@ -282,10 +282,10 @@ fn supervise(
         if control.input_changed.swap(false, Ordering::AcqRel) {
             // The ring takes one producer: the old queue stops and is disposed,
             // its callbacks ended, before a new one opens on the new default.
+            // `reported` stays: a new input that opens says so, which clears the app's notice.
             input = None;
             idle_since = None;
             tried = false;
-            reported = false;
         }
         // A paused VM captures nothing, so it lets go of the Mac microphone like an idle guest
         // (the orange indicator goes off); the capture opens again on resume. Nothing wakes this
