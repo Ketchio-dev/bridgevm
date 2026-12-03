@@ -191,8 +191,9 @@ extension HvfEngineSession {
             if output.contains(HvfGuestPrint.removeFailed) {
                 printOffSent = false
                 printNotice.show(.notRemoved)
-            } else if printNotice.shown == .notRemoved, output.contains("BVPRINT printer=") {
-                printNotice.show(nil) // removed, or already absent
+            } else if printNotice.shown == .notRemoved || printNotice.shown == .printerFailed,
+                      output.contains("BVPRINT printer=") {
+                printNotice.show(nil) // removed, or already absent; a failed setup no longer matters
             }
             return
         }
