@@ -20,6 +20,7 @@ fn udp_flow(port: u16) -> (UdpFlowKey, UdpFlow) {
             last_activity: 0,
             readable: true,
             watched: false,
+            dns_unanswered: 0,
         },
     )
 }

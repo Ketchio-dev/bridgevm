@@ -34,6 +34,7 @@ fn a_udp_reply_over_the_mtu_reaches_the_guest_whole_as_ipv4_fragments() {
         last_activity: 0,
         readable: true,
         watched: false,
+        dns_unanswered: 0,
     };
     handler.udp_flows.insert(key, flow);
     let mut queue = VecDeque::new();
