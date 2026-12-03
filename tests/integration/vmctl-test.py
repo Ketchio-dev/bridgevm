@@ -50,6 +50,24 @@ class FrameTests(unittest.TestCase):
         _, result = capture(ChangingFrame(frame()))
         self.assertEqual(result["sequence"], 4)
 
+    def test_retries_transient_geometry_during_resize(self):
+        class ResizingFrame(io.BytesIO):
+            changed = False
+
+            def read(self, count=-1):
+                if self.tell() == 0 and not self.changed:
+                    self.changed = True
+                    # The writer changed the width before the reader saw the matching stride.
+                    mixed = bytearray(frame(sequence=3))
+                    struct.pack_into("<I", mixed, 8, 4)
+                    self.write(frame(sequence=4))
+                    self.seek(64)
+                    return mixed[:64]
+                return super().read(count)
+
+        _, result = capture(ResizingFrame(frame()))
+        self.assertEqual(result["sequence"], 4)
+
     def test_rejects_truncated_and_hostile_geometry(self):
         for data in (frame()[:-5], frame(width=20000)):
             with self.assertRaises(ValueError):
