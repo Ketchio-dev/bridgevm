@@ -269,20 +269,25 @@ impl HostSocketOutboundIpv4Handler {
                     last_activity: now,
                     readable: true,
                     watched,
+                    dns_unanswered: 0,
                 })
             }
         };
         flow.last_activity = now;
-        if let Err(error) = flow.socket.send(udp.payload) {
-            // A connected socket keeps the source address it was connected with. Once that is gone
-            // (the Mac switched networks) every send fails, and a guest that keeps sending never lets
-            // the flow idle out, so a VPN tunnel or call stayed dead. The next datagram opens a new
-            // socket on the current network.
-            if !would_block(&error) && error.raw_os_error() != Some(libc::ENOBUFS) {
-                self.udp_flows.remove(&key);
-            }
-            if dns {
-                self.note_dns_send_error(&error, socket_dst);
+        match flow.socket.send(udp.payload) {
+            Ok(_) if dns => flow.dns_unanswered = flow.dns_unanswered.saturating_add(1),
+            Ok(_) => {}
+            Err(error) => {
+                // A connected socket keeps the source address it was connected with. Once that
+                // is gone (the Mac switched networks) every send fails, and a guest that keeps
+                // sending never lets the flow idle out, so a VPN tunnel or call stayed dead. The
+                // next datagram opens a new socket on the current network.
+                if !would_block(&error) && error.raw_os_error() != Some(libc::ENOBUFS) {
+                    self.udp_flows.remove(&key);
+                }
+                if dns {
+                    self.note_dns_send_error(&error, socket_dst);
+                }
             }
         }
         self.evict_idle_flows();
@@ -441,11 +446,15 @@ impl HostSocketOutboundIpv4Handler {
                             if std::mem::take(dns_unreachable) {
                                 crate::host_log::out(DNS_REACHABLE_LINE);
                             }
-                            // One answer per query: Windows asks each one from a new port, so
-                            // answered flows kept 300 s filled the flow table and pushed out
-                            // the VPN, call or game flows that were really in use.
-                            answered.push(*key);
-                            break;
+                            // Windows asks each query from a new port, so answered flows kept
+                            // 300 s filled the flow table and pushed out the VPN, call or game
+                            // flows that were really in use. c-ares sends A and AAAA from one
+                            // port: the flow closes once every query on it is answered.
+                            flow.dns_unanswered = flow.dns_unanswered.saturating_sub(1);
+                            if flow.dns_unanswered == 0 {
+                                answered.push(*key);
+                                break;
+                            }
                         } else {
                             stats.udp_datagrams_out = stats.udp_datagrams_out.saturating_add(1);
                         }

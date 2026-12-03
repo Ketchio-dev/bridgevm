@@ -26,6 +26,8 @@ pub(crate) struct UdpFlow {
     /// any other socket is read on every poll.
     pub(crate) readable: bool,
     pub(crate) watched: bool,
+    /// DNS queries sent on this flow and not answered yet; poll_udp closes the flow at zero.
+    pub(crate) dns_unanswered: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
