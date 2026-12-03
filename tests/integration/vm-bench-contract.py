@@ -558,6 +558,28 @@ class VmBenchContract(unittest.TestCase):
         for path in paths + [launched["env"]["BRIDGEVM_PREBUILT_PROBE"]]:
             self.assertTrue(Path(path).is_absolute(), path)
 
+    def test_interrupted_receipt_write_keeps_the_previous_boot_readable(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "run"
+            args = types.SimpleNamespace(engine="qemu", out=out, disk="d", vars="v", boots=2, net=False, keep_media=False)
+            receipt = out / "results.json"
+            write_text = Path.write_text
+
+            def write(path, text, *other, **kwargs):
+                if '"boot": 2' in text:
+                    write_text(path, text[:12], *other, **kwargs)
+                    raise OSError("synthetic interrupted receipt write")
+                return write_text(path, text, *other, **kwargs)
+
+            with mock.patch.object(vm_bench, "identity", return_value={"engine": "qemu"}), \
+                    mock.patch.object(vm_bench, "clone"), mock.patch.object(vm_bench.shutil, "copyfile"), \
+                    mock.patch.object(vm_bench, "one_boot", side_effect=[{"boot": 1}, {"boot": 2}]), \
+                    mock.patch.object(Path, "write_text", write), \
+                    self.assertRaisesRegex(OSError, "interrupted receipt write"):
+                vm_bench.run(args)
+            self.assertEqual(vm_bench.json.loads(receipt.read_text())["boots"], [{"boot": 1}])
+            self.assertEqual({path.name for path in out.iterdir()}, {"boot-1", "boot-2", "results.json"})
+
     def test_a_packaged_probe_runs_from_a_private_copy_of_its_bundle(self):
         with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
             root = Path(scratch).resolve()
