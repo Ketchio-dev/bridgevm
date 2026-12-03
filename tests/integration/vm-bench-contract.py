@@ -339,6 +339,24 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(boot["bench"], {})
         self.assertIn("QEMU agent reply was lost", boot["invalid"])
 
+    def test_old_qemu_reply_timeout_cannot_supply_scores(self):
+        def old_receipt(engine):
+            return {"identity": {"engine": engine}, "boots": [
+                dict(boot=1, errors=[], bench={}),
+                dict(boot=2, clean_exit=True, errors=["desktop-mode: TimeoutError: no reply for: echo desktop"],
+                     bench={"desktop-width": 1280}),
+                dict(boot=3, clean_exit=True, errors=[], bench={"desktop-width": 1920}),
+            ]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "results.json"
+            for engine, expected in (("qemu", [1920]), ("bridgevm", [1280, 1920])):
+                with self.subTest(engine=engine):
+                    path.write_text(vm_bench.json.dumps(old_receipt(engine)))
+                    scores = vm_bench.summary(str(path))
+                    self.assertEqual(scores["samples"]["desktop-width"], expected)
+                    self.assertEqual(len(scores["invalid"]), int(engine == "qemu"))
+
     def test_a_guard_with_no_answer_ends_the_boot_invalid_through_its_shutdown(self):
         # A late guard reply would stay in QEMU's agent stream and become the next command's output.
         for answers, window in (([TimeoutError("guard")], "the settle window"),

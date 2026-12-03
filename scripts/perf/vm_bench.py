@@ -870,6 +870,12 @@ def summary(path: str) -> dict:
             elif boot.get("clean_exit") is False:
                 boot["invalid"] = next((e for e in boot["errors"] if e.startswith("shutdown:")),
                                        "shutdown: clean exit not confirmed")
+            elif data["identity"]["engine"] == "qemu":
+                # The old socket reader could take a late reply as the next command's result.
+                lost = next((e for e in boot["errors"] if re.search(
+                    r": (?:TimeoutError: )?no reply for: |: (?:ConnectionError: )?agent socket closed$", e)), None)
+                if lost:
+                    boot["invalid"] = f"QEMU agent reply was lost: {lost}"
     boots = [b for b in measured if "invalid" not in b]
     for boot in boots:  # results written before multi-metric scripts were recorded
         for error in boot["errors"]:
