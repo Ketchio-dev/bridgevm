@@ -127,8 +127,8 @@ def regular(path, flags):
 
 
 def powershell(script):
-    # A unique prefix correlates this command even with another CLI or the GUI active.
-    payload = ("# vmctl " + str(uuid.uuid4()) + "\n$ProgressPreference='SilentlyContinue'\n" + script).encode("utf-16-le")
+    # A unique comment correlates the reply without running code before the user's script.
+    payload = ("# vmctl " + str(uuid.uuid4()) + "\n" + script).encode("utf-16-le")
     command = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(payload).decode()
     if len(command) > 8157:  # cmd.exe /c wrapper leaves this much of Windows' 8191-character limit
         raise ControlError("PowerShell source exceeds the guest cmd.exe limit; place a larger script in the shared folder and invoke its guest path.")
