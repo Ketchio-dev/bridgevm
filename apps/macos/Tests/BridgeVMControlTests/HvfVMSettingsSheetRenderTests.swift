@@ -74,6 +74,38 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         try await waitForHost(newHost)
     }
 
+    func testOpenPortForwardFieldFollowsAnotherSettingsSave() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.portForwards = "8080:80, 3390:3389"
+        fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        var sheet = HvfVMSettingsSheet(session: session)
+        sheet.captureHeight = 2400
+        let host = NSHostingView(rootView: sheet)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 2400),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+
+        func portField() -> NSTextField? {
+            FirstRunOptionalRecoveryFixture.fields(host).first { $0.placeholderString == "8080:80, 3390:3389" }
+        }
+        XCTAssertEqual(try XCTUnwrap(portField()).stringValue, saved.portForwards)
+        let other = HvfVMSettingsDraft(session: session)
+        other.forwards = "3390:3389"
+        XCTAssertTrue(other.finish())
+        let deadline = ContinuousClock.now + .seconds(2)
+        while portField()?.stringValue != other.forwards && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertEqual(portField()?.stringValue, "3390:3389", "An unedited sheet must show the current rules")
+    }
+
     func testOffscreenSettingsCaptures() async throws {
         guard let output = ProcessInfo.processInfo.environment["BRIDGEVM_SETTINGS_SHEET_OUTPUT"] else {
             throw XCTSkip("Opt-in offscreen settings capture")

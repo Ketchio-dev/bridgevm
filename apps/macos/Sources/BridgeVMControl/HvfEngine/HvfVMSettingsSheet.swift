@@ -78,6 +78,7 @@ struct HvfVMSettingsSheet: View {
         .onAppear(perform: draft.didAppear)
         .onChange(of: session.config.libraryContext?.config.name) { draft.refreshName() }
         .onChange(of: draft.currentShare) { draft.refreshShare() }
+        .onChange(of: draft.currentForwards) { draft.refreshForwards() }
         .onDisappear(perform: draft.didDisappear)
         .interactiveDismissDisabled()
     }
