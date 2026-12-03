@@ -41,7 +41,9 @@ struct HvfWindowsInstallView: View {
 
     var installerForNewVM: URL? {
         let request = session.plan.request
-        guard session.stage == .idle, request.isoSHA256 != nil,
+        // A CLI install of the same VM fails on the missing drivers; a retry would fail again.
+        guard session.stage == .idle || session.stage == .failed(HvfWindowsInstallPlan.missingDriverFiles),
+              request.isoSHA256 != nil,
               request.isoPath == config.bundlePath + "/" + WindowsHVFProductPolicy.installerISO,
               request.guestPayloadDirectory == nil, request.guestPayloadManifest == nil,
               request.guestPayloadIdentity == nil,
