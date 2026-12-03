@@ -138,6 +138,7 @@ extension HvfEngineSession {
             pause = .paused
         case "resumed":
             pause = .running
+            pauseNotice = nil // a disk-full notice is over once Windows runs (also when another app resumed it)
         case "refused:":
             diskFullPath = nil
             pause = .running

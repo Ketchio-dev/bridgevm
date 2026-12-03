@@ -165,6 +165,20 @@ final class HvfGuestPauseTests: XCTestCase {
 
     /// An app that attaches to a helper the previous app left paused resumes it; one that is not
     /// paused gets nothing.
+    /// An app that reattaches to a VM paused for a full disk and resumed since shows no disk-full notice.
+    func testReattachAfterADiskFullPauseWasResumedShowsNoNotice() throws {
+        let f = try Owned(); defer { f.clean() }
+        try FileManager.default.createDirectory(atPath: f.base.config.evidenceDir, withIntermediateDirectories: true)
+        try append("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\nBVPAUSE paused\n"
+                   + "BVPAUSE resumed paused_ms=9000 vtimer_offset=0x2b host_slept_ticks=0\n", to: f)
+        let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root,
+            processIsRunning: { _ in true }, vtpmKeyProvider: f.base.keys)
+        XCTAssertTrue(session.attachToRunningVM(reportRefusal: false))
+        XCTAssertEqual(session.pause, .running)
+        XCTAssertNil(session.pauseNotice, "the VM runs; the old disk-full notice is stale")
+        session.markStopped()
+    }
+
     func testReattachingResumesAPausedVM() throws {
         let f = try Owned(); defer { f.clean() }
         try FileManager.default.createDirectory(atPath: f.base.config.evidenceDir, withIntermediateDirectories: true)
