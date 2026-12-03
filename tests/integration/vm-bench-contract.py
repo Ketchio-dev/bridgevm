@@ -202,6 +202,23 @@ class VmBenchContract(unittest.TestCase):
                     self.assertEqual(record["errors"], ["agent rtt: exit=9 command failed"])
                     self.assertEqual(record["bench"], {"cursor-hz": 120.0})
 
+    def test_comparison_does_not_rank_display_mode_dimensions_as_performance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for engine, width, fps, latency in (("bridgevm", 1280, 60.0, 12.0), ("qemu", 1920, 50.0, 22.0)):
+                path = Path(tmp) / f"{engine}.json"
+                boot = dict(boot=1, errors=[], bench={"desktop-width": width, "display-fps": fps,
+                                                    "pointer-cursor-lag-ms-p95": latency})
+                path.write_text(vm_bench.json.dumps({"identity": {"engine": engine}, "boots": [boot]}))
+                paths.append(str(path))
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                vm_bench.compare(*paths)
+        rows = {line.split()[0]: line.split()[1:] for line in printed.getvalue().splitlines() if line}
+        self.assertEqual(rows["desktop-width"], ["1280.0", "1920.0"])
+        self.assertEqual(rows["display-fps"][:3], ["60.0", "50.0", "bridgevm"])
+        self.assertEqual(rows["pointer-cursor-lag-ms-p95"][:3], ["12.0", "22.0", "bridgevm"])
+
     def test_historical_partial_agent_rtt_is_left_out_of_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = []
