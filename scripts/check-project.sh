@@ -6,6 +6,13 @@
 #   scripts/check-project.sh [--fast]   # --fast is the truth/format subset
 set -uo pipefail
 
+# Several contract tests initialize and write their own temporary Git repositories.
+# Inherited repository overrides would redirect those operations outside the fixture.
+if [[ ${GIT_DIR+x} || ${GIT_WORK_TREE+x} || ${GIT_INDEX_FILE+x} || ${GIT_COMMON_DIR+x} ]]; then
+  printf 'Unset Git repository overrides (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR) before running the project check.\n' >&2
+  exit 2
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
