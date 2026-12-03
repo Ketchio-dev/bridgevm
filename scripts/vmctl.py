@@ -260,7 +260,10 @@ def main(argv=None):
         else:
             code, output = guest.run(command)
         print(output)
-        if options.command == "resize" and not re.search(r"\bresult=0(?:\s|$)", output):
+        if options.command == "resize" and not re.search(
+            rf"^BVDISPLAY target={options.value} (?:[^\r\n]* )?after={options.value} (?:[^\r\n]* )?result=0\r?$",
+            output, re.M
+        ):
             return 1
         return code if 0 <= code <= 255 else 1
     except (ControlError, OSError, ValueError, KeyError) as error:

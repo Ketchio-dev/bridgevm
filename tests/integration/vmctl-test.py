@@ -79,6 +79,18 @@ class FailureTextTests(unittest.TestCase):
         self.assertIn("Start it with: vmctl.py start work", str(raised.exception))
 
 class GuestTests(unittest.TestCase):
+    def test_resize_exit_requires_the_requested_size_to_be_read_back(self):
+        prefix = "BVDISPLAY target=2560x1600 virtio=found before=1280x800"
+        for after, status in (("1280x800", 1), ("2560x1600", 0)):
+            with self.subTest(after=after):
+                reply = f"{prefix} after={after} primary=DISPLAY1 result=0"
+                guest = SimpleNamespace(run=Mock(return_value=(0, reply)))
+                stdout = io.StringIO()
+                with patch.object(vmctl, "Guest", return_value=guest), patch("sys.stdout", stdout):
+                    self.assertEqual(vmctl.main(["resize", "work", "2560x1600"]), status)
+                self.assertEqual(stdout.getvalue().strip(), reply)
+                guest.run.assert_called_once_with("RESIZE 2560x1600", vmm=True, expected="DISPLAYMODE 2560 1600")
+
     def test_resize_updates_the_vmm_then_waits_for_its_guest_mode_reply(self):
         # The probe prints each guest line after `| ` (guest_text.rs guest_lines); an older one bare.
         for prefix in ("| ", ""):
