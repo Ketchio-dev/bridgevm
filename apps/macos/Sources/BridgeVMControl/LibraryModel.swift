@@ -140,6 +140,7 @@ final class LibraryModel: ObservableObject {
                     // The copy's half-made bundle is already gone; say what the source is missing, if
                     // that is why, and show a copy whose vm.json was written but not confirmed.
                     self.cloneError = full.map { "“\($0)” doesn’t have enough free space for a copy of this VM. Free up space, then try again." }
+                        ?? Self.missingBundleRefusal(cfg)
                         ?? (cfg.engineKind == .hvfEngine ? HvfWindowsCloneSource.refusal(for: cfg, phase: .copy) : nil)
                         ?? "BridgeVM couldn’t duplicate “\(cfg.name)”. Check that your Mac has enough free space for a copy of its disk, then try again."
                     self.reload()

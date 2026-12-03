@@ -38,4 +38,21 @@ final class LibraryMissingBundleTests: XCTestCase {
         XCTAssertEqual(revealed, [bundle])
         try f.admit()
     }
+    func testDuplicateAsksForTheDriveWhenTheBundleIsGone() async throws {
+        let f = try LibraryMoveSelectionFixture()
+        let bundle = URL(fileURLWithPath: f.source.bundlePath)
+        let unplugged = f.assets.root.appendingPathComponent("unplugged")
+        let message = "BridgeVM can’t find this VM’s files. Connect the drive that holds them, then try again."
+
+        // A drive pulled after the Duplicate sheet opened: the copy fails asking for the drive, as Move
+        // does, not with “missing or stored outside its folder … import the disk as a new VM”.
+        XCTAssertEqual(f.library.requestWindowsClone(f.source)?.slug, f.source.slug)
+        f.library.cloneWindowsHVF(f.source, name: "source Copy", operation: { _, _, _ in nil })
+        XCTAssertNil(f.library.cloneError)
+        try FileManager.default.moveItem(at: bundle, to: unplugged)
+        try await f.finish()
+        XCTAssertEqual(f.library.cloneError, message)
+        XCTAssertEqual(f.library.vms.map(\.slug).sorted(), ["other", "source"])
+        try FileManager.default.moveItem(at: unplugged, to: bundle)
+    }
 }
