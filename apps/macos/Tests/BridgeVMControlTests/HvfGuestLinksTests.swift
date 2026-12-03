@@ -212,6 +212,29 @@ final class HvfGuestLinksTests: XCTestCase {
         XCTAssertNil(session.guestLinkNotice.shown, "a new run sets the links up again; it used to keep saying so until Quit")
     }
 
+    /// The notice says to restart Windows: when the next boot in the same run sets the links up, it goes away.
+    func testASetupThatWorksAfterAWindowsRestartClearsTheFailureNotice() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertTrue(session.applyGuestLinksToggle(true) == (true, nil))
+        session.handle(.commandOutput(label: Links.watchCommand, body: "BVLINKS watch=unavailable"))
+        XCTAssertEqual(session.guestLinkNotice.shown, .setupFailed(detail: nil))
+
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.commandOutput(label: Links.registerCommands[1], body: "BVLINKS result=registered"))
+        XCTAssertEqual(session.guestLinkNotice.shown, .setupFailed(detail: nil), "the watch has not started yet")
+        session.handle(.commandOutput(label: Links.watchCommand, body: "BVLINKS watch=on\r"))
+        XCTAssertNil(session.guestLinkNotice.shown)
+
+        // A notice about a link is not a setup failure and stays.
+        session.guestLinkNotice.show(.refused(host: "example.test"))
+        session.handle(.commandOutput(label: Links.watchCommand, body: "BVLINKS watch=on"))
+        XCTAssertEqual(session.guestLinkNotice.shown, .refused(host: "example.test"))
+    }
+
     func testLinksOpenAtMostOncePerSecondAndOnlyWithTheSettingOn() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
