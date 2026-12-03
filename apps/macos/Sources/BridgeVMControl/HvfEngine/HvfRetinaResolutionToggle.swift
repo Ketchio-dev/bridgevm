@@ -55,8 +55,10 @@ extension HvfEngineSession {
             $0.retinaResolution = HvfRetinaResolutionToggle.saved($0.retinaResolution, enabled: enabled)
         }
         if let slug = HvfHostSettingLiveSave.liveSlug(self) {
-            HvfHostSettingLiveSave.record("Retina resolution", for: slug, change)
             config.retinaResolution = HvfRetinaResolutionToggle.saved(config.retinaResolution, enabled: enabled)
+            // What this run ends with: on then off is `false` even while vm.json still says never set.
+            let next = config.retinaResolution
+            HvfHostSettingLiveSave.record("Retina resolution", for: slug) { $0.retinaResolution = next }
             displayResizeSettingChanged() // Windows gets the window's size at the new scale now
             return (config.retinaResolution, nil)
         }

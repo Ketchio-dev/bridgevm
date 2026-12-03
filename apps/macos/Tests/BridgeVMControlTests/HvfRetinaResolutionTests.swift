@@ -80,6 +80,23 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
     }
 
+    /// On and then off while Windows runs is saved as off (`false`), not as never set: Windows keeps the
+    /// scale Retina mode set, so later starts must keep naming 100 %.
+    func testOnThenOffWhileRunningIsSavedAsOffAtStop() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        var saved = fixture.config(); saved.virtioDisplayDriverInstalled = true; fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "fixture")
+        XCTAssertTrue(session.applyRetinaResolutionToggle(true) == (true, nil))
+        XCTAssertTrue(session.applyRetinaResolutionToggle(false) == (false, nil))
+        session.connectionState = .stopped
+        session.markStopped()
+        XCTAssertEqual(library.latestConfiguration(for: saved).retinaResolution, false)
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
+    }
+
     func testHelpTextIsKoreanAndMarkedExperimental() {
         let text = HvfRetinaResolutionToggle.helpText(persists: true)
         for needle in ["Experimental", "native pixels", "200%", "CPU", "blurry", "standard resolution", "later turn it off", "100%",
