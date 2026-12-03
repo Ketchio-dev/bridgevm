@@ -357,7 +357,17 @@ def pointer_test(engine: Engine, record: dict) -> None:
     """Device route: 120 Hz absolute moves for 5 s while a guest logger counts cursor changes.
     Agent route: sequential trivial RUN round trips for 5 s (one command in flight, like the app's
     ordered input queue, which waits for each receipt)."""
-    injector = threading.Thread(target=engine.inject_moves, args=(circle(600, 120.0, time.monotonic() + 1.5),))
+    injection_error = None
+
+    def inject():
+        nonlocal injection_error
+        try:
+            engine.inject_moves(points)
+        except OSError as error:
+            injection_error = error
+
+    points = circle(600, 120.0, time.monotonic() + 1.5)
+    injector = threading.Thread(target=inject)
     injector.start()
     seen = {}  # with --display: frames reaching the host while only the cursor moves (60 Hz consumer)
     watcher = cursor_watcher = None
@@ -373,7 +383,9 @@ def pointer_test(engine: Engine, record: dict) -> None:
     for timer in (watcher, cursor_watcher):
         if timer is not None:
             timer.join()  # a Timer's join waits for its function too
-    if record_guest_metrics(record, "pointer", code, text):
+    if injection_error is not None:
+        record["errors"].append(f"pointer injection: {type(injection_error).__name__}: {injection_error}")
+    elif record_guest_metrics(record, "pointer", code, text):
         record["bench"].update({"pointer-" + k: v for k, v in seen.items()})
         if states:
             with open(engine.display_fb, "rb") as handle:  # the guest frame's size, for the moves' pixels
