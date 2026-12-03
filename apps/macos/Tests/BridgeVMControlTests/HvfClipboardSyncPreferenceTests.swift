@@ -146,6 +146,28 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         XCTAssertNil(library.operationError)
     }
 
+    /// A choice made while Windows ran whose save at the stop failed is replaced by a later choice made
+    /// while stopped: the old one can't come back at the next stop, and the "not saved" message goes.
+    func testAChoiceMadeWhileStoppedReplacesALiveChoiceWhoseSaveAtStopFailed() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .booting
+        XCTAssertTrue(session.applyClipboardSyncToggle(false) == (false, nil))
+        session.connectionState = .stopped
+        XCTAssertNotNil(HvfHostSettingLiveSave.saveIfStopped(session,
+            publish: { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }))
+        XCTAssertNil(library.latestConfiguration(for: saved).clipboardSyncEnabled, "vm.json still says on")
+
+        XCTAssertTrue(session.applyClipboardSyncToggle(true) == (true, nil))
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug], "the newer choice replaces it")
+        XCTAssertNil(session.hostSettingsSaveMessage)
+        session.markStopped()
+        XCTAssertNil(library.latestConfiguration(for: saved).clipboardSyncEnabled, "sharing stays on")
+    }
+
     func testToggleIsDisabledDuringAnotherChange() throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
