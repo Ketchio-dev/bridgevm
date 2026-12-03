@@ -231,6 +231,35 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         sheet.didDisappear()
     }
 
+    func testQuitLeavesAnUnsavedSettingsEditOpen() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let draft = HvfVMSettingsDraft(session: session)
+        draft.didAppear()
+        defer { draft.didDisappear() }
+        let wasQuitting = ControlDisplayClose.quitting
+        defer { ControlDisplayClose.quitting = wasQuitting }
+        let delegate = ControlAppDelegate()
+
+        draft.name = " "
+        XCTAssertEqual(delegate.shouldTerminate(reason: .user), .terminateCancel)
+        XCTAssertFalse(ControlDisplayClose.quitting)
+        XCTAssertTrue(session.openSettingsSheets.contains(ObjectIdentifier(draft)))
+        XCTAssertNotNil(draft.nameMessage)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).name, saved.name)
+
+        draft.name = "Work PC"
+        XCTAssertEqual(delegate.shouldTerminate(reason: .user), .terminateNow)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).name, "Work PC")
+
+        draft.name = " "
+        XCTAssertEqual(delegate.shouldTerminate(reason: .logoutRestartOrShutdown), .terminateNow)
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).name, "Work PC")
+    }
+
     /// Turning sharing on only reveals the fields. Before: it saved at once with an empty Mac folder,
     /// which showed a warning before the user could type anything.
     func testTurningSharingOnWithoutAFolderWaitsForDone() throws {

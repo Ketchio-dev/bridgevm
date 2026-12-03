@@ -154,8 +154,10 @@ final class HvfVMSettingsDraft: ObservableObject {
     /// At Quit: the edits typed in open sheets are saved as Done would save them. A field saved only on
     /// Return or when it lost focus (the name, a folder, the port forwards) was dropped, and the sheet's
     /// onDisappear does not run when the app quits.
-    static func saveOpenSheets() {
-        for draft in open.allObjects { _ = draft.finish() }
+    @discardableResult static func saveOpenSheets() -> Bool {
+        var allSaved = true
+        for draft in open.allObjects where !draft.finish() { allSaved = false }
+        return allSaved
     }
 
     /// The sheet can also close without Done (another VM gets selected, say). Its edits are still
