@@ -498,6 +498,30 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(record["invalid"], "the guest DNS block gave no answer")
         self.assertNotIn("boot: ", " ".join(record["errors"]))
 
+    def test_interrupted_multi_boot_campaign_does_not_score_its_warmup(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            out = Path(tmp) / "run"
+            args = types.SimpleNamespace(engine="qemu", out=out, disk="d", vars="v", boots=2, net=False, keep_media=False)
+            warmup = {"boot": 1, "clean_exit": True, "errors": [], "bench": {}, "ready_wall_ms": 1000}
+            with mock.patch.object(vm_bench, "identity", return_value={"engine": "qemu"}), \
+                    mock.patch.object(vm_bench, "clone"), mock.patch.object(vm_bench.shutil, "copyfile"), \
+                    mock.patch.object(vm_bench, "one_boot", side_effect=[warmup, KeyboardInterrupt()]), \
+                    self.assertRaises(KeyboardInterrupt):
+                vm_bench.run(args)
+            path = out / "results.json"
+            result = vm_bench.summary(str(path))
+            self.assertEqual(result["samples"], {})
+            raw = vm_bench.json.loads(path.read_text())
+            self.assertEqual(raw["boots"], [warmup])
+            # Single-boot campaigns score their one boot. Older receipts lack the new count.
+            for planned in (1, None):
+                if planned is None:
+                    raw.pop("planned_boots", None)
+                else:
+                    raw["planned_boots"] = planned
+                path.write_text(vm_bench.json.dumps(raw))
+                self.assertEqual(vm_bench.summary(str(path))["samples"]["ready_wall_ms"], [1000])
+
     def test_a_guard_invalid_boot_is_left_out_of_the_comparison_and_named(self):
         def results(boots):
             path = Path(self.tmp.name) / f"r{len(os.listdir(self.tmp.name))}.json"
