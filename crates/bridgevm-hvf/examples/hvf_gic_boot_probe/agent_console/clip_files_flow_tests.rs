@@ -3,7 +3,8 @@
 
 use super::*;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use crate::agent_console::clip_files::ClipFilesStage;
+use std::path::{Path, PathBuf};
 
 /// A service whose agent announced CF_HDROP, with its startup traffic cleared.
 fn rig() -> Rig {
@@ -409,4 +410,35 @@ fn a_malformed_file_list_counts_as_no_files() {
     }
     assert!(rig.mac.file_writes.is_empty());
     assert_eq!(rig.mac.text.as_deref(), Some("t 1 not-base64"), "the text still syncs");
+}
+
+/// A VM started with "Share clipboard" off has no staging directory (harness_protocol.rs from_env);
+/// switching sharing on while Windows runs must still let Explorer file copies reach the Mac.
+#[test]
+fn a_guest_file_copy_lands_after_sharing_is_switched_on_while_windows_runs() {
+    let mut rig = Rig::unsettled(true);
+    rig.h.clipsync = false;
+    rig.h.clip_files_stage = ClipFilesStage::new(PathBuf::new());
+    rig.guest.html_caps = true;
+    rig.guest.files_caps = true;
+    let ctl = std::env::temp_dir().join(format!("bv-clip-on-files-{}", std::process::id()));
+    std::fs::write(&ctl, b"BVCLIPSYNC on\n").unwrap();
+    rig.h.ctl_path = Some(ctl.display().to_string());
+    rig.h.ingest_ctl();
+    let _ = std::fs::remove_file(&ctl);
+    rig.settle();
+    assert!(rig.h.clipsync && rig.h.clip_files);
+    rig.verbs();
+    take_lines(&mut Vec::new());
+
+    let file = r"C:\s\report.txt";
+    rig.guest.files.insert(file.into(), vec![1, 2, 3]);
+    rig.guest.listing = Some(listing(&[(0, 1, 3, file)]));
+    rig.settle();
+    let lines = take_lines(&mut Vec::new());
+    let stage = rig.h.clip_files_stage.dir.clone();
+    assert!(!lines.iter().any(|line| line.contains("staging-error")), "{lines:?}");
+    assert_eq!(gets(&mut rig), [file], "the file was never fetched");
+    assert_eq!(rig.mac.file_writes.len(), 1, "the copy never reached the Mac");
+    let _ = std::fs::remove_dir_all(&stage);
 }

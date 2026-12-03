@@ -28,6 +28,10 @@ impl AgentConsoleHarness {
                 .retain(|req| !matches!(req, ServiceReq::ClipPoll | ServiceReq::ClipPush(..) | ServiceReq::ClipCaps));
             return;
         }
+        // A VM started with sharing off has no staging directory yet (harness_protocol.rs).
+        if self.clip_files_stage.dir.as_os_str().is_empty() {
+            self.clip_files_stage = super::clip_files::ClipFilesStage::for_this_process();
+        }
         if self.pasteboard.is_none() {
             let poll_ms = super::harness_protocol::host_pasteboard_poll_ms(self.clip_interval.as_millis() as u64);
             self.pasteboard = Some(HostPasteboard::spawn(poll_ms));
