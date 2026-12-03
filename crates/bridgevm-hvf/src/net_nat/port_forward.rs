@@ -146,8 +146,10 @@ impl HostSocketOutboundIpv4Handler {
         let same = |open: &ForwardListener, forward: &PortForward| {
             open.host_port == forward.host && open.guest_port == forward.guest
         };
-        self.forwards.retain(|open| {
+        self.forwards.retain_mut(|open| {
             let kept = forwards.iter().any(|forward| same(open, forward));
+            // The app clears its notices at each change: a kept rule's next refusal is said again.
+            open.unanswered = false;
             if !kept {
                 println!(
                     "virtio-net NAT port forward 127.0.0.1:{} -> guest port {} closed",
