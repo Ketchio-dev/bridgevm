@@ -37,6 +37,8 @@ extension HvfEngineSession {
             serviceStarted = false
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale
             ownedController?.guestServiceLost()
+            // A recreated VMM opens the Mac's sound and microphone again and says only if that fails.
+            if line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation { audioNotice.reset() }
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
             guestToolsMessage = HvfGuestTools.failed
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS attached"):
