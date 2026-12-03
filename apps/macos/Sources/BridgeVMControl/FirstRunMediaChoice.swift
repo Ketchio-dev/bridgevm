@@ -6,8 +6,9 @@ enum FirstRunMediaChoice {
     @MainActor
     func droppedFile(_ urls: [URL]) -> URL? {
         guard let url = FileSelection.singleLocalURL(urls), VMLibrary.isReadableRegularFile(url.path) else { return nil }
-        // RAW disks need no filename extension.
-        let destination: Self = url.pathExtension.lowercased() == "iso" ? .installer : .disk
+        // RAW disks need no filename extension; an installer image is known by its name or its ISO 9660 descriptor.
+        let iso = url.pathExtension.lowercased() == "iso" || VMLibrary.isInstallerISO(url.path)
+        let destination: Self = iso ? .installer : .disk
         return self == destination ? url : nil
     }
 

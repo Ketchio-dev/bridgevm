@@ -20,6 +20,23 @@ final class FirstRunPresentationTests: XCTestCase {
         XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([disk, disk]))
     }
 
+    /// An installer image not named .iso (the Create sheet also takes .img) goes to Install Windows, as
+    /// the import check already knows it from its ISO 9660 descriptor.
+    func testWelcomeRoutesAnInstallerImageByItsContent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let image = root.appendingPathComponent("Win11_Arm64.img")
+        var bytes = Data(count: 0x8006)
+        bytes.replaceSubrange(0x8001..<0x8006, with: Data("CD001".utf8))
+        try bytes.write(to: image)
+
+        XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: image.path, varsPath: ""),
+                       VMLibrary.installerISORefusal)
+        XCTAssertEqual(FirstRunMediaChoice.installer.droppedFile([image]), image)
+        XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([image]))
+    }
+
     func testEmptyLibraryOffersWelcomeWithoutImportFieldsOrStatus() throws {
         try withLibrary { library in
             let body = FirstRunView(library: library).body
