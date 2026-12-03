@@ -24,7 +24,8 @@ struct NativeCLIRuntimeStatus: Encodable {
             try library.validateCurrentIdentity()
             try NativeRuntimeCodec.validate(result, for: request)
             return Self(vmID: id, libraryPath: library.identity.canonicalPath, savedConfiguration: saved,
-                complete: true, runtimeState: result.sessions.contains { $0.ownership != .notObserved } ? "observed" : "unobserved",
+                complete: true, runtimeState: result.sessions.contains { $0.ownership != .notObserved || $0.pendingStart == true }
+                    ? "observed" : "unobserved",
                 unavailableReason: nil, appInstanceID: result.appInstanceID, observedAt: result.observedAt, sessions: result.sessions)
         } catch {
             return Self(vmID: id, libraryPath: rootURL.path, savedConfiguration: saved,
@@ -55,6 +56,7 @@ extension NativeRuntimeSessionObservation {
     var cliLines: [String] {
         let state: String
         switch connectionState {
+        case _ where pendingStart == true: state = "Preparing to start"
         case "connected"?: state = "Running"
         case "booting"?: state = "Booting Windows"
         case "stopping"?: state = "Shutting down"

@@ -44,7 +44,7 @@ final class HvfOwnedStopPendingStartTests: XCTestCase {
             let (pendingExit, pending) = try await fixture.command("stop", pairedRust: false)
             XCTAssertEqual(pendingExit, 1, "Stop must not report run 1 cleanup while a new start is pending: \(pending)")
             XCTAssertEqual(pending["complete"] as? Bool, false)
-            XCTAssertEqual(pending["unavailableReason"] as? String, NativeRuntimeStopRefused.targetUnavailable.reason)
+            XCTAssertEqual(pending["unavailableReason"] as? String, NativeRuntimeStopRefused.startPending.reason)
             XCTAssertTrue(session.hasPendingGUIStart, "A refused stop must not disturb the pending start")
             for operation in [NativeRuntimeControlRequest.Operation.stop, .stopStatus] {
                 let replay = try await control(fixture, operation, operationID: firstOperation, target: target)
