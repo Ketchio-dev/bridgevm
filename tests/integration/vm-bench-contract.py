@@ -94,6 +94,20 @@ class VmBenchContract(unittest.TestCase):
                 mock.patch.object(vm_bench.os, "killpg") as self.killpg:
             return vm_bench.one_boot(engine, Path("boot-2"), types.SimpleNamespace(**BOOT_ARGS))
 
+    def test_idle_cpu_uses_the_interval_between_samples_not_the_requested_sleep(self):
+        engine = CleanShutdown()
+        engine.vmm_pid = 4242
+        clock = Clock()
+        with mock.patch.dict(BOOT_ARGS, idle_s=30), mock.patch.dict(os.environ, BVBENCH_SAMPLE=""), \
+                mock.patch.object(vm_bench.time, "monotonic", clock.monotonic), \
+                mock.patch.object(vm_bench.time, "sleep", lambda seconds: clock.sleep(36 if seconds == 30 else seconds)), \
+                mock.patch.object(vm_bench, "cpu_and_rss", side_effect=[(10.0, 512 * 1024), (13.6, 768 * 1024)]):
+            result = vm_bench.one_boot(engine, Path("boot-2"), types.SimpleNamespace(**BOOT_ARGS))
+        self.assertTrue(result["clean_exit"])
+        self.assertEqual(result["idle_cpu_pct"], 10.0)
+        self.assertEqual(result["idle_window_s"], 36.0)
+        self.assertEqual(result["rss_mib"], 768)
+
     def test_guest_exit_status_controls_which_metrics_reach_the_summary(self):
         engine = CleanShutdown()
         # A command can print a valid metric before a later guest operation fails.

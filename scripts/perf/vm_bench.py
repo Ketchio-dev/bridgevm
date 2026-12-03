@@ -620,6 +620,7 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
             if baseline is not None:
                 overlap_check(engine, record, baseline, "idle")
             first = cpu_and_rss(engine.vmm_pid) if engine.vmm_pid else None
+            idle_started = time.monotonic()
             diag = os.environ.get("BVBENCH_SAMPLE") and engine.vmm_pid
             if diag:  # where the idle time goes: per-thread times around the window, plus a stack sample
                 threads_before = subprocess.run(["ps", "-M", "-p", str(engine.vmm_pid)], capture_output=True,
@@ -628,11 +629,13 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(args.idle_s)
             second = cpu_and_rss(engine.vmm_pid) if engine.vmm_pid else None
+            idle_elapsed = time.monotonic() - idle_started
             if diag:
                 after = subprocess.run(["ps", "-M", "-p", str(engine.vmm_pid)], capture_output=True, text=True).stdout
                 (boot_dir / "idle-threads.txt").write_text(threads_before + "\n----\n" + after)
-            if first and second:
-                record["idle_cpu_pct"] = round((second[0] - first[0]) / args.idle_s * 100, 1)
+            if first and second and idle_elapsed > 0:
+                record["idle_window_s"] = round(idle_elapsed, 3)
+                record["idle_cpu_pct"] = round((second[0] - first[0]) / idle_elapsed * 100, 1)
                 record["rss_mib"] = round(second[1] / 1024)
             if args.pointer:
                 try:
