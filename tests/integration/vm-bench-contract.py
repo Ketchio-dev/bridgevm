@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -218,6 +219,24 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(rows["desktop-width"], ["1280.0", "1920.0"])
         self.assertEqual(rows["display-fps"][:3], ["60.0", "50.0", "bridgevm"])
         self.assertEqual(rows["pointer-cursor-lag-ms-p95"][:3], ["12.0", "22.0", "bridgevm"])
+
+    def test_pointer_injection_failure_does_not_supply_cursor_scores(self):
+        clock = Clock()
+        def run(command, deadline):
+            if command != "echo bv":
+                return 0, "BVBENCH cursor-hz 0.0 Hz"
+            clock.sleep(1)
+            return 0, "bv"
+
+        engine = types.SimpleNamespace(run=run, inject_moves=mock.Mock(side_effect=BrokenPipeError("input closed")))
+        record = {"bench": {}, "errors": []}
+        with mock.patch.object(vm_bench.time, "monotonic", clock.monotonic), \
+                mock.patch.object(threading, "excepthook") as unreported:
+            vm_bench.pointer_test(engine, record)
+        self.assertNotIn("cursor-hz", record["bench"])
+        self.assertEqual(record["bench"]["agent-cmd-hz"], 1.0)
+        self.assertEqual(record["errors"], ["pointer injection: BrokenPipeError: input closed"])
+        unreported.assert_not_called()
 
     def test_historical_partial_agent_rtt_is_left_out_of_comparison(self):
         with tempfile.TemporaryDirectory() as tmp:
