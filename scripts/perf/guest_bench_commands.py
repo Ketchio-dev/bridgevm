@@ -247,9 +247,9 @@ def display_animation(ms: int) -> str:
     )
 
 
-# Every guest metric is higher-is-better; one script may print several.
+# Throughput and rate metrics for which larger values are better. One script may also print context.
 HIGHER_IS_BETTER = {name for name, _ in SUITE} | {
-    "disk-write-seq-1m", "disk-read-seq-1m", "disk-read-rand-4k", "net-download", "net-download-sha256-match",
+    "disk-write-seq-1m", "disk-read-seq-1m", "disk-read-rand-4k", "net-download",
     "cursor-hz", "stall-flush-rate",
     "guest-render-fps", "display-fps", "pointer-display-fps", "pointer-cursor-hz", "pointer-cursor-matched-pct",
     "agent-cmd-hz"}

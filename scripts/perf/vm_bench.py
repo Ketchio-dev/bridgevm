@@ -892,13 +892,18 @@ def compare(a: str, b: str) -> None:
                     "stall-max", "stall-p99", "stall-over-20ms", "stall-idle-max", "stall-idle-p99",
                     "stall-idle-over-5ms", "display-frame-ms-p50", "display-frame-ms-p95",
                     "display-age-ms-p95", "pointer-display-frame-ms-p50", "pointer-display-frame-ms-p95",
-                    "pointer-display-age-ms-p95"}
+                    "pointer-display-age-ms-p95", "pointer-cursor-gap-ms-p50", "pointer-cursor-gap-ms-p95",
+                    "pointer-cursor-lag-ms-p50", "pointer-cursor-lag-ms-p95"}
     for key in left["median"].keys() | right["median"].keys():
         x, y = left["median"].get(key), right["median"].get(key)
         if x is None or y is None:
             print(f"{key:28} {x!s:>12} {y!s:>12}")
             continue
-        higher = key in HIGHER_IS_BETTER and key not in lower_better
+        if key not in HIGHER_IS_BETTER and key not in lower_better:
+            # Resolution, transfer size and other context describe the run, not a winner.
+            print(f"{key:28} {x:>12.1f} {y:>12.1f}")
+            continue
+        higher = key not in lower_better
         win = names[0] if (x > y) == higher and x != y else names[1] if x != y else "tie"
         ratio = (x / y if higher else y / x) if x and y else float("nan")
         print(f"{key:28} {x:>12.1f} {y:>12.1f}  {win} ({ratio:.2f}x {names[0]}/{names[1]})")
