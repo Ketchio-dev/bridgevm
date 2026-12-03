@@ -70,6 +70,29 @@ final class HvfSharedFolderPreferenceSaveTests: XCTestCase {
         XCTAssertNil(file.createSharedFolderOnStart, "A folder the user chose is never created by BridgeVM")
     }
 
+    /// Sharing turned off and on again before a new VM's first start saves the same default folder, which
+    /// BridgeVM still creates at start. Before: the off step dropped the create-on-start flag, so Windows
+    /// started with a folder that never appeared and a notice to "reconnect" it.
+    func testTurningSharingOffAndOnKeepsTheNewDefaultFolderCreatedAtStart() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.enableNewWindowsShare(otherRegistrations: [], home: fixture.root)
+        fixture.save(saved)
+        let selection = try XCTUnwrap(saved.sharedFolder)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertNil(session.saveSharedFolderPreference(nil))
+        XCTAssertNil(session.saveSharedFolderPreference(selection, home: fixture.root))
+        let file = try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug)
+        XCTAssertEqual(file.sharedFolder, selection)
+        XCTAssertEqual(file.createSharedFolderOnStart, true)
+        let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(file, rootURL: fixture.root))
+            .preparingSharedFolder { XCTFail($0) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: selection.hostPath))
+        XCTAssertNil(launch.missingShareFolder())
+    }
+
     /// A relative path, a file or an empty Windows path is refused; nothing else is substituted.
     func testRelativeFileOrIncompleteSelectionIsNotSaved() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()

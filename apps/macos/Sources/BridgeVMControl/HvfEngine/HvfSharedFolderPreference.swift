@@ -18,7 +18,7 @@ extension VMConfig {
         home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         let cleaned = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         let safeName = cleaned == "." || cleaned == ".." ? slug : cleaned
-        let parent = home.appendingPathComponent("BridgeVM Shared Folders", isDirectory: true)
+        let parent = Self.sharedFoldersParent(home: home)
         let occupied = Set(otherRegistrations.compactMap(\.sharedFolderHostPath).map(Self.sharePathKey))
         var component = safeName
         var suffix = 2
@@ -30,6 +30,11 @@ extension VMConfig {
         sharedFolderHostPath = parent.appendingPathComponent(component, isDirectory: true).path
         sharedFolderGuestPath = "C:\\bridgevm-share"
         createSharedFolderOnStart = true
+    }
+
+    /// The folder that holds new VMs' default shared folders.
+    static func sharedFoldersParent(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("BridgeVM Shared Folders", isDirectory: true)
     }
 
     private static func sharePathKey(_ path: String) -> String {
@@ -98,7 +103,8 @@ extension HvfEngineSession {
     /// nil stops sharing. Like launch, a selection may name a Mac folder that is missing for now (a new
     /// VM's default before its first start, an unplugged drive); a path to a file is refused.
     func saveSharedFolderPreference(_ selection: HvfSharedFolderSelection?,
-        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
+        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
+        home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
         guard persistsLibraryPreferences else { return nil }
         if let selection {
             var isDirectory: ObjCBool = false
@@ -108,9 +114,14 @@ extension HvfEngineSession {
                 return "Enter the full path to a Mac folder and a destination path in Windows."
             }
         }
+        // A folder in BridgeVM's own Shared Folders folder (a new VM's default, saved again after sharing
+        // was turned off and on) is still created at start; a folder the user chose elsewhere never is.
+        let ownFolder = selection.map {
+            URL(fileURLWithPath: $0.hostPath).deletingLastPathComponent().standardizedFileURL.path
+                == VMConfig.sharedFoldersParent(home: home).standardizedFileURL.path
+        } ?? false
         return saveLibraryPreference("Shared folder", publish: publish) {
-            // A new VM's default folder is still created at start; a folder the user chose never is.
-            if $0.sharedFolderHostPath != selection?.hostPath { $0.createSharedFolderOnStart = nil }
+            if $0.sharedFolderHostPath != selection?.hostPath { $0.createSharedFolderOnStart = ownFolder ? true : nil }
             $0.sharedFolderHostPath = selection?.hostPath
             $0.sharedFolderGuestPath = selection?.guestPath
         }
