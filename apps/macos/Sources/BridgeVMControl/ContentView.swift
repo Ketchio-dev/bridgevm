@@ -46,7 +46,9 @@ struct ContentView: View {
         .sheet(item: $presentation.sheet) { sheet in
             switch sheet {
             case .palette:
-                CommandPaletteView(library: library) { presentation.sheet = .create(installer: nil) }
+                CommandPaletteView(library: library, showDashboard: { showingCompactList = false }) {
+                    presentation.sheet = .create(installer: nil)
+                }
             case .create(let installer):
                 CreateVMSheet(library: library, isoPath: installer?.path ?? "")
             }

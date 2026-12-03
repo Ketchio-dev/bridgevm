@@ -16,6 +16,13 @@ struct CommandPaletteView: View {
     @State private var query = ""
     @State private var selectedID: String?
     @State private var focusRequest = 0
+    private let showDashboard: () -> Void
+
+    init(library: LibraryModel, showDashboard: @escaping () -> Void = {}, createAction: @escaping () -> Void) {
+        self.library = library
+        self.showDashboard = showDashboard
+        self.createAction = createAction
+    }
 
     private var commands: [PaletteCommand] {
         var c = library.selectedPaletteCommands { dismiss() }
@@ -30,7 +37,10 @@ struct CommandPaletteView: View {
         for vm in library.vms {
             let subtitle = named[vm.name]?.count == 1 ? "Select this VM" : "Select this VM · \(vm.slug)"
             c.append(.init(id: "navigate.\(vm.slug)", title: "Go to \(vm.name)", subtitle: subtitle, systemImage: "desktopcomputer") {
-                library.selectedID = vm.slug; library.proMode = false; dismiss()
+                library.selectedID = vm.slug
+                library.proMode = false
+                showDashboard()
+                dismiss()
             })
         }
         return c

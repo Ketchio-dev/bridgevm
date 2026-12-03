@@ -62,6 +62,64 @@ final class CompactLibraryNavigationTests: XCTestCase {
         XCTAssertFalse(window.isVisible)
     }
 
+    func testPaletteOpensTheAlreadySelectedVMFromTheCompactList() async throws {
+        let fixture = try LibraryDashboardNavigationFixture()
+        defer { fixture.clean() }
+        let host = NSHostingController(rootView: ContentView(library: fixture.library))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = host
+        window.setContentSize(NSSize(width: 640, height: 720))
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+            window.contentViewController = nil
+        }
+        window.orderFront(nil)
+        host.view.layoutSubtreeIfNeeded()
+
+        func key(_ text: String, code: UInt16, window: NSWindow, command: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: command ? .command : [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: text,
+                charactersIgnoringModifiers: text, isARepeat: false, keyCode: code))
+        }
+        func awaitUI(_ ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !ready() && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+                host.view.layoutSubtreeIfNeeded()
+            }
+        }
+        func searchIsVisible() -> Bool {
+            FirstRunOptionalRecoveryFixture.fields(host.view).contains {
+                $0.cell?.accessibilityIdentifier() == "bridgevm.library.search"
+            }
+        }
+
+        XCTAssertEqual(fixture.library.selectedID, "owned")
+        XCTAssertTrue(window.performKeyEquivalent(with: try key("f", code: 3, window: window, command: true)))
+        try await awaitUI(searchIsVisible)
+        XCTAssertTrue(searchIsVisible())
+        XCTAssertTrue(window.performKeyEquivalent(with: try key("k", code: 40, window: window, command: true)))
+        try await awaitUI { window.attachedSheet != nil }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        let sheetView = try XCTUnwrap(sheet.contentView)
+        func paletteField() -> NSTextField? {
+            FirstRunOptionalRecoveryFixture.fields(sheetView).first { $0.placeholderString == "Search commands or VMs" }
+        }
+        try await awaitUI { paletteField() != nil }
+        let field = try XCTUnwrap(paletteField())
+        XCTAssertTrue(sheet.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Go to Owned", replacementRange: NSRange(location: 0, length: 0))
+        sheet.sendEvent(try key("\r", code: 36, window: sheet))
+        try await awaitUI { window.attachedSheet == nil && !searchIsVisible() }
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertEqual(fixture.library.selectedID, "owned")
+        XCTAssertFalse(searchIsVisible(), "Go to should open the selected dashboard even when selection did not change")
+    }
+
     func testResizeKeepsUnsubmittedImportFields() async throws {
         let fixture = try LibraryDashboardNavigationFixture()
         defer { fixture.clean() }
