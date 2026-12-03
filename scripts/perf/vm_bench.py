@@ -279,6 +279,9 @@ class BridgeVM(Engine):
         live input file, like verify-a8-window-resize.sh) and wait for the agent's BVDISPLAY line, and with @P its
         BVDPI line, reporting it."""
         mode, _, scale = request.partition("@")
+        # An unread boot-time desktop switch can have the same target. Start at
+        # the end of the current log, not at the previous command's read cursor.
+        self.offset, self.pending = self.log.stat().st_size, ""
         with open(self.input_ctl, "a") as handle:
             handle.write(f"RESIZE {request}\n")
         seen = {}

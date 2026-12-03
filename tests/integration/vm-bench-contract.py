@@ -178,6 +178,27 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(record["bench"], {})
         self.assertIn("display: exit=2", record["errors"][0])
 
+    def test_resize_ignores_an_unread_boot_time_display_result(self):
+        engine = vm_bench.BridgeVM(None, None, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            engine.log = Path(tmp) / "run.log"
+            engine.input_ctl = Path(tmp) / "input.ctl"
+            engine.offset, engine.pending = 0, ""
+            engine.log.write_text("BVDISPLAY target=1280x800 before=800x600 after=800x600 result=-1\n")
+            read_lines = engine._lines
+
+            def lines(deadline):
+                self.assertEqual(engine.input_ctl.read_text(), "RESIZE 1280x800\n")
+                with engine.log.open("a") as log:
+                    log.write("live input accepted: resize=1280x800\n"
+                              "| BVDISPLAY target=1280x800 before=800x600 after=1280x800 result=0\n")
+                return read_lines(deadline)
+
+            engine._lines = lines
+            record = {"errors": []}
+            with mock.patch.object(vm_bench.time, "sleep"):
+                self.assertTrue(vm_bench.resize_display(engine, record, "1280x800"), record)
+
     def test_display_scores_require_the_requested_resize_to_apply(self):
         engine = CleanShutdown()
         engine.run = mock.Mock(return_value=(0, "BVBENCH guest-render-fps 60.0 fps"))
@@ -522,9 +543,15 @@ class VmBenchContract(unittest.TestCase):
             engine.log.write_text("BVAGENT CMD probe exit=0\n| BVBENCH x 1 MB/s\r\n| BVAGENT END probe\n| \nBVAGENT END probe\n")
             deadline = vm_bench.time.monotonic() + 5
             self.assertEqual(engine.run("probe", deadline), (0, "BVBENCH x 1 MB/s\r\nBVAGENT END probe\n"))
-            with engine.log.open("a") as log:
-                log.write("BVAGENT CMD DISPLAYMODE 1920 1080 exit=0\n| BVDISPLAY target=1920x1080 result=0\r\n| \n"
-                          "BVAGENT END DISPLAYMODE 1920 1080\n")
+            read_lines = engine._lines
+
+            def lines(deadline):
+                with engine.log.open("a") as log:
+                    log.write("BVAGENT CMD DISPLAYMODE 1920 1080 exit=0\n| BVDISPLAY target=1920x1080 result=0\r\n| \n"
+                              "BVAGENT END DISPLAYMODE 1920 1080\n")
+                return read_lines(deadline)
+
+            engine._lines = lines
             self.assertEqual(engine.resize("1920x1080", deadline), {"display": "BVDISPLAY target=1920x1080 result=0"})
 
 
