@@ -180,6 +180,20 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         XCTAssertEqual(HvfGuestTools.attachment(session.config), image.path, "a reinstall attaches the drive at the next start")
     }
 
+    func testGuestToolsNoticeUsesTheNewBootRecordsInTheSamePoll() throws {
+        let session = try session(Clock(), agentSeen: false)
+        try run(session, ["BVGUESTTOOLS failed: missing file", HvfGuestResetRecord.processRecreation,
+                          "BVGUESTTOOLS attached"])
+        XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.attached)
+        XCTAssertTrue(session.offersGuestToolsInstall)
+
+        try run(session, [HvfGuestResetRecord.processRecreation, "BVGUESTTOOLS attached",
+                          "BVGUESTTOOLS failed: missing file"])
+        XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.failed)
+        try run(session, ready)
+        XCTAssertNil(session.guestToolsMessage)
+    }
+
     func testAnOverdueRequestShowsUntilTheProbeRunsOnWithoutOne() throws {
         let session = try session(Clock())
         try run(session, ready)
