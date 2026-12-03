@@ -61,8 +61,8 @@ extension VMLibrary {
     static let installerISORefusal = "This is a Windows installer ISO, not a disk with Windows installed. Install Windows from it instead."
 
     /// An ISO 9660 volume descriptor ("CD001" at byte 0x8001), as on every Windows installer ISO.
-    /// Called after the disk check, so the path is a readable regular file.
-    private static func isInstallerISO(_ path: String) -> Bool {
+    /// Called for a readable regular file.
+    static func isInstallerISO(_ path: String) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return false }
         defer { try? handle.close() }
         guard (try? handle.seek(toOffset: 0x8001)) != nil else { return false }
