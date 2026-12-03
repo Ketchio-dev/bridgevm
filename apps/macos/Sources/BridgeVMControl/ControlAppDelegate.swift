@@ -19,9 +19,14 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
     }
     /// Cmd+Q, the Dock, a Mac logout/restart/shutdown and the last window all ask here first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        HvfVMSettingsDraft.saveOpenSheets()
+        shouldTerminate(reason: .current())
+    }
+
+    func shouldTerminate(reason: ControlAppTermination.QuitReason) -> NSApplication.TerminateReply {
+        let saved = HvfVMSettingsDraft.saveOpenSheets()
+        guard saved || reason != .user else { return .terminateCancel }
         ControlDisplayClose.quitting = true
-        let result = termination.shouldTerminate(reason: .current())
+        let result = termination.shouldTerminate(reason: reason)
         if result == .terminateCancel { ControlDisplayClose.quitting = false }
         return result
     }
