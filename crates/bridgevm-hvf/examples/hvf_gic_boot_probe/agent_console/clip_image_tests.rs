@@ -654,6 +654,32 @@ fn a_mac_clear_clears_only_what_the_mac_sent() {
     }
 }
 
+/// A Windows app empties the clipboard after a Mac copy reached it: the Mac
+/// keeps its copy, and copying the same text on the Mac again sends it again.
+#[test]
+fn a_mac_recopy_reaches_windows_after_windows_emptied_its_clipboard() {
+    for images in [true, false] {
+        let mut rig = Rig::new(images);
+        rig.mac.copy(Some("A"), None);
+        rig.settle();
+        rig.settle();
+        assert_eq!(rig.guest.text, "A");
+        rig.verbs();
+        rig.guest.text.clear();
+        rig.settle();
+        rig.settle();
+        assert_eq!(rig.mac.text.as_deref(), Some("A"), "images={images}: the empty clipboard reached the Mac");
+        rig.mac.copy(Some("A"), None);
+        rig.settle();
+        rig.settle();
+        rig.settle();
+        assert_eq!(rig.guest.text, "A", "images={images}: the recopy never reached Windows");
+        assert_eq!(rig.verbs(), verbs(&["CLIPSET"]), "images={images}");
+        assert!(rig.mac.writes.is_empty(), "images={images}: written back to the Mac");
+        assert!(rig.mac.rich_writes.is_empty(), "images={images}: written back to the Mac");
+    }
+}
+
 #[test]
 fn guest_image_is_checked_then_written_once_with_its_text() {
     let mut rig = Rig::new(true);

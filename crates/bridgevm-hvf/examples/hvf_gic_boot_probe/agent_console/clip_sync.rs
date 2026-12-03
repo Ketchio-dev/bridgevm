@@ -72,6 +72,15 @@ impl ClipBaseline {
     pub(super) fn holds(&self, text: Option<&str>, image: Option<[u8; 32]>, html: Option<[u8; 32]>) -> bool {
         self.text.as_deref() == text && self.image == image && self.html == html && self.files.is_none()
     }
+
+    /// The guest reported an empty clipboard (a Windows app emptied it): the
+    /// Mac keeps its copy, but the guest no longer holds it, so the same copy
+    /// made on the Mac again is pushed again.
+    pub(super) fn guest_emptied(&mut self) {
+        self.text = None;
+        self.image = None;
+        self.html = None;
+    }
 }
 
 /// What the baseline keeps of a base64 CF_HTML.
@@ -295,7 +304,12 @@ impl AgentConsoleHarness {
         // we pushed host->guest doesn't bounce straight back.
         match guest_clip_decision(&self.last_synced.text, &text) {
             Some(normalized) => self.publish_guest_text(normalized, now),
-            None => self.last_synced.from_host |= echo,
+            None => {
+                if text.is_empty() {
+                    self.last_synced.guest_emptied();
+                }
+                self.last_synced.from_host |= echo;
+            }
         }
     }
     /// The guest's text with its HTML onto the Mac, or the text alone when the
