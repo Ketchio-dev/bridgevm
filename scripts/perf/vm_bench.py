@@ -874,7 +874,13 @@ def run(args) -> None:
             boot_dir = out / f"boot-{boot}"
             boot_dir.mkdir()
             results["boots"].append(one_boot(engine, boot_dir, args))
-            (out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+            # Keep the last complete checkpoint readable if a write is interrupted.
+            pending = out / "results.json.tmp"
+            try:
+                pending.write_text(json.dumps(results, indent=2) + "\n")
+                pending.replace(out / "results.json")
+            finally:
+                pending.unlink(missing_ok=True)
             print(json.dumps(results["boots"][-1]), flush=True)
     finally:
         if not args.keep_media:
