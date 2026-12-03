@@ -95,3 +95,13 @@ extension NativeCLIOptions.Command {
         verb == "start" ? .start(id) : .stop(id)
     }
 }
+
+extension NativeCLIOptions {
+    /// The library folder itself may be a symlink (VMs moved to another drive). The readers open it without
+    /// following links, so it is resolved once here, as the runtime commands resolve it; entries inside it
+    /// are still never followed.
+    func resolvingLibrarySymlinks() -> Self {
+        Self(command: command, libraryRoot: libraryRoot.standardizedFileURL.resolvingSymlinksInPath(),
+             json: json, showHelp: showHelp)
+    }
+}

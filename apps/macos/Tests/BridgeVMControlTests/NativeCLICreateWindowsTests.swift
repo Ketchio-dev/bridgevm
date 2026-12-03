@@ -51,6 +51,22 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         }
     }
 
+    /// A library folder that is a symlink (VMs moved to another drive): list and inspect see the VMs in it,
+    /// as start, stop and status already do, and create's read-back of the VM it made works.
+    func testListInspectAndCreateReadBackWorkThroughASymlinkedLibrary() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let actual = fixture.root.appendingPathComponent("actual", isDirectory: true)
+        try FileManager.default.createDirectory(at: actual, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: fixture.library, withDestinationURL: actual)
+        let options = try NativeCLIOptions.parse(arguments: ["list", "--json", "--library", fixture.library.path])
+            .resolvingLibrarySymlinks()
+        let created = try NativeCLICreateWindows.create(fixture.request(name: "Dev VM"), libraryRoot: options.libraryRoot)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: actual.appendingPathComponent("\(created.id)/vm.json").path))
+        XCTAssertEqual(NativeCLI.run(arguments: ["list", "--json", "--library", fixture.library.path]), 0)
+        XCTAssertEqual(NativeCLI.run(arguments: ["inspect", created.id, "--json", "--library", fixture.library.path]), 0)
+    }
+
     private struct Fixture {
         let root: URL
         let library: URL

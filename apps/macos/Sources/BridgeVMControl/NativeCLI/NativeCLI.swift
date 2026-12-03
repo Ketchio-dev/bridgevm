@@ -3,7 +3,7 @@ import Foundation
 enum NativeCLI {
     static func run(arguments: [String]) -> Int32 {
         do {
-            let options = try NativeCLIOptions.parse(arguments: arguments)
+            let options = try NativeCLIOptions.parse(arguments: arguments).resolvingLibrarySymlinks()
             if options.showHelp {
                 write(help + "\n", to: .standardOutput)
                 return 0
