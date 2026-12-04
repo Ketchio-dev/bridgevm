@@ -26,7 +26,11 @@ extension NativeInstallControlCodec {
             guard !value.workerPending, value.sessionRunning, value.failure == nil else {
                 throw NativeRuntimeError.invalidMessage
             }
-        case .recovering, .cancelling:
+        case .recovering: // cancellable until the queued recovery starts its commit
+            guard !value.workerPending, value.sessionRunning, value.failure == nil else {
+                throw NativeRuntimeError.invalidMessage
+            }
+        case .cancelling:
             guard !value.workerPending, value.sessionRunning, !value.canCancel, value.failure == nil else {
                 throw NativeRuntimeError.invalidMessage
             }

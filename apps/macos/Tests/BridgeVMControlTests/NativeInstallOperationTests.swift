@@ -60,6 +60,19 @@ final class NativeInstallOperationTests: XCTestCase {
         XCTAssertFalse(value.reservesWork)
     }
 
+    /// Try Again over an interrupted save is recovering, and still cancellable until the queued recovery
+    /// starts its commit (the app's Cancel is enabled then): install-status reports it instead of failing.
+    func testRecoveryNotYetCommittingIsReportedAndCancellable() throws {
+        let value = operation(), session = session()
+        session.attemptActive = true
+        session.transition(to: .recovering)
+        XCTAssertTrue(session.canCancel)
+        value.adopt(session)
+        let observed = try value.observation()
+        XCTAssertEqual(observed.phase, .recovering)
+        XCTAssertTrue(observed.canCancel)
+    }
+
     func testAdoptedCancellationUsesTheExistingSession() throws {
         let value = operation(), session = session()
         session.attemptActive = true
