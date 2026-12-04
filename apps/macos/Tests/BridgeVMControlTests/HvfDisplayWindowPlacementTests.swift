@@ -117,6 +117,22 @@ final class HvfDisplayWindowPlacementTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === surface)
     }
 
+    /// Deleting a VM forgets its window's frame and full screen: a new VM given the same name (and so the same
+    /// id) opens as a new window, not in the deleted VM's full screen.
+    func testDeletingAVMForgetsItsWindowFrameAndFullScreen() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config("window-state-" + UUID().uuidString.prefix(8).lowercased())
+        fixture.save(saved)
+        let name = "BridgeVM display vm " + saved.slug
+        defer { NSWindow.removeFrame(usingName: name); UserDefaults.standard.removeObject(forKey: name + " full screen") }
+        UserDefaults.standard.set(true, forKey: name + " full screen")
+        UserDefaults.standard.set("0 0 800 600 0 0 1920 1080 ", forKey: "NSWindow Frame " + name)
+        XCTAssertTrue(LibraryDeletionReferences.delete(saved, rootURL: fixture.root))
+        XCTAssertNil(UserDefaults.standard.object(forKey: name + " full screen"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: "NSWindow Frame " + name))
+    }
+
     private func controller(_ config: HvfEngineConfig) -> HvfDisplayWindowController {
         HvfDisplayWindowController(session: session(config), title: "vm")
     }

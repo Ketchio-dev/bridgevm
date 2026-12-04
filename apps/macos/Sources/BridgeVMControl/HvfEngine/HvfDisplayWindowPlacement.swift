@@ -17,7 +17,16 @@ final class HvfDisplayWindowPlacement {
     private var closed = false
 
     init(config: HvfEngineConfig) {
-        frameName = "BridgeVM display " + (config.libraryContext.map { "vm " + $0.config.slug } ?? "experimental")
+        frameName = config.libraryContext.map { Self.frameName(slug: $0.config.slug) } ?? "BridgeVM display experimental"
+    }
+
+    nonisolated static func frameName(slug: String) -> String { "BridgeVM display vm " + slug }
+
+    /// A deleted VM's window state goes with it: a new VM given the same name gets the same id.
+    nonisolated static func forget(slug: String) {
+        let name = frameName(slug: slug)
+        NSWindow.removeFrame(usingName: name)
+        UserDefaults.standard.removeObject(forKey: name + " full screen")
     }
 
     /// Whether the VM's window was full screen when it was last closed or the app quit.
