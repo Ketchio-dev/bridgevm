@@ -71,6 +71,9 @@ pub(super) struct ZoneWatch {
     pub(super) record: Option<PathBuf>,
     /// The Mac's zone moved away from `applied`: a resync is due.
     pub(super) changed: bool,
+    /// While a resync that carried a zone is unanswered: `applied` before it. Written again (an agent
+    /// restart, a retransmit), the resync carries the zone again.
+    unconfirmed: Option<Option<&'static str>>,
     checked: Option<Instant>,
     /// Tests: the Mac's zone, instead of /etc/localtime (unset: unknown).
     #[cfg(test)]
@@ -90,12 +93,23 @@ impl ZoneWatch {
 
     /// The zone a resync sets: the Mac's, when it is not the one this VM last took.
     pub(super) fn zone_to_set(&mut self) -> Option<&'static str> {
-        let zone = self.host_zone().filter(|zone| Some(*zone) != self.applied)?;
-        self.applied = Some(zone);
-        if let Some(path) = &self.record {
-            let _ = std::fs::write(path, zone);
+        if let Some(before) = self.unconfirmed.take() {
+            self.applied = before;
         }
+        let zone = self.host_zone().filter(|zone| Some(*zone) != self.applied)?;
+        self.unconfirmed = Some(self.applied);
+        self.applied = Some(zone);
         Some(zone)
+    }
+
+    /// The resync's reply: a zone Windows took (or already had) becomes this VM's record. One it refused
+    /// is not asked again in this run, but the next boot tries it again.
+    pub(super) fn resync_answered(&mut self, zone_set: bool) {
+        if self.unconfirmed.take().is_some() && zone_set {
+            if let (Some(path), Some(zone)) = (&self.record, self.applied) {
+                let _ = std::fs::write(path, zone);
+            }
+        }
     }
 
     pub(super) fn host_zone(&self) -> Option<&'static str> {
