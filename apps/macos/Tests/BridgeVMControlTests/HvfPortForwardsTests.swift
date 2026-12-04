@@ -9,6 +9,32 @@ final class HvfPortForwardsTests: XCTestCase {
     }
 
     /// A VM forwards nothing until the user saves forwards; saved ones reach every launch of it.
+    /// Forwards changed while Windows ran whose save at the stop failed are replaced by a later change made while
+    /// stopped: the old forwards can't come back at the next stop, and the "not saved" message goes.
+    func testForwardsSavedWhileStoppedReplaceALiveChangeWhoseSaveAtStopFailed() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertTrue(session.applyPortForwards("8080:80") == ("8080:80", nil))
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        XCTAssertTrue(session.applyPortForwards("8080:80, 3390:3389") == ("8080:80, 3390:3389", nil))
+        session.connectionState = .stopped
+        XCTAssertNotNil(HvfHostSettingLiveSave.saveIfStopped(session,
+            publish: { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }))
+        XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "8080:80")
+
+        XCTAssertTrue(session.applyPortForwards("9090:90") == ("9090:90", nil))
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug], "the newer choice replaces it")
+        XCTAssertNil(session.hostSettingsSaveMessage)
+        session.markStopped()
+        XCTAssertEqual(library.latestConfiguration(for: saved).portForwards, "9090:90")
+    }
+
     func testSavedPortForwardsReachTheRunner() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

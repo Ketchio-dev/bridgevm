@@ -73,7 +73,8 @@ extension HvfEngineSession {
             portForwardNotice.forwardsChanged()
             return (text, nil)
         }
-        let message = saveLibraryPreference("Port forwarding", publish: publish) {
+        // Through saveNow, so a live change whose save at the stop failed can't come back at the next stop.
+        let message = HvfHostSettingLiveSave.saveNow("Port forwarding", session: self, publish: publish) {
             $0.portForwards = forwards.isEmpty ? nil : HvfPortForwards.text(forwards)
         }
         return (HvfPortForwards.text(HvfPortForwards.saved(config.libraryContext?.config.portForwards)), message)
