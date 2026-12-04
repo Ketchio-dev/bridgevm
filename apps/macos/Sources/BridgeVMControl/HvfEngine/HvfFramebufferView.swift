@@ -476,6 +476,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     override var guestModifierChords: Bool { session?.keyMapping.modifierChords ?? false }
     override var guestTakesNonASCIIText: Bool { session?.guestTakesNonASCIIText ?? true }
     override func releaseGuestHeldKeys() { session?.releaseHeldKeys() }
+    override func releaseGuestHeldKey(_ keyCode: UInt16) { session?.sendKeyUp(keyCode: keyCode) }
     override func sendGuestModifierTap(_ action: String) {
         if let session { HvfFramebufferKeyInput.sendTap(action, to: session) }
     }
