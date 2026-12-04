@@ -265,6 +265,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// access conflict detected", seen on the CI runner with the stop-wait strip): the cancel waits one turn.
     func teardown(whileSwiftUITearsDown: Bool = false) {
         pointerCapture.cancel()
+        giveBackInputSource()
         if whileSwiftUITearsDown {
             cancelModifierTap()
             cancelTextComposition()

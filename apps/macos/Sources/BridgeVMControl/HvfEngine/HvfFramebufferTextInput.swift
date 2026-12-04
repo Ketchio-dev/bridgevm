@@ -227,6 +227,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         guard super.resignFirstResponder() else { return false }
         cancelModifierTap()
         cancelTextComposition()
+        giveBackInputSource()
         return true
     }
 
@@ -250,6 +251,17 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         if NSTextInputContext.current === context { context.deactivate(); context.activate() }
         // Lifting the limit alone leaves the Roman layout selected.
         if allowed == nil, let previous = inputSourceBeforeRoman {
+            inputSourceBeforeRoman = nil
+            context.selectedKeyboardInputSource = previous
+        }
+    }
+
+    /// Focus left the display (another field, the window closed): like a password field, the limit goes and
+    /// the input source it replaced comes back. becomeFirstResponder sets the limit again.
+    func giveBackInputSource() {
+        guard let context = inputContext, context.allowedInputSourceLocales != nil else { return }
+        context.allowedInputSourceLocales = nil
+        if let previous = inputSourceBeforeRoman {
             inputSourceBeforeRoman = nil
             context.selectedKeyboardInputSource = previous
         }
