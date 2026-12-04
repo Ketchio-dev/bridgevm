@@ -301,7 +301,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     override func mouseDragged(with event: NSEvent) {
         updateGuestCursor(pointer: point(event))
         guard hasGuestSize else { return }
-        let location = point(event)
+        let location = whileHeld(point(event), button: event.buttonNumber)
         pointerMoves.offer(location)
         if let release = pointerRelease(at: location, button: event.buttonNumber) {
             pointerCapture.updateRelease(release, button: event.buttonNumber)
@@ -357,7 +357,8 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
         // Nothing armed: its press was refused or never sent, or a focus loss already released it.
         guard pointerCapture.isArmed(button: button) else { return }
-        if let release = pointerRelease(at: point(event), modifiers: guestModifiers(event), button: button) {
+        let location = whileHeld(point(event), button: button)
+        if let release = pointerRelease(at: location, modifiers: guestModifiers(event), button: button) {
             pointerCapture.disarm(button: button)
             release()
         } else {
@@ -523,6 +524,14 @@ final class FBLayerView: HvfFramebufferTextInput {
             cursor: guestCursor.state, keyWindow: windowIsKey(), pointer: pointer, fit: fit, imageSize: guestSize,
             paused: session?.pause.holdsInput == true)
         guestCursor.apply(presentation, fit: fit, in: layer)
+    }
+
+    /// With a button held on the guest, a point past the image is its nearest point on the image: Windows sees the
+    /// drag reach the edge (to snap a window, say) and the release lands there.
+    private func whileHeld(_ location: CGPoint, button: Int) -> CGPoint {
+        guard pointerCapture.isArmed(button: button),
+              let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize) else { return location }
+        return fit.clamped(location)
     }
 
     /// `modifiers` are those held at the button's release; a release from focus loss or a drag's update has none.
