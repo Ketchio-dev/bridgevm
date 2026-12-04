@@ -23,8 +23,8 @@ enum HvfPendingDeletionGuard {
         }
         _ = try HvfWindowsInstallRequestSnapshot.load(
             bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName))
+        try validateStaging(HvfWindowsInstallStaging.root(bundle: bundle))
         for absent in [disk, metadata.appendingPathComponent("hvf-vars.fd"),
-                       HvfWindowsInstallStaging.root(bundle: bundle),
                        metadata.appendingPathComponent("hvf-install-finalization"),
                        bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName),
                        metadata.appendingPathComponent("secure-boot-provisioning.json"),
@@ -38,6 +38,18 @@ enum HvfPendingDeletionGuard {
                 $0.hasPrefix(".bridgevm-pair-") || $0.hasPrefix(".bridgevm-init-")
             }) else { throw failure() }
         }
+    }
+
+    /// A cancelled or failed attempt leaves staging with only its diagnostic evidence
+    /// (HvfWindowsInstallStaging.discardMedia): that is deleted with the VM. Staged media or anything
+    /// else there is still refused.
+    private static func validateStaging(_ staging: URL) throws {
+        guard let type = try kind(staging) else { return }
+        guard type == S_IFDIR, ownedDirectory(staging) else { throw failure() }
+        // Exactly the evidence folder: an empty staging folder is an attempt still being prepared.
+        let evidence = staging.appendingPathComponent(HvfWindowsInstallStaging.evidenceName)
+        guard try FileManager.default.contentsOfDirectory(atPath: staging.path) == [HvfWindowsInstallStaging.evidenceName],
+              try kind(evidence) == S_IFDIR, ownedDirectory(evidence) else { throw failure() }
     }
 
     /// A real directory the user owns. Group- or world-writable modes are fine: exFAT reports 0777,
