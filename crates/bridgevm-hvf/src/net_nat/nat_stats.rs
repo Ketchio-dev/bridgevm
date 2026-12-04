@@ -52,6 +52,9 @@ pub struct NatStats {
     /// Resets sent to the guest because reading an established flow's host
     /// socket failed.
     pub rst_hostread: u64,
+    /// Resets sent to the guest because writing its data to an established
+    /// flow's host socket failed (the host peer reset or closed).
+    pub rst_hostwrite: u64,
     /// Resets sent to the guest because the NAT dropped the flow: idle past
     /// its limit, or the oldest when the flow table was full.
     pub rst_evicted: u64,

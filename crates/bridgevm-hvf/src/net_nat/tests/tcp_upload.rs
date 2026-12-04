@@ -88,6 +88,86 @@ fn a_segment_the_nat_cannot_take_is_answered_with_an_ack() {
     server.join().unwrap();
 }
 
+/// The NAT polls and the guest takes its frames. Returns the reset among
+/// them, if any (`FakeGuest::receive` asserts there is none), and notes the
+/// sequence number after the NAT's FIN.
+fn pump_watching_for_reset(
+    nat: &mut HostNat,
+    guest: &mut FakeGuest,
+    after_fin: &mut Option<u32>,
+) -> Option<(u32, u32, u8)> {
+    use super::super::*;
+    use super::helpers::*;
+
+    nat.poll_host_sockets();
+    let mut reset = None;
+    while let Some(frame) = nat.poll_receive() {
+        let (_, _, tcp) = parse_ipv4_tcp(&frame);
+        if tcp.flags & TCP_FLAG_RST != 0 {
+            reset = Some((tcp.seq, tcp.ack, tcp.flags));
+            continue;
+        }
+        if tcp.flags & TCP_FLAG_FIN != 0 {
+            *after_fin = Some(tcp.seq.wrapping_add(tcp.payload.len() as u32 + 1));
+        }
+        if let Some(reply) = guest.receive(&frame) {
+            nat.transmit(&reply);
+        }
+    }
+    reset
+}
+
+#[test]
+fn an_upload_the_closed_host_peer_refuses_resets_the_guest() {
+    use super::super::*;
+
+    let handler = HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST);
+    // The host application accepts and closes at once, without reading.
+    let Some((mut nat, mut guest, server)) = connect_with(handler, 64 * 1024, Some(7), drop) else {
+        return;
+    };
+    server.join().unwrap();
+    let mut after_fin = None;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !guest.fin {
+        assert!(
+            Instant::now() < deadline,
+            "the host FIN never reached the guest"
+        );
+        let reset = pump_watching_for_reset(&mut nat, &mut guest, &mut after_fin);
+        assert_eq!(reset, None, "reset before the upload");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let nat_next = after_fin.expect("FIN not seen");
+    // The NAT no longer reads the host socket. The first upload bytes reach
+    // the closed socket, whose RST makes the next write fail.
+    let chunk = payload(MSS);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let (seq, ack, flags) = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the guest was never reset; {} upload bytes in flight, window {}",
+            guest.in_flight(),
+            guest.nat_window
+        );
+        if let Some(frame) = guest.upload(&chunk) {
+            nat.transmit(&frame);
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        if let Some(reset) = pump_watching_for_reset(&mut nat, &mut guest, &mut after_fin) {
+            break reset;
+        }
+    };
+    assert_eq!(flags, TCP_FLAG_RST | TCP_FLAG_ACK);
+    assert_eq!(seq, nat_next, "the RST is outside the guest's window");
+    // Every upload byte was in order, so the RST acknowledges all of them.
+    let uploaded = guest.acked.wrapping_add(guest.in_flight() as u32);
+    assert_eq!(ack, uploaded);
+    assert!(nat.outbound_ipv4.tcp_flows.is_empty(), "the flow was kept");
+    let stats = nat.stats();
+    assert_eq!((stats.rst_hostwrite, stats.rst_hostread), (1, 0));
+}
+
 #[test]
 fn guest_fin_drains_the_acknowledged_upload_tail_before_host_eof() {
     upload_fin_with_backlog(false);

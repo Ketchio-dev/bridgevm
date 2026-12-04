@@ -137,7 +137,7 @@ fn a_flushed_upload_buffer_gives_its_memory_back() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !flow.write_buf.is_empty() {
         assert!(Instant::now() < deadline, "the upload never drained");
-        flow.flush_host_write();
+        flow.flush_host_write().unwrap();
         std::thread::sleep(Duration::from_millis(1));
     }
     reader.join().unwrap();
