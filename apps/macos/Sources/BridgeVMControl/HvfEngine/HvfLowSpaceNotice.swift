@@ -13,13 +13,17 @@ final class HvfLowSpaceNotice: ObservableObject {
     private var checkedAt: TimeInterval?
 
     /// `available` is HvfImportSpace.available but in tests; `disk` is only resolved when a check is due.
-    func refresh(now: TimeInterval, running: Bool, disk: () -> URL, available: (URL) -> Int64?) {
-        guard running, checkedAt.map({ now - $0 >= Self.interval }) ?? true else { return }
+    /// While paused (`running` false, `attached` true) the drive is still read, but only to take the notice
+    /// down once space comes back: Windows paused for a full disk waits for the user to free space.
+    func refresh(now: TimeInterval, running: Bool, attached: Bool? = nil, disk: () -> URL, available: (URL) -> Int64?) {
+        guard attached ?? running, checkedAt.map({ now - $0 >= Self.interval }) ?? true else { return }
         checkedAt = now
         let disk = disk()
         guard let free = available(disk) else { return }
         if free >= Self.threshold {
             if text != nil { text = nil }
+        } else if !running {
+            return // paused: left as it is until Windows runs again
         } else if !shown || text != nil { // dismissed, or space came back: not again this run
             shown = true
             text = Self.text(free: free, drive: HvfVMDrive.name(of: disk))
@@ -52,12 +56,12 @@ struct HvfLowSpaceNoticeView: View {
 extension HvfEngineSession {
     /// From poll(): the low-space notice for the drive with this run's disk, while Windows runs.
     func refreshLowSpace() {
-        let running: Bool
+        let attached: Bool
         switch connectionState {
-        case .booting, .connected: running = pause == .running && !driveDisconnected
-        case .stopped, .stopping, .timedOut: running = false
+        case .booting, .connected: attached = !driveDisconnected
+        case .stopped, .stopping, .timedOut: attached = false
         }
-        lowSpaceNotice.refresh(now: ownedStartNow(), running: running,
+        lowSpaceNotice.refresh(now: ownedStartNow(), running: attached && pause == .running, attached: attached,
                                disk: { URL(fileURLWithPath: config.targetDiskPath).resolvingSymlinksInPath() },
                                available: freeSpace)
     }

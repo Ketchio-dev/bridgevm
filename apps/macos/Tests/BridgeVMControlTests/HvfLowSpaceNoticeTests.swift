@@ -51,6 +51,33 @@ final class HvfLowSpaceNoticeTests: XCTestCase {
         }
     }
 
+    /// Paused because the disk filled up, the user frees space as the pause notice asks: the low-space warning
+    /// ("Only 4 GB is left… Windows pauses if it fills up") goes then, not only after Resume.
+    func testSpaceFreedDuringADiskFullPauseClearsTheLowSpaceNotice() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try fixture.withSession { session in
+            var now: TimeInterval = 100
+            var free = HvfLowSpaceNotice.threshold - 1
+            session.ownedStartNow = { now }
+            session.freeSpace = { _ in free }
+            session.connectionState = .booting
+            session.poll()
+            XCTAssertNotNil(session.lowSpaceNotice.text)
+            try fixture.appendLog("BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\nBVPAUSE paused\n")
+            session.poll()
+            XCTAssertEqual(session.pause, .paused)
+            free = 50_000_000_000
+            now += 30
+            session.poll()
+            XCTAssertNil(session.lowSpaceNotice.text, "space came back")
+            free = 1
+            now += 30
+            session.poll()
+            XCTAssertNil(session.lowSpaceNotice.text, "a paused VM is not warned")
+        }
+    }
+
     /// A VM on another drive names it; Foundation gives the startup disk's mount point as `/`.
     func testTheNoticeNamesADriveOtherThanTheMacsStartupDisk() {
         XCTAssertTrue(HvfLowSpaceNotice.text(free: 1, drive: "Mac SSD").contains(" is left on “Mac SSD”. Windows pauses"))
