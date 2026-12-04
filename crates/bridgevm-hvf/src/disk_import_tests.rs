@@ -124,6 +124,38 @@ fn a_stop_signal_ends_the_conversion_and_removes_the_partial_image() {
     assert!(matches!(result, Err(ConvertError::Io(_))), "{result:?}");
 }
 
+/// A fixed VHD is one run of the whole disk: Cancel during its conversion used to be read only before
+/// that run, so the copy went on to 100 %. It now stops at the next chunk.
+#[test]
+fn a_stop_during_a_fixed_vhd_conversion_ends_it_at_the_next_chunk() {
+    use crate::snapshot_pair::files::stop_for_test;
+    let s = Scratch::new("fixed-vhd-stop");
+    let raw = pattern(4 * CHUNK_BYTES, 7);
+    let mut footer = [0u8; 512];
+    footer[..8].copy_from_slice(b"conectix");
+    patch_be(&mut footer, 8, 2, 4);
+    patch_be(&mut footer, 12, 0x0001_0000, 4);
+    patch_be(&mut footer, 16, u64::MAX, 8);
+    patch_be(&mut footer, 40, raw.len() as u64, 8);
+    patch_be(&mut footer, 48, raw.len() as u64, 8);
+    patch_be(&mut footer, 60, 2, 4);
+    let sum: u32 = footer.iter().map(|&byte| u32::from(byte)).sum();
+    patch_be(&mut footer, 64, u64::from(!sum), 4);
+    let mut image = raw;
+    image.extend_from_slice(&footer);
+    let src = s.write("src.img", &image);
+    let dst = s.path("out.raw");
+    let mut seen = Vec::new();
+    let result = convert_to_raw(&src, &dst, |p| {
+        seen.push(p);
+        stop_for_test::set(true); // Cancel at the first progress
+    });
+    stop_for_test::set(false);
+    assert!(matches!(result, Err(ConvertError::Io(_))), "{result:?}");
+    assert_eq!(seen, [25], "stopped at the next chunk");
+    assert!(!dst.exists());
+}
+
 #[test]
 fn unallocated_zero_and_all_zero_clusters_stay_holes() {
     let s = Scratch::new("q-holes");

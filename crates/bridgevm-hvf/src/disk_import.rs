@@ -283,6 +283,8 @@ impl Copier<'_> {
         let Some((virt, host, len)) = self.pending.take() else {
             return Ok(());
         };
+        // Also between the chunks of one long run: a fixed VHD is a single run of the whole disk.
+        crate::snapshot_pair::files::stop_requested()?;
         let buf = &mut self.buf[..len as usize];
         read_padded(self.src, buf, host)?;
         write_nonzero(self.out, buf, virt)?;
