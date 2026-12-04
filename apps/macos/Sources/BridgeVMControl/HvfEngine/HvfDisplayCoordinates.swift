@@ -25,6 +25,13 @@ struct HvfDisplayFit: Equatable {
         self.scale = scale
     }
 
+    /// The nearest point on the image: a drag past its edge goes on along the edge, as a real screen's edge
+    /// stops the cursor there.
+    func clamped(_ location: CGPoint) -> CGPoint {
+        guard location.x.isFinite, location.y.isFinite else { return location }
+        return CGPoint(x: min(max(location.x, rect.minX), rect.maxX), y: min(max(location.y, rect.minY), rect.maxY))
+    }
+
     /// On the image, edges included: where pointer input goes to the guest.
     func contains(_ location: CGPoint) -> Bool {
         location.x.isFinite && location.y.isFinite

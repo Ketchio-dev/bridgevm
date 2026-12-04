@@ -29,6 +29,22 @@ final class HvfPointerModifierInputTests: XCTestCase {
     /// agent.ctl lines up to the end of negotiation; `deliver` acknowledges everything after them.
     private var negotiated = 0
 
+    /// A drag past the display's edge (onto the title bar, off the window) ends on that edge, as a real screen's edge
+    /// stops the cursor there: Windows snaps a dragged window only when the pointer reaches the edge.
+    func testADragPastTheDisplayEdgeEndsOnTheEdge() throws {
+        try withOrderedDisplay(pointer: []) { view, session, fixture in
+            view.mouseDown(with: PointerEvent())
+            view.mouseDragged(with: PointerEvent(at: NSPoint(x: 160, y: 197)))
+            view.refreshFrame(at: 1)
+            view.mouseDragged(with: PointerEvent(at: NSPoint(x: 160, y: 230)))
+            view.refreshFrame(at: 2)
+            view.mouseUp(with: PointerEvent(at: NSPoint(x: 400, y: 230)))
+            let sent = try deliver(fixture, session)
+            XCTAssertEqual(sent.last, "release:32767x0", "\(sent)")
+            XCTAssertTrue(sent.contains("move:16384x0"), "\(sent)")
+        }
+    }
+
     /// A left release must never inject WM_RBUTTONUP: Windows opens a context menu even without a right down.
     func testButtonReleasesStaySeparateDuringAChord() throws {
         try withOrderedDisplay(pointer: ["MIDDLE"]) { view, session, fixture in
