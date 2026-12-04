@@ -24,6 +24,9 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     private var caretEpoch = 0
     private var compositionTarget: HvfTextInputTargetIdentity?
     private var modifierTap = HvfModifierTap()
+    /// Control, Option and Shift under each key sent as a key down (keyCode to flags), so releasing one releases the
+    /// chord at once, as on a PC: the Mac's repeat of the bare key may be text that never reaches the held key.
+    private var keyDownModifiers: [UInt16: NSEvent.ModifierFlags] = [:]
     /// The input source in use before the view kept it to Roman layouts, given back afterwards.
     private var inputSourceBeforeRoman: NSTextInputSourceIdentifier?
 
@@ -56,6 +59,8 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     func sendGuestKeyEvent(_ event: NSEvent) -> Bool { false }
     /// Command came down: the Mac sends no key-up for a key released while it is down, so held keys go up now.
     func releaseGuestHeldKeys() {}
+    /// The key-up of a key held down on the guest, if it is: a modifier of its chord was released.
+    func releaseGuestHeldKey(_ keyCode: UInt16) {}
     func sendGuestModifierTap(_ action: String) {}
     func sendGuestText(_ text: String) -> Bool { false }
     func textInputRefused() { NSSound.beep() }
@@ -77,7 +82,11 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     }
 
     override func flagsChanged(with event: NSEvent) {
-        if guestInputAvailable, event.modifierFlags.contains(.command) { releaseGuestHeldKeys() }
+        if guestInputAvailable, event.modifierFlags.contains(.command) { releaseGuestHeldKeys(); keyDownModifiers = [:] }
+        for (keyCode, modifiers) in keyDownModifiers where !event.modifierFlags.isSuperset(of: modifiers) {
+            keyDownModifiers[keyCode] = nil
+            if guestInputAvailable { releaseGuestHeldKey(keyCode) }
+        }
         if guestInputAvailable, guestModifierChords,
            let action = modifierTap.changed(keyCode: event.keyCode, flags: event.modifierFlags) {
             _ = synchronizeTextInputTarget()
@@ -110,11 +119,11 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         let chordFlags: NSEvent.ModifierFlags = optionIsAlt ? [.command, .control, .option] : [.command, .control]
         if !flags.intersection(chordFlags).isEmpty {
             commitTextComposition()
-            if !sendGuestKeyEvent(event) { super.keyDown(with: event) }
+            if !sendGuestKeyDown(event) { super.keyDown(with: event) }
             return
         }
         if !hasMarkedText(), HvfTextCompositionKeyRouting.isPhysical(event) {
-            if !sendGuestKeyEvent(event) { super.keyDown(with: event) }
+            if !sendGuestKeyDown(event) { super.keyDown(with: event) }
             return
         }
         interpretingEvent = event
@@ -126,6 +135,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
 
     /// Every key-up ends a key held down on the guest; the input method never sees key-ups.
     override func keyUp(with event: NSEvent) {
+        keyDownModifiers[event.keyCode] = nil
         if !guestInputAvailable || !sendGuestKeyEvent(event) { super.keyUp(with: event) }
     }
 
@@ -138,9 +148,14 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         if let event = interpretingEvent {
             if hasMarkedText() { unmarkText() }
             guard synchronizeTextInputTarget() else { return }
-            if sendGuestKeyEvent(event) { return }
+            if sendGuestKeyDown(event) { return }
         }
         super.doCommand(by: selector)
+    }
+
+    private func sendGuestKeyDown(_ event: NSEvent) -> Bool {
+        keyDownModifiers[event.keyCode] = event.modifierFlags.intersection([.control, .option, .shift])
+        return sendGuestKeyEvent(event)
     }
 
     func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {

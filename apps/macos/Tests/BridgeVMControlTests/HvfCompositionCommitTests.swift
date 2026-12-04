@@ -113,6 +113,28 @@ final class HvfCompositionCommitTests: XCTestCase {
         }
     }
 
+    /// Ctrl+Z (or left ⌥Z, Alt+Z) held on the HID route, then Control released with Z still down: as on a PC the
+    /// chord goes up with its modifier, before the Mac's repeat of plain z is typed. Z's key-up then sends nothing.
+    func testReleasingAModifierReleasesTheHeldChordThatUsedIt() throws {
+        let leftOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try withDisplay(fixture) { view, session in
+            try fixture.connect(session)
+            for (chord, modifierCode, flags) in [("\u{1a}", UInt16(0x3b), NSEvent.ModifierFlags.control),
+                                                 ("Ω", UInt16(0x3a), leftOption)] {
+                view.keyDown(with: try key(chord, ignoring: "z", code: 0x06, flags: flags))
+                view.flagsChanged(with: try modifier(modifierCode, flags: []))
+                view.keyDown(with: try key("z", code: 0x06, flags: [], isARepeat: true))
+                view.keyUp(with: try key("z", code: 0x06, flags: [], type: .keyUp))
+            }
+            let input = String(decoding: try XCTUnwrap(try fixture.bytes(fixture.input)), as: UTF8.self)
+            XCTAssertEqual(input.split(separator: "\n").map(String.init),
+                           ["KEY down:ctrl+z", "KEY up:ctrl+z", "KEY text-hex:7a",
+                            "KEY down:alt+z", "KEY up:alt+z", "KEY text-hex:7a"])
+        }
+    }
+
     func testTargetChangeAndFocusLossStillDiscard() throws {
         try withOrderedDisplay { view, session, fixture in
             type(view, committed: nil, composing: "다")
@@ -169,10 +191,11 @@ final class HvfCompositionCommitTests: XCTestCase {
     }
 
     private func key(_ characters: String, ignoring: String? = nil, code: UInt16,
-                     flags: NSEvent.ModifierFlags) throws -> NSEvent {
-        try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                     flags: NSEvent.ModifierFlags, isARepeat: Bool = false,
+                     type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0,
             windowNumber: 0, context: nil, characters: characters, charactersIgnoringModifiers: ignoring ?? characters,
-            isARepeat: false, keyCode: code))
+            isARepeat: isARepeat, keyCode: code))
     }
 
     private func modifier(_ code: UInt16, flags: NSEvent.ModifierFlags) throws -> NSEvent {
