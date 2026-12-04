@@ -63,6 +63,23 @@ final class NativeCLISnapshotExportTests: XCTestCase {
         XCTAssertTrue(result.text.contains("does not prove a Windows boot"))
     }
 
+    /// An export writes only to its destination (often a backup drive): a full destination is named, not the
+    /// drive that holds the VM, which an in-app snapshot fills.
+    func testAnExportToAFullDriveNamesTheDestination() throws {
+        let fixture = try Fixture(createOutOfSpace: true)
+        addTeardownBlock { fixture.remove() }
+        let result = NativeCLISnapshotExport.run(
+            rootURL: fixture.library,
+            options: .init(id: fixture.id, output: fixture.output),
+            repoRoot: fixture.repo
+        )
+        XCTAssertFalse(result.complete)
+        let reason = try XCTUnwrap(result.unavailableReason)
+        XCTAssertFalse(reason.contains("holds the VM"), reason)
+        XCTAssertTrue(result.text.contains("export"), result.text)
+        XCTAssertTrue(reason.contains("drive you’re exporting to"), reason)
+    }
+
     func testExportInsideManagedBundleRefusesBeforeDispatch() throws {
         let fixture = try Fixture()
         addTeardownBlock { fixture.remove() }
@@ -101,7 +118,7 @@ final class NativeCLISnapshotExportTests: XCTestCase {
         let output: URL
         let log: URL
 
-        init() throws {
+        init(createOutOfSpace: Bool = false) throws {
             root = FileManager.default.temporaryDirectory
                 .appendingPathComponent("native-cli-export-" + UUID().uuidString)
             library = root.appendingPathComponent("library", isDirectory: true)
@@ -122,7 +139,10 @@ final class NativeCLISnapshotExportTests: XCTestCase {
             #!/bin/sh
             printf '%s\\n' "$@" | "\(try NativeTestPython.executable().path)" -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))' >> "\(log.path)"
             if [ "$1" = size ]; then printf 'disk_bytes 64\\nvars_bytes 4\\n'; elif [ "$1" = create ]; then mkdir -p "$4"; fi
-            """
+            """ + (createOutOfSpace ? """
+
+            if [ "$1" = create ]; then rm -rf "$4"; echo 'No space left on device. Free space on the destination volume and try again.' >&2; exit 1; fi
+            """ : "")
             try Data(script.utf8).write(to: helper)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path)
             let config = VMConfig(

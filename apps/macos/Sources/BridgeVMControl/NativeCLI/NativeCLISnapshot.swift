@@ -162,12 +162,18 @@ enum NativeCLISnapshotExport {
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: "export", vmID: options.id, libraryPath: rootURL.path)
         } catch {
-            let (reason, detail) = NativeCLISnapshotResult.reason(for: error, operation: .create)
+            var (reason, detail) = NativeCLISnapshotResult.reason(for: error, operation: .create)
+            // An export writes only to its destination, often another drive: that one is full, not the VM's.
+            if reason == HvfWindowsSnapshotModel.knownMessage(for: CocoaError(.fileWriteOutOfSpace), operation: .create) {
+                reason = Self.destinationFull
+            }
             var refused = result(rootURL, options, complete: false, reason: reason)
             refused.detail = detail
             return refused
         }
     }
+
+    static let destinationFull = "There isn’t enough space on the drive you’re exporting to. Free up space there or choose another destination, then try again."
 
     private static func result(_ root: URL, _ options: NativeCLISnapshotExportOptions, complete: Bool, reason: String?) -> NativeCLISnapshotResult {
         NativeCLISnapshotResult(command: "export", vmID: options.id, libraryPath: root.path, snapshotPath: complete ? options.output.path : nil, complete: complete, unavailableReason: reason)
