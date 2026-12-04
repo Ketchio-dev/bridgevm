@@ -290,7 +290,9 @@ fn a_zone_chosen_in_windows_stays_across_boots_until_the_mac_moves() {
         h.clock.zone = super::time_zone::ZoneWatch::from_vars(Some(&vars.display().to_string()));
         h.clock.zone.host = Some(Some(mac));
         h.enqueue_boot_time_resync();
-        sent_command(send(&mut h, mono))
+        let command = sent_command(send(&mut h, mono));
+        h.handle_service_reply_with_sender("OUT 0 ", mono, &mut |_| {}); // already that zone, or set
+        command
     };
     assert!(boot("Korea Standard Time").contains("$z='Korea Standard Time'"), "the first boot takes the Mac's zone");
     assert_eq!(std::fs::read_to_string(&record).unwrap(), "Korea Standard Time");
@@ -298,5 +300,35 @@ fn a_zone_chosen_in_windows_stays_across_boots_until_the_mac_moves() {
     let next = boot("Korea Standard Time");
     assert!(!next.contains("Set-TimeZone") && next.contains("Set-Date"), "{next}");
     assert!(boot("Eastern Standard Time").contains("$z='Eastern Standard Time'"), "a trip still reaches Windows");
+    let _ = std::fs::remove_file(&record);
+}
+
+/// A zone change cut short by an agent restart (a sign-out, say) reaches Windows with the resent resync,
+/// and the VM's record names a zone only once Windows said it took it.
+#[test]
+fn a_zone_change_cut_by_an_agent_restart_is_sent_again() {
+    let sent_command = |sent: Vec<String>| {
+        let line = sent.iter().find(|line| line.starts_with("RUN ")).expect("a RUN line");
+        String::from_utf8(base64_decode(line["RUN ".len()..].trim_end()).unwrap()).unwrap()
+    };
+    let vars = std::env::temp_dir().join(format!("bv-zone-restart-{}.fd", std::process::id()));
+    let record = format!("{}.windows-zone", vars.display());
+    let _ = std::fs::remove_file(&record);
+    let (wall, mono) = clocks();
+    let mut h = resident((wall, mono));
+    h.clock.zone = super::time_zone::ZoneWatch::from_vars(Some(&vars.display().to_string()));
+    h.clock.zone.host = Some(Some("Korea Standard Time"));
+    h.enqueue_boot_time_resync();
+    assert!(sent_command(send(&mut h, mono)).contains("$z='Korea Standard Time'"));
+    assert!(matches!(h.in_flight, Some((ServiceReq::TimeSync, _))));
+
+    h.handle_service_reply_with_sender("READY BRIDGEVM v3", mono, &mut |_| {});
+    assert_eq!(resyncs(&h), 1, "the resync is queued again");
+    let again = sent_command(send(&mut h, mono));
+    assert!(again.contains("$z='Korea Standard Time'"), "zone dropped on resend: {again}");
+    assert!(std::fs::read_to_string(&record).is_err(), "not recorded before Windows took it");
+    let failed = format!("OUT 0 {}", base64_encode(b"BVTZ failed Access is denied."));
+    h.handle_service_reply_with_sender(&failed, mono, &mut |_| {});
+    assert!(std::fs::read_to_string(&record).is_err(), "a refused zone is tried again at the next boot");
     let _ = std::fs::remove_file(&record);
 }

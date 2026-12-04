@@ -221,10 +221,14 @@ impl AgentConsoleHarness {
             let text = base64_decode(output).unwrap_or_default();
             let text = String::from_utf8_lossy(&text);
             // The zone step's one line (guest text: one bounded line).
-            if let Some(zone) = text.lines().find(|line| line.starts_with("BVTZ ")) {
+            let zone_line = text.lines().find(|line| line.starts_with("BVTZ "));
+            if let Some(zone) = zone_line {
                 let zone: String = zone.split_whitespace().collect::<Vec<_>>().join(" ");
                 println!("{}", zone.chars().take(200).collect::<String>());
             }
+            // Windows already in that zone prints nothing: also taken.
+            let zone_set = exit_code == 0 && !zone_line.is_some_and(|line| line.starts_with("BVTZ failed"));
+            self.clock.zone.resync_answered(zone_set);
             if exit_code != 0 {
                 let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
                 println!(
@@ -234,6 +238,7 @@ impl AgentConsoleHarness {
             }
             self.complete_in_flight();
         } else if line.starts_with("OUTEND ") {
+            self.clock.zone.resync_answered(false);
             self.complete_in_flight();
         }
     }
