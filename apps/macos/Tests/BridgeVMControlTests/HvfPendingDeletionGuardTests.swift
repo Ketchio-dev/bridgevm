@@ -69,9 +69,19 @@ final class HvfPendingDeletionGuardTests: XCTestCase {
         }
     }
 
+    /// A cancelled or failed install attempt drops its media and keeps only diagnostic evidence in
+    /// staging (HvfWindowsInstallStaging.discardMedia). Such a VM can still be deleted.
+    func testCancelledOrFailedInstallAttemptWithOnlyEvidenceCanBeDeleted() throws {
+        for evidence in ["metadata/hvf-install-staging/evidence/run.log", "metadata/hvf-install-staging/evidence/"] {
+            let f = try HvfPendingDeletionFixture()
+            if evidence.hasSuffix("/") { try f.directory(evidence) } else { try f.file(evidence) }
+            XCTAssertTrue(try f.delete())
+            XCTAssertFalse(f.fm.fileExists(atPath: f.entry.path))
+        }
+    }
+
     func testEveryInstallResidueIncludingEmptyStagingAndManagedRootsIsRefused() throws {
-        for path in ["metadata/hvf-install-staging", "metadata/hvf-install-staging/evidence",
-                     "metadata/hvf-install-finalization", "disks/.bridgevm-pair-v2-test",
+        for path in ["metadata/hvf-install-staging", "metadata/hvf-install-finalization", "disks/.bridgevm-pair-v2-test",
                      "disks/.bridgevm-pair-legacy", "disks/.bridgevm-init-unpublished",
                      "metadata/.bridgevm-pair-unbound"] {
             let f = try HvfPendingDeletionFixture()
@@ -79,7 +89,8 @@ final class HvfPendingDeletionGuardTests: XCTestCase {
             try f.assertRefused()
         }
         for path in ["metadata/hvf-install-finalization/journal.json", "metadata/hvf-install-done.json",
-                     "metadata/secure-boot-provisioning.json", "metadata/hvf-install-staging/target.raw"] {
+                     "metadata/secure-boot-provisioning.json", "metadata/hvf-install-staging/target.raw",
+                     "metadata/hvf-install-staging/vars.fd", "metadata/hvf-install-staging/other"] {
             let f = try HvfPendingDeletionFixture()
             try f.file(path)
             try f.assertRefused()
