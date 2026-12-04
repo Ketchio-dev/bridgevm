@@ -882,7 +882,10 @@ extension HvfEngineSession: ControlAppTerminationSession {
         return identity == controller.identity
     }
 
+    /// Also from each poll of a quit that waits: a Stop already under way whose Windows outlasted the grace
+    /// (it cancelled its shutdown, say) is asked again, as Shut Down and Quit says it will.
     func requestTerminationStop() {
+        if stopWait == .windowsStillRunning { askWindowsToShutDownAgain(); return }
         guard terminationStopAvailable, let identity = ownedProcessIdentity else { return }
         stopOwned(expectedToken: identity.token)
     }

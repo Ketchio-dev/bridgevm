@@ -120,6 +120,26 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         XCTAssertTrue(ticket.observation.isComplete)
     }
 
+    /// Quit while an earlier Shut Down outlasted its grace (Windows cancelled it, the user kept working):
+    /// "Shut Down and Quit" asks Windows again, as its dialog says, instead of only offering Force Stop.
+    func testQuitAfterWindowsCancelledAnEarlierStopAsksWindowsAgain() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let session = bind(f)
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.guestServiceReady()
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        try await waitForControl(f, "shutdown.exe /s /t 0\n")
+        session.requestTerminationStop()
+        try await waitForControl(f, "shutdown.exe /s /t 0\n") // within the grace Windows is still shutting down
+        f.clock.value = 281; f.controller.tick()
+        XCTAssertEqual(session.stopWait, .windowsStillRunning)
+        session.requestTerminationStop()
+        try await waitForControl(f, "shutdown.exe /s /t 0\nshutdown.exe /s /t 0\n")
+        XCTAssertEqual(session.stopWait, .windowsClosingApps)
+        session.requestTerminationStop() // the quit's next poll: the grace started over
+        try await waitForControl(f, "shutdown.exe /s /t 0\nshutdown.exe /s /t 0\n")
+    }
+
     func testForceStopAfterThePowerButtonCancelsTheHeldStopAtOnce() throws {
         let f = try Fixture(); defer { f.clean() }
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
