@@ -109,6 +109,36 @@ class GuestTests(unittest.TestCase):
                 self.assertEqual(stdout.getvalue().strip(), reply)
                 guest.run.assert_called_once_with("RESIZE 2560x1600", vmm=True, expected="DISPLAYMODE 2560 1600")
 
+    def test_a_complete_reply_inside_the_deadline_is_not_reported_as_timed_out(self):
+        # Large output already in run.log is read at once, not 64 KiB per 50 ms poll.
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            log = bundle / "logs/hvf/run.log"
+            log.touch()
+            (bundle / "metadata/hvf.ctl").touch()
+            guest = vmctl.Guest.__new__(vmctl.Guest)
+            guest.bundle, guest.evidence = bundle, bundle / "logs/hvf"
+            guest.options = SimpleNamespace(timeout=2)
+            guest.identity = ("app", "run", os.getpid())
+            command = "unique command"
+            body = ("| " + "x" * 1022 + "\r\n") * 4096
+            now = [0.0]
+
+            def sleep(seconds):
+                if now[0] == 0.0:
+                    with log.open("a") as out:
+                        out.write(f"BVAGENT CMD {command} exit=0\n{body}| \nBVAGENT END {command}\n")
+                now[0] += seconds
+
+            with patch.object(guest, "check"), \
+                    patch.object(vmctl.time, "monotonic", side_effect=lambda: now[0]), \
+                    patch.object(vmctl.time, "sleep", side_effect=sleep):
+                code, output = guest.run(command)
+            self.assertEqual(code, 0)
+            self.assertEqual(output.count("x" * 1022), 4096)
+
     def test_resize_updates_the_vmm_then_waits_for_its_guest_mode_reply(self):
         # The probe prints each guest line after `| ` (guest_text.rs guest_lines); an older one bare.
         for prefix in ("| ", ""):

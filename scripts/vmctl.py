@@ -95,7 +95,8 @@ class Guest:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
                 raise ControlError("Run log replaced; command was not retried.")
-            result += log.read(65536)
+            chunk = log.read(65536)
+            result += chunk
             match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())
@@ -107,7 +108,8 @@ class Guest:
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
             if len(result) > 8 * 1024 * 1024:
                 raise ControlError("Guest reply exceeded 8 MiB; command was not retried.")
-            time.sleep(0.05)
+            if len(chunk) < 65536:  # caught up with the log; more already there is read at once
+                time.sleep(0.05)
         raise ControlError("Timed out waiting for guest reply; command may still run. It was not retried.")
 
 
