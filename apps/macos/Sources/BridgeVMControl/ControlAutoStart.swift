@@ -24,7 +24,11 @@ enum ControlAutoStart {
         return true
     }
     static func launch(_ library: LibraryModel, optionHeld: Bool) async {
-        await run(library.vms, optionHeld: optionHeld, start: { config in
+        await run(library.vms, optionHeld: optionHeld, start: { listed in
+            // An earlier VM's start can wait on a prompt (microphone, Keychain) while the user deletes this one
+            // or turns its setting off: the library as it is now decides.
+            guard let config = library.vms.first(where: { $0.slug == listed.slug }),
+                  !selection([config], optionHeld: false).isEmpty else { return }
             guard !ControlDisplayClose.quitting, isStartable(config, library: library),
                   let session = library.hvfRuntimeDetailSession(for: config) else { return }
             // Like the ordinary Start click, but never attach to a surviving runtime.

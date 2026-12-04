@@ -64,4 +64,37 @@ final class ControlAutoStartTests: XCTestCase {
         config.startWithBridgeVM = true
         XCTAssertEqual(try JSONDecoder().decode(VMConfig.self, from: JSONEncoder().encode(config)).startWithBridgeVM, true)
     }
+    /// A VM deleted while auto-start waits on an earlier one (a microphone or Keychain prompt) is skipped: no
+    /// "settings changed on disk" error, no session or model for it.
+    func testAVMDeletedWhileAutoStartRunsIsSkippedWithoutAnError() async throws {
+        let f = try HvfRuntimeWorkAdmissionFixture(); defer { f.clean() }
+        ControlDisplayClose.quitting = false
+        var a = f.config("a"), b = f.config("b")
+        a.startWithBridgeVM = true; b.startWithBridgeVM = true
+        f.save(a); f.save(b)
+        final class Box { var library: LibraryModel? }
+        let box = Box(), aSlug = a.slug, bDir = f.registration(b).deletingLastPathComponent()
+        var deleted = false
+        let library = LibraryModel(rootURL: f.root, migrateLegacy: false,
+            runtimeSessionFactory: { f.makeRuntime($0) }, startsModelsAutomatically: false,
+            modelFactory: { config in
+                // While A's outcome is reported (it stands in for A's pending start), the user deletes B.
+                if config.slug == aSlug, !deleted, let library = box.library {
+                    deleted = true
+                    try? FileManager.default.removeItem(at: bDir); library.reload()
+                }
+                return ControlModel(config: config, backend: f.backend(config), startsAutomatically: false)
+            })
+        box.library = library
+        try XCTUnwrap(library.hvfRuntimeDetailSession(for: a)).openSettingsSheets.insert(ObjectIdentifier(box))
+        XCTAssertEqual(library.vms.map(\.slug), [a.slug, b.slug])
+
+        await ControlAutoStart.launch(library, optionHeld: false)
+
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(library.vms.map(\.slug), [a.slug])
+        XCTAssertNil(library.operationError)
+        XCTAssertNil(library.hvfRuntimeSessions.existingRecord(slug: b.slug))
+        XCTAssertNil(library.cachedControlModels[b.slug])
+    }
 }
