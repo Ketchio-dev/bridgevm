@@ -172,7 +172,11 @@ impl TcpFlow {
         }
     }
 
-    pub(crate) fn flush_host_write(&mut self) {
+    /// Writes the backlog to the host socket. An error other than
+    /// would-block means the host peer is gone (EPIPE, ECONNRESET): the
+    /// caller resets the guest, which otherwise uploads into a backlog
+    /// nothing drains, its window probes keeping the flow alive.
+    pub(crate) fn flush_host_write(&mut self) -> Result<(), HostError> {
         while !self.write_buf.is_empty() {
             let contiguous = self.write_buf.make_contiguous();
             match self.stream.write(contiguous) {
@@ -181,7 +185,7 @@ impl TcpFlow {
                     self.write_buf.drain(..len);
                 }
                 Err(e) if would_block(&e) => break,
-                Err(_) => break,
+                Err(e) => return Err(HostError::from(&e)),
             }
         }
         // A drained VecDeque keeps its allocation, which an upload grows to about 6 MB per
@@ -193,6 +197,7 @@ impl TcpFlow {
             let _ = self.stream.shutdown(std::net::Shutdown::Write);
             self.host_write_closed = true;
         }
+        Ok(())
     }
 
     pub(crate) fn closed(&self) -> bool {

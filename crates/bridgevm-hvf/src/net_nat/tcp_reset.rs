@@ -39,6 +39,8 @@ pub(crate) enum TcpResetReason {
     Connect,
     /// Reading the host socket of an established flow failed.
     HostRead,
+    /// Writing guest data to the host socket of an established flow failed.
+    HostWrite,
     /// The NAT dropped the flow: idle past its limit, or the oldest when the
     /// flow table was full.
     Evicted,
@@ -64,10 +66,12 @@ pub(crate) fn note_tcp_reset(
     let earlier = stats
         .rst_connect
         .saturating_add(stats.rst_hostread)
+        .saturating_add(stats.rst_hostwrite)
         .saturating_add(stats.rst_evicted);
     let (name, count) = match reason {
         TcpResetReason::Connect => ("connect", &mut stats.rst_connect),
         TcpResetReason::HostRead => ("hostread", &mut stats.rst_hostread),
+        TcpResetReason::HostWrite => ("hostwrite", &mut stats.rst_hostwrite),
         TcpResetReason::Evicted => ("evicted", &mut stats.rst_evicted),
     };
     *count = count.saturating_add(1);

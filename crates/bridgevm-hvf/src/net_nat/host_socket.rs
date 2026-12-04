@@ -67,6 +67,31 @@ pub(crate) const HOST_SOCKET_UDP_RECV_SCRATCH_LEN: usize = 65_535;
 pub(crate) const DNS_UNREACHABLE_LINE: &str = "BVNET dns-unreachable";
 pub(crate) const DNS_REACHABLE_LINE: &str = "BVNET dns-reachable";
 
+/// Queues a RST for an established flow whose host socket failed; the caller
+/// removes the flow.
+fn reset_flow(
+    reply_queue: &mut VecDeque<Vec<u8>>,
+    guest_mac: MacAddr,
+    key: &TcpFlowKey,
+    flow: &TcpFlow,
+    stats: &mut NatStats,
+    reason: TcpResetReason,
+    error: HostError,
+) {
+    queue_tcp_reply(
+        reply_queue,
+        guest_mac,
+        key,
+        flow.send.next,
+        flow.guest_next,
+        TCP_FLAG_RST | TCP_FLAG_ACK,
+        &[],
+    );
+    stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+    stats.socket_errors = stats.socket_errors.saturating_add(1);
+    note_tcp_reset(stats, reason, key, Some(&flow.stream), Some(error));
+}
+
 /// A server on the Mac's own network, such as the router: reaching it needs
 /// macOS Local Network access.
 pub(crate) fn is_local_network_address(ip: IpAddr) -> bool {
@@ -386,6 +411,7 @@ impl HostSocketOutboundIpv4Handler {
             let window = flow.send.guest_window(tcp.window);
             flow.send.on_guest_ack(tcp.ack, window, bare);
         }
+        let mut flushed = Ok(());
         if !tcp.payload.is_empty() && tcp.seq == flow.guest_next {
             if flow.write_buf.len() >= MAX_TCP_WRITE_BACKLOG {
                 // The host peer is not reading: drop the whole segment, FIN
@@ -396,7 +422,7 @@ impl HostSocketOutboundIpv4Handler {
             flow.guest_next = flow.guest_next.wrapping_add(tcp.payload.len() as u32);
             flow.write_buf.extend(tcp.payload);
             flow.pending_ack = true;
-            flow.flush_host_write();
+            flushed = flow.flush_host_write();
         } else if !tcp.payload.is_empty() || tcp.seq == flow.guest_next.wrapping_sub(1) {
             // Out of order, a retransmission, a window probe or a keepalive:
             // dropped and answered with an ACK and the current window (RFC
@@ -409,7 +435,23 @@ impl HostSocketOutboundIpv4Handler {
             flow.guest_next = flow.guest_next.wrapping_add(1);
             flow.guest_fin = true;
             flow.pending_ack = true;
-            flow.flush_host_write();
+            if flushed.is_ok() {
+                flushed = flow.flush_host_write();
+            }
+        }
+        if let Err(error) = flushed {
+            let (seq, ack) = (flow.send.next, flow.guest_next);
+            self.tcp_flows.remove(&key);
+            if self.pending_tcp_resets.len() < MAX_PENDING_REPLY_FRAMES {
+                self.pending_tcp_resets.push_back(PendingTcpReset {
+                    key,
+                    seq,
+                    ack,
+                    reason: TcpResetReason::HostWrite,
+                    error: Some(error),
+                });
+            }
+            return;
         }
         self.evict_idle_flows();
     }
@@ -577,7 +619,12 @@ impl HostSocketOutboundIpv4Handler {
                 }
                 if flow.state != TcpProxyState::Connecting {
                     let write_backlog = flow.write_buf.len();
-                    flow.flush_host_write();
+                    if let Err(error) = flow.flush_host_write() {
+                        let reason = TcpResetReason::HostWrite;
+                        reset_flow(reply_queue, guest_mac, key, flow, stats, reason, error);
+                        remove_scratch.push(*key);
+                        continue;
+                    }
                     if flow.write_buf.len() != write_backlog {
                         active = true;
                     }
@@ -614,24 +661,8 @@ impl HostSocketOutboundIpv4Handler {
                         HostRead::Idle => {}
                         HostRead::Sent => active = true,
                         HostRead::Failed(error) => {
-                            queue_tcp_reply(
-                                reply_queue,
-                                guest_mac,
-                                key,
-                                flow.send.next,
-                                flow.guest_next,
-                                TCP_FLAG_RST | TCP_FLAG_ACK,
-                                &[],
-                            );
-                            stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
-                            stats.socket_errors = stats.socket_errors.saturating_add(1);
-                            note_tcp_reset(
-                                stats,
-                                TcpResetReason::HostRead,
-                                key,
-                                Some(&flow.stream),
-                                Some(error),
-                            );
+                            let reason = TcpResetReason::HostRead;
+                            reset_flow(reply_queue, guest_mac, key, flow, stats, reason, error);
                             remove_scratch.push(*key);
                         }
                     }
