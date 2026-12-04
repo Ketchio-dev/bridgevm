@@ -108,6 +108,8 @@ final class HvfEngineSession: ObservableObject {
     /// again from the start, and a notice about one past event (a refused print job) is not shown again.
     var runLogBacklogEnd: UInt64?
     var readingRunLogBacklog: Bool { runLogBacklogEnd.map { tailReader.offset <= $0 } ?? false }
+    /// An attach resumes a VM left paused once the backlog is read: a long run.log takes several polls.
+    var resumesAfterRunLogBacklog = false
     var agentEvents = BvAgentEvent.Stream() // run.log's lines across polls, with tailReader
     var lastHeartbeatDate: Date?
     var openSettingsSheets = Set<ObjectIdentifier>()
@@ -522,6 +524,10 @@ final class HvfEngineSession: ObservableObject {
         for event in agentEvents.parse(lines) {
             handle(event)
         }
+        if resumesAfterRunLogBacklog, tailReader.offset >= runLogBacklogEnd ?? 0 {
+            resumesAfterRunLogBacklog = false
+            resumeAfterReattach()
+        }
         expireUnacknowledgedReset()
         expireUnansweredPause()
         refreshAgentSilence()
@@ -643,6 +649,7 @@ final class HvfEngineSession: ObservableObject {
         inputDriver.attachUnknown(binding: inputBinding)
         tailReader = TailOffsetReader()
         runLogBacklogEnd = nil
+        resumesAfterRunLogBacklog = false
         agentEvents = BvAgentEvent.Stream()
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
@@ -788,8 +795,8 @@ extension HvfEngineSession {
         let log = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log").path
         runLogBacklogEnd = (try? FileManager.default.attributesOfItem(atPath: log)[.size] as? NSNumber)?.uint64Value
         connectionState = .booting
-        startPolling() // reads run.log from the start
-        resumeAfterReattach()
+        resumesAfterRunLogBacklog = true
+        startPolling() // reads run.log from the start, and resumes a paused VM once it is read
         if reportDuplicateLaunch {
             append(.unknown("attached to the already running HVF engine; duplicate launch prevented"))
         }
