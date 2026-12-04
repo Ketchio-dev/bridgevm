@@ -179,6 +179,23 @@ final class HvfGuestPauseTests: XCTestCase {
         session.markStopped()
     }
 
+    /// A run.log longer than one poll's read (over 1 MiB after a long run): the paused VM still runs again once
+    /// the backlog is read, and only once.
+    func testReattachingResumesAPausedVMWhoseRunLogIsLongerThanOneRead() throws {
+        let f = try Owned(); defer { f.clean() }
+        try FileManager.default.createDirectory(atPath: f.base.config.evidenceDir, withIntermediateDirectories: true)
+        let filler = String(repeating: "live input accepted: command=Key(\"a\")\n", count: 30_000)
+        try append(filler + "BVPAUSE paused\n", to: f)
+        let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root,
+            processIsRunning: { _ in true }, vtpmKeyProvider: f.base.keys)
+        XCTAssertTrue(session.attachToRunningVM(reportRefusal: false))
+        session.poll()
+        session.poll()
+        XCTAssertEqual(try? input(f), "RESUME\n")
+        guard case .resuming = session.pause else { return XCTFail("\(session.pause)") }
+        session.markStopped()
+    }
+
     func testReattachingResumesAPausedVM() throws {
         let f = try Owned(); defer { f.clean() }
         try FileManager.default.createDirectory(atPath: f.base.config.evidenceDir, withIntermediateDirectories: true)
