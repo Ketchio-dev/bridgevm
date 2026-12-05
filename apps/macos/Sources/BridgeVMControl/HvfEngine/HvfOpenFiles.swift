@@ -57,9 +57,8 @@ enum HvfOpenFilesAtLaunch {
         if !urls.isEmpty { deliver(urls) }
     }
 
-    #if DEBUG
+    /// Tests start from a fresh launch. Not DEBUG-only: the release check also builds the tests.
     static func resetForTests() { libraryStarted = false; waiting = [] }
-    #endif
 }
 
 extension HvfEngineSession {
