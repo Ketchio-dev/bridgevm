@@ -384,7 +384,10 @@ final class HvfEngineSession: ObservableObject {
         guard !pause.holdsInput, let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize),
               let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize) else { return false }
         let units = inputDriver.router.scrollUnits
-        guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale, wholeNotches: !units) else { return false }
+        // Windows scrolls in its scaled pixels: at the 200 % a Retina request asks for, a notch moves twice the pixels.
+        let windowsScale = Double(displayResize.sent?.scale ?? 100) / 100
+        guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale / windowsScale,
+                                                 wholeNotches: !units) else { return false }
         let at = "@\(point.x)x\(point.y)", held = heldModifiers(modifiers)
         if units {
             _ = inputDriver.route(.pointer("scrollunits:\(scroll.vertical),\(scroll.horizontal)" + at + held), binding: inputBinding)

@@ -29,7 +29,8 @@ struct HvfScrollAccumulator {
 
     private var vertical = 0.0, horizontal = 0.0
 
-    /// `guestPixelsPerPoint` is the display's guest pixels per view point (1 / HvfDisplayFit.scale).
+    /// `guestPixelsPerPoint` is the display's guest pixels per view point (1 / HvfDisplayFit.scale), in
+    /// Windows' scaled pixels (divided by the display scale the app asked Windows for).
     /// `wholeNotches` serves a receiver that takes notches only (the VMM's HID wheel byte, an agent
     /// without SCROLL_UNITS): vertical comes out in multiples of 120 and horizontal is dropped.
     /// Nil when nothing whole has accumulated yet.
