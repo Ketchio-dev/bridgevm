@@ -49,7 +49,9 @@ extension HvfEngineSession {
                 if !FileManager.default.fileExists(atPath: image.path) {
                     try await Task.detached { try HvfGuestTools.build(repoRoot: root, image: image) }.value
                 }
-                guestToolsMessage = connectionState == .stopped ? HvfGuestTools.attached : HvfGuestTools.nextStart
+                // Stopped: the next start attaches the drive. Running with it already attached: no restart needed.
+                let attaches = connectionState == .stopped || guestToolsDriveAttached
+                guestToolsMessage = attaches ? HvfGuestTools.attached : HvfGuestTools.nextStart
             } catch { guestToolsMessage = HvfGuestTools.failed }
             guestToolsPreparing = false
         }
