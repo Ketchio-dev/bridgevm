@@ -158,13 +158,15 @@ impl AgentConsoleHarness {
         if settled && self.last_synced.holds(Some(&normalize_clip(&text)), None, held_html) {
             return self.host_copy_unchanged(now);
         }
-        if text.len() > self.clip_max_bytes {
+        // Counted as Windows holds it and sends it back: with CRLF line ends.
+        let guest_bytes = to_guest_crlf_len(&text);
+        if guest_bytes > self.clip_max_bytes {
             // Never pushed (over the 8 MiB the guest may send back, or the
             // operator's CLIPSYNC_MAX_KB): the Mac keeps its copy; queued
             // older pushes are obsolete.
             clip_line(format!(
                 "BVAGENT CLIPSYNC skip bytes={} too-large copy={} t={}",
-                text.len(),
+                guest_bytes,
                 self.last_synced.host_copy,
                 self.t_ms(now)
             ));

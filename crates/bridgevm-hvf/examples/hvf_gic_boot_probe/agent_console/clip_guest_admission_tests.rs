@@ -20,6 +20,24 @@ fn poll_guest(rig: &mut ClipRig, b64: &str) {
     assert!(rig.h.in_flight.is_none());
 }
 
+/// A Mac copy reaches Windows with CRLF line ends, the form the agent keeps and sends back. One that fit the
+/// limit only with LF ends was pushed, came back over 8 MiB and was refused as a too-large Windows copy: a
+/// wrong notice, and the sync baseline was lost. It now stays on the Mac like any copy over the limit.
+#[test]
+fn a_mac_copy_over_8_mib_with_crlf_ends_is_not_refused_on_its_way_back() {
+    let mut rig = ClipRig::synced("old");
+    rig.h.clip_max_bytes = LIMIT;
+    let mac = "0123456\n".repeat(LIMIT / 8); // 8 MiB with LF ends, 9 MiB with CRLF
+    rig.copy_on_mac(&mac);
+    rig.settle();
+    rig.settle();
+    assert_eq!(
+        rig.h.last_synced.refusals.count, 0,
+        "the Mac's own copy was refused as a too-large Windows copy"
+    );
+    assert!(rig.mac_sets().is_empty(), "nothing comes back over the Mac copy");
+}
+
 #[test]
 fn guest_text_one_byte_over_8_mib_never_reaches_the_mac() {
     let mut rig = ClipRig::synced("old");
