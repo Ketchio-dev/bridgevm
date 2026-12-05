@@ -82,6 +82,7 @@ extension HvfEngineSession {
         attachedToExistingProcess = true
         nextAttachedLivenessCheck = HvfAttachedLivenessSchedule.next(after: Date())
         connectionState = .booting
+        beginRunLogBacklog() // as opening the VM's window attaches (adoptObservedAttachment)
         if admitGUIStartEffect(ticket) {
             startPolling()
             if admitGUIStartEffect(ticket) {
