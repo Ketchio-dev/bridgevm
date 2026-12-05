@@ -102,6 +102,25 @@ final class HvfGUIStartTests: XCTestCase {
         await f.clean()
     }
 
+    /// Start finding Windows already running (BridgeVM reopened before the library noticed) reads run.log from
+    /// its start, as opening the VM's window does, and what it holds happened before: a VM the earlier app left
+    /// paused stayed paused, though Start was pressed.
+    func testStartThatAttachesTreatsTheOldRunLogAsPast() async throws {
+        let f = try HvfGUIStartFixture(foundExisting: true)
+        do {
+            let evidence = URL(fileURLWithPath: f.base.config.evidenceDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+            try Data("BVPAUSE paused\n".utf8)
+                .write(to: evidence.appendingPathComponent("run.log"))
+            try Data().write(to: evidence.appendingPathComponent("input.ctl"))
+            let ticket = try f.start(); try await f.wait { !ticket.workerPending }
+            XCTAssertEqual(ticket.outcome, .observedAttachment)
+            f.session.poll()
+            XCTAssertNotEqual(f.session.pause, .paused, "a VM the earlier app left paused runs again")
+        } catch { await f.clean(); throw error }
+        await f.clean()
+    }
+
     func testAttachmentPublicationInvalidationNeverStopsObservedExternalRuntime() async throws {
         let f = try HvfGUIStartFixture(foundExisting: true)
         do {

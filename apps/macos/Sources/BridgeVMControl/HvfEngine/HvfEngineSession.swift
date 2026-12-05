@@ -793,6 +793,14 @@ extension HvfEngineSession {
 }
 
 extension HvfEngineSession {
+    /// An attaching app reads the helper's run.log from its start: what it holds so far happened before
+    /// (an old print refusal is not said again), and a VM the earlier app left paused runs again once it is read.
+    func beginRunLogBacklog() {
+        let log = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log").path
+        runLogBacklogEnd = (try? FileManager.default.attributesOfItem(atPath: log)[.size] as? NSNumber)?.uint64Value
+        resumesAfterRunLogBacklog = true
+    }
+
     /// Caller has already checked the external runtime and holds a transition or start reservation.
     func adoptObservedAttachment(reportDuplicateLaunch: Bool) {
         timer?.invalidate(); timer = nil
@@ -801,10 +809,8 @@ extension HvfEngineSession {
         attachedToExistingProcess = true
         nextAttachedLivenessCheck = HvfAttachedLivenessSchedule.next(after: Date())
         resetObservedRuntimeState(clearEvents: true)
-        let log = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log").path
-        runLogBacklogEnd = (try? FileManager.default.attributesOfItem(atPath: log)[.size] as? NSNumber)?.uint64Value
         connectionState = .booting
-        resumesAfterRunLogBacklog = true
+        beginRunLogBacklog()
         startPolling() // reads run.log from the start, and resumes a paused VM once it is read
         if reportDuplicateLaunch {
             append(.unknown("attached to the already running HVF engine; duplicate launch prevented"))
