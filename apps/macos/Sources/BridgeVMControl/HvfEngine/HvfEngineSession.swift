@@ -647,6 +647,7 @@ final class HvfEngineSession: ObservableObject {
         HvfDisplayDriverFlag.saveIfStopped(self)
         HvfHostSettingLiveSave.saveIfStopped(self)
         displayDriverRestartRequired = false
+        if displayDriverRestartNote == Self.closeSettingsNote { displayDriverRestartNote = nil } // Windows is off now
     }
 
     func resetObservedRuntimeState(clearEvents: Bool) {
