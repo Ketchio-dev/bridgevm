@@ -117,6 +117,20 @@ final class HvfCompositionCommitTests: XCTestCase {
         }
     }
 
+    /// ⌘ pressed during a drag (⌘ is Ctrl on clicks, so a Ctrl+drop copies in Explorer) and let go after the
+    /// drop is no bare ⌘ tap: Windows must not also get the Windows key and open Start.
+    func testCommandPressedDuringADragSendsNoWindowsKey() throws {
+        try withOrderedDisplay { view, session, fixture in
+            view.mouseDown(with: try click())
+            view.flagsChanged(with: try modifier(0x37, flags: .command))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, flags: .command, pressure: 1))
+            view.mouseUp(with: try mouse(.leftMouseUp, flags: .command, pressure: 0))
+            view.flagsChanged(with: try modifier(0x37, flags: []))
+            let sent = try deliver(fixture, session)
+            XCTAssertFalse(sent.contains("KEYINPUT win"), "\(sent)")
+        }
+    }
+
     func testClickOnTheOrderedRouteSendsTheSyllableBeforeThePress() throws {
         try withOrderedDisplay { view, session, fixture in
             type(view, committed: nil, composing: "다")
@@ -245,6 +259,11 @@ final class HvfCompositionCommitTests: XCTestCase {
         try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0,
             windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
             keyCode: code))
+    }
+
+    private func mouse(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags, pressure: Float) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 120, y: 60), modifierFlags: flags,
+            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: pressure))
     }
 
     private func click() throws -> NSEvent {

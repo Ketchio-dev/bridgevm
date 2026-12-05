@@ -300,6 +300,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        cancelModifierTap() // a modifier pressed during a drag modifies the drop, as during a click
         updateGuestCursor(pointer: point(event))
         guard hasGuestSize else { return }
         let location = whileHeld(point(event), button: event.buttonNumber)
@@ -355,6 +356,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     private func releasePointer(with event: NSEvent, button: Int) {
+        cancelModifierTap()
         pointerMoves.reset()
         // Nothing armed: its press was refused or never sent, or a focus loss already released it.
         guard pointerCapture.isArmed(button: button) else { return }
