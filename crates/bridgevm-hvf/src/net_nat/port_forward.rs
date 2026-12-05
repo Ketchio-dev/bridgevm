@@ -146,6 +146,24 @@ impl HostSocketOutboundIpv4Handler {
         let same = |open: &ForwardListener, forward: &PortForward| {
             open.host_port == forward.host && open.guest_port == forward.guest
         };
+        // A Mac port moved to another Windows port keeps its listener. Closing it and binding the
+        // port again failed (EADDRINUSE) while a connection that had just used it was closing, and
+        // the rule went off.
+        for open in &mut self.forwards {
+            if forwards.iter().any(|forward| same(open, forward)) {
+                continue;
+            }
+            if let Some(moved) = forwards
+                .iter()
+                .find(|forward| forward.host == open.host_port)
+            {
+                println!(
+                    "virtio-net NAT port forward 127.0.0.1:{} -> guest port {} (was {})",
+                    open.host_port, moved.guest, open.guest_port
+                );
+                open.guest_port = moved.guest;
+            }
+        }
         self.forwards.retain_mut(|open| {
             let kept = forwards.iter().any(|forward| same(open, forward));
             // The app clears its notices at each change: a kept rule's next refusal is said again.
