@@ -23,7 +23,7 @@ current source is described [at the end of this guide](#build-the-current-source
 curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.sh | bash -s -- --launch
 ```
 
-This command installs the newest General Preview (currently `v0.1.0`). It uses
+This command installs the newest General Preview (currently `v0.1.1`). It uses
 only tools that come with macOS, so it works on a Mac without the Xcode Command
 Line Tools. Quit BridgeVM and shut down its VMs first: the installer refuses to
 replace an app that is running.
@@ -87,7 +87,7 @@ quarantine.
 ## DMG from the Releases page
 
 Download the `.dmg`, `BridgeVM-release.json`, and `SHA256SUMS` from the
-[General Preview release](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.0). Verify
+[General Preview release](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.1). Verify
 the DMG, open it, and drag BridgeVM into Applications:
 
 ```sh
@@ -110,20 +110,17 @@ block on current macOS, so the Settings route is the real one.
 
 ### Install Windows from an ISO
 
-1. Choose **Install Windows** (v0.1.0: **새 Windows VM 만들기**), then **Choose ISO…**
-   (v0.1.0: **ISO 선택…**) and select your Windows 11 Arm ISO.
-2. Keep the name “Windows 11” in **Name (required)** or type another. In v0.1.0
-   the field is **이름** and “Windows 11” is only a placeholder, so type a name.
-   Choose **Download Drivers** (v0.1.0: **드라이버 자동 준비**) or select
-   your own driver folder and its manifest.
-3. Choose **Create** (v0.1.0: **생성**). In the new VM’s detail view, choose
-   **Start Installation** (v0.1.0: **설치 시작**). The view shows the elapsed
-   time; current source builds also show the steps **Check files**, **Prepare
+1. Choose **Install Windows**, then **Choose ISO…** and select your Windows 11
+   Arm ISO.
+2. Keep the name “Windows 11” in **Name (required)** or type another. Choose
+   **Download Drivers** or select your own driver folder and its manifest.
+3. Choose **Create**. In the new VM’s detail view, choose **Start Installation**.
+   The view shows the elapsed time and the steps **Check files**, **Prepare
    media**, **Install Windows** and **Save VM**.
-4. Leave the Mac awake until installation finishes. In current source builds,
-   **Keep Mac awake while Windows is running or installing** (on by default, in a
-   VM’s **Settings** → **General**) prevents idle sleep during installation.
-5. When installation finishes, choose **Start** (v0.1.0: **시작**). Finish Windows
+4. Leave the Mac awake until installation finishes. **Keep Mac awake while
+   Windows is running or installing** (on by default, in a VM’s **Settings** →
+   **General**) prevents idle sleep during installation.
+5. When installation finishes, choose **Start**. Finish Windows
    setup and sign in in the VM window. BridgeVM then connects to Windows.
 
 - A Windows 11 Arm64 ISO from Microsoft’s
@@ -131,8 +128,8 @@ block on current macOS, so the Settings route is the real one.
   An x64 ISO is refused. The app does not fetch Windows media; it asks you to
   choose the ISO file.
 - Signed ARM64 storage, serial and network drivers. Either:
-  - Click **Download Drivers** in the Create window (**드라이버 자동 준비** in
-    v0.1.0), or pass `--fetch-drivers` to `bridgevm app create-windows` (see
+  - Click **Download Drivers** in the Create window, or pass `--fetch-drivers`
+    to `bridgevm app create-windows` (see
     [Installing the command](app-cli.md#installing-the-command) for its full path).
     BridgeVM downloads the pinned Red Hat virtio-win 0.1-299 archive (about
     95 MB, Microsoft-signed) from the official fedorapeople.org source, refuses it unless its length and SHA-256 match the
@@ -149,7 +146,7 @@ block on current macOS, so the Settings route is the real one.
 - Free disk space for the VM. Its disk is 64 GiB by default, the smallest size
   offered. Memory is 6 GiB by default (4 GiB on an 8 GiB Mac).
 
-Current source builds copy the selected ISO into the VM bundle. When the ISO is
+BridgeVM copies the selected ISO into the VM bundle. When the ISO is
 on another drive, that copy needs the ISO’s size plus 1 GiB free on the VM’s
 drive. If the installer reports a missing or changed ISO, click the ISO filename in the VM detail view
 to open its location in Finder. Restore the ISO used to create that VM as
@@ -158,18 +155,16 @@ restored file against its original SHA-256 before preparing Windows.
 
 ### Import an installed Windows disk
 
-1. Choose **Import an existing disk** (v0.1.0: **기존 VM 가져오기**). Keep the
-   prefilled name “Windows 11” under **Name in library** or enter a different name.
-2. Beside **Windows disk** (v0.1.0: **Windows 디스크**), click **Choose or drop
-   file…** (v0.1.0: **선택…**) and select the installed Windows 11 Arm disk. If
-   you have its matching UEFI variables file, select it in the separate optional
-   UEFI field.
-3. Choose **Import** (v0.1.0: **가져오기**). Select the saved VM in the library and
-   choose **Start** (v0.1.0: **시작**) to boot it.
-4. After the first start, choose **Install Guest Tools** (v0.1.0: **게스트 도구
-   설치**) when BridgeVM offers it. Shut down Windows and start it again, then run
-   **install.cmd** from the **BVTOOLS** drive in Windows and approve the administrator
-   prompt. This enables clipboard sharing and shared folders.
+1. Choose **Import an existing disk**. Keep the prefilled name “Windows 11”
+   under **Name in library** or enter a different name.
+2. Beside **Windows disk**, click **Choose or drop file…** and select the
+   installed Windows 11 Arm disk. If you have its matching UEFI variables file,
+   select it in the separate optional UEFI field.
+3. Choose **Import**. Select the saved VM in the library and choose **Start** to
+   boot it.
+4. After the first start, choose **Install Guest Tools** when BridgeVM offers
+   it. Shut down Windows and start it again, then run **install.cmd** from the
+   **BVTOOLS** drive in Windows and approve the administrator prompt. This enables clipboard sharing and shared folders.
 
 Windows on the imported disk must already have the Red Hat VirtIO Serial
 driver; the guest tools install only the BridgeVM agent, which needs it. The VM’s
@@ -182,17 +177,15 @@ key ready before the first start.
 See the [Windows desktop after an installed-disk import](media/windows-hvf-import-20261126.webp)
 from a development build running with 3D off.
 
-The v0.1.0 download accepts RAW, QCOW2 and Hyper-V VHDX. BridgeVM copies or
-converts the disk into the library and leaves the source unchanged. Import
-needs no driver payload. Builds from current source also accept fixed-size
-Hyper-V VHD. Convert a dynamic VHD with `qemu-img convert -O qcow2` before
-importing. Encrypted QCOW2 disks and disks that depend on a backing file are
-refused; export a decrypted, standalone copy from the original VM app first.
+Import accepts RAW, QCOW2, Hyper-V VHDX and fixed-size Hyper-V VHD. BridgeVM
+copies or converts the disk into the library and leaves the source unchanged.
+Import needs no driver payload. Convert a dynamic VHD with
+`qemu-img convert -O qcow2` before importing. Encrypted QCOW2 disks and disks
+that depend on a backing file are refused; export a decrypted, standalone copy from the original VM app first.
 
-For compressed QCOW2 in the v0.1.0 download, import a RAW copy. Builds from
-current source support QEMU's default deflate compression. Use RAW for
-zstd-compressed QCOW2 with either build. Export a RAW copy from the original
-VM app, or use `qemu-img` with a new output filename. If you don’t have
+Compressed QCOW2 is supported with QEMU's default deflate compression. For
+zstd-compressed QCOW2, import a RAW copy instead. Export a RAW copy from the
+original VM app, or use `qemu-img` with a new output filename. If you don’t have
 `qemu-img`, install it with `brew install qemu`.
 
 ```sh
@@ -203,9 +196,9 @@ Choose `Windows.raw` in the import wizard.
 
 ### Shared folder and dropped files
 
-In current source builds, every new VM, installed or imported, shares the Mac
-folder `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows.
-VMs created by v0.1.0 use the folder named under
+Every new VM, installed or imported, shares the Mac folder
+`~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. VMs
+created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**. Files you
 drop on the VM window are copied to the Windows desktop.
@@ -223,7 +216,7 @@ the VM is not enough: it cannot attach the new display. After that the display
 follows the window size; without it the resolution is fixed per VM (1280x800 by
 default).
 
-With the display driver installed, current source builds also offer **Retina
+With the display driver installed, BridgeVM also offers **Retina
 resolution** under **Settings** → **Display**. It is experimental and off by
 default: on a Retina display, Windows uses the window's native pixels with 200%
 scaling, which uses more CPU.
@@ -241,7 +234,7 @@ scaling, which uses more CPU.
 - **Uninstall**: delete `/Applications/BridgeVM.app`. That removes the app
   only. Your VMs live under `~/Library/Application Support/BridgeVM/vms` (or
   the storage folder you chose); delete them only if you also want to destroy
-  their disks and vTPM state. New VMs in source builds use
+  their disks and vTPM state. New VMs use
   `~/BridgeVM Shared Folders/<VM name>` by default. VMs created by v0.1.0
   keep their saved path, normally `~/BridgeVM 공유/<VM name>`. Uninstalling
   preserves those folders and their files. vTPM keys stay in the Keychain
@@ -264,8 +257,8 @@ an installation option in the General Preview; see the
 
 ## Build the current source
 
-Building the current source gives you the English Mac interface. Requirements are
-Apple silicon, macOS 15+, Xcode/Swift, and Rust 1.85+. Follow the
+Build the current source when you want to inspect exactly what you run.
+Requirements are Apple silicon, macOS 15+, Xcode/Swift, and Rust 1.85+. Follow the
 [development setup](../CONTRIBUTING.md#set-up-a-development-checkout) for toolchains.
 The app is built by the same
 [packager](../apps/macos/scripts/package-hvf-control-app.sh) the

@@ -2,7 +2,9 @@ const picker = document.getElementById("disk-image");
 const expected = document.getElementById("expected-digest");
 const result = document.getElementById("check-result");
 
-if (globalThis.crypto?.subtle && typeof globalThis.File?.prototype.arrayBuffer === "function") {
+// The in-browser check needs the release's DMG digest on the page; without it,
+// the Terminal check against the published checksums stays the only path.
+if (/^[0-9a-f]{64}$/.test(expected?.textContent.trim() ?? "") && globalThis.crypto?.subtle && typeof globalThis.File?.prototype.arrayBuffer === "function") {
   document.getElementById("file-check").hidden = false;
   document.querySelector(".manual-check").open = false;
   picker.addEventListener("change", checkDownload);
@@ -22,7 +24,7 @@ async function checkDownload() {
   }
 
   if (file.size !== Number(expected.dataset.bytes)) {
-    showResult("Different file size. Download the v0.1.0 DMG again before opening it.", "mismatch");
+    showResult("Different file size. Download the v0.1.1 DMG again before opening it.", "mismatch");
     return;
   }
 
@@ -34,9 +36,9 @@ async function checkDownload() {
 
     const hex = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
     if (hex === expected.textContent.trim()) {
-      showResult("Checksum matches the published BridgeVM v0.1.0 DMG.", "match");
+      showResult("Checksum matches the published BridgeVM v0.1.1 DMG.", "match");
     } else {
-      showResult("Checksum mismatch. Download the v0.1.0 DMG again before opening it.", "mismatch");
+      showResult("Checksum mismatch. Download the v0.1.1 DMG again before opening it.", "mismatch");
     }
   } catch {
     if (picker.files[0] === file) {

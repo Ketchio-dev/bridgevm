@@ -10,11 +10,11 @@ BridgeVM runs Windows alongside macOS using its own
 [Hypervisor.framework VMM](crates/bridgevm-hvf/), without QEMU. It is the
 app's only engine.
 
-**Current access: [General Preview v0.1.0](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.0) · Engineering Preview · 3D-off.**
-The terminal installer and DMG both install v0.1.0, which opens in Korean.
-The [English setup guide](docs/install.md#what-you-need-after-installing) matches
-the buttons in that download. After opening BridgeVM, choose your Windows 11
-Arm installer ISO or import an installed disk. The app is ad-hoc signed and has no Apple notarization.
+**Current access: [General Preview v0.1.1](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.1) · Engineering Preview · 3D-off.**
+The terminal installer and DMG both install v0.1.1, which uses an English
+interface. After opening BridgeVM, choose your Windows 11 Arm installer ISO or
+import an installed disk; the [setup guide](docs/install.md#what-you-need-after-installing)
+walks through both. The app is ad-hoc signed and has no Apple notarization.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.sh | bash
@@ -37,10 +37,10 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 | Area | Current scope |
 | --- | --- |
 | Windows desktop | Windows 11 Arm on BridgeVM's native HVF engine; create a VM from an ISO or import an installed disk. |
-| VM library | In source builds, once the library holds two or more VMs, choose **Compare VMs** in the toolbar (or in the command palette, ⌘K) to sort saved VMs by name, engine, CPU count or memory. Select a row and choose **Show VM** to open its dashboard. |
+| VM library | Once the library holds two or more VMs, choose **Compare VMs** in the toolbar (or in the command palette, ⌘K) to sort saved VMs by name, engine, CPU count or memory. Select a row and choose **Show VM** to open its dashboard. |
 | Display and input | A native Mac window, keyboard and mouse, local text composition, and configurable Command-key mapping. Window-following resolution needs the guest display driver and a VM restart (shut down, then start). |
 | Mac integration | Clipboard text in both directions, a shared folder, networking and audio output. Also available, not yet release-verified: clipboard images up to 128 MiB and files copied in Finder, dropping files on the VM window to copy them to the Windows desktop, **Print to Mac** (on by default), **Open Windows links on Mac**, port forwards on the Mac's 127.0.0.1, and an opt-in microphone. Known defects: the display window was choppy in recent runs and its smoothness has not been measured since; Windows audio stuttered audibly, and no listening check has confirmed the stutter is gone. |
-| VM lifecycle | Start, shut down and restart. In current source builds, **Shut Down** waits for Windows to close its apps. **Force Stop** asks for confirmation because unsaved work may be lost. Persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md) are available. Also available, not yet release-verified: **Pause VM** and **Resume**, **Duplicate**, **Expand disk** and, in current source builds, **Move to Another Folder…**. A paused VM stays in memory; saving a running VM to disk is outside v1. |
+| VM lifecycle | Start, shut down and restart. **Shut Down** waits for Windows to close its apps. **Force Stop** asks for confirmation because unsaved work may be lost. Persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md) are available. Also available, not yet release-verified: **Pause VM** and **Resume**, **Duplicate**, **Expand disk** and **Move to Another Folder…**. A paused VM stays in memory; saving a running VM to disk is outside v1. |
 
 These are preview capabilities. ISO installation and installed-disk import on
 a clean Mac remain the open release criterion. The
@@ -59,30 +59,28 @@ and pinned native dependencies; follow the complete
 [build and packaging guide](docs/install.md#build-the-current-source), because `cargo build` and `swift build` alone do not prepare a
 Windows-installation app.
 
-On first launch, choose the setup path that matches your Windows media.
-The current source uses English card labels. In the v0.1.0 download, the
-cards are labeled **새 Windows VM 만들기** and **기존 VM 가져오기**, respectively.
-In current source builds, you can also drop a Windows installer ISO or an
-installed disk from Finder onto the matching card to open its setup form.
+On first launch, choose the setup path that matches your Windows media. You
+can also drop a Windows installer ISO or an installed disk from Finder onto the
+matching card to open its setup form.
 
 | Starting point | What you provide |
 | --- | --- |
-| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Use **Download Drivers** to fetch and verify the signed Red Hat storage, serial and network drivers (about 95 MB), or choose your own signed Arm64 driver folder and SHA-256 manifest. Choose **Create**, then **Start Installation** in the VM detail view, and leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. In the v0.1.0 download, these four buttons read **드라이버 자동 준비**, **생성**, **설치 시작** and **시작**, respectively. |
-| **Import an existing disk** | Choose your installed Windows 11 Arm disk, select **Import**, then choose **Start** in the library. In v0.1.0, the file picker and these two actions read **선택…**, **가져오기** and **시작**. The download accepts RAW, QCOW2 and Hyper-V VHDX. Current source also supports fixed-size VHD and lets you drop a file on the disk field. Disk import needs no driver payload, but Windows on that disk must already have the VirtIO Serial driver (for the guest tools) and the NetKVM driver (for networking). After the first start, choose **Install Guest Tools** (**게스트 도구 설치** in v0.1.0), shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows to enable clipboard sharing and shared folders. |
+| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Use **Download Drivers** to fetch and verify the signed Red Hat storage, serial and network drivers (about 95 MB), or choose your own signed Arm64 driver folder and SHA-256 manifest. Choose **Create**, then **Start Installation** in the VM detail view, and leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
+| **Import an existing disk** | Choose your installed Windows 11 Arm disk, select **Import**, then choose **Start** in the library. Import accepts RAW, QCOW2, Hyper-V VHDX and fixed-size VHD, and you can drop a file on the disk field. Disk import needs no driver payload, but Windows on that disk must already have the VirtIO Serial driver (for the guest tools) and the NetKVM driver (for networking). After the first start, choose **Install Guest Tools**, shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows to enable clipboard sharing and shared folders. |
 
 If BitLocker protected an imported disk with another TPM, have your BitLocker
-recovery key ready before the first start. In current source builds, every new
-VM shares the Mac folder `~/BridgeVM Shared Folders/<VM name>` as
-`C:\bridgevm-share` in Windows. To share another folder, shut down Windows and
+recovery key ready before the first start. Every new VM shares the Mac folder
+`~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. To share another folder, shut down Windows and
 change it in the VM's **Settings** under **Sharing**. Files you drop on the VM
 window are copied to the Windows desktop.
 
-To rename a saved Windows VM in a current source build, shut down Windows,
-open **Settings**, edit **VM name** under **General**, and click **Done**. The VM keeps its disk, snapshots and TPM identity.
+To rename a saved Windows VM, shut down Windows, open **Settings**, edit
+**VM name** under **General**, and click **Done**. The VM keeps its disk,
+snapshots and TPM identity.
 
-In current source builds, you can choose **Finish Then Quit**
-during a first-run import, while **Create VM** prepares files for an import or
-ISO installation, or during a powered-off snapshot operation. You can cancel
+You can choose **Finish Then Quit** during a first-run import, while
+**Create VM** prepares files for an import or ISO installation, or during a
+powered-off snapshot operation. You can cancel
 the quit from the progress view or VM settings. If Windows takes longer to shut
 down, press Return to keep waiting or choose **Cancel Quit** to check the VM.
 
@@ -91,7 +89,7 @@ resources and first-open trust. After you sign in to Windows, install the
 signed guest display driver from the VM's settings. Then choose **Restart Now**
 when BridgeVM offers it, or shut down the VM and start it again; restarting
 Windows inside the VM is not enough. The display then follows the window size.
-In current source builds, after Windows shuts down, choose **Open Library** in
+After Windows shuts down, choose **Open Library** in
 its display window to return to that VM and start it again.
 
 Release and source builds are ad-hoc signed. Developer ID signing and Apple
@@ -101,11 +99,9 @@ test driver and requires no TESTSIGNING setup.
 ## Send text to Windows
 
 Click where you want the text to appear in Windows. In the Mac library,
-select the running VM and open its advanced controls. In a current source
-build, open **Windows keyboard**, enter your draft in **Text to send to
-Windows**, and click **Send**. In v0.1.0, choose **고급** (Advanced),
-then **부팅 구성** (Boot configuration). Type in **Windows에 입력할 텍스트**
-(Text to send to Windows) and click **입력** (Send).
+select the running VM and open its advanced controls. Open **Windows
+keyboard**, enter your draft in **Text to send to Windows**, and click
+**Send**.
 
 If Windows can't take the text as typing, BridgeVM pastes it through the
 Windows clipboard instead, which replaces what was on the Windows clipboard.
@@ -113,11 +109,10 @@ Windows clipboard instead, which replaces what was on the Windows clipboard.
 For long passages, or if typing loses text, use clipboard sharing: copy the
 text on your Mac and press **Ctrl+V** in the Windows editor once the Windows
 agent connects. Clipboard sharing is on by default. Its setting is **Share
-clipboard** under **Sharing** in the VM's **Settings** (**클립보드 공유** in the
-v0.1.0 download). Current source builds let you switch it while Windows runs;
-v0.1.0 changes it only while the VM is stopped. Builds from current source show
-a notice when text is too large to share in either direction. Copy it in
-smaller sections or transfer it as a file through a shared folder.
+clipboard** under **Sharing** in the VM's **Settings**; you can switch it while
+Windows runs. BridgeVM shows a notice when text is too large to share in either
+direction. Copy it in smaller sections or transfer it as a file through a
+shared folder.
 
 ## Engineering Preview
 

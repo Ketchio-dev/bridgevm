@@ -56,7 +56,7 @@ def main():
     assert registry["wording"]["product_state_label"] in html
     assert registry["product_state"] == "ENGINEERING_PREVIEW"
     assert "".join(page.summary) == registry["wording"]["engine_summary"]
-    for required in ("not notarized", "3D acceleration is excluded", "does not redistribute these drivers", "v0.1.0 download opens in Korean"):
+    for required in ("not notarized", "3D acceleration is excluded", "does not redistribute these drivers"):
         assert required in html, f"landing boundary absent: {required}"
     check_image(page, html, SITE, ROOT)
     assert "@import" not in css and "url(http" not in css
@@ -75,8 +75,8 @@ def main():
             assert u.netloc == "github.com" and u.path.startswith("/Ketchio-dev/bridgevm"), href
             if u.path not in {
                 "/Ketchio-dev/bridgevm",
-                "/Ketchio-dev/bridgevm/releases/tag/v0.1.0",
-                "/Ketchio-dev/bridgevm/releases/download/v0.1.0/BridgeVM-v0.1.0.dmg",
+                "/Ketchio-dev/bridgevm/releases/tag/v0.1.1",
+                "/Ketchio-dev/bridgevm/releases/download/v0.1.1/BridgeVM-v0.1.1.dmg",
             }:
                 prefix = "/Ketchio-dev/bridgevm/blob/main/"
                 assert u.path.startswith(prefix), href
