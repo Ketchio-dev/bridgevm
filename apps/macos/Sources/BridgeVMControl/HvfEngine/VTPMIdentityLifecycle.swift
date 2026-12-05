@@ -189,7 +189,13 @@ struct VTPMIdentityLifecycle {
         let receiptURL = receipts.appendingPathComponent("reset-\(suffix).json")
         let oldKey: Data?
         if hasState {
-            oldKey = try keyStore.stateKey(for: stableVMID, allowCreation: false)
+            do {
+                oldKey = try keyStore.stateKey(for: stableVMID, allowCreation: false)
+            } catch VTPMStateSecurityError.missingKeyForExistingState {
+                // The key is gone (a new Mac, a Keychain reset), so the state cannot be read: it is archived as
+                // it is, and the new TPM starts, as the start refusal's message tells the user to do.
+                oldKey = nil
+            }
         } else {
             oldKey = try? keyStore.stateKey(for: stableVMID, allowCreation: false)
         }
@@ -228,7 +234,9 @@ struct VTPMIdentityLifecycle {
                 archivedStatePath: movedState ? archive.path : nil,
                 archivedKeyID: archivedKeyID,
                 recoveryPolicy: movedState
-                    ? "encrypted state and device-local key archived; explicit recovery required"
+                    ? (archivedKeyID == nil
+                        ? "encrypted state archived; its device-local key was missing, so only its recovery key can open it"
+                        : "encrypted state and device-local key archived; explicit recovery required")
                     : (archivedKeyID == nil
                         ? "no prior encrypted state or key"
                         : "orphan device-local key archived; no prior encrypted state"),
