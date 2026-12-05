@@ -199,6 +199,19 @@ fn a_swtpm_left_by_a_killed_runner_does_not_block_the_next_start() {
         wait_for_state_file(&sockets.join("c")),
         "the leftover swtpm serves"
     );
+    // Its control socket can appear before it locks the state; under load the next start
+    // then found no holder and lost the lock race instead of meeting a leftover.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while super::super::leftover::lock_holder(&state) != Some(pid)
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        super::super::leftover::lock_holder(&state),
+        Some(pid),
+        "the leftover swtpm holds the state's lock"
+    );
 
     let next = start_swtpm_controlled(
         &VtpmConfig {

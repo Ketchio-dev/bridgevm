@@ -40,7 +40,7 @@ pub(super) fn stop_orphaned_holder(state_dir: &Path) {
 }
 
 /// The process holding a write lock on the state's lock file, if any.
-fn lock_holder(state_dir: &Path) -> Option<libc::pid_t> {
+pub(super) fn lock_holder(state_dir: &Path) -> Option<libc::pid_t> {
     let file = File::open(state_dir.join(LOCK_FILE)).ok()?;
     // SAFETY: flock is plain data; zero is a valid whole-file query (start 0, length 0).
     let mut lock: libc::flock = unsafe { std::mem::zeroed() };
