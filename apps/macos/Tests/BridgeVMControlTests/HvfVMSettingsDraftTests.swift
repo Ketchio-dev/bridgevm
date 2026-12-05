@@ -117,6 +117,28 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertEqual(file.sharedFolderGuestPath, "C:\\work")
     }
 
+    /// Done while Windows restarts (Guest Tools not back yet) is refused while Windows runs, rightly, but the
+    /// refusal dropped the forwards already changed live this run: vm.json kept the old rules at the stop.
+    func testDoneDuringAWindowsRestartKeepsTheLiveForwardsForTheStop() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config(); saved.portForwards = "8080:80"; f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        let sheet = HvfVMSettingsDraft(session: session)
+        sheet.forwards = "3390:3389"
+        XCTAssertTrue(sheet.commitForwards(), "live; vm.json follows at the stop")
+        sheet.forwards = "3390:3389, 5900:5900" // typed, not yet committed
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        XCTAssertFalse(sheet.finish(), "refused while Windows runs")
+        XCTAssertEqual(HvfPortForwards.text(session.config.portForwards), "3390:3389")
+        session.connectionState = .stopped
+        session.markStopped()
+        XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug).portForwards, "3390:3389")
+    }
+
     func testOlderSettingsSheetCannotRestoreRemovedPortForwards() throws {
         let f = try HvfRuntimeSessionStoreFixture()
         defer { f.clean() }
