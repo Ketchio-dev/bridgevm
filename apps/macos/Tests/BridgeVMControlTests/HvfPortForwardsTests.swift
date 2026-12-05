@@ -140,6 +140,29 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertNil(session.portForwardNotice.text, "a connection that opens clears it")
     }
 
+    /// A rule removed while Windows ran comes back in a helper recreated by a Windows restart (it starts with the
+    /// start's settings) until Guest Tools resends the current rules. Its failure there named a Mac port that
+    /// Settings no longer had, until the VM was shut down.
+    func testARuleRemovedWhileWindowsRanIsNotBlamedAfterARestart() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertTrue(session.applyPortForwards("8080:80") == ("8080:80", nil))
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        XCTAssertTrue(session.applyPortForwards("3390:3389") == ("3390:3389", nil)) // 8080 removed live
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.unknown("BVNET forward-off host=8080 guest=80")) // the start's 8080, now another VM's
+        session.handle(.serviceStart(tMs: 2)) // BVNETFORWARD 3390:3389 goes again
+        XCTAssertEqual(HvfPortForwards.text(session.config.portForwards), "3390:3389")
+        XCTAssertNil(session.portForwardNotice.text, "no rule for Mac port 8080 is left")
+        session.connectionState = .stopped; session.markStopped()
+    }
+
     /// The notice says to shut down the other VM and restart Windows. That restart recreates the helper (exit 42),
     /// whose new NAT opens every forward again and says forward-off only for a port it still can't open; the
     /// notice stayed until the VM was shut down. A reboot inside the same helper keeps its NAT, and the notice.
