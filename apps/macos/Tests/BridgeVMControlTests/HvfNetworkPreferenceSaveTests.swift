@@ -34,6 +34,33 @@ final class HvfNetworkPreferenceSaveTests: XCTestCase {
         XCTAssertEqual(probe.sessions, 1); XCTAssertEqual(probe.lookups.count, 2)
     }
 
+    /// Settings a newer BridgeVM wrote survive a save here; only the toggled key changes.
+    func testSaveKeepsSettingsWrittenByANewerBuild() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        var saved = fixture.config(); saved.networkEnabled = true; fixture.save(saved)
+        let url = fixture.registration(saved)
+        var newer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        newer["aNewerBuildsSetting"] = true
+        newer["aNewerBuildsTable"] = ["mode": "fast", "levels": [1, 2]] as [String: Any]
+        let newerBytes = try JSONSerialization.data(withJSONObject: newer, options: [.prettyPrinted, .sortedKeys])
+        try newerBytes.write(to: url)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+
+        XCTAssertTrue(session.applyNetworkToggle(false) == (false, nil))
+        let off = try Data(contentsOf: url), text = String(decoding: off, as: UTF8.self)
+        XCTAssertTrue(text.contains("\"networkEnabled\" : false"))
+        XCTAssertTrue(text.contains("\"aNewerBuildsSetting\" : true"), "The newer build's setting survives the save")
+        let table = (try JSONSerialization.jsonObject(with: off) as? [String: Any])?["aNewerBuildsTable"] as? [String: Any]
+        XCTAssertEqual(table?["mode"] as? String, "fast")
+        XCTAssertEqual(table?["levels"] as? [Int], [1, 2])
+        XCTAssertEqual(library.latestConfiguration(for: saved).networkEnabled, false)
+
+        XCTAssertTrue(session.applyNetworkToggle(true) == (true, nil))
+        XCTAssertEqual(try Data(contentsOf: url), newerBytes, "Known values keep this app's formatting")
+    }
+
     /// A legacy registration without the key is already on: turning it on writes nothing.
     func testEnablingAnAbsentKeyWritesNothing() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()

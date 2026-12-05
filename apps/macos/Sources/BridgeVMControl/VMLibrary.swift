@@ -281,9 +281,7 @@ extension VMLibrary {
                 return .notPublished(CocoaError(.fileWriteInvalidFileName))
             }
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(cfg)
+            let data = try cfg.vmJSON(keepingUnknownKeysOf: configURL)
             guard data.count <= maximumConfigBytes else {
                 return .notPublished(CocoaError(.fileWriteUnknown,
                     userInfo: [NSLocalizedDescriptionKey: "BridgeVM couldn’t save this VM’s settings because they are too large."]))

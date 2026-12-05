@@ -89,6 +89,25 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
 }
 
 extension VMConfig {
+    /// vm.json bytes for this config. Keys in `existing` (the vm.json being replaced) that are not
+    /// VMConfig coding keys, such as a newer BridgeVM's settings, are carried over unchanged; known
+    /// keys come only from this config. Without such keys these are exactly the encoder's bytes.
+    func vmJSON(keepingUnknownKeysOf existing: URL) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(self)
+        guard let previous = try? HvfWindowsInstallDurability.readRegularFile(
+                  existing, maximumBytes: VMLibrary.maximumConfigBytes),
+              let saved = (try? JSONSerialization.jsonObject(with: previous)) as? [String: Any] else { return data }
+        let unknown = saved.filter { CodingKeys(stringValue: $0.key) == nil }
+        guard !unknown.isEmpty, var merged = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return data
+        }
+        merged.merge(unknown) { known, _ in known }
+        // These options (slashes escaped) write every known value byte-for-byte as the encoder does.
+        return try JSONSerialization.data(withJSONObject: merged, options: [.prettyPrinted, .sortedKeys])
+    }
+
     /// Resolve the concrete backend for this VM (the engine seam).
     func makeBackend(libraryRoot: URL = VMLibrary.root) -> VMBackend {
         switch engineKind {
