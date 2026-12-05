@@ -29,7 +29,7 @@ use crate::virtio_queue::address::Descriptor;
 use crate::virtio_queue::address::DESC_F_WRITE;
 #[cfg(test)]
 use crate::virtio_queue::address::{DESC_F_NEXT, DESC_SIZE};
-pub use agent_inbound::{AGENT_INBOUND_HOOK, MAX_HOST_INBOUND_LEN};
+pub use agent_inbound::{AGENT_INBOUND_HOOK, AGENT_PORT_CLOSED, MAX_HOST_INBOUND_LEN};
 pub(crate) use control_plane::*;
 pub use device_state::*;
 pub use pci_transport::*;

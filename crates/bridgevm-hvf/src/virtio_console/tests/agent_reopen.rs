@@ -152,7 +152,8 @@ fn a_killed_agent_that_reopens_the_port_hears_and_is_heard_without_a_new_handsha
     assert!(dev.stats().agent_connected_confirmed);
     assert_eq!(guest.read(&mut dev, &mut mem, b"PING\n"), b"PING\n");
 
-    // The agent is killed (vioser closes its handle), then its task starts a new one.
+    // The agent is killed mid-line (vioser closes its handle), then its task starts a new one.
+    assert!(guest.write(&mut dev, &mut mem, b"OUTCHUNK 0 dG9y"));
     guest.control(
         &mut dev,
         &mut mem,
@@ -175,8 +176,13 @@ fn a_killed_agent_that_reopens_the_port_hears_and_is_heard_without_a_new_handsha
     );
     assert_eq!(
         dev.take_inbound(),
-        b"READY second\n",
-        "the host must hear the new READY"
+        [
+            &b"OUTCHUNK 0 dG9y"[..],
+            &[AGENT_PORT_CLOSED],
+            b"READY second\n"
+        ]
+        .concat(),
+        "the host must hear the new READY, apart from the dead agent's unfinished line"
     );
     assert_eq!(
         guest.read(&mut dev, &mut mem, b"PING\n"),

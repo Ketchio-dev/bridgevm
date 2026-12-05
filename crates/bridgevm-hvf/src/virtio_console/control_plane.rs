@@ -92,6 +92,9 @@ impl VirtioConsole {
                 if let Some(port) = self.ports.get_mut(control.id as usize) {
                     port.guest_open = control.value != 0;
                 }
+                if control.id == AGENT_PORT_ID && control.value == 0 {
+                    self.host_inbound.push(AGENT_PORT_CLOSED);
+                }
             }
             VIRTIO_CONSOLE_DEVICE_READY
             | VIRTIO_CONSOLE_DEVICE_ADD
