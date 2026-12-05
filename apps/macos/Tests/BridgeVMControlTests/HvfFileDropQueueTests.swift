@@ -187,6 +187,27 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(queue.notice?.text, "Starting the copy to Windows…")
     }
 
+    /// The restart's notice gave way to the next drop's progress, and that drop's “Copied…” went by itself after
+    /// 8 s: the copy the restart cut off was never reported again. It now stays in the final notice, as a
+    /// failed copy does.
+    func testADropLostToARestartIsStillReportedWhenTheNextOneFinishes() {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let queue = HvfFileDropQueue()
+        let lost = queue.begin(in: root, itemName: "report.docx")
+        queue.staged(lost.id, summary(files: 1, bytes: 10), sent: true)
+        queue.consume(.unknown("BVAGENT DROP start \(lost.id) files=1 bytes=10"))
+        let next = queue.begin(in: root)
+        queue.consume(.unknown(HvfGuestResetRecord.processRecreation))
+        XCTAssertEqual(queue.notice?.text.hasPrefix("Windows restarted"), true)
+        queue.waitForWindows(next.id, summary(files: 1, bytes: 10))
+        queue.staged(next.id, summary(files: 1, bytes: 10), sent: true)
+        queue.consume(.unknown("BVAGENT DROP done \(next.id) files=1 bytes=10"))
+        XCTAssertEqual(queue.notice?.failed, true, "the lost copy keeps the notice up")
+        XCTAssertEqual(queue.notice?.text.contains("“report.docx”"), true)
+        XCTAssertEqual(queue.notice?.text.contains("Windows restarted before the copy finished"), true)
+    }
+
     /// Finder's Open With sends files to a VM that is still booting (HvfOpenFiles), and a drop can come
     /// before Guest Tools runs: the files are staged now and handed over at the agent's SERVICE start.
     func testADropWhileWindowsStartsIsSentWhenTheAgentServiceStarts() async throws {

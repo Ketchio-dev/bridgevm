@@ -201,35 +201,31 @@ final class HvfFileDropQueue: ObservableObject {
         }
     }
 
+    /// Copies a guest reset cut off end as failed ones do: a drop still being prepared carries them into its own
+    /// final notice. Shown on its own, the restart's notice gave way to that drop's progress and “Copied…”.
     private func abandon(_ text: String) {
-        guard jobs.contains(where: \.sent) else { return }
-        for job in jobs where job.sent { Self.discard(job.staging) }
+        let lost = jobs.filter(\.sent)
+        guard !lost.isEmpty else { return }
+        for job in lost { Self.discard(job.staging) }
         jobs.removeAll(where: \.sent)
-        notice = Notice(text: text, failed: true)
+        let result = Notice(text: text, failed: true)
+        guard jobs.isEmpty else {
+            for job in lost { noteEarlierIssue(job, result) }
+            notice = result
+            return
+        }
+        notice = withEarlierIssue(result)
     }
 
     private func finish(_ index: Int, _ result: Notice) {
         let job = jobs.remove(at: index)
         Self.discard(job.staging)
         guard jobs.isEmpty else {
-            if result.failed {
-                if earlierIssue != nil {
-                    earlierIssue?.count += 1
-                } else {
-                    let context = job.itemName.map { "The earlier transfer of “\($0)” needs attention." }
-                        ?? "An earlier transfer needs attention."
-                    earlierIssue = ("\(context) \(result.text)", 1)
-                }
-            }
+            if result.failed { noteEarlierIssue(job, result) }
             return show()
         }
 
-        var final = result
-        if let issue = earlierIssue {
-            let others = issue.count > 1 ? " Review \(Self.quantity(issue.count - 1, "other transfer")) as well." : ""
-            final = Notice(text: "\(result.text)\n\(issue.message)\(others)", failed: true)
-            earlierIssue = nil
-        }
+        let final = withEarlierIssue(result)
         notice = final
         noticeDismissal?.cancel()
         guard !final.failed else { return }
@@ -239,6 +235,20 @@ final class HvfFileDropQueue: ObservableObject {
             guard !Task.isCancelled, let self, self.jobs.isEmpty, self.notice == final else { return }
             self.notice = nil
         }
+    }
+
+    private func noteEarlierIssue(_ job: Job, _ result: Notice) {
+        if earlierIssue != nil { earlierIssue?.count += 1; return }
+        let context = job.itemName.map { "The earlier transfer of “\($0)” needs attention." }
+            ?? "An earlier transfer needs attention."
+        earlierIssue = ("\(context) \(result.text)", 1)
+    }
+
+    private func withEarlierIssue(_ result: Notice) -> Notice {
+        guard let issue = earlierIssue else { return result }
+        earlierIssue = nil
+        let others = issue.count > 1 ? " Review \(Self.quantity(issue.count - 1, "other transfer")) as well." : ""
+        return Notice(text: "\(result.text)\n\(issue.message)\(others)", failed: true)
     }
 
     private func show() {
