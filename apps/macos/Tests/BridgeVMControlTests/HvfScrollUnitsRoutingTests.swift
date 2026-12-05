@@ -49,6 +49,25 @@ final class HvfScrollUnitsRoutingTests: XCTestCase {
         }
     }
 
+    /// With Retina resolution the app asks Windows for the view's backing pixels at 200 %, and a Windows
+    /// notch then moves twice the pixels. Trackpad travel counts in Windows' scaled pixels, so the same
+    /// gesture scrolls as far as at 100 % instead of twice as fast.
+    @MainActor
+    func testTrackpadScrollFollowsTheFingersAtTheWindowsScaleTheAppAskedFor() throws {
+        let view = CGSize(width: 800, height: 600), pixels = CGSize(width: 1600, height: 1200), at = CGPoint(x: 400, y: 300)
+        let trackpad = HvfScrollAccumulator.Delta(x: 0, y: 5, precise: true)
+        try withNegotiatedSession(scrollUnits: true) { session, sent in
+            session.displayResize.didSend(.init(width: 1600, height: 1200, scale: 200))
+            XCTAssertTrue(session.sendPointerScroll(trackpad, location: at, viewSize: view, imageSize: pixels))
+            XCTAssertEqual(try sent(), "scrollunits:8,0@16384x16384")
+        }
+        try withNegotiatedSession(scrollUnits: true) { session, sent in
+            session.displayResize.didSend(.init(width: 800, height: 600, scale: 100))
+            XCTAssertTrue(session.sendPointerScroll(trackpad, location: at, viewSize: view, imageSize: view))
+            XCTAssertEqual(try sent(), "scrollunits:8,0@16384x16384", "at 100 % as before")
+        }
+    }
+
     @MainActor
     private func withNegotiatedSession(scrollUnits: Bool,
                                        _ body: (HvfEngineSession, () throws -> String?) throws -> Void) throws {
