@@ -205,7 +205,7 @@ final class HvfEngineSession: ObservableObject {
         lastOwnedExit = controller.runnerExit
         if controller.teardownConfirmed {
             markStopped()
-            HvfRuntimePreparation.forgetTypedInput(config: config) // the runner and its helper are gone
+            controller.typedInput.forget() // the runner and its helper are gone
         }
         else if controller.failure != nil, !(controller.supervisionLost && controller.operation == nil && controller.process.isRunning) {
             if connectionState != .timedOut { connectionState = .timedOut }
