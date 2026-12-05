@@ -82,6 +82,25 @@ final class NativeCLISnapshotTests: XCTestCase {
         }
     }
 
+    /// The app's note that this disk's Windows has Guest Tools (logs/hvf/guest-agent-seen) is about the disk:
+    /// restoring one taken before they were installed kept it, so the Guest Tools drive was no longer attached
+    /// and the VM window said to restart Windows, which can't help.
+    func testRestoreForgetsThatTheReplacedWindowsHadGuestTools() throws {
+        let fixture = try Fixture()
+        addTeardownBlock { fixture.remove() }
+        XCTAssertTrue(NativeCLISnapshot.run(rootURL: fixture.library, id: fixture.id,
+                                            operation: .create, repoRoot: fixture.repo).complete)
+        let bundle = fixture.disk.deletingLastPathComponent().deletingLastPathComponent()
+        let seen = bundle.appendingPathComponent("logs/hvf/\(VMLibrary.agentSeenMarkerName)")
+        try FileManager.default.createDirectory(at: seen.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertTrue(FileManager.default.createFile(atPath: seen.path, contents: nil))
+        let restored = NativeCLISnapshot.run(rootURL: fixture.library, id: fixture.id,
+                                             operation: .restore, repoRoot: fixture.repo)
+        XCTAssertTrue(restored.complete, restored.unavailableReason ?? "")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: seen.path),
+                       "the restored Windows may predate Guest Tools: the next start attaches their drive")
+    }
+
     private struct Fixture {
         let root: URL
         let library: URL
