@@ -51,6 +51,7 @@ extension HvfEngineSession {
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS attached"):
             // The drive stays attached for the whole run, and the helper recreated at every Windows restart says so
             // again: once the agent started here (install.cmd ran), it asks for nothing.
+            guestToolsDriveAttached = true
             if !FileManager.default.fileExists(atPath: agentSeenMarker.path) { guestToolsMessage = HvfGuestTools.attached }
         case let .unknown(line) where line.hasPrefix(Self.resetAcknowledgement):
             resetAcknowledged()

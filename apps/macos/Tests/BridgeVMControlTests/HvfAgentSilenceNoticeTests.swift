@@ -210,6 +210,25 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         XCTAssertFalse(session.offersGuestToolsInstall, "no Install Guest Tools at the sign-in screen")
     }
 
+    /// The BVTOOLS drive is already in Windows this run: choosing Install Guest Tools next to "Run install.cmd"
+    /// must not send the user through a shutdown and start that changes nothing.
+    func testInstallWhileTheToolsDriveIsAttachedAsksForNoRestart() async throws {
+        let session = try session(Clock(), agentSeen: false)
+        let root = URL(fileURLWithPath: session.config.evidenceDir)
+        let vm = VMConfig(name: "imported", displayName: "imported", backendKind: "hvf-engine",
+            bundlePath: root.path, runnerPath: "", launchSpecPath: "", handoffPath: "",
+            sshKeyPath: "", sshUser: "", leasesPath: "", guestName: "imported", displayWidth: 1280, displayHeight: 800)
+        session.config.libraryContext = HvfLibraryLaunchContext(config: vm, rootURL: root)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("metadata"), withIntermediateDirectories: true)
+        try Data(repeating: 0, count: 512).write(to: XCTUnwrap(HvfGuestTools.image(session.config)))
+        try run(session, ["BVGUESTTOOLS attached"])
+        XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.attached)
+        XCTAssertTrue(session.offersGuestToolsInstall, "Install sits next to the install.cmd sentence")
+        session.prepareGuestTools()
+        while session.guestToolsPreparing { await Task.yield() }
+        XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.attached, "the drive is in Windows: no restart")
+    }
+
     func testAnOverdueRequestShowsUntilTheProbeRunsOnWithoutOne() throws {
         let session = try session(Clock())
         try run(session, ready)
