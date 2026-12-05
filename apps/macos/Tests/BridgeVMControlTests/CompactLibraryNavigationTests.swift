@@ -98,26 +98,29 @@ final class CompactLibraryNavigationTests: XCTestCase {
         }
 
         XCTAssertEqual(fixture.library.selectedID, "owned")
-        XCTAssertTrue(window.performKeyEquivalent(with: try key("f", code: 3, window: window, command: true)))
-        try await awaitUI(searchIsVisible)
-        XCTAssertTrue(searchIsVisible())
-        XCTAssertTrue(window.performKeyEquivalent(with: try key("k", code: 40, window: window, command: true)))
-        try await awaitUI { window.attachedSheet != nil }
-        let sheet = try XCTUnwrap(window.attachedSheet)
-        let sheetView = try XCTUnwrap(sheet.contentView)
-        func paletteField() -> NSTextField? {
-            FirstRunOptionalRecoveryFixture.fields(sheetView).first { $0.placeholderString == "Search commands or VMs" }
+        // Open controls for the selected VM is the same choice: it left the compact list showing.
+        for query in ["Go to Owned", "Open controls for Owned"] {
+            XCTAssertTrue(window.performKeyEquivalent(with: try key("f", code: 3, window: window, command: true)))
+            try await awaitUI(searchIsVisible)
+            XCTAssertTrue(searchIsVisible())
+            XCTAssertTrue(window.performKeyEquivalent(with: try key("k", code: 40, window: window, command: true)))
+            try await awaitUI { window.attachedSheet != nil }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            let sheetView = try XCTUnwrap(sheet.contentView)
+            func paletteField() -> NSTextField? {
+                FirstRunOptionalRecoveryFixture.fields(sheetView).first { $0.placeholderString == "Search commands or VMs" }
+            }
+            try await awaitUI { paletteField() != nil }
+            let field = try XCTUnwrap(paletteField())
+            XCTAssertTrue(sheet.makeFirstResponder(field))
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.insertText(query, replacementRange: NSRange(location: 0, length: 0))
+            sheet.sendEvent(try key("\r", code: 36, window: sheet))
+            try await awaitUI { window.attachedSheet == nil && !searchIsVisible() }
+            XCTAssertNil(window.attachedSheet, query)
+            XCTAssertEqual(fixture.library.selectedID, "owned")
+            XCTAssertFalse(searchIsVisible(), "\(query) should open the selected dashboard even when selection did not change")
         }
-        try await awaitUI { paletteField() != nil }
-        let field = try XCTUnwrap(paletteField())
-        XCTAssertTrue(sheet.makeFirstResponder(field))
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.insertText("Go to Owned", replacementRange: NSRange(location: 0, length: 0))
-        sheet.sendEvent(try key("\r", code: 36, window: sheet))
-        try await awaitUI { window.attachedSheet == nil && !searchIsVisible() }
-        XCTAssertNil(window.attachedSheet)
-        XCTAssertEqual(fixture.library.selectedID, "owned")
-        XCTAssertFalse(searchIsVisible(), "Go to should open the selected dashboard even when selection did not change")
     }
 
     func testResizeKeepsUnsubmittedImportFields() async throws {
