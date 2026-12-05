@@ -56,6 +56,8 @@ enum HvfWindowsDriverPayloadFetch {
         do { try fm.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
             throw Failure(message: "Couldn’t create the driver folder at \(folder.path).")
         }
+        let lock = try lockFolder(folder)
+        defer { close(lock) }
         // A quit during a download (or a curl run of an older build) left its partial file here.
         for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(".download-") {
             try? fm.removeItem(at: folder.appendingPathComponent(name))
@@ -98,6 +100,20 @@ enum HvfWindowsDriverPayloadFetch {
             throw Failure(message: "Couldn’t save the drivers to \(folder.path).")
         }
         return Prepared(payloadDirectory: payload.path, manifestPath: manifest.path)
+    }
+
+    /// One fetch per driver folder at a time, across the app and CLI runs: a second one waits, then reuses the
+    /// archive the first saved. Its cleanup deleted the partial file a running download was still writing.
+    private static func lockFolder(_ folder: URL) throws -> Int32 {
+        let unusable = Failure(message: "Couldn’t open the driver folder at \(folder.path).")
+        let fd = open(folder.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { throw unusable }
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else { close(fd); throw unusable }
+            if Task.isCancelled { close(fd); throw CancellationError() }
+            usleep(200_000)
+        }
+        return fd
     }
 
     private static func matchesPins(_ archive: URL, _ source: Source) -> Bool {
