@@ -25,7 +25,8 @@ struct CommandPaletteView: View {
     }
 
     private var commands: [PaletteCommand] {
-        var c = library.selectedPaletteCommands { dismiss() }
+        // Open controls for the selected VM leaves a compact library list too, as Go to does.
+        var c = library.selectedPaletteCommands { showDashboard(); dismiss() }
         c.append(.init(id: "create", title: "New Windows VM", subtitle: "Create a Windows 11 virtual machine", systemImage: "plus", action: createAction))
         c.append(.init(id: "pro-mode", title: library.proMode ? "Stop Comparing VMs" : "Compare VMs", subtitle: library.proMode ? "Return to the standard library" : "Compare VM configurations in a table", systemImage: "tablecells") { library.proMode.toggle(); dismiss() })
         c.append(.init(id: "reload-library", title: "Refresh Library", subtitle: "Read saved VMs from disk again",
@@ -48,7 +49,8 @@ struct CommandPaletteView: View {
 
     private var filtered: [PaletteCommand] {
         query.isEmpty ? commands
-            : commands.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.subtitle.localizedCaseInsensitiveContains(query) }
+            // Case and accents ignored, as the library search does: “cafe” finds Go to Café.
+            : commands.filter { $0.title.localizedStandardContains(query) || $0.subtitle.localizedStandardContains(query) }
     }
 
     private func choice(in matches: [PaletteCommand]) -> PaletteCommand? {

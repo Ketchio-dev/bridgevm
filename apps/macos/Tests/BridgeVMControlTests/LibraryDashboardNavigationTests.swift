@@ -86,6 +86,36 @@ final class LibraryDashboardNavigationTests: XCTestCase {
         XCTAssertEqual(f.library.selectedID, "owned")
     }
 
+    /// The library search finds “Café” from “cafe” (localizedStandardContains); ⌘K matched case but not accents, so
+    /// Go to Café was out of reach unless the user typed the accent.
+    func testPaletteFindsAVMNameTypedWithoutItsAccents() async throws {
+        let f = try LibraryDashboardNavigationFixture()
+        defer { f.clean() }
+        f.library.vms[0].name = "Café"
+        f.library.selectedID = nil
+        let host = NSHostingView(rootView: CommandPaletteView(library: f.library) { XCTFail("Unexpected Create action") })
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 400),
+            styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await Task.yield()
+        host.layoutSubtreeIfNeeded()
+        func editableField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { editableField(in: $0) }.first
+        }
+        let field = try XCTUnwrap(editableField(in: host))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("cafe", replacementRange: NSRange(location: 0, length: 0))
+        await Task.yield()
+        let enter = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\r",
+            charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        window.sendEvent(enter)
+        XCTAssertEqual(f.library.selectedID, "owned")
+    }
+
     func testRefreshLibraryReadsExternalChangesAndKeepsTheSelectedVM() throws {
         let f = try LibraryDashboardNavigationFixture()
         defer { f.clean() }
