@@ -343,11 +343,13 @@ impl AgentConsoleHarness {
     /// A Mac copy's text when it fits; an oversized one stays on the Mac, with one line.
     pub(super) fn host_text_that_fits(&self, text: Option<String>, now: Instant) -> Option<String> {
         text.filter(|text| {
-            let fits = text.len() <= self.clip_max_bytes;
+            // As Windows holds it and sends it back: with CRLF line ends (clip_sync.rs).
+            let guest_bytes = to_guest_crlf_len(text);
+            let fits = guest_bytes <= self.clip_max_bytes;
             if !fits {
                 clip_line(format!(
                     "BVAGENT CLIPSYNC skip bytes={} too-large copy={} t={}",
-                    text.len(),
+                    guest_bytes,
                     self.last_synced.host_copy,
                     self.t_ms(now)
                 ));
