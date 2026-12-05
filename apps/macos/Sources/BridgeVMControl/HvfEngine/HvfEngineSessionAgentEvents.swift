@@ -37,10 +37,11 @@ extension HvfEngineSession {
             serviceStarted = false
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale
             ownedController?.guestServiceLost()
-            // A recreated VMM opens the Mac's sound, microphone and port forwards again and says only what fails.
+            // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again and says only what fails.
             if line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation {
                 audioNotice.reset()
                 portForwardNotice.reset()
+                graphics3DFellBack = false
             }
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
             guestToolsMessage = HvfGuestTools.failed
@@ -56,6 +57,8 @@ extension HvfEngineSession {
             portForwardNotice.consume(line)
         case let .unknown(line) where line.hasPrefix("HDA "):
             audioNotice.consume(line)
+        case let .unknown(line) where line.hasPrefix(HvfGraphics3DStack.fallbackPrefix):
+            graphics3DFellBack = true
         case let .unknown(line) where line.hasPrefix("BVSTORAGE "):
             storageReported(line)
         case let .unknown(line) where line.hasPrefix(HvfGuestLinks.linePrefix):

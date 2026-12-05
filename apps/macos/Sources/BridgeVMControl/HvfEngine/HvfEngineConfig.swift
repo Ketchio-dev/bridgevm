@@ -243,6 +243,9 @@ struct HvfEngineConfig: Equatable {
 /// the app hands hvf-runner no BRIDGEVM_* variables.
 enum HvfGraphics3DStack {
     static let unavailableNotice = "This copy of BridgeVM doesn’t include 3D graphics, so Windows started with the standard display."
+    /// run.log's line when the VMM could not start 3D and runs the standard display (gpu_device_setup.rs).
+    static let fallbackPrefix = "virtio-gpu: 3D graphics could not start"
+    static let fallbackNotice = "3D graphics couldn’t start on this Mac, so Windows uses the standard display. Turn off 3D graphics in Settings to stop this message."
 
     static func files(repoRoot: URL) -> [URL] {
         let contents = repoRoot.standardizedFileURL.deletingLastPathComponent()

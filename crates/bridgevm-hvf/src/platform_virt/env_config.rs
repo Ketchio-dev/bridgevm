@@ -21,10 +21,6 @@ pub(crate) fn virtio_gpu_vblank_interval_from_value(value: Option<&str>) -> Dura
     Duration::from_nanos((1_000_000_000 / hz).max(1))
 }
 
-pub(crate) fn virtio_gpu_3d_enabled_for_pcie() -> bool {
-    cfg!(feature = "venus") && env_flag("BRIDGEVM_VIRTIO_GPU_3D")
-}
-
 #[cfg(any(feature = "venus", test))]
 pub(crate) fn virtio_gpu_3d_scanout_readback_interval_from_value(value: Option<&str>) -> Duration {
     let interval_ms = value

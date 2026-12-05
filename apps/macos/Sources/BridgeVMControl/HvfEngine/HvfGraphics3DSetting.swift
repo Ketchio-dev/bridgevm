@@ -99,12 +99,13 @@ extension HvfEngineSession {
         return (config.virtioGpu3d, message)
     }
 
-    /// This run started without 3D although the VM has it on: this copy of BridgeVM lacks the 3D stack
-    /// (HvfEngineConfig.runnable3D).
+    /// This run has no 3D although the VM has it on: this copy of BridgeVM lacks the 3D stack
+    /// (HvfEngineConfig.runnable3D), or the VMM could not start 3D on this Mac.
     var graphics3DNotice: String? {
-        guard config.virtioGpu3d, let controller = ownedController, !controller.config.virtioGpu3d,
+        guard config.virtioGpu3d, let controller = ownedController,
               graphics3DNoticeDismissedRun != controller.identity.token else { return nil }
-        return HvfGraphics3DStack.unavailableNotice
+        if !controller.config.virtioGpu3d { return HvfGraphics3DStack.unavailableNotice }
+        return graphics3DFellBack ? HvfGraphics3DStack.fallbackNotice : nil
     }
 }
 

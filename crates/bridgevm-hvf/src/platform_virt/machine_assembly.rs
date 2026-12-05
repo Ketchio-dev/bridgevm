@@ -188,22 +188,14 @@ impl VirtPlatform {
         fw_cfg.add_file(SMBIOS_TABLE_FILE, smbios.tables);
         let mut nvme = NvmeController::new(DEFAULT_NVME_DISK_BYTES);
         nvme.set_direct_dma_enabled(!env_flag("BRIDGEVM_NVME_BUFFERED_IO"));
+        let virtio_gpu = config.devices.virtio_gpu_present.then(make_virtio_gpu);
         Self {
             cfg: config.fdt,
             devices: config.devices,
             fw_cfg,
             uart: Pl011::new(),
             rtc: Pl031::new(),
-            pcie: PcieEcam::new_with_config(PcieEcamConfig {
-                xhci_present: config.devices.xhci_present,
-                hda_present: config.devices.hda_present,
-                virtio_blk_present: config.devices.virtio_boot_media_present,
-                virtio_net_present: config.devices.virtio_net_present,
-                virtio_gpu_present: config.devices.virtio_gpu_present,
-                virtio_console_present: config.devices.virtio_console_present,
-                virtio_gpu_pci_device_id: config.devices.virtio_gpu_pci_device_id,
-                virtio_gpu_3d_enabled: virtio_gpu_3d_enabled_for_pcie(),
-            }),
+            pcie: PcieEcam::new_with_config(pcie_config(&config.devices, virtio_gpu.as_ref())),
             nvme,
             xhci: XhciController::new(),
             hda: config.devices.hda_present.then(HdaController::new),
@@ -212,7 +204,7 @@ impl VirtPlatform {
             virtio_net: config.devices.virtio_net_present.then(|| {
                 VirtioPciNet::new(make_virtio_net_backend(config.devices.virtio_net_backend))
             }),
-            virtio_gpu: config.devices.virtio_gpu_present.then(make_virtio_gpu),
+            virtio_gpu,
             virtio_console: config
                 .devices
                 .virtio_console_present
@@ -272,16 +264,7 @@ impl VirtPlatform {
         }
         self.uart = Pl011::new();
         self.rtc = Pl031::new();
-        self.pcie = PcieEcam::new_with_config(PcieEcamConfig {
-            xhci_present: self.devices.xhci_present,
-            hda_present: self.devices.hda_present,
-            virtio_blk_present: self.devices.virtio_boot_media_present,
-            virtio_net_present: self.devices.virtio_net_present,
-            virtio_gpu_present: self.devices.virtio_gpu_present,
-            virtio_console_present: self.devices.virtio_console_present,
-            virtio_gpu_pci_device_id: self.devices.virtio_gpu_pci_device_id,
-            virtio_gpu_3d_enabled: virtio_gpu_3d_enabled_for_pcie(),
-        });
+        self.pcie = PcieEcam::new_with_config(pcie_config(&self.devices, self.virtio_gpu.as_ref()));
         self.nvme.reset_registers_keep_disks();
         self.xhci = XhciController::new();
         if self.devices.hda_present {
@@ -337,5 +320,23 @@ impl VirtPlatform {
         self.xhci_dci5_last_emission = None;
         self.publish_virtio_gpu_control_notify();
         Ok(())
+    }
+}
+
+/// The root complex for these devices. The virtio-gpu layout follows the device
+/// actually built: 3D graphics that failed to start leave a 2D device.
+pub(crate) fn pcie_config(
+    devices: &VirtPlatformDeviceConfig,
+    virtio_gpu: Option<&VirtioPciGpu>,
+) -> PcieEcamConfig {
+    PcieEcamConfig {
+        xhci_present: devices.xhci_present,
+        hda_present: devices.hda_present,
+        virtio_blk_present: devices.virtio_boot_media_present,
+        virtio_net_present: devices.virtio_net_present,
+        virtio_gpu_present: devices.virtio_gpu_present,
+        virtio_console_present: devices.virtio_console_present,
+        virtio_gpu_pci_device_id: devices.virtio_gpu_pci_device_id,
+        virtio_gpu_3d_enabled: virtio_gpu.is_some_and(VirtioPciGpu::has_3d_backend),
     }
 }
