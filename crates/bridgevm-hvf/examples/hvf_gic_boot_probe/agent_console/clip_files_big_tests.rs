@@ -407,3 +407,41 @@ fn clip_files_large_push_stops_when_sharing_is_switched_off() {
     assert_eq!(rig.guest.text, "windows password");
     assert!(rig.guest.lput.is_none() && rig.guest.lput_files.is_empty(), "a part of the file stayed");
 }
+
+/// "Share clipboard" switched off while a large Windows copy comes over (to stop it, say): the copy
+/// stops, the range on the wire is still read to its GETEND, and nothing of the copy stays on the Mac
+/// or reaches its pasteboard. Before, it went on range by range and landed on the Mac pasteboard.
+#[test]
+fn clip_files_large_pull_stops_when_sharing_is_switched_off() {
+    let mut rig = rig();
+    let big = r"C:\s\folder.zip";
+    // Past the old limit, so it comes in ranges.
+    let len = CLIP_FILES_MAX_BYTES + 1;
+    rig.guest.big.insert(big.into(), len);
+    rig.guest.listing = Some(listing(&[(0, 1, len, big)]));
+    rig.now += Duration::from_secs(1);
+    rig.h.service_enqueue(rig.now);
+    assert_eq!(step(&mut rig).as_deref(), Some("CLIPXF"));
+    assert!(step(&mut rig).is_some_and(|line| line.starts_with("GETRANGE ")));
+    // The next range is on the wire when sharing goes off.
+    let mut sent = Vec::new();
+    rig.h.service_pump_with_sender(rig.now, &mut |bytes| sent.push(bytes.to_vec()));
+    let range = String::from_utf8(sent.concat()).unwrap();
+    assert!(range.starts_with("GETRANGE "), "{range}");
+    rig.h.switch_clipsync(false);
+    for reply in rig.guest.answer(&range) {
+        rig.h.handle_service_reply_with_sender(&reply, rig.now, &mut |_| {});
+    }
+    assert!(rig.h.in_flight.is_none(), "the range on the wire was not read to its GETEND");
+    let mut later = Vec::new();
+    while let Some(line) = step(&mut rig) {
+        later.push(line.split(' ').next().unwrap().to_owned());
+    }
+    rig.settle();
+    let staged = staged_files(&rig.h.clip_files_stage.dir);
+    let _ = std::fs::remove_dir_all(&rig.h.clip_files_stage.dir);
+    assert!(rig.mac.file_writes.is_empty(), "the Windows copy reached the Mac after sharing was switched off");
+    assert!(later.is_empty(), "the Windows copy went on after sharing was switched off: {later:?}");
+    assert!(staged.is_empty(), "a part of the Windows copy stayed on the Mac: {staged:?}");
+    assert!(take_lines(&mut Vec::new()).is_empty());
+}

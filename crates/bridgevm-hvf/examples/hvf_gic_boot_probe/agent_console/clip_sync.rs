@@ -220,6 +220,10 @@ impl AgentConsoleHarness {
             return;
         };
         self.complete_in_flight();
+        // On the wire when sharing went off (clip_switch.rs): nothing learned, nothing published.
+        if !self.clipsync {
+            return;
+        }
         // A reply that overtook a pending push predates it: the push
         // overwrites the guest, so the newer Mac copy wins. A large file push
         // goes on for minutes with polls between its steps (clip_files_push.rs).

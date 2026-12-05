@@ -1129,3 +1129,61 @@ fn clip_image_windows_image_over_64_mib_reaches_the_mac() {
         "the image did not reach the Mac: {lines:?}"
     );
 }
+
+/// The next queued request out; its line(s), empty when nothing went.
+fn send_next(rig: &mut Rig) -> String {
+    let mut sent = Vec::new();
+    rig.h.service_pump_with_sender(rig.now, &mut |bytes| sent.push(bytes.to_vec()));
+    String::from_utf8(sent.concat()).unwrap()
+}
+
+/// The guest's replies to `request`, each handled.
+fn answer(rig: &mut Rig, request: &str) {
+    for reply in rig.guest.answer(request) {
+        rig.h.handle_service_reply_with_sender(&reply, rig.now, &mut |_| {});
+    }
+}
+
+/// "Share clipboard" switched off while a Windows image comes over: with the poll that finds it on
+/// the wire, its fetch queued, or its fetch on the wire. Each reply is read and dropped; the image is
+/// not fetched once sharing is off and never reaches the Mac.
+#[test]
+fn clip_image_pull_stops_when_sharing_is_switched_off() {
+    for moment in ["poll sent", "fetch queued", "fetch sent"] {
+        let mut rig = Rig::new(true);
+        rig.verbs();
+        rig.guest.text = "cells\n".into();
+        rig.guest.image = Some(png(1920, 1080, 30 * 1024, 5));
+        rig.now += Duration::from_secs(1);
+        rig.h.service_enqueue(rig.now);
+        let poll = send_next(&mut rig);
+        assert!(poll.starts_with("CLIPX"), "{poll}");
+        if moment == "poll sent" {
+            rig.h.switch_clipsync(false);
+        }
+        answer(&mut rig, &poll);
+        if moment == "fetch queued" {
+            rig.h.switch_clipsync(false);
+        }
+        let fetch = send_next(&mut rig);
+        if moment == "fetch sent" {
+            assert!(fetch.starts_with("GET "), "{fetch}");
+            rig.h.switch_clipsync(false);
+        } else {
+            assert!(fetch.is_empty(), "fetched after sharing was switched off ({moment})");
+        }
+        if !fetch.is_empty() {
+            answer(&mut rig, &fetch);
+        }
+        rig.settle();
+        rig.settle();
+        assert!(
+            rig.mac.writes.iter().all(|(_, png)| png.is_none()),
+            "the Windows image reached the Mac after sharing was switched off ({moment})"
+        );
+        if moment == "poll sent" {
+            assert!(rig.mac.writes.is_empty(), "the Windows text reached the Mac after sharing was switched off");
+        }
+        assert!(rig.verbs().is_empty(), "{moment}");
+    }
+}
