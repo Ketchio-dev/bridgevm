@@ -632,7 +632,10 @@ impl AgentConsoleHarness {
     /// the wire is the guard's to finish or roll back.
     pub(super) fn stop_agent_update(&mut self, now: Instant) {
         let t = self.t_ms(now);
-        self.queue.retain(|req| !is_update_req(req));
+        // A queued Confirm stays: the new agent is already running, and without it the guard
+        // rolls back a working agent (a stop Windows declined leaves the agent running on).
+        self.queue
+            .retain(|req| !is_update_req(req) || matches!(req, ServiceReq::AgentUpdate(UpdateStep::Confirm)));
         let arm_in_flight = matches!(
             self.in_flight.as_ref(),
             Some((ServiceReq::AgentUpdate(UpdateStep::Arm), _))

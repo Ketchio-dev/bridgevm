@@ -539,8 +539,15 @@ fn an_agent_without_a_task_or_admin_rights_is_left_alone_with_no_later_traffic()
 }
 
 fn stop_through_the_control_file(h: &mut AgentConsoleHarness) {
-    let ctl = std::env::temp_dir().join(format!("bv-agent-update-ctl-{}", std::process::id()));
-    std::fs::write(&ctl, "shutdown.exe /s /t 0\n").unwrap();
+    app_command(h, "shutdown.exe /s /t 0");
+}
+
+/// One app command through its own control file (tests run in parallel).
+fn app_command(h: &mut AgentConsoleHarness, command: &str) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let ctl = std::env::temp_dir().join(format!("bv-agent-update-ctl-{}-{n}", std::process::id()));
+    std::fs::write(&ctl, format!("{command}\n")).unwrap();
     h.ctl_path = Some(ctl.display().to_string());
     h.ingest_ctl();
     std::fs::remove_file(&ctl).unwrap();
@@ -580,6 +587,35 @@ fn a_shutdown_before_the_arm_stops_the_update_and_goes_first() {
     assert!(!h.queue.iter().any(is_update_req));
     assert_eq!(phase(&h), UpdatePhase::Done);
     assert_eq!(bundle.marker_state().as_deref(), Some("stopped"));
+}
+
+/// Windows declined the app's Restart (an app with unsaved work blocked it) while an update was armed. The
+/// guard's new agent asked to be confirmed, and any later app command used to drop that Confirm with the
+/// stopped update's steps: the guard rolled back a working agent after 180 s, and drops, clipboard images
+/// and file copies stayed held until Windows restarted.
+#[test]
+fn a_command_after_a_declined_restart_keeps_the_new_agents_confirm() {
+    let bundle = Bundle::new("declined-stop");
+    let mut h = resident(&bundle, "session-1");
+    let mut guest = Guest::default();
+    let t0 = h.start;
+    h.note_agent_ready(OLD_READY, t0);
+    run(&mut h, &mut guest, t0 + SETTLE);
+    assert!(matches!(phase(&h), UpdatePhase::Armed { late: false, .. }));
+    stop_through_the_control_file(&mut h);
+    h.queue.clear(); // the shutdown went out; Windows stays up
+    let ready = t0 + SETTLE + Duration::from_secs(8);
+    confirm_new_agent(&mut h, ready);
+    assert_eq!(phase(&h), UpdatePhase::Confirming);
+    app_command(&mut h, "whoami");
+    assert!(
+        h.queue.iter().any(|req| matches!(req, ServiceReq::AgentUpdate(UpdateStep::Confirm))),
+        "the new agent's Confirm was dropped; the update stays {:?}",
+        phase(&h)
+    );
+    h.queue.retain(|req| !matches!(req, ServiceReq::Ctl(_)));
+    run(&mut h, &mut guest, ready);
+    assert_eq!(phase(&h), UpdatePhase::Done);
 }
 
 #[test]
