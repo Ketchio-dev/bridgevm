@@ -131,6 +131,47 @@ final class HvfWindowsDriverPayloadFetchTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
     }
 
+    /// `create-windows --fetch-drivers` while the Create sheet (or a second CLI run) fetches the same drivers:
+    /// the second fetch's cleanup deleted the partial file the first was still writing, so the first failed its
+    /// SHA-256 check after the whole download. The second now waits for the first, then goes on.
+    @MainActor
+    func testASecondFetchLeavesTheDownloadInProgressAlone() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let (percents, report) = AsyncStream.makeStream(of: Int.self)
+        // Stalls as stall.zip does, in the folder of the archive the second fetch gets.
+        let stalled = try fixture.stubbed(fixture.archive.lastPathComponent)
+        let first = Task.detached {
+            try HvfWindowsDriverPayloadFetch.prepare(source: stalled, root: fixture.cache) { report.yield($0) }
+        }
+        for await _ in percents { break } // its partial file exists and is being written
+        let folder = fixture.cache.appendingPathComponent(stalled.name)
+        let partial = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: folder.path).first)
+        // The other process: a plain thread, as the first fetch holds a cooperative pool thread.
+        let source = try fixture.source()
+        XCTAssertEqual(source.name, stalled.name)
+        let secondDone = DispatchSemaphore(value: 0), second = SecondFetch()
+        Thread {
+            second.result = Result { try HvfWindowsDriverPayloadFetch.prepare(source: source, root: fixture.cache) }
+            secondDone.signal()
+        }.start()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(partial).path),
+                      "the second fetch deleted the download in progress")
+        first.cancel()
+        let firstResult = await first.result
+        XCTAssertThrowsError(try firstResult.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+        let finished = await waitOffCooperativePool(secondDone, seconds: 10)
+        XCTAssertTrue(finished)
+        let prepared = try XCTUnwrap(second.result).get()
+        XCTAssertNil(HvfWindowsGuestPayloadIdentity.inspect(
+            payloadDirectory: prepared.payloadDirectory, manifestPath: prepared.manifestPath).error)
+    }
+
+    private final class SecondFetch: @unchecked Sendable {
+        var result: Result<HvfWindowsDriverPayloadFetch.Prepared, Error>?
+    }
+
     /// Answers by file name: `missing.zip` with HTTP 404, `offline.zip` with no connection, and
     /// `stall.zip` with a first chunk and then nothing.
     private final class DownloadStub: URLProtocol {
