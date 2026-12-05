@@ -106,7 +106,15 @@ struct HvfPausedDisplayOverlay: View {
             .onTapGesture {}
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("bridgevm.display.paused")
+            // VoiceOver sees the display only as a picture: a pause the user didn't ask for (a full drive) or a
+            // Resume that didn't happen is said once, as the strips over the display say theirs.
+            .onAppear { announce(session.pauseNotice) }
+            .onChange(of: session.pauseNotice) { _, notice in announce(notice) }
         }
+    }
+
+    private func announce(_ notice: String?) {
+        if let notice { HvfNoticeAnnouncement.post(notice) }
     }
 
     private var label: String {
