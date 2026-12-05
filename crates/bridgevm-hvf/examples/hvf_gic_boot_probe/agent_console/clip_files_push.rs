@@ -184,7 +184,8 @@ impl AgentConsoleHarness {
 
     /// The (L)PUTs, then CLIPSETFILES, one reply at a time.
     pub(super) fn handle_clip_files_push_reply(&mut self, line: &str, now: Instant, send: &mut dyn FnMut(&[u8])) {
-        let newer = self.queue.iter().any(is_host_push);
+        // Sharing switched off stops it as a newer Mac copy does.
+        let newer = !self.clipsync || self.queue.iter().any(is_host_push);
         let put_chunk = self.share_put_chunk_bytes();
         let Some((ServiceReq::ClipFilesPush(push), sent_at)) = self.in_flight.as_mut() else {
             return;

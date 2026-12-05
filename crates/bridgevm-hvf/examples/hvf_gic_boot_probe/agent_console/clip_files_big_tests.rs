@@ -389,3 +389,21 @@ fn an_agent_restart_mid_push_starts_the_large_push_over() {
     assert_eq!(verbs, ["CLIPCAPS", "LPUTBEG", "LPUTEND", "CLIPSETFILES"]);
     assert_eq!(rig.guest.lput_files.len(), 1);
 }
+
+/// "Share clipboard" switched off mid-copy (to keep a password copied in Windows private, say): the Mac
+/// copy under way stops and leaves nothing behind. Before, it went on between its steps and its
+/// CLIPSETFILES replaced what the user had copied in Windows since.
+#[test]
+fn clip_files_large_push_stops_when_sharing_is_switched_off() {
+    let mut rig = rig();
+    let dir = mac_dir("switch-off");
+    start_large_push(&mut rig, &dir);
+    rig.h.switch_clipsync(false);
+    rig.guest.text = "windows password".into();
+    rig.settle();
+    rig.settle();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(rig.guest.set_files.is_empty(), "the Mac copy reached Windows after sharing was switched off");
+    assert_eq!(rig.guest.text, "windows password");
+    assert!(rig.guest.lput.is_none() && rig.guest.lput_files.is_empty(), "a part of the file stayed");
+}
