@@ -84,7 +84,7 @@ final class ControlAppTermination {
     func shouldTerminate(reason: QuitReason) -> NSApplication.TerminateReply {
         guard !pending else { return .terminateCancel } // the pending quit answers for itself
         if let library = preparationLibrary(), library.vmPreparationInProgress {
-            if reason == .user { finishPreparationBeforeQuit(library) }
+            if reason == .user { finishPreparationBeforeQuit(library) } else { explainSystemQuitRefused(library) }
             return .terminateCancel
         }
         let running = blocking()
@@ -103,6 +103,15 @@ final class ControlAppTermination {
         presenter.showShuttingDown(running.filter { !$0.isInstallation })
         startPolling()
         return .terminateLater
+    }
+
+    static let preparationHeldSystemQuit = "Your Mac didn’t log out, restart or shut down because BridgeVM is "
+        + "still preparing VM files. Try again when it finishes."
+
+    /// macOS asks nothing and would cut the copy short, so the quit is refused; the library says why.
+    private func explainSystemQuitRefused(_ library: LibraryModel) {
+        if library.operationError == nil { library.operationError = Self.preparationHeldSystemQuit }
+        presenter.revealLibrary()
     }
 
     private func finishPreparationBeforeQuit(_ library: LibraryModel) {
