@@ -194,6 +194,22 @@ final class HvfAgentSilenceNoticeTests: XCTestCase {
         XCTAssertNil(session.guestToolsMessage)
     }
 
+    /// The BVTOOLS drive is attached for the whole run, and the helper recreated at every Windows restart says
+    /// `BVGUESTTOOLS attached` again. Once the agent started here (install.cmd ran), a restart in the same run must
+    /// not ask for install.cmd and offer Install Guest Tools at the sign-in screen again.
+    func testARestartAfterInstallingDoesNotAskToInstallAgain() throws {
+        let session = try session(Clock(), agentSeen: false)
+        try run(session, ["BVGUESTTOOLS attached"])
+        XCTAssertEqual(session.guestToolsMessage, HvfGuestTools.attached)
+        try run(session, ready)
+        XCTAssertNil(session.guestToolsMessage)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: session.agentSeenMarker.path))
+
+        try run(session, [HvfGuestResetRecord.processRecreation, "BVGUESTTOOLS attached"])
+        XCTAssertNil(session.guestToolsMessage, "Guest Tools are installed")
+        XCTAssertFalse(session.offersGuestToolsInstall, "no Install Guest Tools at the sign-in screen")
+    }
+
     func testAnOverdueRequestShowsUntilTheProbeRunsOnWithoutOne() throws {
         let session = try session(Clock())
         try run(session, ready)
