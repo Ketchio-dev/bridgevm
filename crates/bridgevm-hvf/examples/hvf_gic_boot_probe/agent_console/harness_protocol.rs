@@ -3,6 +3,7 @@
 use super::clip_paste::LEGACY_PASTE_MARKER;
 use super::*;
 use crate::guest_text::{escape_guest_text, guest_lines};
+use bridgevm_hvf::virtio_console::AGENT_PORT_CLOSED;
 #[cfg(test)]
 #[path = "get_bound_tests.rs"]
 mod get_bound_tests;
@@ -162,13 +163,26 @@ impl AgentConsoleHarness {
     /// Frame drained agent bytes into `line_scratch`. An unterminated reply
     /// longer than `MAX_AGENT_LINE_BYTES` is discarded up to its newline; returns
     /// how many were (a listing's ends as one too large, share_listing_reply.rs).
+    /// Where the agent's port closed, the dead agent's unfinished line is
+    /// dropped, so it cannot swallow the next agent's READY.
     pub(super) fn frame_inbound_lines(&mut self) -> u64 {
         self.line_scratch.clear();
-        let oversized = self.framer.push_bounded_into(
-            &self.inbound_scratch,
-            &mut self.line_scratch,
-            MAX_AGENT_LINE_BYTES,
-        );
+        let mut oversized = 0;
+        let segments = self.inbound_scratch.split(|byte| *byte == AGENT_PORT_CLOSED);
+        for (index, bytes) in segments.enumerate() {
+            if index > 0 {
+                let torn = std::mem::replace(&mut self.framer, LineFramer::new());
+                let dropped = torn.pending.len();
+                if dropped > 0 {
+                    println!("BVAGENT agent port closed mid-line: dropped {dropped} bytes");
+                }
+            }
+            oversized += self.framer.push_bounded_into(
+                bytes,
+                &mut self.line_scratch,
+                MAX_AGENT_LINE_BYTES,
+            );
+        }
         if oversized > 0 {
             eprintln!("BVAGENT rejected reason=line_too_long count={oversized}");
         }
