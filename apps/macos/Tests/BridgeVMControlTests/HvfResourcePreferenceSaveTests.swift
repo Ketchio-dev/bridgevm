@@ -92,6 +92,23 @@ final class HvfResourcePreferenceSaveTests: XCTestCase {
         XCTAssertEqual(eightGiB.settingsRangeMiB(keeping: 1024), 1024...4096, "so does one below the minimum")
     }
 
+    /// A VM made on a Mac with more cores keeps its CPU count on a smaller Mac, above this Mac's Settings
+    /// limit. It can be lowered one step at a time, as memory saved above this Mac's ceiling can; before,
+    /// every value between this Mac's limit and the saved one was refused and the stepper snapped back.
+    func testACPUCountSavedAboveThisMacsLimitCanBeLowered() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        var saved = fixture.config(); saved.cpuCount = VMResourceLimits.maximumCPU + 2; fixture.save(saved)
+        let url = fixture.registration(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let lower = VMResourceLimits.maximumCPU + 1
+        let result = session.applyResources(memMiB: 6144, cpus: lower)
+        XCTAssertTrue(result == (6144, lower, nil), "\(result)")
+        XCTAssertTrue(String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("\"cpuCount\" : \(lower)"))
+        XCTAssertEqual(session.config.smpCpus, lower)
+    }
+
     /// Memory outside that range and CPUs outside VMResourceLimits are refused.
     func testAValueOutsideTheLimitsIsRefused() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
