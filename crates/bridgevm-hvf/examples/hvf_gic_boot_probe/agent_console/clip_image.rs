@@ -636,6 +636,10 @@ impl AgentConsoleHarness {
             return;
         };
         let finished = self.take_finished_get();
+        // Sharing went off while it came (clip_switch.rs): read whole, then dropped.
+        if !self.clipsync {
+            return;
+        }
         if error {
             self.refuse_guest_image(GuestImageRefusal::GetError, None, now);
             return;

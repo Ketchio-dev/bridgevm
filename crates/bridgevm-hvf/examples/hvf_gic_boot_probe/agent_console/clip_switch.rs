@@ -15,9 +15,10 @@ pub(super) fn clip_switch(command: &str) -> Option<bool> {
 
 impl AgentConsoleHarness {
     /// Off: no copy crosses either way. Mac copies are read and dropped (clip_sync.rs), Windows is no
-    /// longer asked for its clipboard, and Mac copies queued or under way stop (a file begun in Windows
-    /// is deleted), so none replaces what is copied in Windows afterwards. On: sharing starts as at
-    /// the service start.
+    /// longer asked for its clipboard, and copies queued or under way stop either way (a file begun in
+    /// Windows, or a Windows copy staged on the Mac, is deleted), so none replaces what is copied on
+    /// the other side afterwards. A reply already on the wire is read and dropped. On: sharing starts
+    /// as at the service start.
     pub(super) fn switch_clipsync(&mut self, on: bool) {
         if on == self.clipsync {
             return;
@@ -25,9 +26,11 @@ impl AgentConsoleHarness {
         self.clipsync = on;
         println!("BVAGENT CLIPSYNC {}", if on { "on" } else { "off" });
         if !on {
-            self.queue
-                .retain(|req| !matches!(req, ServiceReq::ClipPoll | ServiceReq::ClipCaps));
+            self.queue.retain(|req| {
+                !matches!(req, ServiceReq::ClipPoll | ServiceReq::ClipCaps | ServiceReq::ClipImagePull { .. })
+            });
             self.drop_queued_host_pushes();
+            self.abandon_files_pull();
             return;
         }
         // A VM started with sharing off has no staging directory yet (harness_protocol.rs).

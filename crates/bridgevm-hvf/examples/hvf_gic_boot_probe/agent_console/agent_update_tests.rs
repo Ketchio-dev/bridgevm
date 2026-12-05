@@ -196,6 +196,7 @@ impl Guest {
                 vec![reply]
             }
             "PING" => vec!["PONG".into()],
+            "CLIPCAPS" => vec![format!("CLIPCAPS IMAGE_PNG {}", base64_encode(CLIP_DIR.as_bytes()))],
             "CLIPX" => {
                 let descriptor = match self.clip_image.clone() {
                     Some(bytes) => {
@@ -944,6 +945,8 @@ fn the_agent_swap_keeps_stop_and_input_live_and_releases_commands_at_the_existin
 fn a_guest_image_announced_during_the_switch_is_fetched_after_it() {
     let bundle = Bundle::new("clip-guest-image");
     let mut h = resident(&bundle, "session-1");
+    // Polls are answered only while sharing is on (clip_switch.rs); the new agent is asked CLIPCAPS.
+    h.clipsync = true;
     let mut guest = Guest::default();
     let t0 = h.start;
     let caps = format!("CLIPCAPS IMAGE_PNG {}", base64_encode(CLIP_DIR.as_bytes()));
