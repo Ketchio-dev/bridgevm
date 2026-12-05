@@ -140,6 +140,26 @@ final class HvfPortForwardsTests: XCTestCase {
         XCTAssertNil(session.portForwardNotice.text, "a connection that opens clears it")
     }
 
+    /// The notice says to shut down the other VM and restart Windows. That restart recreates the helper (exit 42),
+    /// whose new NAT opens every forward again and says forward-off only for a port it still can't open; the
+    /// notice stayed until the VM was shut down. A reboot inside the same helper keeps its NAT, and the notice.
+    func testAForwardNoticeGoesWhenWindowsRestartsInANewHelper() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.handle(.unknown("BVNET forward-off host=8080 guest=80"))
+        session.handle(.unknown(HvfGuestResetRecord.inProcessRebootPrefix + "1/8"))
+        XCTAssertNotNil(session.portForwardNotice.text, "the same NAT still has the port off")
+
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        session.handle(.serviceStart(tMs: 2))
+        XCTAssertNil(session.portForwardNotice.text, "the new helper opened Mac port 8080")
+        session.handle(.unknown("BVNET forward-off host=8080 guest=80"))
+        XCTAssertNotNil(session.portForwardNotice.text, "still held: it says so again")
+    }
+
     /// The lines net_nat/host_socket.rs prints when sends to the Mac's DNS server on its own network
     /// fail as they do with Local Network access off, and when a reply comes back. Windows resolved
     /// no names and nothing said why.
