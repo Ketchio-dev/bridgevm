@@ -83,6 +83,45 @@ final class HvfGuestPauseTests: XCTestCase {
         }
     }
 
+    /// A full Mac disk pauses Windows by itself, possibly in the middle of a drag. The Mac's mouse-up during
+    /// that pause still goes to Windows on the route its press took, as a key-up does (sendKeyUp); it was
+    /// dropped as paused input, so the button stayed down in Windows after Resume.
+    func testAButtonReleasedDuringADiskFullPauseIsReleasedInWindows() throws {
+        let size = CGSize(width: 100, height: 100), at = CGPoint(x: 10, y: 10)
+        let full = "BVSTORAGE full errno=28 free=0 path=/System/Volumes/Data\nBVPAUSE paused\n"
+        // The VMM's HID route: the probe reads input.ctl while paused and the guest sees the release at Resume.
+        let legacy = try HvfRuntimeKeyboardDraftFixture()
+        defer { legacy.remove() }
+        try legacy.withSession { session in
+            try legacy.connect(session)
+            XCTAssertTrue(session.sendPointerPress(location: at, viewSize: size, imageSize: size).hasPrefix("legacy"))
+            try legacy.appendLog(full)
+            session.poll()
+            XCTAssertEqual(session.pause, .paused)
+            session.sendPointerRelease(location: at, viewSize: size, imageSize: size)
+            let lines = String(decoding: try XCTUnwrap(try legacy.bytes(legacy.input)), as: UTF8.self)
+                .split(separator: "\n").map(String.init)
+            XCTAssertEqual(lines.count, 2, "\(lines)")
+            XCTAssertTrue(lines.last?.hasPrefix("POINTER release:") == true, "\(lines)")
+        }
+        // The agent's ordered route: the release waits in the guest's queue until Windows runs again.
+        let ordered = try HvfRuntimeKeyboardDraftFixture()
+        defer { ordered.remove() }
+        try ordered.withSession { session in
+            try ordered.negotiateOrderedInput(session)
+            XCTAssertEqual(session.sendPointerPress(location: at, viewSize: size, imageSize: size), "queued")
+            let press = try XCTUnwrap(try ordered.commands().last).split(separator: " ")
+            let label = press.prefix(2).joined(separator: " ")
+            try ordered.appendLog("BVAGENT CMD \(label) exit=0\nBVINPUT_INSERTED \(press[1]) 1\nBVAGENT END \(label)\n" + full)
+            session.poll()
+            XCTAssertEqual(session.pause, .paused)
+            let sent = try ordered.commands().count
+            session.sendPointerRelease(location: at, viewSize: size, imageSize: size)
+            session.poll() // the session keeps polling while the guest is parked
+            XCTAssertEqual(try ordered.commands().count, sent + 1, "the release goes to the agent")
+        }
+    }
+
     /// A full Mac disk pauses the VM (`BVSTORAGE full …`, then `BVPAUSE paused`) and the app says so in
     /// one sentence. A Resume while the disk is still full is answered the same way and stays paused;
     /// once there is space it runs again. A full external drive is named, as it is the one to free up

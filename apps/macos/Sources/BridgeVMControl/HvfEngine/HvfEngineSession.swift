@@ -397,7 +397,9 @@ final class HvfEngineSession: ObservableObject {
     /// Returns where the event went (queued, legacy, refused or unmapped) for the display's diagnostic.
     @discardableResult private func sendPointerAction(_ action: HvfPointerAction, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
                                                       modifiers: String = "") -> String {
-        guard !pause.holdsInput else { return "paused" }
+        // A button's release still goes, as a key-up does (sendKeyUp): a full disk can pause Windows mid-drag, and the
+        // button stayed down in Windows after Resume. The probe and the agent apply it once the guest runs again.
+        guard !pause.holdsInput || action.releasesButton else { return "paused" }
         guard let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize) else { return "unmapped" }
         if action.mayMoveGuestFocus { cancelPendingPaste("pointer pressed") }
         let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(point.x)x\(point.y)" + heldModifiers(modifiers)),

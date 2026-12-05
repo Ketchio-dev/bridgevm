@@ -16,6 +16,13 @@ enum HvfPointerAction: String {
         }
     }
 
+    var releasesButton: Bool {
+        switch self {
+        case .release, .rightRelease, .middleRelease: true
+        default: false
+        }
+    }
+
     /// A press can move guest focus without changing the host first responder, so it
     /// invalidates a legacy clipboard paste still aimed at the previous target.
     var mayMoveGuestFocus: Bool {
