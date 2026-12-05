@@ -68,10 +68,13 @@ enum HvfHostSettingLiveSave {
     }
 
     /// Saves a change made while the VM is stopped. A change still waiting from the last run (its save at
-    /// the stop failed) is dropped first, so it can't overwrite this newer choice at the next stop.
+    /// the stop failed) is dropped first, so it can't overwrite this newer choice at the next stop. While
+    /// Windows runs (a restart, before Guest Tools is back) the save is refused, and this run's change waits.
     static func saveNow(_ setting: String, session: HvfEngineSession,
                         publish: HvfEngineSession.RegistrationPublish, change: @escaping Change) -> String? {
-        if let slug = session.config.libraryContext?.config.slug { done(setting, for: slug, session) }
+        if session.libraryPreferencesEditable, let slug = session.config.libraryContext?.config.slug {
+            done(setting, for: slug, session)
+        }
         return session.saveLibraryPreference(setting, publish: publish, change: change)
     }
 
