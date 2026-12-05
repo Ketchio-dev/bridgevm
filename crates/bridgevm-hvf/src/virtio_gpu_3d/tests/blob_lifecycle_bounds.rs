@@ -219,3 +219,21 @@ fn host3d_4k_mappings_allow_adjacent_blobs_and_keep_overlap_checks() {
         vec![(0, 0x3000), (0x3000, 0x1000)]
     );
 }
+
+/// Resource ids are unique across kinds: a blob may not take the id of a 3D resource the guest created.
+/// Before, CREATE_BLOB checked only other blobs, so the renderer got a second resource under one handle
+/// (the 3D resource's backing replaced, or removed when the blob failed). It is refused as a 3D resource's
+/// reused id is (resource_create_3d.rs).
+#[test]
+fn a_blob_cannot_take_the_id_of_a_3d_resource() {
+    let mut gpu = gpu_with_context();
+    ok(&mut gpu, &local_scanout_create_req(9, 64, 64));
+    let request = create_blob_req(9, VIRTIO_GPU_BLOB_MEM_HOST3D, 9, 0x4000, CTX);
+    let hdr = CtrlHdr3d::parse(&request).unwrap();
+    let response = gpu.handle(&request, hdr).unwrap();
+    assert_eq!(
+        read_le_u32(&response, 0),
+        Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
+    );
+    assert!(gpu.resource_exists(9), "the 3D resource stays");
+}
