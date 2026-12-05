@@ -28,6 +28,9 @@ extension HvfEngineSession {
             applyGuestHardwareCursorSetting()
             applyGuestLinksSetting()
             applyPrintSetting()
+            // Port forwards changed while Windows ran go again; a helper recreated since opened the start's
+            // rules, so what it said of a rule no longer set is stale (the VMM reports a kept rule's failure again).
+            if liveControlLines["BVNETFORWARD"] != nil { portForwardNotice.forwardsChanged() }
             for verb in liveControlLines.keys.sorted() { sendCtl(liveControlLines[verb]!) }
             extendGrownDisk()
             sendDropsWaitingForWindows()
