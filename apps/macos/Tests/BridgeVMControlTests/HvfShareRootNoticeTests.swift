@@ -24,6 +24,23 @@ final class HvfShareRootNoticeTests: XCTestCase {
         for event in BvAgentEvent.parse(lines: lines) { session.handle(event) }
     }
 
+    /// Sharing turned off at Start (the saved folder unusable then) stays off for the whole run: an in-process
+    /// reboot keeps the same VMM and a recreated one starts from the same manifest, and only the app says so,
+    /// once at Start. A Windows restart used to clear the notice while sharing stayed off.
+    @MainActor
+    func testShareOffForThisStartStaysThroughWindowsRestarts() {
+        let session = session()
+        session.resetObservedRuntimeState(clearEvents: true)
+        session.append(.unknown(HvfEngineConfig.shareUnavailableMessage))
+        XCTAssertEqual(session.shareRootNotice.displayed?.text, HvfEngineConfig.shareUnavailableMessage)
+        feed(session, [HvfGuestResetRecord.inProcessRebootPrefix + "1/8"])
+        XCTAssertEqual(session.shareRootNotice.displayed?.text, HvfEngineConfig.shareUnavailableMessage, "in-process reboot")
+        feed(session, [HvfGuestResetRecord.processRecreation])
+        XCTAssertEqual(session.shareRootNotice.displayed?.text, HvfEngineConfig.shareUnavailableMessage, "recreated helper")
+        session.resetObservedRuntimeState(clearEvents: true)
+        XCTAssertNil(session.shareRootNotice.displayed, "a new run starts afresh")
+    }
+
     @MainActor
     func testExactMarkersWithOptionalCarriageReturnChangeStateAndVariantsDoNot() {
         let notice = HvfShareRootNotice()
