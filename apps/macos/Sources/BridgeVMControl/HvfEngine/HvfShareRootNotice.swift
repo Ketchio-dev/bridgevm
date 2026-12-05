@@ -40,7 +40,12 @@ final class HvfShareRootNotice: ObservableObject {
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         switch line {
         case HvfEngineConfig.shareUnavailableMessage: launchUnavailable = true; missingFolder = nil
-        case _ where HvfGuestResetRecord.matches(line): reset()
+        case _ where HvfGuestResetRecord.matches(line):
+            // Sharing turned off at Start stays off for the run (the same manifest starts a recreated VMM),
+            // and only the app said so, once: a new boot keeps it.
+            let offForThisStart = launchUnavailable
+            reset()
+            if offForThisStart { launchUnavailable = true }
         case "BVAGENT SHARE root-state blocked": update(true)
         case "BVAGENT SHARE root-state ready":
             update(false)
