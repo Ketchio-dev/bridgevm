@@ -229,10 +229,18 @@ fn forwards_set_while_windows_runs_open_new_rules_close_removed_ones_and_keep_th
     );
     assert!(listening(second));
 
-    // A Mac port moved to another Windows port is closed, then opened again for the new one.
+    // A Mac port moved to another Windows port keeps its listener: closing and binding the port
+    // again failed (EADDRINUSE) while a connection that just used it was closing, and the rule
+    // went off. The connection just made by `listening(second)` is such a one.
+    let moved = handler.forwards[1].listener.as_raw_fd();
     handler.set_forwards(&[rule(second, 82)]);
     assert_eq!(handler.forward_host_ports(), [second]);
     assert_eq!(handler.forwards[0].guest_port, 82);
+    assert_eq!(
+        handler.forwards[0].listener.as_raw_fd(),
+        moved,
+        "the moved rule keeps its listener"
+    );
     assert!(!listening(first), "a rule gone closes its Mac port");
 
     // A rule that was off, its Mac port held by another app, is tried again.
