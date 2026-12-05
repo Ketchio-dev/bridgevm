@@ -750,7 +750,7 @@ extension HvfEngineSession {
 
 extension HvfEngineSession {
     func finishLegacyPaste(lines: [String]) {
-        guard let ready = legacyPaste.pending?.consume(lines: lines, now: Date()) else { return }
+        guard let ready = legacyPaste.pending?.consume(lines: lines, now: guestNow()) else { return }
         let onPasteSent = legacyPaste.pending?.onPasteSent
         let backlog = legacyPaste.finish()
         if ready, case .connected = connectionState {
