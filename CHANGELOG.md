@@ -4,6 +4,14 @@ All notable changes to BridgeVM are documented in this file.
 
 ## Unreleased
 
+## [0.1.1] - 2026-12-05
+
+A General Preview update built from main at `317b034ee`, with everything
+changed since 0.1.0 below. The interface is in English; 0.1.0 opened in
+Korean. The product state and the release contract are unchanged: an
+Engineering Preview with 3D off, ad-hoc signed and not notarized. Installing
+it over 0.1.0 replaces the app only; VMs and settings are unaffected.
+
 ### Changed
 
 - Standard display: while frames are streaming, virtual CPU timers use a lower-latency host setting. In a full-screen Basic Display animation at 1280×800 on a 75 Hz monitor, BridgeVM published 56–57 frames per second, up from 51–55.
@@ -75,6 +83,57 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Clipboard: switching **Share clipboard** off now stops copies in both
+  directions, including a large file copy already under way. A Mac copy close
+  to the 8 MiB limit is measured as Windows holds it (CRLF line ends), Windows
+  images up to the 128 MiB image limit reach the Mac, and older Windows file
+  copies kept for pasting expire.
+- Clipboard: rich text copied in TextEdit (RTF only) keeps its point sizes in
+  Windows instead of arriving at three quarters of its size.
+- Typing: a left-Option dead key whose accent is ASCII (⌥N on a German Mac)
+  reaches the Mac input method, ⌥⌦ deletes the next word, releasing Control or
+  Option releases a held chord at once, Command pressed during a drag no
+  longer opens Start, and Korean or Japanese input comes back when focus
+  leaves the VM display.
+- A paste typed on the older input route keeps waiting while the Mac sleeps,
+  instead of expiring at wake and dropping the text typed behind it.
+- Trackpad scrolling has the same speed with Retina resolution on, a drag past
+  the display edge reaches the edge in Windows, and a held mouse button is
+  released when a full disk pauses Windows mid-drag.
+- Shut Down presses the power button when a Windows restart overtook the
+  request; a close question answered after Windows stopped closes the window;
+  Shut Down and Quit asks Windows again after it cancelled an earlier
+  shutdown.
+- Notices follow the Windows boot they describe: port forwards, audio,
+  microphone, disk full, Guest Tools and "folder sharing is off for this
+  start" are cleared or kept correctly across Windows restarts, and the
+  "Close Settings" hint is no longer shown as a failure after Windows shuts
+  down.
+- Guest Tools: no repeated install prompt after a Windows restart, no
+  needless restart when their drive is already in Windows, and a snapshot
+  restore forgets that the replaced Windows had them.
+- Settings: a CPU count saved above this Mac's limit can be lowered, live
+  port-forward changes survive closing Settings during a Windows restart,
+  vm.json keeps settings a newer BridgeVM wrote, Retina and clipboard choices
+  are saved as made, and two Settings windows can't restore an old shared
+  folder or removed forwards.
+- Windows starts on the standard display when 3D graphics can't start.
+- Start attaching to a VM that an earlier app left paused resumes it.
+- The memory warning counts a running Windows install's VM, and VoiceOver
+  announces a disk-full pause over the VM display.
+- A logout, restart or shutdown held by a VM file copy says why.
+- Typed text (including a Windows sign-in password) is no longer kept in the
+  VM's bundle after the run ends.
+- `bridgevm app status` matches a running VM whose folder name is decomposed
+  Unicode, so `vmctl.py` no longer refuses its guest commands; status shows
+  "Preparing to start" during a pending start; the CLI works with a symlinked
+  library folder.
+- Network: every DNS answer is delivered when a resolver reuses one port, and
+  a refused upload resets the Windows connection.
+- Snapshots, TPM and library: Reset TPM Identity works when the Keychain key
+  is missing, a VM stays listed when its drive drops out during a move, a
+  failed or cancelled install can be deleted, and Duplicate asks for a
+  disconnected drive.
 - The VM window no longer turns black after Windows switches off its basic
   display while the desktop is idle; the desktop stays visible.
 - Development builds with the bundled 3D components no longer stop starting
