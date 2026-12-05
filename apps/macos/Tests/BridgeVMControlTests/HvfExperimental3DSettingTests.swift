@@ -118,6 +118,27 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         session.graphics3DNoticeDismissedRun = f.controller.identity.token
         XCTAssertNil(session.graphics3DNotice)
     }
+
+    /// 3D graphics did not start in the VMM, which runs Windows on the standard display and says so in
+    /// run.log (gpu_device_setup.rs): one sentence, and the run no longer counts as 3D.
+    func testA3DStartFailureInTheVMMShowsTheStandardDisplay() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(); defer { f.clean() }
+        var config = f.base.config; config.virtioGpu3d = true
+        let session = f.base.session()
+        session.config.virtioGpu3d = true
+        session.process = f.process
+        session.ownedController = HvfOwnedRunController(identity: .init(token: UUID(), processID: f.process.processIdentifier),
+            config: config, process: f.process, manifestSHA256: String(repeating: "a", count: 64), channel: f.channel,
+            guestShutdown: HvfOwnedGuestShutdown(path: config.ctlFilePath, queue: DispatchQueue(label: "3d-fallback")), now: { 100 })
+        XCTAssertNil(session.graphics3DNotice)
+        XCTAssertEqual(session.ownedRunExperimental3D, true)
+        let line = "virtio-gpu: 3D graphics could not start (virgl_renderer_init failed: -1); using the standard display"
+        for event in BvAgentEvent.parse(lines: [line]) { session.handle(event) }
+        XCTAssertEqual(session.graphics3DNotice, "3D graphics couldn’t start on this Mac, so Windows uses the standard display. Turn off 3D graphics in Settings to stop this message.")
+        XCTAssertEqual(session.ownedRunExperimental3D, false)
+        session.resetObservedRuntimeState(clearEvents: true)
+        XCTAssertNil(session.graphics3DNotice, "a new run starts afresh")
+    }
 }
 
 final class HvfGraphics3DDriverTests: XCTestCase {

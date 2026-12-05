@@ -29,9 +29,10 @@ enum HvfGraphicsRuntimePresentation: Equatable {
 }
 
 extension HvfEngineSession {
-    /// Whether the Windows this app started, and that is still running, has experimental 3D.
+    /// Whether the Windows this app started, and that is still running, has experimental 3D: asked for,
+    /// and the VMM did not fall back to the standard display.
     var ownedRunExperimental3D: Bool? {
         guard let controller = ownedController, controller.process.isRunning else { return nil }
-        return controller.config.virtioGpu3d
+        return controller.config.virtioGpu3d && !graphics3DFellBack
     }
 }

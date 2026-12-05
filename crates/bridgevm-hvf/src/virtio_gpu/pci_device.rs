@@ -69,6 +69,11 @@ impl VirtioPciGpu {
         (self.gpu.requested_width, self.gpu.requested_height)
     }
 
+    /// Whether a 3D renderer backs this device (otherwise it is the 2D display).
+    pub fn has_3d_backend(&self) -> bool {
+        self.gpu.three_d.has_backend()
+    }
+
     pub fn set_vblank_wake(&mut self, wake: Arc<VblankWakeState>) {
         self.gpu.set_vblank_wake(wake);
     }
