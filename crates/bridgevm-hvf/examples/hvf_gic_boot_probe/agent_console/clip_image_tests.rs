@@ -1109,3 +1109,23 @@ mod files_push;
 
 #[path = "clip_files_big_tests.rs"]
 mod files_big;
+
+/// A Windows copy of a 48 MP photo is an ~100 MB PNG: within the 128 MiB clipboard image limit both
+/// sides announce, but the plain GET kept only 64 MiB, so it was fetched whole, thrown away and
+/// refused as "not a PNG", with no notice and no retry.
+#[test]
+fn clip_image_windows_image_over_64_mib_reaches_the_mac() {
+    let mut rig = Rig::new(true);
+    let mut names = Vec::new();
+    take_lines(&mut names);
+    let image = png(8064, 6048, (64 << 20) + 1, 7);
+    assert!(image.len() <= CLIP_IMAGE_MAX_BYTES);
+    rig.guest.image = Some(image.clone());
+    rig.settle();
+    rig.settle();
+    let lines = take_lines(&mut names);
+    assert!(
+        rig.mac.writes.iter().any(|(_, png)| png.as_deref() == Some(image.as_slice())),
+        "the image did not reach the Mac: {lines:?}"
+    );
+}

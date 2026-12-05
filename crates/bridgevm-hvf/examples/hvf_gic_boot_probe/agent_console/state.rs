@@ -202,6 +202,8 @@ pub(super) struct GetAccum {
     pub(super) chunks_seen: usize,
     /// Where a GETRANGE reply sits in its file.
     pub(super) range: Option<GetRange>,
+    /// The most a whole-file reply may bring (harness_protocol.rs).
+    pub(super) bound: usize,
 }
 
 pub(super) struct FinishedGet {

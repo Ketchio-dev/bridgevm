@@ -428,6 +428,13 @@ impl AgentConsoleHarness {
                 }),
             _ => None,
         };
+        // A Windows clipboard image may be as large as the clipboard image limit both sides
+        // announce (host_pasteboard_image.rs), past the bound for other files.
+        let bound = if matches!(self.in_flight, Some((ServiceReq::ClipImagePull { .. }, _))) {
+            host_pasteboard::CLIP_IMAGE_MAX_BYTES.max(MAX_AGENT_GET_BYTES)
+        } else {
+            MAX_AGENT_GET_BYTES
+        };
         let accum = GetAccum {
             path,
             total,
@@ -435,6 +442,7 @@ impl AgentConsoleHarness {
             bytes: Vec::new(),
             chunks_seen: 0,
             range,
+            bound,
         };
         // The guest declares `total`; never reserve or accept past the bound.
         // An oversized GET, or a part of a file, accumulates nothing and ends as a short read.
@@ -554,7 +562,7 @@ impl GetAccum {
     /// The bytes this reply may bring: none past the GET bound, none for a part of a file.
     pub(super) fn limit(&self) -> usize {
         let whole = self.range.as_ref().is_none_or(|range| range.whole(self.total));
-        if whole && self.total <= MAX_AGENT_GET_BYTES {
+        if whole && self.total <= self.bound {
             self.total
         } else {
             0

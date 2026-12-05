@@ -601,6 +601,7 @@ pub(super) mod tests {
             bytes: vec![1],
             chunks_seen: 1,
             range: None,
+            bound: 1,
         });
         h.out_accum = Some(OutAccum {
             exit_code: 0,
