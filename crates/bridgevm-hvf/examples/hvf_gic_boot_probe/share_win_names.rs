@@ -29,23 +29,24 @@ fn unique_by_key<'a>(names: impl Iterator<Item = &'a String>) -> HashMap<String,
     map
 }
 
-/// Pairs a listed name that has no record with the record whose file is no
-/// longer listed, when each is the only name with that key on its side.
-fn renamed_pairs<'a>(
+/// Pairs a listed name that is not known with the known name (a record, or at
+/// a session's first listing a Mac file) that `movable` allows, when each is
+/// the only name with that key on its side.
+fn renamed_pairs<'a, V>(
     listed: impl Iterator<Item = &'a String>,
-    records: &'a HashMap<String, FileRecord>,
-    is_listed: impl Fn(&str) -> bool,
+    known: &'a HashMap<String, V>,
+    movable: impl Fn(&str, &V) -> bool,
 ) -> Vec<(String, String)> {
-    let recorded = unique_by_key(records.keys());
+    let recorded = unique_by_key(known.keys());
     let mut pairs = Vec::new();
     for (key, name) in unique_by_key(listed) {
-        let Some(name) = name.filter(|name| !records.contains_key(*name)) else {
+        let Some(name) = name.filter(|name| !known.contains_key(*name)) else {
             continue;
         };
         let Some(Some(old)) = recorded.get(&key) else {
             continue;
         };
-        if !is_listed(old) && !records[*old].host_write_failed {
+        if movable(old, &known[*old]) {
             pairs.push((name.clone(), (*old).clone()));
         }
     }
@@ -63,7 +64,8 @@ impl ShareSync {
         {
             return;
         }
-        for (new, old) in renamed_pairs(host.keys(), records, |name| host.contains_key(name)) {
+        let movable = |name: &str, record: &FileRecord| !host.contains_key(name) && !record.host_write_failed;
+        for (new, old) in renamed_pairs(host.keys(), records, movable) {
             self.pass_changed = true;
             if let Some(record) = self.records.remove(&old) {
                 self.records.insert(new.clone(), record);
@@ -78,22 +80,29 @@ impl ShareSync {
     }
 
     /// The guest keeps its own spelling: list it under the record's name, so
-    /// a guest-side case rename neither deletes nor re-fetches the file.
+    /// a guest-side case rename neither deletes nor re-fetches the file. A new
+    /// session has no records yet: its first listing pairs with the Mac files,
+    /// so the synced state and adoption (share_synced.rs, share_adopt.rs) find
+    /// a Windows edit made under the other spelling.
     pub(super) fn alias_guest_renames(&mut self) {
         let listed = &self.guest_file_entries_scratch;
         let present = &self.present_scratch;
         let records = &self.records;
-        if !listed.keys().any(|name| !records.contains_key(name))
-            || !records.keys().any(|name| !present.contains(name))
-        {
-            return;
+        let mut pairs = Vec::new();
+        if self.listings == 0 {
+            let host = &self.host_files_scratch;
+            pairs = renamed_pairs(listed.keys(), host, |name, _| !present.contains(name) && !records.contains_key(name));
         }
-        for (name, record) in renamed_pairs(listed.keys(), records, |name| present.contains(name)) {
+        if listed.keys().any(|name| !records.contains_key(name)) && records.keys().any(|name| !present.contains(name)) {
+            let movable = |name: &str, record: &FileRecord| !present.contains(name) && !record.host_write_failed;
+            pairs.extend(renamed_pairs(listed.keys(), records, movable));
+        }
+        for (name, known) in pairs {
             if let Some(entry) = self.guest_file_entries_scratch.remove(&name) {
-                self.guest_file_entries_scratch.insert(record.clone(), entry);
+                self.guest_file_entries_scratch.insert(known.clone(), entry);
+                self.present_scratch.remove(&name);
+                self.present_scratch.insert(known);
             }
-            self.present_scratch.remove(&name);
-            self.present_scratch.insert(record);
         }
     }
 }

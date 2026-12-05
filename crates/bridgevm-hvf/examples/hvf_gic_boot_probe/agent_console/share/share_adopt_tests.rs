@@ -199,6 +199,29 @@ fn a_guest_edit_a_restart_cut_off_reaches_the_mac_instead_of_the_older_mac_copy_
 }
 
 #[test]
+fn a_guest_edit_a_restart_cut_off_under_a_case_renamed_name_is_not_overwritten() {
+    // Explorer renamed doc.bin to Doc.bin (the Mac keeps its spelling), then a Windows edit was
+    // cut off by a restart: the next session must still take the listed Doc.bin for doc.bin.
+    let guest_now = |offset: u128| now_ms() - HOUR_MS + offset;
+    let (mut rig, vars) = synced_from_guest("case-edit", guest_now(0), true);
+    settle(&mut rig);
+    rig.guest.files[0].0 = "Doc.bin".into();
+    rig.run(8);
+    assert_eq!(rig.host_names(), ["doc.bin"]);
+    rig.guest.write("Doc.bin", b"new version, longer");
+    rig.guest.stamps.insert("DOC.BIN".into(), guest_now(60_000));
+    new_session(&mut rig, Some(&vars));
+    let sent = rig.guest.puts.len();
+    rig.run(16);
+    assert_eq!(rig.guest.content("Doc.bin"), Some(&b"new version, longer"[..]), "the older Mac copy overwrote the Windows edit");
+    assert_eq!(rig.guest.puts[sent..], [] as [String; 0]);
+    assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"new version, longer"[..]));
+    assert_eq!(rig.host_names(), ["doc.bin"]);
+    assert_eq!(rig.guest.files[0].0, "Doc.bin");
+    rig.assert_settled();
+}
+
+#[test]
 fn a_mac_edit_while_the_vm_was_off_is_sent_though_the_guest_clock_runs_ahead() {
     let (mut rig, vars) = synced_from_guest("mac-edit", now_ms() + 5 * HOUR_MS, true);
     std::fs::write(rig.dir.join("doc.bin"), b"edited on the Mac").unwrap();
