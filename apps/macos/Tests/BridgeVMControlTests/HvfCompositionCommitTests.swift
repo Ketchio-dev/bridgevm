@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import BridgeVMControl
 
@@ -77,6 +78,45 @@ final class HvfCompositionCommitTests: XCTestCase {
         }
     }
 
+    /// Left ⌥N on a German, Swiss German or French Mac keyboard is a dead key that types ~ with Space: macOS gives the
+    /// key-down no characters, so it must reach the input method, not go to Windows as Alt+N.
+    func testALeftOptionDeadKeyTypingASCIIIsNotSentAsAlt() throws {
+        let layout = HvfHostKeyCommand.deadKeyResult
+        defer { HvfHostKeyCommand.deadKeyResult = layout }
+        HvfHostKeyCommand.deadKeyResult = { keyCode, flags in
+            keyCode == 0x2d && flags.contains(.option) ? "~" : nil
+        }
+        try withOrderedDisplay { view, session, fixture in
+            view.keyDown(with: try key("", ignoring: "n", code: 0x2d, flags: leftOption))
+            let sent = try deliver(fixture, session)
+            XCTAssertFalse(sent.contains("KEYINPUT alt+n"), "\(sent)")
+        }
+    }
+
+    /// A US ⌥N is a dead key too, but its accent (˜) is not ASCII: Alt+N stays the chord, as with no dead key.
+    func testALeftOptionDeadKeyWithANonASCIIAccentStaysAlt() throws {
+        let layout = HvfHostKeyCommand.deadKeyResult
+        defer { HvfHostKeyCommand.deadKeyResult = layout }
+        HvfHostKeyCommand.deadKeyResult = { keyCode, _ in keyCode == 0x2d ? "\u{2dc}" : nil }
+        try withOrderedDisplay { view, session, fixture in
+            view.keyDown(with: try key("", ignoring: "n", code: 0x2d, flags: leftOption))
+            view.keyDown(with: try key("", ignoring: "j", code: 0x26, flags: leftOption))
+            XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT alt+n", "KEYINPUT alt+j"])
+        }
+    }
+
+    /// The Mac's own layouts: ⌥N then Space is ~ on German, Swiss German and French keyboards, ˜ on a US one.
+    func testTheMacLayoutsGiveTheOptionNDeadKeysAccent() throws {
+        for (id, accent) in [("com.apple.keylayout.German", "~"), ("com.apple.keylayout.SwissGerman", "~"),
+                             ("com.apple.keylayout.French", "~"), ("com.apple.keylayout.US", "\u{2dc}")] {
+            let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+            let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource]
+            let source = try XCTUnwrap(sources?.first, id)
+            XCTAssertEqual(HvfHostKeyCommand.deadKeyResult(0x2d, leftOption, layout: source), accent, id)
+            XCTAssertNil(HvfHostKeyCommand.deadKeyResult(0x2d, [], layout: source), "plain N is no dead key on \(id)")
+        }
+    }
+
     func testClickOnTheOrderedRouteSendsTheSyllableBeforeThePress() throws {
         try withOrderedDisplay { view, session, fixture in
             type(view, committed: nil, composing: "다")
@@ -150,6 +190,9 @@ final class HvfCompositionCommitTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Option with the left Option key's device bit (NX_DEVICELALTKEYMASK).
+    private let leftOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags.option.rawValue | 0x20)
 
     private func type(_ view: FBLayerView, committed: String?, composing: String) {
         if let committed { view.insertText(committed, replacementRange: NSRange(location: NSNotFound, length: 0)) }
