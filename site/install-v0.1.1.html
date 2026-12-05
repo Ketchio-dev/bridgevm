@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#f7f8fc">
-    <meta name="description" content="Check your BridgeVM v0.1.0 Mac download and open the app on Apple silicon.">
-    <title>Install BridgeVM v0.1.0 on your Mac — BridgeVM</title>
+    <meta name="description" content="Check your BridgeVM v0.1.1 Mac download and open the app on Apple silicon.">
+    <title>Install BridgeVM v0.1.1 on your Mac — BridgeVM</title>
     <link rel="icon" href="icon.png" type="image/png">
     <link rel="stylesheet" href="styles.css">
     <script src="verify-download.js" defer></script>
@@ -21,15 +21,15 @@
     </header>
     <main id="main" class="wrap release-guide install-guide">
       <h1>Install BridgeVM on your Mac</h1>
-      <p class="lead">Get the v0.1.0 preview for Apple silicon and macOS 15 or later. The Mac app opens in Korean. The <a class="inline-link" href="setup-v0.1.0.html">English setup steps</a> include the matching Korean button labels.</p>
+      <p class="lead">Get the v0.1.1 preview for Apple silicon and macOS 15 or later. Once the app is open, follow the <a class="inline-link" href="setup-v0.1.1.html">Windows setup steps</a>.</p>
       <div class="actions">
-        <a class="button primary" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.0/BridgeVM-v0.1.0.dmg">Download for Mac</a>
-        <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#build-the-current-source">Build the English app from source</a>
+        <a class="button primary" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.1/BridgeVM-v0.1.1.dmg">Download for Mac</a>
+        <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#build-the-current-source">Build from source</a>
       </div>
 
       <section class="download-check" aria-labelledby="check-title">
         <h2 id="check-title">Check your download</h2>
-        <p>Compare the file with the published v0.1.0 checksum before opening it.</p>
+        <p>Compare the file with the published v0.1.1 checksum before opening it.</p>
         <div id="file-check" hidden>
           <div class="choose-dmg">
             <input class="visually-hidden" type="file" id="disk-image" accept=".dmg" aria-describedby="check-location">
@@ -42,10 +42,10 @@
         <details class="manual-check" open>
           <summary>Verify in Terminal</summary>
           <p>If you saved the file in Downloads, run this command and compare the first 64 characters with the expected SHA-256.</p>
-          <code>shasum -a 256 ~/Downloads/BridgeVM-v0.1.0.dmg</code>
+          <code>shasum -a 256 ~/Downloads/BridgeVM-v0.1.1.dmg</code>
           <p>Expected SHA-256</p>
-          <code id="expected-digest" data-bytes="20044182">57fd4cc99c4218e2c6ad5bfcb3b4ab58073859f6d5f0a4027cecb04ff9486d7b</code>
-          <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.0/SHA256SUMS">Published checksums</a>
+          <code id="expected-digest" data-bytes="18307530">e94344e1ced56840ccf48d412dd33ca2a35241b4c076287e3b3da2dc3ac99cc9</code>
+          <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.1/SHA256SUMS">Published checksums</a>
         </details>
       </section>
 
@@ -57,7 +57,7 @@
           <li>If macOS says it can’t verify the developer and you trust the download, open <strong>System Settings → Privacy &amp; Security</strong>. Choose <strong>Open Anyway</strong> for BridgeVM and confirm.</li>
         </ol>
         <a class="inline-link" href="https://support.apple.com/en-us/102445">Apple’s guide to first-open messages</a>
-        <div class="actions"><a class="button primary" href="setup-v0.1.0.html">Continue to Windows setup</a></div>
+        <div class="actions"><a class="button primary" href="setup-v0.1.1.html">Continue to Windows setup</a></div>
       </section>
     </main>
   </body>

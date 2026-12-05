@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#f7f8fc">
+    <meta name="description" content="Set up Windows 11 Arm in BridgeVM v0.1.1 from an ISO or import your installed disk.">
+    <title>Set up Windows in v0.1.1 — BridgeVM</title>
+    <link rel="icon" href="icon.png" type="image/png">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to setup</a>
+    <header class="mast">
+      <div class="wrap guide-mast">
+        <span class="brand"><img class="brand-logo" src="icon.png" alt="" width="36" height="36">BridgeVM</span>
+        <a class="inline-link" href="index.html">Back to overview</a>
+      </div>
+    </header>
+    <main id="main" class="wrap release-guide">
+      <h1>Set up Windows in v0.1.1</h1>
+      <p class="lead">Once BridgeVM is open, follow the steps for your Windows 11 Arm media.</p>
+
+      <fieldset class="media-choice">
+        <legend>My Windows media</legend>
+        <input class="visually-hidden" type="radio" id="iso" name="media" checked><label for="iso">Installer ISO</label>
+        <input class="visually-hidden" type="radio" id="disk" name="media"><label for="disk">Installed disk</label>
+
+        <section class="path-panel iso-panel">
+          <h2>Install from an ISO</h2>
+          <p>Have your licensed Windows 11 Arm ISO ready and allow about 64 GiB for the guest disk.</p>
+          <ol>
+            <li><strong>Choose the ISO.</strong> In the welcome window, choose Install Windows, then Choose ISO… and select your Windows 11 Arm ISO.</li>
+            <li><strong>Name the VM and prepare its drivers.</strong> Keep “Windows 11” in Name (required) or type another name. Choose Download Drivers, or select your signed driver folder and its manifest.</li>
+            <li><strong>Start installation.</strong> Choose Create. In the new VM’s detail view, choose Start Installation. When installation finishes, choose Start.</li>
+          </ol>
+          <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#install-windows-from-an-iso">ISO and driver requirements</a>
+        </section>
+
+        <section class="path-panel disk-panel">
+          <h2>Import an installed disk</h2>
+          <p>BridgeVM copies the installed disk into its library and leaves the original unchanged.</p>
+          <ol>
+            <li><strong>Open the import form.</strong> Choose Import an existing disk. Keep the prefilled name “Windows 11” or enter your own.</li>
+            <li><strong>Choose the installed disk.</strong> Next to Windows disk, choose Choose or drop file… and select your RAW, QCOW2, VHDX or fixed-size VHD file. If you have its matching UEFI variables file, select it in the separate optional field.</li>
+            <li><strong>Start Windows.</strong> Choose Import. Select the saved VM in the library, then choose Start.</li>
+          </ol>
+          <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#import-an-installed-windows-disk">Supported disks and import requirements</a>
+        </section>
+      </fieldset>
+    </main>
+  </body>
+</html>
