@@ -2,9 +2,7 @@ const picker = document.getElementById("disk-image");
 const expected = document.getElementById("expected-digest");
 const result = document.getElementById("check-result");
 
-// The in-browser check needs the release's DMG digest on the page; without it,
-// the Terminal check against the published checksums stays the only path.
-if (/^[0-9a-f]{64}$/.test(expected?.textContent.trim() ?? "") && globalThis.crypto?.subtle && typeof globalThis.File?.prototype.arrayBuffer === "function") {
+if (globalThis.crypto?.subtle && typeof globalThis.File?.prototype.arrayBuffer === "function") {
   document.getElementById("file-check").hidden = false;
   document.querySelector(".manual-check").open = false;
   picker.addEventListener("change", checkDownload);

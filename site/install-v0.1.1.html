@@ -41,8 +41,10 @@
         </div>
         <details class="manual-check" open>
           <summary>Verify in Terminal</summary>
-          <p>If you saved the file in Downloads, run this command and compare the first 64 characters with the line for BridgeVM-v0.1.1.dmg in the published checksums.</p>
+          <p>If you saved the file in Downloads, run this command and compare the first 64 characters with the expected SHA-256.</p>
           <code>shasum -a 256 ~/Downloads/BridgeVM-v0.1.1.dmg</code>
+          <p>Expected SHA-256</p>
+          <code id="expected-digest" data-bytes="18307530">e94344e1ced56840ccf48d412dd33ca2a35241b4c076287e3b3da2dc3ac99cc9</code>
           <a class="inline-link" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.1/SHA256SUMS">Published checksums</a>
         </details>
       </section>
