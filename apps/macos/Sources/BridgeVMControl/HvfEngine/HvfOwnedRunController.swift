@@ -36,6 +36,8 @@ final class HvfOwnedRunController {
     private var powerButtonPressed = false
     private var agentSilent = false
     private var pressedForSilence = false
+    /// A waiting Stop's Windows restarted: when that new boot began, until Guest Tools starts in it.
+    private var restartedBootAt: TimeInterval?
     private var guestEffectsPending = 0
     private var outputEnded = false
     private var protocolValid = true
@@ -139,6 +141,15 @@ final class HvfOwnedRunController {
     /// run: while a Stop waits, the power button is pressed too, once, as without the agent.
     func guestAgentSilence(_ silent: Bool, pressPowerButton: @MainActor () -> Bool) {
         agentSilent = silent
+        // A Stop that Windows' restart overtook: the new boot may wait at the sign-in screen, where Guest Tools
+        // doesn't start, so past the agent's start time (HvfAgentSilenceNotice.readyTimeout) the power button
+        // is pressed, as for a Stop without the agent.
+        if let since = restartedBootAt, !serviceReady, waitsForGuestShutdown,
+           now() - since >= HvfAgentSilenceNotice.readyTimeout {
+            restartedBootAt = nil
+            pressGuestPowerButton(pressPowerButton)
+            return
+        }
         guard silent, serviceReady, waitsForGuestShutdown, !powerButtonPressed, !pressedForSilence else { return }
         pressedForSilence = true
         pressGuestPowerButton(pressPowerButton)
@@ -155,11 +166,13 @@ final class HvfOwnedRunController {
     var guestStopRequested: Bool { guestRequestSent || powerButtonPressed }
 
     /// Set by this boot generation's `SERVICE start`; a guest reset record drops it, so an unsent request waits.
-    func guestServiceReady() { serviceReady = true; requestGuestIfReady() }
+    func guestServiceReady() { serviceReady = true; restartedBootAt = nil; requestGuestIfReady() }
     func guestServiceLost() {
         serviceReady = false; guestRequestSent = false
         guestBootGeneration += 1
         guestShutdown.beginGuestBoot()
+        // A waiting Stop's request or press went to the boot that ended.
+        if waitsForGuestShutdown { restartedBootAt = now(); powerButtonPressed = false; pressedForSilence = false }
     }
 
     func tick() {
