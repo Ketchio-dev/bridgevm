@@ -51,6 +51,23 @@ final class NativeCLICreateWindowsTests: XCTestCase {
         }
     }
 
+    /// A VM whose folder name is decomposed (a name pasted from a file name) is given out in composed form, and
+    /// `status <ID>` with that ID must match the app's running copy: it said the settings changed since the start,
+    /// so vmctl.py refused every guest command for that VM.
+    func testStatusOfADecomposedFolderMatchesTheAppsRun() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let created = try NativeCLICreateWindows.create(
+            fixture.request(name: "Studio 한글".decomposedStringWithCanonicalMapping), libraryRoot: fixture.library)
+        XCTAssertEqual(Data(created.id.utf8), Data("studio-한글".utf8))
+        let appConfig = try XCTUnwrap(VMLibrary.scan(rootURL: fixture.library).configs.first { $0.slug == created.id })
+        XCTAssertNotEqual(Data(appConfig.slug.utf8), Data(created.id.utf8), "precondition: the folder is decomposed")
+        let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.library, create: false)
+        let saved = NativeCLIStatusConfiguration.read(library: handle, id: created.id)
+        XCTAssertEqual(saved.state, .present)
+        XCTAssertEqual(saved.digest, try NativeRuntimeConfigurationIdentity.digest(config: appConfig))
+    }
+
     /// A library folder that is a symlink (VMs moved to another drive): list and inspect see the VMs in it,
     /// as start, stop and status already do, and create's read-back of the VM it made works.
     func testListInspectAndCreateReadBackWorkThroughASymlinkedLibrary() throws {
