@@ -80,7 +80,8 @@ impl VirtioGpu3d {
         let nr_entries = read_le_u32(request, 36).unwrap_or(0);
         let blob_id = read_le_u64(request, 40).unwrap_or(0);
         let size = read_le_u64(request, 48).unwrap_or(0);
-        if resource_id == 0 || size == 0 || self.blob_resources.contains_key(&resource_id) {
+        // Ids are unique across 2D, 3D and blob resources, as for RESOURCE_CREATE_3D.
+        if resource_id == 0 || size == 0 || self.resource_exists(resource_id) {
             response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
             return;
         }
