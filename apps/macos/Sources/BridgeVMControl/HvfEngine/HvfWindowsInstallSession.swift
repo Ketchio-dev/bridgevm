@@ -43,7 +43,10 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     private(set) var admittedBundle: NativeRuntimeFileIdentity?
     /// An attempt runs for about half an hour, mostly unattended: like a running VM it keeps the Mac
     /// from idle sleep (the "Keep Mac awake" setting), which would freeze the build or Windows setup.
-    var attemptActive = false { didSet { sleepPrevention.update(sleepPreventionID, active: attemptActive) } }
+    var attemptActive = false { didSet { updatePower() } }
+    /// While the install VM runs (stage c), its memory counts in the Mac's shared-memory notice, so a VM
+    /// running beside the install says when the two use more than the Mac can spare.
+    private var installVMRunning = false { didSet { updatePower() } }
     let sleepPreventionID = UUID()
     var sleepPrevention = ControlAppPower.shared
     var cancelled = false
@@ -131,6 +134,11 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         try? HvfWindowsInstallStaging.discardMedia(plan)
     }
 
+    private func updatePower() {
+        sleepPrevention.update(sleepPreventionID, active: attemptActive,
+                               ramMiB: installVMRunning ? HvfWindowsInstallPlan.installVMMemoryMiB : nil)
+    }
+
     func runProcess(arguments: [String], extraEnvironment: [String: String], progressLog: URL?) async -> Bool {
         guard !cancelled else { return false }
         return await execution.process.run(plan: plan, arguments: arguments, environment: extraEnvironment,
@@ -201,8 +209,10 @@ extension HvfWindowsInstallSession {
             return
         }
         let installLog = URL(fileURLWithPath: plan.stagingEvidenceDir).appendingPathComponent("run.log")
-        guard await runProcess(arguments: plan.installCommand(), extraEnvironment: [:],
-                               progressLog: installLog) else {
+        installVMRunning = true
+        let installed = await runProcess(arguments: plan.installCommand(), extraEnvironment: [:], progressLog: installLog)
+        installVMRunning = false
+        guard installed else {
             appendLog("Windows Setup log: \(installLog.path)")
             failUnlessCancelled(Self.setupDidNotFinish)
             return
