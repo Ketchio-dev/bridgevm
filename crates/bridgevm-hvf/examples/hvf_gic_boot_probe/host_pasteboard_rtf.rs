@@ -55,5 +55,32 @@ pub(super) unsafe fn rtf_as_html(pb: ObjcId) -> Option<String> {
         return None;
     }
     // Cocoa's HTML writer emits UTF-8 and says so in the document's head.
-    String::from_utf8(data_bytes(html, data_len(html))).ok()
+    String::from_utf8(data_bytes(html, data_len(html)))
+        .ok()
+        .map(style_lengths_in_points)
+}
+
+/// Cocoa's writer gives each point as a CSS pixel (`font: 12.0px Helvetica`, the Mac's 72 per inch). Windows
+/// reads px at 96 per inch, so Word pasted every size and spacing at three quarters. Its lengths are all in the
+/// head's style sheet; there they go as points, and the copied text is left as it is.
+fn style_lengths_in_points(html: String) -> String {
+    let lower = html.to_ascii_lowercase();
+    let Some(start) = lower.find("<style") else {
+        return html;
+    };
+    let Some(end) = lower[start..].find("</style>").map(|end| start + end) else {
+        return html;
+    };
+    let mut out = String::with_capacity(html.len());
+    let mut copied = 0;
+    for (at, _) in html[start..end].match_indices("px") {
+        let at = start + at;
+        if html.as_bytes()[at - 1].is_ascii_digit() {
+            out.push_str(&html[copied..at]);
+            out.push_str("pt");
+            copied = at + 2;
+        }
+    }
+    out.push_str(&html[copied..]);
+    out
 }

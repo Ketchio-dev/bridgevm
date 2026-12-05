@@ -277,6 +277,23 @@ fn private_pasteboard_rtf_alone_reads_as_html() {
     assert!(html.to_ascii_lowercase().contains("charset=utf-8"), "{html}");
 }
 
+/// Cocoa's HTML writer gives a point as a pixel (TextEdit's 24 pt heading is `font: 24.0px`). Windows reads
+/// CSS px at 96 per inch, so Word pasted it at 18 pt: three quarters of every size and spacing.
+#[test]
+fn private_pasteboard_rtf_sizes_reach_windows_in_points() {
+    let mut pasteboard = PrivatePasteboard::new("rtfsize");
+    let pb = pasteboard.raw();
+    // 24 pt and 12 pt Helvetica (\fs counts half points); the text itself says 12px.
+    let rtf = br"{\rtf1\ansi{\fonttbl\f0\fswiss Helvetica;}\f0\fs48 big \fs24 small 12px text}";
+    if pb.is_null() || !unsafe { set_data_for_type(pb, rtf, c"public.rtf") } {
+        eprintln!("no pasteboard server in this session; skipped");
+        return;
+    }
+    let html = pasteboard.backend.get_html().expect("RTF as HTML");
+    assert!(html.contains("24.0pt") && html.contains("12.0pt") && !html.contains("24.0px"), "{html}");
+    assert!(html.contains("small 12px text"), "the copied text stays as it is: {html}");
+}
+
 #[test]
 fn private_pasteboard_tiff_becomes_png_and_file_copies_have_no_image() {
     let mut pasteboard = PrivatePasteboard::new("tiff");
