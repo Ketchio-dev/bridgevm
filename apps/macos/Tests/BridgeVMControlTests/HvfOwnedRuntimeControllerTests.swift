@@ -67,6 +67,30 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         }
     }
 
+    /// Shut Down while Windows was already restarting: the request went to the boot that ended, and the new
+    /// boot waits at the sign-in screen, where Guest Tools doesn't start. The power button is pressed once that
+    /// boot has gone the agent's start time without Guest Tools, as for a Stop without the agent; before, the
+    /// Stop only waited out its 3-minute grace.
+    func testAHeldStopPressesThePowerButtonWhenARestartLeavesWindowsWithoutGuestTools() throws {
+        let f = try Fixture(); defer { f.clean() }
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.guestServiceReady()
+        guard case .accepted = f.controller.requestStop(target: f.controller.identity, operationID: UUID(),
+            afterGrace: .offerForceStop, pressPowerButton: { XCTFail("Guest Tools was ready"); return false })
+        else { return XCTFail("stop refused") }
+        f.controller.guestServiceLost() // the reset record: Windows restarted instead
+        var presses = 0
+        f.clock.value += 60
+        f.controller.guestAgentSilence(false) { presses += 1; return true }
+        XCTAssertEqual(presses, 0, "Windows is still starting")
+        f.clock.value += 60
+        f.controller.guestAgentSilence(false) { presses += 1; return true }
+        f.controller.guestAgentSilence(false) { presses += 1; return true }
+        XCTAssertTrue(f.controller.waitsForGuestShutdown)
+        XCTAssertEqual(presses, 1)
+        XCTAssertEqual(f.controller.guestStopWait, .windowsClosingApps)
+    }
+
     func testReceiptAndExitRemainPendingUntilTerminalStreamIsValidated() async throws {
         let f = try Fixture(); defer { f.clean() }
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
