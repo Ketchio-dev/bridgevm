@@ -98,6 +98,38 @@ fn a_paused_vm_lets_go_of_the_mac_microphone_and_takes_it_again_on_resume() {
     assert_eq!(*log.lock().unwrap(), ["open", "close", "open", "close"]);
 }
 
+/// The input queue keeps recording for the grace after the VM pauses, but Windows reads nothing until it
+/// resumes, maybe hours later. What the room said then is not handed to Windows as its first audio.
+#[test]
+fn audio_recorded_while_the_vm_was_paused_is_not_read_after_it_resumes() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let rings = Arc::new(Mutex::new(Vec::new()));
+    let mut open = logging_opener(&log);
+    let opened = Arc::clone(&rings);
+    let open: OpenInput = Box::new(move |ring| {
+        opened.lock().unwrap().push(Arc::clone(&ring));
+        open(ring)
+    });
+    let paused = Arc::new(AtomicBool::new(false));
+    let pause = Arc::clone(&paused);
+    let grace = Duration::from_millis(100);
+    let mut source =
+        MicrophoneSource::with(open, grace, STALL, move || pause.load(Ordering::Acquire)).unwrap();
+    source.stream_started();
+    wait_for("open", || log.lock().unwrap().len() == 1);
+    paused.store(true, Ordering::Release);
+    let ring = Arc::clone(&rings.lock().unwrap()[0]);
+    ring.publish(&frames(0, 150)); // recorded during the grace, while paused
+    wait_for("close while paused", || log.lock().unwrap().len() == 2);
+    paused.store(false, Ordering::Release);
+    let mut out = vec![0; 10 * MS];
+    assert_eq!(
+        read(&mut source, &mut out),
+        0,
+        "Windows' first read after resuming got audio recorded while it was paused"
+    );
+}
+
 #[test]
 fn an_input_whose_callbacks_stop_after_it_delivered_is_reopened() {
     let log = Arc::new(Mutex::new(Vec::new()));
