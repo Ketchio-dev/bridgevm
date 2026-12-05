@@ -13,7 +13,8 @@
 //! do not alternate audio with silence. An empty ring reads silence and primes
 //! again. A ring above HIGH_WATER_BYTES drops its oldest audio down to the
 //! prime level, which bounds the delay when the Mac's input clock runs ahead;
-//! a full ring drops new input. A new capture stream starts from an empty ring.
+//! a full ring drops new input. A new capture stream starts from an empty ring,
+//! and so does the guest's first read after a pause closed the queue.
 //! A queue that cannot open queues one line, printed by the next guest read so
 //! it comes before the final report, and the guest records silence.
 //!
@@ -77,6 +78,8 @@ struct Control {
     capturing: AtomicBool,
     /// The Mac's default input changed since the supervisor last looked.
     input_changed: AtomicBool,
+    /// The queue closed while the VM was paused: the ring holds audio from the pause.
+    paused_audio: AtomicBool,
     shutdown: AtomicBool,
 }
 
@@ -183,6 +186,11 @@ impl HdaPcmSource for MicrophoneSource {
         let Some(mut consumer) = self.ring.ring.try_consumer() else {
             return 0;
         };
+        if self.control.paused_audio.swap(false, Ordering::AcqRel) {
+            let stale = consumer.len();
+            consumer.discard(stale);
+            self.primed = false;
+        }
         let buffered = consumer.len();
         if buffered > HIGH_WATER_BYTES {
             consumer.discard(buffered - PRIME_BYTES);
@@ -201,6 +209,7 @@ impl HdaPcmSource for MicrophoneSource {
     }
 
     fn stream_started(&mut self) {
+        self.control.paused_audio.store(false, Ordering::Release);
         if let Some(mut consumer) = self.ring.ring.try_consumer() {
             let stale = consumer.len();
             consumer.discard(stale);
@@ -346,6 +355,11 @@ fn supervise(
             _ => {
                 input = None;
                 idle_since = None;
+                if wanted {
+                    // Closed by the pause, its callbacks ended: Windows' next read drops what it
+                    // recorded during the pause.
+                    control.paused_audio.store(true, Ordering::Release);
+                }
             }
         }
     }
