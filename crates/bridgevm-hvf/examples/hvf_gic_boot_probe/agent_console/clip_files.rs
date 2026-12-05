@@ -181,6 +181,18 @@ impl ClipFilesStage {
         Self { dir, pull: None, published: VecDeque::new(), free_margin: SHARE_FREE_MARGIN }
     }
 
+    /// Earlier copies past the newest few or older than CLIP_FILES_KEEP_FOR go; the newest, which the
+    /// Mac pasteboard may hold, stays. Each service pass asks, not only a newer copy.
+    pub(super) fn trim_published(&mut self, now: Instant) {
+        let published = &mut self.published;
+        while published.len() > CLIP_FILES_KEEP_COPIES
+            || published.front().is_some_and(|(_, at)| now.duration_since(*at) >= CLIP_FILES_KEEP_FOR && published.len() > 1)
+        {
+            let (dir, _) = published.pop_front().expect("front was Some");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     /// This process's staging directory, after deleting those of processes
     /// that are gone.
     pub(super) fn for_this_process() -> Self {
@@ -467,12 +479,7 @@ impl AgentConsoleHarness {
         let published = &mut self.clip_files_stage.published;
         published.retain(|(dir, _)| *dir != pull.staging);
         published.push_back((pull.staging.clone(), now));
-        while published.len() > CLIP_FILES_KEEP_COPIES
-            || published.front().is_some_and(|(_, at)| now.duration_since(*at) >= CLIP_FILES_KEEP_FOR && published.len() > 1)
-        {
-            let (dir, _) = published.pop_front().expect("front was Some");
-            let _ = std::fs::remove_dir_all(dir);
-        }
+        self.clip_files_stage.trim_published(now);
         clip_line(format!(
             "BVAGENT CLIPSYNC guest->host files={} bytes={} copy={} t={}",
             pull.entries,

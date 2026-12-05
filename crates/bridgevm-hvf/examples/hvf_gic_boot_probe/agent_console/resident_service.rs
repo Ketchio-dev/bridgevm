@@ -42,6 +42,7 @@ impl AgentConsoleHarness {
         //    resync after the host slept, and a DNS cache flush after the
         //    Mac's resolver changed.
         self.prune_fetch_guards();
+        self.clip_files_stage.trim_published(now);
         self.enqueue_desktop_switch();
         self.enqueue_desktop_scale();
         self.enqueue_time_resync();

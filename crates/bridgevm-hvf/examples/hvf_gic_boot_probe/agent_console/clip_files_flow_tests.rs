@@ -442,3 +442,25 @@ fn a_guest_file_copy_lands_after_sharing_is_switched_on_while_windows_runs() {
     assert_eq!(rig.mac.file_writes.len(), 1, "the copy never reached the Mac");
     let _ = std::fs::remove_dir_all(&stage);
 }
+
+/// Earlier Windows file copies stay for a paste still reading them, each at most CLIP_FILES_KEEP_FOR. That
+/// limit was checked only when a newer copy was published, so without one they stayed for the whole run
+/// (up to three 16 GiB copies in the Mac's temporary folder). The copy the pasteboard holds stays.
+#[test]
+fn a_published_copy_past_its_keep_time_goes_without_a_newer_copy() {
+    let mut rig = rig();
+    let file = r"C:\s\a.txt";
+    rig.guest.files.insert(file.into(), b"abc".to_vec());
+    let mut published = Vec::new();
+    for mtime in 1..=2 {
+        rig.guest.listing = Some(listing_at(&[(0, 1, 3, file)], mtime));
+        rig.settle();
+        published.push(rig.mac.file_writes.last().expect("published")[0].clone());
+    }
+    rig.now += Duration::from_secs(11 * 60);
+    rig.settle();
+    assert!(published[1].exists(), "the pasteboard's copy went");
+    assert!(!published[0].exists(), "an earlier copy outlived CLIP_FILES_KEEP_FOR");
+    take_lines(&mut Vec::new());
+    std::fs::remove_dir_all(&rig.h.clip_files_stage.dir).unwrap();
+}
