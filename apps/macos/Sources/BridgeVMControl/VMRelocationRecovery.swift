@@ -13,6 +13,11 @@ enum VMRelocationRecovery {
         }
     }
 
+    /// Nothing at the path: not a directory, not something BridgeVM couldn't read.
+    static func isAbsent(_ path: String, fileManager: FileManager = .default) -> Bool {
+        location(path, fileManager) == .absent
+    }
+
     private static func location(_ path: String, _ fileManager: FileManager) -> Location {
         do {
             let attributes = try fileManager.attributesOfItem(atPath: path)

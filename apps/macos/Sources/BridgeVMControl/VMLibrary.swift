@@ -342,10 +342,11 @@ extension VMLibrary {
         do {
             try relocateItem(at: source, to: destination, fileManager: fm)
         } catch {
-            // Nothing moved (a folder BridgeVM can't write to, for one): the bundle is where vm.json
+            // Nothing reached the destination (a folder BridgeVM can't write to, or the drive with the VM
+            // dropped out during the copy, which removes its partial copy): the bundle is where vm.json
             // says, so the record of an unfinished move goes too. Kept, it hid the VM from the library
-            // for good. A move that left anything at the destination keeps it, as before.
-            if VMRelocationRecovery.configuration(original: config, moved: moved, fileManager: fm) == config {
+            // for good, also once that drive was back. A move that left anything at the destination keeps it.
+            if VMRelocationRecovery.isAbsent(moved.bundlePath, fileManager: fm) {
                 try? fm.removeItem(at: pending)
             }
             return nil
