@@ -204,7 +204,10 @@ final class HvfEngineSession: ObservableObject {
         defer { updateSleepPrevention() }
         guard let controller = ownedController, controller.identity.token == token else { return }
         lastOwnedExit = controller.runnerExit
-        if controller.teardownConfirmed { markStopped() }
+        if controller.teardownConfirmed {
+            markStopped()
+            controller.typedInput.forget() // the runner and its helper are gone
+        }
         else if controller.failure != nil, !(controller.supervisionLost && controller.operation == nil && controller.process.isRunning) {
             if connectionState != .timedOut { connectionState = .timedOut }
         }

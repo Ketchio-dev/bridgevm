@@ -11,9 +11,16 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         let process = Process(), gate = Pipe(), clock = Clock()
         let channel: HvfOwnedRuntimeChannel
         let controller: HvfOwnedRunController
-        init(guestQueue: DispatchQueue = DispatchQueue(label: "owned-controller-test-guest")) throws {
+        /// `inputFile`: the evidence folder with an empty `input.ctl`, as prepare leaves it (then a power button
+        /// press reaches it).
+        init(guestQueue: DispatchQueue = DispatchQueue(label: "owned-controller-test-guest"), inputFile: Bool = false) throws {
             base = try HvfOwnedRuntimeFixture()
             try Data().write(to: URL(fileURLWithPath: base.config.ctlFilePath))
+            if inputFile {
+                let evidence = URL(fileURLWithPath: base.config.evidenceDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+                try Data().write(to: evidence.appendingPathComponent("input.ctl"))
+            }
             channel = try HvfOwnedRuntimeChannel()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", "read value; exit 7"]

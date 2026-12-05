@@ -31,6 +31,8 @@ final class HvfOwnedRunController {
     private var serviceReady = false
     /// Windows got a microphone this run (HvfOwnedRuntimeSpawn.microphone).
     var microphone = false
+    /// This run's input files as launched, emptied once it has ended.
+    let typedInput: HvfTypedInputFiles
     private var guestRequestSent = false
     private var guestBootGeneration = 0
     private var powerButtonPressed = false
@@ -53,6 +55,7 @@ final class HvfOwnedRunController {
         self.identity = identity; self.config = config; self.process = process
         ledger = .init(identity: identity, manifestSHA256: manifestSHA256)
         self.channel = channel; self.guestShutdown = guestShutdown; self.now = now
+        typedInput = HvfTypedInputFiles(config: config)
     }
 
     func activate(helloFrame: Data) {
