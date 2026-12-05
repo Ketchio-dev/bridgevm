@@ -56,6 +56,18 @@ enum HvfRuntimePreparation {
         return manifest
     }
 
+    /// After a run ended and its helper is gone: the input files hold what the user typed (a Windows
+    /// password at the sign-in screen as `KEY text-hex:`, Guest Tools typing as `TEXTINPUT`), and the
+    /// next start or a duplicate's archived logs would keep it until then. Emptied in place.
+    static func forgetTypedInput(config: HvfEngineConfig) {
+        let input = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("input.ctl")
+        for url in [input, URL(fileURLWithPath: config.ctlFilePath)] {
+            guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+                  size.intValue > 0 else { continue }
+            try? clear(url)
+        }
+    }
+
     /// Empties the file in place, without following a link that replaced it after the check.
     private static func clear(_ url: URL) throws {
         let descriptor = Darwin.open(url.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
