@@ -68,6 +68,34 @@ final class HvfWindowsInstallFinalizationTests: XCTestCase {
         XCTAssertTrue(scan.issues.contains { $0.message.contains("Windows can’t start until setup recovers") })
     }
 
+    func testFinalizationAndRecoveryKeepSettingsWrittenByANewerBuild() throws {
+        let fixture = try makeFixture()
+        defer { fixture.remove() }
+        try addNewerBuildSetting(fixture.configURL)
+        try HvfWindowsInstallFinalization.finalize(plan: fixture.plan, secureBootSeeder: syntheticSeeder)
+        XCTAssertEqual(try readConfig(fixture.configURL).installPending, false)
+        XCTAssertTrue(try hasNewerBuildSetting(fixture.configURL), "Staged and published vm.json")
+
+        let corrupt = try makeFixture(installPending: false)
+        defer { corrupt.remove() }
+        try addNewerBuildSetting(corrupt.configURL)
+        try FileManager.default.createDirectory(
+            at: corrupt.journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not-json".utf8).write(to: corrupt.journal)
+        XCTAssertEqual(VMLibrary.scan(rootURL: corrupt.libraryRoot).configs.first?.installPending, true)
+        XCTAssertEqual(try readConfig(corrupt.configURL).installPending, true)
+        XCTAssertTrue(try hasNewerBuildSetting(corrupt.configURL), "Recovery rewrite of vm.json")
+    }
+
+    private func addNewerBuildSetting(_ url: URL) throws {
+        let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        try Data(text.replacingOccurrences(of: "{\n", with: "{\n  \"aNewerBuildsSetting\" : true,\n").utf8).write(to: url)
+    }
+
+    private func hasNewerBuildSetting(_ url: URL) throws -> Bool {
+        String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("\"aNewerBuildsSetting\" : true")
+    }
+
     func testMismatchedJournalRootFailsClosed() throws {
         let fixture = try makeFixture()
         defer { fixture.remove() }

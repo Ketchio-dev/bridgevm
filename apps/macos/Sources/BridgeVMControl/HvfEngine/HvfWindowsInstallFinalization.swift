@@ -208,7 +208,7 @@ extension HvfWindowsInstallFinalization {
             var config = try loadConfig(paths.config)
             try validateConfig(config, pending: true, paths: paths)
             config.installPending = false
-            try persistConfig(config, to: paths.stagedConfig)
+            try persistConfig(config, to: paths.stagedConfig, keepingUnknownKeysOf: paths.config)
             try ensureAuxiliaryFiles(paths: paths)
             try advance(&journal, to: .configStaged, boundary: .configStaged,
                         paths: paths, faultInjector: faultInjector)

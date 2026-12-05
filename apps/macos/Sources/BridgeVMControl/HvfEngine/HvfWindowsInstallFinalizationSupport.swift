@@ -153,11 +153,11 @@ extension HvfWindowsInstallFinalization {
         return try JSONDecoder().decode(VMConfig.self, from: data)
     }
 
-    static func persistConfig(_ config: VMConfig, to url: URL) throws {
+    /// Keys this build doesn't know come from `existing` (default: `url` itself).
+    static func persistConfig(_ config: VMConfig, to url: URL, keepingUnknownKeysOf existing: URL? = nil) throws {
         var config = config
         config.id = config.slug
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(config)
+        let data = try config.vmJSON(keepingUnknownKeysOf: existing ?? url)
         guard data.count <= VMLibrary.maximumConfigBytes else {
             throw HvfWindowsInstallFinalizationError.invalidState("The saved VM settings exceed the size limit.")
         }
