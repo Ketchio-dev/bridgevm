@@ -56,6 +56,9 @@ extension HvfEngineSession {
         }).last { displayDriverUnbound = virtio == .none }
     }
 
+    /// A hint for the running VM only: markStopped forgets it, so a stopped VM doesn't show it as a failure.
+    static let closeSettingsNote = "Close Settings, then choose Restart Now."
+
     /// A Windows restart cannot attach a device. Join the normal graceful Stop, wait for full
     /// cleanup and the saved driver flag, then use the normal new-runtime start path.
     @discardableResult
@@ -64,7 +67,7 @@ extension HvfEngineSession {
               let identity = ownedProcessIdentity else { return nil }
         // requestGUIStart refuses while a Settings sheet is open: Windows would shut down and stay off.
         guard openSettingsSheets.isEmpty else {
-            displayDriverRestartNote = "Close Settings, then choose Restart Now."
+            displayDriverRestartNote = Self.closeSettingsNote
             return nil
         }
         displayDriverRestartNote = nil

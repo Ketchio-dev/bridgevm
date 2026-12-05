@@ -236,6 +236,36 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
     /// requestGUIStart refuses while any Settings sheet for the VM is open, so Restart Now shut Windows
     /// down and left it off with nothing said. Open before: nothing stops. Opened during the shutdown: the
     /// stopped window says why Windows didn't come back.
+    /// "Close Settings, then choose Restart Now." is a hint for a running VM. Shutting Windows down from its
+    /// Start menu instead left it under the stopped VM, shown as a failure ("Needs attention") until the next start.
+    func testWindowsShutDownAfterTheCloseSettingsHintIsNotAFailure() async throws {
+        let owned = try HvfOwnedRuntimeControllerTests.Fixture()
+        defer { owned.clean() }
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config("notice-guest-off"); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.process = owned.process
+        session.ownedProcessIdentity = owned.controller.identity
+        session.ownedController = owned.controller
+        let token = owned.controller.identity.token
+        owned.controller.onChange = { [weak session] in session?.ownedRuntimeChanged(token: token) }
+        owned.controller.receive(.message(try owned.event("ready", sequence: 1)))
+        owned.controller.guestServiceReady()
+        HvfDisplayDriverFlag.record(session)
+        session.openSettingsSheets.insert(ObjectIdentifier(owned))
+        XCTAssertNil(session.restartForDisplayDriver())
+        XCTAssertEqual(session.displayDriverRestartNote, "Close Settings, then choose Restart Now.")
+        session.openSettingsSheets.removeAll()
+        // Windows shut down from its Start menu: no Stop from the app.
+        owned.controller.receive(.message(try owned.event("complete-not-admitted", sequence: 2, success: true)))
+        try await owned.exit()
+        owned.controller.receive(.eof)
+        XCTAssertEqual(session.connectionState, .stopped)
+        XCTAssertNil(session.runtimeFailureText, "a shutdown is not a failure")
+    }
+
     func testRestartNowWithSettingsOpenKeepsWindowsOnOrSaysWhyItStayedOff() async throws {
         for openedDuringShutdown in [false, true] {
             let owned = try HvfOwnedRuntimeControllerTests.Fixture()
