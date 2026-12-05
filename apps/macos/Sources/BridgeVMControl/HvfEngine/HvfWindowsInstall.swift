@@ -104,6 +104,10 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         )
     }
 
+    /// The install VM's memory (the install script's default, given explicitly): the Mac's shared-memory
+    /// notice counts it while that VM runs.
+    static let installVMMemoryMiB = 4096
+
     /// Stage c: the unattended scripted install boot (WIM apply + bcdboot +
     /// unattended OOBE; reboots into the installed OS before exiting).
     func installCommand() -> [String] {
@@ -116,6 +120,7 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
             "--release",
             "--skip-build",
             "--watchdog-ms", "1500000",
+            "--ram-mib", String(Self.installVMMemoryMiB),
         ]
         return arguments
     }
