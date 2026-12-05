@@ -70,6 +70,25 @@ final class ControlDisplayCloseTests: XCTestCase {
         XCTAssertFalse(ControlDisplayCloseChoice.shutdown.closesWindow)
         XCTAssertEqual(session.connectionState, .stopping)
     }
+    /// The close question can stay open while Windows shuts itself down or the dashboard's Stop runs. The answer
+    /// then only closes the window, as a new close would: Pause refused “Only a running VM can be paused.” and
+    /// Shut Down “Couldn’t find a running VM…”, and the window stayed open.
+    func testAnAnswerGivenAfterWindowsStoppedClosesWithoutARefusal() {
+        let session = running()
+        guard case let .ask(choices) = plan(session, nil) else { return XCTFail("expected a question") }
+        XCTAssertTrue(choices.contains(.pause))
+        session.connectionState = .stopping
+        for choice in [ControlDisplayCloseChoice.background, .pause, .shutdown] {
+            XCTAssertTrue(ControlDisplayClose.apply(choice, session: session, report: { XCTFail("stopping \(choice): \($0)") }))
+        }
+        session.connectionState = .stopped
+        session.ownedProcessIdentity = nil
+        XCTAssertEqual(plan(session, nil), .close)
+        for choice in [ControlDisplayCloseChoice.background, .pause, .shutdown] {
+            XCTAssertTrue(ControlDisplayClose.apply(choice, session: session, report: { XCTFail("stopped \(choice): \($0)") }))
+        }
+        XCTAssertFalse(ControlDisplayClose.apply(.cancel, session: session, report: { XCTFail("cancel: \($0)") }))
+    }
     func testAlertHasOnlyAvailableActionsAndRememberCheckbox() {
         let alert = ControlDisplayClose.alert(choices: [.background, .shutdown, .cancel])
         XCTAssertEqual(alert.buttons.map(\.title), ["Keep Running in the Background", "Shut Down Windows", "Cancel"])
@@ -91,6 +110,7 @@ final class ControlDisplayCloseTests: XCTestCase {
     func testShutdownRefusalKeepsWindowOpenAndReportsOrdinaryStopMessage() {
         let session = HvfEngineSession(config: HvfEngineView.defaultConfig())
         session.attachedToExistingProcess = true
+        session.connectionState = .connected(host: "guest") // a VM another app started, still running
         var message: String?
         XCTAssertFalse(ControlDisplayClose.apply(.shutdown, session: session, report: { message = $0 }))
         XCTAssertEqual(message, "Stop the VM from the app or tool that started it.")

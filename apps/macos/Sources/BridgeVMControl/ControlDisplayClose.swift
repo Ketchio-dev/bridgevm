@@ -55,7 +55,12 @@ enum ControlDisplayClose {
     }
     /// Whether the choice took effect. Cancel never does. Only refusals are reported, a stop refusal with
     /// the ordinary Shut Down action's message: after Shut Down Windows the window shows Windows shutting down.
+    /// The question can stay open while Windows shuts itself down or the dashboard stops it: when a new close would
+    /// no longer ask, the answer only closes the window, where Pause and Shut Down refused before.
     static func apply(_ choice: ControlDisplayCloseChoice, session: HvfEngineSession, report: (String) -> Void) -> Bool {
+        if choice != .cancel, ControlDisplayClosePlan.make(session: session, quitting: quitting, remembered: nil) == .close {
+            return true
+        }
         switch choice {
         case .cancel: return false
         case .background: return true
