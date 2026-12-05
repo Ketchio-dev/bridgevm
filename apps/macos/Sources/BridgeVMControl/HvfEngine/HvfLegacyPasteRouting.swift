@@ -5,7 +5,9 @@ extension HvfEngineSession {
         // An attachment may still use an older helper. An owned boot starts this app's relay.
         let transport: HvfClipboardPaste.Transport = inputDriver.router.eligible
             ? (preferRelay ? .relay : .relayForLongText) : .shell
-        return HvfClipboardPaste(base64: base64, now: Date(), transport: transport)
+        // Its answer budget runs on guestNow(), as the ordered route's receipts do: Windows stops while the
+        // Mac sleeps, and on the wall clock a paste it then finished had expired at wake.
+        return HvfClipboardPaste(base64: base64, now: guestNow(), transport: transport)
     }
 
     /// Live-display admission. False means a refused route, failed write, or full paste backlog.

@@ -67,6 +67,29 @@ final class HvfLegacyPasteBacklogTests: XCTestCase, HvfLegacyPasteFixture {
         }
     }
 
+    /// A paste's 30 s answer budget counts the time Windows runs, as the ordered route's receipts do: on the
+    /// wall clock a paste still waiting when the Mac slept expired on wake, though Windows (stopped with the
+    /// Mac) then finished it, and the text typed behind it was dropped.
+    func testThePasteBudgetCountsTimeWindowsRunsNotTheWallClock() throws {
+        try withSession { session, root in
+            var uptime: TimeInterval = 1_000
+            session.ownedStartNow = { uptime }
+            try type(["한"], into: session)
+            let first = try lastCommand(session)
+            try type(["a"], into: session)
+            uptime += 29
+            session.poll()
+            XCTAssertNotNil(session.legacyPaste.pending, "29 s of Windows time: still waiting")
+            uptime += 2
+            session.poll()
+            XCTAssertNil(session.legacyPaste.pending, "31 s of Windows time expire it")
+            XCTAssertTrue(session.events.contains(.unknown(
+                "clipboard paste failed, expired or canceled; discarded 1 held display input entries")))
+            try acknowledge(first, root: root); session.poll()
+            XCTAssertFalse(input(root).contains("KEY"))
+        }
+    }
+
     func testEveryPasteCancellationDiscardsHeldDisplayInput() throws {
         let size = CGSize(width: 100, height: 100)
         let cancels: [(String, String?, (HvfEngineSession, URL) throws -> Void)] = [
