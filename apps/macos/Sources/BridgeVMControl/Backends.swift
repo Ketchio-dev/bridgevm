@@ -6,6 +6,11 @@ enum VMResourceLimits {
     /// so a VM made there can still be changed in Settings.
     static let maximumCPU = max(10, ProcessInfo.processInfo.activeProcessorCount - 1)
 
+    /// Settings' CPU choices: this Mac's limits, widened to keep a saved count from a larger Mac, so it can be lowered.
+    static func cpuRange(keeping saved: Int) -> ClosedRange<Int> {
+        min(minimumCPU, saved)...max(maximumCPU, saved)
+    }
+
     /// Memory as macOS shows it: binary amounts labelled GB. Disk sizes stay GiB because Finder
     /// counts files in decimal GB.
     static func memoryText(mib: Int) -> String {

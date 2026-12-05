@@ -2,7 +2,7 @@ import SwiftUI
 
 /// RAM and CPUs. A library VM's are saved in vm.json (`memMiB`, `cpuCount`) like its other runtime-view
 /// preferences, so the dashboard's start and every other start path use them. Memory goes as high as
-/// Create offers on this Mac, or the saved value if that is higher; CPUs stay within VMResourceLimits.
+/// Create offers on this Mac, or the saved value if that is higher; CPUs likewise (VMResourceLimits.cpuRange).
 /// The experimental entry keeps them view-local.
 struct HvfResourceSetting: View {
     @ObservedObject var session: HvfEngineSession
@@ -17,7 +17,7 @@ struct HvfResourceSetting: View {
     }
     private var cpuRange: ClosedRange<Int> {
         session.persistsLibraryPreferences
-            ? VMResourceLimits.minimumCPU...VMResourceLimits.maximumCPU : HvfEngineConfig.supportedCPURange
+            ? VMResourceLimits.cpuRange(keeping: cpus) : HvfEngineConfig.supportedCPURange
     }
 
     var body: some View {
@@ -49,8 +49,9 @@ struct HvfResourceSetting: View {
 }
 
 extension HvfEngineSession {
-    static func resourceLimitsMessage(memoryMiB: ClosedRange<Int>) -> String {
-        "Choose \(memoryMiB.lowerBound / 1024)–\(memoryMiB.upperBound / 1024) GB of memory and \(VMResourceLimits.minimumCPU)–\(VMResourceLimits.maximumCPU) CPUs."
+    static func resourceLimitsMessage(memoryMiB: ClosedRange<Int>,
+                                      cpus: ClosedRange<Int> = VMResourceLimits.cpuRange(keeping: VMResourceLimits.minimumCPU)) -> String {
+        "Choose \(memoryMiB.lowerBound / 1024)–\(memoryMiB.upperBound / 1024) GB of memory and \(cpus.lowerBound)–\(cpus.upperBound) CPUs."
     }
 
     /// What the steppers show afterwards: vm.json's values for a library VM, plus any message. Only a
@@ -60,10 +61,10 @@ extension HvfEngineSession {
         guard persistsLibraryPreferences, let saved = config.libraryContext?.config else { return (memMiB, cpus, nil) }
         let memoryChanges = memMiB != saved.hvfRAMMiB, cpuChanges = cpus != saved.hvfCPUs
         let memoryRange = CreateVMMemoryOptions.current.settingsRangeMiB(keeping: saved.hvfRAMMiB)
+        let cpuRange = VMResourceLimits.cpuRange(keeping: saved.hvfCPUs)
         let message: String?
-        if (memoryChanges && !memoryRange.contains(memMiB))
-            || (cpuChanges && !(VMResourceLimits.minimumCPU...VMResourceLimits.maximumCPU).contains(cpus)) {
-            message = Self.resourceLimitsMessage(memoryMiB: memoryRange)
+        if (memoryChanges && !memoryRange.contains(memMiB)) || (cpuChanges && !cpuRange.contains(cpus)) {
+            message = Self.resourceLimitsMessage(memoryMiB: memoryRange, cpus: cpuRange)
         } else {
             message = saveLibraryPreference("Memory and CPUs", publish: publish) {
                 if memoryChanges { $0.memMiB = memMiB }
