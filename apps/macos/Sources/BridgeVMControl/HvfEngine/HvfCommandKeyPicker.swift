@@ -17,7 +17,6 @@ struct HvfCommandKeyPicker: View {
             Text("Mac shortcuts").tag(HvfCommandKeyMode.mac)
             Text("Windows key").tag(HvfCommandKeyMode.windows)
         }
-        .fixedSize()
         .accessibilityIdentifier("bridgevm.runtime.command-key")
         .disabled(isDisabled)
         .help("In Mac shortcuts mode (the default), Windows receives Command shortcuts such as ⌘C and ⌘V as Ctrl shortcuts. Use ⌘←/→ for line boundaries, ⌘↑/↓ for document boundaries, ⌥←/→ to move by word, and ⌥⌫ or ⌥⌦ to delete a word. Hold Shift with an arrow shortcut to select text. Press and release the left Command key alone to open Start. The right Command key remains available for input switching. "
