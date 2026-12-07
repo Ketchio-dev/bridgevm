@@ -12,6 +12,26 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     XCTAssertEqual(record.x, -10)
     XCTAssertEqual(record.width, 640)
     XCTAssertEqual(record.title, title)
+    XCTAssertFalse(record.isMinimized)
+    XCTAssertFalse(record.isForeground)
+    XCTAssertNil(record.exe)
+  }
+
+  func testOptionalTrailingTokensAreReadAndUnknownOnesIgnored() throws {
+    let title = Data("Untitled - Notepad".utf8).base64EncodedString()
+    let exe = Data("notepad.exe".utf8).base64EncodedString()
+    let record = try XCTUnwrap(GuestWindowRecord(
+      protocolLine: "WIN 42 7 -10 20 640 480 \(title) min=1 fg=1 exe=\(exe) later=x bare"))
+    XCTAssertEqual(record.id, "42")
+    XCTAssertEqual(record.title, "Untitled - Notepad")
+    XCTAssertEqual(record.height, 480)
+    XCTAssertTrue(record.isMinimized)
+    XCTAssertTrue(record.isForeground)
+    XCTAssertEqual(record.exe, "notepad.exe")
+    // A token it cannot read leaves that field unset, not the row.
+    let odd = try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 0 0 10 10 \(title) exe=!!! fg=0"))
+    XCTAssertNil(odd.exe)
+    XCTAssertFalse(odd.isForeground)
   }
 
   func testProductTargetRejectsMalformedIdentityAndGeometry() {

@@ -20,21 +20,23 @@ struct HvfFramebufferView: NSViewRepresentable {
 
 final class FBLayerView: HvfFramebufferTextInput {
     private(set) weak var session: HvfEngineSession?
-    var framebufferMapping: HvfFramebufferMapping?
+    /// The session's frames, shared with its other display views (HvfFramebufferFrameSource.swift).
+    private(set) var frameSource: HvfFramebufferFrameSource
+    /// The part of the guest image this view shows, in guest pixels: an app window's crop. nil shows the whole
+    /// image, as the VM window does; only such a view asks the guest for its size.
+    var crop: CGRect? {
+        didSet {
+            guard crop != oldValue else { return }
+            placeContents()
+            if (crop == nil) != (oldValue == nil) { updateTrackingAreas() }
+        }
+    }
     private var guestSize: CGSize = .zero {
         didSet {
             if guestSize != oldValue { HvfDisplaySurfaceAccessibility.update(self, guestSize: guestSize) }
             if hasGuestSize, let session, !session.displayShowedFrame { session.displayShowedFrame = true }
         }
     }
-    var lastProcessedSeq: UInt64 = .max
-    var freshFrameWait = HvfFramebufferFreshFrameWait()
-    private let imageFactory: HvfFramebufferImageFactory
-    var frameReader = HvfFramebufferFrameReader()
-    /// Where 2D frames are copied and shown from; nil once IOSurfaces cannot be made (then CGImages).
-    var surfaces: HvfFramebufferSurfaces? = HvfFramebufferSurfaces()
-    let frameRequester: HvfFramebufferFrameRequester
-    private var iosurfacePresenter = HvfIOSurfacePresenter()
     private var pointerMoves = HvfPointerMoveMailbox()
     private let pointerCapture = HvfPointerCapture()
     private let inputFocusMonitor = HvfInputFocusMonitor()
@@ -52,9 +54,10 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    /// An app window's first click reaches Windows too, as a click on a Mac app's inactive window does.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { crop != nil }
+    override var keepsWindowCycling: Bool { crop != nil }
     private var pointerPresses = 0
-    private typealias DisplayFiles = (evidenceDir: String, framebuffer: String, cursor: String, iosurface: URL)
-    private var cachedDisplayFiles: DisplayFiles?
 
     func updateSession(_ next: HvfEngineSession) {
         synchronizeTextInputTarget()
@@ -65,16 +68,18 @@ final class FBLayerView: HvfFramebufferTextInput {
         }
         teardown()
         session = next
+        frameSource = next.frameSource
+        frameSource.subscribe(self)
         inputFocusMonitor.watch(window: window) { [weak self] in self?.windowResignedKey() }
         if window != nil { startDisplayLink() }
         reportDisplaySize(settled: false)
     }
 
-    init(session: HvfEngineSession, imageFactory: HvfFramebufferImageFactory = HvfFramebufferImageFactory(),
-         frameRequester: HvfFramebufferFrameRequester = HvfFramebufferFrameRequester()) {
+    /// An app window's view passes its `crop`; the VM window's passes none.
+    init(session: HvfEngineSession, crop: CGRect? = nil) {
         self.session = session
-        self.imageFactory = imageFactory
-        self.frameRequester = frameRequester
+        self.frameSource = session.frameSource
+        self.crop = crop
         super.init(frame: .zero)
 
         wantsLayer = true
@@ -82,6 +87,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         layer?.contentsGravity = .resizeAspect
         HvfDisplaySurfaceAccessibility.configure(self)
         registerForDraggedTypes([.fileURL])
+        frameSource.subscribe(self)
     }
 
     required init?(coder: NSCoder) {
@@ -128,7 +134,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// resolution its backing pixels. SwiftUI lays this view out at its minimum size before the window is
     /// shown, so only a view on screen reports.
     private func reportDisplaySize(settled: Bool) {
-        guard let session, let window, window.isVisible else { return }
+        guard crop == nil, let session, let window, window.isVisible else { return }
         session.displayViewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled)
     }
 
@@ -149,16 +155,29 @@ final class FBLayerView: HvfFramebufferTextInput {
         return whole ? .nearest : .linear
     }
 
+    /// A crop is placed as a whole frame of its size would be.
     private func placeContents() {
         guard let layer else { return }
         let scale = window?.backingScaleFactor ?? 1
-        let gravity = Self.contentsGravity(frame: guestSize, view: bounds.size, scale: scale)
+        let shown = crop?.size ?? guestSize
+        let gravity = Self.contentsGravity(frame: shown, view: bounds.size, scale: scale)
         if gravity == .center, layer.contentsScale != scale { layer.contentsScale = scale }
         if layer.contentsGravity != gravity { layer.contentsGravity = gravity }
-        let filter = Self.magnificationFilter(frame: guestSize, view: bounds.size, scale: scale)
+        let filter = Self.magnificationFilter(frame: shown, view: bounds.size, scale: scale)
         if layer.magnificationFilter != filter { layer.magnificationFilter = filter }
+        let part = Self.contentsRect(crop: crop, imageSize: guestSize)
+        if layer.contentsRect != part { layer.contentsRect = part }
     }
 
+    /// The part of the frame `crop` shows, in the layer's unit coordinates: AppKit flips a flipped view's layer,
+    /// so y runs down from the frame's top as guest pixels do. The whole frame without a crop or a frame.
+    static func contentsRect(crop: CGRect?, imageSize: CGSize) -> CGRect {
+        guard let crop, imageSize.width > 0, imageSize.height > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return CGRect(x: crop.minX / imageSize.width, y: crop.minY / imageSize.height,
+                      width: crop.width / imageSize.width, height: crop.height / imageSize.height)
+    }
+
+    /// An app window's view (`crop`) follows the pointer while its window is not key too, for the guest's hover.
     override func updateTrackingAreas() {
         if let pointerTrackingArea {
             removeTrackingArea(pointerTrackingArea)
@@ -166,7 +185,7 @@ final class FBLayerView: HvfFramebufferTextInput {
 
         let trackingArea = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, crop == nil ? .activeInKeyWindow : .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -176,88 +195,22 @@ final class FBLayerView: HvfFramebufferTextInput {
         super.updateTrackingAreas()
     }
 
-    /// What the tick did, for the session's `app display pacing:` record (HvfFramebufferDisplayTick.swift).
+    /// What the tick did, for the session's `app display pacing:` record (HvfFramebufferDisplayTick.swift). The
+    /// session's frame source reads and shows the frame (HvfFramebufferFrameSource.refresh).
     @discardableResult func refreshFrame(at timestamp: TimeInterval, target: TimeInterval = .infinity) -> HvfDisplayTick {
         synchronizeTextInputTarget()
-        // The probe reports a full disk before it finishes parking the guest.
-        let canRequestFrame = session?.pause.holdsInput != true && session?.diskFullPath == nil
-        // A retained frame can still be shown, but it doesn't tell us the guest is drawing again.
-        let pauseGeneration = session?.displayPauseGeneration ?? 0
-        if !canRequestFrame || pauseGeneration != lastDisplayPauseGeneration { resetFrameRequests() }
-        lastDisplayPauseGeneration = pauseGeneration
         defer {
             flushPendingPointerMove()
             updateGuestCursor(pointer: hostPointer(), reload: true)
         }
-        if presentIOSurfaceIfAvailable(at: timestamp) {
-            return .iosurface
-        }
+        return frameSource.refresh(for: self, at: timestamp, target: target)
+    }
 
-        guard ensureMapping(), let mapping = framebufferMapping else {
-            freshFrameWait.reset()
-            invalidateDisplay()
-            return .unmapped
-        }
-        // While frames stream, ask first and show the answer on this tick (HvfFramebufferFreshFrameWait.swift).
-        let askedFirst = canRequestFrame && freshFrameWait.streaming && frameRequester.answers(mapping)
-        if askedFirst {
-            frameRequester.post(mapping, path: framebufferPath)
-            // Still request a frame if this tick is late, but don't wait for it.
-            if CACurrentMediaTime() < target {
-                _ = freshFrameWait.waitForNewFrame(mapping.pointer, shown: lastProcessedSeq)
-            }
-        }
-        var presented = false
-        defer {
-            if canRequestFrame {
-                freshFrameWait.noteTick(presented: presented)
-                if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
-            }
-        }
-        let (read, contents) = readFrame(mapping)
-        guard case let .frame(width, height, sequence, published) = read else {
-            if case .invalid = read {
-                resetMapping(); invalidateDisplay()
-            }
-            return HvfDisplayTick(unpresented: read)
-        }
-        guard let contents, let layer else {
-            return .busy
-        }
-
-        let previous = lastProcessedSeq
-        layer.contents = contents
-        lastProcessedSeq = sequence
-        presented = true
-        guestSize = CGSize(width: CGFloat(width), height: CGFloat(height))
+    /// A frame of the session's frame source: the same IOSurface or image in each of its views.
+    func show(_ contents: Any, guestSize size: CGSize) {
+        layer?.contents = contents
+        guestSize = size
         placeContents()
-        return .presented(sequence: sequence, previous: previous, published: published)
-    }
-
-    private var lastDisplayPauseGeneration: UInt64 = 0
-
-    private func resetFrameRequests() {
-        freshFrameWait.reset()
-        frameRequester.discardPending()
-    }
-
-    /// Reads the newest frame into the display's IOSurfaces, or into a CGImage once they cannot be made.
-    private func readFrame(_ mapping: HvfFramebufferMapping) -> (HvfFramebufferFrameReader.Outcome, Any?) {
-        if surfaces != nil {
-            let read = frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq,
-                                        into: &surfaces!)
-            if case .frame = read { return (read, surfaces!.present()) }
-            if surfaces!.failed {
-                surfaces = nil
-                NSLog("BridgeVM display: no IOSurface for the frame; showing it as an image instead")
-            }
-            return (read, nil)
-        }
-        var copy = HvfFramebufferImageCopy()
-        let read = frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq, into: &copy)
-        guard case let .frame(width, height, _, _) = read, let buffer = copy.buffer else { return (read, nil) }
-        return (read, imageFactory.make(buffer: buffer, byteCount: copy.byteCount,
-                                        width: width, height: height, stride: copy.stride))
     }
 
     /// `whileSwiftUITearsDown`: called from dismantleNSView. Cancelling the input target polls the session,
@@ -275,9 +228,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         }
         inputFocusMonitor.stop()
         stopDisplayLink()
-        resetMapping()
-        iosurfacePresenter.reset()
-        surfaces?.reset()
+        frameSource.unsubscribe(self)
         pointerMoves.reset()
         guestCursor.reset()
         guestSize = .zero
@@ -333,6 +284,7 @@ final class FBLayerView: HvfFramebufferTextInput {
             location: point(event),
             viewSize: bounds.size,
             imageSize: guestSize,
+            crop: crop,
             modifiers: guestModifiers(event)
         )
         notePress(outcome)
@@ -383,6 +335,7 @@ final class FBLayerView: HvfFramebufferTextInput {
             location: point(event),
             viewSize: bounds.size,
             imageSize: guestSize,
+            crop: crop,
             modifiers: guestModifiers(event)
         )
         armRelease(after: outcome, at: point(event), button: 1)
@@ -403,7 +356,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         window?.makeFirstResponder(self)
         pointerMoves.reset()
         let outcome = session.sendPointerMiddlePress(location: point(event), viewSize: bounds.size, imageSize: guestSize,
-                                                     modifiers: guestModifiers(event))
+                                                     crop: crop, modifiers: guestModifiers(event))
         armRelease(after: outcome, at: point(event), button: 2)
     }
 
@@ -427,7 +380,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         cancelModifierTap()
         guard let session, hasGuestSize,
               session.sendPointerScroll(HvfScrollAccumulator.Delta(event), location: point(event),
-                                        viewSize: bounds.size, imageSize: guestSize,
+                                        viewSize: bounds.size, imageSize: guestSize, crop: crop,
                                         modifiers: guestModifiers(event)) else { return }
         // The scroll moved the guest pointer to its own position; an older coalesced move must not follow.
         pointerMoves.reset()
@@ -474,7 +427,9 @@ final class FBLayerView: HvfFramebufferTextInput {
     override func askGuestCaret(_ found: @escaping (NSRect?) -> Void) -> Bool {
         session?.requestGuestCaret { [weak self] caret in
             guard let self else { return }
-            found(caret.flatMap { HvfGuestCaret.viewRect($0, viewSize: self.bounds.size, imageSize: self.guestSize) })
+            found(caret.flatMap {
+                HvfGuestCaret.viewRect($0, viewSize: self.bounds.size, imageSize: self.guestSize, crop: self.crop)
+            })
         } ?? false
     }
     override var guestModifierChords: Bool { session?.keyMapping.modifierChords ?? false }
@@ -520,9 +475,9 @@ final class FBLayerView: HvfFramebufferTextInput {
     func updateGuestCursor(pointer: CGPoint?, reload: Bool = false) {
         if reload {
             let live = session?.guestCursorIsLive == true && hasGuestSize
-            guestCursor.refresh(path: live ? guestCursorPath : nil)
+            guestCursor.refresh(path: live ? frameSource.guestCursorPath : nil)
         }
-        let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize)
+        let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize, crop: crop)
         let presentation = HvfGuestCursorPresentation.decide(
             cursor: guestCursor.state, keyWindow: windowIsKey(), pointer: pointer, fit: fit, imageSize: guestSize,
             paused: session?.pause.holdsInput == true)
@@ -533,38 +488,21 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// drag reach the edge (to snap a window, say) and the release lands there.
     private func whileHeld(_ location: CGPoint, button: Int) -> CGPoint {
         guard pointerCapture.isArmed(button: button),
-              let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize) else { return location }
+              let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize, crop: crop) else { return location }
         return fit.clamped(location)
     }
 
     /// `modifiers` are those held at the button's release; a release from focus loss or a drag's update has none.
     private func pointerRelease(at location: CGPoint, modifiers: String = "", button: Int = 0) -> (() -> Void)? {
-        let viewSize = bounds.size, imageSize = guestSize
+        let viewSize = bounds.size, imageSize = guestSize, crop = crop
         guard let session, HvfDisplayCoordinates.absolutePointer(
-            location: location, viewSize: viewSize, imageSize: imageSize
+            location: location, viewSize: viewSize, imageSize: imageSize, crop: crop
         ) != nil else { return nil }
         return { [weak self, weak session] in
             self?.pointerMoves.reset()
-            session?.sendPointerRelease(location: location, viewSize: viewSize, imageSize: imageSize, modifiers: modifiers, button: button)
+            session?.sendPointerRelease(location: location, viewSize: viewSize, imageSize: imageSize, crop: crop,
+                                        modifiers: modifiers, button: button)
         }
-    }
-
-    var framebufferPath: String? { displayFiles?.framebuffer }
-
-    var guestCursorPath: String? { displayFiles?.cursor }
-
-    private var iosurfaceSidecarURL: URL? { displayFiles?.iosurface }
-
-    /// The display files of the session's evidence folder, made again only when that folder changes (a start or
-    /// a settings save can give the same session another one), not on every display tick.
-    private var displayFiles: DisplayFiles? {
-        guard let evidenceDir = session?.config.evidenceDir else { return nil }
-        if cachedDisplayFiles?.evidenceDir != evidenceDir {
-            let framebuffer = evidenceDir + "/display.fb"
-            cachedDisplayFiles = (evidenceDir, framebuffer, HvfGuestCursorFile.path(evidenceDir: evidenceDir),
-                                  URL(fileURLWithPath: framebuffer + ".iosurface", isDirectory: false))
-        }
-        return cachedDisplayFiles
     }
 
     private var hasGuestSize: Bool {
@@ -577,27 +515,11 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     private func flushPendingPointerMove() {
         guard let location = pointerMoves.take(), let session, hasGuestSize else { return }
-        session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize)
+        session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize, crop: crop)
     }
 
-    private func presentIOSurfaceIfAvailable(at now: TimeInterval) -> Bool {
-        guard let iosurfaceSidecarURL,
-              let presentation = iosurfacePresenter.presentation(
-                from: iosurfaceSidecarURL,
-                at: now
-              ) else {
-            return false
-        }
-        // Re-assign on every display tick so Core Animation composites pixels
-        // updated in place, while descriptor file I/O stays paced separately.
-        layer?.contents = presentation.surface
-        guestSize = CGSize(width: presentation.width, height: presentation.height)
-        placeContents()
-        if presentation.changed { resetMapping() }
-        return true
-    }
-
-    private func invalidateDisplay() {
+    /// The session's display went away (HvfFramebufferFrameSource).
+    func invalidateDisplay() {
         guard hasGuestSize else { return }
         pointerCapture.cancel()
         cancelGuestInputTarget()
@@ -634,8 +556,8 @@ extension FBLayerView {
         let covered = !window.occlusionState.contains(.visible) && !window.hasActiveWindowSharingSession
         guard link.isPaused != covered else { return }
         pointerMoves.reset()
-        if covered {
-            resetFrameRequests()
+        if covered, drivesFrames {
+            frameSource.resetFrameRequests()
             session?.appPacing.displayWasCovered()
         }
         link.isPaused = covered
@@ -648,36 +570,16 @@ extension FBLayerView {
         windowSharingObservation = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         if #available(macOS 14.0, *), let link = frameDisplayLink {
-            resetFrameRequests()
+            if drivesFrames { frameSource.resetFrameRequests() }
             link.invalidate()
             frameDisplayLink = nil
         }
     }
-}
-#endif
 
-#if canImport(AppKit)
-/// The display view's mapping of the BVFB file, split out of HvfFramebufferView.swift.
-extension FBLayerView {
-    func ensureMapping() -> Bool {
-        if let mapping = framebufferMapping {
-            guard let currentLength = mapping.currentLength(matching: framebufferPath) else {
-                resetMapping()
-                return false
-            }
-            if currentLength == mapping.length { return true }
-            resetMapping()
-        }
-        guard let framebufferPath else { return false }
-        framebufferMapping = HvfFramebufferMapping(path: framebufferPath)
-        return framebufferMapping != nil
-    }
+    /// Whether this view's display link is running: its window is visible or shared.
+    var displayLinkRuns: Bool { frameDisplayLink.map { !$0.isPaused } ?? false }
 
-    func resetMapping() {
-        frameRequester.reset()
-        framebufferMapping = nil
-        lastProcessedSeq = .max
-        freshFrameWait.reset()
-    }
+    /// Whether this view's ticks read the session's frames (HvfFramebufferFrameSource.driver), or would.
+    var drivesFrames: Bool { frameSource.driver.map { $0 === self } ?? true }
 }
 #endif

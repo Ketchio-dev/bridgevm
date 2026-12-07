@@ -19,6 +19,18 @@ final class HvfWindowInventoryRequestTests: XCTestCase {
         XCTAssertNil(request.consume(lines: ["BVAGENT \(request.command) WINEND"], now: now))
     }
 
+    func testRowsWithAndWithoutOptionalTokensKeepTheirOrder() throws {
+        var request = HvfWindowInventoryRequest(now: now)
+        let exe = Data("notepad.exe".utf8).base64EncodedString()
+        XCTAssertNil(request.consume(lines: [row(request.command, id: 2) + " fg=1 exe=\(exe)",
+            row(request.command, id: 1)], now: now))
+        let records = try XCTUnwrap(request.consume(
+            lines: ["BVAGENT \(request.command) WINEND"], now: now)).get()
+        XCTAssertEqual(records.map(\.id), ["2", "1"])
+        XCTAssertEqual(records.map(\.isForeground), [true, false])
+        XCTAssertEqual(records.map(\.exe), ["notepad.exe", nil])
+    }
+
     func testEmptyCompleteInventoryIsDifferentFromNoReply() throws {
         var request = HvfWindowInventoryRequest(now: now)
         XCTAssertNil(request.consume(lines: [], now: now))

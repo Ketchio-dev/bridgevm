@@ -19,7 +19,7 @@ struct HvfGuestCursorPresentation: Equatable {
                        fit: HvfDisplayFit?, imageSize: CGSize, paused: Bool = false) -> HvfGuestCursorPresentation {
         // A hidden sprite (Windows drawing the pointer itself) gets the macOS arrow, as today.
         guard let cursor, cursor.visible, cursor.shapeThisBoot, let fit else { return .none }
-        if keyWindow, !paused, let pointer, fit.contains(pointer) {
+        if keyWindow, !paused, let pointer, fit.shows(pointer) {
             return HvfGuestCursorPresentation(macCursor: true, sprite: nil)
         }
         // The guest position is the sprite's top left (virtio-gpu's cursor position: WDDM's pointer

@@ -1,4 +1,6 @@
 # Resident WINLIST companion: no PowerShell callback crosses the native boundary.
+# WIN <hwnd> <pid> <x> <y> <w> <h> <b64(utf8 title)> [min=1] [fg=1] [exe=<b64(utf8 exe name)>], one per
+# app window in z-order, front first; readers ignore trailing tokens they do not know.
 function ConvertTo-BvWindowInventoryLines {
     param([object[]]$Rows)
     $ErrorActionPreference = 'Stop'
@@ -34,6 +36,9 @@ function ConvertTo-BvWindowInventoryLines {
         $title = [Convert]::ToBase64String($utf8.GetBytes([string]$row.Title))
         $line = 'WIN ' + $handle + ' ' + $wpid.ToString($culture) + ' ' +
             [string]::Join(' ', $bounds.ToArray()) + ' ' + $title
+        if ($row.Minimized) { $line += ' min=1' }
+        if ($row.Foreground) { $line += ' fg=1' }
+        if ($row.Exe) { $line += ' exe=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.Exe)) }
         $wireBytes += $line.Length + 1 # The complete line is ASCII; LF is one byte.
         if ($wireBytes -gt 4194304) { throw 'Window inventory wire budget exceeded' }
         $lines.Add($line)

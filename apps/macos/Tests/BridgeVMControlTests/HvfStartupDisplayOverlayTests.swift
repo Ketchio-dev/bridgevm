@@ -15,7 +15,7 @@ final class HvfStartupDisplayOverlayTests: XCTestCase {
             XCTAssertEqual(session.startupDisplaySpinnerText, "Starting Windows…")
 
             try HvfFramebufferAvailabilityFixture.writeFrame(fixture.evidence.appendingPathComponent("display.fb"))
-            let view = FBLayerView(session: session, imageFactory: .init())
+            let view = FBLayerView(session: session)
             view.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
             defer { view.teardown() }
             view.refreshFrame(at: 0)

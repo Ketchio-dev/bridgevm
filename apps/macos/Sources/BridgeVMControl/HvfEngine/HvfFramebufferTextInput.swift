@@ -53,6 +53,14 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     var guestInputIdentity: HvfTextInputTargetIdentity? { nil }
     /// Whether the guest takes generic chords now (HvfHostKeyMapping.modifierChords).
     var guestModifierChords: Bool { false }
+    /// An App Windows view: ⌘` (and ⇧⌘`) cycle the Mac's windows instead of reaching Windows.
+    var keepsWindowCycling: Bool { false }
+
+    /// ⌘` or ⇧⌘` in a view that keeps window cycling: left to AppKit, which cycles the app's windows.
+    private func cyclesWindows(_ event: NSEvent) -> Bool {
+        keepsWindowCycling && event.keyCode == 50 // kVK_ANSI_Grave
+            && event.modifierFlags.intersection([.command, .control, .option]) == .command
+    }
     /// Whether Windows takes text other than printable ASCII now (HvfEngineSession.guestTakesNonASCIIText).
     var guestTakesNonASCIIText: Bool { true }
     /// A key-down, or the key-up of a key held down on the guest (HvfFramebufferKeyInput).
@@ -74,7 +82,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     /// shortcuts the Mac keeps (HvfHostKeyCommand.isReservedForMac) resolve to nothing and stay with it.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.modifierFlags.contains(.command), window?.firstResponder === self,
-              guestInputAvailable, guestModifierChords else { return super.performKeyEquivalent(with: event) }
+              guestInputAvailable, guestModifierChords, !cyclesWindows(event) else { return super.performKeyEquivalent(with: event) }
         cancelModifierTap()
         _ = synchronizeTextInputTarget()
         commitTextComposition()
@@ -103,7 +111,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         refreshAllowedInputSources()
         // A key that leaves nothing composed may have moved the guest caret (a commit, an arrow key).
         defer { if !hasMarkedText() { forgetCaret() } }
-        guard guestInputAvailable else { super.keyDown(with: event); return }
+        guard guestInputAvailable, !cyclesWindows(event) else { super.keyDown(with: event); return }
         _ = synchronizeTextInputTarget()
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if guestModifierChords, let text = HvfHostKeyCommand.optionLayerASCII(event: event) {
@@ -137,7 +145,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     /// Every key-up ends a key held down on the guest; the input method never sees key-ups.
     override func keyUp(with event: NSEvent) {
         keyDownModifiers[event.keyCode] = nil
-        if !guestInputAvailable || !sendGuestKeyEvent(event) { super.keyUp(with: event) }
+        if !guestInputAvailable || cyclesWindows(event) || !sendGuestKeyEvent(event) { super.keyUp(with: event) }
     }
 
     override func doCommand(by selector: Selector) {

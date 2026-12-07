@@ -44,6 +44,74 @@ foreach ($script:mode in @('valid', 'empty', 'throw', 'partial-throw')) {
         throw "subsequent PING or provider call count changed: $script:mode"
     }
 }
+
+# App windows: WINMIN/WINRESTORE, SHELLBAR and WINWATCH each answer OK or ERR <verb>, a bad
+# handle or argument included, through BvWindow (compiled here as C# 5) and Set-BvWinWatch.
+$windowSig = $ast.Find({ param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and
+    $node.Left.Extent.Text -ceq '$windowSig' }, $true).Right.Expression.Value
+if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -TypeDefinition $windowSig -CompilerOptions '/langversion:5' -ErrorAction Stop }
+else { Add-Type -TypeDefinition $windowSig -ErrorAction Stop }
+if ($null -eq [BridgeVM.BvWindow].GetMethod('SetBounds') -or $null -eq [BridgeVM.BvWindow].GetMethod('ShowShellBars')) { throw 'BvWindow lost SetBounds or ShowShellBars' }
+$appClauses = @($switches | ForEach-Object { $_.Clauses } | Where-Object { $_.Item1.Extent.Text -cmatch "'(WINMIN|SHELLBAR|WINWATCH)'" })
+if ($appClauses.Count -ne 3) { throw 'expected one WINMIN/WINRESTORE, SHELLBAR and WINWATCH clause each' }
+$appDispatch = [scriptblock]::Create('switch ($tok) { ' + (($appClauses | ForEach-Object { $_.Item1.Extent.Text + ' ' + $_.Item2.Extent.Text }) -join "`n") + ' }')
+Add-Type -TypeDefinition @'
+namespace BridgeVM {
+    public static class FakeAppWindows {
+        public static string Calls = "";
+        public static bool ShowWindowAsync(System.IntPtr hwnd, int cmd) { Calls += hwnd + ":" + cmd + " "; return true; }
+        public static int ShowShellBars(bool show) { Calls += "bars:" + show + " "; return 1; }
+    }
+}
+'@
+function Set-BvWinWatch([string]$Arg) { return $Arg -cin @('on', 'off') }
+function Invoke-AppToken([string]$line) {
+    $ErrorActionPreference = 'Continue'
+    $h = 123; $W = [BridgeVM.FakeAppWindows]
+    $tok, $arg = $line.Split(' ', 2)
+    . $appDispatch
+}
+$script:wire = New-Object 'System.Collections.Generic.List[string]'
+foreach ($line in 'WINMIN 42', 'WINRESTORE 42', 'WINMIN nope', 'SHELLBAR hide', 'SHELLBAR show', 'SHELLBAR maybe',
+        'WINWATCH on', 'WINWATCH off', 'WINWATCH maybe') { Invoke-AppToken $line }
+$expected = 'OK WINMIN|OK WINRESTORE|ERR WINMIN|OK SHELLBAR|OK SHELLBAR|ERR SHELLBAR|OK WINWATCH|OK WINWATCH|ERR WINWATCH'
+if (($script:wire.ToArray() -join '|') -cne $expected -or [BridgeVM.FakeAppWindows]::Calls -cne '42:6 42:9 bars:False bars:True ') {
+    throw ('app window verbs changed: ' + ($script:wire.ToArray() -join '|') + ' / ' + [BridgeVM.FakeAppWindows]::Calls)
+}
+
+# Read-Line writes WINCHANGED between replies (the watch's -4), and only while the window watch is on.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Text;
+namespace BridgeVM {
+    public static class BvClipWatch {
+        public static Queue<int> Reads = new Queue<int>();
+        public static int Read(IntPtr h, byte[] buf) {
+            int r = Reads.Count > 0 ? Reads.Dequeue() : 0;
+            if (r <= 0) { return r; }
+            byte[] line = Encoding.ASCII.GetBytes("PING\n");
+            Array.Copy(line, buf, line.Length);
+            return line.Length;
+        }
+        public static string[] TakeLinks() { return new string[0]; }
+        public static string[] TakePrintJobs() { return new string[0]; }
+    }
+}
+'@
+$readLine = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Read-Line' }, $true)
+. ([scriptblock]::Create($readLine.Extent.Text))
+function Is-BadHandle($handle) { return $false }
+foreach ($case in @(@($true, 'WINCHANGED|WINCHANGED'), @($false, ''))) {
+    $script:BvClipPush = $false; $script:BvPrintWatch = $false; $script:BvLinkWatch = -not $case[0]; $script:BvWinWatch = $case[0]
+    $script:BvReadBuffer = New-Object byte[] 16384
+    $script:BvPending = New-Object System.Text.StringBuilder
+    $script:BvLines = New-Object 'System.Collections.Generic.Queue[string]'
+    $script:wire = New-Object 'System.Collections.Generic.List[string]'
+    [BridgeVM.BvClipWatch]::Reads.Clear(); foreach ($r in @(-4, -4, 5)) { [BridgeVM.BvClipWatch]::Reads.Enqueue($r) }
+    $line = Read-Line 123
+    if ($line -cne 'PING' -or ($script:wire.ToArray() -join '|') -cne $case[1]) { throw "Read-Line window watch=$($case[0]): '$line', wrote '$($script:wire.ToArray() -join '|')'" }
+}
 Remove-Item Function:\Get-BvWindowInventoryLines -ErrorAction Stop
 $statements = $ast.EndBlock.Statements
 $indices = @(for ($i = 0; $i -lt $statements.Count; $i++) {
@@ -77,4 +145,4 @@ try {
 } finally {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force -ErrorAction Stop }
 }
-Write-Output 'PASS: actual resident inventory dispatch, whole-list buffering, ERR-only failure, PING continuity and optional startup guards (no native calls)'
+Write-Output 'PASS: actual resident inventory dispatch, whole-list buffering, ERR-only failure, PING continuity, app window verbs, WINCHANGED between replies and optional startup guards (no native calls)'

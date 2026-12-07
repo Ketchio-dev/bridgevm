@@ -43,6 +43,10 @@ final class HvfEngineSession: ObservableObject {
     @Published var displayDriverUnboundDismissed = false
     @Published var displayDriverRestarting = false
     @Published var displayShowedFrame = false // the display window has shown this run's first frame
+    #if canImport(AppKit)
+    /// The guest frames every display view of this session shows: the VM window's and the app windows'.
+    lazy var frameSource = HvfFramebufferFrameSource(session: self)
+    #endif
     /// Why Restart Now didn't restart: refused before the shutdown, or the start after it refused.
     @Published var displayDriverRestartNote: String?
     @Published var graphics3DNoticeDismissedRun: UUID? // the run whose "no 3D in this run" notice was closed
@@ -164,6 +168,7 @@ final class HvfEngineSession: ObservableObject {
     private let liveInputFile = HvfLiveInputFile()
     var liveInputWriteFailureReported = false
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
+    @Published var appWindows: HvfAppWindowsController? // App Windows while it is on (HvfAppWindowsController)
     var processLaunch: (Process) throws -> Void = { try $0.run() }
     let processIsRunning: (String) -> Bool
     var ownedProcessIdentity: HvfOwnedRuntimeIdentity?
@@ -348,32 +353,38 @@ final class HvfEngineSession: ObservableObject {
     }
 
     /// `modifiers` are the guest modifiers held for the action (HvfHostKeyMapping.pointerModifiers); they reach
-    /// only an agent that takes them, and are dropped otherwise.
-    @discardableResult func sendPointerPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, modifiers: String = "") -> String {
-        sendPointerAction(.press, location: location, viewSize: viewSize, imageSize: imageSize, modifiers: modifiers)
+    /// only an agent that takes them, and are dropped otherwise. `crop`: the part of the image an app window's view
+    /// shows (HvfDisplayFit), nil for the whole image.
+    @discardableResult func sendPointerPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                                             modifiers: String = "") -> String {
+        sendPointerAction(.press, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
     }
 
-    func sendPointerMove(location: CGPoint, viewSize: CGSize, imageSize: CGSize) {
-        sendPointerAction(.move, location: location, viewSize: viewSize, imageSize: imageSize)
+    func sendPointerMove(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil) {
+        sendPointerAction(.move, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop)
     }
 
-    func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, modifiers: String = "", button: Int = 0) {
+    func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                            modifiers: String = "", button: Int = 0) {
         let action: HvfPointerAction = button == 1 ? .rightRelease : button == 2 ? .middleRelease : .release
-        sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, modifiers: modifiers)
+        sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
     }
 
     func sendPointerRightClick(location: CGPoint, viewSize: CGSize, imageSize: CGSize) {
         sendPointerAction(.rightClick, location: location, viewSize: viewSize, imageSize: imageSize)
     }
 
-    @discardableResult func sendPointerRightPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, modifiers: String = "") -> String {
-        sendPointerAction(.rightPress, location: location, viewSize: viewSize, imageSize: imageSize, modifiers: modifiers)
+    @discardableResult func sendPointerRightPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                                                  modifiers: String = "") -> String {
+        sendPointerAction(.rightPress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
     }
 
     /// Only for an agent that takes the middle button (`guestMiddleButton`).
-    @discardableResult func sendPointerMiddlePress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, modifiers: String = "") -> String {
+    @discardableResult func sendPointerMiddlePress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                                                   modifiers: String = "") -> String {
         guard guestMiddleButton else { return "no-middle-button" }
-        return sendPointerAction(.middlePress, location: location, viewSize: viewSize, imageSize: imageSize, modifiers: modifiers)
+        return sendPointerAction(.middlePress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop,
+                                 modifiers: modifiers)
     }
 
     /// Whether a press outcome went to a route: queued for the agent or written to input.ctl. Only such a press gets
@@ -384,9 +395,9 @@ final class HvfEngineSession: ObservableObject {
     /// VMM's HID wheel get whole vertical notches. True when a scroll request was formed.
     @discardableResult
     func sendPointerScroll(_ delta: HvfScrollAccumulator.Delta, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
-                           modifiers: String = "") -> Bool {
-        guard !pause.holdsInput, let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize),
-              let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize) else { return false }
+                           crop: CGRect? = nil, modifiers: String = "") -> Bool {
+        guard !pause.holdsInput, let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
+              let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return false }
         let units = inputDriver.router.scrollUnits
         // Windows scrolls in its scaled pixels: at the 200 % a Retina request asks for, a notch moves twice the pixels.
         let windowsScale = Double(displayResize.sent?.scale ?? 100) / 100
@@ -404,11 +415,11 @@ final class HvfEngineSession: ObservableObject {
 
     /// Returns where the event went (queued, legacy, refused or unmapped) for the display's diagnostic.
     @discardableResult private func sendPointerAction(_ action: HvfPointerAction, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
-                                                      modifiers: String = "") -> String {
+                                                      crop: CGRect? = nil, modifiers: String = "") -> String {
         // A button's release still goes, as a key-up does (sendKeyUp): a full disk can pause Windows mid-drag, and the
         // button stayed down in Windows after Resume. The probe and the agent apply it once the guest runs again.
         guard !pause.holdsInput || action.releasesButton else { return "paused" }
-        guard let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize) else { return "unmapped" }
+        guard let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return "unmapped" }
         if action.mayMoveGuestFocus { cancelPendingPaste("pointer pressed") }
         let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(point.x)x\(point.y)" + heldModifiers(modifiers)),
                                           binding: inputBinding)
@@ -422,8 +433,8 @@ final class HvfEngineSession: ObservableObject {
         modifiers.isEmpty || !inputDriver.router.pointerModifiers ? "" : ":" + modifiers
     }
 
-    private func mappedPointer(_ location: CGPoint, viewSize: CGSize, imageSize: CGSize) -> (x: UInt16, y: UInt16)? {
-        HvfDisplayCoordinates.absolutePointer(location: location, viewSize: viewSize, imageSize: imageSize)
+    private func mappedPointer(_ location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect?) -> (x: UInt16, y: UInt16)? {
+        HvfDisplayCoordinates.absolutePointer(location: location, viewSize: viewSize, imageSize: imageSize, crop: crop)
     }
     #endif
 
@@ -534,6 +545,7 @@ final class HvfEngineSession: ObservableObject {
         for event in agentEvents.parse(lines) {
             handle(event)
         }
+        appWindows?.consume(lines)
         if resumesAfterRunLogBacklog, tailReader.offset >= runLogBacklogEnd ?? 0 {
             resumesAfterRunLogBacklog = false
             resumeAfterReattach()

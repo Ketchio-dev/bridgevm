@@ -88,7 +88,43 @@ namespace BridgeVM {
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int cmd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [StructLayout(LayoutKind.Sequential)] public struct BvRect { public int Left, Top, Right, Bottom; }
+
+        // WINBOUNDS: x y w h are the visible frame WINLIST reports (DWM extended frame bounds, physical
+        // pixels), so the window rect gets the invisible resize border back around it. Per-monitor aware
+        // v2 for this call only, as WINLIST: GetWindowRect and SetWindowPos then use physical pixels too.
+        public static bool SetBounds(IntPtr hWnd, int x, int y, int w, int h) {
+            IntPtr previous = IntPtr.Zero;
+            try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+            try {
+                BvRect outer, frame;
+                if (GetWindowRect(hWnd, out outer) && DwmGetWindowAttribute(hWnd, 9, out frame, 16) == 0) {
+                    x -= frame.Left - outer.Left;
+                    y -= frame.Top - outer.Top;
+                    w += (frame.Left - outer.Left) + (outer.Right - frame.Right);
+                    h += (frame.Top - outer.Top) + (outer.Bottom - frame.Bottom);
+                }
+                // SWP_NOZORDER(0x4) | SWP_NOACTIVATE(0x10)
+                return SetWindowPos(hWnd, IntPtr.Zero, x, y, w, h, 0x14);
+            } finally {
+                if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous);
+            }
+        }
+
+        // SHELLBAR: the taskbars hidden (SW_HIDE) or shown without activation (SW_SHOWNA), posted so a
+        // busy Explorer cannot hold the agent. The count of taskbar windows found.
+        public static int ShowShellBars(bool show) {
+            int found = 0;
+            foreach (string name in new string[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" }) {
+                for (IntPtr bar = FindWindowEx(IntPtr.Zero, IntPtr.Zero, name, null); bar != IntPtr.Zero; bar = FindWindowEx(IntPtr.Zero, bar, name, null)) {
+                    if (ShowWindowAsync(bar, show ? 8 : 0)) found++;
+                }
+            }
+            return found;
+        }
     }
 }
 '@
@@ -99,6 +135,9 @@ try {
 } catch {
     Log ("WINDOW API init FAILED: " + $_.Exception.Message)
 }
+# SHELLBAR hide lasts only while its agent runs: whatever stopped the previous one (an update, a
+# crash), this one starts with the taskbars shown, and the host hides them again if it still wants.
+if ($null -ne $W) { try { [void]$W::ShowShellBars($true) } catch { } }
 
 # Optional inventory support must not break the resident command channel.
 $bvInventoryErrorAction = $ErrorActionPreference
@@ -1261,6 +1300,8 @@ namespace BridgeVM {
         static bool printPending;
         static int printRetry;
         static readonly Dictionary<string, bool> printSent = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        // The window watch (BvWinWatch) saw a change since the last WINCHANGED.
+        static bool winPending;
         // Renamed jobs waiting for the host at most: at this many the printer stays paused, and new
         // jobs wait in its queue.
         public const int MaxPrintJobs = 8;
@@ -1386,6 +1427,8 @@ namespace BridgeVM {
         // for finished print jobs (TakePrintJobs).
         public static int Read(IntPtr h, byte[] buf) {
             lock (Gate) {
+                // -4: the windows changed (WindowsChanged) while no read waited; nothing is read.
+                if (winPending) { winPending = false; return -4; }
                 uint id = GetCurrentThreadId();
                 if (id != readerId || reader == IntPtr.Zero) {
                     if (reader != IntPtr.Zero) { CloseHandle(reader); }
@@ -1411,6 +1454,10 @@ namespace BridgeVM {
                 if (!ok && error == OperationAborted && printPending) {
                     printPending = false;
                     return -3;
+                }
+                if (!ok && error == OperationAborted && winPending) {
+                    winPending = false;
+                    return -4;
                 }
             }
             return ok ? (int)read : 0;
@@ -1577,6 +1624,153 @@ namespace BridgeVM {
             if (held) { lock (Gate) { printRetry = (Environment.TickCount + 1000) | 1; } }
             return jobs.ToArray();
         }
+
+        // From the window watch thread, at most once per BvWinWatch.Interval: Read returns -4 now
+        // or at its next call, and Read-Line writes WINCHANGED.
+        public static void WindowsChanged() {
+            lock (Gate) {
+                winPending = true;
+                if (inRead) { CancelSynchronousIo(reader); }
+            }
+        }
+
+        public static void ClearWindows() {
+            lock (Gate) { winPending = false; }
+        }
+    }
+
+    // WINWATCH on: window events from every process (SetWinEventHook, out of context) on a thread of
+    // its own with a message loop, so no callback runs in PowerShell. A change to a top-level window
+    // becomes one BvClipWatch.WindowsChanged, at most one per Interval. WINWATCH off ends the thread and
+    // its hooks: nothing watches windows while app windows are off.
+    public static class BvWinWatch {
+        delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+        [StructLayout(LayoutKind.Sequential)]
+        struct Msg { public IntPtr Hwnd; public uint Message; public IntPtr WParam, LParam; public uint Time; public int X, Y; }
+        [DllImport("user32.dll")]
+        static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint process, uint thread, uint flags);
+        [DllImport("user32.dll")]
+        static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")]
+        static extern int GetMessage(out Msg msg, IntPtr hwnd, uint min, uint max);
+        [DllImport("user32.dll")]
+        static extern IntPtr DispatchMessage(ref Msg msg);
+        [DllImport("user32.dll")]
+        static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")]
+        static extern IntPtr SetTimer(IntPtr hwnd, IntPtr id, uint ms, IntPtr proc);
+        [DllImport("user32.dll")]
+        static extern bool KillTimer(IntPtr hwnd, IntPtr id);
+        [DllImport("user32.dll")]
+        static extern bool IsWindow(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("kernel32.dll")]
+        static extern uint GetCurrentThreadId();
+        // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; OBJECT_CREATE, DESTROY, SHOW, HIDE;
+        // OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED, UNCLOAKED (a Store app shows cloaked first).
+        static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x8000, 0x8003, 0x800B, 0x800C, 0x8017, 0x8018 };
+        const uint Destroy = 0x8001, Hide = 0x8003, Quit = 0x0012, Timer = 0x0113;
+        public const int Interval = 50;
+        static readonly object Gate = new object();
+        // Kept here for as long as the process lives: the hooks call it.
+        static readonly WinEventProc OnEventProc = OnEvent;
+        static Thread watcher;
+        static volatile uint watcherId;
+        static volatile bool hooked;
+        // The watch thread's own: a change not yet told, its timer, and when it last told one.
+        static bool dirty;
+        static IntPtr timer = IntPtr.Zero;
+        static int told;
+
+        // True once the hooks are set; idempotent.
+        public static bool Start() {
+            lock (Gate) {
+                if (watcher != null && watcher.IsAlive) { return hooked; }
+                BvClipWatch.ClearWindows();
+                hooked = false;
+                ManualResetEvent ready = new ManualResetEvent(false);
+                Thread thread = new Thread(delegate () { Run(ready); });
+                thread.IsBackground = true;
+                thread.Name = "BvWinWatch";
+                thread.Start();
+                watcher = thread;
+                ready.WaitOne(2000);
+                return hooked;
+            }
+        }
+
+        public static void Stop() {
+            lock (Gate) {
+                Thread thread = watcher;
+                watcher = null;
+                if (thread != null && thread.IsAlive) {
+                    PostThreadMessage(watcherId, Quit, IntPtr.Zero, IntPtr.Zero);
+                    thread.Join(2000);
+                }
+                BvClipWatch.ClearWindows();
+            }
+        }
+
+        // An exception here would end the agent process, not just the watch.
+        static void Run(ManualResetEvent ready) {
+            List<IntPtr> hooks = new List<IntPtr>();
+            try {
+                watcherId = GetCurrentThreadId();
+                dirty = false;
+                timer = IntPtr.Zero;
+                told = Environment.TickCount - Interval;
+                for (int i = 0; i < Ranges.Length; i += 2) {
+                    // WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+                    IntPtr hook = SetWinEventHook(Ranges[i], Ranges[i + 1], IntPtr.Zero, OnEventProc, 0, 0, 0x0002);
+                    if (hook == IntPtr.Zero) { return; }
+                    hooks.Add(hook);
+                }
+                hooked = true;
+                ready.Set();
+                Msg msg;
+                while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0) {
+                    if (msg.Message == Timer && msg.Hwnd == IntPtr.Zero) {
+                        KillTimer(IntPtr.Zero, timer);
+                        timer = IntPtr.Zero;
+                        if (dirty) { Tell(); }
+                        continue;
+                    }
+                    DispatchMessage(ref msg);
+                }
+            } catch (Exception) {
+            } finally {
+                hooked = false;
+                foreach (IntPtr hook in hooks) { UnhookWinEvent(hook); }
+                ready.Set();
+            }
+        }
+
+        static void Tell() {
+            dirty = false;
+            told = Environment.TickCount;
+            BvClipWatch.WindowsChanged();
+        }
+
+        // OBJID_WINDOW and CHILDID_SELF of a visible top-level window, or of one already gone: an
+        // out-of-context HIDE or DESTROY may arrive after the window was destroyed. Told at once after a
+        // quiet Interval, else when the timer ends it.
+        static void OnEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
+            try {
+                if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) { return; }
+                if (IsWindow(hwnd)) {
+                    if (GetAncestor(hwnd, 2) != hwnd) { return; } // GA_ROOT: a child window
+                    if (ev != Hide && ev != Destroy && !IsWindowVisible(hwnd)) { return; }
+                } else if (ev != Hide && ev != Destroy) { return; }
+                dirty = true;
+                if (timer != IntPtr.Zero) { return; }
+                int wait = Interval - unchecked(Environment.TickCount - told);
+                if (wait > 0) { timer = SetTimer(IntPtr.Zero, IntPtr.Zero, (uint)wait, IntPtr.Zero); }
+                if (timer == IntPtr.Zero) { Tell(); }
+            } catch (Exception) { }
+        }
     }
 }
 '@
@@ -1615,6 +1809,29 @@ function Start-LinkWatch {
     }
 }
 # <<< link watch
+
+# >>> window watch
+# WINWATCH on (the app's app windows mode): BvWinWatch, compiled with the clipboard watch, hooks
+# window events on a thread of its own, and Read-Line writes WINCHANGED between replies, at most one
+# per 50 ms; the host then lists the windows again. WINWATCH off ends that thread.
+$script:BvWinWatch = $false
+function Set-BvWinWatch([string]$Arg) {
+    try {
+        if ($Arg -ceq 'off') {
+            if ('BridgeVM.BvWinWatch' -as [type]) { [BridgeVM.BvWinWatch]::Stop() }
+            $script:BvWinWatch = $false
+            return $true
+        }
+        if ($Arg -cne 'on') { return $false }
+        if (-not ('BridgeVM.BvClipWatch' -as [type])) { Add-Type -TypeDefinition $script:BvClipWatchSource -ErrorAction Stop }
+        $script:BvWinWatch = [BridgeVM.BvWinWatch]::Start()
+        return $script:BvWinWatch
+    } catch {
+        Log ('WIN WATCH unavailable: ' + $_.Exception.Message)
+        return $false
+    }
+}
+# <<< window watch
 
 # >>> print
 # PRINTWATCH: the app's "print to the Mac". The printer 'Mac (BridgeVM)' is the inbox
@@ -1914,8 +2131,12 @@ function Read-Line($handle) {
     while ($true) {
         if (Is-BadHandle $handle) { return $null }
         $read = 0
-        if ($script:BvClipPush -or $script:BvLinkWatch -or $script:BvPrintWatch) {
+        if ($script:BvClipPush -or $script:BvLinkWatch -or $script:BvPrintWatch -or $script:BvWinWatch) {
             $read = [BridgeVM.BvClipWatch]::Read($handle, $script:BvReadBuffer)
+            if ($read -eq -4) {
+                if ($script:BvWinWatch) { Write-Line $handle 'WINCHANGED' 'WINCHANGED' }
+                continue
+            }
             if ($read -eq -2) {
                 foreach ($link in [BridgeVM.BvClipWatch]::TakeLinks()) { Write-Line $handle ('OPENURL ' + $link) 'OPENURL' }
                 continue
@@ -2562,7 +2783,7 @@ function Get-BvAgentId([string]$Dir) {
 # Until an agent says so, the host shows Windows the Mac on AC power, since
 # Task Scheduler would not start an older agent's task on battery.
 function Get-BvReady([string]$Dir, [string]$Id) {
-    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck'
+    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck appwindows'
     if (-not $Id) { return $ready }
     $ready += ' agent=' + $Id
     $root = Split-Path -Parent $Dir
@@ -2615,6 +2836,10 @@ while ($true) {
                 'CARET' { Write-CommandResult $h (Get-BvCaret) }
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
+                # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>
+                # [min=1] [fg=1] [exe=<b64>]' lines in z-order, front first, then WINEND; WINBOUNDS takes the
+                # same physical-pixel frame. WINMIN, WINRESTORE <hwnd>; SHELLBAR hide|show; WINWATCH on|off.
+                # Each mutation answers 'OK <verb>' or 'ERR <verb>'.
                 'WINLIST' {
                     # Materialize before writing: a provider failure must not
                     # publish a partial list. ERR alone is the failure terminal.
@@ -2630,12 +2855,11 @@ while ($true) {
                     }
                 }
                 'WINBOUNDS' {
-                    # WINBOUNDS <hwnd> <x> <y> <w> <h> -> SetWindowPos, no z change.
+                    # WINBOUNDS <hwnd> <x> <y> <w> <h> -> BvWindow.SetBounds, no z change.
                     $p = $arg -split ' '
                     if ($p.Count -eq 5) {
                         $hw = [IntPtr][long]$p[0]
-                        # SWP_NOZORDER(0x4) | SWP_NOACTIVATE(0x10)
-                        if ($null -ne $W -and $W::SetWindowPos($hw, [IntPtr]::Zero, [int]$p[1], [int]$p[2], [int]$p[3], [int]$p[4], 0x14)) {
+                        if ($null -ne $W -and $W::SetBounds($hw, [int]$p[1], [int]$p[2], [int]$p[3], [int]$p[4])) {
                             Write-Line $h 'OK WINBOUNDS' 'OK'
                         } else { Write-Line $h 'ERR WINBOUNDS' 'ERR' }
                     } else { Write-Line $h 'ERR WINBOUNDS args' 'ERR' }
@@ -2650,6 +2874,22 @@ while ($true) {
                     $hw = [IntPtr][long]$arg
                     if ($null -ne $W -and $W::PostMessage($hw, 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) { Write-Line $h 'OK WINCLOSE' 'OK' }
                     else { Write-Line $h 'ERR WINCLOSE' 'ERR' }
+                }
+                { $_ -cin @('WINMIN', 'WINRESTORE') } {
+                    # SW_MINIMIZE(6) or SW_RESTORE(9), posted: a hung window must not hang the agent.
+                    [long]$hwnd = 0
+                    $showCmd = if ($tok -ceq 'WINMIN') { 6 } else { 9 }
+                    if ($null -ne $W -and [long]::TryParse($arg, [ref]$hwnd) -and $W::ShowWindowAsync([IntPtr]$hwnd, $showCmd)) { Write-Line $h ('OK ' + $tok) 'OK' }
+                    else { Write-Line $h ('ERR ' + $tok) 'ERR' }
+                }
+                'SHELLBAR' {
+                    # The taskbars, hidden while Windows apps show as Mac windows; this agent's start shows them.
+                    if ($null -ne $W -and $arg -ceq 'show') { [void]$W::ShowShellBars($true); Write-Line $h 'OK SHELLBAR' 'OK' }
+                    elseif ($null -ne $W -and $arg -ceq 'hide' -and $W::ShowShellBars($false) -gt 0) { Write-Line $h 'OK SHELLBAR' 'OK' }
+                    else { Write-Line $h 'ERR SHELLBAR' 'ERR' }
+                }
+                'WINWATCH' {
+                    if (Set-BvWinWatch $arg) { Write-Line $h 'OK WINWATCH' 'OK' } else { Write-Line $h 'ERR WINWATCH' 'ERR' }
                 }
                 'LINKWATCH' { Write-CommandResult $h (Start-LinkWatch) }
                 'PRINTWATCH' { Write-CommandResult $h (Start-PrintWatch $arg) }
