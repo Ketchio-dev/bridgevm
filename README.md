@@ -99,8 +99,8 @@ test driver and requires no TESTSIGNING setup.
 ## Send text to Windows
 
 Click where you want the text to appear in Windows. In the Mac library,
-select the running VM and open its advanced controls. Open **Windows
-keyboard**, enter your draft in **Text to send to Windows**, and click
+select the running VM and click **Advanced Controls** (the wrench button). Under
+**Windows keyboard**, enter your draft in **Text to send to Windows**, and click
 **Send**.
 
 If Windows can't take the text as typing, BridgeVM pastes it through the
