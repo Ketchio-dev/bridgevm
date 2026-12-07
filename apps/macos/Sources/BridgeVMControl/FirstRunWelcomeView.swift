@@ -18,7 +18,7 @@ struct FirstRunWelcomeView: View {
         }
     }
 
-    private var choices: some View {
+    var choices: some View {
         VStack(alignment: .leading, spacing: 26) {
             VStack(alignment: .leading, spacing: 12) {
                 LibraryVMEmblem(engine: .hvfEngine)
@@ -33,7 +33,7 @@ struct FirstRunWelcomeView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumCardWidth), spacing: 16)],
                       alignment: .leading, spacing: 16) {
                 FirstRunChoiceCard(title: "Install Windows", symbol: "opticaldisc",
-                    description: "Drop a Windows 11 for Arm installer ISO here, or click to set up a new VM.",
+                    description: "Drop a Windows 11 Arm ISO here, or click to set up a new VM.",
                     choice: .installer, action: createAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.create")
                 FirstRunChoiceCard(title: "Import an existing disk", symbol: "externaldrive",
@@ -41,6 +41,13 @@ struct FirstRunWelcomeView: View {
                     choice: .disk, action: importAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.import")
             }
+
+            // Install Windows needs the installer first; Microsoft offers it free.
+            Link(destination: CreateWindowsInstallFields.windowsISODownload) {
+                Label("Get the Windows 11 Arm ISO from Microsoft", systemImage: "arrow.down.circle")
+            }
+            .font(.callout)
+            .accessibilityIdentifier("bridgevm.first-run.iso.download")
         }
     }
 }
