@@ -65,9 +65,9 @@ struct HvfGuestCaretRequest {
 extension HvfGuestCaret {
     /// `caret` (guest pixels) in the display view's flipped coordinates, mapped as the image is shown
     /// (HvfDisplayFit: aspect fit, letterboxed and centred; the inverse of the pointer's mapping), clipped to the
-    /// image. nil when it does not start on the guest image or there is no image.
-    static func viewRect(_ caret: CGRect, viewSize: CGSize, imageSize: CGSize) -> CGRect? {
-        guard let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize),
+    /// image. nil when it does not start on the guest image or there is no image. `crop`: the part an app window shows.
+    static func viewRect(_ caret: CGRect, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil) -> CGRect? {
+        guard let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
               caret.minX >= 0, caret.minY >= 0, caret.minX < imageSize.width, caret.minY < imageSize.height else { return nil }
         let width = min(caret.width, imageSize.width - caret.minX), height = min(caret.height, imageSize.height - caret.minY)
         return CGRect(x: fit.rect.minX + caret.minX * fit.scale, y: fit.rect.minY + caret.minY * fit.scale,

@@ -14,8 +14,9 @@ enum HvfFramebufferAvailabilityFixture {
             try fixture.negotiateOrderedInput(session)
             let path = fixture.evidence.appendingPathComponent("display.fb")
             try writeFrame(path)
-            let view = FBLayerView(session: session, imageFactory: factory)
-            view.surfaces = surfaces
+            session.frameSource.imageFactory = factory
+            let view = FBLayerView(session: session)
+            view.frameSource.surfaces = surfaces
             view.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
             defer { view.teardown() }
             view.refreshFrame(at: 0)
