@@ -42,6 +42,8 @@ if (($start -join '|') -cne ((@($flyout) + $apps) -join '|')) {
     throw ('A foreground shell flyout is not a first pop=1 row without own=: ' + ($start -join ' | '))
 }
 if (@(With-Foreground '50' 'searchhost.EXE')[0] -cnotmatch '^WIN 50 .* pop=1$') { throw 'Shell host names are not case-insensitive' }
+# Quick Settings on Windows 11 24H2: ControlCenterWindow in ShellHost.exe (seen live).
+if (@(With-Foreground '50' 'ShellHost.exe')[0] -cnotmatch '^WIN 50 .* pop=1$') { throw 'Quick Settings (ShellHost.exe) is not a flyout' }
 foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuExperienceHost.exe'))) {
     if (((With-Foreground $case[0] $case[1]) -join '|') -cne ($apps -join '|')) {
         throw ('A non-shell or already listed foreground window changed the rows: ' + ($case -join ' '))

@@ -78,10 +78,10 @@ namespace BridgeVM {
         // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32" };
-        // The processes of the shell's flyouts: Start, Search (SearchApp.exe on Windows 10), and Quick Settings and the
-        // notification centre. EnumWindows does not return their windows, but an open one is the foreground window.
+        // The processes of the shell's flyouts: Start, Search (SearchApp.exe on Windows 10), Quick Settings
+        // (ShellHost.exe on Windows 11 24H2) and the notification centre. EnumWindows does not return their windows, but an open one is the foreground window.
         public static readonly string[] ShellHosts = { "StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe",
-            "ShellExperienceHost.exe" };
+            "ShellExperienceHost.exe", "ShellHost.exe" };
 
         // A window the walk keeps until it knows the app windows: an app window, or one that may belong to one.
         private sealed class Candidate {
