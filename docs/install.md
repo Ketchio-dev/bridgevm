@@ -161,7 +161,9 @@ restored file against its original SHA-256 before preparing Windows.
    under **Name in library** or enter a different name.
 2. Beside **Windows disk**, click **Choose or drop file…** and select the
    installed Windows 11 Arm disk. If you have its matching UEFI variables file,
-   select it in the separate optional UEFI field.
+   open **Keep BitLocker and boot settings from the original VM** and select it
+   under **UEFI variables file (optional)**. While **Import** is greyed out, the
+   line beside it says what is still missing.
 3. Choose **Import**. Select the saved VM in the library and choose **Start** to
    boot it.
 4. After the first start, choose **Install Guest Tools** when BridgeVM offers
