@@ -15,9 +15,14 @@ extension LibraryModel {
     }
 
     func hvfRuntimeDetailSession(for config: VMConfig) -> HvfEngineSession? {
-        guard hvfRuntimeSessions.isActive(slug: config.slug)
-            || (config.engineKind == .hvfEngine && config.installPending != true) else { return nil }
+        guard hasHvfRuntimeDetail(config) else { return nil }
         return hvfRuntimeSession(for: config)
+    }
+
+    /// Whether `hvfRuntimeDetailSession` would return a session, without creating one.
+    func hasHvfRuntimeDetail(_ config: VMConfig) -> Bool {
+        hvfRuntimeSessions.isActive(slug: config.slug)
+            || (config.engineKind == .hvfEngine && config.installPending != true)
     }
 
     func experimentalHvfRuntimeSession() -> HvfEngineSession {

@@ -4,6 +4,8 @@ struct LibraryWindowPresentation {
     var sheet: Sheet?
     var cloneSource: VMConfig?
     var deletionTarget: VMConfig?
+    /// The VM whose dashboard should open its Settings sheet (Settings… in the VM actions menu).
+    var settingsRequest: String?
     var showsImportDraft = false
 
     enum Sheet: Hashable, Identifiable {

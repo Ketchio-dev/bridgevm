@@ -19,16 +19,16 @@ final class LibraryMenuIdentifierSourceTests: XCTestCase {
             }
         }
         XCTAssertEqual(declared.map { $0.components(separatedBy: ":")[0] }.sorted(),
-                       ["HvfVirtualMachineMenu.swift", "LibraryDashboardActionBar.swift", "LibraryVMActionsMenu.swift"],
+                       ["HvfVirtualMachineMenu.swift", "LibraryVMActionsMenu.swift"],
                        "check the identifier for every declared Menu; found \(declared.sorted())")
         let bar = try String(contentsOf: sources.appendingPathComponent("HvfVirtualMachineMenu.swift"), encoding: .utf8)
         XCTAssertTrue(bar.contains("Menu(\"Windows Apps\")") && bar.contains(".accessibilityIdentifier(\"runtime.windowsApps\")"),
                       "the menu bar's Windows Apps submenu sets its identifier")
         let dashboard = try String(contentsOf: sources.appendingPathComponent("LibraryDashboardActionBar.swift"), encoding: .utf8)
-        XCTAssertTrue(dashboard.contains(".accessibilityIdentifier(\"bridgevm.dashboard.actions\")"),
-                      "the dashboard's More Actions menu sets its identifier")
+        XCTAssertTrue(dashboard.contains("LibraryVMActionsMenu(") && dashboard.contains("identifier: \"bridgevm.dashboard.actions\""),
+                      "the dashboard's More Actions menu is the shared menu with its own identifier")
         let menu = try String(contentsOf: sources.appendingPathComponent("LibraryVMActionsMenu.swift"), encoding: .utf8)
-        XCTAssertTrue(menu.contains(".accessibilityIdentifier(Self.identifier)"), "the shared menu sets its identifier")
+        XCTAssertTrue(menu.contains(".accessibilityIdentifier(identifier)"), "the shared menu sets its identifier")
         XCTAssertTrue(menu.contains("static let identifier = \"bridgevm.library.vm-actions\""))
         let workspace = try String(contentsOf: sources.appendingPathComponent("LibraryWorkspaceList.swift"), encoding: .utf8)
         XCTAssertEqual(workspace.components(separatedBy: "LibraryVMActionsMenu(").count - 1, 1,

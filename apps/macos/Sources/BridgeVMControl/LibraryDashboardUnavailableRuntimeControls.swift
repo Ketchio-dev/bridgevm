@@ -7,9 +7,9 @@ struct LibraryDashboardUnavailableRuntimeControls: View {
     let showAdvanced: () -> Void
 
     var body: some View {
-        LibraryDashboardActionBar(runtimeActive: model.running, lifecycleBusy: false,
+        LibraryDashboardActionBar(library: library, config: config, runtimeActive: model.running, lifecycleBusy: false,
             open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
-            showAdvanced: showAdvanced, refresh: { model.refresh(); library.reload() }) {
+            showAdvanced: showAdvanced) {
             if model.running {
                 Button("Shut Down", systemImage: "stop.fill") {
                     LibraryDashboardPrimaryAction.stop(config: config, model: model, library: library)

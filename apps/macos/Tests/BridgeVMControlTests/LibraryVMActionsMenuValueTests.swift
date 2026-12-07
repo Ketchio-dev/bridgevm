@@ -28,6 +28,64 @@ final class LibraryVMActionsMenuValueTests: XCTestCase {
         XCTAssertEqual(menus(in: row), 0, "and no bare Menu")
     }
 
+    /// The dashboard's More Actions menu listed only Refresh Library and Duplicate, so the VM on screen
+    /// could not be moved or deleted from there, and the row's menu had no Settings or Show in Finder.
+    func testTheRowAndBothDashboardBarsListTheSameVMActions() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("bridgevm-actions-menu-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(rootURL: root, migrateLegacy: false, startsModelsAutomatically: false)
+        let config = VMConfig(id: "amber", name: "Amber", displayName: "Amber",
+            backendKind: "hvf-engine", bootMode: "windows-hvf", bundlePath: root.appendingPathComponent("amber/bundle").path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "owned", displayWidth: 1280, displayHeight: 800)
+        let model = library.model(for: config)
+        let engine = HvfEngineConfig(targetDiskPath: "disk", uefiVarsPath: "vars", evidenceDir: "unused",
+            watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: false, shareHostDir: nil,
+            shareGuestDir: nil, virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: false,
+            ctlFilePath: "unused/agent.ctl")
+        let session = HvfEngineSession(config: engine, repoRoot: root) { _ in false }
+        let expected = ["Settings…", "Show in Finder", "—", "Start when BridgeVM opens", "Duplicate…",
+                        "Move to Another Folder…", "—", "Refresh Library", "—", "Delete…"]
+        let row = LibraryWorkspaceRow(library: library, config: config, model: model, selected: false).body
+        XCTAssertEqual(menuItems(in: row), [expected], "the row's actions menu")
+        let bars: [(String, Any)] = [
+            ("running controls", LibraryDashboardRuntimeControls(config: config, model: model, library: library,
+                session: session, showAdvanced: {}).body),
+            ("unavailable controls", LibraryDashboardUnavailableRuntimeControls(config: config, model: model,
+                library: library, showAdvanced: {}).body),
+        ]
+        for (name, body) in bars {
+            let bar = try XCTUnwrap(values(LibraryDashboardActionBar.self, in: body).first, name)
+            XCTAssertEqual(menuItems(in: bar.body), [expected], "the dashboard's More Actions menu (\(name))")
+        }
+    }
+
+    /// The titles of every Menu in `value` ("—" for a divider), looking inside the shared actions views.
+    private func menuItems(in value: Any, depth: Int = 0) -> [[String]] {
+        if let menu = value as? LibraryVMActionsMenu { return menuItems(in: menu.body, depth: depth + 1) }
+        let mirror = Mirror(reflecting: value)
+        if String(describing: Swift.type(of: value)).hasPrefix("Menu<") {
+            return [mirror.children.filter { $0.label == "content" }.flatMap { titles(in: $0.value) }]
+        }
+        guard depth < 64, mirror.displayStyle != .class else { return [] }
+        return mirror.children.flatMap { menuItems(in: $0.value, depth: depth + 1) }
+    }
+    private func titles(in value: Any, depth: Int = 0) -> [String] {
+        if let items = value as? LibraryVMContextMenu { return titles(in: items.body, depth: depth + 1) }
+        if value is Divider { return ["—"] }
+        if let key = value as? LocalizedStringKey {
+            return Mirror(reflecting: key).children.compactMap { $0.label == "key" ? $0.value as? String : nil }
+        }
+        let mirror = Mirror(reflecting: value)
+        // A Text keeps its key in a class. Modifiers and help tags are not item titles.
+        guard depth < 64, mirror.displayStyle != .class || String(describing: Swift.type(of: value)).contains("TextStorage")
+        else { return [] }
+        return mirror.children.filter { $0.label != "modifier" && $0.label != "text" }
+            .flatMap { titles(in: $0.value, depth: depth + 1) }
+    }
+
     /// The content of every modifier whose dump contains `text`.
     private func attached(_ text: String, in value: Any, depth: Int = 0) -> [Any] {
         let mirror = Mirror(reflecting: value)

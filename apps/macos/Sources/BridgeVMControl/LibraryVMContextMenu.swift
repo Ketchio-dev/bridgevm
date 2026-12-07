@@ -1,12 +1,28 @@
 import SwiftUI
 import AppKit
 
+/// Every action for one VM, in one order. The workspace row's context menu and actions menu and the
+/// dashboard's More Actions menu all show this.
 struct LibraryVMContextMenu: View {
     @Environment(\.libraryWindowPresentation) private var presentation
     @ObservedObject var library: LibraryModel
     let config: VMConfig
+    /// Duplicate waits until the VM stops.
+    var running = false
 
     var body: some View {
+        // The VM's dashboard opens its Settings sheet once it shows this VM.
+        Button("Settings…", systemImage: "gearshape") {
+            library.proMode = false
+            library.selectedID = config.slug
+            presentation?.wrappedValue.settingsRequest = config.slug
+        }
+        // Reads without creating a session: every row builds this menu.
+        .disabled(library.shouldShowWindowsInstall(for: config) || !library.hasHvfRuntimeDetail(config))
+        Button("Show in Finder", systemImage: "folder") {
+            library.revealBundleInFinder(config) { NSWorkspace.shared.activateFileViewerSelecting($0) }
+        }
+        Divider()
         Toggle("Start when BridgeVM opens", isOn: Binding(
             get: { library.startsWithBridgeVM(config) },
             set: { library.setStartWithBridgeVM($0, for: config) }))
@@ -19,18 +35,27 @@ struct LibraryVMContextMenu: View {
             Button { presentation?.wrappedValue.cloneSource = library.requestWindowsClone(config) } label: {
                 Label("Duplicate…", systemImage: "plus.square.on.square")
             }
-            .disabled(library.cloningSlugs.contains(config.slug))
+            .disabled(running || library.cloningSlugs.contains(config.slug))
             Button { chooseMoveDestination() } label: {
                 Label("Move to Another Folder…", systemImage: "folder.badge.gearshape")
             }
             .disabled(library.movingSlugs.contains(config.slug))
         }
+        Divider()
+        Button("Refresh Library", systemImage: "arrow.clockwise", action: refresh)
+        Divider()
         Button(role: .destructive) { presentation?.wrappedValue.deletionTarget = library.requestDeletion(config) } label: {
             Label("Delete…", systemImage: "trash")
         }
         .disabled(library.deletingSlugs.contains(config.slug)
                   || library.cloningSlugs.contains(config.slug)
                   || library.movingSlugs.contains(config.slug))
+    }
+
+    /// Checks the VM process and reads the library again: messages tell users to choose Refresh Library.
+    func refresh() {
+        library.model(for: config).refresh()
+        library.reload()
     }
 
     private func chooseMoveDestination() {
