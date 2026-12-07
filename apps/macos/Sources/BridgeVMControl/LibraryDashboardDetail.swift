@@ -135,7 +135,8 @@ struct LibraryDashboardDetail: View {
     private var configurationCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Configuration").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 2),
+            // Top-aligned, so a value that wraps (Shared network (NAT)) keeps its row's titles level.
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: 2),
                       alignment: .leading, spacing: 18) {
                 LibraryMetadataLabel(title: "CPUs", value: "\(model.cpu)", symbol: "cpu")
                 LibraryMetadataLabel(title: "Memory", value: VMResourceLimits.memoryText(mib: Int((model.memGiB * 1024).rounded())),

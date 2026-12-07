@@ -61,38 +61,47 @@ struct LibraryWorkspaceList: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    // One line: a narrow overview column shrinks the title a little, then truncates it.
-                    Text("Virtual machines").font(.system(size: 28, weight: .bold))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    Text(library.vms.count == 1 ? "1 VM" : "\(library.vms.count) VMs")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Button {
-                    library.proMode = false
-                    library.discardFirstRunImportFailure()
-                    library.selectedID = LibraryModel.firstRunImportSelectionID
-                    didSelect?()
-                } label: {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .controlSize(.large)
-                .help("Import an existing VM")
-                .accessibilityLabel("Import VM")
-                .accessibilityIdentifier("bridgevm.library.overview.import")
-                Button { presentation?.wrappedValue.sheet = .create(installer: nil) } label: {
-                    Label("New VM", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent).controlSize(.large)
-                .accessibilityIdentifier("bridgevm.library.overview.create")
+            // At the overview column's minimum width New VM keeps only its icon, so the title fits.
+            ViewThatFits(in: .horizontal) {
+                headerRow(compact: false)
+                headerRow(compact: true)
             }
             if !library.libraryIssues.isEmpty {
                 LibraryIssuesSection(issues: library.libraryIssues, compact: true)
             }
         }
         .padding(22)
+    }
+
+    private func headerRow(compact: Bool) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Virtual machines").font(.system(size: 28, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(compact ? 0.8 : 1)
+                Text(library.vms.count == 1 ? "1 VM" : "\(library.vms.count) VMs")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button {
+                library.proMode = false
+                library.discardFirstRunImportFailure()
+                library.selectedID = LibraryModel.firstRunImportSelectionID
+                didSelect?()
+            } label: {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .controlSize(.large)
+            .help("Import an existing VM")
+            .accessibilityLabel("Import VM")
+            .accessibilityIdentifier("bridgevm.library.overview.import")
+            let newVM = Button { presentation?.wrappedValue.sheet = .create(installer: nil) } label: {
+                Label("New VM", systemImage: "plus")
+            }
+            .help("New VM")
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .accessibilityIdentifier("bridgevm.library.overview.create")
+            if compact { newVM.labelStyle(.iconOnly) } else { newVM }
+        }
     }
 
     private var emptyState: some View {
