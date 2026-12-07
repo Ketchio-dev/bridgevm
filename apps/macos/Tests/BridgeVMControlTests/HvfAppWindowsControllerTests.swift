@@ -1,0 +1,241 @@
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import BridgeVMControl
+
+/// App Windows against a real session on temporary run.log/agent.ctl/input.ctl files and a fake window factory.
+@MainActor
+final class HvfAppWindowsControllerTests: XCTestCase {
+    private final class FakeWindow: HvfAppMacWindow {
+        var window: HvfAppWindow
+        var frame: CGRect
+        var closed = false
+        let act: @MainActor (HvfAppWindowAction) -> Void
+        init(window: HvfAppWindow, frame: CGRect, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
+            self.window = window; self.frame = frame; self.act = act
+        }
+        func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame }
+        func close() { closed = true }
+    }
+
+    private final class FakeFactory: HvfAppWindowFactory {
+        var made: [FakeWindow] = []
+        func makeWindow(for window: HvfAppWindow, frame: CGRect,
+                        act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
+            let fake = FakeWindow(window: window, frame: frame, act: act)
+            made.append(fake)
+            return fake
+        }
+        func window(_ id: String) -> FakeWindow? { made.last { $0.window.id == id } }
+    }
+
+    /// What the VM window was told, with the control lines written by then.
+    private final class VMWindowLog {
+        var calls: [(shown: Bool, agent: [String], input: [String], openWindows: Int)] = []
+    }
+
+    @MainActor private final class Rig {
+        let root: URL
+        let session: HvfEngineSession
+        let factory = FakeFactory()
+        let vmWindow = VMWindowLog()
+        var clock: TimeInterval = 1000
+        private(set) var controller: HvfAppWindowsController!
+
+        init() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let config = HvfEngineConfig(
+                targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: root.path,
+                watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true,
+                shareHostDir: nil, shareGuestDir: nil, virtioNet: true, virtioGpu3d: false,
+                nvmeBufferedIO: true, ctlFilePath: root.appendingPathComponent("agent.ctl").path)
+            try "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n".write(
+                to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
+            session = HvfEngineSession(config: config, repoRoot: root) { _ in true }
+            session.ownedStartNow = { [unowned self] in self.clock }
+            XCTAssertTrue(session.attachToRunningVM())
+            // The VM window as laid out before: 1280x800 points.
+            session.displayViewResized(to: CGSize(width: 1280, height: 800), scale: 2, settled: true)
+            controller = makeController()
+        }
+
+        /// A 1440x900 screen with a 25 pt menu bar: the guest desktop asks for 1440x875 at 1x.
+        func makeController() -> HvfAppWindowsController {
+            let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875), backingScale: 2,
+                                               retina: nil)
+            let log = vmWindow, factory = factory, root = root
+            return HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { shown in
+                log.calls.append((shown, Rig.lines(root, "agent.ctl"), Rig.lines(root, "input.ctl"),
+                                  factory.made.filter { !$0.closed }.count))
+            }
+        }
+
+        static func lines(_ root: URL, _ name: String) -> [String] {
+            ((try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)) ?? "")
+                .split(separator: "\n").map(String.init)
+        }
+        var agent: [String] { Self.lines(root, "agent.ctl") }
+        var input: [String] { Self.lines(root, "input.ctl") }
+        var lists: [String] { agent.filter { $0.hasPrefix("WINLIST ") } }
+
+        func log(_ text: String) throws {
+            let handle = try FileHandle(forWritingTo: root.appendingPathComponent("run.log"))
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+            session.poll()
+        }
+
+        /// The guest answers the last WINLIST; each window is `hwnd x y w h title`.
+        func answer(_ windows: [(String, Int, Int, Int, Int, String)]) throws {
+            let command = try XCTUnwrap(lists.last)
+            let records = windows.map { id, x, y, w, h, title in
+                "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())\n"
+            }
+            try log(records.joined() + "BVAGENT \(command) WINEND\n")
+        }
+
+        func clean() {
+            session.timer?.invalidate()
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    func testEnterAndLeaveSendVerbsInOrderAndRestoreTheDisplaySize() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertEqual(rig.input, ["RESIZE 1280x800"])
+        XCTAssertTrue(rig.controller.enter())
+        XCTAssertTrue(rig.session.appWindows === rig.controller)
+        XCTAssertEqual(rig.vmWindow.calls.count, 1)
+        let hidden = try XCTUnwrap(rig.vmWindow.calls.first)
+        XCTAssertFalse(hidden.shown)
+        XCTAssertEqual(hidden.agent, ["SHELLBAR hide", "WINWATCH on"], "the list goes after the VM window hides")
+        XCTAssertEqual(hidden.input, ["RESIZE 1280x800", "RESIZE 1440x875"], "the screen's size before")
+        XCTAssertEqual(rig.agent.count, 3)
+        XCTAssertEqual(rig.lists.count, 1)
+
+        try rig.answer([("42", 10, 20, 300, 200, "Notepad")])
+        let notepad = try XCTUnwrap(rig.factory.window("42"))
+        XCTAssertEqual(notepad.window.title, "Notepad")
+        XCTAssertEqual(notepad.frame, CGRect(x: 10, y: 655, width: 300, height: 200))
+
+        rig.controller.leave()
+        XCTAssertFalse(rig.controller.isActive)
+        XCTAssertNil(rig.session.appWindows)
+        XCTAssertTrue(notepad.closed)
+        let shown = try XCTUnwrap(rig.vmWindow.calls.last)
+        XCTAssertTrue(shown.shown)
+        XCTAssertEqual(Array(shown.agent.suffix(2)), ["SHELLBAR show", "WINWATCH off"])
+        XCTAssertEqual(shown.input, ["RESIZE 1280x800", "RESIZE 1440x875", "RESIZE 1280x800"], "restored before it shows")
+        XCTAssertEqual(shown.openWindows, 0)
+        rig.controller.leave()
+        XCTAssertEqual(rig.vmWindow.calls.count, 2, "a second leave does nothing")
+    }
+
+    /// WINLIST waits for the one under way; a 500 ms fallback asks again until the agent says WINCHANGED.
+    func testOneListAtATimeWithFallbackUntilChangesArePushed() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([])
+        XCTAssertEqual(rig.lists.count, 1)
+        rig.clock += 0.4; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 1, "not before the fallback interval")
+        rig.clock += 0.2; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 2, "fallback")
+
+        try rig.log("BVAGENT WINCHANGED\nBVAGENT WINCHANGED\n")
+        rig.clock += 5; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 2, "never two lists at a time")
+        try rig.answer([("42", 0, 0, 640, 480, "Mail")])
+        XCTAssertEqual(rig.lists.count, 3, "the change that came meanwhile is listed at once")
+        try rig.answer([("42", 0, 0, 640, 480, "Mail")])
+        rig.clock += 5; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 3, "with WINCHANGED seen, no fallback")
+        try rig.log("BVAGENT WINCHANGED\n")
+        XCTAssertEqual(rig.lists.count, 4)
+        XCTAssertEqual(rig.factory.made.count, 1, "an unchanged window is not made again")
+        rig.controller.leave()
+    }
+
+    func testMacWindowActionsSendVerbs() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        var keyWindows = 0
+        rig.controller.onKeyWindow = { keyWindows += 1 }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")])
+        let mail = try XCTUnwrap(rig.factory.window("42"))
+        let sent = rig.agent.count
+        mail.act(.becameKey)
+        mail.act(.close)
+        mail.act(.miniaturize)
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINFOCUS 42", "WINCLOSE 42", "WINMIN 42"])
+        XCTAssertEqual(keyWindows, 1)
+        XCTAssertFalse(mail.closed, "it closes when Windows closes it")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", -32000, -32000, 160, 28, "Mail"), ("43", 50, 50, 640, 480, "Word")])
+        XCTAssertTrue(mail.window.minimized)
+        let afterList = rig.agent.count
+        mail.act(.miniaturize) // the Mac window following the guest
+        mail.act(.deminiaturize)
+        XCTAssertEqual(Array(rig.agent.dropFirst(afterList)), ["WINRESTORE 42"])
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 50, 50, 640, 480, "Word")])
+        XCTAssertTrue(mail.closed)
+        let afterClose = rig.agent.count
+        mail.act(.becameKey)
+        XCTAssertEqual(rig.agent.count, afterClose, "a closed window sends nothing")
+        rig.controller.leave()
+    }
+
+    func testGuestResetAgentRestartAndStopLeaveTheMode() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Mail")])
+        try rig.log(HvfGuestResetRecord.processRecreation + "\n")
+        XCTAssertFalse(rig.controller.isActive)
+        XCTAssertNil(rig.session.appWindows)
+        XCTAssertTrue(try XCTUnwrap(rig.factory.window("42")).closed)
+        XCTAssertEqual(rig.vmWindow.calls.last?.shown, true)
+        XCTAssertEqual(rig.input.last, "RESIZE 1280x800")
+        XCTAssertFalse(rig.agent.contains("SHELLBAR show"), "no agent to tell until Windows starts again")
+        XCTAssertFalse(HvfAppWindowsController.canEnter(rig.session))
+
+        try rig.log("BVAGENT SERVICE start t=5\n")
+        var notices: [String] = []
+        let again = rig.makeController()
+        again.onNotice = { notices.append($0) }
+        XCTAssertTrue(again.enter())
+        try rig.log("BVAGENT re-READY host=test t=6\n")
+        XCTAssertFalse(again.isActive)
+        XCTAssertEqual(notices, [HvfAppWindows.restartedNotice])
+
+        let third = rig.makeController()
+        XCTAssertTrue(third.enter())
+        rig.session.markStopped()
+        XCTAssertFalse(third.isActive)
+        XCTAssertNil(rig.session.appWindows)
+    }
+
+    func testMenuItemFollowsTheSession() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        let saved = HvfAppWindowsController.makeFactory
+        defer { HvfAppWindowsController.makeFactory = saved }
+        HvfAppWindowsController.makeFactory = nil
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: rig.session).appWindowsAvailable, "no Mac windows to show yet")
+        let factory = rig.factory
+        HvfAppWindowsController.makeFactory = { _ in factory }
+        var state = HvfVirtualMachineMenuState(session: rig.session)
+        XCTAssertTrue(state.appWindowsAvailable)
+        XCTAssertFalse(state.appWindowsOn)
+        XCTAssertTrue(rig.controller.enter())
+        state = HvfVirtualMachineMenuState(session: rig.session)
+        XCTAssertTrue(state.appWindowsOn && state.appWindowsAvailable)
+        rig.session.pause = .paused
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: rig.session).appWindowsAvailable, "Leave stays available")
+        rig.controller.leave()
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: rig.session).appWindowsAvailable, "paused")
+    }
+}

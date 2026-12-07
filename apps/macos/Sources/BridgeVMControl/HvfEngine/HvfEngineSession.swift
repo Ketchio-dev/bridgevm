@@ -168,6 +168,7 @@ final class HvfEngineSession: ObservableObject {
     private let liveInputFile = HvfLiveInputFile()
     var liveInputWriteFailureReported = false
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
+    @Published var appWindows: HvfAppWindowsController? // App Windows while it is on (HvfAppWindowsController)
     var processLaunch: (Process) throws -> Void = { try $0.run() }
     let processIsRunning: (String) -> Bool
     var ownedProcessIdentity: HvfOwnedRuntimeIdentity?
@@ -544,6 +545,7 @@ final class HvfEngineSession: ObservableObject {
         for event in agentEvents.parse(lines) {
             handle(event)
         }
+        appWindows?.consume(lines)
         if resumesAfterRunLogBacklog, tailReader.offset >= runLogBacklogEnd ?? 0 {
             resumesAfterRunLogBacklog = false
             resumeAfterReattach()

@@ -1,0 +1,75 @@
+import CoreGraphics
+import Foundation
+import XCTest
+import BridgeVMWindowProtocol
+@testable import BridgeVMControl
+
+final class HvfAppWindowsModelTests: XCTestCase {
+    private func window(_ id: String, _ x: Int, _ y: Int, _ title: String, minimized: Bool = false) -> HvfAppWindow {
+        HvfAppWindow(id: id, guestFrame: CGRect(x: x, y: y, width: 400, height: 300), title: title, minimized: minimized)
+    }
+
+    /// Gone windows close first; new, moved, renamed and minimized ones follow back to front, so the front one ends on top.
+    func testChangesFollowTheNewList() {
+        let mail = window("1", 0, 0, "Mail"), word = window("2", 50, 50, "Word"), paint = window("3", 90, 90, "Paint")
+        let movedMail = window("1", 10, 20, "Mail"), renamedWord = window("2", 50, 50, "Word - Doc1")
+        let calc = window("4", 5, 5, "Calculator")
+        XCTAssertEqual(HvfAppWindows.changes(from: [mail, word, paint], to: [calc, movedMail, renamedWord]),
+                       [.close(id: "3"), .update(renamedWord), .update(movedMail), .open(calc)])
+        let minimizedMail = window("1", 10, 20, "Mail", minimized: true)
+        XCTAssertEqual(HvfAppWindows.changes(from: [calc, movedMail, renamedWord], to: [calc, minimizedMail, renamedWord]),
+                       [.update(minimizedMail)])
+        XCTAssertEqual(HvfAppWindows.changes(from: [calc, minimizedMail], to: [calc, minimizedMail]), [], "nothing changed")
+        XCTAssertEqual(HvfAppWindows.changes(from: [], to: [calc, mail]), [.open(mail), .open(calc)])
+    }
+
+    /// Until records carry `min=1`, Windows' parking spot for a minimized window says it.
+    func testRecordMapsToAppWindow() throws {
+        let title = Data("Notepad".utf8).base64EncodedString()
+        let shown = HvfAppWindow(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 10 -8 640 480 \(title)")))
+        XCTAssertEqual(shown, HvfAppWindow(id: "42", guestFrame: CGRect(x: 10, y: -8, width: 640, height: 480), title: "Notepad"))
+        let parked = HvfAppWindow(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 43 7 -32000 -32000 160 28 \(title)")))
+        XCTAssertTrue(parked.minimized)
+    }
+
+    /// 1440x900 screen, 25 pt menu bar, 70 pt Dock: the guest desktop is the 1440x805 between them at 1x.
+    func testMacFrameAtScale1BelowTheMenuBar() {
+        let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 70, width: 1440, height: 805), backingScale: 2,
+                                           retina: nil)
+        XCTAssertEqual(desktop.pixels, CGSize(width: 1440, height: 805))
+        XCTAssertEqual(desktop.macFrame(for: CGRect(x: 0, y: 0, width: 1440, height: 805)), desktop.visibleFrame)
+        XCTAssertEqual(desktop.macFrame(for: CGRect(x: 10, y: 20, width: 300, height: 200)),
+                       CGRect(x: 10, y: 655, width: 300, height: 200), "top 20 px down from y=875, the menu bar's edge")
+        let pointsOnly = HvfAppWindowsDesktop(visibleFrame: desktop.visibleFrame, backingScale: 2, retina: false)
+        XCTAssertEqual(pointsOnly.pixels, desktop.pixels, "Retina off asks for points at 100 %")
+    }
+
+    /// A second screen left of the main one, Retina resolution on: guest pixels are half points.
+    func testMacFrameAtScale2OnAnotherScreen() {
+        let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: -1512, y: 0, width: 1512, height: 949), backingScale: 2,
+                                           retina: true)
+        XCTAssertEqual(desktop.pixels, CGSize(width: 3024, height: 1898))
+        XCTAssertEqual(desktop.macFrame(for: CGRect(x: 100, y: 50, width: 800, height: 600)),
+                       CGRect(x: -1462, y: 624, width: 400, height: 300))
+    }
+
+    func testVerbsForMacWindowActions() {
+        let shown = window("42", 0, 0, "Mail"), minimized = window("42", 0, 0, "Mail", minimized: true)
+        XCTAssertEqual(HvfAppWindows.verb(for: .becameKey, on: shown), "WINFOCUS 42")
+        XCTAssertEqual(HvfAppWindows.verb(for: .close, on: shown), "WINCLOSE 42")
+        XCTAssertEqual(HvfAppWindows.verb(for: .miniaturize, on: shown), "WINMIN 42")
+        XCTAssertNil(HvfAppWindows.verb(for: .miniaturize, on: minimized), "the Mac window follows the guest")
+        XCTAssertEqual(HvfAppWindows.verb(for: .deminiaturize, on: minimized), "WINRESTORE 42")
+        XCTAssertNil(HvfAppWindows.verb(for: .deminiaturize, on: shown))
+    }
+
+    func testChangedNoticeMatcher() {
+        XCTAssertTrue(HvfAppWindows.isChangedNotice("BVAGENT WINCHANGED"))
+        XCTAssertTrue(HvfAppWindows.isChangedNotice("BVAGENT WINCHANGED\r"))
+        XCTAssertTrue(HvfAppWindows.isChangedNotice("BVAGENT WINCHANGED t=5"))
+        XCTAssertFalse(HvfAppWindows.isChangedNotice("BVAGENT WINCHANGEDX"))
+        XCTAssertFalse(HvfAppWindows.isChangedNotice("WINCHANGED"), "guest serial text")
+        XCTAssertEqual(HvfAppWindows.menuTitle(on: false), "Enter App Windows")
+        XCTAssertEqual(HvfAppWindows.menuTitle(on: true), "Leave App Windows")
+    }
+}
