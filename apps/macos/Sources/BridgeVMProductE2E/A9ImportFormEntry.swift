@@ -7,11 +7,18 @@ import Foundation
 /// then shows the bound name; a name that did not persist stops the run before the commit.
 enum A9ImportFormEntry {
     static let name = "bridgevm.first-run.name"
+    /// The UEFI and TPM choosers live in the form's collapsed "Keep BitLocker and boot settings"
+    /// group, which SwiftUI omits from the accessibility tree until it is opened.
+    static let originalVMFiles = "bridgevm.first-run.original-vm-files"
 
     static func enter(_ request: A9ImportRequest, ui: T17UIControlling) throws {
         try ui.press("bridgevm.first-run.import", timeout: 30)
         try ui.fill(request.vmName, identifier: name, timeout: 10)
         try ui.choose(path: request.sourceDiskPath, from: "bridgevm.first-run.disk.choose", timeout: 20)
+        // The opener toggles, so expand only when the first chooser in it is not already present.
+        if (try? ui.waitFor("bridgevm.first-run.vars.choose", timeout: 1)) == nil {
+            try ui.expand(originalVMFiles, timeout: 10)
+        }
         try ui.choose(path: request.sourceVarsPath, from: "bridgevm.first-run.vars.choose", timeout: 20)
         try ui.choose(path: request.sourceVtpmPath, from: "bridgevm.first-run.vtpm.choose", timeout: 20)
         try ui.choose(path: request.sourceVtpmPackagePath, from: "bridgevm.first-run.vtpm-package.choose", timeout: 20)

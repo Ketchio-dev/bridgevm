@@ -5,6 +5,8 @@ struct FirstRunImportFields: View {
     @Binding var diskPath: String
     @Binding var varsPath: String
     @Binding var vtpmPath: String; @Binding var vtpmPackagePath: String; @Binding var vtpmCodePath: String
+    /// FirstRunFormDraft.showsOriginalVMFiles
+    @Binding var showsOriginalVMFiles: Bool
     @Binding var memGiB: Int
     @Binding var cpuCount: Int
 
@@ -14,11 +16,22 @@ struct FirstRunImportFields: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 20) {
                     LibraryFileField(title: "Windows disk", detail: "Choose a disk with Windows 11 for Arm installed. BridgeVM makes a RAW copy of your RAW, QCOW2, fixed-size VHD, or VHDX disk.", accessibilityIdentifier: "bridgevm.first-run.disk", path: $diskPath)
-                    LibraryFileField(title: "UEFI variables file (optional)",
-                        detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: $varsPath)
-                    Text(HvfWindowsImportNotice.bitLockerHelp).font(.caption).foregroundColor(.secondary)
-                    FirstRunVTPMImportFields(statePath: $vtpmPath, packagePath: $vtpmPackagePath,
-                        codePath: $vtpmCodePath)
+                    // SwiftUI leaves collapsed rows out of the accessibility tree; automation opens the
+                    // group through its labelled button first (A9ImportFormEntry), as in the Create sheet.
+                    DisclosureGroup(isExpanded: $showsOriginalVMFiles) {
+                        VStack(alignment: .leading, spacing: 20) {
+                            LibraryFileField(title: "UEFI variables file (optional)",
+                                detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: $varsPath)
+                            FirstRunVTPMImportFields(statePath: $vtpmPath, packagePath: $vtpmPackagePath,
+                                codePath: $vtpmCodePath)
+                        }
+                        .padding(.top, 12)
+                    } label: {
+                        Button("Keep BitLocker and boot settings from the original VM") { showsOriginalVMFiles.toggle() }
+                            .buttonStyle(.plain)
+                            .font(.callout.weight(.semibold))
+                            .accessibilityIdentifier("bridgevm.first-run.original-vm-files")
+                    }
                 }
             } label: {
                 Label("Files to import", systemImage: "square.and.arrow.down")

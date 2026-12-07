@@ -28,7 +28,8 @@ enum FirstRunOptionalRecoveryFixture {
             else { unsetenv("BRIDGEVM_REPO_ROOT") }
         }
         XCTAssertEqual(HvfMediaImportHelper.bundled.path, helper.resolvingSymlinksInPath().path)
-        let host = NSHostingView(rootView: WindowDraft(library: library))
+        // The user has opened the UEFI and TPM group, which starts collapsed.
+        let host = NSHostingView(rootView: WindowDraft(library: library, draft: FirstRunFormDraft(originalVMFilesOpened: true)))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 850),
             styleMask: [], backing: .buffered, defer: true)
         window.contentView = host
@@ -44,12 +45,15 @@ enum FirstRunOptionalRecoveryFixture {
         try await body(fixture, library, host)
     }
 
-    private struct WindowDraft: View {
+    /// The library window's import form with its own draft (ContentView).
+    struct WindowDraft: View {
         let library: LibraryModel
+        @State var draft: FirstRunFormDraft
         @State private var presentation = LibraryWindowPresentation(showsImportDraft: true)
 
         var body: some View {
             FirstRunView(library: library).environment(\.libraryWindowPresentation, $presentation)
+                .environment(\.firstRunFormDraft, $draft)
         }
     }
 
