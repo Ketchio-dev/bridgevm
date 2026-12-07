@@ -24,9 +24,12 @@ struct HvfSharedFolderSettings: View {
                 .accessibilityIdentifier("bridgevm.runtime.share.enabled")
                 .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
             if enabled {
+                // In the grouped settings form a titled field also draws its title as a row label, so
+                // each field hides it; the title still names the field for VoiceOver.
                 HStack {
-                    Text("Mac folder").frame(width: 92, alignment: .leading)
-                    TextField("Mac folder", text: $hostDir)
+                    Text("Mac folder").frame(width: 110, alignment: .leading)
+                    TextField("Mac folder", text: $hostDir, prompt: Text("Choose a folder or enter its full path"))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospaced())
                         .accessibilityIdentifier("bridgevm.runtime.share.host")
@@ -38,9 +41,9 @@ struct HvfSharedFolderSettings: View {
                         .help("Choose a Mac folder to share")
                 }
                 HStack {
-                    Text("Windows folder").frame(width: 92, alignment: .leading)
-                    TextField("C:\\bridgevm-share", text: $guestDir)
-                        .accessibilityLabel("Windows folder")
+                    Text("Windows folder").frame(width: 110, alignment: .leading)
+                    TextField("Windows folder", text: $guestDir, prompt: Text("C:\\bridgevm-share"))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .font(.body.monospaced()).accessibilityIdentifier("bridgevm.runtime.share.guest")
                         .focused($focusedField, equals: .guest)

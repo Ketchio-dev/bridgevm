@@ -21,7 +21,8 @@ struct HvfDiskSizeSetting: View {
     static func targetSize(_ text: String, in range: ClosedRange<Int>, locale: Locale) -> Int? {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = CharacterSet.decimalDigits.union(CharacterSet(charactersIn: locale.groupingSeparator ?? ""))
-        guard !input.isEmpty, input.unicodeScalars.allSatisfy(digits.contains) else { return nil }
+        // A closure, not `allSatisfy(digits.contains)`: in release builds that form rejected every digit.
+        guard !input.isEmpty, input.unicodeScalars.allSatisfy({ digits.contains($0) }) else { return nil }
         guard let size = input.wholeMatch(of: IntegerFormatStyle<Int>.number.locale(locale))?.output,
               range.contains(size) else { return nil }
         return size
@@ -34,14 +35,21 @@ struct HvfDiskSizeSetting: View {
     var body: some View {
         if session.persistsLibraryPreferences, plan != nil {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 10) {
+                // Plain rows, not LabeledContent: a form folds LabeledContent into one accessibility
+                // element, which would hide the field, stepper and button from VoiceOver and automation.
+                HStack {
                     Text("Virtual disk size")
-                    Text(currentBytes.map(Self.sizeText) ?? "—")
+                    Spacer()
+                    Text(currentBytes.map(Self.sizeText) ?? "—").foregroundStyle(.secondary)
                         .accessibilityLabel(currentBytes.map { "Current size, \(Self.sizeText($0))" } ?? "Current size unknown")
-                    if let range {
-                        Text("→").accessibilityHidden(true)
+                }
+                if let range {
+                    HStack(spacing: 8) {
+                        Text("New size")
+                        Spacer()
+                        if busy { ProgressView().controlSize(.small).accessibilityLabel("Expanding the disk") }
                         TextField("New size", text: $targetText)
-                            .labelsHidden().frame(width: 52)
+                            .labelsHidden().textFieldStyle(.roundedBorder).frame(width: 64)
                             .accessibilityLabel("New virtual disk size in GiB")
                         Stepper("New virtual disk size", value: Binding(
                             get: { validSize ?? range.lowerBound },
@@ -49,15 +57,13 @@ struct HvfDiskSizeSetting: View {
                         ), in: range).labelsHidden()
                             .fixedSize()
                             .accessibilityValue("\((validSize ?? range.lowerBound).formatted(.number.locale(locale))) GiB")
-                        Text("GiB (up to \(range.upperBound) GiB)").font(.caption).foregroundColor(.secondary)
+                        Text("GiB")
                         Button("Expand disk") { confirmationSize = validSize }
                             .disabled(validSize == nil)
                             .accessibilityIdentifier("bridgevm.runtime.disk-grow")
                     }
-                    if busy { ProgressView().controlSize(.small).accessibilityLabel("Expanding the disk") }
-                    Spacer()
+                    .disabled(!stopped || busy)
                 }
-                .disabled(!stopped || busy)
                 Text(note).font(.caption).foregroundColor(.secondary)
                     .accessibilityIdentifier("bridgevm.runtime.disk-grow.status")
             }
@@ -86,6 +92,7 @@ struct HvfDiskSizeSetting: View {
         if currentBytes != nil, range == nil {
             return "To expand the disk, free up more than 10 GiB on the drive that holds this VM."
         }
+        if let range { return "Up to \(range.upperBound.formatted(.number.locale(locale))) GiB. " + HvfDiskGrow.sparseHelp }
         return HvfDiskGrow.sparseHelp
     }
 
