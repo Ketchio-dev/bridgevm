@@ -40,15 +40,24 @@ struct HvfDisplayFit: Equatable {
         self.shown = shown
     }
 
-    /// The nearest point on the image shown: a drag past its edge goes on along the edge, as a real screen's
-    /// edge stops the cursor there.
+    /// The nearest point on the image: a drag past its edge goes on along the edge, as a real screen's edge stops
+    /// the cursor there.
     func clamped(_ location: CGPoint) -> CGPoint {
         guard location.x.isFinite, location.y.isFinite else { return location }
-        return CGPoint(x: min(max(location.x, shown.minX), shown.maxX), y: min(max(location.y, shown.minY), shown.maxY))
+        return CGPoint(x: min(max(location.x, rect.minX), rect.maxX), y: min(max(location.y, rect.minY), rect.maxY))
     }
 
-    /// On the image shown, edges included: where pointer input goes to the guest.
+    /// On the image, edges included: where pointer input goes to the guest. For a crop that is the whole image too,
+    /// not only the part shown: AppKit sends a crop view points past its edge only while a button it took is held,
+    /// and a Windows window dragged by its title bar moves ahead of its Mac window.
     func contains(_ location: CGPoint) -> Bool {
+        location.x.isFinite && location.y.isFinite
+            && location.x >= rect.minX && location.y >= rect.minY
+            && location.x <= rect.maxX && location.y <= rect.maxY
+    }
+
+    /// On the part shown, edges included: where the guest's cursor is drawn instead of the Mac's.
+    func shows(_ location: CGPoint) -> Bool {
         location.x.isFinite && location.y.isFinite
             && location.x >= shown.minX && location.y >= shown.minY
             && location.x <= shown.maxX && location.y <= shown.maxY

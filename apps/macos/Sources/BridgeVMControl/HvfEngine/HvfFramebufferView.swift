@@ -54,6 +54,8 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    /// An app window's first click reaches Windows too, as a click on a Mac app's inactive window does.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { crop != nil }
     private var pointerPresses = 0
 
     func updateSession(_ next: HvfEngineSession) {

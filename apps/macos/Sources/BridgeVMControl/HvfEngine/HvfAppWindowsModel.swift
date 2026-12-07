@@ -71,10 +71,10 @@ struct HvfAppWindow: Equatable {
         self.minimized = minimized
     }
 
-    /// Windows parks a minimized window at -32000,-32000; the list's `min=1` token says it once records carry it.
+    /// The list's `min=1`; an older agent's minimized window is parked at -32000,-32000.
     init(_ record: GuestWindowRecord) {
         self.init(id: record.id, guestFrame: CGRect(x: record.x, y: record.y, width: record.width, height: record.height),
-                  title: record.title, minimized: record.x <= -32000 && record.y <= -32000)
+                  title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000))
     }
 }
 

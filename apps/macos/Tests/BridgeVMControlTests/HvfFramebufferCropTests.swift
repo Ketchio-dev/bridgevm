@@ -22,13 +22,17 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
                 XCTAssertEqual(mapped.x, UInt16((guest.x / image.width * 32_767).rounded()), "\(crop) \(local)")
                 XCTAssertEqual(mapped.y, UInt16((guest.y / image.height * 32_767).rounded()), "\(crop) \(local)")
             }
-            // Past the view's edge (the title bar, another window) nothing reaches the guest; a held drag stops there.
+            // Past the view's edge (only a held drag gets there) the pointer goes on over the guest image: a Windows
+            // window dragged by its title bar moves before its Mac window follows. Past the image it stops at the edge.
             for outside in [CGPoint(x: 401, y: 10), CGPoint(x: 10, y: -1)] {
-                XCTAssertNil(HvfDisplayCoordinates.absolutePointer(location: outside, viewSize: view, imageSize: image,
-                                                                   crop: crop))
+                let guest = CGPoint(x: crop.minX + outside.x * pixelsPerPoint, y: crop.minY + outside.y * pixelsPerPoint)
+                let mapped = try XCTUnwrap(HvfDisplayCoordinates.absolutePointer(
+                    location: outside, viewSize: view, imageSize: image, crop: crop), "\(outside)")
+                XCTAssertEqual(mapped.x, UInt16((guest.x / image.width * 32_767).rounded()), "\(crop) \(outside)")
+                XCTAssertEqual(mapped.y, UInt16((guest.y / image.height * 32_767).rounded()), "\(crop) \(outside)")
             }
             let fit = try XCTUnwrap(HvfDisplayFit(viewSize: view, imageSize: image, crop: crop))
-            XCTAssertEqual(fit.clamped(CGPoint(x: -20, y: 500)), CGPoint(x: 0, y: 300))
+            XCTAssertEqual(fit.clamped(CGPoint(x: -2000, y: 200)), CGPoint(x: -crop.minX / pixelsPerPoint, y: 200))
             XCTAssertEqual(fit.scale, 1 / pixelsPerPoint, "scroll and the cursor's size use it")
         }
     }

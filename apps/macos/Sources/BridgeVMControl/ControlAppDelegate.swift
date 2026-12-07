@@ -13,6 +13,7 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         ControlAppActivation.activate()
         HvfDriveDisconnect.watch { NativeRuntimeAppOwner.sessions }
+        HvfAppWindowsController.makeFactory = { HvfAppWindowsFactory(session: $0) }
         #if DEBUG && BRIDGEVM_APP_UI_HOST
         AppUIHost.prepared?.applicationDidFinishLaunching(notification)
         #endif
