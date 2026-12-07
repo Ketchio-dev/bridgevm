@@ -21,7 +21,8 @@ struct HvfDiskSizeSetting: View {
     static func targetSize(_ text: String, in range: ClosedRange<Int>, locale: Locale) -> Int? {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = CharacterSet.decimalDigits.union(CharacterSet(charactersIn: locale.groupingSeparator ?? ""))
-        guard !input.isEmpty, input.unicodeScalars.allSatisfy(digits.contains) else { return nil }
+        // A closure, not `allSatisfy(digits.contains)`: in release builds that form rejected every digit.
+        guard !input.isEmpty, input.unicodeScalars.allSatisfy({ digits.contains($0) }) else { return nil }
         guard let size = input.wholeMatch(of: IntegerFormatStyle<Int>.number.locale(locale))?.output,
               range.contains(size) else { return nil }
         return size
