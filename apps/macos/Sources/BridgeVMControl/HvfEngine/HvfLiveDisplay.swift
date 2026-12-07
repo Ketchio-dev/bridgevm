@@ -68,6 +68,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     }
 
     static func present(session: HvfEngineSession, title: String) {
+        session.appWindows?.leave() // the VM window asked for by name ends App Windows
         let identifier = ObjectIdentifier(session)
 
         if let controller = controllers[identifier], let window = controller.window {
@@ -103,7 +104,10 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidBecomeMain(_ notification: Notification) { HvfVirtualMachineMenuTarget.shared.became(state) }
 
-    func windowDidResignMain(_ notification: Notification) { HvfVirtualMachineMenuTarget.shared.resigned(state) }
+    /// Hidden for App Windows, the window stays the one the Virtual Machine menu acts on (for Leave).
+    func windowDidResignMain(_ notification: Notification) {
+        if state.session.appWindows == nil { HvfVirtualMachineMenuTarget.shared.resigned(state) }
+    }
 
     func windowDidMove(_ notification: Notification) { if let window { placement.frameChanged(window) } }
 

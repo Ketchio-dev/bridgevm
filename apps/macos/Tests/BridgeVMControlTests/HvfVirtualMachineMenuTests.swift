@@ -16,7 +16,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         menu.update()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), [
             "Settings…", "Send Ctrl+Alt+Delete", "Open Snipping Tool", "Pause", "Restart", "Shut Down",
-            "Windows Apps", "Show Open Windows"
+            "Windows Apps", "Show Open Windows", "Enter App Windows"
         ])
         let settings = try XCTUnwrap(menu.items.first)
         XCTAssertEqual(settings.keyEquivalent, ",")
