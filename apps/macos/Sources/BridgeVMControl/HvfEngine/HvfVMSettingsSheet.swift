@@ -87,6 +87,7 @@ struct HvfVMSettingsSheet: View {
         Form {
             HvfStartCloseSettings(session: session, draft: draft)
                 .id(Destination.general)
+            HvfAllVMsSettings()
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
                 HvfDiskSizeSetting(session: session, config: session.config)
