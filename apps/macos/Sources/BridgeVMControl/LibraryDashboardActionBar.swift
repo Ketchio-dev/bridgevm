@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// One row of VM actions: the primary action, the runtime controls next to it as icon buttons, then
+/// Settings, Advanced Controls and More. All buttons share one control size.
 struct LibraryDashboardActionBar: View {
     let runtimeActive: Bool
     let lifecycleBusy: Bool
@@ -11,22 +13,43 @@ struct LibraryDashboardActionBar: View {
     let refresh: () -> Void
     var clone: (() -> Void)?
     var cloneDisabled = false
+    /// Shut Down, Restart and Pause while Windows runs, shown as icons beside the primary action.
+    let runtime: AnyView
+
+    init<Runtime: View>(runtimeActive: Bool, lifecycleBusy: Bool, open: @escaping () -> Void,
+                        showAdvanced: @escaping () -> Void, showSettings: (() -> Void)? = nil,
+                        refresh: @escaping () -> Void, clone: (() -> Void)? = nil, cloneDisabled: Bool = false,
+                        @ViewBuilder runtime: () -> Runtime = { EmptyView() }) {
+        self.runtimeActive = runtimeActive
+        self.lifecycleBusy = lifecycleBusy
+        self.open = open
+        self.showAdvanced = showAdvanced
+        self.showSettings = showSettings
+        self.refresh = refresh
+        self.clone = clone
+        self.cloneDisabled = cloneDisabled
+        self.runtime = AnyView(runtime())
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             Button(lifecycleBusy ? "Working" : (runtimeActive ? "Open Display" : "Start"),
                    systemImage: runtimeActive ? "macwindow" : "play.fill", action: open)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.large)
                 .fontWeight(.semibold)
                 .disabled(lifecycleBusy)
                 .accessibilityIdentifier("bridgevm.dashboard.primary")
-            Spacer(minLength: 4)
+            HStack(spacing: 6) { runtime }
+                .labelStyle(.iconOnly)
+            Spacer(minLength: 8)
             if let showSettings {
-                Button("Settings", action: showSettings)
+                Button("Settings", systemImage: "gearshape", action: showSettings)
                     .accessibilityIdentifier("bridgevm.runtime.settings.open")
             }
-            Button("Advanced", action: showAdvanced)
+            // Still a button with this identifier: the product journeys press it.
+            Button("Advanced Controls", systemImage: "wrench.and.screwdriver", action: showAdvanced)
+                .labelStyle(.iconOnly)
+                .help("Advanced Controls")
                 .accessibilityIdentifier("bridgevm.dashboard.advanced")
             Menu {
                 Button("Refresh Library", systemImage: "arrow.clockwise", action: refresh)
@@ -42,5 +65,6 @@ struct LibraryDashboardActionBar: View {
             .accessibilityIdentifier("bridgevm.dashboard.actions")
         }
         .labelStyle(.titleAndIcon)
+        .controlSize(.large)
     }
 }

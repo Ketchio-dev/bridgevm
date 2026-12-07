@@ -8,6 +8,7 @@ struct LibraryDashboardObservedRuntime: View {
     var body: some View {
         var dashboard = detail
         dashboard.runtimeState = LibraryDashboardRuntimeState(session: session, observedRunning: detail.model.running)
+        dashboard.runtimeFailure = session.runtimeFailureText
         return dashboard
     }
 }
