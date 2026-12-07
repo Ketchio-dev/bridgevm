@@ -11,7 +11,7 @@ ORIGINAL = "docs/media/windows-share-20261206.webp"
 
 
 def check_image(pages, site, root):
-    expected = {"index.html": [SHARE, STRIP, SETUP], "install-v0.1.1.html": [], "setup-v0.1.1.html": [SETUP]}
+    expected = {"index.html": [SHARE, STRIP, SETUP], "install-v0.1.2.html": [], "setup-v0.1.2.html": [SETUP]}
     for name, srcs in expected.items():
         assert [image.get("src", "") for image in pages[name][0].images] == srcs, f"{name}: unexpected images"
 
@@ -35,7 +35,7 @@ def check_image(pages, site, root):
     alt, _, figure = capture("index.html", STRIP, 1000, 290)
     assert all(term in alt for term in ("Explorer", "bridgevm-share", "Notepad"))
     assert f'srcset="{NOTE}" width="360" height="196"' in figure, "phone crop of the note is missing"
-    for name in ("index.html", "setup-v0.1.1.html"):
+    for name in ("index.html", "setup-v0.1.2.html"):
         alt, caption, _ = capture(name, SETUP, 810, 385)
         assert all(term in alt for term in ("ISO", "disk")), name
         assert all(term in caption for term in ("macOS", "development build", "November 26, 2026")), name

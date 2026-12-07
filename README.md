@@ -10,8 +10,8 @@ BridgeVM runs Windows alongside macOS using its own
 [Hypervisor.framework VMM](crates/bridgevm-hvf/), without QEMU. It is the
 app's only engine.
 
-**Current access: [General Preview v0.1.1](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.1) · Engineering Preview · 3D-off.**
-The terminal installer and DMG both install v0.1.1, which uses an English
+**Current access: [General Preview v0.1.2](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2) · Engineering Preview · 3D-off.**
+The terminal installer and DMG both install v0.1.2, which uses an English
 interface. After opening BridgeVM, choose your Windows 11 Arm installer ISO or
 import an installed disk; the [setup guide](docs/install.md#what-you-need-after-installing)
 walks through both. The app is ad-hoc signed and has no Apple notarization.
@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 | VM library | Once the library holds two or more VMs, choose **Compare VMs** in the toolbar (or in the command palette, ⌘K) to sort saved VMs by name, engine, CPU count or memory. Select a row and choose **Show VM** to open its dashboard. |
 | Display and input | A native Mac window, keyboard and mouse, local text composition, and configurable Command-key mapping. Window-following resolution needs the guest display driver and a VM restart (shut down, then start). |
 | Mac integration | Clipboard text in both directions, a shared folder, networking and audio output. Also available, not yet release-verified: clipboard images up to 128 MiB and files copied in Finder, dropping files on the VM window to copy them to the Windows desktop, **Print to Mac** (on by default), **Open Windows links on Mac**, port forwards on the Mac's 127.0.0.1, and an opt-in microphone. Known defects: the display window was choppy in recent runs and its smoothness has not been measured since; Windows audio stuttered audibly, and no listening check has confirmed the stutter is gone. |
-| VM lifecycle | Start, shut down and restart. **Shut Down** waits for Windows to close its apps. **Force Stop** asks for confirmation because unsaved work may be lost. Persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md) are available. Also available, not yet release-verified: **Pause** and **Resume**, **Duplicate…**, **Expand Disk…** and **Move to Another Folder…**. A paused VM stays in memory; saving a running VM to disk is outside v1. |
+| VM lifecycle | Start, shut down and restart. **Shut Down** waits for Windows to close its apps. **Force Stop…** asks for confirmation because unsaved work may be lost. Persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md) are available. Also available, not yet release-verified: **Pause** and **Resume**, **Duplicate…**, **Expand Disk…** and **Move to Another Folder…**. A paused VM stays in memory; saving a running VM to disk is outside v1. |
 
 These are preview capabilities. ISO installation and installed-disk import on
 a clean Mac remain the open release criterion. The
@@ -65,7 +65,7 @@ matching card to open its setup form.
 
 | Starting point | What you provide |
 | --- | --- |
-| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Use **Download Drivers** to fetch and verify the signed Red Hat storage, serial and network drivers (about 95 MB), or choose your own signed Arm64 driver folder and SHA-256 manifest. Choose **Create**, then **Start Installation** in the VM detail view, and leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
+| **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Use **Download Drivers** to fetch and verify the signed Red Hat storage, serial and network drivers (about 95 MB), or open **Use drivers you already have** and choose your own signed Arm64 driver folder and SHA-256 manifest. Choose **Create**, then **Start Installation** in the VM detail view, and leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
 | **Import an existing disk** | Choose your installed Windows 11 Arm disk, select **Import**, then choose **Start** in the library. Import accepts RAW, QCOW2, Hyper-V VHDX and fixed-size VHD, and you can drop a file on the disk field. Disk import needs no driver payload, but Windows on that disk must already have the VirtIO Serial driver (for the guest tools) and the NetKVM driver (for networking). After the first start, choose **Install Guest Tools**, shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows to enable clipboard sharing and shared folders. |
 
 If BitLocker protected an imported disk with another TPM, have your BitLocker

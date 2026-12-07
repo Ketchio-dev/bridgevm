@@ -68,7 +68,7 @@ longer supported and its files are left untouched.
 
 ## Distribution
 
-The General Preview is published (latest `v0.1.1`); see the
+The General Preview is published (latest `v0.1.2`); see the
 [installation guide](docs/install.md). The terminal installer
 requires a `BridgeVM-release.json` contract and refuses releases without it,
 even when an archive checksum is valid.

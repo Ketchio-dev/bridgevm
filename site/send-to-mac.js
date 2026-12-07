@@ -6,9 +6,9 @@ if (send && navigator.share) {
     event.preventDefault();
     try {
       await navigator.share({
-        title: "BridgeVM v0.1.1 for Mac",
-        text: "Download BridgeVM v0.1.1 on your Mac (Apple silicon, macOS 15 or later).",
-        url: "https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.1",
+        title: "BridgeVM v0.1.2 for Mac",
+        text: "Download BridgeVM v0.1.2 on your Mac (Apple silicon, macOS 15 or later).",
+        url: "https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2",
       });
     } catch (error) {
       if (error.name !== "AbortError") location.href = send.href;

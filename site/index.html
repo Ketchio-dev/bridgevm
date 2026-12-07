@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#b42121">
-    <meta name="description" content="BridgeVM runs Windows 11 Arm on Apple silicon with its own open-source engine on Hypervisor.framework, not QEMU. Download General Preview v0.1.1.">
+    <meta name="description" content="BridgeVM runs Windows 11 Arm on Apple silicon with its own open-source engine on Hypervisor.framework, not QEMU. Download General Preview v0.1.2.">
     <meta property="og:title" content="BridgeVM: Windows 11 Arm on a new open-source engine">
-    <meta property="og:description" content="A free Mac app for Apple silicon. Built on Hypervisor.framework, not QEMU. Download General Preview v0.1.1.">
+    <meta property="og:description" content="A free Mac app for Apple silicon. Built on Hypervisor.framework, not QEMU. Download General Preview v0.1.2.">
     <title>BridgeVM: Windows 11 Arm on a new open-source engine</title>
     <link rel="icon" href="mark.svg" type="image/svg+xml">
     <link rel="preload" href="fonts/Overpass-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -29,9 +29,9 @@
         <h1><span class="nowrap">Windows 11 Arm</span> on a new <span class="nowrap">open-source</span> engine.</h1>
         <p class="sub">A free Mac app for Apple silicon. Built on Hypervisor.framework, not QEMU.</p>
         <div class="get">
-          <a class="button download" aria-describedby="download-details" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.1/BridgeVM-v0.1.1.dmg">Download v0.1.1</a>
-          <a class="button send" href="mailto:?subject=BridgeVM%20v0.1.1%20for%20Mac&amp;body=Download%20BridgeVM%20v0.1.1%20on%20your%20Mac%20%28Apple%20silicon%2C%20macOS%2015%20or%20later%29%3A%20https%3A%2F%2Fgithub.com%2FKetchio-dev%2Fbridgevm%2Freleases%2Ftag%2Fv0.1.1">Send the download to your Mac</a>
-          <p id="download-details"><code>BridgeVM-v0.1.1.dmg</code>, 17.5 MiB, macOS 15+, ad-hoc signed, not notarized. <a href="install-v0.1.1.html">Check the download</a></p>
+          <a class="button download" aria-describedby="download-details" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg">Download v0.1.2</a>
+          <a class="button send" href="mailto:?subject=BridgeVM%20v0.1.2%20for%20Mac&amp;body=Download%20BridgeVM%20v0.1.2%20on%20your%20Mac%20%28Apple%20silicon%2C%20macOS%2015%20or%20later%29%3A%20https%3A%2F%2Fgithub.com%2FKetchio-dev%2Fbridgevm%2Freleases%2Ftag%2Fv0.1.2">Send the download to your Mac</a>
+          <p id="download-details"><code>BridgeVM-v0.1.2.dmg</code>, 17.5 MiB, macOS 15+, ad-hoc signed, not notarized. <a href="install-v0.1.2.html">Check the download</a></p>
         </div>
       </div>
     </header>
@@ -71,14 +71,14 @@
               <li>Drivers download from Red Hat during setup</li>
               <li>Allow about 64 GiB</li>
             </ul>
-            <p class="more"><a href="setup-v0.1.1.html">Setup steps</a></p>
+            <p class="more"><a href="setup-v0.1.2.html">Setup steps</a></p>
           </div>
         </div>
       </section>
 
       <section class="screen" aria-labelledby="works-title">
         <div class="wrap">
-          <h2 id="works-title">What works in v0.1.1.</h2>
+          <h2 id="works-title">What works in v0.1.2.</h2>
           <ul class="works">
             <li>Shared folder</li>
             <li>Clipboard text, both ways</li>
@@ -102,13 +102,13 @@
           </ul>
           <details>
             <summary>Engineering details</summary>
-            <p>State: Engineering Preview, released as General Preview v0.1.1 on December 5, 2026.</p>
+            <p>State: Engineering Preview, released as General Preview v0.1.2 on December 7, 2026.</p>
             <p id="engine-summary" lang="en">Runs an installed Windows 11 Arm desktop on BridgeVM&#x27;s own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows, snapshots and window Coherence verbs. 3D acceleration is excluded from General Preview and v1; release-blocking evidence remains open and known defects are disclosed below.</p>
             <ul>
               <li>Hardware tests saw uneven display updates and audio stutter, and neither has been measured as fixed.</li>
               <li>ISO setup and disk import on a clean Mac are still being validated.</li>
               <li>During ISO setup BridgeVM can fetch the signed ARM64 Red Hat virtio-win drivers and checks their pinned SHA-256. BridgeVM does not redistribute these drivers.</li>
-              <li>Also in this build, not yet release-verified: clipboard images and Finder files, file drop, Print to Mac, Windows links on the Mac, port forwards, the microphone, pause and resume, Duplicate, Expand disk and Move.</li>
+              <li>Also in this build, not yet release-verified: clipboard images and Finder files, file drop, Print to Mac, Windows links on the Mac, port forwards, the microphone, pause and resume, Duplicate, Expand Disk and Move.</li>
             </ul>
             <p class="more"><a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md#known-limitations">Known limitations</a> <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/LICENSE">Apache 2.0 licence</a></p>
           </details>
@@ -120,10 +120,10 @@
       <div class="wrap">
         <h2>Try it on your Mac.</h2>
         <div class="get">
-          <a class="button" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.1/BridgeVM-v0.1.1.dmg">Download v0.1.1</a>
-          <p><code>BridgeVM-v0.1.1.dmg</code>, 17.5 MiB, macOS 15+</p>
+          <a class="button" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg">Download v0.1.2</a>
+          <p><code>BridgeVM-v0.1.2.dmg</code>, 17.5 MiB, macOS 15+</p>
         </div>
-        <p class="foot"><span>Free and open source, Apache 2.0.</span> <a href="https://github.com/Ketchio-dev/bridgevm">Source on GitHub</a> <a href="install-v0.1.1.html">Install guide</a> <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#build-the-current-source">Build from source</a></p>
+        <p class="foot"><span>Free and open source, Apache 2.0.</span> <a href="https://github.com/Ketchio-dev/bridgevm">Source on GitHub</a> <a href="install-v0.1.2.html">Install guide</a> <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#build-the-current-source">Build from source</a></p>
       </div>
     </footer>
   </body>
