@@ -32,8 +32,9 @@ enum HvfAppUIScenario {
             }
             for field in ["iso", "guest-payload", "guest-manifest"] {
                 let identifier = "bridgevm.create.windows.\(field).selection"
-                guard let element = try HvfAppUIAccessibility.find(identifier, in: sheetContent),
-                      element.accessibilityValue() as? String == ""
+                // The driver rows sit in a collapsed group, absent until it opens: nothing chosen.
+                let element = try HvfAppUIAccessibility.find(identifier, in: sheetContent)
+                guard element.map({ $0.accessibilityValue() as? String == "" }) ?? (field != "iso")
                 else { throw HvfAppUIError.refused("Creation capture requires empty source selections") }
             }
             try capture.capture(sheetContent, name: "create-sheet")

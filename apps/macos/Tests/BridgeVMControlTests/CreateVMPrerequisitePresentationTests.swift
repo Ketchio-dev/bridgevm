@@ -16,7 +16,7 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         try withLibrary { library in
             for (mode, hint): (CreateVMSheet.Mode, String) in [
                 (.windowsHVF, "Choose the Windows disk to continue."),
-                (.windowsHVFInstall, "Choose the Windows 11 for Arm ISO to continue."),
+                (.windowsHVFInstall, "Choose a Windows 11 Arm ISO to continue."),
             ] {
                 let sheet = CreateVMSheet(library: library, mode: mode)
                 let footer = try footer(of: sheet)
@@ -33,7 +33,17 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         try withLibrary { library in
             let footer = try footer(of: CreateVMSheet(library: library, isoPath: "Windows.iso"))
             XCTAssertFalse(footer.canCreate)
-            XCTAssertEqual(footer.hint, "Choose Download Drivers, or your driver folder and its manifest, to continue.")
+            XCTAssertEqual(footer.hint, "Choose Download Drivers to continue.")
+        }
+    }
+
+    /// The sheet asked for a Windows 11 Arm ISO and never said where to get one.
+    func testInstallFieldsLinkToMicrosoftsWindowsISODownload() throws {
+        try withLibrary { library in
+            let sheet = CreateVMSheet(library: library, mode: .windowsHVFInstall)
+            let fields = try XCTUnwrap(values(CreateWindowsInstallFields.self, in: sheet.body).first)
+            XCTAssertTrue(values(URL.self, in: fields.body).contains(
+                URL(string: "https://www.microsoft.com/en-us/software-download/windows11arm64")!))
         }
     }
 

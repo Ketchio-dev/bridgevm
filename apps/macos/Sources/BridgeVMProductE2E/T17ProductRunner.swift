@@ -110,8 +110,7 @@ final class T17ProductRunner {
         try ui.press("bridgevm.create.windows.install", timeout: 10)
         try ui.setText(request.vmName, identifier: "bridgevm.create.name", timeout: 10)
         try ui.choose(path: request.isoPath, from: "bridgevm.create.windows.iso", timeout: 15)
-        try ui.choose(path: request.guestPayloadPath, from: "bridgevm.create.windows.guest-payload", timeout: 15)
-        try ui.choose(path: request.guestPayloadManifestPath, from: "bridgevm.create.windows.guest-manifest", timeout: 15)
+        try T17OwnDriverChoice.choose(folder: request.guestPayloadPath, manifest: request.guestPayloadManifestPath, ui: ui)
         try ui.press("bridgevm.create.commit", timeout: 15)
         try ui.waitFor("bridgevm.windows.install.view", timeout: 60)
     }

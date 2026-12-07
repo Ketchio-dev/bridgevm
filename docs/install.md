@@ -111,9 +111,11 @@ block on current macOS, so the Settings route is the real one.
 ### Install Windows from an ISO
 
 1. Choose **Install Windows**, then **Choose ISO…** and select your Windows 11
-   Arm ISO.
+   Arm ISO. If you do not have one yet, **Download from Microsoft** next to
+   **Windows 11 Arm ISO** opens Microsoft’s Windows 11 Arm64 download page.
 2. Keep the name “Windows 11” in **Name (required)** or type another. Choose
-   **Download Drivers** or select your own driver folder and its manifest.
+   **Download Drivers**, or open **Use drivers you already have** and select
+   your own driver folder and its manifest.
 3. Choose **Create**. In the new VM’s detail view, choose **Start Installation**.
    The view shows the elapsed time and the steps **Check files**, **Prepare
    media**, **Install Windows** and **Save VM**.

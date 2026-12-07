@@ -75,4 +75,20 @@ final class CreateVMDriverSelectionTests: XCTestCase {
         XCTAssertEqual(selection.manifestPath, automatic.manifestPath)
         XCTAssertTrue(selection.ready)
     }
+
+    /// The own-driver rows start collapsed; a failed download or a path the user chose opens them.
+    func testOwnDriverRowsOpenAfterAFailedDownloadOrAChosenPath() {
+        var selection = CreateVMDriverSelection()
+        XCTAssertFalse(selection.showsOwnDrivers)
+        XCTAssertTrue(selection.beginFetch())
+        selection.finishFetch(.success(automatic))
+        XCTAssertFalse(selection.showsOwnDrivers, "A successful download keeps them collapsed")
+        XCTAssertTrue(selection.beginFetch())
+        selection.finishFetch(.failure(failure))
+        XCTAssertTrue(selection.showsOwnDrivers)
+
+        var chosen = CreateVMDriverSelection()
+        chosen.chooseManifest("manifest.tsv")
+        XCTAssertTrue(chosen.showsOwnDrivers)
+    }
 }

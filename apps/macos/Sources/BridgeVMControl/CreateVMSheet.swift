@@ -104,7 +104,7 @@ struct CreateVMSheet: View {
                 Text("The imported VM uses the standard display with 3D acceleration off.")
                     .font(.caption).foregroundColor(.secondary)
             } else {
-                CreateWindowsInstallFields(isoPath: isoPath, drivers: drivers, pickISO: pickISO,
+                CreateWindowsInstallFields(isoPath: isoPath, drivers: $drivers, pickISO: pickISO,
                     pickGuestPayload: pickGuestPayload, pickGuestPayloadManifest: pickGuestPayloadManifest,
                     fetchDrivers: fetchGuestDrivers)
             }
@@ -210,11 +210,11 @@ struct CreateVMSheet: View {
         case .windowsHVF where hvfTargetPath.isEmpty:
             return "Choose the Windows disk to continue."
         case .windowsHVFInstall where isoPath.isEmpty:
-            return "Choose the Windows 11 for Arm ISO to continue."
+            return "Choose a Windows 11 Arm ISO to continue."
         case .windowsHVFInstall where drivers.status == .preparing:
             return nil // the drivers section shows its progress
         case .windowsHVFInstall where !drivers.ready:
-            return "Choose Download Drivers, or your driver folder and its manifest, to continue."
+            return "Choose Download Drivers to continue."
         default:
             return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? CreateVMCreationFooter.nameHint : nil
         }
