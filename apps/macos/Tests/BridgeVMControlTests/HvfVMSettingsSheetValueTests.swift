@@ -11,6 +11,22 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         return mirror.children.flatMap { values(type, in: $0.value) }
     }
 
+    /// The form as text in order; this module's views placed directly in it are shown by their bodies.
+    private func formText(_ value: Any) -> String {
+        let name = String(reflecting: type(of: value)), mirror = Mirror(reflecting: value)
+        var text = ""
+        if name.hasPrefix("SwiftUI.Section<") {
+            dump(value, to: &text)
+        } else if name.hasPrefix("BridgeVMControl."), let view = value as? any View {
+            dump(body(of: view), to: &text)
+        } else if mirror.displayStyle != .class {
+            text = mirror.children.map { formText($0.value) }.joined()
+        }
+        return text
+    }
+
+    private func body<V: View>(of view: V) -> Any { view.body }
+
     private func assertMoved<T>(_ type: T.Type, sheet: Any, advanced: Any,
                                 file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(values(type, in: sheet).count, 1, "one \(type) in settings", file: file, line: line)
@@ -67,6 +83,25 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         assertMoved(HvfMicrophoneToggle.self, sheet: sheet, advanced: advanced)
         assertMoved(HvfDurableDiskWritesToggle.self, sheet: sheet, advanced: advanced)
         assertMoved(HvfWindowsSnapshotCard.self, sheet: sheet, advanced: advanced)
+    }
+
+    /// This VM's rows come first; the two app-wide preferences follow under one "All VMs" header
+    /// instead of sitting between them, each with a caption that says "Applies to all VMs."
+    func testAppWidePreferencesFollowThisVMsRowsUnderOneAllVMsHeader() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library()
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let text = formText(HvfVMSettingsSheet(session: session).settingsForm)
+        XCTAssertFalse(text.contains("Applies to all VMs"), "the section header says it once")
+        XCTAssertTrue(text.contains("\"The display can still turn off, and closing the lid still puts the Mac to sleep.\""))
+        let rows = ["VM name", "Start this VM when BridgeVM opens", "All VMs",
+                    "Keep Mac awake while Windows is running or installing", "When the VM window closes"]
+        let found = rows.map { text.range(of: "\"\($0)\"")?.lowerBound }
+        XCTAssertEqual(found.map { $0 != nil }, rows.map { _ in true }, "\(rows)")
+        let order = found.compactMap { $0 }
+        XCTAssertEqual(order, order.sorted(), "this VM's rows, then the All VMs header, then the app-wide rows")
     }
 
     func testAutoStartUsesExistingRegistrationSavePath() throws {

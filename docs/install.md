@@ -120,8 +120,8 @@ block on current macOS, so the Settings route is the real one.
    The view shows the elapsed time and the steps **Check files**, **Prepare
    media**, **Install Windows** and **Save VM**.
 4. Leave the Mac awake until installation finishes. **Keep Mac awake while
-   Windows is running or installing** (on by default, in a VM’s **Settings** →
-   **General**) prevents idle sleep during installation.
+   Windows is running or installing** (on by default, in any VM’s **Settings**
+   under **All VMs**) prevents idle sleep during installation.
 5. When installation finishes, choose **Start**. Finish Windows
    setup and sign in in the VM window. BridgeVM then connects to Windows.
 
