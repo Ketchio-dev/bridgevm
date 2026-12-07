@@ -76,6 +76,17 @@ final class HvfAppWindowsModelTests: XCTestCase {
         XCTAssertNil(HvfAppWindows.verb(for: .deminiaturize, on: shown))
     }
 
+    /// `move=<hwnd>,<x>,<y>,<w>,<h>` tokens; none, or one that does not read, means list again.
+    func testMovesInChangedNotice() {
+        let moves = HvfAppWindows.moves(in: "BVAGENT WINCHANGED at=1 move=42,-8,20,300,200 later=x move=43,0,0,10,10\r")
+        XCTAssertEqual(moves.map { $0.id }, ["42", "43"])
+        XCTAssertEqual(moves.map { $0.frame }, [CGRect(x: -8, y: 20, width: 300, height: 200), CGRect(x: 0, y: 0, width: 10, height: 10)])
+        XCTAssertTrue(HvfAppWindows.moves(in: "BVAGENT WINCHANGED at=1").isEmpty)
+        for bad in ["move=42,1,2,3", "move=42,1,2,0,4", "move=x,1,2,3,4", "move=42,1,2,3,4,5", "move=0,1,2,3,4"] {
+            XCTAssertTrue(HvfAppWindows.moves(in: "BVAGENT WINCHANGED at=1 move=43,0,0,10,10 " + bad).isEmpty, bad)
+        }
+    }
+
     func testChangedNoticeMatcher() {
         XCTAssertTrue(HvfAppWindows.isChangedNotice("BVAGENT WINCHANGED"))
         XCTAssertTrue(HvfAppWindows.isChangedNotice("BVAGENT WINCHANGED\r"))

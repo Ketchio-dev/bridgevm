@@ -47,8 +47,9 @@ grep -q 'line == "WINEND"' "$CHANNEL/window_protocol.rs" || fail "channel no lon
 # agent loop that every other verb shares.
 grep -q 'PostMessage(\$hw, 0x10' "$AGENT" || fail "WINCLOSE no longer posts WM_CLOSE"
 # WINCHANGED: window events are hooked in compiled C# on a thread of its own (BvWinWatch, in the
-# BvClipWatch source), Read-Line writes the notice between replies, and the host prints it for the app.
-grep -q 'SetWinEventHook' "$AGENT" && grep -Fq "Write-Line \$handle 'WINCHANGED' 'WINCHANGED'" "$AGENT" || fail "WINCHANGED must come from the compiled window watch through Read-Line"
+# BvClipWatch source), Read-Line writes the notice (with move= tokens when windows only moved) between replies,
+# and the host prints it for the app with the agent's tokens.
+grep -q 'SetWinEventHook' "$AGENT" && grep -Fq '[BridgeVM.BvWinWatch]::TakeNotice()' "$AGENT" && grep -Fq "Write-Line \$handle \$notice 'WINCHANGED'" "$AGENT" || fail "WINCHANGED must come from the compiled window watch through Read-Line"
 grep -q 'BVAGENT WINCHANGED at=' "$CHANNEL/window_protocol.rs" && grep -q 'windows_changed(line)' "$CHANNEL/resident_service.rs" || fail "host no longer prints WINCHANGED for the app"
 
 [[ $status -eq 0 ]] && echo "hvf windows coherence protocol: PASS"
