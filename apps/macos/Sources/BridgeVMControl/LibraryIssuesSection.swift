@@ -39,7 +39,7 @@ struct LibraryIssuesSection: View {
                 }
                 .help(issue.path)
             }
-            Button("Show all warnings…") { showingAll = true }
+            Button("Show All Warnings") { showingAll = true }
                 .accessibilityIdentifier("bridgevm.library.issues.show-all")
         }
     }

@@ -72,7 +72,7 @@ struct HvfPauseMenuItem: View {
         let paused = session.pause.showsResume
         if paused || session.pauseAvailable {
             Button { session.togglePause() } label: {
-                Label(paused ? "Resume" : "Pause VM", systemImage: paused ? "play.fill" : "pause.fill")
+                Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
             }
             .accessibilityIdentifier("bridgevm.library.vm.pause")
         }

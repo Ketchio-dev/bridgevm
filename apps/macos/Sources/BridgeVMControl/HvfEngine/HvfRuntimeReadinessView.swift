@@ -23,7 +23,7 @@ struct HvfRuntimeReadinessView: View {
             Button {
                 model.request(configuration: configuration, repoRoot: repoRoot, force: true)
             } label: {
-                Label("Refresh readiness", systemImage: "arrow.clockwise")
+                Label("Refresh Readiness", systemImage: "arrow.clockwise")
             }
             .disabled(model.isChecking)
             .accessibilityIdentifier("bridgevm.windows.runtime.readiness.refresh")

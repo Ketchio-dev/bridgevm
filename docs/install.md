@@ -159,7 +159,7 @@ restored file against its original SHA-256 before preparing Windows.
 
 1. Choose **Import an existing disk**. Keep the prefilled name “Windows 11”
    under **Name in library** or enter a different name.
-2. Beside **Windows disk**, click **Choose or drop file…** and select the
+2. Beside **Windows disk**, click **Choose or Drop File…** and select the
    installed Windows 11 Arm disk. If you have its matching UEFI variables file,
    open **Keep BitLocker and boot settings from the original VM** and select it
    under **UEFI variables file (optional)**. While **Import** is greyed out, the
@@ -212,7 +212,7 @@ drop on the VM window are copied to the Windows desktop.
 The General Preview bundles no Windows driver and accepts no graphics-driver
 package at creation; Windows is created with the standard display and 3D
 acceleration off. Once Windows runs and BridgeVM is connected, open **Settings**
-→ **Display** and choose **Install display driver**, or choose **Install Driver** in
+→ **Display** and choose **Install Display Driver**, or choose **Install Driver** in
 the notice over the Windows display. Windows downloads the Microsoft-signed Red Hat
 virtio-win display driver itself (about 95 MB). Then choose **Restart Now** in
 the notice, or shut down the VM and start it again. Restarting Windows inside

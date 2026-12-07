@@ -30,7 +30,8 @@ struct HvfForceStopControl<Content: View>: View {
                     .accessibilityIdentifier(identifier + ".ask-again")
             }
             if session.forceStopTarget != nil {
-                Button("Force Stop", role: .destructive) {
+                // It asks first (confirmationDialog below), hence the ellipsis; the dialog's own button does not.
+                Button("Force Stop…", role: .destructive) {
                     guard let target = session.forceStopTarget else { return }
                     capturedTarget = target; confirming = true
                 }

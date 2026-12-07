@@ -39,7 +39,7 @@ struct HvfAllVMsSettings: View {
             Text("The display can still turn off, and closing the lid still puts the Mac to sleep.")
                 .font(.caption).foregroundStyle(.secondary)
             Picker("When the VM window closes", selection: $closeChoice) {
-                Text("Ask each time").tag("")
+                Text("Ask Each Time").tag("")
                 ForEach([ControlDisplayCloseChoice.background, .pause, .shutdown], id: \.rawValue) {
                     Text($0.title).tag($0.rawValue)
                 }

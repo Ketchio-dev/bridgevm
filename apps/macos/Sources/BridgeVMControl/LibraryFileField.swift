@@ -54,7 +54,7 @@ struct LibraryFileField: View {
     }
 
     static func chooseTitle(directory: Bool) -> String {
-        directory ? "Choose or drop folder…" : "Choose or drop file…"
+        directory ? "Choose or Drop Folder…" : "Choose or Drop File…"
     }
 
     /// The visible title without its ellipsis, then what the field is for.
