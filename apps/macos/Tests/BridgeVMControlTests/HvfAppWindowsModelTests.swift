@@ -23,6 +23,19 @@ final class HvfAppWindowsModelTests: XCTestCase {
         XCTAssertEqual(HvfAppWindows.changes(from: [], to: [calc, mail]), [.open(mail), .open(calc)])
     }
 
+    /// AppKit moves a child window with its parent, Windows does not: an owned window is put back when its owner
+    /// moves. Owners open first, and a window that becomes owned is made again as a child.
+    func testOwnedWindowsFollowTheirOwners() {
+        let notepad = window("1", 0, 0, "Notepad"), movedNotepad = window("1", 40, 0, "Notepad")
+        let find = HvfAppWindow(id: "2", guestFrame: CGRect(x: 500, y: 100, width: 300, height: 150), title: "Find",
+                                owner: "1")
+        XCTAssertEqual(HvfAppWindows.changes(from: [find, notepad], to: [find, movedNotepad]),
+                       [.update(movedNotepad), .update(find)])
+        XCTAssertEqual(HvfAppWindows.changes(from: [], to: [notepad, find]), [.open(notepad), .open(find)])
+        let unowned = HvfAppWindow(id: "2", guestFrame: find.guestFrame, title: "Find")
+        XCTAssertEqual(HvfAppWindows.changes(from: [unowned, notepad], to: [find, notepad]), [.close(id: "2"), .open(find)])
+    }
+
     /// Until records carry `min=1`, Windows' parking spot for a minimized window says it.
     func testRecordMapsToAppWindow() throws {
         let title = Data("Notepad".utf8).base64EncodedString()

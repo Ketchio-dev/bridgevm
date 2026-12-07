@@ -22,6 +22,17 @@ Assert-True ($lines[1] -ceq ('WIN 43 7 -10 20 300 180 ' + $encoded)) 'Unicode by
 Assert-True (@(ConvertTo-BvWindowInventoryLines -Rows @()).Count -eq 0) 'Empty inventory failed'
 $extras = New-Row '44'; $extras | Add-Member Minimized $true; $extras | Add-Member Foreground $true; $extras | Add-Member Exe 'notepad.exe'
 Assert-True (@(ConvertTo-BvWindowInventoryLines -Rows @($extras))[0] -ceq 'WIN 44 7 -10 20 300 180 b25l min=1 fg=1 exe=bm90ZXBhZC5leGU=') 'Optional tokens changed'
+# A dialog names the app window it belongs to; a menu or drop-down list is a popup of it too.
+$dialog = New-Row '45'; $dialog | Add-Member Owner '42'
+$menu = New-Row '46'; $menu | Add-Member Owner '42'; $menu | Add-Member Popup $true
+$owned = @(ConvertTo-BvWindowInventoryLines -Rows @($menu, $dialog, $first))
+Assert-True ($owned[0] -ceq 'WIN 46 7 -10 20 300 180 b25l own=42 pop=1') 'Popup tokens changed'
+Assert-True ($owned[1] -ceq 'WIN 45 7 -10 20 300 180 b25l own=42') 'Owner token changed'
+Assert-True ($owned[2] -ceq $lines[0]) 'An app window row changed'
+foreach ($owner in @('0', '01', '42 43', '-1')) {
+    $bad = New-Row '47'; $bad | Add-Member Owner $owner
+    Expect-Rejected @($first, $bad)
+}
 Expect-Rejected $null
 Expect-Rejected @($first, $first)
 foreach ($handle in @('0', '-1', '01', '18446744073709551616', '42 43')) {

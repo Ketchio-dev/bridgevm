@@ -1,8 +1,8 @@
 //! Reply framing for the guest-window control verbs (the app windows mode).
 //!
 //! `WINLIST` rows are `WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>` in z-order, front first,
-//! optionally followed by `key=value` tokens (`min=1`, `fg=1`, `exe=<b64>`) that readers ignore
-//! when they do not know them. The mutations (`WINBOUNDS`, `WINFOCUS`, `WINCLOSE`, `WINMIN`,
+//! optionally followed by `key=value` tokens (`min=1`, `fg=1`, `exe=<b64>`, and `own=<hwnd>` with
+//! `pop=1` for owned windows and popups) that readers ignore when they do not know them. The mutations (`WINBOUNDS`, `WINFOCUS`, `WINCLOSE`, `WINMIN`,
 //! `WINRESTORE`, `SHELLBAR`, `WINWATCH`) answer `OK <verb>` or `ERR <verb>`. While `WINWATCH on`
 //! holds, the agent writes `WINCHANGED` between replies, at most one per 50 ms; it is printed for
 //! the app as `BVAGENT WINCHANGED at=<unix_ms>`.

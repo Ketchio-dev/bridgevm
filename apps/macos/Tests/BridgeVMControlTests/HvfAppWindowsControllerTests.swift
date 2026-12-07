@@ -9,12 +9,13 @@ final class HvfAppWindowsControllerTests: XCTestCase {
     private final class FakeWindow: HvfAppMacWindow {
         var window: HvfAppWindow
         var frame: CGRect
+        let owner: FakeWindow? // the window it is a child of
         var closed = false
         var behind: String? // the window it was last ordered behind
         var activations = 0
         let act: @MainActor (HvfAppWindowAction) -> Void
-        init(window: HvfAppWindow, frame: CGRect, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
-            self.window = window; self.frame = frame; self.act = act
+        init(window: HvfAppWindow, frame: CGRect, owner: FakeWindow?, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
+            self.window = window; self.frame = frame; self.owner = owner; self.act = act
         }
         func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
@@ -24,9 +25,9 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
     private final class FakeFactory: HvfAppWindowFactory {
         var made: [FakeWindow] = []
-        func makeWindow(for window: HvfAppWindow, frame: CGRect,
+        func makeWindow(for window: HvfAppWindow, frame: CGRect, owner: (any HvfAppMacWindow)?,
                         act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
-            let fake = FakeWindow(window: window, frame: frame, act: act)
+            let fake = FakeWindow(window: window, frame: frame, owner: owner as? FakeWindow, act: act)
             made.append(fake)
             return fake
         }
@@ -91,12 +92,13 @@ final class HvfAppWindowsControllerTests: XCTestCase {
             session.poll()
         }
 
-        /// The guest answers the last WINLIST; each window is `hwnd x y w h title`.
-        func answer(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil) throws {
+        /// The guest answers the last WINLIST; each window is `hwnd x y w h title`, with `tokens` after some.
+        func answer(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil,
+                    tokens: [String: String] = [:]) throws {
             let command = try XCTUnwrap(lists.last)
             let records = windows.map { id, x, y, w, h, title in
                 "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())"
-                    + (id == foreground ? " fg=1" : "") + "\n"
+                    + (id == foreground ? " fg=1" : "") + (tokens[id].map { " " + $0 } ?? "") + "\n"
             }
             try log(records.joined() + "BVAGENT \(command) WINEND\n")
         }
@@ -195,6 +197,36 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")], foreground: "43")
         XCTAssertEqual([mail.activations, word.activations], [1, 1])
         XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "following Windows sends no WINFOCUS back")
+        rig.controller.leave()
+    }
+
+    /// Save As (owned by Notepad) and a menu (a popup of it) open as children of Notepad's Mac window, and close with it.
+    func testOwnedWindowsAreChildrenOfTheirOwnersAndCloseWithThem() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("46", 10, 30, 100, 100, "ComboLBox"), ("44", 600, 30, 200, 120, "#32768"),
+                        ("43", 100, 80, 500, 400, "Save As"), ("42", 0, 0, 640, 480, "Notepad")],
+                       foreground: "43", tokens: ["46": "own=42 pop=1", "44": "own=42 pop=1", "43": "own=42"])
+        XCTAssertNil(rig.factory.window("46"), "a popup inside its owner is already in the owner's crop")
+        let notepad = try XCTUnwrap(rig.factory.window("42"))
+        let saveAs = try XCTUnwrap(rig.factory.window("43")), menu = try XCTUnwrap(rig.factory.window("44"))
+        XCTAssertNil(notepad.owner)
+        XCTAssertTrue(saveAs.owner === notepad, "the dialog is a child of its owner's Mac window")
+        XCTAssertTrue(menu.owner === notepad)
+        XCTAssertEqual([saveAs.window.popup, menu.window.popup], [false, true])
+        XCTAssertEqual(saveAs.frame, CGRect(x: 100, y: 395, width: 500, height: 400), "its own crop")
+        XCTAssertEqual(saveAs.activations, 1, "Windows' foreground dialog becomes the key window")
+        XCTAssertNil(saveAs.behind, "a child is not restacked as a top-level window")
+        let sent = rig.agent.count
+        saveAs.act(.becameKey)
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINFOCUS 43"])
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 100, 80, 500, 400, "Save As"), ("45", 50, 50, 640, 480, "Word")],
+                       tokens: ["43": "own=42"])
+        XCTAssertTrue(notepad.closed && menu.closed)
+        XCTAssertTrue(saveAs.closed, "it closes with its owner")
+        XCTAssertEqual(rig.factory.made.count, 4, "not made again without its owner")
         rig.controller.leave()
     }
 

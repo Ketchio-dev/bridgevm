@@ -1,7 +1,8 @@
 #if canImport(AppKit)
 import AppKit
 
-/// App Windows' real Mac windows: a borderless window per guest window, showing its crop of the session's frames.
+/// App Windows' real Mac windows: a borderless window per guest window, showing its crop of the session's frames;
+/// an owned window or popup is a child window of its owner's.
 /// Windows draws the title bar, buttons and frame inside the crop, so moving, resizing and closing happen there;
 /// the Mac window follows the next window list.
 @MainActor
@@ -10,9 +11,10 @@ final class HvfAppWindowsFactory: HvfAppWindowFactory {
 
     init(session: HvfEngineSession) { self.session = session }
 
-    func makeWindow(for window: HvfAppWindow, frame: CGRect,
+    func makeWindow(for window: HvfAppWindow, frame: CGRect, owner: (any HvfAppMacWindow)?,
                     act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
-        HvfAppMacNSWindow(session: session, window: window, frame: frame, act: act)
+        HvfAppMacNSWindow(session: session, window: window, frame: frame, parent: (owner as? HvfAppMacNSWindow)?.window,
+                          act: act)
     }
 }
 
@@ -30,11 +32,15 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
 
-    init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect,
+    /// An owned window or popup is a child of `parent`, its owner's window, and is not miniaturized on its own.
+    init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect, parent: NSWindow?,
          act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
         self.act = act
-        window = HvfAppBorderlessWindow(contentRect: Self.placed(frame, guest), styleMask: [.borderless, .miniaturizable],
-                                        backing: .buffered, defer: false)
+        let rect = Self.placed(frame, guest)
+        let style: NSWindow.StyleMask = parent == nil ? [.borderless, .miniaturizable] : .borderless
+        // A popup (a menu, a drop-down list) is a plain borderless window, never key: the keyboard stays with its owner.
+        window = guest.popup ? NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+            : HvfAppBorderlessWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         // Always a crop: a view without one would ask the guest to take its size.
         let crop = guest.minimized ? CGRect(x: 0, y: 0, width: 800, height: 600) : guest.guestFrame
         view = session.map { FBLayerView(session: $0, crop: crop) }
@@ -42,22 +48,24 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window.title = guest.title
         window.isReleasedWhenClosed = false
         window.hasShadow = true
-        window.collectionBehavior = [.managed, .participatesInCycle, .fullScreenNone]
+        let cycle: NSWindow.CollectionBehavior = guest.popup ? .ignoresCycle : .participatesInCycle
+        window.collectionBehavior = [.managed, cycle, .fullScreenNone]
         window.delegate = self
         if let view {
             window.contentView = view
             window.initialFirstResponder = view
         }
         window.orderFront(nil)
-        // Borderless windows are not listed in the Window menu on their own.
-        NSApp.addWindowsItem(window, title: guest.title, filename: false)
+        parent?.addChildWindow(window, ordered: .above)
+        // Borderless windows are not listed in the Window menu on their own; popups are not listed.
+        if !guest.popup { NSApp.addWindowsItem(window, title: guest.title, filename: false) }
         if guest.minimized { follow { window.miniaturize(nil) } }
     }
 
     func update(_ guest: HvfAppWindow, frame: CGRect) {
         if window.title != guest.title {
             window.title = guest.title
-            NSApp.changeWindowsItem(window, title: guest.title, filename: false)
+            if !guest.popup { NSApp.changeWindowsItem(window, title: guest.title, filename: false) }
         }
         if guest.minimized {
             if !window.isMiniaturized { follow { window.miniaturize(nil) } }
@@ -79,6 +87,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     }
 
     func close() {
+        window.parent?.removeChildWindow(window)
         NSApp.removeWindowsItem(window)
         view?.teardown()
         window.delegate = nil

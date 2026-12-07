@@ -41,15 +41,36 @@ enum HvfAppWindows {
         }
     }
 
+    /// The listed windows that get a Mac window, in the list's order: every top-level window, and an owned window or
+    /// popup while its owner is listed and not minimized. A popup entirely inside its owner needs none: the owner's
+    /// crop already shows it.
+    static func shown(_ records: [GuestWindowRecord]) -> [HvfAppWindow] {
+        let all = records.map(HvfAppWindow.init)
+        let owners = Dictionary(all.filter { $0.owner == nil && !$0.minimized }.map { ($0.id, $0.guestFrame) },
+                                uniquingKeysWith: { first, _ in first })
+        return all.filter { window in
+            guard let owner = window.owner else { return true }
+            guard let ownerFrame = owners[owner], !window.minimized else { return false }
+            return !(window.popup && ownerFrame.contains(window.guestFrame))
+        }
+    }
+
     /// What the Mac windows do to follow a new list: close the gone, then open the new and update the moved,
     /// renamed, minimized or restored from back to front (the list is front first), so the front one ends on top.
+    /// Top-level windows go first, so an owned window's owner has its Mac window.
     static func changes(from old: [HvfAppWindow], to new: [HvfAppWindow]) -> [HvfAppWindowsChange] {
         let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let listed = Set(new.map(\.id))
         var changes: [HvfAppWindowsChange] = old.filter { !listed.contains($0.id) }.map { .close(id: $0.id) }
-        for window in new.reversed() {
+        // AppKit moves a child window with its parent; Windows leaves an owned window where it is.
+        let moved = Set(new.filter { (before[$0.id]?.guestFrame ?? $0.guestFrame) != $0.guestFrame }.map(\.id))
+        for window in new.reversed().filter({ $0.owner == nil }) + new.reversed().filter({ $0.owner != nil }) {
             guard let previous = before[window.id] else { changes.append(.open(window)); continue }
-            if previous != window { changes.append(.update(window)) }
+            if previous.owner != window.owner || previous.popup != window.popup {
+                changes += [.close(id: window.id), .open(window)] // a child or a popup from the start
+            } else if previous != window || window.owner.map(moved.contains) == true {
+                changes.append(.update(window))
+            }
         }
         return changes
     }
@@ -65,20 +86,27 @@ struct HvfAppWindow: Equatable {
     var minimized: Bool
     /// Windows' foreground window (`fg=1`): the Mac makes it the key window while BridgeVM is active.
     var foreground: Bool
+    /// The top-level window an owned window or popup belongs to (`own=`): its Mac window is a child of that one's.
+    var owner: String?
+    /// A popup (`pop=1`: a menu, a drop-down list): its Mac window never becomes key, the keyboard stays with the owner.
+    var popup: Bool
 
-    init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false) {
+    init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
+         owner: String? = nil, popup: Bool = false) {
         self.id = id
         self.guestFrame = guestFrame
         self.title = title
         self.minimized = minimized
         self.foreground = foreground
+        self.owner = owner
+        self.popup = popup
     }
 
     /// The list's `min=1`; an older agent's minimized window is parked at -32000,-32000.
     init(_ record: GuestWindowRecord) {
         self.init(id: record.id, guestFrame: CGRect(x: record.x, y: record.y, width: record.width, height: record.height),
                   title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
-                  foreground: record.isForeground)
+                  foreground: record.isForeground, owner: record.owner, popup: record.isPopup)
     }
 }
 

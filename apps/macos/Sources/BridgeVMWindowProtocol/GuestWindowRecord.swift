@@ -17,6 +17,10 @@ public struct GuestWindowRecord: Equatable, Identifiable {
   public let isForeground: Bool
   /// `exe=<b64>`: the process image's file name, such as `notepad.exe`.
   public let exe: String?
+  /// `own=<hwnd>`: the listed app window this one belongs to: it is owned (a dialog, a message box) or a popup.
+  public let owner: String?
+  /// `pop=1`: a popup of `owner` without a caption bar (a menu, a drop-down list); its title may be its class name.
+  public let isPopup: Bool
 
   public init?(protocolLine: String) {
     let parts = protocolLine.split(separator: " ").map(String.init)
@@ -28,8 +32,8 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       HvfGuestWindowValidation.bounds(x: x, y: y, width: width, height: height),
       let title = Self.text(parts[7]), !title.isEmpty
     else { return nil }
-    var isMinimized = false, isForeground = false
-    var exe: String?
+    var isMinimized = false, isForeground = false, isPopup = false
+    var exe: String?, owner: String?
     for token in parts.dropFirst(8) {
       let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
       guard pair.count == 2 else { continue }
@@ -37,6 +41,8 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       case "min": isMinimized = pair[1] == "1"
       case "fg": isForeground = pair[1] == "1"
       case "exe": exe = Self.text(pair[1]).flatMap { $0.isEmpty ? nil : $0 }
+      case "own": owner = HvfGuestWindowValidation.handle(pair[1])
+      case "pop": isPopup = pair[1] == "1"
       default: continue
       }
     }
@@ -50,6 +56,8 @@ public struct GuestWindowRecord: Equatable, Identifiable {
     self.isMinimized = isMinimized
     self.isForeground = isForeground
     self.exe = exe
+    self.owner = owner
+    self.isPopup = isPopup
   }
 
   private static func text(_ base64: String) -> String? {

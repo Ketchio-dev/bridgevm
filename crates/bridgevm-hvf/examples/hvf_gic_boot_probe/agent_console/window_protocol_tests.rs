@@ -28,6 +28,8 @@ fn winlist_rows_keep_optional_trailing_tokens() {
     for record in [
         format!("WIN 42 7 50 60 700 500 {title}"),
         format!("WIN 42 7 50 60 700 500 {title} min=1 fg=1 exe={exe}"),
+        format!("WIN 43 7 90 80 400 300 {title} fg=1 exe={exe} own=42"),
+        format!("WIN 44 7 60 90 200 120 {title} exe={exe} own=42 pop=1"),
         format!("WIN 42 7 50 60 700 500 {title} later=x"),
     ] {
         assert!(valid_window_record(&record), "{record}");

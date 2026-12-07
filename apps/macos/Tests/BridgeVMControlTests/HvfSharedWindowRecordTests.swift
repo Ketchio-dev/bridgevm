@@ -15,6 +15,25 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     XCTAssertFalse(record.isMinimized)
     XCTAssertFalse(record.isForeground)
     XCTAssertNil(record.exe)
+    XCTAssertNil(record.owner)
+    XCTAssertFalse(record.isPopup)
+  }
+
+  /// A dialog names the app window it belongs to; a menu (titled with its class name) is a popup of it too.
+  func testOwnedAndPopupTokens() throws {
+    let dialog = try XCTUnwrap(GuestWindowRecord(
+      protocolLine: "WIN 43 7 100 80 400 300 \(Data("Save As".utf8).base64EncodedString()) fg=1 own=00042"))
+    XCTAssertEqual(dialog.owner, "42")
+    XCTAssertFalse(dialog.isPopup)
+    XCTAssertTrue(dialog.isForeground)
+    let menu = try XCTUnwrap(GuestWindowRecord(
+      protocolLine: "WIN 44 7 10 30 200 120 \(Data("#32768".utf8).base64EncodedString()) own=42 pop=1"))
+    XCTAssertEqual(menu.owner, "42")
+    XCTAssertTrue(menu.isPopup)
+    let odd = try XCTUnwrap(GuestWindowRecord(
+      protocolLine: "WIN 44 7 10 30 200 120 \(Data("#32768".utf8).base64EncodedString()) own=0 pop=0"))
+    XCTAssertNil(odd.owner, "no window has handle 0")
+    XCTAssertFalse(odd.isPopup)
   }
 
   func testOptionalTrailingTokensAreReadAndUnknownOnesIgnored() throws {
