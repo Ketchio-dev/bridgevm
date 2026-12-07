@@ -58,15 +58,26 @@ final class HvfRuntimePaletteTests: XCTestCase {
         }
     }
 
-    /// `runtime`: the Start, Open Display and Shut Down titles listed before the navigation command.
-    private func assertNavigation(_ library: LibraryModel, fixture: Fixture, slug: String, name: String,
-                                  runtime: [String] = []) {
+    /// A VM selection lists only its Start, Open Display and Shut Down (`runtime`), and listing creates no owner.
+    /// Going to the VM is the palette's own Go to <VM>.
+    private func assertCommands(_ library: LibraryModel, fixture: Fixture, slug: String, runtime: [String] = []) {
+        let before = fixture.creations
+        XCTAssertEqual(library.selectedID, slug)
+        XCTAssertEqual(library.selectedPaletteCommands(dismiss: {}).map(\.title), runtime)
+        XCTAssertEqual(fixture.creations, before, "Listing a retained control surface must not create another owner")
+        XCTAssertEqual(fixture.backend.calls, 0)
+        XCTAssertEqual(fixture.processLookups, 0)
+    }
+
+    /// The Advanced Controls selection keeps its navigation command: no Go to lists it.
+    private func assertAdvancedNavigation(_ library: LibraryModel, fixture: Fixture) {
+        let slug = LibraryModel.hvfEngineSelectionID
         let before = fixture.creations
         var dismissals = 0
         XCTAssertEqual(library.selectedID, slug)
         let commands = library.selectedPaletteCommands(dismiss: { dismissals += 1 })
-        let title = "Open Controls for \(name)"
-        XCTAssertEqual(commands.map(\.title), runtime + [title])
+        let title = "Open Controls for Advanced Controls"
+        XCTAssertEqual(commands.map(\.title), [title])
         XCTAssertEqual(fixture.creations, before, "Listing a retained control surface must not create another owner")
         guard let command = commands.last, command.title == title else { return }
         XCTAssertEqual(command.subtitle, "View startup, shutdown and installation controls")
@@ -94,12 +105,12 @@ final class HvfRuntimePaletteTests: XCTestCase {
             let library = fixture.library()
             library.selectedID = config.slug
             let start = pending ? [] : ["Start \(config.name)"]
-            assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name, runtime: start)
+            assertCommands(library, fixture: fixture, slug: config.slug, runtime: start)
             XCTAssertEqual(fixture.creations, [0, 0, 0])
             if !pending {
                 let session = try XCTUnwrap(library.hvfRuntimeSession(for: config))
                 let accepted = session.config
-                assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name, runtime: start)
+                assertCommands(library, fixture: fixture, slug: config.slug, runtime: start)
                 XCTAssertEqual(session.connectionState, .stopped)
                 XCTAssertEqual(session.config, accepted)
                 XCTAssertTrue(library.hvfRuntimeSession(for: config) === session)
@@ -119,8 +130,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
         library.selectedID = config.slug
         let session = try XCTUnwrap(library.hvfRuntimeSession(for: config))
         session.connectionState = .booting
-        assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name,
-                         runtime: ["Open Display for Windows"])
+        assertCommands(library, fixture: fixture, slug: config.slug, runtime: ["Open Display for Windows"])
 
         let owned = try HvfOwnedRuntimeControllerTests.Fixture()
         defer { owned.clean() }
@@ -128,8 +138,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
         session.ownedProcessIdentity = owned.controller.identity
         session.ownedController = owned.controller
         XCTAssertTrue(HvfVirtualMachineMenuState(session: session).stops)
-        assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name,
-                         runtime: ["Open Display for Windows", "Shut Down Windows"])
+        assertCommands(library, fixture: fixture, slug: config.slug, runtime: ["Open Display for Windows", "Shut Down Windows"])
         let shutDown = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first { $0.id == "stop.\(config.slug)" })
         XCTAssertEqual(shutDown.subtitle, "Ask Windows to shut down")
         XCTAssertEqual(fixture.creations, [0, 1, 0], "listing creates no model; the session was created above")
@@ -152,12 +161,12 @@ final class HvfRuntimePaletteTests: XCTestCase {
             changed.installPending = true
             fixture.save(changed)
             library.reload()
-            assertNavigation(library, fixture: fixture, slug: changed.slug, name: changed.name)
+            assertCommands(library, fixture: fixture, slug: changed.slug)
             changed.backendKind = "fast-vz"
             changed.name = "Renamed Windows"
             fixture.save(changed)
             library.reload()
-            assertNavigation(library, fixture: fixture, slug: changed.slug, name: changed.name)
+            assertCommands(library, fixture: fixture, slug: changed.slug)
             XCTAssertTrue(library.hvfRuntimeSession(for: changed) === session)
             XCTAssertEqual(session.connectionState, state)
             XCTAssertEqual(session.config, accepted)
@@ -182,7 +191,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
         fixture.save(changed)
         library.reload()
         XCTAssertEqual(session.stage, .validating)
-        assertNavigation(library, fixture: fixture, slug: changed.slug, name: changed.name)
+        assertCommands(library, fixture: fixture, slug: changed.slug)
         XCTAssertTrue(library.windowsInstallSession(for: changed) === session)
         await acknowledgment.value
 
@@ -191,7 +200,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
         changed.backendKind = "fast-vz"
         fixture.save(changed)
         library.reload()
-        assertNavigation(library, fixture: fixture, slug: changed.slug, name: changed.name)
+        assertCommands(library, fixture: fixture, slug: changed.slug)
         XCTAssertTrue(library.windowsInstallSession(for: changed) === session)
         XCTAssertEqual(session.plan, accepted)
         XCTAssertEqual(fixture.installCreations, 1)
@@ -210,18 +219,18 @@ final class HvfRuntimePaletteTests: XCTestCase {
         }
         XCTAssertEqual(fixture.creations, [0, 0, 0])
         library.selectedID = LibraryModel.hvfEngineSelectionID
-        assertNavigation(library, fixture: fixture, slug: LibraryModel.hvfEngineSelectionID, name: "Advanced Controls")
+        assertAdvancedNavigation(library, fixture: fixture)
         XCTAssertEqual(fixture.runtimeCreations, 0)
         let session = library.experimentalHvfRuntimeSession()
         let accepted = session.config
-        assertNavigation(library, fixture: fixture, slug: LibraryModel.hvfEngineSelectionID, name: "Advanced Controls")
+        assertAdvancedNavigation(library, fixture: fixture)
         XCTAssertTrue(library.experimentalHvfRuntimeSession() === session)
         XCTAssertEqual(session.config, accepted)
         XCTAssertEqual(session.connectionState, .stopped)
         XCTAssertEqual(fixture.runtimeCreations, 1)
     }
 
-    func testRetiredEngineSelectionsOfferOnlyNavigation() throws {
+    func testRetiredEngineSelectionsOfferNoRuntimeCommands() throws {
         for kind in ["fast-vz", "qemu-compat"] {
             let fixture = Fixture()
             defer { fixture.clean() }
@@ -229,7 +238,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
             fixture.save(config)
             let library = fixture.library()
             library.selectedID = config.slug
-            assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name)
+            assertCommands(library, fixture: fixture, slug: config.slug)
             XCTAssertEqual(fixture.creations, [0, 0, 0])
         }
     }

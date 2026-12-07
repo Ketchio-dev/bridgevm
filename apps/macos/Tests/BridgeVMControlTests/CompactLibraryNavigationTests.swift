@@ -98,8 +98,7 @@ final class CompactLibraryNavigationTests: XCTestCase {
         }
 
         XCTAssertEqual(fixture.library.selectedID, "owned")
-        // Open Controls for the selected VM is the same choice: it left the compact list showing.
-        for query in ["Go to Owned", "Open Controls for Owned"] {
+        for query in ["Go to Owned"] {
             XCTAssertTrue(window.performKeyEquivalent(with: try key("f", code: 3, window: window, command: true)))
             try await awaitUI(searchIsVisible)
             XCTAssertTrue(searchIsVisible())
