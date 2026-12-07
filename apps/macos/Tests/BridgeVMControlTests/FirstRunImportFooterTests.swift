@@ -10,7 +10,7 @@ final class FirstRunImportFooterTests: XCTestCase {
         defer { fixture.remove() }
         let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
         let page = FirstRunOptionalRecoveryFixture.WindowDraft(library: library, draft: FirstRunFormDraft(originalVMFilesOpened: true))
-        let host = NSHostingView(rootView: page.groupBoxStyle(LibraryGroupBoxStyle()))
+        let host = NSHostingView(rootView: page)
         host.sizingOptions = []
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 460),
                               styleMask: [], backing: .buffered, defer: true)

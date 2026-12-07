@@ -13,7 +13,7 @@ struct FirstRunImportFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             FirstRunImportNameField(displayName: $displayName)
-            GroupBox {
+            LibraryCard {
                 VStack(alignment: .leading, spacing: 20) {
                     LibraryFileField(title: "Windows disk", detail: "Choose a disk with Windows 11 for Arm installed. BridgeVM makes a RAW copy of your RAW, QCOW2, fixed-size VHD, or VHDX disk.", accessibilityIdentifier: "bridgevm.first-run.disk", path: $diskPath)
                     // SwiftUI leaves collapsed rows out of the accessibility tree; automation opens the
@@ -36,7 +36,7 @@ struct FirstRunImportFields: View {
             } label: {
                 Label("Files to import", systemImage: "square.and.arrow.down")
             }
-            GroupBox {
+            LibraryCard {
                 HStack(spacing: 24) {
                     // The Create sheet's choices, which Settings accepts too.
                     Stepper(value: $memGiB, in: 2...max(2, (CreateVMMemoryOptions.current.choicesMiB.last ?? 4096) / 1024)) {

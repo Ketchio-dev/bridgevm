@@ -112,7 +112,7 @@ struct HvfEngineView: View {
                          ramMiB: session.config.ramMiB, cpus: session.config.smpCpus)
     }
     private var configCard: some View {
-        GroupBox {
+        LibraryCard {
             VStack(alignment: .leading, spacing: 12) {
                 pathRow("Target disk", text: $targetDiskPath, chooseDirectory: false)
                 pathRow("UEFI variables", text: $uefiVarsPath, chooseDirectory: false)
@@ -124,7 +124,7 @@ struct HvfEngineView: View {
     }
 
     private var keyboardCard: some View {
-        GroupBox {
+        LibraryCard {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Click where you want to type in the Windows display first.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -142,7 +142,7 @@ struct HvfEngineView: View {
     }
 
     private var vtpmLifecycleCard: some View {
-        GroupBox {
+        LibraryCard {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Keep the VM ID when moving a VM on this Mac. To move to another Mac, use the encrypted recovery package and its separate code. Reset the TPM identity for a duplicate VM.")
                     .font(.caption)
@@ -207,7 +207,7 @@ struct HvfEngineView: View {
     }
 
     private var screenshotCard: some View {
-        GroupBox {
+        LibraryCard {
             #if canImport(AppKit)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 16) {
@@ -235,7 +235,7 @@ struct HvfEngineView: View {
     }
 
     private var eventFeedCard: some View {
-        GroupBox {
+        LibraryCard {
             ScrollView {
                 // One bounded selectable text in a fixed-height pane: per-event responders and an
                 // ideally-sized pane measuring the whole feed each stall the main thread for seconds.

@@ -12,7 +12,7 @@ struct HvfRuntimeDiagnosticsSettings<PathRow: View>: View {
     @State private var expanded = false
 
     var body: some View {
-        GroupBox {
+        LibraryCard {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("These tools collect diagnostic evidence and send commands to the guest.")

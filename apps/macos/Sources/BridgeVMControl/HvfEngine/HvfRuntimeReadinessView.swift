@@ -10,7 +10,7 @@ struct HvfRuntimeReadinessView: View {
             if let report = model.report(configuration: configuration, repoRoot: repoRoot) {
                 HvfWindowsReadinessCard(report: report)
             } else {
-                GroupBox {
+                LibraryCard {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         Text("Checking startup readiness…").foregroundStyle(.secondary)

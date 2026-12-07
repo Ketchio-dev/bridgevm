@@ -57,8 +57,7 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LibraryModel(rootURL: root, migrateLegacy: false, startsModelsAutomatically: false)
-        let host = NSHostingView(rootView: UI.WindowDraft(library: library, draft: draft)
-            .groupBoxStyle(LibraryGroupBoxStyle()))
+        let host = NSHostingView(rootView: UI.WindowDraft(library: library, draft: draft))
         host.appearance = NSAppearance(named: .aqua)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [], backing: .buffered, defer: true)
         window.contentView = host
