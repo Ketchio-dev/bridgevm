@@ -26,15 +26,16 @@ protocol HvfAppMacWindow: AnyObject {
 @MainActor
 protocol HvfAppWindowFactory: AnyObject {
     /// A window at `frame` (Mac screen points) showing `window.guestFrame` of the guest desktop, not on screen while
-    /// `window.minimized`. It reports what the user does through `act`.
-    func makeWindow(for window: HvfAppWindow, frame: CGRect,
+    /// `window.minimized`. An owned window or popup is a child of its `owner`'s Mac window: above it, and moving and
+    /// hiding with it. It reports what the user does through `act`.
+    func makeWindow(for window: HvfAppWindow, frame: CGRect, owner: (any HvfAppMacWindow)?,
                     act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow
 }
 
 /// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
-/// while the VM keeps running, and each listed guest window gets a Mac window. The list is asked again at each
-/// WINCHANGED, or every `fallbackInterval` until the agent has sent one, never twice at a time. A guest reset,
-/// an agent restart, the run's end or a failed list ends the mode.
+/// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
+/// a child of its owner's. The list is asked again at each WINCHANGED, or every `fallbackInterval` until the agent
+/// has sent one, never twice at a time. A guest reset, an agent restart, the run's end or a failed list ends the mode.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -133,7 +134,7 @@ final class HvfAppWindowsController {
             nextFallback = now.addingTimeInterval(Self.fallbackInterval)
             switch result {
             case let .success(records):
-                apply(records.map(HvfAppWindow.init))
+                apply(HvfAppWindows.shown(records))
             case let .failure(error):
                 NSLog("App windows list failed: %@", String(describing: error))
                 leave(notice: HvfAppWindows.listFailedNotice)
@@ -166,7 +167,8 @@ final class HvfAppWindowsController {
             switch change {
             case let .open(window):
                 let id = window.id
-                macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: window.guestFrame)) {
+                macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: window.guestFrame),
+                                                    owner: window.owner.flatMap { macWindows[$0] }) {
                     [weak self] action in self?.act(action, on: id)
                 }
             case let .update(window):
@@ -175,8 +177,9 @@ final class HvfAppWindowsController {
                 macWindows.removeValue(forKey: id)?.close()
             }
         }
-        // The list is front first. Restack when Windows' order changed, not only when a window opens.
-        let shown = next.filter { !$0.minimized }.map(\.id)
+        // The list is front first. Restack when Windows' order changed, not only when a window opens. Child windows
+        // stay above their owners.
+        let shown = next.filter { !$0.minimized && $0.owner == nil }.map(\.id)
         if shown != stack {
             stack = shown
             let ordered = shown.compactMap { macWindows[$0] }

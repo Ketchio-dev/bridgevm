@@ -1,6 +1,7 @@
 # Resident WINLIST companion: no PowerShell callback crosses the native boundary.
-# WIN <hwnd> <pid> <x> <y> <w> <h> <b64(utf8 title)> [min=1] [fg=1] [exe=<b64(utf8 exe name)>], one per
-# app window in z-order, front first; readers ignore trailing tokens they do not know.
+# WIN <hwnd> <pid> <x> <y> <w> <h> <b64(utf8 title)> [min=1] [fg=1] [exe=<b64(utf8 exe name)>] [own=<hwnd>]
+# [pop=1], one per app window, owned window (own=, the app window it belongs to) or popup (pop=1, a menu or
+# drop-down list) in z-order, front first; readers ignore trailing tokens they do not know.
 function ConvertTo-BvWindowInventoryLines {
     param([object[]]$Rows)
     $ErrorActionPreference = 'Stop'
@@ -39,6 +40,11 @@ function ConvertTo-BvWindowInventoryLines {
         if ($row.Minimized) { $line += ' min=1' }
         if ($row.Foreground) { $line += ' fg=1' }
         if ($row.Exe) { $line += ' exe=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$row.Exe)) }
+        if ($row.Owner) {
+            if ([string]$row.Owner -cnotmatch '^[1-9][0-9]{0,19}$') { throw 'Invalid window owner' }
+            $line += ' own=' + [string]$row.Owner
+        }
+        if ($row.Popup) { $line += ' pop=1' }
         $wireBytes += $line.Length + 1 # The complete line is ASCII; LF is one byte.
         if ($wireBytes -gt 4194304) { throw 'Window inventory wire budget exceeded' }
         $lines.Add($line)

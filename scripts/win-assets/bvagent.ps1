@@ -2837,7 +2837,8 @@ while ($true) {
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
                 # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>
-                # [min=1] [fg=1] [exe=<b64>]' lines in z-order, front first, then WINEND; WINBOUNDS takes the
+                # [min=1] [fg=1] [exe=<b64>] [own=<hwnd>] [pop=1]' lines in z-order, front first, then WINEND;
+                # an owned window or popup names the app window it belongs to with own=. WINBOUNDS takes the
                 # same physical-pixel frame. WINMIN, WINRESTORE <hwnd>; SHELLBAR hide|show; WINWATCH on|off.
                 # Each mutation answers 'OK <verb>' or 'ERR <verb>'.
                 'WINLIST' {

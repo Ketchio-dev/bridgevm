@@ -22,6 +22,10 @@ $second.Minimized = $true; $second.Foreground = $true; $second.Exe = 'notepad.ex
 if (@(ConvertTo-BvWindowInventoryLines -Rows @($second))[0] -cne 'WIN 43 7 310 20 300 180 dHdv min=1 fg=1 exe=bm90ZXBhZC5leGU=') {
     throw 'Shipped native optional fields do not match the trailing wire tokens'
 }
+$second.Owner = '42'; $second.Popup = $true
+if (@(ConvertTo-BvWindowInventoryLines -Rows @($second))[0] -cne 'WIN 43 7 310 20 300 180 dHdv min=1 fg=1 exe=bm90ZXBhZC5leGU= own=42 pop=1') {
+    throw 'Shipped native owner fields do not match the own= and pop= wire tokens'
+}
 foreach ($field in @('Width', 'Height')) {
     $bad = New-NativeRow '44'; $bad.$field = 0
     $seen = [Collections.Generic.List[string]]::new()
