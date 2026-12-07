@@ -46,6 +46,13 @@ final class FirstRunPresentationTests: XCTestCase {
         }
     }
 
+    /// A first-time user needs the installer before Install Windows can do anything.
+    func testWelcomeLinksTheMicrosoftISODownload() throws {
+        let welcome = FirstRunWelcomeView(createAction: {}, importAction: {}, dropAction: { _, _ in false })
+        let links = values(URL.self, in: welcome.choices)
+        XCTAssertTrue(links.contains(CreateWindowsInstallFields.windowsISODownload), "\(links)")
+    }
+
     func testWelcomeCreateRequestsBlankFormInItsOwnWindow() throws {
         try withLibrary { library in
             var presentation = LibraryWindowPresentation()
