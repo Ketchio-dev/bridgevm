@@ -9,7 +9,7 @@ struct HvfRuntimeStatusCard: View {
     let start: () -> Void
 
     var body: some View {
-        GroupBox {
+        LibraryCard {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Button(action: start) {

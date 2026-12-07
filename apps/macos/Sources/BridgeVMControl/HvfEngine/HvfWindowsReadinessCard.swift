@@ -4,7 +4,7 @@ struct HvfWindowsReadinessCard: View {
     let report: HvfWindowsReadinessReport
 
     var body: some View {
-        GroupBox {
+        LibraryCard {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(

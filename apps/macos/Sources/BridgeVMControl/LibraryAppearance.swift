@@ -23,15 +23,28 @@ struct LibraryCardSurface: ViewModifier {
     }
 }
 
-struct LibraryGroupBoxStyle: GroupBoxStyle {
-    func makeBody(configuration: Configuration) -> some View {
+/// A titled card. Not a GroupBox: SwiftUI's GroupBox listed every element in the box two or three times
+/// in its title's AXServesAsTitleForUIElements, and an accessibility client crashed reading the two
+/// screens that used it (Import a Windows VM and Advanced Controls).
+struct LibraryCard<Label: View, Content: View>: View {
+    @ViewBuilder var content: Content
+    @ViewBuilder var label: Label
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            configuration.label.font(.headline)
-            configuration.content.frame(maxWidth: .infinity, alignment: .leading)
+            label.font(.headline).accessibilityAddTraits(.isHeader)
+            content.frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(LibraryCardSurface())
+        .accessibilityElement(children: .contain)
+    }
+}
+
+extension LibraryCard where Label == EmptyView {
+    init(@ViewBuilder content: () -> Content) {
+        self.init(content: content, label: { EmptyView() })
     }
 }
 

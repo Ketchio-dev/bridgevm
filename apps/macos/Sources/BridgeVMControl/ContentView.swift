@@ -39,7 +39,6 @@ struct ContentView: View {
             }
         }
         .tint(LibraryAppearance.accent)
-        .groupBoxStyle(LibraryGroupBoxStyle())
         .background(LibraryAppearance.canvas)
         .environment(\.libraryWindowPresentation, $presentation)
         .onChange(of: requests.createRequested, initial: true) { requests.take(into: &presentation) }

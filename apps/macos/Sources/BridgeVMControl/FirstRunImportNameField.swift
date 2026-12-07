@@ -10,7 +10,7 @@ struct FirstRunImportNameField: View {
     }
 
     var body: some View {
-        GroupBox {
+        LibraryCard {
             VStack(alignment: .leading, spacing: 8) {
                 TextField("VM name", text: $displayName)
                     .textFieldStyle(.roundedBorder)
