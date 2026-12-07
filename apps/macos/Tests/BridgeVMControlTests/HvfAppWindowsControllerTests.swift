@@ -11,12 +11,14 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var frame: CGRect
         var closed = false
         var behind: String? // the window it was last ordered behind
+        var activations = 0
         let act: @MainActor (HvfAppWindowAction) -> Void
         init(window: HvfAppWindow, frame: CGRect, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
             self.window = window; self.frame = frame; self.act = act
         }
         func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
+        func activate() { activations += 1 }
         func close() { closed = true }
     }
 
@@ -90,10 +92,11 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
 
         /// The guest answers the last WINLIST; each window is `hwnd x y w h title`.
-        func answer(_ windows: [(String, Int, Int, Int, Int, String)]) throws {
+        func answer(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil) throws {
             let command = try XCTUnwrap(lists.last)
             let records = windows.map { id, x, y, w, h, title in
-                "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())\n"
+                "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())"
+                    + (id == foreground ? " fg=1" : "") + "\n"
             }
             try log(records.joined() + "BVAGENT \(command) WINEND\n")
         }
@@ -173,6 +176,25 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")])
         XCTAssertEqual(mail.behind, "43", "Word came to the front in Windows")
         XCTAssertEqual(rig.factory.made.count, 2, "reordered, not made again")
+        rig.controller.leave()
+    }
+
+    /// Alt+Tab in Windows (or an app bringing itself forward) makes that window the Mac's key window, once per change.
+    func testWindowsFocusMovesTheMacKeyWindow() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")], foreground: "42")
+        let mail = try XCTUnwrap(rig.factory.window("42")), word = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertEqual([mail.activations, word.activations], [1, 0])
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")], foreground: "42")
+        XCTAssertEqual([mail.activations, word.activations], [1, 0], "an unchanged focus is not applied again")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")], foreground: "43")
+        XCTAssertEqual([mail.activations, word.activations], [1, 1])
+        XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "following Windows sends no WINFOCUS back")
         rig.controller.leave()
     }
 

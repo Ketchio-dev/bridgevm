@@ -192,5 +192,35 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
         withUnsafeBytes(of: sequence.littleEndian) { frame.replaceSubrange(24..<32, with: $0) }
         try frame.write(to: path)
     }
+
+    /// In an app window ⌘` cycles the Mac's windows, as in any Mac app; the VM window still sends it to Windows.
+    func testCommandBacktickCyclesMacWindowsOnlyInAnAppWindow() throws {
+        for crop in [nil, CGRect(x: 0, y: 0, width: 1, height: 1)] as [CGRect?] {
+            let fixture = try HvfRuntimeKeyboardDraftFixture()
+            defer { fixture.remove() }
+            var frame = Data(count: 68)
+            for (offset, value): (Int, UInt32) in [(0, 0x42564642), (8, 1), (12, 1), (16, 4), (24, 2)] {
+                withUnsafeBytes(of: value.littleEndian) { frame.replaceSubrange(offset..<(offset + 4), with: $0) }
+            }
+            try frame.write(to: fixture.evidence.appendingPathComponent("display.fb"))
+            try fixture.withSession { session in
+                try fixture.connect(session)
+                let view = FBLayerView(session: session, crop: crop)
+                defer { view.teardown() }
+                view.frame = NSRect(x: 0, y: 0, width: 320, height: 200)
+                let window = NSWindow(contentRect: view.frame, styleMask: [], backing: .buffered, defer: true)
+                window.contentView = view
+                defer { window.contentView = nil }
+                XCTAssertTrue(window.makeFirstResponder(view))
+                view.refreshFrame(at: 0)
+                let backtick = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                    timestamp: 0, windowNumber: 0, context: nil, characters: "`", charactersIgnoringModifiers: "`",
+                    isARepeat: false, keyCode: 50))
+                XCTAssertEqual(view.performKeyEquivalent(with: backtick), crop == nil, "\(String(describing: crop))")
+                let sent = try fixture.bytes(fixture.input).map { String(decoding: $0, as: UTF8.self) } ?? ""
+                XCTAssertEqual(sent.contains("KEY"), crop == nil, sent)
+            }
+        }
+    }
 }
 #endif

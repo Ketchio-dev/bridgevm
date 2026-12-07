@@ -49,11 +49,16 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             window.initialFirstResponder = view
         }
         window.orderFront(nil)
+        // Borderless windows are not listed in the Window menu on their own.
+        NSApp.addWindowsItem(window, title: guest.title, filename: false)
         if guest.minimized { follow { window.miniaturize(nil) } }
     }
 
     func update(_ guest: HvfAppWindow, frame: CGRect) {
-        window.title = guest.title
+        if window.title != guest.title {
+            window.title = guest.title
+            NSApp.changeWindowsItem(window, title: guest.title, filename: false)
+        }
         if guest.minimized {
             if !window.isMiniaturized { follow { window.miniaturize(nil) } }
             return // Windows' parked placeholder is no frame to show
@@ -68,7 +73,13 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window.order(.below, relativeTo: other.window.windowNumber)
     }
 
+    func activate() {
+        guard NSApp.isActive, !window.isKeyWindow, !window.isMiniaturized else { return }
+        follow { window.makeKeyAndOrderFront(nil) }
+    }
+
     func close() {
+        NSApp.removeWindowsItem(window)
         view?.teardown()
         window.delegate = nil
         window.close()
@@ -88,7 +99,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         if let view { window.makeFirstResponder(view) }
-        act(.becameKey)
+        if !following { act(.becameKey) }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

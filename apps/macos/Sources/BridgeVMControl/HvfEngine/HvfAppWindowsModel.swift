@@ -63,18 +63,22 @@ struct HvfAppWindow: Equatable {
     var title: String
     /// Not on screen on the Mac (miniaturized, so its Dock tile restores it).
     var minimized: Bool
+    /// Windows' foreground window (`fg=1`): the Mac makes it the key window while BridgeVM is active.
+    var foreground: Bool
 
-    init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false) {
+    init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false) {
         self.id = id
         self.guestFrame = guestFrame
         self.title = title
         self.minimized = minimized
+        self.foreground = foreground
     }
 
     /// The list's `min=1`; an older agent's minimized window is parked at -32000,-32000.
     init(_ record: GuestWindowRecord) {
         self.init(id: record.id, guestFrame: CGRect(x: record.x, y: record.y, width: record.width, height: record.height),
-                  title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000))
+                  title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
+                  foreground: record.isForeground)
     }
 }
 

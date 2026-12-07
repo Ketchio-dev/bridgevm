@@ -16,6 +16,9 @@ protocol HvfAppMacWindow: AnyObject {
     /// Directly behind `other`, so the Mac stacks the app windows as Windows does: with each guest window over the
     /// same spot of the screen, the part another guest window covers is covered on the Mac too.
     func order(behind other: any HvfAppMacWindow)
+    /// Windows brought this window to the front (Alt+Tab, a click it handled, an app that activated itself): make
+    /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back.
+    func activate()
     func close()
 }
 
@@ -50,6 +53,7 @@ final class HvfAppWindowsController {
     private var previousView: HvfDisplayResizeRequest.View?
     private var windows: [HvfAppWindow] = [] // the last list applied
     private var stack: [String] = [] // the shown windows' ids as last stacked, front first
+    private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
@@ -107,6 +111,7 @@ final class HvfAppWindowsController {
         macWindows = [:]
         windows = []
         stack = []
+        foreground = nil
         if let session, let previousView {
             session.displayViewResized(to: previousView.points, scale: previousView.scale, settled: true)
         }
@@ -172,10 +177,15 @@ final class HvfAppWindowsController {
         }
         // The list is front first. Restack when Windows' order changed, not only when a window opens.
         let shown = next.filter { !$0.minimized }.map(\.id)
-        guard shown != stack else { return }
-        stack = shown
-        let ordered = shown.compactMap { macWindows[$0] }
-        for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
+        if shown != stack {
+            stack = shown
+            let ordered = shown.compactMap { macWindows[$0] }
+            for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
+        }
+        // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list.
+        let front = next.first { $0.foreground && !$0.minimized }?.id
+        if let front, front != foreground { macWindows[front]?.activate() }
+        foreground = front
     }
 }
 
