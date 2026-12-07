@@ -36,6 +36,11 @@ struct LibraryDashboardRuntimeControls: View {
                     }
                 }
             }
+            if session.stopWait != nil || session.forceStopTarget != nil {
+                // Full width under the actions: inside the Shut Down icon's column the sentence wrapped
+                // into a narrow block and pushed Restart and Pause aside.
+                HvfForceStopControl(session: session, identifier: "bridgevm.dashboard.runtime") { EmptyView() }
+            }
             if let pending = session.runtimePendingWorkText {
                 Label(pending, systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
             }
