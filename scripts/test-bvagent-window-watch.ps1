@@ -1,4 +1,10 @@
 $ErrorActionPreference = 'Stop'
+# Another contract test in this session may have compiled the agent's types already: run in a fresh process.
+if ('BridgeVM.BvWinWatch' -as [type]) {
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath
+    if ($LASTEXITCODE -ne 0) { throw "window watch contract failed in a fresh process ($LASTEXITCODE)" }
+    return
+}
 # The window watch's notice (BvWinWatch.TakeNotice, bvagent.ps1) as the agent compiles it, C# 5 on PowerShell 7,
 # with a model of the windows' frames in the same assembly: no window hooks and no native calls, so it runs on
 # the Mac too. Moves only: WINCHANGED move=<hwnd>,<x>,<y>,<w>,<h> per window; anything else: a plain WINCHANGED.
