@@ -36,6 +36,8 @@ class Observation(unittest.TestCase):
             self.assertFalse(result["claim_eligible"])
             self.assertTrue(observation_succeeded(COHERENCE_PROFILE, {"coherence": result}))
         self.assertIsNone(inventory([row(0)], COMMAND))
+        response = inventory([row(0) + " fg=1 exe=bm90ZXBhZC5leGU=", row(1), PREFIX + "WINEND"], COMMAND)
+        self.assertEqual(compare(FIXTURE, response)["observed_windows"], 2)
         self.assertIsNone(inventory([row(0), PREFIX + "WINEND"], "WINLIST wrong"))
 
     def test_exact_pid_title_and_nonce(self):

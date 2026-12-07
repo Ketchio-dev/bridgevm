@@ -81,6 +81,8 @@ pub(super) mod tests {
             delete_if_unchanged: false,
             display_verbs_refused: false,
             link_watch: false,
+            win_watch: false,
+            shell_bar_hidden: false,
             clip_html: false,
             clip_files: false,
             clip_files_push: false,
@@ -222,7 +224,7 @@ pub(super) mod tests {
         for v in [
             "CLIPGET", "CLIPSET", "LS", "LSR", "GET", "PUT", "PUTBEG", "PUTCHUNK", "PUTEND", "DEL",
             "PING", "WINLIST", "WINBOUNDS", "WINFOCUS", "WINCLOSE", "DISPLAYMODE", "DISPLAYSCALE",
-            "CARET", "STARTAPPS", "STARTAPP",
+            "CARET", "STARTAPPS", "STARTAPP", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH",
         ] {
             assert!(is_raw_verb(v), "{v} should be raw");
         }

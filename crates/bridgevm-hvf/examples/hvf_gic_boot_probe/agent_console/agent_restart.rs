@@ -87,6 +87,7 @@ impl AgentConsoleHarness {
             self.restart_clip_sync();
         }
         self.resume_link_watch();
+        self.resume_app_windows();
         self.resume_print_watch();
     }
 }

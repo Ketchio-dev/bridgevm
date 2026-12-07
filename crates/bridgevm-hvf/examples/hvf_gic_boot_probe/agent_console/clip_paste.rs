@@ -82,6 +82,7 @@ impl AgentConsoleHarness {
         }
         // A restarted agent is asked again (guest_link.rs).
         self.link_watch |= command == super::guest_link::WATCH_VERB;
+        self.note_app_windows(command);
         true
     }
 }

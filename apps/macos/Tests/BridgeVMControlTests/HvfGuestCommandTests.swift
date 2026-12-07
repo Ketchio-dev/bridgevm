@@ -21,6 +21,10 @@ final class HvfGuestCommandTests: XCTestCase {
         XCTAssertEqual(HvfGuestCommand.normalizeShell("a\r\nb").failure, .multiline)
     }
 
+    func testAppWindowVerbsGoRawToTheAgent() {
+        XCTAssertTrue(HvfGuestCommand.relayProtocolVerbs.isSuperset(of: ["WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH"]))
+    }
+
     func testDiagnosticsNormalizationKeepsIntentionalProtocolVerbs() {
         for command in ["PING", "CLIPGET", "WINLIST", "DEL QzpceA=="] {
             XCTAssertEqual(try? HvfGuestCommand.normalize(command).get(), command)
