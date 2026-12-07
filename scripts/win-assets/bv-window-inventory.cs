@@ -18,13 +18,14 @@ namespace BridgeVM {
         public string Exe;
         // A window of the listed app window Owner: owned (a dialog, a message box) or, with Popup, a popup
         // without a caption bar (a menu, a drop-down list). One without a title has its class name as title.
+        // A Popup without an Owner is a shell flyout (Start, Search, Quick Settings), listed first.
         public string Owner;
         public bool Popup;
     }
 
     // The app windows a taskbar would show and the windows that belong to them, in EnumWindows' order: z-order,
-    // front first. Bounds are the visible frame (DWM extended frame bounds) in physical pixels, as WINBOUNDS
-    // (BvWindow.SetBounds) takes them.
+    // front first, after an open shell flyout. Bounds are the visible frame (DWM extended frame bounds) in physical
+    // pixels, as WINBOUNDS (BvWindow.SetBounds) takes them.
     public static class NativeWindowInventory {
         public const int MaxRows = 4096, MaxBytes = 4194304, MaxVisits = 65536, MaxMillis = 2000;
         [StructLayout(LayoutKind.Sequential)]
@@ -77,6 +78,10 @@ namespace BridgeVM {
         // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32" };
+        // The processes of the shell's flyouts: Start, Search (SearchApp.exe on Windows 10), and Quick Settings and the
+        // notification centre. EnumWindows does not return their windows, but an open one is the foreground window.
+        public static readonly string[] ShellHosts = { "StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe",
+            "ShellExperienceHost.exe" };
 
         // A window the walk keeps until it knows the app windows: an app window, or one that may belong to one.
         private sealed class Candidate {
@@ -146,6 +151,45 @@ namespace BridgeVM {
             return new Candidate { Row = row, Hwnd = hwnd, Thread = thread, App = app };
         }
 
+        // The foreground window as a row: visible, not cloaked and with a frame, else null. Its title is its text,
+        // or its class name.
+        private static InventoryWindow ReadForeground(IntPtr hwnd, Dictionary<uint, string> names) {
+            if (hwnd.ToInt64() <= 0 || !IsWindowVisible(hwnd)) return null;
+            int cloaked;
+            if (DwmGetWindowAttribute(hwnd, Cloaked, out cloaked, 4) == 0 && cloaked != 0) return null;
+            uint pid;
+            if (GetWindowThreadProcessId(hwnd, out pid) == 0 || pid == 0) return null;
+            Rect bounds;
+            if (DwmGetWindowAttribute(hwnd, FrameBounds, out bounds, 16) != 0 && !GetWindowRect(hwnd, out bounds)) return null;
+            long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
+            if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) return null;
+            var text = new StringBuilder(16385);
+            if (GetWindowTextW(hwnd, text, text.Capacity) >= 16384) return null;
+            string title = text.ToString();
+            if (String.IsNullOrWhiteSpace(title)) {
+                var name = new StringBuilder(257);
+                GetClassNameW(hwnd, name, name.Capacity);
+                title = name.Length > 0 ? name.ToString() : "window";
+            }
+            return new InventoryWindow { Handle = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
+                X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title, Foreground = true,
+                Exe = ExeName(pid, names) };
+        }
+
+        // The rows with the foreground window first, as a popup of no app window (pop=1 without own=), when it is a
+        // shell flyout's and not listed already; else the rows as they are.
+        public static InventoryWindow[] WithShellFlyout(InventoryWindow[] rows, InventoryWindow foreground) {
+            if (foreground == null || foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
+                    return String.Equals(host, foreground.Exe, StringComparison.OrdinalIgnoreCase); }))
+                return rows;
+            foreach (InventoryWindow row in rows) if (row.Handle == foreground.Handle) return rows;
+            foreground.Owner = null;
+            foreground.Popup = true;
+            var all = new List<InventoryWindow> { foreground };
+            all.AddRange(rows);
+            return all.ToArray();
+        }
+
         // An owned window or popup belongs to the first app window in its owner chain; a popup that has none there
         // (a menu, a drop-down list) to the front shown app window of its thread. One that belongs to none is left out.
         private static InventoryWindow[] Belonging(List<Candidate> candidates) {
@@ -213,7 +257,7 @@ namespace BridgeVM {
             if (!complete) throw new Win32Exception(nativeError);
             // Cooperative bound; an enclosing process deadline still owns a stuck native call.
             if (clock.ElapsedMilliseconds >= MaxMillis) throw new InvalidOperationException("window enumeration time limit");
-            return Belonging(candidates);
+            return WithShellFlyout(Belonging(candidates), ReadForeground(foreground, names));
         }
     }
 }

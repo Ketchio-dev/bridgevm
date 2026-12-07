@@ -248,6 +248,36 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// Start (Windows' foreground, a popup of no app window, listed first) opens above the app windows as a window of its
+    /// own that is never made key, and closes when Start does.
+    func testAShellFlyoutOpensAboveTheAppWindowsNeverKeyAndClosesWithIt() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let apps = [("42", 0, 0, 640, 480, "Notepad"), ("43", 50, 50, 640, 480, "Word")]
+        try rig.answer(apps, foreground: "42")
+        let notepad = try XCTUnwrap(rig.factory.window("42")), word = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertEqual(notepad.activations, 1)
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("90", 400, 150, 640, 720, "Start")] + apps, foreground: "90", tokens: ["90": "pop=1"])
+        let start = try XCTUnwrap(rig.factory.window("90"))
+        XCTAssertTrue(start.window.popup)
+        XCTAssertNil(start.owner, "a window of its own, not a child of an app window's")
+        XCTAssertEqual(start.frame, CGRect(x: 400, y: 5, width: 640, height: 720))
+        XCTAssertEqual([notepad.behind, word.behind], ["90", "42"], "the app windows are ordered behind it")
+        XCTAssertNil(start.behind)
+        XCTAssertEqual([start.activations, notepad.activations, word.activations], [0, 1, 0],
+                       "a foreground flyout is never made key, and the key app window stays key")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer(apps, foreground: "42")
+        XCTAssertTrue(start.closed)
+        XCTAssertFalse(notepad.closed || word.closed)
+        XCTAssertEqual(start.activations, 0)
+        XCTAssertEqual(rig.factory.made.count, 3)
+        rig.controller.leave()
+    }
+
     func testMacWindowActionsSendVerbs() throws {
         let rig = try Rig(); defer { rig.clean() }
         var keyWindows = 0

@@ -1672,7 +1672,7 @@ namespace BridgeVM {
         // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; OBJECT_CREATE, DESTROY, SHOW, HIDE;
         // OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED, UNCLOAKED (a Store app shows cloaked first).
         static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x8000, 0x8003, 0x800B, 0x800C, 0x8017, 0x8018 };
-        const uint Destroy = 0x8001, Hide = 0x8003, Quit = 0x0012, Timer = 0x0113;
+        const uint Foreground = 0x0003, Destroy = 0x8001, Hide = 0x8003, Quit = 0x0012, Timer = 0x0113;
         public const int Interval = 50;
         static readonly object Gate = new object();
         // Kept here for as long as the process lives: the hooks call it.
@@ -1755,15 +1755,18 @@ namespace BridgeVM {
         }
 
         // OBJID_WINDOW and CHILDID_SELF of a visible top-level window, or of one already gone: an
-        // out-of-context HIDE or DESTROY may arrive after the window was destroyed. Told at once after a
-        // quiet Interval, else when the timer ends it.
+        // out-of-context HIDE or DESTROY may arrive after the window was destroyed. Any foreground change
+        // counts: the list's fg=1 and an open shell flyout (Start, Search) follow it, whatever its window
+        // looks like. Told at once after a quiet Interval, else when the timer ends it.
         static void OnEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
             try {
-                if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) { return; }
-                if (IsWindow(hwnd)) {
-                    if (GetAncestor(hwnd, 2) != hwnd) { return; } // GA_ROOT: a child window
-                    if (ev != Hide && ev != Destroy && !IsWindowVisible(hwnd)) { return; }
-                } else if (ev != Hide && ev != Destroy) { return; }
+                if (ev != Foreground) {
+                    if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) { return; }
+                    if (IsWindow(hwnd)) {
+                        if (GetAncestor(hwnd, 2) != hwnd) { return; } // GA_ROOT: a child window
+                        if (ev != Hide && ev != Destroy && !IsWindowVisible(hwnd)) { return; }
+                    } else if (ev != Hide && ev != Destroy) { return; }
+                }
                 dirty = true;
                 if (timer != IntPtr.Zero) { return; }
                 int wait = Interval - unchecked(Environment.TickCount - told);

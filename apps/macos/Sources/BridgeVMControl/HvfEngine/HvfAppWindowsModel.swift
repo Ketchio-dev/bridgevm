@@ -41,9 +41,9 @@ enum HvfAppWindows {
         }
     }
 
-    /// The listed windows that get a Mac window, in the list's order: every top-level window, and an owned window or
-    /// popup while its owner is listed and not minimized. A popup entirely inside its owner needs none: the owner's
-    /// crop already shows it.
+    /// The listed windows that get a Mac window, in the list's order: every top-level window (a popup without an owner,
+    /// an open shell flyout such as Start, too), and an owned window or popup while its owner is listed and not
+    /// minimized. A popup entirely inside its owner needs none: the owner's crop already shows it.
     static func shown(_ records: [GuestWindowRecord]) -> [HvfAppWindow] {
         let all = records.map(HvfAppWindow.init)
         let owners = Dictionary(all.filter { $0.owner == nil && !$0.minimized }.map { ($0.id, $0.guestFrame) },
@@ -88,7 +88,8 @@ struct HvfAppWindow: Equatable {
     var foreground: Bool
     /// The top-level window an owned window or popup belongs to (`own=`): its Mac window is a child of that one's.
     var owner: String?
-    /// A popup (`pop=1`: a menu, a drop-down list): its Mac window never becomes key, the keyboard stays with the owner.
+    /// A popup (`pop=1`: a menu, a drop-down list; without `owner`, a shell flyout such as Start): its Mac window never
+    /// becomes key, the keyboard stays with the key window.
     var popup: Bool
 
     init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
