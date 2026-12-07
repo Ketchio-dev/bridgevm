@@ -575,7 +575,35 @@ extension LibraryModel {
             return [paletteControlNavigation(id: Self.hvfEngineSelectionID, name: "Advanced Controls", dismiss: dismiss)]
         }
         guard let id = selectedID, let config = vms.first(where: { $0.slug == id }) else { return [] }
-        return [paletteControlNavigation(id: id, name: config.name, dismiss: dismiss)]
+        return paletteRuntimeCommands(config, dismiss: dismiss)
+            + [paletteControlNavigation(id: id, name: config.name, dismiss: dismiss)]
+    }
+
+    /// The dashboard's Start or Open Display, and Shut Down when the Virtual Machine menu enables it. Judged from
+    /// the session and model that already exist, so listing creates neither; running a command does.
+    private func paletteRuntimeCommands(_ config: VMConfig, dismiss: @escaping () -> Void) -> [PaletteCommand] {
+        guard config.engineKind == .hvfEngine, config.installPending != true else { return [] }
+        let session = hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
+        let active = session?.runnerDiedWithoutCleanup != true
+            && (session?.hasActiveRuntimeWork == true || cachedControlModels[config.slug]?.running == true)
+        // Shows the VM's dashboard, where a refusal is reported, then acts.
+        let run = { (act: @escaping (ControlModel) -> Void) in {
+            self.selectedID = config.slug
+            self.proMode = false
+            dismiss()
+            act(self.model(for: config))
+        } }
+        var commands = [PaletteCommand(id: "run.\(config.slug)",
+            title: active ? "Open Display for \(config.name)" : "Start \(config.name)",
+            subtitle: active ? "Show this VM’s window" : "Start this VM and open its window",
+            systemImage: active ? "macwindow" : "play.fill",
+            action: run { LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self) })]
+        if let session, HvfVirtualMachineMenuState(session: session).stops {
+            commands.append(.init(id: "stop.\(config.slug)", title: "Shut Down \(config.name)",
+                subtitle: "Ask Windows to shut down", systemImage: "stop.fill",
+                action: run { LibraryDashboardPrimaryAction.stop(config: config, model: $0, library: self) }))
+        }
+        return commands
     }
 
     private func paletteControlNavigation(id: String, name: String, dismiss: @escaping () -> Void) -> PaletteCommand {
