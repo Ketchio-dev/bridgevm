@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Windows Coherence protocol lives in two languages that cannot import
+# The Windows window protocol lives in two languages that cannot import
 # each other: the PowerShell agent answers WINLIST/WINBOUNDS/WINFOCUS/WINCLOSE,
 # and the Swift app sends WINLIST and parses the WIN rows it gets back; this
 # check notices drift.
@@ -40,5 +40,5 @@ grep -q 'line == "WINEND"' "$CHANNEL/window_protocol.rs" || fail "channel no lon
 # agent loop that every other verb shares.
 grep -q 'PostMessage(\$hw, 0x10' "$AGENT" || fail "WINCLOSE no longer posts WM_CLOSE"
 
-[[ $status -eq 0 ]] && echo "hvf windows coherence protocol: PASS"
+[[ $status -eq 0 ]] && echo "hvf windows window protocol: PASS"
 exit $status

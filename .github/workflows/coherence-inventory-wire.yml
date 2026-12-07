@@ -1,4 +1,4 @@
-name: Coherence resident inventory wire contracts
+name: Window inventory resident wire contracts
 on:
   push: {branches: [main]}
   pull_request: {paths: ['scripts/test-bvagent-window-inventory*', 'scripts/win-assets/bv-window-inventory.cs', 'scripts/win-assets/bvagent.ps1', 'scripts/win-assets/bvagent-window-inventory.ps1', 'tests/integration/window-inventory-*.ps1', '.github/workflows/coherence-inventory-wire.yml']}
