@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import BridgeVMControl
 
@@ -307,6 +308,25 @@ final class HvfDisplayDriverNoticeTests: XCTestCase {
             let expected = "Windows shut down for the display driver but didn’t start again. Close Settings before starting Windows."
             XCTAssertEqual(session.displayDriverRestartNote, expected)
             XCTAssertEqual(session.runtimeFailureText, expected, "the stopped window shows it")
+        }
+    }
+
+    /// A disk that has viogpu3d keeps it over viogpudo (live, v0.1.2). The outcome tells the user to
+    /// choose Remove 3D Driver, so the notice and Settings show that button under it, also in builds
+    /// without the 3D stack, whose Settings › Display has no 3D controls.
+    func testKept3DDriverOutcomeOffersRemove3DDriver() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let saved = fixture.config("notice-kept-3d"); fixture.save(saved)
+        let session = try XCTUnwrap(fixture.library().hvfRuntimeDetailSession(for: saved))
+        XCTAssertFalse(HvfGraphics3DSetting.isShown(session))
+        guard case let .finished(kept) = HvfDisplayDriverInstall.progress(output: "BVDRIVER result=kept detail=VioGpu3D; pnputil exit 259", code: 0)
+        else { return XCTFail("a result line finishes the install") }
+        for compact in [true, false] {
+            var body = ""
+            dump(HvfDisplayDriverInstallButton(session: session, onInstalled: { _ in }, compact: compact, outcome: kept).body, to: &body)
+            XCTAssertTrue(body.contains(kept.message), "compact \(compact)")
+            XCTAssertTrue(body.contains("\"Remove 3D Driver\""), "compact \(compact)")
         }
     }
 

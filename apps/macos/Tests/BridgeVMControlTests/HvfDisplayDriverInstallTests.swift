@@ -295,7 +295,7 @@ final class HvfDisplayDriverInstallProgressTests: XCTestCase {
         XCTAssertEqual(kept?.status, .kept)
         XCTAssertEqual(kept?.takesEffect, false)
         XCTAssertEqual(kept?.message,
-                       "Windows kept the 3D driver, so choose Remove 3D Driver in Settings › Display to go back to the standard display driver.")
+                       "Windows kept the 3D driver, so choose Remove 3D Driver to go back to the standard display driver.")
         XCTAssertFalse(kept?.message.contains("internet") ?? true)
         XCTAssertEqual(outcome("BVDRIVER result=kept detail=SomeGpu; pnputil exit 259")?.message,
                        "Added the display driver to Windows, but Windows kept the display’s current driver.")
