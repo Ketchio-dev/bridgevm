@@ -4,6 +4,26 @@ All notable changes to BridgeVM are documented in this file.
 
 ## Unreleased
 
+## [0.1.3] - 2026-12-07
+
+A General Preview fix release built from main at `70d424f3b`. It fixes
+keystrokes that were lost, or BridgeVM quitting unexpectedly, when typing while
+BridgeVM was still pasting text into Windows; 0.1.1 and 0.1.2 have this bug.
+The product state and the release contract are unchanged: an Engineering
+Preview with 3D off, ad-hoc signed and not notarized. Installing it over 0.1.2
+replaces the app only; VMs and settings are unaffected.
+
+### Fixed
+
+- Keys typed on the VM display while BridgeVM was still pasting text into
+  Windows through the clipboard were lost, or BridgeVM quit unexpectedly. Text
+  goes through the clipboard when it is not plain ASCII (Korean, for example)
+  on the input path BridgeVM uses at the Windows sign-in, lock and UAC screens,
+  for multi-line text, and with older Guest Tools. The compiler that builds the
+  release (Xcode 16.4) freed the waiting keys before BridgeVM replayed them;
+  BridgeVM's code now avoids that, and CI runs the app's tests built the way
+  the release is.
+
 ## [0.1.2] - 2026-12-07
 
 A General Preview update built from main at `42ff22fdb`, with everything
