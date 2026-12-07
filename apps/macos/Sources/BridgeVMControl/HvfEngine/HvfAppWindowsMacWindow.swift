@@ -24,7 +24,7 @@ private final class HvfAppBorderlessWindow: NSWindow {
 
 @MainActor
 final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
-    private let window: NSWindow
+    fileprivate let window: NSWindow
     private let view: FBLayerView?
     private let act: @MainActor (HvfAppWindowAction) -> Void
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
@@ -61,6 +61,11 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
         view?.crop = guest.guestFrame
         if window.frame != frame { window.setFrame(frame, display: true) }
+    }
+
+    func order(behind other: any HvfAppMacWindow) {
+        guard let other = other as? HvfAppMacNSWindow, other.window.isVisible, window.isVisible else { return }
+        window.order(.below, relativeTo: other.window.windowNumber)
     }
 
     func close() {

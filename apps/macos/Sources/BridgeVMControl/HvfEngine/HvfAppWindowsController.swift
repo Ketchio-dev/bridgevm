@@ -13,6 +13,9 @@ enum HvfAppWindowAction: Equatable { case becameKey, close, miniaturize, deminia
 protocol HvfAppMacWindow: AnyObject {
     /// The guest window moved, was renamed, minimized or restored.
     func update(_ window: HvfAppWindow, frame: CGRect)
+    /// Directly behind `other`, so the Mac stacks the app windows as Windows does: with each guest window over the
+    /// same spot of the screen, the part another guest window covers is covered on the Mac too.
+    func order(behind other: any HvfAppMacWindow)
     func close()
 }
 
@@ -46,6 +49,7 @@ final class HvfAppWindowsController {
     private let showVMWindow: @MainActor (Bool) -> Void
     private var previousView: HvfDisplayResizeRequest.View?
     private var windows: [HvfAppWindow] = [] // the last list applied
+    private var stack: [String] = [] // the shown windows' ids as last stacked, front first
     private var macWindows: [String: any HvfAppMacWindow] = [:]
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
@@ -102,6 +106,7 @@ final class HvfAppWindowsController {
         for window in macWindows.values { window.close() }
         macWindows = [:]
         windows = []
+        stack = []
         if let session, let previousView {
             session.displayViewResized(to: previousView.points, scale: previousView.scale, settled: true)
         }
@@ -165,6 +170,12 @@ final class HvfAppWindowsController {
                 macWindows.removeValue(forKey: id)?.close()
             }
         }
+        // The list is front first. Restack when Windows' order changed, not only when a window opens.
+        let shown = next.filter { !$0.minimized }.map(\.id)
+        guard shown != stack else { return }
+        stack = shown
+        let ordered = shown.compactMap { macWindows[$0] }
+        for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
     }
 }
 

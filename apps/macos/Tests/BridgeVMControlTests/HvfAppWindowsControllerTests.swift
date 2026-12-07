@@ -10,11 +10,13 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var window: HvfAppWindow
         var frame: CGRect
         var closed = false
+        var behind: String? // the window it was last ordered behind
         let act: @MainActor (HvfAppWindowAction) -> Void
         init(window: HvfAppWindow, frame: CGRect, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
             self.window = window; self.frame = frame; self.act = act
         }
         func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame }
+        func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
         func close() { closed = true }
     }
 
@@ -155,6 +157,22 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.log("BVAGENT WINCHANGED\n")
         XCTAssertEqual(rig.lists.count, 4)
         XCTAssertEqual(rig.factory.made.count, 1, "an unchanged window is not made again")
+        rig.controller.leave()
+    }
+
+    /// The list is front first; when Windows brings the back window forward, the Mac windows swap too.
+    func testTheMacStacksTheWindowsAsWindowsDoes() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")])
+        let mail = try XCTUnwrap(rig.factory.window("42")), word = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertEqual(word.behind, "42")
+        XCTAssertNil(mail.behind)
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")])
+        XCTAssertEqual(mail.behind, "43", "Word came to the front in Windows")
+        XCTAssertEqual(rig.factory.made.count, 2, "reordered, not made again")
         rig.controller.leave()
     }
 
