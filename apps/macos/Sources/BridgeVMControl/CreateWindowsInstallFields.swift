@@ -1,8 +1,11 @@
 import SwiftUI
 
 struct CreateWindowsInstallFields: View {
+    /// Microsoft's Windows 11 Arm64 download page, as in the README and the install guide.
+    static let windowsISODownload = URL(string: "https://www.microsoft.com/en-us/software-download/windows11arm64")!
+
     let isoPath: String
-    let drivers: CreateVMDriverSelection
+    @Binding var drivers: CreateVMDriverSelection
     let pickISO: () -> Void
     let pickGuestPayload: () -> Void
     let pickGuestPayloadManifest: () -> Void
@@ -11,7 +14,12 @@ struct CreateWindowsInstallFields: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Windows 11 for Arm installer").font(.headline)
+                HStack {
+                    Text("Windows 11 Arm ISO").font(.headline)
+                    Spacer()
+                    Link("Download from Microsoft", destination: Self.windowsISODownload)
+                        .accessibilityIdentifier("bridgevm.create.windows.iso.download")
+                }
                 fileRow("Choose ISO…", path: isoPath, id: "iso", action: pickISO)
             }
 
@@ -26,10 +34,24 @@ struct CreateWindowsInstallFields: View {
                         .accessibilityIdentifier("bridgevm.create.windows.guest-payload.fetch")
                 }
                 driverStatus.font(.callout)
-                fileRow("Driver Folder…", path: drivers.payloadPath,
-                        id: "guest-payload", action: pickGuestPayload)
-                fileRow("SHA-256 Manifest…", path: drivers.manifestPath,
-                        id: "guest-manifest", action: pickGuestPayloadManifest)
+                // SwiftUI leaves the collapsed rows out of the accessibility tree; automation opens
+                // the group through the labelled button, as with the runtime diagnostics.
+                DisclosureGroup(isExpanded: $drivers.showsOwnDrivers) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Arm64 driver folder and its SHA-256 manifest (.tsv).")
+                            .font(.caption).foregroundStyle(.secondary)
+                        fileRow("Driver Folder…", path: drivers.payloadPath,
+                                id: "guest-payload", action: pickGuestPayload)
+                        fileRow("SHA-256 Manifest…", path: drivers.manifestPath,
+                                id: "guest-manifest", action: pickGuestPayloadManifest)
+                    }
+                    .padding(.top, 6)
+                } label: {
+                    Button("Use drivers you already have") { drivers.showsOwnDrivers.toggle() }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("bridgevm.create.windows.own-drivers")
+                }
+                .font(.callout)
             }
             Text("Windows uses the standard display with 3D acceleration off.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -40,9 +62,8 @@ struct CreateWindowsInstallFields: View {
     @ViewBuilder private var driverStatus: some View {
         switch drivers.status {
         case .idle:
-            Text("Download Drivers fetches and verifies the Microsoft-signed virtio-win drivers (about 95 MB).")
+            Text("Downloads and verifies the Microsoft-signed virtio-win drivers (about 95 MB).")
                 .foregroundStyle(.secondary)
-            Text("If you already have the Arm64 drivers, choose their folder and SHA-256 manifest (.tsv).")
         case .preparing:
             HStack {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
@@ -55,7 +76,7 @@ struct CreateWindowsInstallFields: View {
                                : "Choose both the driver folder and its SHA-256 manifest.")
         case .failed(let message):
             Text(message).foregroundStyle(.red)
-            Text(drivers.ready ? "You can continue with the drivers and manifest shown below."
+            Text(drivers.ready ? "You can continue with the drivers and manifest already selected."
                                : "You can also choose a driver folder and its SHA-256 manifest.")
         }
     }

@@ -46,6 +46,10 @@ enum AppUIDriverAXContracts {
         let absent = try AppUIDriverAXOperations(access: missing).perform(.createForm).values
         check(absent?.commitVisible == false && absent?.presentFields == ["commitVisible"],
               "missing commit does not manufacture source selections")
+        missing.nodes[2]!.related[A.children] = [11, 12]
+        let collapsed = try AppUIDriverAXOperations(access: missing).perform(.createForm).values
+        check(collapsed?.isoSelection == "" && collapsed?.payloadSelection == "" && collapsed?.manifestSelection == "",
+              "collapsed driver rows read as nothing chosen")
         missing.nodes[2]!.related[A.children] = [11]
         refuses(.elementNotFound) { _ = try AppUIDriverAXOperations(access: missing).perform(.createForm) }
 

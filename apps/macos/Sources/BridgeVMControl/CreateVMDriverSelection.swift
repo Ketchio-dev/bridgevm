@@ -9,17 +9,22 @@ struct CreateVMDriverSelection {
     private(set) var fetchInFlight = false
     /// The download's percent while it runs; nil while the cached archive is unpacked.
     private(set) var downloadPercent: Int?
+    /// The folder and manifest rows sit in a collapsed group that opens for a path the user chose
+    /// and after a failed download.
+    var showsOwnDrivers = false
 
     var ready: Bool { status != .preparing && !payloadPath.isEmpty && !manifestPath.isEmpty }
 
     mutating func choosePayload(_ path: String) {
         payloadPath = path
         status = .manual
+        showsOwnDrivers = true
     }
 
     mutating func chooseManifest(_ path: String) {
         manifestPath = path
         status = .manual
+        showsOwnDrivers = true
     }
 
     mutating func beginFetch() -> Bool {
@@ -49,6 +54,7 @@ struct CreateVMDriverSelection {
             let message = (error as? HvfWindowsDriverPayloadFetch.Failure)?.message
                 ?? "Couldn’t prepare the drivers. Try again."
             status = .failed(message)
+            showsOwnDrivers = true
         }
     }
 }

@@ -108,7 +108,9 @@ struct AppUIDriverAXOperations<Access: AppUIDriverAXAccess> {
     private func createForm(_ nodes: [Access.Element]) throws -> AppUIDriverValues {
         guard try identified("bridgevm.create.commit", nodes) != nil else { return AppUIDriverValues(commitVisible: false) }
         func selection(_ field: String) throws -> String {
-            let node = try required("bridgevm.create.windows.\(field).selection", nodes)
+            let identifier = "bridgevm.create.windows.\(field).selection"
+            // The driver rows sit in a collapsed group, absent from the tree until it opens: nothing chosen.
+            guard let node = try field == "iso" ? required(identifier, nodes) : identified(identifier, nodes) else { return "" }
             guard let value = try access.string(node, A.value) else { throw AppUIDriverFailure.invalidElement }
             return value
         }
