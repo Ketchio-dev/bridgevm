@@ -373,7 +373,7 @@ jobs:
         run: python3 scripts/check-doc-references.py
       - name: attribution and known-defect disclosure are intact
         run: bash scripts/check-attribution-honesty.sh
-      - name: HVF Windows Coherence protocol
+      - name: HVF Windows window protocol
         run: bash scripts/check-hvf-windows-coherence-protocol.sh
       - name: the gate scripts themselves are free of the enforced defect classes
         run: bash scripts/check-shell-scripts.sh
