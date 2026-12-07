@@ -168,7 +168,18 @@ final class HvfEngineSession: ObservableObject {
     private let liveInputFile = HvfLiveInputFile()
     var liveInputWriteFailureReported = false
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
-    @Published var appWindows: HvfAppWindowsController? // App Windows while it is on (HvfAppWindowsController)
+    /// App Windows while it is on (HvfAppWindowsController). Its window lists follow run.log as it grows.
+    @Published var appWindows: HvfAppWindowsController? {
+        didSet {
+            guard (appWindows == nil) != (runLogWatch == nil) else { return }
+            runLogWatch?.cancel()
+            let path = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log").path
+            runLogWatch = appWindows == nil ? nil : HvfRunLogWatch(path: path) { [weak self] in
+                if let self, self.timer != nil { self.poll() }
+            }
+        }
+    }
+    private var runLogWatch: HvfRunLogWatch?
     var processLaunch: (Process) throws -> Void = { try $0.run() }
     let processIsRunning: (String) -> Bool
     var ownedProcessIdentity: HvfOwnedRuntimeIdentity?
