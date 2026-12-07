@@ -109,6 +109,24 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
     }
 
+    /// While App Windows is on, a window list is read as soon as run.log grows, not at the session's next poll.
+    func testWindowListsAreReadAsRunLogGrows() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        // A timer that never fires stands for the 100 ms poll: only the run.log watch reads the answer.
+        rig.session.timer?.invalidate()
+        rig.session.timer = Timer(timeInterval: 3600, repeats: false) { _ in }
+        XCTAssertTrue(rig.controller.enter())
+        let command = try XCTUnwrap(rig.lists.last)
+        let handle = try FileHandle(forWritingTo: rig.root.appendingPathComponent("run.log"))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(("BVAGENT \(command) WIN 42 7 10 20 300 200 \(Data("Notepad".utf8).base64EncodedString())\n"
+            + "BVAGENT \(command) WINEND\n").utf8))
+        try handle.close()
+        let deadline = Date().addingTimeInterval(2)
+        while rig.factory.made.isEmpty, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        XCTAssertEqual(rig.factory.made.map(\.window.id), ["42"])
+    }
+
     func testEnterAndLeaveSendVerbsInOrderAndRestoreTheDisplaySize() throws {
         let rig = try Rig(); defer { rig.clean() }
         XCTAssertEqual(rig.input, ["RESIZE 1280x800"])
