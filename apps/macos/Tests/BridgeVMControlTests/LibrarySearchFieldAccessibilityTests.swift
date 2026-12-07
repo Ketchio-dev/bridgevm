@@ -33,7 +33,10 @@ final class LibrarySearchFieldAccessibilityTests: XCTestCase {
         XCTAssertEqual(element.accessibilityIdentifier(), "bridgevm.library.search", "the element carries the identifier")
         XCTAssertFalse(field.isAccessibilityElement() || field.accessibilityIdentifier() == "bridgevm.library.search",
                        "only the element carries it, so an accessibility walk finds the field once")
-        XCTAssertEqual(field.placeholderString, "Search by VM name, ID, or engine")
+        // The list filters by name and VM ID only; the label names what is searched.
+        XCTAssertEqual(field.placeholderString, "Search")
+        XCTAssertEqual(element.accessibilityLabel(), "Search virtual machines")
+        XCTAssertEqual(field.toolTip, "Search virtual machines (⌘F)")
         element.setAccessibilityValue("Indigo")
         await settle(host)
         XCTAssertEqual(element.accessibilityValue() as? String, "Indigo", "the element reads back the value")

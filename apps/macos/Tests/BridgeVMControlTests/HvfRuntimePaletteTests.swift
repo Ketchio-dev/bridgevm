@@ -58,15 +58,17 @@ final class HvfRuntimePaletteTests: XCTestCase {
         }
     }
 
-    private func assertNavigation(_ library: LibraryModel, fixture: Fixture, slug: String, name: String) {
+    /// `runtime`: the Start, Open Display and Shut Down titles listed before the navigation command.
+    private func assertNavigation(_ library: LibraryModel, fixture: Fixture, slug: String, name: String,
+                                  runtime: [String] = []) {
         let before = fixture.creations
         var dismissals = 0
         XCTAssertEqual(library.selectedID, slug)
         let commands = library.selectedPaletteCommands(dismiss: { dismissals += 1 })
         let title = "Open controls for \(name)"
-        XCTAssertEqual(commands.map(\.title), [title])
+        XCTAssertEqual(commands.map(\.title), runtime + [title])
         XCTAssertEqual(fixture.creations, before, "Listing a retained control surface must not create another owner")
-        guard commands.count == 1, let command = commands.first, command.title == title else { return }
+        guard let command = commands.last, command.title == title else { return }
         XCTAssertEqual(command.subtitle, "View startup, shutdown and installation controls")
         XCTAssertEqual(command.systemImage, "desktopcomputer")
         library.selectedID = "a-different-selection"
@@ -82,7 +84,8 @@ final class HvfRuntimePaletteTests: XCTestCase {
         XCTAssertEqual(fixture.processLookups, 0)
     }
 
-    func testCurrentHVFReadyPendingAndStoppedSelectionsOfferOnlyNavigation() throws {
+    /// A stopped ready VM offers Start, built from what already exists: listing creates no model or session.
+    func testCurrentHVFReadyPendingAndStoppedSelectionsListWithoutCreatingOwners() throws {
         for pending in [false, true] {
             let fixture = Fixture()
             defer { fixture.clean() }
@@ -90,19 +93,46 @@ final class HvfRuntimePaletteTests: XCTestCase {
             fixture.save(config)
             let library = fixture.library()
             library.selectedID = config.slug
-            assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name)
-            XCTAssertEqual(fixture.runtimeCreations, 0)
-            XCTAssertEqual(fixture.installCreations, 0)
+            let start = pending ? [] : ["Start \(config.name)"]
+            assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name, runtime: start)
+            XCTAssertEqual(fixture.creations, [0, 0, 0])
             if !pending {
                 let session = try XCTUnwrap(library.hvfRuntimeSession(for: config))
                 let accepted = session.config
-                assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name)
+                assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name, runtime: start)
                 XCTAssertEqual(session.connectionState, .stopped)
                 XCTAssertEqual(session.config, accepted)
                 XCTAssertTrue(library.hvfRuntimeSession(for: config) === session)
                 XCTAssertEqual(fixture.runtimeCreations, 1)
             }
         }
+    }
+
+    /// A VM with runtime work offers Open Display; Shut Down only for this app's own run, as the Virtual Machine
+    /// menu enables it.
+    func testActiveSelectionOffersOpenDisplayAndShutDownForItsOwnRun() throws {
+        let fixture = Fixture()
+        defer { fixture.clean() }
+        let config = fixture.config()
+        fixture.save(config)
+        let library = fixture.library()
+        library.selectedID = config.slug
+        let session = try XCTUnwrap(library.hvfRuntimeSession(for: config))
+        session.connectionState = .booting
+        assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name,
+                         runtime: ["Open Display for Windows"])
+
+        let owned = try HvfOwnedRuntimeControllerTests.Fixture()
+        defer { owned.clean() }
+        session.process = owned.process
+        session.ownedProcessIdentity = owned.controller.identity
+        session.ownedController = owned.controller
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).stops)
+        assertNavigation(library, fixture: fixture, slug: config.slug, name: config.name,
+                         runtime: ["Open Display for Windows", "Shut Down Windows"])
+        let shutDown = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first { $0.id == "stop.\(config.slug)" })
+        XCTAssertEqual(shutDown.subtitle, "Ask Windows to shut down")
+        XCTAssertEqual(fixture.creations, [0, 1, 0], "listing creates no model; the session was created above")
     }
 
     func testAllActiveRuntimeStatesKeepNavigationAfterMetadataChanges() throws {

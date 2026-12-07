@@ -17,7 +17,7 @@ struct LibrarySearchTextField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> LibrarySearchNSTextField {
         let field = LibrarySearchNSTextField()
-        field.placeholderString = "Search by VM name, ID, or engine"
+        field.placeholderString = "Search"
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
@@ -26,6 +26,7 @@ struct LibrarySearchTextField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.cell?.setAccessibilityIdentifier(Self.identifier) // the cell is the element; only it carries the identifier
+        field.cell?.setAccessibilityLabel("Search virtual machines")
         field.toolTip = "Search virtual machines (⌘F)"
         field.stringValue = query
         field.delegate = context.coordinator

@@ -36,10 +36,6 @@ struct LibrarySidebar: View {
         }
         .toolbar {
             ToolbarItem {
-                Button { showOverview(in: presentation) } label: { Label("All VMs", systemImage: "square.grid.2x2") }
-                    .help("Show all virtual machines")
-            }
-            ToolbarItem {
                 Button { presentation?.wrappedValue.sheet = .create(installer: nil) } label: { Label("New VM", systemImage: "plus") }
                     .accessibilityIdentifier("bridgevm.library.toolbar.create")
             }

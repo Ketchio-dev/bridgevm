@@ -63,7 +63,9 @@ struct LibraryWorkspaceList: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
+                    // One line: a narrow overview column shrinks the title a little, then truncates it.
                     Text("Virtual machines").font(.system(size: 28, weight: .bold))
+                        .lineLimit(1).minimumScaleFactor(0.8)
                     Text(library.vms.count == 1 ? "1 VM" : "\(library.vms.count) VMs")
                         .font(.callout).foregroundStyle(.secondary)
                 }
