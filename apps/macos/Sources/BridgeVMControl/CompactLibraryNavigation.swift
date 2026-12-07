@@ -14,8 +14,12 @@ struct CompactLibraryNavigation: View {
             HStack {
                 if hasLibrary && (!showsOverview || library.selectedID != nil) {
                     Button { showingList = !showsOverview } label: {
-                        Label(showsOverview ? "VM details" : "Virtual machines",
-                              systemImage: showsOverview ? "chevron.forward" : "chevron.backward")
+                        // The chevron points where the button goes: before "Virtual machines", after "VM details".
+                        if showsOverview {
+                            HStack(spacing: 4) { Text("VM details"); Image(systemName: "chevron.forward") }
+                        } else {
+                            Label("Virtual machines", systemImage: "chevron.backward")
+                        }
                     }
                     .keyboardShortcut(showsOverview ? "]" : "[", modifiers: .command)
                     .accessibilityIdentifier(showsOverview ? "bridgevm.library.compact.detail" : "bridgevm.library.compact.list")

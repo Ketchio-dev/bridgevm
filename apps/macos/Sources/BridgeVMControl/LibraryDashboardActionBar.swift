@@ -27,31 +27,69 @@ struct LibraryDashboardActionBar: View {
         self.runtime = AnyView(runtime())
     }
 
+    /// One row when it fits. A narrow dashboard (a medium window, or the detail column of a wide one
+    /// near its breakpoint) moves the runtime icons to a second row, then shows Settings as an icon,
+    /// so no title is cut short.
     var body: some View {
-        HStack(spacing: 8) {
-            Button(lifecycleBusy ? "Working" : (runtimeActive ? "Open Display" : "Start"),
-                   systemImage: runtimeActive ? "macwindow" : "play.fill", action: open)
-                .buttonStyle(.borderedProminent)
-                .fontWeight(.semibold)
-                .disabled(lifecycleBusy)
-                .accessibilityIdentifier("bridgevm.dashboard.primary")
-            HStack(spacing: 6) { runtime }
-                .labelStyle(.iconOnly)
-            Spacer(minLength: 8)
-            if let showSettings {
-                Button("Settings", systemImage: "gearshape", action: showSettings)
-                    .accessibilityIdentifier("bridgevm.runtime.settings.open")
-            }
-            // Still a button with this identifier: the product journeys press it.
-            Button("Advanced Controls", systemImage: "wrench.and.screwdriver", action: showAdvanced)
-                .labelStyle(.iconOnly)
-                .help("Advanced Controls")
-                .accessibilityIdentifier("bridgevm.dashboard.advanced")
-            LibraryVMActionsMenu(library: library, config: config, size: CGSize(width: 26, height: 26),
-                title: "More Actions", identifier: "bridgevm.dashboard.actions", running: runtimeActive)
-                .help("More Actions")
+        ViewThatFits(in: .horizontal) {
+            row(stacked: false, compactSettings: false)
+            row(stacked: true, compactSettings: false)
+            row(stacked: true, compactSettings: true)
         }
         .labelStyle(.titleAndIcon)
         .controlSize(.large)
     }
+
+    @ViewBuilder private func row(stacked: Bool, compactSettings: Bool) -> some View {
+        if stacked {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    primary
+                    Spacer(minLength: 8)
+                    trailing(compactSettings: compactSettings)
+                }
+                runtimeIcons
+            }
+        } else {
+            HStack(spacing: 8) {
+                primary
+                runtimeIcons
+                Spacer(minLength: 8)
+                trailing(compactSettings: false)
+            }
+        }
+    }
+
+    private var primary: some View {
+        Button(lifecycleBusy ? "Working" : (runtimeActive ? "Open Display" : "Start"),
+               systemImage: runtimeActive ? "macwindow" : "play.fill", action: open)
+            .buttonStyle(.borderedProminent)
+            .fontWeight(.semibold)
+            .fixedSize()
+            .disabled(lifecycleBusy)
+            .accessibilityIdentifier("bridgevm.dashboard.primary")
+    }
+
+    private var runtimeIcons: some View {
+        HStack(spacing: 6) { runtime }
+            .labelStyle(.iconOnly)
+    }
+
+    @ViewBuilder private func trailing(compactSettings: Bool) -> some View {
+        if let showSettings {
+            let settings = Button("Settings", systemImage: "gearshape", action: showSettings)
+                .help("Settings")
+                .accessibilityIdentifier("bridgevm.runtime.settings.open")
+            if compactSettings { settings.labelStyle(.iconOnly) } else { settings.fixedSize() }
+        }
+        // Still a button with this identifier: the product journeys press it.
+        Button("Advanced Controls", systemImage: "wrench.and.screwdriver", action: showAdvanced)
+            .labelStyle(.iconOnly)
+            .help("Advanced Controls")
+            .accessibilityIdentifier("bridgevm.dashboard.advanced")
+        LibraryVMActionsMenu(library: library, config: config, size: CGSize(width: 26, height: 26),
+            title: "More Actions", identifier: "bridgevm.dashboard.actions", running: runtimeActive)
+            .help("More Actions")
+    }
 }
+

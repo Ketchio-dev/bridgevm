@@ -58,7 +58,10 @@ final class LibraryVMActionsMenuValueTests: XCTestCase {
         ]
         for (name, body) in bars {
             let bar = try XCTUnwrap(values(LibraryDashboardActionBar.self, in: body).first, name)
-            XCTAssertEqual(menuItems(in: bar.body), [expected], "the dashboard's More Actions menu (\(name))")
+            // The bar has one layout per width (one row, two rows, icon-only Settings); each shows the menu.
+            let menus = menuItems(in: bar.body)
+            XCTAssertFalse(menus.isEmpty, name)
+            XCTAssertEqual(menus, Array(repeating: expected, count: menus.count), "the dashboard's More Actions menu (\(name))")
         }
     }
 
