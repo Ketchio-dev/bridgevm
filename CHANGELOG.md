@@ -4,6 +4,83 @@ All notable changes to BridgeVM are documented in this file.
 
 ## Unreleased
 
+## [0.1.2] - 2026-12-07
+
+A General Preview update built from main at `42ff22fdb`, with everything
+changed since 0.1.1 below. Most changes tidy the library, dashboard, Settings,
+Create and Import screens. It also fixes Expand Disk, which never turned on in
+0.1.1, and updates serde_json for two security advisories. The product state and
+the release contract are unchanged: an Engineering Preview with 3D off, ad-hoc
+signed and not notarized. Installing it over 0.1.1 replaces the app only; VMs
+and settings are unaffected.
+
+### Changed
+
+- The VM dashboard has one row of actions: Start (or Open Display), then Shut
+  Down, Restart and Pause as icons beside it, then Settings, Advanced Controls
+  (now a wrench icon) and More Actions (…). In a narrow window the icons move
+  to a second row, and then Settings shrinks to an icon, so no title is cut
+  short. While Shut Down waits for Windows, the wait and Force Stop… appear
+  under the buttons.
+- The dashboard header no longer shows the engine and "Basic display · 3D off"
+  for every VM. It adds a line only for experimental 3D ("Experimental 3D" or
+  "Experimental 3D from the next start") or when the graphics mode is unknown.
+  A failed start is shown once, in red under the buttons.
+- One menu of VM actions: the "…" button beside a VM in the library, its
+  right-click menu and the dashboard's More Actions all offer Settings…, Show
+  in Finder, Start when BridgeVM opens, Pause, Duplicate…, Move to Another
+  Folder…, Refresh Library and Delete…. Duplicate… is greyed out while the VM
+  runs.
+- Library: the redundant All VMs toolbar button is gone, and the search field
+  reads "Search". With a VM selected, the command palette (⌘K) offers Start or
+  Open Display for it, and Shut Down when Windows can be shut down. It lists
+  "Go to" the VM once, without a second "Open Controls for" entry that did the
+  same thing.
+- Settings: "Keep Mac awake while Windows is running or installing" and "When
+  the VM window closes" have their own All VMs section, because they apply to
+  every VM. Memory and CPUs have a row each, with the stepper at the right edge
+  like the other controls. Virtual disk size takes two rows: the current size,
+  then the new size and Expand Disk…. Sharing shows "Mac folder" and "Windows
+  folder" once each.
+- Creating a VM: "Download from Microsoft" beside the Windows 11 Arm ISO opens
+  Microsoft's download page. The driver folder and SHA-256 manifest are under
+  "Use drivers you already have" instead of always on screen. The first-run
+  page links the ISO too ("Get the Windows 11 Arm ISO from Microsoft").
+- Importing a VM asks only for the Windows disk. The UEFI variables and TPM
+  files are under "Keep BitLocker and boot settings from the original VM", and
+  while Import is greyed out the page says what it still needs.
+- Titles follow macOS conventions. An ellipsis marks buttons that ask before
+  they act (Force Stop…, Expand Disk…, Restore… and Delete… on a snapshot,
+  Verify and Restore…) and the busy Start button (Working…). Show Open Windows
+  and Show All Warnings act at once and no longer have one. Choose or Drop
+  File…, Choose or Drop Folder…, Ask Each Time and Install Display Driver are
+  in title case. The VM menu says Pause instead of Pause VM, and a busy TPM is
+  called "TPM" instead of "security chip".
+
+### Fixed
+
+- Expand Disk never turned on in 0.1.1. In release builds the size check
+  rejected every number, so the button in Settings › Hardware stayed greyed out
+  and the note kept asking for a whole number. Expand Disk… now accepts a valid
+  size.
+- Port forwards: changing a running VM's forward to another Windows port while
+  keeping its Mac port no longer turns the forward off. BridgeVM closed and
+  reopened the Mac port, which failed while a connection that had just used it
+  was still closing. The Mac port now stays open.
+- VoiceOver reads the "…" menus as "More Actions" on the dashboard and
+  "Actions for" the VM's name in the library. Before, it read the symbol's own
+  word ("More", or its equivalent in the system language).
+- Accessibility tools no longer see each element on the Import page and in
+  Advanced Controls listed two or three times under its card's title.
+- Advanced Controls says "No Guest Tools activity yet" instead of showing an
+  empty black box before Guest Tools report anything.
+- In a narrow library window, the "Virtual machines" header fits (New VM keeps
+  only its icon). The Configuration titles stay level when a value such as
+  "Shared network (NAT)" wraps. The "Library items needing attention" line is
+  no longer small orange text that was hard to read.
+- Security: serde_json is updated to 1.0.157 for advisories RUSTSEC-2026-0649
+  and RUSTSEC-2026-0650.
+
 ## [0.1.1] - 2026-12-05
 
 A General Preview update built from main at `317b034ee`, with everything
