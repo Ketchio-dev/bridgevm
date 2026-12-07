@@ -46,7 +46,6 @@ struct HvfGuestResolutionPicker: View {
         Picker("Resolution", selection: Binding(get: { menu.selected }, set: update)) {
             ForEach(menu.entries, id: \.self) { Text($0.title).tag($0.mode) }
         }
-        .fixedSize()
         .accessibilityIdentifier("bridgevm.runtime.guest-resolution")
         .disabled(isDisabled)
         .help(Self.helpText(followsWindow: session.config.virtioGpu2d || session.config.virtioGpu3d,

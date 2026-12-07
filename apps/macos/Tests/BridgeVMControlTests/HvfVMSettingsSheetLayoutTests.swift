@@ -54,6 +54,56 @@ final class HvfVMSettingsSheetLayoutTests: XCTestCase {
         }
     }
 
+    /// Every menu in the form ends at the row's trailing edge. Resolution and Command key were
+    /// fixed-size pickers, so their menus sat in the middle of the row.
+    func testMenusLineUpAtTheTrailingEdge() async throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config()
+        f.save(saved)
+        let session = try XCTUnwrap(f.library().hvfRuntimeDetailSession(for: saved))
+        var sheet = HvfVMSettingsSheet(session: session)
+        sheet.captureHeight = 2400
+        let host = NSHostingView(rootView: sheet)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 2400),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        func enhanced(_ on: Bool) {
+            _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                             with: on as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        enhanced(true)
+        defer { enhanced(false) }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+
+        let menus = Self.elements(in: host).filter { $0.role == "AXPopUpButton" }
+            .map { ($0.label ?? "?", $0.frame.maxX) }
+        XCTAssertGreaterThanOrEqual(menus.count, 3, "\(menus)")
+        let edges = menus.map(\.1)
+        XCTAssertLessThan((edges.max() ?? 0) - (edges.min() ?? 0), 4, "Menu trailing edges: \(menus)")
+    }
+
+    /// Every accessibility element under `root`, with its role, label and frame.
+    private static func elements(in root: NSView) -> [(role: String?, label: String?, frame: NSRect)] {
+        var found: [(role: String?, label: String?, frame: NSRect)] = []
+        var pending: [NSObject] = [root]
+        var seen = Set<ObjectIdentifier>()
+        while let object = pending.popLast(), seen.count < 5_000 {
+            guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
+            let role = object.responds(to: NSSelectorFromString("accessibilityRole"))
+                ? object.perform(NSSelectorFromString("accessibilityRole"))?.takeUnretainedValue() as? String : nil
+            let label = object.responds(to: NSSelectorFromString("accessibilityLabel"))
+                ? object.perform(NSSelectorFromString("accessibilityLabel"))?.takeUnretainedValue() as? String : nil
+            let frame = (object.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue ?? .zero
+            found.append((role, label, frame))
+            let children = object.responds(to: NSSelectorFromString("accessibilityChildren"))
+                ? (object.perform(NSSelectorFromString("accessibilityChildren"))?.takeUnretainedValue() as? [Any] ?? []) : []
+            pending.append(contentsOf: children.compactMap { $0 as? NSObject })
+        }
+        return found
+    }
+
     private struct Node {
         let role, identifier, label, value: String?
     }

@@ -21,13 +21,18 @@ struct HvfResourceSetting: View {
     }
 
     var body: some View {
-        HStack(spacing: 24) {
-            Stepper("Memory: \(VMResourceLimits.memoryText(mib: ramMiB))", value: Binding(get: { ramMiB }, set: { update(memMiB: $0, cpus: cpus) }),
-                    in: ramRange, step: 1024)
-                .accessibilityIdentifier("bridgevm.runtime.ram")
-            Stepper("CPUs: \(cpus)", value: Binding(get: { cpus }, set: { update(memMiB: ramMiB, cpus: $0) }),
-                    in: cpuRange)
-                .accessibilityIdentifier("bridgevm.runtime.cpu")
+        // One row each, value and stepper at the trailing edge like the form's other controls.
+        VStack(spacing: 10) {
+            row("Memory", value: VMResourceLimits.memoryText(mib: ramMiB)) {
+                Stepper("Memory: \(VMResourceLimits.memoryText(mib: ramMiB))", value: Binding(get: { ramMiB }, set: { update(memMiB: $0, cpus: cpus) }),
+                        in: ramRange, step: 1024)
+                    .accessibilityIdentifier("bridgevm.runtime.ram")
+            }
+            row("CPUs", value: "\(cpus)") {
+                Stepper("CPUs: \(cpus)", value: Binding(get: { cpus }, set: { update(memMiB: ramMiB, cpus: $0) }),
+                        in: cpuRange)
+                    .accessibilityIdentifier("bridgevm.runtime.cpu")
+            }
         }
         .disabled(isDisabled)
         .help(session.persistsLibraryPreferences ? "Changes apply the next time this VM starts." : "")
@@ -37,6 +42,15 @@ struct HvfResourceSetting: View {
             Button("OK") { message = nil }
         } message: {
             Text(message ?? "")
+        }
+    }
+
+    private func row<Control: View>(_ title: String, value: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).monospacedDigit().accessibilityHidden(true) // the stepper reads its own value
+            control().labelsHidden()
         }
     }
 
