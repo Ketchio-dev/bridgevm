@@ -263,6 +263,31 @@ jobs:
       - run: bash tests/integration/windows-product-e2e-contract-smoke.sh
       - run: bash scripts/verify-app-hvf-entitlements.sh --self-test
 
+  swift-optimized:
+    # The app's XCTests built optimized, as the release app is. v0.1.1 shipped
+    # with Expand disk never enabled: optimized, `allSatisfy(digits.contains)`
+    # rejected every digit, and the debug suites above passed (#1363).
+    # -DDEBUG and -assert-config Debug keep the debug-only paths the tests use
+    # (checkout repository root, legacy wrapper, swtpm override) and do not
+    # hide that bug; without them 65 tests fail on those paths alone.
+    name: macOS app tests (optimized)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.swift == 'true') }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.85.0"
+      - name: BridgeVMControl XCTests, optimized (no live VM)
+        run: |
+          ROOT=$PWD
+          source scripts/prepare-native-test-helpers.sh
+          swift test --package-path apps/macos -c release --scratch-path apps/macos/.build/optimized-tests \
+            -Xswiftc -enable-testing -Xswiftc -DDEBUG -Xswiftc -assert-config -Xswiftc Debug \
+            --filter BridgeVMControlTests
+
   swift-compile-macos-26:
     # PR signal, not a required check. Keep main's full suites unchanged.
     name: macOS app compile (macos-26)
