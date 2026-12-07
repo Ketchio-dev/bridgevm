@@ -2,9 +2,16 @@ import SwiftUI
 
 struct FirstRunImportStatusView: View {
     @ObservedObject var library: LibraryModel
-    let canImport: Bool
+    /// What Import still needs (hint(displayName:diskPath:)); nil when it can run.
+    let hint: String?
     let recoveryIssue: FirstRunImport.ValidationError?
     let importAction: () -> Void
+
+    /// Import was greyed out with no reason. The name field shows its own error, so the disk comes first.
+    static func hint(displayName: String, diskPath: String) -> String? {
+        if diskPath.isEmpty { return "Choose the Windows disk to continue." }
+        return FirstRunImportNameField.hasName(displayName) ? nil : FirstRunImport.ValidationError.emptyName.description
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -73,9 +80,12 @@ struct FirstRunImportStatusView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(library.firstRunImportBusy).accessibilityIdentifier("bridgevm.first-run.import.recover")
                 } else if !library.firstRunImportBusy {
+                    if let hint {
+                        Text(hint).font(.caption).accessibilityIdentifier("bridgevm.first-run.import.hint")
+                    }
                     Button("Import", action: importAction)
                         .keyboardShortcut(.defaultAction).accessibilityIdentifier("bridgevm.first-run.import.commit")
-                        .disabled(!canImport || recoveryIssue != nil)
+                        .disabled(hint != nil || recoveryIssue != nil)
                 } else if library.firstRunImport.stage?.canCancel == true {
                     Button("Cancel") { library.firstRunImport.cancelHandle?.cancel() }
                         .accessibilityIdentifier("bridgevm.first-run.import.cancel")

@@ -9,8 +9,8 @@ final class FirstRunImportFooterTests: XCTestCase {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
         let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
-        library.selectedID = LibraryModel.firstRunImportSelectionID
-        let host = NSHostingView(rootView: FirstRunView(library: library).groupBoxStyle(LibraryGroupBoxStyle()))
+        let page = FirstRunOptionalRecoveryFixture.WindowDraft(library: library, draft: FirstRunFormDraft(originalVMFilesOpened: true))
+        let host = NSHostingView(rootView: page.groupBoxStyle(LibraryGroupBoxStyle()))
         host.sizingOptions = []
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 460),
                               styleMask: [], backing: .buffered, defer: true)
@@ -46,5 +46,25 @@ final class FirstRunImportFooterTests: XCTestCase {
         try await FirstRunOptionalRecoveryFixture.submit(host, library: library)
         XCTAssertNotNil(library.firstRunImportError)
         XCTAssertTrue(VMLibrary.list(rootURL: fixture.library).isEmpty)
+    }
+
+    /// Import was greyed out and nothing said why.
+    func testGreyedOutImportSaysWhatIsMissing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = LibraryModel(rootURL: root, migrateLegacy: false, startsModelsAutomatically: false)
+        library.selectedID = LibraryModel.firstRunImportSelectionID
+        let status = try XCTUnwrap(values(FirstRunImportStatusView.self, in: FirstRunView(library: library).body).first)
+        XCTAssertEqual(status.hint, "Choose the Windows disk to continue.", "a new form says what Import needs")
+        XCTAssertEqual(FirstRunImportStatusView.hint(displayName: "  ", diskPath: ""), "Choose the Windows disk to continue.")
+        XCTAssertEqual(FirstRunImportStatusView.hint(displayName: "  ", diskPath: "/owned/disk.raw"), "Enter a name for the VM.")
+        XCTAssertNil(FirstRunImportStatusView.hint(displayName: "Windows 11", diskPath: "/owned/disk.raw"))
+    }
+
+    private func values<T>(_ type: T.Type, in value: Any) -> [T] {
+        if let result = value as? T { return [result] }
+        let mirror = Mirror(reflecting: value)
+        guard mirror.displayStyle != .class else { return [] }
+        return mirror.children.flatMap { values(type, in: $0.value) }
     }
 }

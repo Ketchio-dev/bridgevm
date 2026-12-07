@@ -18,7 +18,7 @@ struct FirstRunView: View {
             if showsImport {
                 let showsInputs = !library.firstRunImportBusy && library.firstRunImport.publishedConfig == nil
                 let status = FirstRunImportStatusView(library: library,
-                    canImport: FirstRunImportNameField.hasName(draft.wrappedValue.displayName) && !draft.wrappedValue.diskPath.isEmpty,
+                    hint: FirstRunImportStatusView.hint(displayName: draft.wrappedValue.displayName, diskPath: draft.wrappedValue.diskPath),
                     recoveryIssue: recoveryIssue(draft.wrappedValue), importAction: { runImport(draft.wrappedValue) })
                 VStack(spacing: 0) {
                     ScrollView {
@@ -40,7 +40,7 @@ struct FirstRunView: View {
                             if showsInputs {
                                 FirstRunImportFields(displayName: draft.displayName, diskPath: draft.diskPath, varsPath: draft.varsPath,
                                     vtpmPath: draft.vtpmPath, vtpmPackagePath: draft.vtpmPackagePath, vtpmCodePath: draft.vtpmCodePath,
-                                    memGiB: draft.memGiB, cpuCount: draft.cpuCount)
+                                    showsOriginalVMFiles: draft.showsOriginalVMFiles, memGiB: draft.memGiB, cpuCount: draft.cpuCount)
                             } else {
                                 status.frame(maxWidth: 620)
                             }
