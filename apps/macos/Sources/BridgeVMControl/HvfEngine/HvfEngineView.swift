@@ -193,7 +193,7 @@ struct HvfEngineView: View {
             Button("Choose Package…", action: chooseVTPMRecoveryPackage)
         }
         HStack(spacing: 8) {
-            Button("Verify and Restore") { beginVTPMConfirmation(.vtpmRecoveryRestore) }
+            Button("Verify and Restore…") { beginVTPMConfirmation(.vtpmRecoveryRestore) }
                 .disabled(vtpmRecoveryPackagePath.isEmpty || vtpmRecoveryCodeInput.isEmpty)
             Spacer(minLength: 0)
             Button("Reset TPM Identity…", role: .destructive) { beginVTPMConfirmation(.vtpmReset) }

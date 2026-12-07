@@ -58,7 +58,7 @@ struct HvfDiskSizeSetting: View {
                             .fixedSize()
                             .accessibilityValue("\((validSize ?? range.lowerBound).formatted(.number.locale(locale))) GiB")
                         Text("GiB")
-                        Button("Expand disk") { confirmationSize = validSize }
+                        Button("Expand Disk…") { confirmationSize = validSize }
                             .disabled(validSize == nil)
                             .accessibilityIdentifier("bridgevm.runtime.disk-grow")
                     }
@@ -73,7 +73,7 @@ struct HvfDiskSizeSetting: View {
             .confirmationDialog(confirmationSize.map { "Expand the virtual disk to \($0) GiB?" } ?? "",
                 isPresented: Binding(get: { confirmationSize != nil }, set: { if !$0 { confirmationSize = nil } }),
                 titleVisibility: .visible, presenting: confirmationSize) { size in
-                Button("Expand disk") { grow(to: size) }
+                Button("Expand Disk") { grow(to: size) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text(HvfDiskGrow.sparseHelp)

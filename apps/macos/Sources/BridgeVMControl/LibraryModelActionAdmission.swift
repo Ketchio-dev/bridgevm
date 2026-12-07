@@ -12,7 +12,7 @@ private enum LibraryBusy {
     static let runtime = "The VM is running, starting or shutting down. Wait until it is fully stopped, then try again."
     static let snapshot = HvfEngineSession.snapshotBusy
     static let diskGrow = "This VM’s disk is being expanded. Try again when that finishes."
-    static let securityChip = "This VM’s security chip is being saved, restored or reset. Try again when that finishes."
+    static let securityChip = "This VM’s TPM is being saved, restored or reset. Try again when that finishes."
     /// A running VM keeps the control it was observed with, so its new registration waits.
     static let staleControl = "This VM’s settings changed on disk while it was running. After it stops, press Command-K in the library window and choose Refresh Library, then try again."
 }

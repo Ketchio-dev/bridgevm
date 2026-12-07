@@ -607,7 +607,7 @@ extension LibraryModel {
     }
 
     private func paletteControlNavigation(id: String, name: String, dismiss: @escaping () -> Void) -> PaletteCommand {
-        .init(id: "open.\(id)", title: "Open controls for \(name)", subtitle: "View startup, shutdown and installation controls", systemImage: "desktopcomputer") {
+        .init(id: "open.\(id)", title: "Open Controls for \(name)", subtitle: "View startup, shutdown and installation controls", systemImage: "desktopcomputer") {
             self.selectedID = id
             self.proMode = false
             dismiss()

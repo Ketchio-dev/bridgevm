@@ -1,7 +1,7 @@
 #if canImport(AppKit)
 import SwiftUI
 
-/// The guest's window list, opened from the Virtual Machine menu's Show Open Windows… item.
+/// The guest's window list, opened from the Virtual Machine menu's Show Open Windows item.
 @MainActor
 struct HvfWindowInventoryPanel: View {
     @StateObject private var model: HvfWindowInventoryController

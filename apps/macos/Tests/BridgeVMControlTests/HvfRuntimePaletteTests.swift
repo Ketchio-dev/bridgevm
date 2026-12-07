@@ -65,7 +65,7 @@ final class HvfRuntimePaletteTests: XCTestCase {
         var dismissals = 0
         XCTAssertEqual(library.selectedID, slug)
         let commands = library.selectedPaletteCommands(dismiss: { dismissals += 1 })
-        let title = "Open controls for \(name)"
+        let title = "Open Controls for \(name)"
         XCTAssertEqual(commands.map(\.title), runtime + [title])
         XCTAssertEqual(fixture.creations, before, "Listing a retained control surface must not create another owner")
         guard let command = commands.last, command.title == title else { return }

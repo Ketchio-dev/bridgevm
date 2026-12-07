@@ -80,12 +80,12 @@ struct HvfWindowsSnapshotCard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier(identifier("date", entry, entries))
                     Spacer()
-                    Button("Restore") { request(.restore, entry) }
+                    Button("Restore…") { request(.restore, entry) }
                         .accessibilityLabel("Restore \(label)")
                         .accessibilityIdentifier(identifier("restore", entry, entries))
                         .disabled(session.hasActiveRuntimeWork)
                     // Deleting frees space while Windows runs (HvfWindowsSnapshotExecution.deleteSnapshot).
-                    Button("Delete", role: .destructive) { request(.delete, entry) }
+                    Button("Delete…", role: .destructive) { request(.delete, entry) }
                         .accessibilityLabel("Delete \(label)")
                         .accessibilityIdentifier(identifier("delete", entry, entries))
                 }

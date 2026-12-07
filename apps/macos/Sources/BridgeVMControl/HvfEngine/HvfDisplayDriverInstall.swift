@@ -479,10 +479,10 @@ struct HvfDisplayDriverInstallButton: View {
         VStack(alignment: .leading, spacing: 4) {
             Button(action: install) {
                 if compact { Text(installing ? "Installing…" : "Install Driver") }
-                else { Label("Install display driver", systemImage: "arrow.down.circle") }
+                else { Label("Install Display Driver", systemImage: "arrow.down.circle") }
             }
             .disabled(installing || !HvfDisplayDriverInstall.agentReady(session))
-            .accessibilityLabel(installing ? "Installing display driver" : compact ? "Install Driver" : "Install display driver")
+            .accessibilityLabel(installing ? "Installing display driver" : compact ? "Install Driver" : "Install Display Driver")
             .accessibilityIdentifier("bridgevm.runtime.display-driver.install")
             .help("Windows downloads the Microsoft-signed display driver from Red Hat (about 95 MB), checks that it’s the expected file, and installs it.")
             if !installing, !compact, let reason = HvfDisplayDriverInstall.unavailableReason(session) {
