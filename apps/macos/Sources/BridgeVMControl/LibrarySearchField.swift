@@ -4,6 +4,7 @@ struct LibrarySearchField: View {
     @Binding var query: String
     var focusesOnAppear = false
     @State private var focusRequests = 0
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         HStack(spacing: 10) {
@@ -28,6 +29,12 @@ struct LibrarySearchField: View {
         .frame(minHeight: 32)
         .padding(12)
         .background(LibraryAppearance.inset, in: RoundedRectangle(cornerRadius: 10))
+        // In Dark Mode the field's fill is the page's colour, so the edge is what shows it, as on the cards.
+        .overlay {
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(.primary.opacity(contrast == .increased ? 0.3 : 0.09), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .background {
             Button("Search VMs") { focusRequests += 1 }
                 .keyboardShortcut("f", modifiers: .command)
