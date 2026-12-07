@@ -67,6 +67,19 @@ final class HvfLegacyPasteBacklogTests: XCTestCase, HvfLegacyPasteFixture {
         }
     }
 
+    /// Built -O by Swift 6.1.2 (Xcode 16.4, which builds the release app), `defer { self = Self() }; return backlog`
+    /// retained the returned array only after the reset had freed it: the keys typed behind a paste were dropped,
+    /// or the replay read freed memory and crashed. Only the optimized CI job can fail this.
+    func testFinishingAPasteHandsBackTheInputHeldBehindIt() {
+        var state = HvfLegacyPasteState()
+        state.pending = HvfClipboardPaste(base64: Data("가".utf8).base64EncodedString(), now: Date())
+        XCTAssertTrue(state.hold(.text("기")))
+        XCTAssertTrue(state.hold(.key("enter")))
+        XCTAssertEqual(state.finish(), [.text("기"), .key("enter")])
+        XCTAssertNil(state.pending)
+        XCTAssertEqual(state.backlog, [])
+    }
+
     /// A paste's 30 s answer budget counts the time Windows runs, as the ordered route's receipts do: on the
     /// wall clock a paste still waiting when the Mac slept expired on wake, though Windows (stopped with the
     /// Mac) then finished it, and the text typed behind it was dropped.
