@@ -47,7 +47,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
     func testAReplacedFileIsCopiedWholeEvenWhenItsDamageMatchesItsSequence() throws {
         try withDisplay { view, publish in
             let sixth = try publishTrustedFrames(publish)
-            let path = try XCTUnwrap(view.framebufferPath)
+            let path = try XCTUnwrap(view.frameSource.framebufferPath)
             let replacement = sixth.changing([0: 0xdead], sequence: 8, damage: [1, 0, 1, 1])
             try replacement.data.write(to: URL(fileURLWithPath: path + ".new"))
             XCTAssertEqual(Darwin.rename(path + ".new", path), 0)
@@ -64,15 +64,15 @@ final class HvfFramebufferDamageTests: XCTestCase {
             // during the copy; the frame the retry finds has trusted damage.
             let torn = Frame(Array(repeating: 0xbad, count: 8), sequence: 8)
             let settled = sixth.changing([0: 0xdead, 1: 0xb2], sequence: 8, damage: [1, 0, 1, 1])
-            let path = try XCTUnwrap(view.framebufferPath)
+            let path = try XCTUnwrap(view.frameSource.framebufferPath)
             try torn.write(path)
             var loads = 0
-            view.frameReader.clock = { 0 }
-            view.frameReader.loadSequence = { pointer in
+            view.frameSource.frameReader.clock = { 0 }
+            view.frameSource.frameReader.loadSequence = { pointer in
                 loads += 1
                 return HvfFramebufferFrameReader.acquireSequence(pointer) + (loads == 2 ? 2 : 0)
             }
-            view.frameReader.pause = { _, _ in
+            view.frameSource.frameReader.pause = { _, _ in
                 do { try settled.write(path) } catch { XCTFail("the writer could not finish its frame: \(error)") }
             }
             view.refreshFrame(at: 10)
@@ -87,7 +87,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
     func testASurfaceWindowServerStillReadsIsNeverWritten() throws {
         try withDisplay { view, publish in
             let busy = InUse()
-            view.surfaces?.inUse = { surface in busy.surfaces.contains { $0 === surface } }
+            view.frameSource.surfaces?.inUse = { surface in busy.surfaces.contains { $0 === surface } }
             let first = try publish(Frame(Array(repeating: Self.gray, count: 8), sequence: 2))
             let firstSurface = try Fixture.contents(view)
             let second = try publish(first.changing([1: 0xb1], sequence: 4, damage: [1, 0, 1, 1]))
@@ -99,14 +99,14 @@ final class HvfFramebufferDamageTests: XCTestCase {
             XCTAssertEqual(try Self.shown(view), third.pixels, "it held no frame: whole")
             busy.surfaces = [firstSurface, secondSurface]
             let fourth = third.changing([5: 0xd5], sequence: 8, damage: [1, 1, 1, 1])
-            try fourth.write(try XCTUnwrap(view.framebufferPath))
+            try fourth.write(try XCTUnwrap(view.frameSource.framebufferPath))
             XCTAssertEqual(view.refreshFrame(at: 100), .busy, "no surface is free")
             XCTAssertTrue(try Fixture.contents(view) === thirdSurface)
             XCTAssertEqual(try Self.shown(view), third.pixels, "the shown frame stays as it was")
             busy.surfaces = []
             guard case .presented = view.refreshFrame(at: 101) else { return XCTFail("frame 8 was not shown") }
             XCTAssertTrue(try Fixture.contents(view) === secondSurface, "the free surface with the newest frame")
-            XCTAssertEqual(view.surfaces?.copied, HvfFramebufferDamage(x: 1, y: 1, width: 2, height: 1),
+            XCTAssertEqual(view.frameSource.surfaces?.copied, HvfFramebufferDamage(x: 1, y: 1, width: 2, height: 1),
                            "frame 4's surface lacks frames 6 and 8: their damage, nothing else")
             XCTAssertEqual(try Self.shown(view), fourth.pixels.enumerated().map { $0.offset == 0 ? Self.gray : $0.element })
         }
@@ -115,7 +115,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
     func testTheCopiedRegionsAndOpaquePixels() throws {
         try withDisplay { view, publish in
             _ = try publishTrustedFrames(publish)
-            XCTAssertEqual(view.surfaces?.copied, HvfFramebufferDamage(x: 1, y: 0, width: 2, height: 2))
+            XCTAssertEqual(view.frameSource.surfaces?.copied, HvfFramebufferDamage(x: 1, y: 0, width: 2, height: 2))
             let raw = try Fixture.pixels(view)
             XCTAssertEqual(raw[3], 0xff, "the fourth byte, which the CGImage skipped, is opaque alpha")
             let contents = try XCTUnwrap(view.layer?.contents) as CFTypeRef
@@ -128,11 +128,11 @@ final class HvfFramebufferDamageTests: XCTestCase {
 
     func testFramesAreShownAsImagesWhenNoSurfaceCanBeMade() throws {
         try withDisplay { view, publish in
-            view.surfaces?.make = { _, _ in nil }
+            view.frameSource.surfaces?.make = { _, _ in nil }
             let frame = Frame([Self.gray, 0xb1, 0, 0, 0, 0, 0, 0], sequence: 2)
-            try frame.write(try XCTUnwrap(view.framebufferPath))
+            try frame.write(try XCTUnwrap(view.frameSource.framebufferPath))
             XCTAssertEqual(view.refreshFrame(at: 0), .busy)
-            XCTAssertNil(view.surfaces)
+            XCTAssertNil(view.frameSource.surfaces)
             XCTAssertNil(view.layer?.contents)
             XCTAssertEqual(try publish(frame).pixels, try Self.shown(view))
             let contents = try XCTUnwrap(view.layer?.contents) as CFTypeRef
@@ -179,7 +179,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
         let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
         let view = FBLayerView(session: session)
         defer { view.teardown() }
-        view.surfaces?.inUse = { _ in false }  // the tests decide when WindowServer holds a surface
+        view.frameSource.surfaces?.inUse = { _ in false }  // the tests decide when WindowServer holds a surface
         var tick = 0.0
         let path = root.appendingPathComponent("display.fb").path
         try body(view) { frame in

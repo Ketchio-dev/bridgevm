@@ -15,8 +15,8 @@ final class HvfFramebufferPacingTests: XCTestCase {
             XCTAssertEqual(view.refreshFrame(at: 1), .repeated)
             // The writer holds the frame for the whole read budget: the shown frame stays.
             try Self.update(UInt64(5), at: 24, path: path)
-            view.frameReader.clock = { 0 }
-            view.frameReader.pause = { _, _ in }
+            view.frameSource.frameReader.clock = { 0 }
+            view.frameSource.frameReader.pause = { _, _ in }
             XCTAssertEqual(view.refreshFrame(at: 2), .busy)
             try Self.update(UInt64(987_654_321), at: 48, path: path)
             try Self.update(UInt64(6), at: 24, path: path)

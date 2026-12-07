@@ -73,7 +73,7 @@ final class HvfGuestCursorPresenter {
             restoreArrow()
         }
         guard let frame = presentation.sprite, let fit, let image, let layer else { return hideSprite() }
-        let frames = (clip: fit.rect, sprite: frame.offsetBy(dx: -fit.rect.minX, dy: -fit.rect.minY))
+        let frames = (clip: fit.shown, sprite: frame.offsetBy(dx: -fit.shown.minX, dy: -fit.shown.minY))
         // Every display tick asks; a sprite already shown as asked is left alone.
         if !spriteClip.isHidden, spriteClip.superlayer === layer, sprite.contents as AnyObject? === image,
            let spriteFrames, spriteFrames == frames { return }

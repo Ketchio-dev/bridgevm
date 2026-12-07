@@ -10,8 +10,8 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
     func testOddSequenceThatCompletesWithinTheTickIsTakenThisTick() throws {
         try withView(sequence: 3) { view, path, made in
             var pauses = 0
-            view.frameReader.clock = { 0 }
-            view.frameReader.pause = { writing, _ in
+            view.frameSource.frameReader.clock = { 0 }
+            view.frameSource.frameReader.pause = { writing, _ in
                 pauses += 1
                 XCTAssertTrue(writing(), "the tick waits while the writer holds the frame")
                 // The writer finishes its frame while the tick waits.
@@ -40,12 +40,12 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
         try withView(sequence: 2) { view, _, made in
             let script: [UInt64] = [2, 4, 4, 6, 6, 8, 8, 8]
             var loads = 0, pauses = 0
-            view.frameReader.clock = { 0 }
-            view.frameReader.loadSequence = { _ in
+            view.frameSource.frameReader.clock = { 0 }
+            view.frameSource.frameReader.loadSequence = { _ in
                 loads += 1
                 return script[min(loads, script.count) - 1]
             }
-            view.frameReader.pause = { _, _ in pauses += 1 }
+            view.frameSource.frameReader.pause = { _, _ in pauses += 1 }
             view.refreshFrame(at: 0)
             XCTAssertEqual([loads, pauses, made()], [6, 2, 0])
             XCTAssertNil(view.layer?.contents)
@@ -58,15 +58,15 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
         try withView(sequence: 2) { view, _, made in
             let script: [UInt64] = [2, 4], times: [UInt64] = [0, 500_000]
             var loads = 0, reads = 0, pauses = 0
-            view.frameReader.clock = {
+            view.frameSource.frameReader.clock = {
                 reads += 1
                 return times[min(reads, times.count) - 1]
             }
-            view.frameReader.loadSequence = { _ in
+            view.frameSource.frameReader.loadSequence = { _ in
                 loads += 1
                 return script[min(loads, script.count) - 1]
             }
-            view.frameReader.pause = { _, _ in pauses += 1 }
+            view.frameSource.frameReader.pause = { _, _ in pauses += 1 }
             view.refreshFrame(at: 0)
             XCTAssertEqual([loads, pauses, made()], [2, 0, 0])
             XCTAssertNil(view.layer?.contents)
@@ -97,8 +97,9 @@ final class HvfFramebufferSeqlockRetryTests: XCTestCase {
             shareGuestDir: nil, virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: true,
             ctlFilePath: root.appendingPathComponent("agent.ctl").path)
         let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
-        let view = FBLayerView(session: session, imageFactory: factory)
-        view.surfaces = nil // the CGImage path, whose factory counts frames
+        session.frameSource.imageFactory = factory
+        let view = FBLayerView(session: session)
+        view.frameSource.surfaces = nil // the CGImage path, whose factory counts frames
         defer { view.teardown() }
         try body(view, path) { made }
         withExtendedLifetime(session) {}
