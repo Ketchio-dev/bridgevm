@@ -574,9 +574,9 @@ extension LibraryModel {
         if selectedID == Self.hvfEngineSelectionID {
             return [paletteControlNavigation(id: Self.hvfEngineSelectionID, name: "Advanced Controls", dismiss: dismiss)]
         }
+        // Navigation to a VM is the palette's Go to <VM>; a second "Open Controls for <VM>" did the same.
         guard let id = selectedID, let config = vms.first(where: { $0.slug == id }) else { return [] }
         return paletteRuntimeCommands(config, dismiss: dismiss)
-            + [paletteControlNavigation(id: id, name: config.name, dismiss: dismiss)]
     }
 
     /// The dashboard's Start or Open Display, and Shut Down when the Virtual Machine menu enables it. Judged from
