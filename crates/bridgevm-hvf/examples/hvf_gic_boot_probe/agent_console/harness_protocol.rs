@@ -129,6 +129,8 @@ impl AgentConsoleHarness {
             delete_if_unchanged: false,
             display_verbs_refused: false,
             link_watch: false,
+            win_watch: false,
+            shell_bar_hidden: false,
             clip_html: false,
             clip_files: false,
             clip_files_push: false,

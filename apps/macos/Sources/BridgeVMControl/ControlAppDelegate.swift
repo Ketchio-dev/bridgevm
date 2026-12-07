@@ -13,6 +13,7 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         ControlAppActivation.activate()
         HvfDriveDisconnect.watch { NativeRuntimeAppOwner.sessions }
+        HvfAppWindowsController.makeFactory = { HvfAppWindowsFactory(session: $0) }
         #if DEBUG && BRIDGEVM_APP_UI_HOST
         AppUIHost.prepared?.applicationDidFinishLaunching(notification)
         #endif
@@ -55,6 +56,8 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         HvfOpenFiles.open(urls, sessions: NativeRuntimeAppOwner.sessions,
             frontToBack: HvfDisplayWindowController.sessionsFrontToBack(),
             present: { session in
+                // In App Windows the opened file gets a Mac window of its own.
+                guard session.appWindows == nil else { return }
                 HvfDisplayWindowController.present(session: session, title: session.displayTitle)
             },
             tell: { text in

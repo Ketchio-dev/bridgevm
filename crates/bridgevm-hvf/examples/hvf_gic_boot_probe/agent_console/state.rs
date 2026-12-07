@@ -137,6 +137,10 @@ pub struct AgentConsoleHarness {
     /// The app sent LINKWATCH to this harness's agent: a restarted agent gets it again
     /// (guest_link.rs).
     pub(super) link_watch: bool,
+    /// The app's last WINWATCH was `on` / its last SHELLBAR `hide`: a restarted agent gets
+    /// them again (window_protocol.rs).
+    pub(super) win_watch: bool,
+    pub(super) shell_bar_hidden: bool,
     /// The agent answered CLIPCAPS with CF_HTML (and IMAGE_PNG): rich text moves
     /// as CLIPXH polls and CLIPSETH pushes (clip_html.rs).
     pub(super) clip_html: bool,

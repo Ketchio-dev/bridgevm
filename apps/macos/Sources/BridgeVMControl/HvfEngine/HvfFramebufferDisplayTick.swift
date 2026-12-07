@@ -5,13 +5,16 @@ import QuartzCore
 extension FBLayerView {
     /// One display-link tick: show the newest frame, then count the tick in the runtime session's
     /// `app display pacing:` record (HvfAppPacingRecords.swift). Counting reads only the link's times,
-    /// the tick's outcome and its duration; it changes nothing the view shows or requests.
+    /// the tick's outcome and its duration; it changes nothing the view shows or requests. Only the ticks that read
+    /// frames count (HvfFramebufferFrameSource.driver): another view's ticks fall on the same vsyncs.
     @objc func step(_ link: CADisplayLink) {
         let started = HvfAppPacingClock.now()
         let timestamp = link.timestamp, target = link.targetTimestamp
         let tick = refreshFrame(at: timestamp, target: target)
-        session?.appPacing.display(tick, timestamp: timestamp, target: target,
-                                   link: ObjectIdentifier(link), work: HvfAppPacingClock.now() &- started)
+        if drivesFrames {
+            session?.appPacing.display(tick, timestamp: timestamp, target: target,
+                                       link: ObjectIdentifier(link), work: HvfAppPacingClock.now() &- started)
+        }
         // Present the retained final frame once. A new boot on this same view restarts the link.
         if session?.connectionState == .stopped { stopDisplayLink() }
     }

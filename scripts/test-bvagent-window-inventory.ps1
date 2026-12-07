@@ -20,6 +20,8 @@ Assert-True ($lines.Count -eq 2) 'Same-process windows were collapsed'
 Assert-True ($lines[0] -ceq 'WIN 42 7 -10 20 300 180 b25l') 'Field order changed'
 Assert-True ($lines[1] -ceq ('WIN 43 7 -10 20 300 180 ' + $encoded)) 'Unicode bytes changed'
 Assert-True (@(ConvertTo-BvWindowInventoryLines -Rows @()).Count -eq 0) 'Empty inventory failed'
+$extras = New-Row '44'; $extras | Add-Member Minimized $true; $extras | Add-Member Foreground $true; $extras | Add-Member Exe 'notepad.exe'
+Assert-True (@(ConvertTo-BvWindowInventoryLines -Rows @($extras))[0] -ceq 'WIN 44 7 -10 20 300 180 b25l min=1 fg=1 exe=bm90ZXBhZC5leGU=') 'Optional tokens changed'
 Expect-Rejected $null
 Expect-Rejected @($first, $first)
 foreach ($handle in @('0', '-1', '01', '18446744073709551616', '42 43')) {

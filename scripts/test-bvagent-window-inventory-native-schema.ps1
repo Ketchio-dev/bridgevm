@@ -1,6 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $assets = Join-Path $PSScriptRoot 'win-assets'
-Add-Type -Path (Join-Path $assets 'bv-window-inventory.cs') -ErrorAction Stop
+# Windows PowerShell 5.1 compiles C# 5; PowerShell 7 proves the shipped source is C# 5 too.
+if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -Path (Join-Path $assets 'bv-window-inventory.cs') -CompilerOptions '/langversion:5' -ErrorAction Stop }
+else { Add-Type -Path (Join-Path $assets 'bv-window-inventory.cs') -ErrorAction Stop }
 . (Join-Path $assets 'bvagent-window-inventory.ps1')
 function New-NativeRow([string]$handle) {
     $row = [BridgeVM.InventoryWindow]::new()
@@ -15,6 +17,10 @@ $lines = @(ConvertTo-BvWindowInventoryLines -Rows @($first, $second))
 if ($lines.Count -ne 2 -or $lines[0] -cne 'WIN 42 7 -10 20 300 180 b25l' -or
         $lines[1] -cne 'WIN 43 7 310 20 300 180 dHdv') {
     throw 'Shipped native row declarations do not match exact inventory wire'
+}
+$second.Minimized = $true; $second.Foreground = $true; $second.Exe = 'notepad.exe'
+if (@(ConvertTo-BvWindowInventoryLines -Rows @($second))[0] -cne 'WIN 43 7 310 20 300 180 dHdv min=1 fg=1 exe=bm90ZXBhZC5leGU=') {
+    throw 'Shipped native optional fields do not match the trailing wire tokens'
 }
 foreach ($field in @('Width', 'Height')) {
     $bad = New-NativeRow '44'; $bad.$field = 0

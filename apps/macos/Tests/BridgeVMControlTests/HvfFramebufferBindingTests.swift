@@ -45,7 +45,7 @@ final class HvfFramebufferBindingTests: XCTestCase {
             session.connectionState = .stopped
             view.updateSession(session)
             view.step(try XCTUnwrap(view.frameDisplayLink))
-            XCTAssertEqual(view.lastProcessedSeq, 4)
+            XCTAssertEqual(view.frameSource.lastProcessedSeq, 4)
             XCTAssertNil(view.frameDisplayLink)
             view.updateSession(session)
             XCTAssertNil(view.frameDisplayLink)
@@ -54,7 +54,7 @@ final class HvfFramebufferBindingTests: XCTestCase {
             view.updateSession(session)
             try HvfFramebufferAvailabilityFixture.writeFrame(path, sequence: 6)
             view.step(try XCTUnwrap(view.frameDisplayLink))
-            XCTAssertEqual(view.lastProcessedSeq, 6)
+            XCTAssertEqual(view.frameSource.lastProcessedSeq, 6)
             XCTAssertNotNil(view.frameDisplayLink)
         }
     }

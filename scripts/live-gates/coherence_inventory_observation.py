@@ -39,8 +39,9 @@ def inventory(lines, command):
         size += len(line.encode())
         if size > 4 * 1024 * 1024 or len(rows) >= 4096:
             raise ValueError("inventory exceeds diagnostic bound")
-        parts = payload.split(" ", 7)
-        if len(parts) != 8 or parts[0] != "WIN":
+        # Optional key=value tokens after the title (min=1 fg=1 exe=<b64>) are not compared.
+        parts = payload.split(" ")
+        if len(parts) < 8 or parts[0] != "WIN":
             raise ValueError("malformed inventory row")
         handle, pid, x, y, width, height = map(int, parts[1:7])
         if not 0 < handle < 2**64 or not 0 < pid <= 0xffffffff or width <= 0 or height <= 0:

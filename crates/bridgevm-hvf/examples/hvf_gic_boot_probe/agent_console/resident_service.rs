@@ -606,9 +606,9 @@ impl AgentConsoleHarness {
             }
             return;
         }
-        // A Windows link for the Mac browser (guest_link.rs) and a finished print job
-        // (print_jobs.rs), written like CLIPCHANGED.
-        if self.guest_link(line) || self.print_job_announced(line) {
+        // A Windows link for the Mac browser (guest_link.rs), a finished print job
+        // (print_jobs.rs) and a window change (window_protocol.rs), written like CLIPCHANGED.
+        if self.guest_link(line) || self.print_job_announced(line) || self.windows_changed(line) {
             return;
         }
         // The print job under way comes in GETRANGE replies of its own.

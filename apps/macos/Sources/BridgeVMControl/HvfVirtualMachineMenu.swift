@@ -64,6 +64,8 @@ struct HvfVirtualMachineMenuState: Equatable {
     var listsWindows = false
     /// Why Windows Apps lists no app, in one plain sentence; nil when the guest takes STARTAPPS now.
     var windowsAppsUnavailable: String? = HvfGuestStartApps.notRunning
+    var appWindowsOn = false
+    var appWindowsAvailable = false // Leave always; Enter while Windows runs with Guest Tools connected
 }
 
 extension HvfVirtualMachineMenuState {
@@ -79,11 +81,14 @@ extension HvfVirtualMachineMenuState {
         stops = session.mayHaveOwnedWork && session.terminationStopAvailable && !session.runtimeStartupWorkerPending
         if case .connected = session.connectionState { listsWindows = !session.pause.holdsInput }
         windowsAppsUnavailable = HvfGuestStartApps.unavailableReason(session)
+        appWindowsOn = session.appWindows != nil
+        appWindowsAvailable = appWindowsOn
+            || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))
     }
 }
 
 enum HvfVirtualMachineMenuAction {
-    case ctrlAltDelete, screenCapture, pause, restart, stop, windows
+    case ctrlAltDelete, screenCapture, pause, restart, stop, windows, appWindows
     case startApp(HvfGuestStartApp), allApps, refreshApps
 }
 
@@ -107,6 +112,8 @@ extension HvfDisplayWindowState {
             session.requestTerminationStop()
         case .windows:
             showsWindowInventory = true
+        case .appWindows:
+            toggleAppWindows()
         case let .startApp(app):
             if !startApps.launch(app) { tell(HvfGuestStartApps.notSent) }
         case .allApps:
@@ -133,7 +140,7 @@ extension HvfDisplayWindowState {
         }
     }
 
-    private func tell(_ message: String?) {
+    func tell(_ message: String?) {
         guard let message else { return }
         let alert = NSAlert()
         alert.messageText = message
@@ -210,6 +217,8 @@ struct HvfVirtualMachineMenuItems: View {
         .accessibilityIdentifier("runtime.windowsApps")
         Button("Show Open Windows") { perform(.windows) }.disabled(!state.listsWindows)
             .accessibilityIdentifier("runtime.windows.open")
+        Button(HvfAppWindows.menuTitle(on: state.appWindowsOn)) { perform(.appWindows) }.disabled(!state.appWindowsAvailable)
+            .accessibilityIdentifier("runtime.appWindows")
     }
 }
 

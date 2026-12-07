@@ -1,0 +1,211 @@
+import Combine
+import CoreGraphics
+import Foundation
+#if canImport(AppKit)
+import AppKit
+#endif
+
+/// What the user did to an App Windows Mac window; the controller sends the guest verb (HvfAppWindows.verb).
+enum HvfAppWindowAction: Equatable { case becameKey, close, miniaturize, deminiaturize }
+
+/// One Mac window showing one guest window. Its close button only reports `.close`; it closes when told.
+@MainActor
+protocol HvfAppMacWindow: AnyObject {
+    /// The guest window moved, was renamed, minimized or restored.
+    func update(_ window: HvfAppWindow, frame: CGRect)
+    /// Directly behind `other`, so the Mac stacks the app windows as Windows does: with each guest window over the
+    /// same spot of the screen, the part another guest window covers is covered on the Mac too.
+    func order(behind other: any HvfAppMacWindow)
+    /// Windows brought this window to the front (Alt+Tab, a click it handled, an app that activated itself): make
+    /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back.
+    func activate()
+    func close()
+}
+
+/// Makes the Mac windows of App Windows: in the app an NSWindow with a crop view of the session's frames, in tests a fake.
+@MainActor
+protocol HvfAppWindowFactory: AnyObject {
+    /// A window at `frame` (Mac screen points) showing `window.guestFrame` of the guest desktop, not on screen while
+    /// `window.minimized`. It reports what the user does through `act`.
+    func makeWindow(for window: HvfAppWindow, frame: CGRect,
+                    act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow
+}
+
+/// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
+/// while the VM keeps running, and each listed guest window gets a Mac window. The list is asked again at each
+/// WINCHANGED, or every `fallbackInterval` until the agent has sent one, never twice at a time. A guest reset,
+/// an agent restart, the run's end or a failed list ends the mode.
+@MainActor
+final class HvfAppWindowsController {
+    /// Set by the Mac window glue; until then the menu item stays off.
+    static var makeFactory: (@MainActor (HvfEngineSession) -> any HvfAppWindowFactory)?
+    static let fallbackInterval: TimeInterval = 0.5
+
+    private(set) var isActive = false
+    /// Why the mode ended on its own, in one sentence.
+    var onNotice: (@MainActor (String) -> Void)?
+    /// An app window became key: the Virtual Machine menu acts on this VM.
+    var onKeyWindow: (@MainActor () -> Void)?
+    private weak var session: HvfEngineSession?
+    private let factory: any HvfAppWindowFactory
+    private let desktop: HvfAppWindowsDesktop
+    private let showVMWindow: @MainActor (Bool) -> Void
+    private var previousView: HvfDisplayResizeRequest.View?
+    private var windows: [HvfAppWindow] = [] // the last list applied
+    private var stack: [String] = [] // the shown windows' ids as last stacked, front first
+    private var foreground: String? // the window Windows last reported in front
+    private var macWindows: [String: any HvfAppMacWindow] = [:]
+    private var pending: HvfWindowInventoryRequest?
+    private var listAgain = false
+    private var watchSeen = false
+    private var nextFallback = Date.distantPast
+    private var bootObservation: AnyCancellable?
+
+    init(session: HvfEngineSession, factory: any HvfAppWindowFactory, desktop: HvfAppWindowsDesktop,
+         showVMWindow: @escaping @MainActor (Bool) -> Void) {
+        self.session = session
+        self.factory = factory
+        self.desktop = desktop
+        self.showVMWindow = showVMWindow
+    }
+
+    /// Windows runs and Guest Tools takes control lines.
+    static func canEnter(_ session: HvfEngineSession) -> Bool {
+        guard case .connected = session.connectionState else { return false }
+        return session.serviceStarted && !session.pause.holdsInput
+    }
+
+    /// False when the mode could not start; a list that fails at once ends it with a notice.
+    @discardableResult
+    func enter() -> Bool {
+        guard !isActive, let session, session.appWindows == nil, Self.canEnter(session) else { return false }
+        isActive = true
+        session.appWindows = self
+        previousView = session.displayResize.view
+        session.displayViewResized(to: desktop.visibleFrame.size, scale: desktop.backingScale, settled: true)
+        session.sendCtl(HvfAppWindows.shellBarHide)
+        session.sendCtl(HvfAppWindows.watchOn)
+        showVMWindow(false)
+        // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged).
+        bootObservation = session.$guestBoot.dropFirst().sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.leave() }
+        }
+        requestList()
+        return true
+    }
+
+    func leave(notice: String? = nil) {
+        guard isActive else { return }
+        isActive = false
+        bootObservation = nil
+        pending = nil
+        listAgain = false
+        if let session {
+            if session.appWindows === self { session.appWindows = nil }
+            if session.serviceStarted {
+                session.sendCtl(HvfAppWindows.shellBarShow)
+                session.sendCtl(HvfAppWindows.watchOff)
+            }
+        }
+        for window in macWindows.values { window.close() }
+        macWindows = [:]
+        windows = []
+        stack = []
+        foreground = nil
+        if let session, let previousView {
+            session.displayViewResized(to: previousView.points, scale: previousView.scale, settled: true)
+        }
+        showVMWindow(true)
+        if let notice { onNotice?(notice) }
+    }
+
+    /// The session's run.log lines of one poll.
+    func consume(_ lines: [String]) {
+        guard isActive, let session else { return }
+        if lines.contains(where: HvfAppWindows.agentRestarted) { leave(notice: HvfAppWindows.restartedNotice); return }
+        if lines.contains(where: HvfAppWindows.isChangedNotice) {
+            watchSeen = true
+            listAgain = true
+        }
+        let now = session.guestNow()
+        if let result = pending?.consume(lines: lines, now: now) {
+            pending = nil
+            nextFallback = now.addingTimeInterval(Self.fallbackInterval)
+            switch result {
+            case let .success(records):
+                apply(records.map(HvfAppWindow.init))
+            case let .failure(error):
+                NSLog("App windows list failed: %@", String(describing: error))
+                leave(notice: HvfAppWindows.listFailedNotice)
+                return
+            }
+        }
+        if pending == nil, listAgain || (!watchSeen && now >= nextFallback) { requestList() }
+    }
+
+    /// From a Mac window, through the factory's `act`.
+    func act(_ action: HvfAppWindowAction, on id: String) {
+        guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
+        if action == .becameKey { onKeyWindow?() }
+        if let verb = HvfAppWindows.verb(for: action, on: window) { session.sendCtl(verb) }
+    }
+
+    private func requestList() {
+        guard let session else { return }
+        guard pending == nil else { listAgain = true; return }
+        listAgain = false
+        let request = HvfWindowInventoryRequest(now: session.guestNow())
+        guard session.sendCtl(request.command) else { leave(notice: HvfAppWindows.listFailedNotice); return }
+        pending = request
+    }
+
+    private func apply(_ next: [HvfAppWindow]) {
+        let changes = HvfAppWindows.changes(from: windows, to: next)
+        windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
+        for change in changes {
+            switch change {
+            case let .open(window):
+                let id = window.id
+                macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: window.guestFrame)) {
+                    [weak self] action in self?.act(action, on: id)
+                }
+            case let .update(window):
+                macWindows[window.id]?.update(window, frame: desktop.macFrame(for: window.guestFrame))
+            case let .close(id):
+                macWindows.removeValue(forKey: id)?.close()
+            }
+        }
+        // The list is front first. Restack when Windows' order changed, not only when a window opens.
+        let shown = next.filter { !$0.minimized }.map(\.id)
+        if shown != stack {
+            stack = shown
+            let ordered = shown.compactMap { macWindows[$0] }
+            for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
+        }
+        // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list.
+        let front = next.first { $0.foreground && !$0.minimized }?.id
+        if let front, front != foreground { macWindows[front]?.activate() }
+        foreground = front
+    }
+}
+
+#if canImport(AppKit)
+extension HvfDisplayWindowState {
+    /// Virtual Machine > Enter/Leave App Windows: the guest desktop takes the VM window's screen.
+    func toggleAppWindows() {
+        if let active = session.appWindows { active.leave(); return }
+        guard let makeFactory = HvfAppWindowsController.makeFactory, let screen = window?.screen ?? NSScreen.main else { return }
+        let desktop = HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScaleFactor,
+                                           retina: session.config.retinaResizeSetting)
+        let controller = HvfAppWindowsController(session: session, factory: makeFactory(session), desktop: desktop) {
+            [weak self, weak session] shown in
+            guard let session else { return }
+            if shown { HvfDisplayWindowController.present(session: session, title: session.displayTitle) }
+            else { self?.window?.orderOut(nil) }
+        }
+        controller.onNotice = { [weak self] in self?.tell($0) }
+        controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }
+        if !controller.enter() { tell(HvfAppWindows.notEnteredNotice) }
+    }
+}
+#endif
