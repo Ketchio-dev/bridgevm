@@ -8,10 +8,15 @@ struct LibraryIssuesSection: View {
     var body: some View {
         Group {
             if compact {
+                // Orange only on the icon: small orange text on white is below 4.5:1 contrast.
                 Button { showingAll = true } label: {
-                    Label("Library items needing attention: \(issues.count) · View details", systemImage: "exclamationmark.triangle")
+                    Label {
+                        Text("Library items needing attention: \(issues.count) · View details")
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
                 }
-                .buttonStyle(.plain).font(.caption).foregroundStyle(.orange)
+                .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("bridgevm.library.issues.show-all")
             } else {
                 section

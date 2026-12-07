@@ -17,6 +17,7 @@ struct LibraryDashboardRuntimeStopControl: View {
                 .disabled(!presentation.isEnabled)
                 .help(presentation.isEnabled ? "Shut Down" : "Shut Down: \(presentation.guidance)")
                 .accessibilityHint(presentation.guidance)
+                .accessibilityIdentifier("bridgevm.dashboard.runtime.stop")
             }
         }
     }
