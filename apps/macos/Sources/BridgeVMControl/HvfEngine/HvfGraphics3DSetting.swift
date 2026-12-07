@@ -77,9 +77,7 @@ struct HvfGraphics3DSetting: View {
         working = "Windows is removing the 3D driver."
         result = nil
         Task { @MainActor in
-            let reply = await HvfDisplayDriverInstall.runInGuest(HvfGraphics3DDriverRemoval.command, session: session, timeout: 180)
-            let outcome = HvfGraphics3DDriverRemoval.outcome(output: reply.output)
-            if outcome != .failed { HvfDisplayDriverFlag.record3D(false, session) }
+            let outcome = await HvfGraphics3DDriverRemoval.run(session)
             working = nil
             result = (outcome.message, outcome != .failed)
         }
@@ -165,6 +163,13 @@ enum HvfGraphics3DDriverRemoval {
         """#
 
     static let command = HvfDisplayDriverInstall.encodedPowerShell(script)
+
+    /// Runs the removal in Windows; unless it failed, 3D graphics is off from the next start.
+    @MainActor static func run(_ session: HvfEngineSession) async -> Outcome {
+        let outcome = Self.outcome(output: await HvfDisplayDriverInstall.runInGuest(command, session: session, timeout: 180).output)
+        if outcome != .failed { HvfDisplayDriverFlag.record3D(false, session) }
+        return outcome
+    }
 
     static func outcome(output: String) -> Outcome {
         let line = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }

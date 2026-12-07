@@ -47,6 +47,10 @@ enum HvfDisplayDriverInstall {
         /// that has the 1AF4:1050 device. `kept` is in the driver store too, but Windows keeps the
         /// device's newer-dated driver (`detail` starts with its service), so the next start changes nothing.
         var takesEffect: Bool { status == .installed || status == .staged }
+        /// viogpudo is kept behind viogpu3d, which only Remove 3D Driver undoes.
+        var kept3D: Bool {
+            status == .kept && driver == .viogpudo && detail.lowercased().hasPrefix(Driver.viogpu3d.service.lowercased() + ";")
+        }
 
         /// The guest's `detail` for `installed` is `<device name> status=<PnP status>[; restart Windows
         /// to finish]`: the user gets what it means, not the device name and status token. A restart
@@ -66,9 +70,7 @@ enum HvfDisplayDriverInstall {
                 return text
             case .staged: return "Added the \(driver.name) to Windows."
             case .kept:
-                if driver == .viogpudo && detail.lowercased().hasPrefix(Driver.viogpu3d.service.lowercased() + ";") {
-                    return "Windows kept the 3D driver, so choose Remove 3D Driver in Settings › Display to go back to the standard display driver."
-                }
+                if kept3D { return "Windows kept the 3D driver, so choose Remove 3D Driver to go back to the standard display driver." }
                 return "Added the \(driver.name) to Windows, but Windows kept the display’s current driver."
             case .failed: return "Couldn’t install the \(driver.name). \(detail)"
             }
@@ -473,7 +475,9 @@ struct HvfDisplayDriverInstallButton: View {
     let onInstalled: @MainActor (HvfDisplayDriverInstall.Outcome) -> Void
     var compact = false
     @State private var installing = false
-    @State private var outcome: HvfDisplayDriverInstall.Outcome?
+    @State var outcome: HvfDisplayDriverInstall.Outcome? = nil
+    @State private var removing = false
+    @State private var removal: HvfGraphics3DDriverRemoval.Outcome?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -499,6 +503,16 @@ struct HvfDisplayDriverInstallButton: View {
                     Text("The new display will be available the next time you start this VM.")
                         .font(.caption).foregroundColor(.secondary)
                 }
+                // The message names this button, in every build: Settings shows the 3D controls only with the 3D stack.
+                if outcome.kept3D {
+                    Button(removing ? "Removing…" : "Remove 3D Driver", action: remove3D)
+                        .disabled(removing || !HvfDisplayDriverInstall.agentReady(session))
+                        .accessibilityIdentifier("bridgevm.runtime.display-driver.remove-3d")
+                        .help(HvfGraphics3DSetting.removeHelp)
+                    if let removal {
+                        Text(removal.message).font(.caption).foregroundColor(removal == .failed ? .orange : .green)
+                    }
+                }
             }
             if let message = session.displayDriverFlagMessage {
                 Text(message).font(.caption).foregroundColor(.orange)
@@ -511,12 +525,23 @@ struct HvfDisplayDriverInstallButton: View {
     private func install() {
         installing = true
         outcome = nil
+        removal = nil
         let session = session
         HvfDisplayDriverInstall.start(runner: { await HvfDisplayDriverInstall.runInGuest($0, session: session, timeout: $1) },
                                       hardwareCursor: session.guestHardwareCursorWanted,
                                       clock: { session.guestNow() }, onInstalled: onInstalled) { result in
             installing = false
             outcome = result
+        }
+    }
+
+    private func remove3D() {
+        removing = true
+        removal = nil
+        let session = session
+        Task { @MainActor in
+            removal = await HvfGraphics3DDriverRemoval.run(session)
+            removing = false
         }
     }
 }
