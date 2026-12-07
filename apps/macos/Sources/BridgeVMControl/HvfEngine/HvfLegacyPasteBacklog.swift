@@ -31,9 +31,15 @@ struct HvfLegacyPasteState {
     }
 
     /// Ends the pending paste and returns its backlog; only a successful `KEY ctrl+v` replays it.
+    ///
+    /// Moves the backlog out rather than copying it and then resetting `self`: Swift 6.1.2 -O (Xcode 16.4, the
+    /// release toolchain) retained that copy only after the reset had freed the array, so the held keys
+    /// were lost or read from freed memory.
     mutating func finish() -> [Input] {
-        defer { self = Self() }
-        return backlog
+        var held: [Input] = []
+        swap(&held, &backlog)
+        pending = nil
+        return held
     }
 
     /// The log line for a paste dropped before its `KEY ctrl+v`; nil when none was pending.
