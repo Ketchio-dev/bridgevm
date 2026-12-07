@@ -22,7 +22,7 @@ async function checkDownload() {
   }
 
   if (file.size !== Number(expected.dataset.bytes)) {
-    showResult("Different file size. Download the v0.1.1 DMG again before opening it.", "mismatch");
+    showResult("Different file size. Download the v0.1.2 DMG again before opening it.", "mismatch");
     return;
   }
 
@@ -34,9 +34,9 @@ async function checkDownload() {
 
     const hex = Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("");
     if (hex === expected.textContent.trim()) {
-      showResult("Checksum matches the published BridgeVM v0.1.1 DMG.", "match");
+      showResult("Checksum matches the published BridgeVM v0.1.2 DMG.", "match");
     } else {
-      showResult("Checksum mismatch. Download the v0.1.1 DMG again before opening it.", "mismatch");
+      showResult("Checksum mismatch. Download the v0.1.2 DMG again before opening it.", "mismatch");
     }
   } catch {
     if (picker.files[0] === file) {

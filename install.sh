@@ -12,7 +12,7 @@
 set -euo pipefail
 
 REPO="Ketchio-dev/bridgevm"
-INSTALLER_SHA256="f7c7c01914d3552c717f52dfdbb31ef3aa7e62f23839a7aed396814af711d78f"
+INSTALLER_SHA256="ec493a3d8deb691da593913adba815dda196dbb8a00efd0e8c4de1152251ee75"
 INSTALLER_URL="https://raw.githubusercontent.com/$REPO/main/scripts/install-bridgevm.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

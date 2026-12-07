@@ -23,7 +23,7 @@ current source is described [at the end of this guide](#build-the-current-source
 curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.sh | bash -s -- --launch
 ```
 
-This command installs the newest General Preview (currently `v0.1.1`). It uses
+This command installs the newest General Preview (currently `v0.1.2`). It uses
 only tools that come with macOS, so it works on a Mac without the Xcode Command
 Line Tools. Quit BridgeVM and shut down its VMs first: the installer refuses to
 replace an app that is running.
@@ -87,7 +87,7 @@ quarantine.
 ## DMG from the Releases page
 
 Download the `.dmg`, `BridgeVM-release.json`, and `SHA256SUMS` from the
-[General Preview release](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.1). Verify
+[General Preview release](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2). Verify
 the DMG, open it, and drag BridgeVM into Applications:
 
 ```sh

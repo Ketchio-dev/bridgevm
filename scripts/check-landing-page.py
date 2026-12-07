@@ -74,8 +74,8 @@ def check_links(name, page):
         if href.startswith("mailto:"):
             # The phone action mails the release page; nothing else may hide behind a mailto.
             assert href.startswith("mailto:?subject=") and href.endswith(
-                "body=Download%20BridgeVM%20v0.1.1%20on%20your%20Mac%20%28Apple%20silicon%2C%20macOS%2015%20or%20later%29%3A%20"
-                "https%3A%2F%2Fgithub.com%2FKetchio-dev%2Fbridgevm%2Freleases%2Ftag%2Fv0.1.1"), href
+                "body=Download%20BridgeVM%20v0.1.2%20on%20your%20Mac%20%28Apple%20silicon%2C%20macOS%2015%20or%20later%29%3A%20"
+                "https%3A%2F%2Fgithub.com%2FKetchio-dev%2Fbridgevm%2Freleases%2Ftag%2Fv0.1.2"), href
         elif href.startswith("https://support.apple.com/"):
             assert href == "https://support.apple.com/en-us/102445", href
         elif href.startswith("https://"):
@@ -83,9 +83,9 @@ def check_links(name, page):
             assert u.netloc == "github.com" and u.path.startswith("/Ketchio-dev/bridgevm"), href
             if u.path not in {
                 "/Ketchio-dev/bridgevm",
-                "/Ketchio-dev/bridgevm/releases/tag/v0.1.1",
-                "/Ketchio-dev/bridgevm/releases/download/v0.1.1/BridgeVM-v0.1.1.dmg",
-                "/Ketchio-dev/bridgevm/releases/download/v0.1.1/SHA256SUMS",
+                "/Ketchio-dev/bridgevm/releases/tag/v0.1.2",
+                "/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg",
+                "/Ketchio-dev/bridgevm/releases/download/v0.1.2/SHA256SUMS",
             }:
                 prefix = "/Ketchio-dev/bridgevm/blob/main/"
                 assert u.path.startswith(prefix), href
@@ -108,7 +108,7 @@ def main():
     registry = json.loads((ROOT / "capabilities/windows-hvf.json").read_text())
     css = (SITE / "styles.css").read_text()
     pages = {}
-    for name in ("index.html", "install-v0.1.1.html", "setup-v0.1.1.html"):
+    for name in ("index.html", "install-v0.1.2.html", "setup-v0.1.2.html"):
         page = Page()
         page.feed((SITE / name).read_text())
         pages[name] = (page, (SITE / name).read_text())
