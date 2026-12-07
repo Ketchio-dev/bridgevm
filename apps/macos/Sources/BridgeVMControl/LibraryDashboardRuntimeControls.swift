@@ -19,22 +19,23 @@ struct LibraryDashboardRuntimeControls: View {
                 showAdvanced: showAdvanced, showSettings: showSettings,
                 refresh: { model.refresh(); library.reload() },
                 clone: { presentation?.wrappedValue.cloneSource = library.requestWindowsClone(config) },
-                cloneDisabled: runtimeActive || library.cloningSlugs.contains(config.slug))
-            HStack(alignment: .top, spacing: 8) {
+                cloneDisabled: runtimeActive || library.cloningSlugs.contains(config.slug)) {
                 LibraryDashboardRuntimeStopControl(config: config, model: model, library: library,
                     session: session, runtimeActive: runtimeActive, lifecycleBusy: lifecycleBusy)
                 HvfRestartControl(session: session, identifier: "bridgevm.dashboard.runtime") { enabled, press in
                     if runtimeActive {
                         Button("Restart", systemImage: "arrow.counterclockwise", action: press)
                             .disabled(!enabled || lifecycleBusy)
+                            .help("Restart")
                             .accessibilityIdentifier("bridgevm.dashboard.runtime.restart")
                     }
                 }
                 HvfPauseControl(session: session, identifier: "bridgevm.dashboard.runtime") { enabled, paused, press in
                     if runtimeActive {
-                        Button(HvfPauseControl<EmptyView>.title(paused: paused),
-                               systemImage: HvfPauseControl<EmptyView>.symbol(paused: paused), action: press)
+                        let title = HvfPauseControl<EmptyView>.title(paused: paused)
+                        Button(title, systemImage: HvfPauseControl<EmptyView>.symbol(paused: paused), action: press)
                             .disabled(!enabled || lifecycleBusy)
+                            .help(title)
                             .accessibilityIdentifier("bridgevm.dashboard.runtime.pause")
                     }
                 }

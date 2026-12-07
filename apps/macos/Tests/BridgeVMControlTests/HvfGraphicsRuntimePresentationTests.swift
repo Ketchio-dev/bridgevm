@@ -5,14 +5,14 @@ final class HvfGraphicsRuntimePresentationTests: XCTestCase {
     func testMissingPolicyIsBasicForNextLaunch() {
         let value = HvfGraphicsRuntimePresentation.classify(running: false, ownedRun3D: nil, saved3D: nil)
         XCTAssertEqual(value, .nextLaunchBasic)
-        XCTAssertEqual(value.label, "Next start · Basic display · 3D off")
+        XCTAssertNil(value.label, "the standard display is the default and gets no dashboard line")
     }
 
     func testExternalRunningSessionDoesNotInheritSavedPolicy() {
         for savedPolicy in [nil, false, true] as [Bool?] {
             let value = HvfGraphicsRuntimePresentation.classify(running: true, ownedRun3D: nil, saved3D: savedPolicy)
             XCTAssertEqual(value, .runningUnverified)
-            XCTAssertEqual(value.label, "Current session · Graphics mode unknown")
+            XCTAssertEqual(value.label, "Graphics mode unknown")
         }
     }
 
@@ -24,7 +24,7 @@ final class HvfGraphicsRuntimePresentationTests: XCTestCase {
     func testStoppedExperimentalPolicyIsExplicitlyFuturePath() {
         let value = HvfGraphicsRuntimePresentation.classify(running: false, ownedRun3D: nil, saved3D: true)
         XCTAssertEqual(value, .nextLaunchExperimental)
-        XCTAssertEqual(value.label, "Next start · Experimental 3D")
+        XCTAssertEqual(value.label, "Experimental 3D from the next start")
     }
 
     /// The dashboard said "Graphics mode unknown" for every Windows the app itself started: it

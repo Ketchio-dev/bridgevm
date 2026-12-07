@@ -15,7 +15,7 @@ struct LibraryDashboardRuntimeStopControl: View {
                     LibraryDashboardPrimaryAction.stop(config: config, model: model, library: library)
                 }
                 .disabled(!presentation.isEnabled)
-                .help(presentation.guidance)
+                .help(presentation.isEnabled ? "Shut Down" : "Shut Down: \(presentation.guidance)")
                 .accessibilityHint(presentation.guidance)
             }
         }

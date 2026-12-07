@@ -17,13 +17,14 @@ enum HvfGraphicsRuntimePresentation: Equatable {
         return ownedRun3D ? .runningExperimental : .runningBasic
     }
 
-    var label: String {
+    /// The dashboard line under the VM's state. The standard display (3D off) is every VM's default
+    /// and gets no line; experimental 3D and an unknown mode are called out.
+    var label: String? {
         switch self {
-        case .nextLaunchBasic: return "Next start · Basic display · 3D off"
-        case .nextLaunchExperimental: return "Next start · Experimental 3D"
-        case .runningBasic: return "Current session · Basic display · 3D off"
-        case .runningExperimental: return "Current session · Experimental 3D"
-        case .runningUnverified: return "Current session · Graphics mode unknown"
+        case .nextLaunchBasic, .runningBasic: return nil
+        case .nextLaunchExperimental: return "Experimental 3D from the next start"
+        case .runningExperimental: return "Experimental 3D"
+        case .runningUnverified: return "Graphics mode unknown"
         }
     }
 }

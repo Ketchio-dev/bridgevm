@@ -24,6 +24,8 @@ struct LibraryDashboardDetail: View {
     @ObservedObject var model: ControlModel
     @ObservedObject var library: LibraryModel
     var runtimeState: LibraryDashboardRuntimeState? = nil
+    /// The failure the runtime controls already show in red under the buttons.
+    var runtimeFailure: String? = nil
     @State private var showingAdvanced = false
     @State private var showingSettings = false
     @State private var announcedStatus: String?
@@ -97,7 +99,10 @@ struct LibraryDashboardDetail: View {
                 if config.displayName != config.name {
                     Text(config.displayName).foregroundStyle(.secondary).lineLimit(2)
                 }
-                Text([config.engineDetailLabel, graphicsLabel].compactMap { $0 }.joined(separator: " · ")).font(.callout).foregroundStyle(.secondary)
+                // Only what differs from a standard VM: another engine, or graphics other than the standard display.
+                if let detail = heroDetail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -173,6 +178,11 @@ struct LibraryDashboardDetail: View {
         }
     }
 
+    private var heroDetail: String? {
+        let parts = [config.engineKind == .hvfEngine ? nil : config.engineDetailLabel, graphicsLabel].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var graphicsLabel: String? {
         guard config.engineKind == .hvfEngine else { return nil }
         let session = library.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
@@ -194,7 +204,10 @@ struct LibraryDashboardDetail: View {
     }
 
     var visibleStatusNote: String? {
-        if let runtimeState { return runtimeState.note(model.statusNote) }
+        if let runtimeState {
+            let note = runtimeState.note(model.statusNote)
+            return note == runtimeFailure ? nil : note
+        }
         return model.statusNote.isEmpty ? nil : model.statusNote
     }
 
