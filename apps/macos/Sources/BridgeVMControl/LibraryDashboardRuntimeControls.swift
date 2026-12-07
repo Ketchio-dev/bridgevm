@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct LibraryDashboardRuntimeControls: View {
-    @Environment(\.libraryWindowPresentation) private var presentation
     let config: VMConfig
     @ObservedObject var model: ControlModel
     @ObservedObject var library: LibraryModel
@@ -13,13 +12,10 @@ struct LibraryDashboardRuntimeControls: View {
         VStack(alignment: .leading, spacing: 8) {
             // Open Display stays available while Windows shuts down: the window is where an app
             // asking to save, or holding up the shutdown, shows (HvfGuestStopCommand's advice).
-            LibraryDashboardActionBar(runtimeActive: runtimeActive,
+            LibraryDashboardActionBar(library: library, config: config, runtimeActive: runtimeActive,
                 lifecycleBusy: session.runtimeStartupWorkerPending || library.fileOperationTitle(for: config.slug) != nil,
                 open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
-                showAdvanced: showAdvanced, showSettings: showSettings,
-                refresh: { model.refresh(); library.reload() },
-                clone: { presentation?.wrappedValue.cloneSource = library.requestWindowsClone(config) },
-                cloneDisabled: runtimeActive || library.cloningSlugs.contains(config.slug)) {
+                showAdvanced: showAdvanced, showSettings: showSettings) {
                 LibraryDashboardRuntimeStopControl(config: config, model: model, library: library,
                     session: session, runtimeActive: runtimeActive, lifecycleBusy: lifecycleBusy)
                 HvfRestartControl(session: session, identifier: "bridgevm.dashboard.runtime") { enabled, press in

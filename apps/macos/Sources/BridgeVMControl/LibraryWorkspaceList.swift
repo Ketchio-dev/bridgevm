@@ -124,7 +124,7 @@ struct LibraryWorkspaceRow: View {
                 LibraryObservedWorkspaceRow(session: session, row: self)
             } else { selectionButton }
             LibraryVMActionsMenu(library: library, config: config, size: CGSize(width: 30, height: 30),
-                                 accessibleName: accessibleName)
+                                 accessibleName: accessibleName, running: model.running)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,7 +135,7 @@ struct LibraryWorkspaceRow: View {
                 .strokeBorder(selected ? Color.blue : Color.primary.opacity(0.09), lineWidth: selected ? 2 : 1)
                 .allowsHitTesting(false)
         }
-        .contextMenu { LibraryVMContextMenu(library: library, config: config) }
+        .contextMenu { LibraryVMContextMenu(library: library, config: config, running: model.running) }
     }
 
     fileprivate var selectionButton: some View {

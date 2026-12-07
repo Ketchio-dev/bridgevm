@@ -20,6 +20,7 @@ struct LibraryDashboardRoute: View {
 }
 
 struct LibraryDashboardDetail: View {
+    @Environment(\.libraryWindowPresentation) private var presentation
     let config: VMConfig
     @ObservedObject var model: ControlModel
     @ObservedObject var library: LibraryModel
@@ -47,6 +48,11 @@ struct LibraryDashboardDetail: View {
         }
         .focusedSceneValue(\.hvfVMSettings, settingsSession == nil ? nil : { showingSettings = true })
         .sheet(isPresented: $showingSettings) { settingsSheet }
+        .onChange(of: presentation?.wrappedValue.settingsRequest, initial: true) { _, slug in
+            guard slug == config.slug else { return }
+            presentation?.wrappedValue.settingsRequest = nil
+            showingSettings = settingsSession != nil
+        }
     }
 
     @ViewBuilder var settingsSheet: some View {

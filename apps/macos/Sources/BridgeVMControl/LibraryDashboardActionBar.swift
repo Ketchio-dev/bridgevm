@@ -1,33 +1,29 @@
 import SwiftUI
 
 /// One row of VM actions: the primary action, the runtime controls next to it as icon buttons, then
-/// Settings, Advanced Controls and More. All buttons share one control size.
+/// Settings, Advanced Controls and More Actions, the same VM actions menu as the workspace row.
+/// All buttons share one control size.
 struct LibraryDashboardActionBar: View {
+    let library: LibraryModel
+    let config: VMConfig
     let runtimeActive: Bool
     let lifecycleBusy: Bool
     let open: () -> Void
     let showAdvanced: () -> Void
     var showSettings: (() -> Void)?
-    /// Checks the VM process and reads the library again, like Refresh Library in the command palette
-    /// that messages point to.
-    let refresh: () -> Void
-    var clone: (() -> Void)?
-    var cloneDisabled = false
     /// Shut Down, Restart and Pause while Windows runs, shown as icons beside the primary action.
     let runtime: AnyView
 
-    init<Runtime: View>(runtimeActive: Bool, lifecycleBusy: Bool, open: @escaping () -> Void,
-                        showAdvanced: @escaping () -> Void, showSettings: (() -> Void)? = nil,
-                        refresh: @escaping () -> Void, clone: (() -> Void)? = nil, cloneDisabled: Bool = false,
+    init<Runtime: View>(library: LibraryModel, config: VMConfig, runtimeActive: Bool, lifecycleBusy: Bool,
+                        open: @escaping () -> Void, showAdvanced: @escaping () -> Void, showSettings: (() -> Void)? = nil,
                         @ViewBuilder runtime: () -> Runtime = { EmptyView() }) {
+        self.library = library
+        self.config = config
         self.runtimeActive = runtimeActive
         self.lifecycleBusy = lifecycleBusy
         self.open = open
         self.showAdvanced = showAdvanced
         self.showSettings = showSettings
-        self.refresh = refresh
-        self.clone = clone
-        self.cloneDisabled = cloneDisabled
         self.runtime = AnyView(runtime())
     }
 
@@ -51,18 +47,9 @@ struct LibraryDashboardActionBar: View {
                 .labelStyle(.iconOnly)
                 .help("Advanced Controls")
                 .accessibilityIdentifier("bridgevm.dashboard.advanced")
-            Menu {
-                Button("Refresh Library", systemImage: "arrow.clockwise", action: refresh)
-                if let clone {
-                    Button("Duplicate", systemImage: "plus.square.on.square", action: clone)
-                        .disabled(cloneDisabled)
-                }
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 26, height: 26)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("More Actions").accessibilityLabel("More Actions")
-            .accessibilityIdentifier("bridgevm.dashboard.actions")
+            LibraryVMActionsMenu(library: library, config: config, size: CGSize(width: 26, height: 26),
+                title: "More Actions", identifier: "bridgevm.dashboard.actions", running: runtimeActive)
+                .help("More Actions")
         }
         .labelStyle(.titleAndIcon)
         .controlSize(.large)
