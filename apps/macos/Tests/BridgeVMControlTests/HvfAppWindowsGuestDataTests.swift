@@ -118,4 +118,22 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertTrue(dropDown.closed, "inside its owner again")
         rig.controller.leave()
     }
+
+    /// A move= or a row whose frame no Windows window has (Windows' coordinates stay within ±32768) makes no Mac
+    /// window: the move lists the windows again, and the row fails the list as any malformed row does.
+    func testAbsurdGuestFramesMakeNoMacWindow() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("43", 0, 0, 640, 480, "Notepad")])
+        let notepad = try XCTUnwrap(rig.factory.window("43"))
+
+        try rig.log("BVAGENT WINCHANGED at=1 move=43,-2147483648,0,2147483647,2147483647\n")
+        XCTAssertEqual(notepad.frame, CGRect(x: 0, y: 395, width: 640, height: 480), "not moved")
+        XCTAssertEqual(rig.lists.count, 2, "listed again")
+
+        try rig.answer([("42", 0, 0, 2147483647, 2147483647, "Huge"), ("43", 0, 0, 640, 480, "Notepad")])
+        XCTAssertNil(rig.factory.window("42"))
+        XCTAssertFalse(rig.controller.isActive)
+        XCTAssertEqual(rig.notices, [HvfAppWindows.listFailedNotice])
+    }
 }
