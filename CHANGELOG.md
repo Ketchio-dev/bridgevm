@@ -23,7 +23,9 @@ All notable changes to BridgeVM are documented in this file.
   next start of Guest Tools, sets it back. When Windows restarts, the VM
   window shows it starting and App Windows comes back once Guest Tools runs
   again. Each VM keeps the choice: its next start returns to App Windows the
-  same way, until you choose Leave App Windows. Not yet release-verified.
+  same way, until you choose Leave App Windows. While the VM is paused, each
+  app window is dimmed with Resume over it, as the VM window is. Not yet
+  release-verified.
 
 ### Fixed
 

@@ -167,6 +167,9 @@ final class FBLayerView: HvfFramebufferTextInput {
         return whole ? .nearest : .linear
     }
 
+    /// Where `visibleFrame` shows in this view, in view points; all of it without one.
+    var visibleBounds: CGRect { Self.visibleRect(visibleFrame, crop: crop, viewSize: bounds.size) ?? bounds }
+
     /// A crop is placed as a whole frame of its size would be.
     private func placeContents() {
         guard let layer else { return }
