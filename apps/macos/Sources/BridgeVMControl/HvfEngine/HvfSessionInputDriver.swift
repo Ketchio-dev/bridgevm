@@ -23,8 +23,10 @@ final class HvfSessionInputDriver {
     private(set) var textInputGeneration = UUID()
     private var timer: Timer?
     private var fallbackReported = false // since the last insertion
-    /// Control lines held behind the ordered events routed before them (`sendAfterInput`), with how many are ahead.
-    private var afterInput: [(line: String, ahead: Int)] = []
+    /// Control lines held behind the input routed before them (`sendAfterInput`): the ordered events still `ahead`,
+    /// the input.ctl lines the VMM must take first (`legacy`, HvfLegacyInputActivity.written) and since when it has.
+    private struct HeldLine { let line: String; var ahead: Int; var legacy: Int; var taken: Date? }
+    private var afterInput: [HeldLine] = []
     deinit { timer?.invalidate() }
     func beginOwnedBoot(binding: [String]) { restart(); router.beginOwnedBoot(binding: binding) }
     func attachUnknown(binding: [String]) { restart(); router.attachUnknown(binding: binding) }
@@ -67,18 +69,30 @@ final class HvfSessionInputDriver {
         return admission
     }
 
-    /// A control line that must not overtake ordered input routed before it (App Windows' window verbs: Windows types
-    /// into the foreground window). It goes through the poll's `send` once every event ahead of it has gone in or left
-    /// the ordered route, before the next event routed after it is sent; through `send` at once when none is ahead
-    /// (an idle, failed or fallback route, or input on input.ctl). A held line at the same place, nothing routed
-    /// between them, that `replaces` matches is dropped: a newer focus makes an older one moot.
+    /// A control line that must not overtake input routed before it (App Windows' window verbs: Windows types into
+    /// the foreground window). It goes through the poll's `send` once every ordered event ahead of it has gone in or
+    /// left the ordered route, before the next event routed after it is sent, and once the VMM has taken every
+    /// input.ctl line written before it and a second passed for their reports (HvfLegacyInputActivity.settle); through
+    /// `send` at once when nothing is ahead. A held line at the same place, nothing routed or written between them,
+    /// that `replaces` matches is dropped: a newer focus makes an older one moot.
     @discardableResult
     func sendAfterInput(_ line: String, replaces: (String) -> Bool = { _ in false }, send: (String) -> Bool) -> Bool {
-        let ahead = router.count
-        guard ahead > 0 else { return send(line) }
-        if let last = afterInput.last, last.ahead == ahead, replaces(last.line) { afterInput.removeLast() }
-        afterInput.append((line, ahead))
+        let ahead = router.count, legacy = router.legacy.written
+        if let last = afterInput.last, last.ahead == ahead, last.legacy == legacy, replaces(last.line) { afterInput.removeLast() }
+        let held = HeldLine(line: line, ahead: ahead, legacy: legacy, taken: router.legacy.took(legacy))
+        guard !afterInput.isEmpty || !due(held) else { return send(line) }
+        afterInput.append(held)
         return true
+    }
+
+    /// A VMM that took nothing for this long, and nothing was written, still owing input.ctl lines dropped them without
+    /// a line of its own (a full queue, a line too long): a held line stops waiting for them.
+    static let legacyStall: TimeInterval = 5
+
+    private func due(_ held: HeldLine) -> Bool {
+        guard held.ahead <= 0 else { return false }
+        guard let taken = held.taken else { return now().timeIntervalSince(router.legacy.last) >= Self.legacyStall }
+        return now().timeIntervalSince(taken) >= HvfLegacyInputActivity.settle
     }
 
     /// `gone` events left the route in order; one that left otherwise (a cancel, a hand-back to input.ctl) lowers the
@@ -86,10 +100,33 @@ final class HvfSessionInputDriver {
     private func sendDueAfterInput(gone: Int, send: (String) -> Bool) {
         guard !afterInput.isEmpty else { return }
         let count = router.count
-        for index in afterInput.indices { afterInput[index].ahead = min(afterInput[index].ahead - gone, count) }
-        while let first = afterInput.first, first.ahead <= 0 {
+        for index in afterInput.indices {
+            afterInput[index].ahead = min(afterInput[index].ahead - gone, count)
+            if afterInput[index].taken == nil { afterInput[index].taken = router.legacy.took(afterInput[index].legacy) }
+        }
+        while let first = afterInput.first, due(first) {
             afterInput.removeFirst()
             _ = send(first.line)
+            replayAhead() // what a fallback handed back after it
+        }
+    }
+
+    /// Writes a fallback's events up to the first held line (all with none held) to input.ctl; the rest wait in the
+    /// router, input routed after them too, until that line went. Held lines wait for the VMM to take what went.
+    private func replayAhead() {
+        let replay = router.takeLegacyReplay(upTo: afterInput.first.map { max($0.ahead, 0) } ?? .max)
+        guard !replay.isEmpty else { return }
+        onLegacyReplay?(replay)
+        wroteAhead(gone: replay.count)
+    }
+
+    /// Input ahead of every held line went to input.ctl (`gone` of it from the router's count).
+    private func wroteAhead(gone: Int) {
+        let written = router.legacy.written
+        for index in afterInput.indices {
+            afterInput[index].ahead -= gone
+            afterInput[index].legacy = written
+            afterInput[index].taken = router.legacy.took(written)
         }
     }
 
@@ -124,21 +161,18 @@ final class HvfSessionInputDriver {
         onUpdate?(update)
         if invalidatesTextInputTarget(previous: previous, lines: lines) { textInputGeneration = UUID() }
         reportPollUpdate(update, previous: previous)
-        let replay = router.takeLegacyReplay()
-        if !replay.isEmpty {
-            if !fallbackReported {
-                if case .cancelled(.clipboardRequired, _) = update {
-                    onDiagnostic?("queued editor dispatch unavailable: using the Windows clipboard for multiline input")
-                } else {
-                    onDiagnostic?("ordered input fell back to the VMM keyboard and mouse: Windows inserted none of "
-                                  + "\(replay.count) events (a lock, sign-in or UAC screen)")
-                }
-                fallbackReported = true
+        if !router.replay.isEmpty, !fallbackReported {
+            if case .cancelled(.clipboardRequired, _) = update {
+                onDiagnostic?("queued editor dispatch unavailable: using the Windows clipboard for multiline input")
+            } else {
+                onDiagnostic?("ordered input fell back to the VMM keyboard and mouse: Windows inserted none of "
+                              + "\(router.replay.count) events (a lock, sign-in or UAC screen)")
             }
-            onLegacyReplay?(replay)
+            fallbackReported = true
         }
+        replayAhead()
         let secureAttention = router.takeSecureAttention()
-        if !secureAttention.isEmpty { onLegacyReplay?(secureAttention) }
+        if !secureAttention.isEmpty { onLegacyReplay?(secureAttention); wroteAhead(gone: 0) }
         if let barrier = router.takeLegacyBarrier() { onLegacyBarrier?(barrier) }
         sendDueAfterInput(gone: 0, send: send)
         if router.count == 0 { timer?.invalidate(); timer = nil }

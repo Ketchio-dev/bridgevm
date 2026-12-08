@@ -26,14 +26,16 @@ struct HvfSessionInputRouter {
     private(set) var failure: HvfSessionInputFailure? // see `endsAtGuestReset` for re-arming
     var failed: Bool { failure != nil }
     private var stream = HvfRecoverableInputStream()
-    private var legacy = HvfLegacyInputActivity()
-    private var replay: [HvfOrderedInputQueue.Event] = []
+    private(set) var legacy = HvfLegacyInputActivity()
+    /// A fallback's events not yet taken for input.ctl: the part behind a control line still held
+    /// (HvfSessionInputDriver.sendAfterInput) waits there with the input routed after it.
+    private(set) var replay: [HvfOrderedInputQueue.Event] = []
     private var barrier: String?
     /// Ctrl+Alt+Delete routed behind ordered input still going in, and input routed after it; then, once that input
     /// has gone in or failed, the same events for input.ctl.
     private var held: [HvfOrderedInputQueue.Event] = [], heldOut: [HvfOrderedInputQueue.Event] = []
     var state: HvfNegotiatedInputStream.State { failed ? .failed : stream.state }
-    var count: Int { stream.count + held.count }
+    var count: Int { stream.count + replay.count + held.count }
     /// Whether a generic chord (HvfModifierChord) can reach the guest now: on the legacy route the VMM
     /// shipped with this app builds it; on the ordered route only an agent with the marker does.
     var modifierChords: Bool { !eligible || fallback || stream.modifierChords }
@@ -49,7 +51,7 @@ struct HvfSessionInputRouter {
     /// Whether a key can be held from its press to its release now: on the legacy route the VMM shipped with this app
     /// holds it; on the ordered route only an agent with the HOLD marker. Never behind a Ctrl+Alt+Delete: input there
     /// reaches input.ctl later, after its release could have gone.
-    var keyHold: Bool { held.isEmpty && (!failed || fallback) && (!eligible || fallback || stream.keyHold) }
+    var keyHold: Bool { held.isEmpty && replay.isEmpty && (!failed || fallback) && (!eligible || fallback || stream.keyHold) }
     /// The keys input.ctl holds down (HvfLegacyInputActivity): their release goes there too.
     var legacyHeldKeys: [String] { legacy.keys }
 
@@ -80,6 +82,12 @@ struct HvfSessionInputRouter {
             if event.isPointerMove, held.last?.isPointerMove == true { held.removeLast() } // a newer move supersedes it
             guard held.count < HvfOrderedInputQueue.maximumEvents else { return .refused }
             held.append(event)
+            return .queued
+        }
+        if !replay.isEmpty { // behind a fallback's events still waiting for a control line
+            if event.isPointerMove, replay.last?.isPointerMove == true { replay.removeLast() }
+            guard replay.count < HvfOrderedInputQueue.maximumEvents else { return .refused }
+            replay.append(event)
             return .queued
         }
         if secureAttention { return .legacy }
@@ -142,7 +150,7 @@ struct HvfSessionInputRouter {
         }
         var update = stream.poll(serviceReady: serviceReady, legacyQuiescent: quiet,
                                  lines: lines, now: now, send: send)
-        if fallback, !failed, quiet, !stream.isRecovering, !stream.owesRelease { fallback = false }
+        if fallback, !failed, quiet, replay.isEmpty, !stream.isRecovering, !stream.owesRelease { fallback = false }
         if stream.state == .ready { activated = true }
         if case let .cancelled(reason, _) = update, activated {
             if reason.permitsLegacyRetry {
@@ -161,7 +169,7 @@ struct HvfSessionInputRouter {
         if stream.state == .unavailable, activated { failure = .unavailable }
         // The ordered input ahead of the chord has gone in or was handed back, or a request failed: then the chord
         // waits for nothing more, the cleanup's release that failure started included.
-        if !held.isEmpty, stream.count == 0 || failure == .requestFailed {
+        if !held.isEmpty, replay.isEmpty, stream.count == 0 || failure == .requestFailed {
             if activated, !failed, stream.state == .ready { fallback = true; legacy.restart(now: now) }
             heldOut += held
             held.removeAll()
@@ -185,17 +193,19 @@ struct HvfSessionInputRouter {
         return heldOut
     }
 
-    /// The events of the last fallback, for input.ctl in this order before any later input.
-    mutating func takeLegacyReplay() -> [HvfOrderedInputQueue.Event] {
-        defer { replay.removeAll() }
-        return replay
+    /// The first `limit` events of the last fallback, for input.ctl in this order before any later input; the rest,
+    /// and input routed after them, wait for the next take.
+    mutating func takeLegacyReplay(upTo limit: Int = .max) -> [HvfOrderedInputQueue.Event] {
+        let taken = Array(replay.prefix(limit))
+        replay.removeFirst(taken.count)
+        return taken
     }
 
     /// A changed target discards what waits for the old one: the stream's queue, and input held behind a
     /// Ctrl+Alt+Delete, which must never reach the guest later.
     mutating func cancelTarget(now: Date = Date()) -> HvfAcknowledgedInputStream.Update {
-        let dropped = held.count + heldOut.count
-        held.removeAll(); heldOut.removeAll()
+        let dropped = held.count + heldOut.count + replay.count
+        held.removeAll(); heldOut.removeAll(); replay.removeAll()
         let update = stream.reset(.targetChanged, now: now)
         guard dropped > 0 else { return update }
         if case let .cancelled(reason, discarded) = update { return .cancelled(reason, discarded: discarded + dropped) }
@@ -214,9 +224,9 @@ struct HvfSessionInputRouter {
         failure = reason
         eligible = false
         fallback = false
-        replay.removeAll()
         barrier = nil
-        let dropped = held.count
+        let dropped = held.count + replay.count
+        replay.removeAll()
         held.removeAll(); heldOut.removeAll()
         let update = stream.reset(.sessionChanged)
         guard dropped > 0, case let .cancelled(reason, discarded) = update else { return update }

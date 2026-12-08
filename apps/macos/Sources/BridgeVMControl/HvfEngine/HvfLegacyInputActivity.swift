@@ -13,14 +13,14 @@ import Foundation
 /// route stays.
 struct HvfLegacyInputActivity {
     static let settle: TimeInterval = 1
-    private var last = Date.distantPast
+    private(set) var last = Date.distantPast
     /// The VMM's HID button state (bridgevm-hvf xhci/pointer_input_report.rs): a press replaces it, a release
     /// or right click clears it, a left click leaves it.
     private var buttons = 0
     /// The keys held on the VMM's keyboard (live_input/key_actions.rs): `KEY down:<key>` until its `KEY up:<key>`.
     private(set) var keys: [String] = []
-    /// KEY and non-move POINTER lines written, and how many of them the VMM has taken off its queue.
-    private var written = 0, taken = 0
+    /// KEY and non-move POINTER lines written, and how many of them the VMM has taken off its queue; both only grow.
+    private(set) var written = 0, taken = 0
     /// The position of a move written after the last counted line: nothing shows yet that it left the VMM's queue.
     private var unconfirmedMove: String?
 
@@ -65,13 +65,16 @@ struct HvfLegacyInputActivity {
     mutating func observe(_ lines: [String], now: Date) {
         for line in lines {
             if line == HvfGuestResetRecord.processRecreation || line == HvfGuestResetRecord.processRecreation + "\r" {
-                written = 0; taken = 0; keys = [] // a new VMM holds no key
+                taken = written; keys = [] // a new VMM holds no key
             } else if Self.takesCommand(line) {
                 taken = min(taken + 1, written) // a line never stands for one written later
                 last = now
             }
         }
     }
+
+    /// When the VMM had taken the first `mark` lines written (`written` then), at the latest; nil while it has not.
+    func took(_ mark: Int) -> Date? { taken >= mark ? last : nil }
 
     func quiescent(now: Date) -> Bool {
         taken == written && buttons == 0 && keys.isEmpty && unconfirmedMove == nil && now.timeIntervalSince(last) >= Self.settle
