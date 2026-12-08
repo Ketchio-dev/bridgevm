@@ -23,11 +23,13 @@ final class HvfSessionInputDriver {
     private(set) var textInputGeneration = UUID()
     private var timer: Timer?
     private var fallbackReported = false // since the last insertion
+    /// Control lines held behind the ordered events routed before them (`sendAfterInput`), with how many are ahead.
+    private var afterInput: [(line: String, ahead: Int)] = []
     deinit { timer?.invalidate() }
     func beginOwnedBoot(binding: [String]) { restart(); router.beginOwnedBoot(binding: binding) }
     func attachUnknown(binding: [String]) { restart(); router.attachUnknown(binding: binding) }
     private func restart() {
-        textInputGeneration = UUID(); timer?.invalidate(); timer = nil; fallbackReported = false
+        textInputGeneration = UUID(); timer?.invalidate(); timer = nil; fallbackReported = false; afterInput = []
         if reportedStopped { reportedStopped = false; onInputStoppedChange?(false) }
     }
     private func reportStopped() {
@@ -65,6 +67,32 @@ final class HvfSessionInputDriver {
         return admission
     }
 
+    /// A control line that must not overtake ordered input routed before it (App Windows' window verbs: Windows types
+    /// into the foreground window). It goes through the poll's `send` once every event ahead of it has gone in or left
+    /// the ordered route, before the next event routed after it is sent; through `send` at once when none is ahead
+    /// (an idle, failed or fallback route, or input on input.ctl). A held line at the same place, nothing routed
+    /// between them, that `replaces` matches is dropped: a newer focus makes an older one moot.
+    @discardableResult
+    func sendAfterInput(_ line: String, replaces: (String) -> Bool = { _ in false }, send: (String) -> Bool) -> Bool {
+        let ahead = router.count
+        guard ahead > 0 else { return send(line) }
+        if let last = afterInput.last, last.ahead == ahead, replaces(last.line) { afterInput.removeLast() }
+        afterInput.append((line, ahead))
+        return true
+    }
+
+    /// `gone` events left the route in order; one that left otherwise (a cancel, a hand-back to input.ctl) lowers the
+    /// count, which bounds what can still be ahead.
+    private func sendDueAfterInput(gone: Int, send: (String) -> Bool) {
+        guard !afterInput.isEmpty else { return }
+        let count = router.count
+        for index in afterInput.indices { afterInput[index].ahead = min(afterInput[index].ahead - gone, count) }
+        while let first = afterInput.first, first.ahead <= 0 {
+            afterInput.removeFirst()
+            _ = send(first.line)
+        }
+    }
+
     /// `line` is the input.ctl line about to be written.
     func allowLegacyWrite(_ line: String, binding: [String]) -> Bool {
         let held = router.count; defer { observeBindingDiscard(held: held) }
@@ -88,6 +116,7 @@ final class HvfSessionInputDriver {
             onUpdate?(update)
             draft?.onSent?()
             fallbackReported = false
+            sendDueAfterInput(gone: 1, send: send) // before the next request goes
             // Never reuse a receipt batch to acknowledge the next request.
             update = router.poll(binding: binding, serviceReady: serviceReady, lines: [], now: now(),
                                  legacyPending: legacyPending, send: send)
@@ -111,6 +140,7 @@ final class HvfSessionInputDriver {
         let secureAttention = router.takeSecureAttention()
         if !secureAttention.isEmpty { onLegacyReplay?(secureAttention) }
         if let barrier = router.takeLegacyBarrier() { onLegacyBarrier?(barrier) }
+        sendDueAfterInput(gone: 0, send: send)
         if router.count == 0 { timer?.invalidate(); timer = nil }
         reportStopped()
     }

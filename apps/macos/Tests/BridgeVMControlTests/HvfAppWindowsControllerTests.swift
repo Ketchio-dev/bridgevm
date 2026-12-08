@@ -110,6 +110,24 @@ final class HvfAppWindowsControllerTests: XCTestCase {
             return records.joined() + "BVAGENT \(command) WINEND\n"
         }
 
+        /// The session's ordered input route negotiated and ready (a synthetic owned boot, as HvfOrderedSessionTransportTests).
+        func readyOrderedInput() throws {
+            session.beginOwnedInputBoot()
+            session.poll()
+            let command = try XCTUnwrap(agent.last), id = command.split(separator: " ").last ?? ""
+            try log("BVAGENT CMD \(command) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
+                    + "BVAGENT END \(command)\n")
+            session.poll()
+            XCTAssertEqual(session.inputDriver.router.state, .ready)
+        }
+
+        /// The agent's receipt for an ordered text request: Windows inserted all of `text`.
+        func inserted(_ command: String, text: String) throws {
+            let fields = command.split(separator: " "), label = fields.prefix(2).joined(separator: " ")
+            let events = try XCTUnwrap(HvfGuestInputEncoding(.text(text))).insertedEventCount
+            try log("BVAGENT CMD \(label) exit=0\nBVINPUT_INSERTED \(fields[1]) \(events)\nBVAGENT END \(label)\n")
+        }
+
         func clean() {
             session.timer?.invalidate()
             try? FileManager.default.removeItem(at: root)
@@ -266,6 +284,34 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")], foreground: "43")
         XCTAssertEqual([mail.activations, word.activations], [1, 1])
         XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "following Windows sends no WINFOCUS back")
+        rig.controller.leave()
+    }
+
+    /// Text typed into Notepad and still going in when the user picks another window on the Mac reaches Notepad:
+    /// WINFOCUS waits for its receipt, only the newest of two focus changes goes, and text typed into the new window
+    /// follows its WINFOCUS.
+    func testFocusWaitsForInputTypedBeforeIt() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad"), ("43", 700, 0, 300, 400, "Calculator"),
+                        ("44", 50, 50, 640, 480, "Word")], foreground: "42")
+        rig.session.sendText("abc")
+        let text = try XCTUnwrap(rig.agent.last)
+        XCTAssertTrue(text.hasPrefix("TEXTINPUT "))
+        let sent = rig.agent.count
+        try XCTUnwrap(rig.factory.window("44")).act(.becameKey)
+        try XCTUnwrap(rig.factory.window("43")).act(.becameKey)
+        rig.session.sendText("12") // typed into Calculator
+        rig.session.poll()
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), [], "nothing goes ahead of Notepad's text still going in")
+
+        try rig.inserted(text, text: "abc")
+        let after = Array(rig.agent.dropFirst(sent))
+        XCTAssertEqual(after.filter { $0.hasPrefix("WINFOCUS") }, ["WINFOCUS 43"], "the newest focus, once")
+        XCTAssertEqual(after.count, 2)
+        XCTAssertEqual(after.first, "WINFOCUS 43")
+        XCTAssertTrue(after.last?.hasPrefix("TEXTINPUT ") == true, "Calculator's text after its focus")
         rig.controller.leave()
     }
 

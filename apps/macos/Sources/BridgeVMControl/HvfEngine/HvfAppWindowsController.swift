@@ -168,11 +168,16 @@ final class HvfAppWindowsController {
         return true
     }
 
-    /// From a Mac window, through the factory's `act`.
+    /// From a Mac window, through the factory's `act`. Every verb can move Windows' foreground (WINFOCUS; WINRESTORE
+    /// activates; minimizing or closing the foreground window activates another, and a close may ask to save), so it
+    /// waits for ordered input routed before it: text typed into one window never lands in the next. Only the newest
+    /// of focus changes with nothing typed between them goes.
     func act(_ action: HvfAppWindowAction, on id: String) {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
         if action == .becameKey { onKeyWindow?() }
-        if let verb = HvfAppWindows.verb(for: action, on: window) { session.sendCtl(verb) }
+        guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
+        let focus = action == .becameKey
+        session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
     }
 
     private func requestList() {

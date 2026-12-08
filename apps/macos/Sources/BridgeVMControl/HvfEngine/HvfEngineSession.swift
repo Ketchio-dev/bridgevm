@@ -296,6 +296,14 @@ final class HvfEngineSession: ObservableObject {
         return appendControlCommand(cleaned)
     }
 
+    /// `sendCtl` for a line that must not overtake ordered input routed before it: it waits until that input has gone
+    /// in (HvfSessionInputDriver.sendAfterInput). True when sent or held.
+    @discardableResult
+    func sendCtlAfterInput(_ line: String, replaces: (String) -> Bool = { _ in false }) -> Bool {
+        guard case let .success(cleaned) = HvfGuestCommand.normalize(line) else { return sendCtl(line) } // reports it
+        return inputDriver.sendAfterInput(cleaned, replaces: replaces) { appendControlCommand($0) }
+    }
+
     private func appendControlCommand(_ cleaned: String) -> Bool {
         guard !guiStartCleanupOnly else { return false }
         guard serviceStarted else {
