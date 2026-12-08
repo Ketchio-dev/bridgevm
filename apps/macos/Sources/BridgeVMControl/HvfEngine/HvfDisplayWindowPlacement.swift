@@ -6,11 +6,12 @@ import AppKit
 /// name of its own) and the full-screen flag beside it. A new window for the VM opens at that frame, so the
 /// guest's first RESIZE asks for that content size. AppKit fits a frame saved on a screen that is gone onto
 /// the screens there are, and keeps a shown window's title bar on screen. Full screen's frame is never saved,
-/// only the window's own before and after it.
+/// only the window's own before and after it. Whether the VM was last left in App Windows is kept beside them.
 @MainActor
 final class HvfDisplayWindowPlacement {
     let frameName: String
     var fullScreenKey: String { frameName + " full screen" }
+    var appWindowsKey: String { frameName + " app windows" }
     /// From entering full screen until it is left again.
     private var inFullScreen = false
     /// A closing window may still leave full screen; the state it was closed in is the one to keep.
@@ -27,10 +28,18 @@ final class HvfDisplayWindowPlacement {
         let name = frameName(slug: slug)
         NSWindow.removeFrame(usingName: name)
         UserDefaults.standard.removeObject(forKey: name + " full screen")
+        UserDefaults.standard.removeObject(forKey: name + " app windows")
     }
 
     /// Whether the VM's window was full screen when it was last closed or the app quit.
     var fullScreen: Bool { UserDefaults.standard.bool(forKey: fullScreenKey) }
+
+    /// The user entered App Windows for the VM and has not left it (Virtual Machine > Enter/Leave App Windows). A run
+    /// ending or Windows restarting leaves it set.
+    var appWindows: Bool {
+        get { UserDefaults.standard.bool(forKey: appWindowsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: appWindowsKey) }
+    }
 
     /// The saved frame, if there is one; the window keeps the frame it has otherwise.
     func restore(_ window: NSWindow) {
