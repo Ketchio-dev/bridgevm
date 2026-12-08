@@ -9,6 +9,9 @@ struct HvfGuestStartAppsPanel: View {
     let open: @MainActor (HvfGuestStartApp) -> Void
     @State private var search = ""
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.hvfCloseSheet) private var closeSheet
+
+    private func close() { if let closeSheet { closeSheet() } else { dismiss() } }
 
     var body: some View {
         let shown = search.isEmpty ? apps.apps : apps.apps.filter { $0.name.localizedCaseInsensitiveContains(search) }
@@ -17,14 +20,14 @@ struct HvfGuestStartAppsPanel: View {
                 Text("Windows Apps").font(.headline)
                 Spacer()
                 Button("Refresh") { apps.refresh() }.disabled(apps.status == .loading || apps.unavailableReason != nil)
-                Button("Close") { dismiss() }
+                Button("Close") { close() }
             }
             TextField("Search apps", text: $search).textFieldStyle(.roundedBorder)
             if let reason = apps.unavailableReason ?? (apps.apps.isEmpty ? apps.statusText : nil) {
                 Text(reason).foregroundStyle(.secondary).accessibilityIdentifier("runtime.windowsApps.status")
             }
             List(shown) { app in
-                Button(app.name) { open(app); dismiss() }.buttonStyle(.plain)
+                Button(app.name) { open(app); close() }.buttonStyle(.plain)
             }
         }
         .padding().frame(minWidth: 380, minHeight: 420)

@@ -4,6 +4,7 @@ import SwiftUI
 struct HvfVMSettingsSheet: View {
     @ObservedObject var session: HvfEngineSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.hvfCloseSheet) private var closeSheet
     var captureHeight: CGFloat = 720
     @StateObject private var draft: HvfVMSettingsDraft
 
@@ -150,7 +151,7 @@ struct HvfVMSettingsSheet: View {
     }
 
     private func finish(_ proxy: ScrollViewProxy) {
-        if validate(proxy) { dismiss() }
+        if validate(proxy) { if let closeSheet { closeSheet() } else { dismiss() } }
     }
 
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."

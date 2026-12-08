@@ -6,6 +6,7 @@ import SwiftUI
 struct HvfWindowInventoryPanel: View {
     @StateObject private var model: HvfWindowInventoryController
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.hvfCloseSheet) private var closeSheet
     init(session: HvfEngineSession) {
         _model = StateObject(wrappedValue: HvfWindowInventoryController(session: session))
     }
@@ -15,7 +16,7 @@ struct HvfWindowInventoryPanel: View {
                 Text("Open Windows").font(.headline)
                 Spacer()
                 Button("Refresh") { model.refresh() }.disabled(model.isLoading)
-                Button("Close") { dismiss() }
+                Button("Close") { if let closeSheet { closeSheet() } else { dismiss() } }
             }
             Text(model.status).accessibilityIdentifier("runtime.windows.status")
             List(model.records) { record in

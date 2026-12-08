@@ -399,6 +399,44 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// In App Windows the VM window is hidden, and with it its sheets: Virtual Machine > Settings…, Show Open Windows
+    /// and All Apps… open in a window of their own instead, one at a time, and their Close closes it.
+    func testTheVMWindowSheetsOpenInAWindowOfTheirOwnInAppWindows() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let display = HvfDisplayWindowState(session: rig.session)
+        display.perform(.windows)
+        XCTAssertFalse(display.showsWindowInventory, "not a sheet of the hidden VM window")
+        let shown = try XCTUnwrap(display.detachedSheet, "Show Open Windows opens a window")
+        XCTAssertTrue(shown.isVisible)
+        XCTAssertEqual(shown.title, "Open Windows")
+        display.perform(.allApps)
+        XCTAssertTrue(display.detachedSheet === shown, "one at a time, as sheets")
+        XCTAssertFalse(display.showsAllApps)
+
+        display.closeDetachedSheet()
+        XCTAssertFalse(shown.isVisible)
+        XCTAssertNil(shown.contentViewController, "its views went, as a closed sheet's do")
+        XCTAssertNil(display.detachedSheet)
+
+        // Settings registers as an open sheet while shown (Start waits for it) and no longer once closed.
+        display.show(.settings)
+        let settings = try XCTUnwrap(display.detachedSheet)
+        XCTAssertEqual(settings.title, "Settings")
+        settings.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(rig.session.openSettingsSheets.count, 1, "shown")
+        display.closeDetachedSheet()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertEqual(rig.session.openSettingsSheets.count, 0, "closed: Start is not held by a sheet no one sees")
+
+        rig.controller.leave()
+        display.perform(.windows)
+        XCTAssertTrue(display.showsWindowInventory, "the VM window's own sheet again")
+        XCTAssertNil(display.detachedSheet)
+    }
+
     func testFocusWaitsForInputTypedBeforeIt() throws {
         let rig = try Rig(); defer { rig.clean() }
         try rig.readyOrderedInput()

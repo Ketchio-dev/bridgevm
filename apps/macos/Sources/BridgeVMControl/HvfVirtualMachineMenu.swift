@@ -12,6 +12,8 @@ final class HvfDisplayWindowState: ObservableObject {
     @Published var showsWindowInventory = false
     @Published var showsAllApps = false
     @Published var showsSettings = false
+    /// In App Windows the VM window, which the sheets above belong to, is hidden: they open in this window instead.
+    private(set) var detachedSheet: NSWindow?
 
     init(session: HvfEngineSession) {
         self.session = session
@@ -87,6 +89,20 @@ extension HvfVirtualMachineMenuState {
     }
 }
 
+enum HvfDisplaySheet { case settings, windows, allApps }
+
+/// Closes a VM window sheet shown in a window of its own (HvfDisplayWindowState.show); nil in a real sheet.
+private struct HvfCloseSheetKey: EnvironmentKey {
+    static let defaultValue: (@MainActor () -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var hvfCloseSheet: (@MainActor () -> Void)? {
+        get { self[HvfCloseSheetKey.self] }
+        set { self[HvfCloseSheetKey.self] = newValue }
+    }
+}
+
 enum HvfVirtualMachineMenuAction {
     case ctrlAltDelete, screenCapture, pause, restart, stop, windows, appWindows
     case startApp(HvfGuestStartApp), allApps, refreshApps
@@ -111,13 +127,13 @@ extension HvfDisplayWindowState {
         case .stop:
             session.requestTerminationStop()
         case .windows:
-            showsWindowInventory = true
+            show(.windows)
         case .appWindows:
             toggleAppWindows()
         case let .startApp(app):
             if !startApps.launch(app) { tell(HvfGuestStartApps.notSent) }
         case .allApps:
-            showsAllApps = true
+            show(.allApps)
         case .refreshApps:
             startApps.refresh()
         }
@@ -138,6 +154,48 @@ extension HvfDisplayWindowState {
             default: session.cancelResetConfirmation()
             }
         }
+    }
+
+    /// One of the VM window's sheets; in App Windows, where that window is hidden, in a window of its own, one at a time
+    /// as sheets are.
+    func show(_ sheet: HvfDisplaySheet) {
+        if let detachedSheet { detachedSheet.makeKeyAndOrderFront(nil); return }
+        guard session.appWindows != nil else {
+            switch sheet {
+            case .settings: showsSettings = true
+            case .windows: showsWindowInventory = true
+            case .allApps: showsAllApps = true
+            }
+            return
+        }
+        let content: AnyView, title: String
+        switch sheet {
+        case .settings:
+            content = AnyView(HvfVMSettingsSheet(session: session)); title = "Settings"
+        case .windows:
+            content = AnyView(HvfWindowInventoryPanel(session: session)); title = "Open Windows"
+        case .allApps:
+            content = AnyView(HvfGuestStartAppsPanel(apps: startApps) { [weak self] in self?.perform(.startApp($0)) })
+            title = "Windows Apps"
+        }
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.title = title
+        window.contentViewController = NSHostingController(rootView: content.environment(\.hvfCloseSheet) {
+            [weak self] in self?.closeDetachedSheet()
+        })
+        window.center()
+        detachedSheet = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Its Done or Close: the views go first, so Settings ends its draft as a closed sheet does.
+    func closeDetachedSheet() {
+        guard let window = detachedSheet else { return }
+        detachedSheet = nil
+        window.contentViewController = nil
+        window.close()
     }
 
     func tell(_ message: String?) {
@@ -170,7 +228,7 @@ struct HvfVirtualMachineMenuContent: View {
     var body: some View {
         Button("Settings…") {
             if let showSettings { showSettings() }
-            else if let display = target.display { display.showsSettings = true }
+            else if let display = target.display { display.show(.settings) }
         }
         .keyboardShortcut(",", modifiers: .command)
         .disabled(target.display == nil && showSettings == nil)
