@@ -87,7 +87,7 @@ final class HvfAppWindowsController {
         isActive = true
         session.appWindows = self
         previousView = session.displayResize.view
-        session.displayViewResized(to: desktop.visibleFrame.size, scale: desktop.backingScale, settled: true)
+        session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
         session.sendCtl(HvfAppWindows.shellBarHide)
         session.sendCtl(HvfAppWindows.watchOn)
         showVMWindow(false)

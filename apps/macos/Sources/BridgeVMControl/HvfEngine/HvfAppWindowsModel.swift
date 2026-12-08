@@ -159,18 +159,24 @@ enum HvfAppWindowsChange: Equatable {
 
 /// The guest desktop laid over one Mac screen's visibleFrame (below the menu bar, beside the Dock): its points, or
 /// with Retina resolution its backing pixels, as the display window's own requests are (HvfDisplayResizeRequest).
+/// A visibleFrame past the guest's largest mode is asked for at the largest size of its aspect within that mode.
 struct HvfAppWindowsDesktop: Equatable {
     /// Mac screen points, AppKit's bottom-left origin.
     let visibleFrame: CGRect
     let backingScale: CGFloat
+    /// The view size the guest desktop is asked for, in points: the visibleFrame's, made smaller past the largest mode.
+    let points: CGSize
     /// The guest desktop size the resize request asks for, in guest pixels.
     let pixels: CGSize
 
     init(visibleFrame: CGRect, backingScale: CGFloat, retina: Bool?) {
         self.visibleFrame = visibleFrame
         self.backingScale = backingScale
-        let size = HvfDisplayResizeRequest.size(for: .init(points: visibleFrame.size, scale: backingScale), retina: retina)
-        pixels = size.map { CGSize(width: $0.width, height: $0.height) } ?? visibleFrame.size
+        let largest = HvfDisplayResizeRequest.maximum
+        let fit = min(1, CGFloat(largest.width) / visibleFrame.width, CGFloat(largest.height) / visibleFrame.height)
+        points = CGSize(width: visibleFrame.width * fit, height: visibleFrame.height * fit)
+        let size = HvfDisplayResizeRequest.size(for: .init(points: points, scale: backingScale), retina: retina)
+        pixels = size.map { CGSize(width: $0.width, height: $0.height) } ?? points
     }
 
     /// The part of the guest desktop a window's Mac window shows, in guest pixels: its outer frame, so the pointer
@@ -180,11 +186,11 @@ struct HvfAppWindowsDesktop: Equatable {
         window.outerFrame.intersection(CGRect(origin: .zero, size: pixels)).union(window.guestFrame)
     }
 
-    /// Where a guest rect is on the Mac, in screen points: y flips, and a desktop the guest's mode limits clamped
-    /// is stretched over the whole visibleFrame.
+    /// Where a guest rect is on the Mac, in screen points: y flips, from the visibleFrame's top left. x and y scale
+    /// alike, as an app window's view fits its crop (HvfDisplayFit), so every point of its Mac window is in the crop.
     func macFrame(for guest: CGRect) -> CGRect {
-        let sx = visibleFrame.width / pixels.width, sy = visibleFrame.height / pixels.height
-        return CGRect(x: visibleFrame.minX + guest.minX * sx, y: visibleFrame.maxY - guest.maxY * sy,
-                      width: guest.width * sx, height: guest.height * sy)
+        let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
+        return CGRect(x: visibleFrame.minX + guest.minX * scale, y: visibleFrame.maxY - guest.maxY * scale,
+                      width: guest.width * scale, height: guest.height * scale)
     }
 }

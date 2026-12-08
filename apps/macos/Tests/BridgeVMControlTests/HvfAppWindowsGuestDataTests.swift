@@ -159,4 +159,35 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertEqual(saveAs.activations, 1, "Windows' foreground window is key again")
         rig.controller.leave()
     }
+
+    /// A screen whose visible frame is past the guest's largest mode (3840x2160) in one direction only, at 1x: an
+    /// ultrawide, a 4K screen in portrait. The guest desktop keeps the screen's aspect within that mode, so the Mac
+    /// windows scale x and y alike, as their views fit the crop (HvfDisplayFit): a click just inside any edge of an app
+    /// window's Mac window lands inside its crop, not in a see-through bar outside it.
+    func testAScreenPastTheLargestModeKeepsClicksInsideTheCrop() throws {
+        for (screen, request) in [(CGSize(width: 5120, height: 1415), "RESIZE 3840x1061"),
+                                  (CGSize(width: 2160, height: 3815), "RESIZE 1223x2160")] {
+            let rig = try Rig(visibleFrame: CGRect(origin: .zero, size: screen), backingScale: 1)
+            defer { rig.clean() }
+            XCTAssertTrue(rig.controller.enter())
+            let sent = try XCTUnwrap(rig.input.last)
+            XCTAssertEqual(sent, request, "the largest size of the screen's aspect")
+            let size = sent.dropFirst("RESIZE ".count).split(separator: "x").compactMap { Double($0) }
+            let image = CGSize(width: size[0], height: size[1]) // the guest desktop, as the guest takes it
+
+            try rig.answer([("42", 207, 200, 800, 600, "Notepad")], tokens: ["42": "outer=200,200,814,607"])
+            let notepad = try XCTUnwrap(rig.factory.window("42"))
+            let view = notepad.frame.size
+            for point in [CGPoint(x: 1, y: view.height / 2), CGPoint(x: view.width - 1, y: view.height / 2),
+                          CGPoint(x: view.width / 2, y: 1), CGPoint(x: view.width / 2, y: view.height - 1)] {
+                let pointer = try XCTUnwrap(HvfDisplayCoordinates.absolutePointer(
+                    location: point, viewSize: view, imageSize: image, crop: notepad.crop))
+                let guest = CGPoint(x: CGFloat(pointer.x) / 32_767 * image.width,
+                                    y: CGFloat(pointer.y) / 32_767 * image.height)
+                XCTAssertTrue(notepad.crop.contains(guest),
+                              "\(screen): \(point) in a \(view) Mac window reaches guest \(guest), outside \(notepad.crop)")
+            }
+            rig.controller.leave()
+        }
+    }
 }
