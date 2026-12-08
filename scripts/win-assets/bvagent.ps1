@@ -1763,10 +1763,12 @@ namespace BridgeVM {
         static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int count);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int count);
-        // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; OBJECT_CREATE, DESTROY, SHOW, HIDE;
-        // OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED, UNCLOAKED (a Store app shows cloaked first).
-        static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x8000, 0x8003, 0x800B, 0x800C, 0x8017, 0x8018 };
-        const uint Foreground = 0x0003, Destroy = 0x8001, Hide = 0x8003, LocationChange = 0x800B, NameChange = 0x800C,
+        // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; SYSTEM_DESKTOPSWITCH (UAC's secure desktop, the
+        // lock screen); OBJECT_CREATE, DESTROY, SHOW, HIDE; OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED,
+        // UNCLOAKED (a Store app shows cloaked first).
+        static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x0020, 0x0020, 0x8000, 0x8003, 0x800B, 0x800C,
+            0x8017, 0x8018 };
+        const uint Foreground = 0x0003, DesktopSwitch = 0x0020, Destroy = 0x8001, Hide = 0x8003, LocationChange = 0x800B, NameChange = 0x800C,
             Quit = 0x0012, Timer = 0x0113;
         public const int Interval = 50;
         // Windows moved or resized since the last notice, the watch thread adds and Read-Line takes them: at
@@ -1853,7 +1855,7 @@ namespace BridgeVM {
         // A change to a top-level window: LOCATIONCHANGE moved or resized it, anything else (shown,
         // hidden, gone, foreground, minimized, renamed, cloaked) needs a new list; a rename to the same title is none.
         public static void Note(uint ev, IntPtr hwnd) {
-            if (ev != Foreground) {
+            if (ev != Foreground && ev != DesktopSwitch) {
                 string name;
                 try { name = ClassOf(hwnd); } catch (Exception) { name = null; }
                 if (name != null && Array.IndexOf(Unlisted, name) >= 0) { return; }
@@ -1978,11 +1980,12 @@ namespace BridgeVM {
 
         // OBJID_WINDOW and CHILDID_SELF of a visible top-level window, or of one already gone: an
         // out-of-context HIDE or DESTROY may arrive after the window was destroyed. Any foreground change
-        // counts: the list's fg=1 and an open shell flyout (Start, Search) follow it, whatever its window
-        // looks like. Told at once after a quiet Interval, else when the timer ends it.
+        // or desktop switch (no window) counts: the list's fg=1, an open shell flyout (Start, Search) and
+        // the secure desktop's row follow it, whatever its window looks like. Told at once after a quiet
+        // Interval, else when the timer ends it.
         static void OnEvent(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
             try {
-                if (ev != Foreground) {
+                if (ev != Foreground && ev != DesktopSwitch) {
                     if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) { return; }
                     if (IsWindow(hwnd)) {
                         if (GetAncestor(hwnd, 2) != hwnd) { return; } // GA_ROOT: a child window
