@@ -99,7 +99,7 @@ final class HvfAppWindowsController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.leave()
-                self.session?.appWindowsAfterRestart = self
+                self.session?.appWindowsPending = self
             }
         }
         requestList()
@@ -256,11 +256,28 @@ final class HvfAppWindowsController {
 
 #if canImport(AppKit)
 extension HvfDisplayWindowState {
-    /// Virtual Machine > Enter/Leave App Windows: the guest desktop takes the VM window's screen.
+    /// Virtual Machine > Enter/Leave App Windows: the guest desktop takes the VM window's screen. The VM keeps the
+    /// choice (HvfDisplayWindowPlacement.appWindows): its next window enters App Windows once Guest Tools runs.
     func toggleAppWindows() {
-        if let active = session.appWindows { active.leave(); return }
-        if session.appWindowsAfterRestart != nil { session.appWindowsAfterRestart = nil; return } // not after the restart
-        guard let makeFactory = HvfAppWindowsController.makeFactory, let screen = window?.screen ?? NSScreen.main else { return }
+        let placement = HvfDisplayWindowPlacement(config: session.config)
+        // Forgotten first: leaving shows the VM window, and a new one resumes a remembered mode.
+        if let active = session.appWindows { placement.appWindows = false; active.leave(); return }
+        if session.appWindowsPending != nil { placement.appWindows = false; session.appWindowsPending = nil; return }
+        guard let controller = makeAppWindows() else { return }
+        if controller.enter() { placement.appWindows = true } else { tell(HvfAppWindows.notEnteredNotice) }
+    }
+
+    /// A new window for a VM last left in App Windows: the mode comes back once Guest Tools runs (the session's poll),
+    /// and until then the menu offers Leave, which keeps the VM window. A window reopening in full screen stays so.
+    func resumeRememberedAppWindows() {
+        let placement = HvfDisplayWindowPlacement(config: session.config)
+        guard placement.appWindows, !placement.fullScreen, session.appWindows == nil,
+              session.appWindowsPending == nil, let controller = makeAppWindows() else { return }
+        session.appWindowsPending = controller
+    }
+
+    private func makeAppWindows() -> HvfAppWindowsController? {
+        guard let makeFactory = HvfAppWindowsController.makeFactory, let screen = window?.screen ?? NSScreen.main else { return nil }
         let desktop = HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScaleFactor,
                                            retina: session.config.retinaResizeSetting)
         let controller = HvfAppWindowsController(session: session, factory: makeFactory(session), desktop: desktop) {
@@ -271,7 +288,7 @@ extension HvfDisplayWindowState {
         }
         controller.onNotice = { [weak self] in self?.tell($0) }
         controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }
-        if !controller.enter() { tell(HvfAppWindows.notEnteredNotice) }
+        return controller
     }
 }
 #endif

@@ -82,6 +82,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         guard let window = controller.window else { return }
         reveal(window)
         controller.placement.reenterFullScreen(window)
+        controller.state.resumeRememberedAppWindows()
     }
 
     /// The sessions of the open display windows, frontmost first; it holds while another app is

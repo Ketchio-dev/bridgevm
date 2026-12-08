@@ -81,7 +81,7 @@ extension HvfVirtualMachineMenuState {
         stops = session.mayHaveOwnedWork && session.terminationStopAvailable && !session.runtimeStartupWorkerPending
         if case .connected = session.connectionState { listsWindows = !session.pause.holdsInput }
         windowsAppsUnavailable = HvfGuestStartApps.unavailableReason(session)
-        appWindowsOn = session.appWindows != nil || session.appWindowsAfterRestart != nil
+        appWindowsOn = session.appWindows != nil || session.appWindowsPending != nil
         appWindowsAvailable = appWindowsOn
             || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))
     }

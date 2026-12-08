@@ -546,9 +546,9 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
         // The run ending while Windows starts drops the wait.
         try rig.log(HvfGuestResetRecord.processRecreation + "\n")
-        XCTAssertNotNil(rig.session.appWindowsAfterRestart)
+        XCTAssertNotNil(rig.session.appWindowsPending)
         rig.session.markStopped()
-        XCTAssertNil(rig.session.appWindowsAfterRestart)
+        XCTAssertNil(rig.session.appWindowsPending)
         XCTAssertFalse(rig.controller.isActive)
     }
 
@@ -577,7 +577,56 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.session.markStopped()
         XCTAssertFalse(rig.controller.isActive)
         XCTAssertNil(rig.session.appWindows)
-        XCTAssertNil(rig.session.appWindowsAfterRestart)
+        XCTAssertNil(rig.session.appWindowsPending)
+    }
+
+    /// Enter keeps App Windows for the VM: a new window for it (the VM started again) waits for Guest Tools and enters
+    /// the mode, unless it reopens in full screen. Leave, even while the mode waits, forgets it.
+    func testTheVMKeepsAppWindowsForItsNextWindowUntilLeft() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no screen to size the guest desktop")
+        let saved = HvfAppWindowsController.makeFactory
+        defer { HvfAppWindowsController.makeFactory = saved }
+        let entering = try Rig(); defer { entering.clean() }
+        let placement = HvfDisplayWindowPlacement(config: entering.session.config)
+        defer {
+            UserDefaults.standard.removeObject(forKey: placement.appWindowsKey)
+            UserDefaults.standard.removeObject(forKey: placement.fullScreenKey)
+        }
+        placement.appWindows = false
+        UserDefaults.standard.set(false, forKey: placement.fullScreenKey)
+        var factory = entering.factory
+        HvfAppWindowsController.makeFactory = { _ in factory }
+        HvfDisplayWindowState(session: entering.session).resumeRememberedAppWindows()
+        XCTAssertNil(entering.session.appWindowsPending, "never entered: the VM window")
+        HvfDisplayWindowState(session: entering.session).toggleAppWindows()
+        XCTAssertNotNil(entering.session.appWindows)
+        XCTAssertTrue(placement.appWindows, "Enter is kept for the VM")
+
+        let next = try Rig(); defer { next.clean() }
+        factory = next.factory
+        let display = HvfDisplayWindowState(session: next.session)
+        display.resumeRememberedAppWindows()
+        let pending = try XCTUnwrap(next.session.appWindowsPending)
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: next.session).appWindowsOn, "Leave while it waits")
+        next.session.poll()
+        XCTAssertTrue(pending.isActive, "entered once Guest Tools runs")
+        XCTAssertTrue(next.session.appWindows === pending)
+        XCTAssertEqual(next.lists.count, 1)
+
+        let waiting = try Rig(); defer { waiting.clean() }
+        factory = waiting.factory
+        let left = HvfDisplayWindowState(session: waiting.session)
+        left.resumeRememberedAppWindows()
+        XCTAssertNotNil(waiting.session.appWindowsPending)
+        left.toggleAppWindows()
+        XCTAssertNil(waiting.session.appWindowsPending)
+        XCTAssertFalse(placement.appWindows, "Leave forgets it")
+
+        placement.appWindows = true
+        UserDefaults.standard.set(true, forKey: placement.fullScreenKey)
+        let fullScreen = try Rig(); defer { fullScreen.clean() }
+        HvfDisplayWindowState(session: fullScreen.session).resumeRememberedAppWindows()
+        XCTAssertNil(fullScreen.session.appWindowsPending, "a window reopening in full screen stays the VM window")
     }
 
     func testMenuItemFollowsTheSession() throws {
