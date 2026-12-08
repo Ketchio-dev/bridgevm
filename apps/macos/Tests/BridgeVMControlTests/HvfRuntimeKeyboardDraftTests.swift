@@ -158,12 +158,13 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         defer { fixture.remove() }
         try fixture.withSession { session in
             try fixture.negotiateOrderedInput(session)
+            // Keys: typed text joins the unsent text before it and fills no slot (HvfOrderedInputQueue.Event.absorbing).
             for _ in 0..<HvfOrderedInputQueue.maximumEvents {
-                XCTAssertEqual(session.sendText("a"), .acceptedForProcessing)
+                XCTAssertTrue(session.sendDisplayInput(.key("enter")))
             }
             let commands = try fixture.commands()
-            XCTAssertEqual(commands.count, 2, "Only the first ordered text is sent without a completion receipt")
-            XCTAssertTrue(try XCTUnwrap(commands.last).hasPrefix("TEXTINPUT "))
+            XCTAssertEqual(commands.count, 2, "Only the first ordered key is sent without a completion receipt")
+            XCTAssertTrue(try XCTUnwrap(commands.last).hasPrefix("KEYINPUT "))
             let controlBefore = try fixture.bytes(fixture.control)
             var draft = "대기열이 가득 차도 남길 문장"
             let original = draft
