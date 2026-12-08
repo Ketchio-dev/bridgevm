@@ -148,6 +148,13 @@ try {
     Check-Bar 'hide ends the retry' { $bar::GiveBackBarSpace(); $bar::TakeBarSpace(); $bar::RetryGiveBack() } 1 '0 ' '0'
     $script:barAnswers = $true
     Check-Bar 'show after all' { $bar::GiveBackBarSpace() } 0 '0 ' $null
+    # A record another process has open at a start (a transient lock) is given back by the idle retry once it can be read.
+    Check-Bar 'hide before a crash' { $bar::TakeBarSpace() } 1 '1 ' '0'
+    Check-Bar 'record locked at a start' {
+        $lock = [IO.File]::Open($bar::BarStateFile, 'Open', 'ReadWrite', 'None')
+        try { $bar::GiveBackBarSpace(); $bar::RetryGiveBack() } finally { $lock.Dispose() }
+        $bar::RetryGiveBack(); $bar::RetryGiveBack()
+    } 0 '0 ' $null
 } finally {
     if (Test-Path -LiteralPath $barRoot) { Remove-Item -LiteralPath $barRoot -Recurse -Force -ErrorAction Stop }
 }
