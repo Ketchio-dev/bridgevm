@@ -15,6 +15,7 @@ final class HvfEngineSession: ObservableObject {
             updateSleepPrevention()
             // The snapshot card's last result is about the VM as it was before this start.
             if oldValue == .stopped, connectionState != .stopped { snapshotModel.clearResult() }
+            if connectionState == .stopped { appWindowsAfterRestart = nil } // the run that restarted Windows ended
         }
     }
     let heartbeat = HvfRuntimeHeartbeat() // publishes the per-poll heartbeat age apart from the session
@@ -168,6 +169,8 @@ final class HvfEngineSession: ObservableObject {
     private let liveInputFile = HvfLiveInputFile()
     var liveInputWriteFailureReported = false
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
+    /// App Windows that a Windows restart ended: on again once Guest Tools runs again in the same run (poll).
+    @Published var appWindowsAfterRestart: HvfAppWindowsController?
     /// App Windows while it is on (HvfAppWindowsController). Its window lists follow run.log as it grows.
     @Published var appWindows: HvfAppWindowsController? {
         didSet {
@@ -565,6 +568,11 @@ final class HvfEngineSession: ObservableObject {
             handle(event)
         }
         appWindows?.consume(lines)
+        // After this poll's lines: the agent's start is not the end of the mode entered again.
+        if let waiting = appWindowsAfterRestart, HvfAppWindowsController.canEnter(self) {
+            appWindowsAfterRestart = nil
+            waiting.enter()
+        }
         if resumesAfterRunLogBacklog, tailReader.offset >= runLogBacklogEnd ?? 0 {
             resumesAfterRunLogBacklog = false
             resumeAfterReattach()
