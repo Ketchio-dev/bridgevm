@@ -63,7 +63,9 @@ Add-Type -TypeDefinition @'
 namespace BridgeVM {
     public static class FakeAppWindows {
         public static string Calls = "";
-        public static bool ShowWindowAsync(System.IntPtr hwnd, int cmd) { Calls += hwnd + ":" + cmd + " "; return true; }
+        // 7: a window of a more privileged process (UAC's request in the taskbar) refuses ShowWindowAsync.
+        public static bool ShowWindowAsync(System.IntPtr hwnd, int cmd) { Calls += hwnd + ":" + cmd + " "; return hwnd.ToInt64() != 7; }
+        public static bool PostMessage(System.IntPtr hwnd, uint msg, System.IntPtr w, System.IntPtr l) { Calls += "post:" + hwnd + ":" + msg + ":" + w + " "; return true; }
         public static int ShowShellBars(bool show) { Calls += "bars:" + show + " "; return 1; }
         public static string BarStateFile;
         public static void TakeBarSpace() { Calls += "take "; }
@@ -80,10 +82,10 @@ function Invoke-AppToken([string]$line) {
     . $appDispatch
 }
 $script:wire = New-Object 'System.Collections.Generic.List[string]'
-foreach ($line in 'WINMIN 42', 'WINRESTORE 42', 'WINMIN nope', 'SHELLBAR hide', 'SHELLBAR show', 'SHELLBAR maybe',
+foreach ($line in 'WINMIN 42', 'WINRESTORE 42', 'WINRESTORE 7', 'WINMIN 7', 'WINMIN nope', 'SHELLBAR hide', 'SHELLBAR show', 'SHELLBAR maybe',
         'WINWATCH on', 'WINWATCH off', 'WINWATCH maybe') { Invoke-AppToken $line }
-$expected = 'OK WINMIN|OK WINRESTORE|ERR WINMIN|OK SHELLBAR|OK SHELLBAR|ERR SHELLBAR|OK WINWATCH|OK WINWATCH|ERR WINWATCH'
-if (($script:wire.ToArray() -join '|') -cne $expected -or [BridgeVM.FakeAppWindows]::Calls -cne '42:6 42:9 take bars:False give bars:True ') {
+$expected = 'OK WINMIN|OK WINRESTORE|OK WINRESTORE|OK WINMIN|ERR WINMIN|OK SHELLBAR|OK SHELLBAR|ERR SHELLBAR|OK WINWATCH|OK WINWATCH|ERR WINWATCH'
+if (($script:wire.ToArray() -join '|') -cne $expected -or [BridgeVM.FakeAppWindows]::Calls -cne '42:6 42:9 7:9 post:7:274:61728 7:6 post:7:274:61472 take bars:False give bars:True ') {
     throw ('app window verbs changed: ' + ($script:wire.ToArray() -join '|') + ' / ' + [BridgeVM.FakeAppWindows]::Calls)
 }
 
