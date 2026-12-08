@@ -1753,6 +1753,8 @@ namespace BridgeVM {
         struct Rect { public int Left, Top, Right, Bottom; }
         [DllImport("user32.dll")]
         static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
+        [DllImport("user32.dll")]
+        static extern int GetWindowRgnBox(IntPtr hwnd, out Rect box);
         [DllImport("dwmapi.dll")]
         static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out Rect bounds, int size);
         [DllImport("dwmapi.dll")]
@@ -1912,7 +1914,7 @@ namespace BridgeVM {
 
         // As NativeWindowInventory reads a row (bv-window-inventory.cs): per-monitor aware v2 on this thread,
         // the DWM extended frame bounds, else the window rect, in physical pixels; with the window rect after
-        // the frame bounds.
+        // the frame bounds; narrowed to the window region's box as the row is (Seen).
         static int[] NativeFrame(IntPtr hwnd) {
             if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) { return null; }
             int cloaked;
@@ -1925,17 +1927,38 @@ namespace BridgeVM {
                 if (!framed && !GetWindowRect(hwnd, out bounds)) { return null; }
                 long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
                 if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) { return null; }
+                int[] frame = new int[] { bounds.Left, bounds.Top, (int)width, (int)height };
                 if (framed && GetWindowRect(hwnd, out outer)) {
                     long outerWidth = (long)outer.Right - outer.Left, outerHeight = (long)outer.Bottom - outer.Top;
                     if (outerWidth > 0 && outerHeight > 0 && outerWidth <= Int32.MaxValue && outerHeight <= Int32.MaxValue) {
-                        return new int[] { bounds.Left, bounds.Top, (int)width, (int)height,
+                        frame = new int[] { bounds.Left, bounds.Top, (int)width, (int)height,
                             outer.Left, outer.Top, (int)outerWidth, (int)outerHeight };
                     }
                 }
-                return new int[] { bounds.Left, bounds.Top, (int)width, (int)height };
+                Rect box, window;
+                int kind = GetWindowRgnBox(hwnd, out box);
+                if ((kind == 2 || kind == 3) && GetWindowRect(hwnd, out window)) {
+                    frame = Seen(frame, kind, new int[] { window.Left, window.Top, window.Right, window.Bottom },
+                        new int[] { box.Left, box.Top, box.Right, box.Bottom });
+                }
+                return frame;
             } finally {
                 if (previous != IntPtr.Zero) { SetThreadDpiAwarenessContext(previous); }
             }
+        }
+
+        // A frame as NativeFrame reads it (left, top, width, height, then the window rect's) narrowed as a list row is
+        // (NativeWindowInventory.SeenFrame): a simple or complex window region's box, relative to the window rect
+        // (left, top, right, bottom), cuts the frame to the part Windows draws, which then has no outer rect. Anything
+        // else leaves the frame. A move= that disagreed with the list put Quick Settings' wallpaper strip back.
+        static int[] Seen(int[] frame, int regionKind, int[] window, int[] box) {
+            if (regionKind != 2 && regionKind != 3) { return frame; } // SIMPLEREGION, COMPLEXREGION
+            int right = frame[0] + frame[2], bottom = frame[1] + frame[3];
+            int left = Math.Max(frame[0], window[0] + box[0]), top = Math.Max(frame[1], window[1] + box[1]);
+            int seenRight = Math.Min(right, window[0] + box[2]), seenBottom = Math.Min(bottom, window[1] + box[3]);
+            if (seenRight <= left || seenBottom <= top) { return frame; }
+            if (left == frame[0] && top == frame[1] && seenRight == right && seenBottom == bottom) { return frame; }
+            return new int[] { left, top, seenRight - left, seenBottom - top };
         }
 
         // An exception here would end the agent process, not just the watch.
