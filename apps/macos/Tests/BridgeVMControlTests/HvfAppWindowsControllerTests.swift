@@ -220,6 +220,28 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// An agent whose watch started (WINWATCH on answered OK) tells every change, so no list is asked for until one
+    /// comes, even while nothing changes (an empty desktop after Windows starts); one that refused it gets the fallback.
+    func testAStartedWatchNeedsNoFallbackList() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.log("BVAGENT WINWATCH on -> OK WINWATCH\n")
+        try rig.answer([])
+        rig.clock += 5; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 1, "no fallback once the watch runs")
+        try rig.log("BVAGENT WINCHANGED\n")
+        XCTAssertEqual(rig.lists.count, 2)
+        rig.controller.leave()
+
+        let refused = rig.makeController()
+        XCTAssertTrue(refused.enter())
+        try rig.log("BVAGENT WINWATCH on -> ERR WINWATCH\n")
+        try rig.answer([])
+        rig.clock += 5; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 4, "fallback while no watch runs")
+        refused.leave()
+    }
+
     /// A WINCHANGED that only moves shown windows moves their Mac windows and crops without a list; any other change,
     /// or a move of a window not shown here, lists the windows again.
     func testMovesOfShownWindowsNeedNoList() throws {

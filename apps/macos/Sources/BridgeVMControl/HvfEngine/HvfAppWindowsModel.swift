@@ -19,6 +19,12 @@ enum HvfAppWindows {
 
     /// The agent's pushed notice that a window opened, closed, moved or changed. The relay prints guest notices
     /// with its `BVAGENT ` prefix (as `BVAGENT OPENURL …`); later fields are allowed.
+    /// The agent's watch runs (WINWATCH on answered OK): it tells every change, so no fallback list is needed.
+    static func watchStarted(_ raw: String) -> Bool {
+        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+        return line == "BVAGENT \(watchOn) -> OK WINWATCH"
+    }
+
     static func isChangedNotice(_ raw: String) -> Bool {
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         return line == "BVAGENT WINCHANGED" || line.hasPrefix("BVAGENT WINCHANGED ")

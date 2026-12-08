@@ -35,12 +35,12 @@ protocol HvfAppWindowFactory: AnyObject {
 }
 
 /// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
-/// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
-/// a child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
-/// once; at any other the list is asked again, or every `fallbackInterval` until the agent has sent one, never
-/// twice at a time. The run's end or a failed list ends the mode. A Windows restart (a guest reset) ends it while
-/// Windows starts, in the VM window, and it comes back once Guest Tools runs again; a Guest Tools restart alone sets
-/// the new agent up again.
+/// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as a
+/// child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
+/// once; at any other the list is asked again, or every `fallbackInterval` until the agent's watch has started or
+/// sent one, never twice at a time. The run's end or a failed list ends the mode. A Windows restart (a guest reset)
+/// ends it while Windows starts, in the VM window, and it comes back once Guest Tools runs again; a Guest Tools
+/// restart alone sets the new agent up again.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -136,6 +136,7 @@ final class HvfAppWindowsController {
     func consume(_ lines: [String]) {
         guard isActive, let session else { return }
         if lines.contains(where: HvfAppWindows.agentRestarted) { setUpRestartedAgent(); return }
+        if lines.contains(where: HvfAppWindows.watchStarted) { watchSeen = true }
         let now = session.guestNow()
         // In run.log's order: the agent reads a move's frame as it writes the notice, so a move before the list's
         // reply is older than the list, and one after it newer.
