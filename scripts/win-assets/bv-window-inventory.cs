@@ -89,10 +89,6 @@ namespace BridgeVM {
         // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32" };
-        // The processes of the shell's flyouts: Start, Search (SearchApp.exe on Windows 10), Quick Settings
-        // (ShellHost.exe on Windows 11 24H2) and the notification centre. EnumWindows does not return their windows, but an open one is the foreground window.
-        public static readonly string[] ShellHosts = { "StartMenuExperienceHost.exe", "SearchHost.exe", "SearchApp.exe",
-            "ShellExperienceHost.exe", "ShellHost.exe" };
 
         // A window the walk keeps until it knows the app windows: an app window, or one that may belong to one.
         private sealed class Candidate {
@@ -181,13 +177,18 @@ namespace BridgeVM {
             GetWindowTextW(hwnd, text, text.Capacity);
             string title = CleanTitle(text.ToString());
             if (String.IsNullOrWhiteSpace(title)) {
-                var name = new StringBuilder(257);
-                GetClassNameW(hwnd, name, name.Capacity);
-                title = name.Length > 0 ? CleanTitle(name.ToString()) : "window";
+                string name = ClassName(hwnd);
+                title = name.Length > 0 ? CleanTitle(name) : "window";
             }
             return new InventoryWindow { Handle = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
                 X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title, Foreground = true,
                 Exe = ExeName(pid, names) };
+        }
+
+        private static string ClassName(IntPtr hwnd) {
+            var name = new StringBuilder(257);
+            GetClassNameW(hwnd, name, name.Capacity);
+            return name.ToString();
         }
 
         // A title as the wire carries it (UTF-8): an app can give its window any UTF-16 text (SetWindowTextW), so a
@@ -204,16 +205,14 @@ namespace BridgeVM {
             return clean.ToString();
         }
 
-        // The rows with the foreground window first, as a popup of no app window (pop=1 without own=), when it is a
-        // shell flyout's or the walk did not see it (walked false: EnumWindows leaves out the shell's own window
-        // bands, where a system dialog such as Windows Update's restart prompt opens), is not listed already and
-        // the list has room for it (MaxRows, as the formatter and the host count); else the rows as they are. The
-        // keys go to the foreground window, so it must not be one the Mac cannot show.
-        public static InventoryWindow[] WithShellFlyout(InventoryWindow[] rows, InventoryWindow foreground, bool walked) {
-            if (rows.Length >= MaxRows || foreground == null) return rows;
-            if (walked && (foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
-                    return String.Equals(host, foreground.Exe, StringComparison.OrdinalIgnoreCase); })))
-                return rows;
+        // The rows with Windows' foreground window first, as a popup of no app window (pop=1 without own=), when the
+        // list does not have it, it is not the desktop or a taskbar (SkippedClasses, foregroundClass) and the list has
+        // room for it (MaxRows, as the formatter and the host count); else the rows as they are. The keys go to the
+        // foreground window, so the Mac must show it: Start, Search and Quick Settings, a system dialog in the shell's
+        // own window bands, which EnumWindows leaves out (Windows Update's restart prompt), or a window the rules
+        // above leave out (an untitled popup before its app has a window: Edge's first-run page).
+        public static InventoryWindow[] WithForeground(InventoryWindow[] rows, InventoryWindow foreground, string foregroundClass) {
+            if (rows.Length >= MaxRows || foreground == null || Array.IndexOf(SkippedClasses, foregroundClass) >= 0) return rows;
             foreach (InventoryWindow row in rows) if (row.Handle == foreground.Handle) return rows;
             foreground.Owner = null;
             foreground.Popup = true;
@@ -290,13 +289,11 @@ namespace BridgeVM {
             IntPtr foreground = GetForegroundWindow();
             var clock = Stopwatch.StartNew();
             int visits = 0, bytes = 0;
-            bool walked = false;
             Exception failure = null;
             WindowCallback callback = delegate(IntPtr hwnd, IntPtr context) {
                 try {
                     if (++visits > MaxVisits || clock.ElapsedMilliseconds >= MaxMillis)
                         throw new InvalidOperationException("window enumeration visit/time limit");
-                    if (hwnd == foreground) walked = true;
                     Candidate candidate = Read(hwnd, foreground, names);
                     if (candidate == null) return true;
                     bytes += 128 + ((Encoding.UTF8.GetByteCount(candidate.Row.Title) + 2) / 3) * 4;
@@ -316,7 +313,7 @@ namespace BridgeVM {
             if (!complete) throw new Win32Exception(nativeError);
             // Cooperative bound; an enclosing process deadline still owns a stuck native call.
             if (clock.ElapsedMilliseconds >= MaxMillis) throw new InvalidOperationException("window enumeration time limit");
-            return WithOtherDesktop(WithShellFlyout(Belonging(candidates), ReadForeground(foreground, names), walked),
+            return WithOtherDesktop(WithForeground(Belonging(candidates), ReadForeground(foreground, names), ClassName(foreground)),
                 ReadOtherDesktop());
         }
     }
