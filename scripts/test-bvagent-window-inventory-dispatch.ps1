@@ -148,7 +148,8 @@ try {
     if (Test-Path -LiteralPath $barRoot) { Remove-Item -LiteralPath $barRoot -Recurse -Force -ErrorAction Stop }
 }
 
-# Read-Line writes WINCHANGED between replies (the watch's -4), and only while the window watch is on.
+# Read-Line writes the window watch's notice between replies (the watch's -4), whole, and only while the window
+# watch is on; nothing when an earlier notice already told it all (TakeNotice null).
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -166,18 +167,23 @@ namespace BridgeVM {
         public static string[] TakeLinks() { return new string[0]; }
         public static string[] TakePrintJobs() { return new string[0]; }
     }
+    public static class BvWinWatch {
+        public static Queue<string> Notices = new Queue<string>();
+        public static string TakeNotice() { string notice = Notices.Count > 0 ? Notices.Dequeue() : ""; return notice.Length > 0 ? notice : null; }
+    }
 }
 '@
 $readLine = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Read-Line' }, $true)
 . ([scriptblock]::Create($readLine.Extent.Text))
 function Is-BadHandle($handle) { return $false }
-foreach ($case in @(@($true, 'WINCHANGED|WINCHANGED'), @($false, ''))) {
+foreach ($case in @(@($true, 'WINCHANGED|WINCHANGED move=42,-8,20,300,200'), @($false, ''))) {
     $script:BvClipPush = $false; $script:BvPrintWatch = $false; $script:BvLinkWatch = -not $case[0]; $script:BvWinWatch = $case[0]
     $script:BvReadBuffer = New-Object byte[] 16384
     $script:BvPending = New-Object System.Text.StringBuilder
     $script:BvLines = New-Object 'System.Collections.Generic.Queue[string]'
     $script:wire = New-Object 'System.Collections.Generic.List[string]'
-    [BridgeVM.BvClipWatch]::Reads.Clear(); foreach ($r in @(-4, -4, 5)) { [BridgeVM.BvClipWatch]::Reads.Enqueue($r) }
+    [BridgeVM.BvClipWatch]::Reads.Clear(); foreach ($r in @(-4, -4, -4, 5)) { [BridgeVM.BvClipWatch]::Reads.Enqueue($r) }
+    [BridgeVM.BvWinWatch]::Notices.Clear(); foreach ($n in @('WINCHANGED', '', 'WINCHANGED move=42,-8,20,300,200')) { [BridgeVM.BvWinWatch]::Notices.Enqueue($n) }
     $line = Read-Line 123
     if ($line -cne 'PING' -or ($script:wire.ToArray() -join '|') -cne $case[1]) { throw "Read-Line window watch=$($case[0]): '$line', wrote '$($script:wire.ToArray() -join '|')'" }
 }

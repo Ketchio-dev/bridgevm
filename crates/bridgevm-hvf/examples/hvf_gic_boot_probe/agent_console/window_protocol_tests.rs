@@ -104,19 +104,26 @@ fn next_wire(h: &mut AgentConsoleHarness, now: Instant) -> Option<String> {
 }
 
 /// WINCHANGED comes between replies, like OPENURL: the request on the wire keeps waiting for its
-/// own reply, and the app reads `BVAGENT WINCHANGED at=<unix_ms>` from run.log.
+/// own reply, and the app reads `BVAGENT WINCHANGED at=<unix_ms>` from run.log, with the agent's
+/// `move=` tokens after it.
 #[test]
 fn a_window_change_between_replies_leaves_the_request_in_flight() {
     assert_eq!(
-        windows_changed_line(1_789_000_000_123),
+        windows_changed_line(1_789_000_000_123, ""),
         "BVAGENT WINCHANGED at=1789000000123"
+    );
+    assert_eq!(
+        windows_changed_line(1_789_000_000_123, " move=42,-8,20,300,200 move=43,0,0,10,10"),
+        "BVAGENT WINCHANGED at=1789000000123 move=42,-8,20,300,200 move=43,0,0,10,10"
     );
     let (mut h, now) = running();
     h.queue.push_back(ServiceReq::Ctl("WINMIN 42".into()));
     assert_eq!(next_wire(&mut h, now).as_deref(), Some("WINMIN 42\n"));
     assert!(h.windows_changed("WINCHANGED"));
-    assert!(!h.windows_changed("WINCHANGED x"));
+    assert!(h.windows_changed("WINCHANGED move=42,10,20,300,200"));
+    assert!(!h.windows_changed("WINCHANGEDX"));
     reply(&mut h, "WINCHANGED", now);
+    reply(&mut h, "WINCHANGED move=42,10,20,300,200", now);
     assert!(matches!(h.in_flight, Some((ServiceReq::Ctl(ref c), _)) if c == "WINMIN 42"));
     assert!(h.queue.is_empty());
     reply(&mut h, "OK WINMIN", now);
