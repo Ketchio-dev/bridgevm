@@ -55,6 +55,17 @@ foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuEx
         throw ('A non-shell or already listed foreground window changed the rows: ' + ($case -join ' '))
     }
 }
+# While Windows shows another desktop (UAC's secure desktop, the lock screen) the whole screen, as the desktop window's
+# row, goes first as a popup of no app window, like a flyout; no other desktop, or a full list, adds nothing.
+$screen = New-NativeRow '65548'; $screen.Title = 'Windows secure desktop'; $screen.Foreground = $true; $screen.Popup = $true
+$one = [BridgeVM.InventoryWindow[]]@((New-NativeRow '42'))
+$shown = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithOtherDesktop($one, $screen)))
+if ($shown.Count -ne 2 -or $shown[0] -cnotmatch '^WIN 65548 7 -10 20 300 180 \S+ fg=1 pop=1$' -or $shown[1] -cne 'WIN 42 7 -10 20 300 180 b25l') {
+    throw ('Another desktop is not a first full-screen pop=1 row: ' + ($shown -join ' | '))
+}
+if (@(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithOtherDesktop($one, $null))).Count -ne 1) { throw 'No other desktop added a row' }
+$full = [BridgeVM.InventoryWindow[]]@(1..4096 | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
+if (@([BridgeVM.NativeWindowInventory]::WithOtherDesktop($full, $screen)).Count -ne 4096) { throw 'Another desktop overfilled a full list' }
 # A list at MaxRows (4096, as the formatter and the host count) has no room for the flyout: it is left out rather than
 # the whole list refused. One row fewer has room.
 $open = New-NativeRow '50'; $open.Foreground = $true; $open.Exe = 'StartMenuExperienceHost.exe'
