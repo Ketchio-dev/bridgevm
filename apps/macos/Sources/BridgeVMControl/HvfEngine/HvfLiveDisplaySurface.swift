@@ -18,20 +18,8 @@ struct HvfLiveDisplaySurface: View {
             .overlay { HvfStartupDisplayOverlay(session: session, window: window) }
             .overlay { HvfPausedDisplayOverlay(session: session) }
             .overlay(alignment: .top) {
-                VStack(spacing: 0) {
-                    HvfRunFailureStrip(session: session)
-                    HvfBootFailureNoticeView(notice: session.bootFailureNotice)
-                    HvfStopWaitStrip(session: session)
-                    HvfAgentSilenceStrip(notice: session.agentSilenceNotice)
-                    HvfInputStoppedStrip(session: session)
-                    HvfGuestToolsStrip(session: session)
-                    HvfDisplayDriverNoticeView(session: session)
-                    HvfGraphics3DNoticeView(session: session)
-                    HvfDiskSyncNoticeView(notice: session.diskSyncNotice)
-                    HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
-                    HvfDiskExtendNoticeView(session: session)
-                }
-                .environment(\.hvfAnnouncesNotices, true)
+                // Hidden in App Windows: its notice panel says them then (HvfAppWindowsNoticePanel).
+                HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, session.appWindows == nil)
             }
             .overlay(alignment: .bottom) { HvfFileDropNoticeView(drops: session.fileDrops) }
             .sheet(isPresented: $window.showsSettings) { HvfVMSettingsSheet(session: session) }

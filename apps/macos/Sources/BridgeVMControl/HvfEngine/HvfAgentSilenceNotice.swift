@@ -212,7 +212,7 @@ private struct HvfAnnouncesNoticesKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// Set over the VM display (HvfLiveDisplaySurface).
+    /// Set over the VM display (HvfLiveDisplaySurface), or in App Windows' notice panel while App Windows hides it.
     var hvfAnnouncesNotices: Bool {
         get { self[HvfAnnouncesNoticesKey.self] }
         set { self[HvfAnnouncesNoticesKey.self] = newValue }

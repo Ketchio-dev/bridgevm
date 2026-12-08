@@ -40,7 +40,7 @@ protocol HvfAppWindowFactory: AnyObject {
 /// once; at any other the list is asked again, or every `fallbackInterval` until the agent's watch has started or
 /// sent one, never twice at a time. The run's end or a failed list ends the mode. A Windows restart (a guest reset)
 /// ends it while Windows starts, in the VM window, and it comes back once Guest Tools runs again; a Guest Tools
-/// restart alone sets the new agent up again.
+/// restart alone sets the new agent up again. The hidden VM window's notices show in a panel of their own.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -70,6 +70,10 @@ final class HvfAppWindowsController {
     private var nextFallback = Date.distantPast
     private var bootObservation: AnyCancellable?
     private var screenObservation: AnyCancellable?
+    #if canImport(AppKit)
+    /// The hidden VM window's notices, on screen while one shows.
+    private(set) var notices: HvfAppWindowsNoticePanel?
+    #endif
 
     init(session: HvfEngineSession, factory: any HvfAppWindowFactory, desktop: HvfAppWindowsDesktop,
          showVMWindow: @escaping @MainActor (Bool) -> Void) {
@@ -98,6 +102,14 @@ final class HvfAppWindowsController {
         session.sendCtl(HvfAppWindows.shellBarHide)
         session.sendCtl(HvfAppWindows.watchOn)
         showVMWindow(false)
+        #if canImport(AppKit)
+        // On the next turn, once the VM window's sheet has closed and the window hid (hideForAppWindows): made in this
+        // turn, the panel's hosting view left an open Settings sheet's draft behind, refusing Start.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isActive, notices == nil, let session = self.session else { return }
+            notices = HvfAppWindowsNoticePanel(session: session, visibleFrame: desktop.visibleFrame)
+        }
+        #endif
         // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged): the session
         // enters the mode again after a restart and drops the wait when the run ends.
         bootObservation = session.$guestBoot.dropFirst().sink { [weak self] _ in
@@ -124,6 +136,9 @@ final class HvfAppWindowsController {
     func useDesktop(_ next: HvfAppWindowsDesktop) {
         guard next != desktop else { return }
         desktop = next
+        #if canImport(AppKit)
+        notices?.place(in: next.visibleFrame)
+        #endif
         guard isActive, let session else { return }
         session.displayViewResized(to: next.points, scale: next.backingScale, settled: true)
         for window in windows.filter({ $0.owner == nil }) + windows.filter({ $0.owner != nil }) { place(window) }
@@ -150,6 +165,10 @@ final class HvfAppWindowsController {
         windows = []
         stack = []
         foreground = nil
+        #if canImport(AppKit)
+        notices?.close()
+        notices = nil
+        #endif
         if let session, let previousView {
             session.displayViewResized(to: previousView.points, scale: previousView.scale, settled: true)
         }
