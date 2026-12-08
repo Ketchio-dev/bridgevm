@@ -424,6 +424,32 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// Real Mac windows: the VM window is hidden in App Windows, so while the VM is paused each app window shows its
+    /// paused overlay (dimmed, Resume) over the visible frame, not Windows' see-through resize border; a popup none.
+    func testAPausedVMShowsResumeInItsAppWindows() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(); defer { rig.clean() }
+        let outer = CGRect(x: 0, y: 0, width: 656, height: 488)
+        let notepad = HvfAppMacNSWindow(session: rig.session, window: HvfAppWindow(id: "42",
+            guestFrame: CGRect(x: 8, y: 0, width: 640, height: 480), title: "Notepad", outerFrame: outer),
+            frame: outer, crop: outer, parent: nil) { _ in }
+        defer { notepad.close() }
+        let menuFrame = CGRect(x: 600, y: 30, width: 200, height: 120)
+        let menu = HvfAppMacNSWindow(session: rig.session, window: HvfAppWindow(id: "44", guestFrame: menuFrame,
+            title: "", owner: "42", popup: true), frame: menuFrame, crop: menuFrame, parent: nil) { _ in }
+        defer { menu.close() }
+        XCTAssertNil(notepad.pausedOverlay)
+
+        rig.session.pause = .paused
+        let overlay = try XCTUnwrap(notepad.pausedOverlay, "paused: Resume over the app window")
+        XCTAssertEqual(overlay.frame, CGRect(x: 8, y: 0, width: 640, height: 480), "the visible frame only")
+        XCTAssertNil(menu.pausedOverlay, "a popup gets none")
+
+        rig.session.pause = .running
+        XCTAssertNil(notepad.pausedOverlay)
+        XCTAssertNil(overlay.superview)
+    }
+
     /// Save As (owned by Notepad) and a menu (a popup of it) open as children of Notepad's Mac window, and close with it.
     func testOwnedWindowsAreChildrenOfTheirOwnersAndCloseWithThem() throws {
         let rig = try Rig(); defer { rig.clean() }

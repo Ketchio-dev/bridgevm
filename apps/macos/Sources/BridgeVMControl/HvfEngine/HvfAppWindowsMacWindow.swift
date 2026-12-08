@@ -1,5 +1,7 @@
 #if canImport(AppKit)
 import AppKit
+import Combine
+import SwiftUI
 
 /// App Windows' real Mac windows: a borderless window per guest window, showing its crop of the session's frames;
 /// an owned window or popup is a child window of its owner's.
@@ -34,6 +36,10 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private var following = false
     /// The visible frame's place in the crop, and the crop's size: the shadow is computed again when they change.
     private var shape: (visible: CGRect, crop: CGSize)
+    /// While the VM is paused, the VM window's paused overlay (dimmed, Resume) over the visible frame: the VM window is
+    /// hidden in App Windows. Popups get none.
+    private(set) var pausedOverlay: NSView?
+    private var pauseObservation: AnyCancellable?
 
     /// An owned window or popup is a child of `parent`, its owner's window, and is not miniaturized on its own.
     init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect, crop: CGRect, parent: NSWindow?,
@@ -67,6 +73,21 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         // Borderless windows are not listed in the Window menu on their own; popups are not listed.
         if !guest.popup { NSApp.addWindowsItem(window, title: guest.title, filename: false) }
         if guest.minimized { follow { window.miniaturize(nil) } }
+        if let session, !guest.popup {
+            pauseObservation = session.$pause.map(\.holdsInput).removeDuplicates().sink { [weak self] paused in
+                MainActor.assumeIsolated { self?.showPaused(paused, session: session) }
+            }
+        }
+    }
+
+    private func showPaused(_ paused: Bool, session: HvfEngineSession) {
+        guard paused else { pausedOverlay?.removeFromSuperview(); pausedOverlay = nil; return }
+        guard pausedOverlay == nil, let view else { return }
+        let overlay = NSHostingView(rootView: HvfPausedDisplayOverlay(session: session))
+        overlay.frame = view.visibleBounds
+        overlay.autoresizingMask = [.width, .height]
+        view.addSubview(overlay)
+        pausedOverlay = overlay
     }
 
     func update(_ guest: HvfAppWindow, frame: CGRect, crop: CGRect) {
@@ -82,6 +103,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
         if window.frame != frame { window.setFrame(frame, display: true) }
+        if let view { pausedOverlay?.frame = view.visibleBounds }
         let shape = Self.shape(guest.guestFrame, in: crop)
         if shape != self.shape {
             self.shape = shape
@@ -114,6 +136,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     }
 
     func close() {
+        pauseObservation = nil
         window.parent?.removeChildWindow(window)
         NSApp.removeWindowsItem(window)
         view?.teardown()
