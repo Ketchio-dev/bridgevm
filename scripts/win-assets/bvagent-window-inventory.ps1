@@ -1,7 +1,8 @@
 # Resident WINLIST companion: no PowerShell callback crosses the native boundary.
 # WIN <hwnd> <pid> <x> <y> <w> <h> <b64(utf8 title)> [min=1] [fg=1] [exe=<b64(utf8 exe name)>] [own=<hwnd>]
 # [pop=1], one per app window, owned window (own=, the app window it belongs to) or popup (pop=1, a menu or
-# drop-down list) in z-order, front first; readers ignore trailing tokens they do not know.
+# drop-down list) in z-order, front first; readers ignore trailing tokens they do not know. A pop=1 row without
+# own= is an open shell flyout (Start, Search, Quick Settings), the foreground window, first.
 function ConvertTo-BvWindowInventoryLines {
     param([object[]]$Rows)
     $ErrorActionPreference = 'Stop'

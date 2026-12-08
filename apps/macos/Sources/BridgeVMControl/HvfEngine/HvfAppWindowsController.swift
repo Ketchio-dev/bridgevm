@@ -202,15 +202,16 @@ final class HvfAppWindowsController {
             }
         }
         // The list is front first. Restack when Windows' order changed, not only when a window opens. Child windows
-        // stay above their owners.
+        // stay above their owners; an open shell flyout (Start, Search) is listed first, so it stays above them all.
         let shown = next.filter { !$0.minimized && $0.owner == nil }.map(\.id)
         if shown != stack {
             stack = shown
             let ordered = shown.compactMap { macWindows[$0] }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
-        // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list.
-        let front = next.first { $0.foreground && !$0.minimized }?.id
+        // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
+        // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
+        let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
         if let front, front != foreground { macWindows[front]?.activate() }
         foreground = front
     }
