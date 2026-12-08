@@ -450,6 +450,38 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertNil(overlay.superview)
     }
 
+    /// Real Mac windows: Finder files dropped on an app window go to the guest desktop, which App Windows hides along
+    /// with the VM window and its copy notice: the notice shows at the bottom of that app window until it goes.
+    func testADropOnAnAppWindowShowsItsNoticeThere() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(); defer { rig.clean() }
+        rig.session.markStopped() // refused at once, with a notice that stays until it is closed
+        let outer = CGRect(x: 0, y: 0, width: 656, height: 488)
+        let notepad = HvfAppMacNSWindow(session: rig.session, window: HvfAppWindow(id: "42",
+            guestFrame: CGRect(x: 8, y: 0, width: 640, height: 480), title: "Notepad", outerFrame: outer),
+            frame: outer, crop: outer, parent: nil) { _ in }
+        defer { notepad.close() }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        XCTAssertTrue(pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/example.txt") as NSURL]))
+        XCTAssertNil(notepad.dropNotice)
+
+        XCTAssertFalse(try XCTUnwrap(notepad.view).acceptFileDrop(from: pasteboard))
+        let notice = try XCTUnwrap(notepad.dropNotice, "the drop's notice shows in the window it was dropped on")
+        let view = try XCTUnwrap(notepad.view)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(notice.frame.midX, 328, accuracy: 0.5, "centred on the visible frame")
+        XCTAssertEqual(notice.frame.maxY, 480, accuracy: 0.5, "at its bottom")
+        XCTAssertGreaterThan(notice.frame.width, 0)
+        XCTAssertLessThan(notice.frame.height, 120, "the notice's own size")
+        // Clicks away from the notice still go to Windows.
+        let above = view.convert(CGPoint(x: 300, y: 40), to: view.superview)
+        XCTAssertTrue(view.hitTest(above) === view, "got \(String(describing: view.hitTest(above)))")
+        rig.session.fileDrops.dismiss()
+        XCTAssertNil(notepad.dropNotice, "and goes with it")
+        XCTAssertNil(notice.superview)
+    }
+
     /// Save As (owned by Notepad) and a menu (a popup of it) open as children of Notepad's Mac window, and close with it.
     func testOwnedWindowsAreChildrenOfTheirOwnersAndCloseWithThem() throws {
         let rig = try Rig(); defer { rig.clean() }

@@ -30,7 +30,7 @@ private final class HvfAppBorderlessWindow: NSWindow {
 @MainActor
 final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     fileprivate let window: NSWindow
-    private let view: FBLayerView?
+    let view: FBLayerView?
     private let act: @MainActor (HvfAppWindowAction) -> Void
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
@@ -40,6 +40,11 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     /// hidden in App Windows. Popups get none.
     private(set) var pausedOverlay: NSView?
     private var pauseObservation: AnyCancellable?
+    /// After Finder files were dropped here, the VM window's copy notice at the bottom of the visible frame until it
+    /// goes: the VM window, and the guest desktop the files are copied to, are hidden in App Windows.
+    private(set) var dropNotice: NSView?
+    private var dropPlace: (midX: NSLayoutConstraint, bottom: NSLayoutConstraint)?
+    private var dropObservation: AnyCancellable?
 
     /// An owned window or popup is a child of `parent`, its owner's window, and is not miniaturized on its own.
     init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect, crop: CGRect, parent: NSWindow?,
@@ -78,6 +83,30 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
                 MainActor.assumeIsolated { self?.showPaused(paused, session: session) }
             }
         }
+        if let session { view?.onFileDrop = { [weak self] in self?.showDropNotice(session.fileDrops) } }
+    }
+
+    /// The notice's own size only, at the bottom centre of the visible frame: a hosting view takes every click within
+    /// it, and the rest of the window is Windows'.
+    private func showDropNotice(_ drops: HvfFileDropQueue) {
+        guard dropNotice == nil, let view else { return }
+        let notice = NSHostingView(rootView: HvfFileDropNoticeView(drops: drops))
+        notice.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(notice)
+        let visible = view.visibleBounds
+        let place = (midX: notice.centerXAnchor.constraint(equalTo: view.leadingAnchor, constant: visible.midX),
+                     bottom: notice.bottomAnchor.constraint(equalTo: view.topAnchor, constant: visible.maxY))
+        NSLayoutConstraint.activate([place.midX, place.bottom,
+                                     notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor)])
+        dropNotice = notice
+        dropPlace = place
+        dropObservation = drops.$notice.first { $0 == nil }.sink { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.dropNotice?.removeFromSuperview()
+                self?.dropNotice = nil
+                self?.dropPlace = nil
+            }
+        }
     }
 
     private func showPaused(_ paused: Bool, session: HvfEngineSession) {
@@ -103,7 +132,12 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
         if window.frame != frame { window.setFrame(frame, display: true) }
-        if let view { pausedOverlay?.frame = view.visibleBounds }
+        if let view {
+            pausedOverlay?.frame = view.visibleBounds
+            let visible = view.visibleBounds
+            dropPlace?.midX.constant = visible.midX
+            dropPlace?.bottom.constant = visible.maxY
+        }
         let shape = Self.shape(guest.guestFrame, in: crop)
         if shape != self.shape {
             self.shape = shape
@@ -137,6 +171,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
 
     func close() {
         pauseObservation = nil
+        dropObservation = nil
         window.parent?.removeChildWindow(window)
         NSApp.removeWindowsItem(window)
         view?.teardown()

@@ -440,11 +440,16 @@ final class FBLayerView: HvfFramebufferTextInput {
         return acceptFileDrop(from: sender.draggingPasteboard)
     }
 
+    /// A drop was handed to the session (its notice shows the copy): App Windows shows that notice in this view's window.
+    var onFileDrop: (() -> Void)?
+
     func acceptFileDrop(from pasteboard: NSPasteboard) -> Bool {
         guard let session,
               let items = pasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly) as? [URL],
               !items.isEmpty else { return false }
-        return session.copyDroppedFiles(items) != nil
+        let copying = session.copyDroppedFiles(items) != nil
+        onFileDrop?()
+        return copying
     }
 
     private func showDropTarget(_ shown: Bool) {
