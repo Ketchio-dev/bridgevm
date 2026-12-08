@@ -97,4 +97,19 @@ $names = { param($text) @([regex]::Matches($text, '"([^"]+)"') | ForEach-Object 
 if ((& $names $skipped) -cne (& $names $unlisted) -or (& $names $skipped) -eq '') {
     throw "the watch's unlisted classes ($(& $names $unlisted)) are not the list's skipped classes ($(& $names $skipped))"
 }
+# A move= frame is narrowed to the window region as the list's row is (bv-window-inventory.cs SeenFrame): Quick
+# Settings is a 384x936 window whose region is its lower 355 rows, and an app window with a region loses its outer rect.
+$seen = [BridgeVM.BvWinWatch].GetMethod('Seen', $flags)
+if ($null -eq $seen) { throw 'the window watch does not narrow frames to the window region' }
+function Seen([int[]]$frame, [int]$kind, [int[]]$window, [int[]]$box) { ($seen.Invoke($null, @($frame, $kind, $window, $box))) -join ',' }
+$quick = Seen @(1536, 0, 384, 936) 3 @(1536, 0, 1920, 936) @(0, 581, 384, 936)
+if ($quick -ne '1536,581,384,355') { throw "Quick Settings region: got $quick" }
+$app = Seen @(200, 200, 600, 400, 193, 200, 614, 407) 3 @(193, 200, 807, 607) @(7, 0, 607, 300)
+if ($app -ne '200,200,600,300') { throw "app window region: got $app, want the narrowed frame without its outer rect" }
+foreach ($kind in 0, 1) {
+    $plain = Seen @(200, 200, 600, 400, 193, 200, 614, 407) $kind @(193, 200, 807, 607) @(0, 0, 614, 407)
+    if ($plain -ne '200,200,600,400,193,200,614,407') { throw "region kind $kind changed the frame: $plain" }
+}
+$whole = Seen @(200, 200, 600, 400, 193, 200, 614, 407) 2 @(193, 200, 807, 607) @(0, 0, 614, 407)
+if ($whole -ne '200,200,600,400,193,200,614,407') { throw "a region over the whole window changed the frame: $whole" }
 Write-Output 'PASS: window watch notices: move= tokens per moved window as WINLIST frames (outer= when the window rect differs), plain WINCHANGED for any other change, bounded (C# 5, model frames)'
