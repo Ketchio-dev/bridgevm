@@ -36,7 +36,7 @@ protocol HvfAppWindowFactory: AnyObject {
 
 /// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
 /// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
-/// a child of its owner's. A WINCHANGED that only moves shown windows (`move=` tokens) moves their Mac windows at
+/// a child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
 /// once; at any other the list is asked again, or every `fallbackInterval` until the agent has sent one, never
 /// twice at a time. A guest reset, an agent restart, the run's end or a failed list ends the mode.
 @MainActor
@@ -55,7 +55,8 @@ final class HvfAppWindowsController {
     private let desktop: HvfAppWindowsDesktop
     private let showVMWindow: @MainActor (Bool) -> Void
     private var previousView: HvfDisplayResizeRequest.View?
-    private var windows: [HvfAppWindow] = [] // the last list applied
+    private var listed: [HvfAppWindow] = [] // every window of the last list, with the moves since
+    private var windows: [HvfAppWindow] = [] // the shown ones (HvfAppWindows.shown)
     private var stack: [String] = [] // the shown windows' ids as last stacked, front first
     private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
@@ -86,7 +87,7 @@ final class HvfAppWindowsController {
         isActive = true
         session.appWindows = self
         previousView = session.displayResize.view
-        session.displayViewResized(to: desktop.visibleFrame.size, scale: desktop.backingScale, settled: true)
+        session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
         session.sendCtl(HvfAppWindows.shellBarHide)
         session.sendCtl(HvfAppWindows.watchOn)
         showVMWindow(false)
@@ -113,6 +114,7 @@ final class HvfAppWindowsController {
         }
         for window in macWindows.values { window.close() }
         macWindows = [:]
+        listed = []
         windows = []
         stack = []
         foreground = nil
@@ -148,7 +150,8 @@ final class HvfAppWindowsController {
         nextFallback = now.addingTimeInterval(Self.fallbackInterval)
         switch result {
         case let .success(records):
-            apply(HvfAppWindows.shown(records))
+            listed = records.map(HvfAppWindow.init)
+            apply(HvfAppWindows.shown(listed))
             return true
         case let .failure(error):
             NSLog("App windows list failed: %@", String(describing: error))
@@ -157,16 +160,18 @@ final class HvfAppWindowsController {
         }
     }
 
-    /// Windows only moved or resized windows shown here: their Mac windows and crops follow without a list (owned
-    /// windows too, through `apply`). False for anything else, a window not shown or minimized here included.
+    /// Windows only moved or resized listed windows: their Mac windows and crops follow without a list (owned
+    /// windows too, through `apply`), and a popup its owner moved off gets one. False for anything else, a window not
+    /// listed or minimized included.
     private func move(_ moves: [(id: String, frame: CGRect, outer: CGRect)]) -> Bool {
         guard !moves.isEmpty else { return false }
-        var next = windows
+        var next = listed
         for move in moves {
             guard let index = next.firstIndex(where: { $0.id == move.id && !$0.minimized }) else { return false }
             next[index].guestFrame = move.frame
             next[index].outerFrame = move.outer
         }
+        listed = next
         apply(HvfAppWindows.shown(next))
         return true
     }
@@ -195,10 +200,12 @@ final class HvfAppWindowsController {
     private func apply(_ next: [HvfAppWindow]) {
         let changes = HvfAppWindows.changes(from: windows, to: next)
         windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
+        var made: Set<String> = []
         for change in changes {
             switch change {
             case let .open(window):
                 let id = window.id, crop = desktop.crop(for: window)
+                made.insert(id)
                 macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: crop), crop: crop,
                                                     owner: window.owner.flatMap { macWindows[$0] }) {
                     [weak self] action in self?.act(action, on: id)
@@ -210,18 +217,20 @@ final class HvfAppWindowsController {
                 macWindows.removeValue(forKey: id)?.close()
             }
         }
-        // The list is front first. Restack when Windows' order changed, not only when a window opens. Child windows
-        // stay above their owners; an open shell flyout (Start, Search) is listed first, so it stays above them all.
+        // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
+        // was made again in its place (it opens in front). Child windows stay above their owners; an open shell flyout
+        // (Start, Search) is listed first, so it stays above them all.
         let shown = next.filter { !$0.minimized && $0.owner == nil }.map(\.id)
-        if shown != stack {
+        if shown != stack || !made.isDisjoint(with: shown) {
             stack = shown
             let ordered = shown.compactMap { macWindows[$0] }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
         // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
         // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
+        // A foreground window made again is made key again.
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
-        if let front, front != foreground { macWindows[front]?.activate() }
+        if let front, front != foreground || made.contains(front) { macWindows[front]?.activate() }
         foreground = front
     }
 }

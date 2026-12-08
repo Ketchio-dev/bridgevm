@@ -8,10 +8,13 @@ public enum HvfGuestWindowValidation {
     return String(id)
   }
 
+  /// Windows' coordinate space: a window's position and size stay within ±32768 (a minimized window is parked at
+  /// -32000,-32000), and a real window is far smaller. Anything past it would make an absurd Mac window.
+  public static let coordinateLimit = 32768
+
   public static func bounds(x: Int, y: Int, width: Int, height: Int) -> Bool {
-    Int32(exactly: x) != nil && Int32(exactly: y) != nil
-      && width > 0 && height > 0
-      && Int32(exactly: width) != nil && Int32(exactly: height) != nil
+    let position = -coordinateLimit...coordinateLimit, size = 1...coordinateLimit
+    return position.contains(x) && position.contains(y) && size.contains(width) && size.contains(height)
   }
 
   /// An `outer=<x>,<y>,<w>,<h>` value: the window rect around the visible frame `visible` (Windows' invisible
