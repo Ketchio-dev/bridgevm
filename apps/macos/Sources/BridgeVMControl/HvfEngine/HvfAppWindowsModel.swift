@@ -89,16 +89,20 @@ enum HvfAppWindows {
 
     /// What the Mac windows do to follow a new list: close the gone, then open the new and update the moved,
     /// renamed, minimized or restored from back to front (the list is front first), so the front one ends on top.
-    /// Top-level windows go first, so an owned window's owner has its Mac window.
+    /// Top-level windows go first, so an owned window's owner has its Mac window. A window that becomes or stops being
+    /// owned or a popup is made again, and so are the windows it owns, as children of its new Mac window.
     static func changes(from old: [HvfAppWindow], to new: [HvfAppWindow]) -> [HvfAppWindowsChange] {
         let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let listed = Set(new.map(\.id))
         var changes: [HvfAppWindowsChange] = old.filter { !listed.contains($0.id) }.map { .close(id: $0.id) }
         // AppKit moves a child window with its parent; Windows leaves an owned window where it is.
         let moved = Set(new.filter { (before[$0.id]?.guestFrame ?? $0.guestFrame) != $0.guestFrame }.map(\.id))
+        var remade: Set<String> = []
         for window in new.reversed().filter({ $0.owner == nil }) + new.reversed().filter({ $0.owner != nil }) {
             guard let previous = before[window.id] else { changes.append(.open(window)); continue }
-            if previous.owner != window.owner || previous.popup != window.popup {
+            if previous.owner != window.owner || previous.popup != window.popup
+                || window.owner.map(remade.contains) == true {
+                remade.insert(window.id)
                 changes += [.close(id: window.id), .open(window)] // a child or a popup from the start
             } else if previous != window || window.owner.map(moved.contains) == true {
                 changes.append(.update(window))
@@ -155,18 +159,24 @@ enum HvfAppWindowsChange: Equatable {
 
 /// The guest desktop laid over one Mac screen's visibleFrame (below the menu bar, beside the Dock): its points, or
 /// with Retina resolution its backing pixels, as the display window's own requests are (HvfDisplayResizeRequest).
+/// A visibleFrame past the guest's largest mode is asked for at the largest size of its aspect within that mode.
 struct HvfAppWindowsDesktop: Equatable {
     /// Mac screen points, AppKit's bottom-left origin.
     let visibleFrame: CGRect
     let backingScale: CGFloat
+    /// The view size the guest desktop is asked for, in points: the visibleFrame's, made smaller past the largest mode.
+    let points: CGSize
     /// The guest desktop size the resize request asks for, in guest pixels.
     let pixels: CGSize
 
     init(visibleFrame: CGRect, backingScale: CGFloat, retina: Bool?) {
         self.visibleFrame = visibleFrame
         self.backingScale = backingScale
-        let size = HvfDisplayResizeRequest.size(for: .init(points: visibleFrame.size, scale: backingScale), retina: retina)
-        pixels = size.map { CGSize(width: $0.width, height: $0.height) } ?? visibleFrame.size
+        let largest = HvfDisplayResizeRequest.maximum
+        let fit = min(1, CGFloat(largest.width) / visibleFrame.width, CGFloat(largest.height) / visibleFrame.height)
+        points = CGSize(width: visibleFrame.width * fit, height: visibleFrame.height * fit)
+        let size = HvfDisplayResizeRequest.size(for: .init(points: points, scale: backingScale), retina: retina)
+        pixels = size.map { CGSize(width: $0.width, height: $0.height) } ?? points
     }
 
     /// The part of the guest desktop a window's Mac window shows, in guest pixels: its outer frame, so the pointer
@@ -176,11 +186,11 @@ struct HvfAppWindowsDesktop: Equatable {
         window.outerFrame.intersection(CGRect(origin: .zero, size: pixels)).union(window.guestFrame)
     }
 
-    /// Where a guest rect is on the Mac, in screen points: y flips, and a desktop the guest's mode limits clamped
-    /// is stretched over the whole visibleFrame.
+    /// Where a guest rect is on the Mac, in screen points: y flips, from the visibleFrame's top left. x and y scale
+    /// alike, as an app window's view fits its crop (HvfDisplayFit), so every point of its Mac window is in the crop.
     func macFrame(for guest: CGRect) -> CGRect {
-        let sx = visibleFrame.width / pixels.width, sy = visibleFrame.height / pixels.height
-        return CGRect(x: visibleFrame.minX + guest.minX * sx, y: visibleFrame.maxY - guest.maxY * sy,
-                      width: guest.width * sx, height: guest.height * sy)
+        let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
+        return CGRect(x: visibleFrame.minX + guest.minX * scale, y: visibleFrame.maxY - guest.maxY * scale,
+                      width: guest.width * scale, height: guest.height * scale)
     }
 }
