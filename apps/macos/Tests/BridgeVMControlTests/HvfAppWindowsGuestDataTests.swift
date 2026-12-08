@@ -1,0 +1,121 @@
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import BridgeVMControl
+
+/// App Windows against guest data that is odd but possible, with a real session on temporary run.log/agent.ctl/input.ctl
+/// files and a fake window factory (as HvfAppWindowsControllerTests).
+@MainActor
+final class HvfAppWindowsGuestDataTests: XCTestCase {
+    private final class FakeWindow: HvfAppMacWindow {
+        var window: HvfAppWindow
+        var frame: CGRect
+        var crop: CGRect
+        let owner: FakeWindow? // the window it is a child of
+        var closed = false
+        var behind: String? // the window it was last ordered behind
+        var activations = 0
+        init(window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: FakeWindow?) {
+            self.window = window; self.frame = frame; self.crop = crop; self.owner = owner
+        }
+        func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) {
+            self.window = window; self.frame = frame; self.crop = crop
+        }
+        func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
+        func activate() { activations += 1 }
+        func close() { closed = true }
+    }
+
+    private final class FakeFactory: HvfAppWindowFactory {
+        var made: [FakeWindow] = []
+        func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
+                        act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
+            let fake = FakeWindow(window: window, frame: frame, crop: crop, owner: owner as? FakeWindow)
+            made.append(fake)
+            return fake
+        }
+        func window(_ id: String) -> FakeWindow? { made.last { $0.window.id == id } }
+    }
+
+    @MainActor private final class Rig {
+        let root: URL
+        let session: HvfEngineSession
+        let factory = FakeFactory()
+        var notices: [String] = []
+        private(set) var controller: HvfAppWindowsController!
+
+        /// By default a 1440x900 screen with a 25 pt menu bar: the guest desktop asks for 1440x875 at 1x.
+        init(visibleFrame: CGRect = CGRect(x: 0, y: 0, width: 1440, height: 875), backingScale: CGFloat = 2) throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let config = HvfEngineConfig(
+                targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: root.path,
+                watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true,
+                shareHostDir: nil, shareGuestDir: nil, virtioNet: true, virtioGpu3d: false,
+                nvmeBufferedIO: true, ctlFilePath: root.appendingPathComponent("agent.ctl").path)
+            try "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n".write(
+                to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
+            session = HvfEngineSession(config: config, repoRoot: root) { _ in true }
+            session.ownedStartNow = { 1000 }
+            XCTAssertTrue(session.attachToRunningVM())
+            session.displayViewResized(to: CGSize(width: 1280, height: 800), scale: 2, settled: true)
+            let desktop = HvfAppWindowsDesktop(visibleFrame: visibleFrame, backingScale: backingScale, retina: nil)
+            controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { _ in }
+            controller.onNotice = { [unowned self] in notices.append($0) }
+        }
+
+        static func lines(_ root: URL, _ name: String) -> [String] {
+            ((try? String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)) ?? "")
+                .split(separator: "\n").map(String.init)
+        }
+        var agent: [String] { Self.lines(root, "agent.ctl") }
+        var input: [String] { Self.lines(root, "input.ctl") }
+        var lists: [String] { agent.filter { $0.hasPrefix("WINLIST ") } }
+
+        func log(_ text: String) throws {
+            let handle = try FileHandle(forWritingTo: root.appendingPathComponent("run.log"))
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+            session.poll()
+        }
+
+        /// The guest answers the last WINLIST; each window is `hwnd x y w h title`, with `tokens` after some.
+        func answer(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil,
+                    tokens: [String: String] = [:]) throws {
+            let command = try XCTUnwrap(lists.last)
+            let records = windows.map { id, x, y, w, h, title in
+                "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())"
+                    + (id == foreground ? " fg=1" : "") + (tokens[id].map { " " + $0 } ?? "") + "\n"
+            }
+            try log(records.joined() + "BVAGENT \(command) WINEND\n")
+        }
+
+        func clean() {
+            session.timer?.invalidate()
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    /// A drop-down inside Notepad needs no Mac window: Notepad's crop shows it. Windows moves Notepad and leaves the
+    /// drop-down where it is: the drop-down gets a Mac window of its own at once, and loses it when Notepad covers it
+    /// again.
+    func testAPopupInsideItsOwnerGetsAMacWindowWhenTheOwnerMovesAway() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("46", 10, 30, 100, 100, "ComboLBox"), ("42", 0, 0, 640, 480, "Notepad")],
+                       tokens: ["46": "own=42 pop=1"])
+        XCTAssertNil(rig.factory.window("46"), "inside its owner: in the owner's crop")
+
+        try rig.log("BVAGENT WINCHANGED at=1 move=42,800,300,640,480\n")
+        let notepad = try XCTUnwrap(rig.factory.window("42"))
+        let dropDown = try XCTUnwrap(rig.factory.window("46"), "uncovered by its owner's move: a Mac window of its own")
+        XCTAssertTrue(dropDown.owner === notepad)
+        XCTAssertEqual(dropDown.crop, CGRect(x: 10, y: 30, width: 100, height: 100), "where Windows left it")
+        XCTAssertEqual(rig.lists.count, 1, "no list for a move")
+
+        try rig.log("BVAGENT WINCHANGED at=2 move=42,0,0,640,480\n")
+        XCTAssertTrue(dropDown.closed, "inside its owner again")
+        rig.controller.leave()
+    }
+}

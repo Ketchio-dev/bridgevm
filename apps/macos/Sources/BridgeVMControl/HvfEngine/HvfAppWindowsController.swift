@@ -36,7 +36,7 @@ protocol HvfAppWindowFactory: AnyObject {
 
 /// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
 /// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
-/// a child of its owner's. A WINCHANGED that only moves shown windows (`move=` tokens) moves their Mac windows at
+/// a child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
 /// once; at any other the list is asked again, or every `fallbackInterval` until the agent has sent one, never
 /// twice at a time. A guest reset, an agent restart, the run's end or a failed list ends the mode.
 @MainActor
@@ -55,7 +55,8 @@ final class HvfAppWindowsController {
     private let desktop: HvfAppWindowsDesktop
     private let showVMWindow: @MainActor (Bool) -> Void
     private var previousView: HvfDisplayResizeRequest.View?
-    private var windows: [HvfAppWindow] = [] // the last list applied
+    private var listed: [HvfAppWindow] = [] // every window of the last list, with the moves since
+    private var windows: [HvfAppWindow] = [] // the shown ones (HvfAppWindows.shown)
     private var stack: [String] = [] // the shown windows' ids as last stacked, front first
     private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
@@ -113,6 +114,7 @@ final class HvfAppWindowsController {
         }
         for window in macWindows.values { window.close() }
         macWindows = [:]
+        listed = []
         windows = []
         stack = []
         foreground = nil
@@ -148,7 +150,8 @@ final class HvfAppWindowsController {
         nextFallback = now.addingTimeInterval(Self.fallbackInterval)
         switch result {
         case let .success(records):
-            apply(HvfAppWindows.shown(records))
+            listed = records.map(HvfAppWindow.init)
+            apply(HvfAppWindows.shown(listed))
             return true
         case let .failure(error):
             NSLog("App windows list failed: %@", String(describing: error))
@@ -157,16 +160,18 @@ final class HvfAppWindowsController {
         }
     }
 
-    /// Windows only moved or resized windows shown here: their Mac windows and crops follow without a list (owned
-    /// windows too, through `apply`). False for anything else, a window not shown or minimized here included.
+    /// Windows only moved or resized listed windows: their Mac windows and crops follow without a list (owned
+    /// windows too, through `apply`), and a popup its owner moved off gets one. False for anything else, a window not
+    /// listed or minimized included.
     private func move(_ moves: [(id: String, frame: CGRect, outer: CGRect)]) -> Bool {
         guard !moves.isEmpty else { return false }
-        var next = windows
+        var next = listed
         for move in moves {
             guard let index = next.firstIndex(where: { $0.id == move.id && !$0.minimized }) else { return false }
             next[index].guestFrame = move.frame
             next[index].outerFrame = move.outer
         }
+        listed = next
         apply(HvfAppWindows.shown(next))
         return true
     }
