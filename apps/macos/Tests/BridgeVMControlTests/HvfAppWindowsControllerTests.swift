@@ -437,6 +437,39 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertNil(display.detachedSheet)
     }
 
+    /// Settings open on the VM window as App Windows enters stays in sight, in a window of its own, with one draft.
+    func testASheetOpenAsAppWindowsEntersMovesToAWindowOfItsOwn() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no screen to size the guest desktop")
+        let rig = try Rig(); defer { rig.clean() }
+        let saved = HvfAppWindowsController.makeFactory
+        defer { HvfAppWindowsController.makeFactory = saved }
+        let factory = rig.factory
+        HvfAppWindowsController.makeFactory = { _ in factory }
+        let placement = HvfDisplayWindowPlacement(config: rig.session.config)
+        defer {
+            UserDefaults.standard.removeObject(forKey: placement.appWindowsKey)
+            UserDefaults.standard.removeObject(forKey: placement.fullScreenKey)
+        }
+        let controller = HvfDisplayWindowController(session: rig.session, title: "Windows 11")
+        defer { controller.close() }
+        let vmWindow = try XCTUnwrap(controller.window)
+        vmWindow.orderFront(nil)
+        let display = controller.state
+        display.show(.settings)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertNotNil(vmWindow.attachedSheet)
+
+        display.toggleAppWindows() // as the mode entering by itself after a wait, through the same showVMWindow(false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(vmWindow.isVisible)
+        XCTAssertNil(vmWindow.attachedSheet, "no sheet left on the hidden VM window")
+        XCTAssertEqual(display.detachedSheet?.title, "Settings")
+        display.show(.settings)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(rig.session.openSettingsSheets.count, 1, "one Settings draft")
+        display.closeDetachedSheet()
+    }
+
     func testFocusWaitsForInputTypedBeforeIt() throws {
         let rig = try Rig(); defer { rig.clean() }
         try rig.readyOrderedInput()
@@ -489,32 +522,44 @@ final class HvfAppWindowsControllerTests: XCTestCase {
     }
 
     /// Real Mac windows: Finder files dropped on an app window go to the guest desktop, which App Windows hides along
-    /// with the VM window and its copy notice: the notice shows at the bottom of that app window until it goes.
+    /// with the VM window and its copy notice: the notice shows at the bottom of that app window until it goes. Clicks
+    /// go to Windows but on a failed notice's capsule (its close button), as in the VM window.
     func testADropOnAnAppWindowShowsItsNoticeThere() throws {
         _ = NSApplication.shared
         let rig = try Rig(); defer { rig.clean() }
-        rig.session.markStopped() // refused at once, with a notice that stays until it is closed
         let outer = CGRect(x: 0, y: 0, width: 656, height: 488)
         let notepad = HvfAppMacNSWindow(session: rig.session, window: HvfAppWindow(id: "42",
             guestFrame: CGRect(x: 8, y: 0, width: 640, height: 480), title: "Notepad", outerFrame: outer),
             frame: outer, crop: outer, parent: nil) { _ in }
         defer { notepad.close() }
+        let view = try XCTUnwrap(notepad.view)
+        func hit(_ point: CGPoint) -> NSView? { view.hitTest(view.convert(point, to: view.superview)) }
+        let file = rig.root.appendingPathComponent("example.txt")
+        try Data("x".utf8).write(to: file)
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        XCTAssertTrue(pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/example.txt") as NSURL]))
+        XCTAssertTrue(pasteboard.writeObjects([file as NSURL]))
         XCTAssertNil(notepad.dropNotice)
 
-        XCTAssertFalse(try XCTUnwrap(notepad.view).acceptFileDrop(from: pasteboard))
-        let notice = try XCTUnwrap(notepad.dropNotice, "the drop's notice shows in the window it was dropped on")
-        let view = try XCTUnwrap(notepad.view)
+        XCTAssertTrue(view.acceptFileDrop(from: pasteboard))
+        let progress = try XCTUnwrap(notepad.dropNotice, "the drop's notice shows in the window it was dropped on")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(hit(CGPoint(x: progress.frame.midX, y: progress.frame.midY)) === view, "a progress notice takes no click")
+
+        rig.session.markStopped() // the copy ends with the run; a drop now is refused with a notice that stays until closed
+        XCTAssertNil(notepad.dropNotice)
+        XCTAssertFalse(view.acceptFileDrop(from: pasteboard))
+        let notice = try XCTUnwrap(notepad.dropNotice)
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(notice.frame.midX, 328, accuracy: 0.5, "centred on the visible frame")
-        XCTAssertEqual(notice.frame.maxY, 480, accuracy: 0.5, "at its bottom")
+        XCTAssertEqual(notice.frame.maxY, 468, accuracy: 0.5, "12 pt above its bottom")
         XCTAssertGreaterThan(notice.frame.width, 0)
         XCTAssertLessThan(notice.frame.height, 120, "the notice's own size")
-        // Clicks away from the notice still go to Windows.
-        let above = view.convert(CGPoint(x: 300, y: 40), to: view.superview)
-        XCTAssertTrue(view.hitTest(above) === view, "got \(String(describing: view.hitTest(above)))")
+        XCTAssertTrue(hit(CGPoint(x: notice.frame.midX, y: notice.frame.midY))?.isDescendant(of: notice) == true,
+                      "a failed notice's capsule takes clicks")
+        // Clicks in the gap below it or away from it still go to Windows.
+        XCTAssertTrue(hit(CGPoint(x: 328, y: 474)) === view, "the gap below the capsule takes no click")
+        XCTAssertTrue(hit(CGPoint(x: 300, y: 40)) === view)
         rig.session.fileDrops.dismiss()
         XCTAssertNil(notepad.dropNotice, "and goes with it")
         XCTAssertNil(notice.superview)

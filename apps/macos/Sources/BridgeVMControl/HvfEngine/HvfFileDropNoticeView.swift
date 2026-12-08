@@ -3,6 +3,8 @@ import SwiftUI
 /// The Finder-drop notice over the display: progress, then done or why it failed.
 struct HvfFileDropNoticeView: View {
     @ObservedObject var drops: HvfFileDropQueue
+    /// Around the capsule; an app window (App Windows) keeps its gap itself.
+    var margin: CGFloat = 12
 
     var body: some View {
         if let notice = drops.notice {
@@ -30,7 +32,7 @@ struct HvfFileDropNoticeView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(.regularMaterial, in: Capsule())
-            .padding(12)
+            .padding(margin)
             // It sits over the Windows taskbar: clicks on a progress notice go to Windows.
             .allowsHitTesting(notice.failed)
         }

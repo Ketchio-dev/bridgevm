@@ -21,6 +21,14 @@ final class HvfAppWindowsFactory: HvfAppWindowFactory {
     }
 }
 
+/// The drop notice in an app window, its capsule only: as in the VM window, only a failed one (its close button) takes
+/// clicks; any other click goes to Windows.
+private final class HvfAppDropNoticeHost: NSHostingView<HvfFileDropNoticeView> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        rootView.drops.notice?.failed == true ? super.hitTest(point) : nil
+    }
+}
+
 /// A borderless window that can still be key and main, so keyboard input and the Window menu work.
 private final class HvfAppBorderlessWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -45,6 +53,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private(set) var dropNotice: NSView?
     private var dropPlace: (midX: NSLayoutConstraint, bottom: NSLayoutConstraint)?
     private var dropObservation: AnyCancellable?
+    /// The VM window's margin around the notice (HvfFileDropNoticeView), kept here outside the notice.
+    private static let dropGap: CGFloat = 12
 
     /// An owned window or popup is a child of `parent`, its owner's window, and is not miniaturized on its own.
     init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect, crop: CGRect, parent: NSWindow?,
@@ -86,18 +96,17 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         if let session { view?.onFileDrop = { [weak self] in self?.showDropNotice(session.fileDrops) } }
     }
 
-    /// The notice's own size only, at the bottom centre of the visible frame: a hosting view takes every click within
-    /// it, and the rest of the window is Windows'.
+    /// The notice's capsule only, `dropGap` above the bottom centre of the visible frame (HvfAppDropNoticeHost).
     private func showDropNotice(_ drops: HvfFileDropQueue) {
         guard dropNotice == nil, let view else { return }
-        let notice = NSHostingView(rootView: HvfFileDropNoticeView(drops: drops))
+        let notice = HvfAppDropNoticeHost(rootView: HvfFileDropNoticeView(drops: drops, margin: 0))
         notice.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(notice)
-        let visible = view.visibleBounds
+        let visible = view.visibleBounds, gap = Self.dropGap
         let place = (midX: notice.centerXAnchor.constraint(equalTo: view.leadingAnchor, constant: visible.midX),
-                     bottom: notice.bottomAnchor.constraint(equalTo: view.topAnchor, constant: visible.maxY))
+                     bottom: notice.bottomAnchor.constraint(equalTo: view.topAnchor, constant: visible.maxY - gap))
         NSLayoutConstraint.activate([place.midX, place.bottom,
-                                     notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor)])
+                                     notice.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -2 * gap)])
         dropNotice = notice
         dropPlace = place
         dropObservation = drops.$notice.first { $0 == nil }.sink { [weak self] _ in
@@ -136,7 +145,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             pausedOverlay?.frame = view.visibleBounds
             let visible = view.visibleBounds
             dropPlace?.midX.constant = visible.midX
-            dropPlace?.bottom.constant = visible.maxY
+            dropPlace?.bottom.constant = visible.maxY - Self.dropGap
         }
         let shape = Self.shape(guest.guestFrame, in: crop)
         if shape != self.shape {
