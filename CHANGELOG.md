@@ -44,6 +44,10 @@ All notable changes to BridgeVM are documented in this file.
   Apps › All Apps… showed nothing: they opened on the hidden VM window, and
   Settings left that way kept Windows from starting. They now open in a window
   of their own.
+- In App Windows, a window dragged in Windows moved its Mac window about 16
+  times a second, so the Mac window trailed it in steps. It now follows nearly
+  every move Windows makes (about 36 of 38 a second, measured). The fix
+  arrives with the Guest Tools update BridgeVM installs when Windows starts.
 
 ## [0.1.3] - 2026-12-07
 

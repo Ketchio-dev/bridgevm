@@ -1772,7 +1772,9 @@ namespace BridgeVM {
             0x8017, 0x8018 };
         const uint Foreground = 0x0003, DesktopSwitch = 0x0020, Destroy = 0x8001, Hide = 0x8003, LocationChange = 0x800B, NameChange = 0x800C,
             Quit = 0x0012, Timer = 0x0113;
-        public const int Interval = 50;
+        // One frame at 60 Hz: a window dragged in Windows moves its Mac window as often as Windows moves it (50 ms
+        // gave 16 moves a second, seen live).
+        public const int Interval = 16;
         // Windows moved or resized since the last notice, the watch thread adds and Read-Line takes them: at
         // most MaxMoves, and whether anything else changed (then the host lists the windows again).
         public const int MaxMoves = 8;
