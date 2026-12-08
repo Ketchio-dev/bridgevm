@@ -80,6 +80,15 @@ Note $rename 62
 Expect 'WINCHANGED' 'a window renamed again (saved)'
 Note $rename 63
 Expect 'WINCHANGED' 'a rename whose title cannot be read'
+# UAC's secure desktop, the lock screen and Ctrl+Alt+Delete open another desktop with no window event on this one:
+# SYSTEM_DESKTOPSWITCH (no window) is hooked and counts, so the list's secure-desktop row comes and goes at once.
+$flags = [Reflection.BindingFlags]'NonPublic,Static'
+$ranges = [uint32[]][BridgeVM.BvWinWatch].GetField('Ranges', $flags).GetValue($null)
+$hooked = $false
+for ($i = 0; $i -lt $ranges.Count; $i += 2) { if ($ranges[$i] -le 0x0020 -and 0x0020 -le $ranges[$i + 1]) { $hooked = $true } }
+if (-not $hooked) { throw "SYSTEM_DESKTOPSWITCH is not hooked: $($ranges -join ',')" }
+$null = [BridgeVM.BvWinWatch].GetMethod('OnEvent', $flags).Invoke($null, @([IntPtr]::Zero, [uint32]0x0020, [IntPtr]::Zero, 0, 0, [uint32]0, [uint32]0))
+Expect 'WINCHANGED' 'a desktop switch (UAC, the lock screen)'
 # The same classes as the list skips.
 $inventory = Get-Content -Raw (Join-Path $PSScriptRoot 'win-assets/bv-window-inventory.cs')
 $skipped = [regex]::Match($inventory, 'SkippedClasses = \{([^}]*)\}').Groups[1].Value
