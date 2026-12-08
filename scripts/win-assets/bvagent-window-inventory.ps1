@@ -3,6 +3,7 @@
 # [pop=1] [outer=<x>,<y>,<w>,<h>], one per app window, owned window (own=, the app window it belongs to) or popup
 # (pop=1, a menu or drop-down list) in z-order, front first; readers ignore trailing tokens they do not know.
 # outer= is the window rect around the visible frame (Windows' invisible resize border), only when they differ.
+# A pop=1 row without own= is an open shell flyout (Start, Search, Quick Settings), the foreground window, first.
 function ConvertTo-BvWindowInventoryLines {
     param([object[]]$Rows)
     $ErrorActionPreference = 'Stop'

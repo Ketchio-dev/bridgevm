@@ -20,7 +20,8 @@ public struct GuestWindowRecord: Equatable, Identifiable {
   public let exe: String?
   /// `own=<hwnd>`: the listed app window this one belongs to: it is owned (a dialog, a message box) or a popup.
   public let owner: String?
-  /// `pop=1`: a popup of `owner` without a caption bar (a menu, a drop-down list); its title may be its class name.
+  /// `pop=1`: a popup of `owner` without a caption bar (a menu, a drop-down list), or without `owner` an open shell
+  /// flyout (Start, Search, Quick Settings), listed first; its title may be its class name.
   public let isPopup: Bool
   /// `outer=<x>,<y>,<w>,<h>`: the window rect around the visible frame, Windows' invisible resize border included,
   /// in the same pixels; only sent when it differs, and nil when it does not contain the visible frame.

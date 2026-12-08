@@ -26,6 +26,29 @@ $second.Owner = '42'; $second.Popup = $true
 if (@(ConvertTo-BvWindowInventoryLines -Rows @($second))[0] -cne 'WIN 43 7 310 20 300 180 dHdv min=1 fg=1 exe=bm90ZXBhZC5leGU= own=42 pop=1') {
     throw 'Shipped native owner fields do not match the own= and pop= wire tokens'
 }
+# Start, Search and Quick Settings are not in EnumWindows' walk; an open one is the foreground window and goes
+# first as a popup of no app window. Any other foreground window, or one already listed, adds nothing.
+function With-Foreground([string]$handle, [string]$exe) {
+    $foreground = New-NativeRow $handle
+    $foreground.Title = 'Start'; $foreground.Foreground = $true; $foreground.Exe = $exe
+    $rows = [BridgeVM.InventoryWindow[]]@((New-NativeRow '42'), (New-NativeRow '43'))
+    return @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithShellFlyout($rows, $foreground)))
+}
+$apps = @('WIN 42 7 -10 20 300 180 b25l', 'WIN 43 7 -10 20 300 180 b25l')
+$start = With-Foreground '50' 'StartMenuExperienceHost.exe'
+$flyout = 'WIN 50 7 -10 20 300 180 U3RhcnQ= fg=1 exe=' +
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('StartMenuExperienceHost.exe')) + ' pop=1'
+if (($start -join '|') -cne ((@($flyout) + $apps) -join '|')) {
+    throw ('A foreground shell flyout is not a first pop=1 row without own=: ' + ($start -join ' | '))
+}
+if (@(With-Foreground '50' 'searchhost.EXE')[0] -cnotmatch '^WIN 50 .* pop=1$') { throw 'Shell host names are not case-insensitive' }
+# Quick Settings on Windows 11 24H2: ControlCenterWindow in ShellHost.exe (seen live).
+if (@(With-Foreground '50' 'ShellHost.exe')[0] -cnotmatch '^WIN 50 .* pop=1$') { throw 'Quick Settings (ShellHost.exe) is not a flyout' }
+foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuExperienceHost.exe'))) {
+    if (((With-Foreground $case[0] $case[1]) -join '|') -cne ($apps -join '|')) {
+        throw ('A non-shell or already listed foreground window changed the rows: ' + ($case -join ' '))
+    }
+}
 $first.OuterX = -10; $first.OuterY = 20; $first.OuterWidth = 300; $first.OuterHeight = 180
 if (@(ConvertTo-BvWindowInventoryLines -Rows @($first))[0] -cne 'WIN 42 7 -10 20 300 180 b25l') {
     throw 'A window rect equal to the visible frame changed the row'
@@ -43,4 +66,4 @@ foreach ($field in @('Width', 'Height')) {
     catch { $failed = $true }
     if (-not $failed -or $seen.Count -ne 0) { throw 'Invalid native bounds leaked inventory rows' }
 }
-Write-Output 'PASS: shipped C# row declarations match wire; no native enumeration or resident-agent proof'
+Write-Output 'PASS: shipped C# row declarations and the shell flyout row match wire; no native enumeration or resident-agent proof'
