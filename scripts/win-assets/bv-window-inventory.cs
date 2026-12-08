@@ -66,6 +66,13 @@ namespace BridgeVM {
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")]
+        private static extern IntPtr GetDesktopWindow();
+        [DllImport("user32.dll")]
+        private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseDesktop(IntPtr desktop);
+        [DllImport("user32.dll")]
         private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [DllImport("kernel32.dll")]
         private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
@@ -215,6 +222,32 @@ namespace BridgeVM {
             return all.ToArray();
         }
 
+        // While Windows shows another desktop (UAC's secure desktop, the lock screen, Ctrl+Alt+Del), that desktop is the
+        // whole screen and takes the keys and clicks, but none of its windows are in this desktop's walk: the screen as
+        // one row, the desktop window's, else null. This process can open its own desktop but not that one.
+        private static InventoryWindow ReadOtherDesktop() {
+            IntPtr input = OpenInputDesktop(0, false, 0x0001); // DESKTOP_READOBJECTS
+            if (input != IntPtr.Zero) { CloseDesktop(input); return null; }
+            IntPtr screen = GetDesktopWindow();
+            Rect bounds;
+            uint pid;
+            if (!GetWindowRect(screen, out bounds) || GetWindowThreadProcessId(screen, out pid) == 0 || pid == 0) return null;
+            long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
+            if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) return null;
+            return new InventoryWindow { Handle = screen.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
+                X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = "Windows secure desktop",
+                Foreground = true, Popup = true };
+        }
+
+        // The rows with that screen first, as a popup of no app window (pop=1 without own=, shown like a flyout, over
+        // the app windows), when there is one and the list has room for it; else the rows as they are.
+        public static InventoryWindow[] WithOtherDesktop(InventoryWindow[] rows, InventoryWindow screen) {
+            if (screen == null || rows.Length >= MaxRows) return rows;
+            var all = new List<InventoryWindow> { screen };
+            all.AddRange(rows);
+            return all.ToArray();
+        }
+
         // An owned window or popup belongs to the first app window in its owner chain; a popup that has none there
         // (a menu, a drop-down list) to the front shown app window of its thread. One that belongs to none is left out.
         private static InventoryWindow[] Belonging(List<Candidate> candidates) {
@@ -283,7 +316,8 @@ namespace BridgeVM {
             if (!complete) throw new Win32Exception(nativeError);
             // Cooperative bound; an enclosing process deadline still owns a stuck native call.
             if (clock.ElapsedMilliseconds >= MaxMillis) throw new InvalidOperationException("window enumeration time limit");
-            return WithShellFlyout(Belonging(candidates), ReadForeground(foreground, names), walked);
+            return WithOtherDesktop(WithShellFlyout(Belonging(candidates), ReadForeground(foreground, names), walked),
+                ReadOtherDesktop());
         }
     }
 }
