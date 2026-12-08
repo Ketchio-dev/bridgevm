@@ -530,22 +530,30 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertFalse(rig.controller.isActive)
     }
 
-    func testAgentRestartAndStopLeaveTheMode() throws {
+    /// Guest Tools restarting in the same Windows (an update after a restart, a crash) keeps the mode: the new agent
+    /// hides the taskbar and watches the windows again, and a list replaces the one the old agent never answered.
+    func testAGuestToolsRestartKeepsTheModeAndSetsTheNewAgentUp() throws {
         let rig = try Rig(); defer { rig.clean() }
         var notices: [String] = []
         rig.controller.onNotice = { notices.append($0) }
         XCTAssertTrue(rig.controller.enter())
         try rig.answer([("42", 0, 0, 640, 480, "Mail")])
+        try rig.log("BVAGENT WINCHANGED\n")
+        let unanswered = try XCTUnwrap(rig.lists.last)
+        let before = rig.agent.count
         try rig.log("BVAGENT re-READY host=test t=6\n")
-        XCTAssertFalse(rig.controller.isActive)
-        XCTAssertNil(rig.session.appWindows)
-        XCTAssertTrue(try XCTUnwrap(rig.factory.window("42")).closed)
-        XCTAssertEqual(notices, [HvfAppWindows.restartedNotice])
+        XCTAssertTrue(rig.controller.isActive)
+        XCTAssertTrue(rig.session.appWindows === rig.controller)
+        XCTAssertEqual(Array(rig.agent.dropFirst(before).prefix(2)), ["SHELLBAR hide", "WINWATCH on"])
+        XCTAssertNotEqual(rig.lists.last, unanswered)
+        XCTAssertFalse(try XCTUnwrap(rig.factory.window("42")).closed)
+        XCTAssertEqual(rig.vmWindow.calls.last?.shown, false, "the VM window stays hidden")
+        try rig.answer([("42", 10, 0, 640, 480, "Mail"), ("43", 0, 0, 320, 240, "Notes")])
+        XCTAssertFalse(try XCTUnwrap(rig.factory.window("43")).closed)
+        XCTAssertEqual(notices, [])
 
-        let again = rig.makeController()
-        XCTAssertTrue(again.enter())
         rig.session.markStopped()
-        XCTAssertFalse(again.isActive)
+        XCTAssertFalse(rig.controller.isActive)
         XCTAssertNil(rig.session.appWindows)
         XCTAssertNil(rig.session.appWindowsAfterRestart)
     }
