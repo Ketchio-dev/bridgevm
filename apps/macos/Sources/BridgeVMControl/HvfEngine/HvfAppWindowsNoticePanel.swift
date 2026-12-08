@@ -113,8 +113,15 @@ final class HvfAppWindowsNoticePanel {
     private final class Host: NSHostingView<Content> {
         var onResize: (@MainActor () -> Void)?
 
+        // macOS 26 reports a strip appearing here; macOS 15 instead resizes the panel to the strips (sizingOptions),
+        // while it is off screen too (CI: the panel became 656x47 at 0,0 and was never shown).
         override func invalidateIntrinsicContentSize() {
             super.invalidateIntrinsicContentSize()
+            onResize?()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
             onResize?()
         }
     }
