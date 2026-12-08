@@ -198,9 +198,10 @@ namespace BridgeVM {
         }
 
         // The rows with the foreground window first, as a popup of no app window (pop=1 without own=), when it is a
-        // shell flyout's and not listed already; else the rows as they are.
+        // shell flyout's, not listed already and the list has room for it (MaxRows, as the formatter and the host
+        // count); else the rows as they are.
         public static InventoryWindow[] WithShellFlyout(InventoryWindow[] rows, InventoryWindow foreground) {
-            if (foreground == null || foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
+            if (rows.Length >= MaxRows || foreground == null || foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
                     return String.Equals(host, foreground.Exe, StringComparison.OrdinalIgnoreCase); }))
                 return rows;
             foreach (InventoryWindow row in rows) if (row.Handle == foreground.Handle) return rows;

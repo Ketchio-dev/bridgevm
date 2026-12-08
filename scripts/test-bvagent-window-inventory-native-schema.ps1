@@ -49,6 +49,17 @@ foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuEx
         throw ('A non-shell or already listed foreground window changed the rows: ' + ($case -join ' '))
     }
 }
+# A list at MaxRows (4096, as the formatter and the host count) has no room for the flyout: it is left out rather than
+# the whole list refused. One row fewer has room.
+$open = New-NativeRow '50'; $open.Foreground = $true; $open.Exe = 'StartMenuExperienceHost.exe'
+foreach ($count in @(4095, 4096)) {
+    $full = [BridgeVM.InventoryWindow[]]@(1..$count | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
+    $listed = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithShellFlyout($full, $open)))
+    $front = if ($count -lt 4096) { 'WIN 50 ' } else { 'WIN 1001 ' }
+    if ($listed.Count -ne 4096 -or -not $listed[0].StartsWith($front)) {
+        throw "$count windows and Start open: $($listed.Count) rows, first '$($listed[0])'"
+    }
+}
 $first.OuterX = -10; $first.OuterY = 20; $first.OuterWidth = 300; $first.OuterHeight = 180
 if (@(ConvertTo-BvWindowInventoryLines -Rows @($first))[0] -cne 'WIN 42 7 -10 20 300 180 b25l') {
     throw 'A window rect equal to the visible frame changed the row'
