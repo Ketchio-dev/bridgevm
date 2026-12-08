@@ -757,4 +757,51 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
         XCTAssertFalse(HvfVirtualMachineMenuState(session: rig.session).appWindowsAvailable, "paused")
     }
+
+    /// After a Windows restart whose Guest Tools refuses the window watch, the app windows still follow Windows.
+    func testAModeBackAfterAWindowsRestartListsUntilTheNewWatchRuns() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.log("BVAGENT WINWATCH on -> OK WINWATCH\n")
+        try rig.answer([])
+        try rig.log(HvfGuestResetRecord.processRecreation + "\nBVAGENT READY host=test t=4\nBVAGENT SERVICE start t=5\n")
+        XCTAssertTrue(rig.controller.isActive)
+        try rig.log("BVAGENT WINWATCH on -> ERR WINWATCH\n")
+        try rig.answer([])
+        let lists = rig.lists.count
+        rig.clock += 5; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, lists + 1, "the old Windows' watch is gone: fallback lists")
+        rig.controller.leave()
+    }
+
+    /// The VM window made full screen while App Windows waits for Windows to start stays on screen when Guest Tools runs.
+    func testAWaitingModeEndsWhenTheVMWindowGoesFullScreen() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(); defer { rig.clean() }
+        let window = HvfDisplayWindowController(session: rig.session, title: "Windows 11")
+        defer { window.close() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.log(HvfGuestResetRecord.processRecreation + "\n")
+        XCTAssertNotNil(rig.session.appWindowsPending)
+        window.windowWillEnterFullScreen(Notification(name: NSWindow.willEnterFullScreenNotification, object: window.window))
+        try rig.log("BVAGENT READY host=test t=4\nBVAGENT SERVICE start t=5\n")
+        XCTAssertFalse(rig.controller.isActive, "never over a full-screen VM window")
+        XCTAssertEqual(rig.vmWindow.calls.last?.shown, true)
+    }
+
+    /// A VM left in App Windows and attached with a long run.log hides its VM window once, for the Windows running now.
+    func testAWaitingModeEntersOnceTheAttachBacklogIsRead() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        let filler = String(repeating: "BVAGENT FILLER " + String(repeating: "x", count: 100) + "\n", count: 11_000) // > 1 MiB
+        let boot = "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n"
+        try (boot + filler + HvfGuestResetRecord.processRecreation + "\n" + boot + filler).write(
+            to: rig.root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
+        rig.session.markStopped()
+        rig.session.appWindowsPending = rig.controller // as the open VM window's resumeRememberedAppWindows at Start
+        XCTAssertTrue(rig.session.attachToRunningVM()) // run.log is read 1 MiB a poll
+        for _ in 0..<3 { rig.session.poll() }
+        XCTAssertEqual(rig.vmWindow.calls.map { $0.shown }, [false], "entered once, not for the old Windows")
+        XCTAssertEqual(rig.lists.count, 1)
+        rig.controller.leave()
+    }
 }

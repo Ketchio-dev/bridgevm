@@ -88,6 +88,7 @@ final class HvfAppWindowsController {
         guard !isActive, let session, session.appWindows == nil, Self.canEnter(session) else { return false }
         isActive = true
         session.appWindows = self
+        watchSeen = false // entered again after a Windows restart: the new agent's watch has not started yet
         previousView = session.displayResize.view
         session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
         session.sendCtl(HvfAppWindows.shellBarHide)

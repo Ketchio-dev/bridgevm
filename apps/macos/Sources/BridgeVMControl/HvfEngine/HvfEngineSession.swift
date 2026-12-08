@@ -170,7 +170,8 @@ final class HvfEngineSession: ObservableObject {
     var liveInputWriteFailureReported = false
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
     /// App Windows waiting for Guest Tools: after a Windows restart, or a VM window opened for a VM last left in App
-    /// Windows (HvfDisplayWindowPlacement.appWindows). poll() enters it once Guest Tools runs; the run's end drops it.
+    /// Windows (HvfDisplayWindowPlacement.appWindows). poll() enters it once Guest Tools runs; the run's end, Leave or
+    /// the VM window going full screen drops it.
     @Published var appWindowsPending: HvfAppWindowsController?
     /// App Windows while it is on (HvfAppWindowsController). Its window lists follow run.log as it grows.
     @Published var appWindows: HvfAppWindowsController? {
@@ -569,8 +570,10 @@ final class HvfEngineSession: ObservableObject {
             handle(event)
         }
         appWindows?.consume(lines)
-        // After this poll's lines: the agent's start is not the end of the mode entered again.
-        if let waiting = appWindowsPending, HvfAppWindowsController.canEnter(self) {
+        // After this poll's lines: the agent's start is not the end of the mode entered again. Not while an attach still
+        // reads run.log's backlog either: an old boot's Guest Tools there is not the one running now.
+        if let waiting = appWindowsPending, tailReader.offset >= runLogBacklogEnd ?? 0,
+           HvfAppWindowsController.canEnter(self) {
             appWindowsPending = nil
             waiting.enter()
         }
