@@ -1758,10 +1758,13 @@ namespace BridgeVM {
         static extern uint GetCurrentThreadId();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int count);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int count);
         // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; OBJECT_CREATE, DESTROY, SHOW, HIDE;
         // OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED, UNCLOAKED (a Store app shows cloaked first).
         static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x8000, 0x8003, 0x800B, 0x800C, 0x8017, 0x8018 };
-        const uint Foreground = 0x0003, Destroy = 0x8001, Hide = 0x8003, LocationChange = 0x800B, Quit = 0x0012, Timer = 0x0113;
+        const uint Foreground = 0x0003, Destroy = 0x8001, Hide = 0x8003, LocationChange = 0x800B, NameChange = 0x800C,
+            Quit = 0x0012, Timer = 0x0113;
         public const int Interval = 50;
         // Windows moved or resized since the last notice, the watch thread adds and Read-Line takes them: at
         // most MaxMoves, and whether anything else changed (then the host lists the windows again).
@@ -1769,6 +1772,10 @@ namespace BridgeVM {
         static readonly object NoticeGate = new object();
         static readonly List<IntPtr> moved = new List<IntPtr>();
         static bool changed;
+        // The title last seen per renamed window, at most MaxTitles: Notepad and other editors set their unchanged
+        // title again at every keystroke, which changes no row.
+        public const int MaxTitles = 256;
+        static readonly Dictionary<IntPtr, string> titles = new Dictionary<IntPtr, string>();
         // A window's frame as WINLIST rows give it, {x, y, w, h}, followed by its window rect {x, y, w, h} (outer=)
         // when that was read too; null when it is gone, hidden, minimized or cloaked. The contract test substitutes
         // a model.
@@ -1816,7 +1823,7 @@ namespace BridgeVM {
         }
 
         static void Clear() {
-            lock (NoticeGate) { moved.Clear(); changed = false; }
+            lock (NoticeGate) { moved.Clear(); changed = false; titles.Clear(); }
         }
 
         // The windows a list never has (NativeWindowInventory.SkippedClasses, bv-window-inventory.cs): the
@@ -1826,6 +1833,14 @@ namespace BridgeVM {
             "tooltips_class32" };
         // A window's class name, null when it cannot be read (gone). The contract test substitutes a model.
         public static Func<IntPtr, string> ClassOf = NativeClass;
+        // A window's title, null when it cannot be read. The contract test substitutes a model.
+        public static Func<IntPtr, string> TitleOf = NativeTitle;
+
+        static string NativeTitle(IntPtr hwnd) {
+            StringBuilder text = new StringBuilder(16385); // NativeWindowInventory.MaxTitle and more
+            int length = GetWindowTextW(hwnd, text, text.Capacity);
+            return length > 0 || IsWindow(hwnd) ? text.ToString() : null;
+        }
 
         static string NativeClass(IntPtr hwnd) {
             StringBuilder name = new StringBuilder(257);
@@ -1833,14 +1848,24 @@ namespace BridgeVM {
         }
 
         // A change to a top-level window: LOCATIONCHANGE moved or resized it, anything else (shown,
-        // hidden, gone, foreground, minimized, renamed, cloaked) needs a new list.
+        // hidden, gone, foreground, minimized, renamed, cloaked) needs a new list; a rename to the same title is none.
         public static void Note(uint ev, IntPtr hwnd) {
             if (ev != Foreground) {
                 string name;
                 try { name = ClassOf(hwnd); } catch (Exception) { name = null; }
                 if (name != null && Array.IndexOf(Unlisted, name) >= 0) { return; }
             }
+            string title = null;
+            if (ev == NameChange) {
+                try { title = TitleOf(hwnd); } catch (Exception) { title = null; }
+            }
             lock (NoticeGate) {
+                if (title != null) {
+                    string last;
+                    if (titles.TryGetValue(hwnd, out last) && last == title) { return; }
+                    if (titles.Count >= MaxTitles) { titles.Clear(); }
+                    titles[hwnd] = title;
+                }
                 if (ev != LocationChange) { changed = true; }
                 else if (!moved.Contains(hwnd)) {
                     if (moved.Count < MaxMoves) { moved.Add(hwnd); } else { changed = true; }
