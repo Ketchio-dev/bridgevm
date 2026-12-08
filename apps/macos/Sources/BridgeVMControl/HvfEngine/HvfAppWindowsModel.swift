@@ -15,7 +15,6 @@ enum HvfAppWindows {
     static let watchOff = "WINWATCH off"
 
     static let listFailedNotice = "\(displayName) ended because BridgeVM couldn’t get the window list from Windows."
-    static let restartedNotice = "\(displayName) ended because Guest Tools restarted in Windows."
     static let notEnteredNotice = "BridgeVM couldn’t switch to \(displayName). Try again after Windows finishes starting."
 
     /// The agent's pushed notice that a window opened, closed, moved or changed. The relay prints guest notices

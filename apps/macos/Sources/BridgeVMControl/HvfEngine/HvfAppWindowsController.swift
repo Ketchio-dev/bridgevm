@@ -38,8 +38,9 @@ protocol HvfAppWindowFactory: AnyObject {
 /// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
 /// a child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
 /// once; at any other the list is asked again, or every `fallbackInterval` until the agent has sent one, never
-/// twice at a time. An agent restart, the run's end or a failed list ends the mode. A Windows restart (a guest
-/// reset) ends it while Windows starts, in the VM window, and it comes back once Guest Tools runs again.
+/// twice at a time. The run's end or a failed list ends the mode. A Windows restart (a guest reset) ends it while
+/// Windows starts, in the VM window, and it comes back once Guest Tools runs again; a Guest Tools restart alone sets
+/// the new agent up again.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -134,7 +135,7 @@ final class HvfAppWindowsController {
     /// The session's run.log lines of one poll.
     func consume(_ lines: [String]) {
         guard isActive, let session else { return }
-        if lines.contains(where: HvfAppWindows.agentRestarted) { leave(notice: HvfAppWindows.restartedNotice); return }
+        if lines.contains(where: HvfAppWindows.agentRestarted) { setUpRestartedAgent(); return }
         let now = session.guestNow()
         // In run.log's order: the agent reads a move's frame as it writes the notice, so a move before the list's
         // reply is older than the list, and one after it newer.
@@ -192,6 +193,17 @@ final class HvfAppWindowsController {
         guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
         let focus = action == .becameKey
         session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
+    }
+
+    /// Guest Tools started again in the same Windows (an update, a crash): the new agent shows the taskbar again (its
+    /// restore marker) and watches no windows, and a list asked of the old one gets no answer. The Mac windows stay.
+    private func setUpRestartedAgent() {
+        guard let session else { return }
+        pending = nil
+        watchSeen = false
+        session.sendCtl(HvfAppWindows.shellBarHide)
+        session.sendCtl(HvfAppWindows.watchOn)
+        requestList()
     }
 
     private func requestList() {
