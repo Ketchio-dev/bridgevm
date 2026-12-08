@@ -26,7 +26,8 @@ All notable changes to BridgeVM are documented in this file.
   same way, until you choose Leave App Windows. While the VM is paused, each
   app window is dimmed with Resume over it, as the VM window is. Files dropped
   on an app window are copied to the Windows desktop, as in the VM window, and
-  the copy's notice shows in that app window. Not yet release-verified.
+  the copy's notice shows in that app window. App Windows follows a change of
+  the Mac screen (Dock, resolution, display). Not yet release-verified.
 
 ### Fixed
 

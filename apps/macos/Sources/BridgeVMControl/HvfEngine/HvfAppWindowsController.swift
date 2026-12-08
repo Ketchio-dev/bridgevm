@@ -52,9 +52,11 @@ final class HvfAppWindowsController {
     var onNotice: (@MainActor (String) -> Void)?
     /// An app window became key: the Virtual Machine menu acts on this VM.
     var onKeyWindow: (@MainActor () -> Void)?
+    /// The desktop of the screen the mode is on as it is now, read when the Mac screens change (set by the glue).
+    var screenDesktop: (@MainActor () -> HvfAppWindowsDesktop?)?
     private weak var session: HvfEngineSession?
     private let factory: any HvfAppWindowFactory
-    private let desktop: HvfAppWindowsDesktop
+    private(set) var desktop: HvfAppWindowsDesktop
     private let showVMWindow: @MainActor (Bool) -> Void
     private var previousView: HvfDisplayResizeRequest.View?
     private var listed: [HvfAppWindow] = [] // every window of the last list, with the moves since
@@ -67,6 +69,7 @@ final class HvfAppWindowsController {
     private var watchSeen = false
     private var nextFallback = Date.distantPast
     private var bootObservation: AnyCancellable?
+    private var screenObservation: AnyCancellable?
 
     init(session: HvfEngineSession, factory: any HvfAppWindowFactory, desktop: HvfAppWindowsDesktop,
          showVMWindow: @escaping @MainActor (Bool) -> Void) {
@@ -90,6 +93,7 @@ final class HvfAppWindowsController {
         session.appWindows = self
         watchSeen = false // entered again after a Windows restart: the new agent's watch has not started yet
         previousView = session.displayResize.view
+        if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
         session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
         session.sendCtl(HvfAppWindows.shellBarHide)
         session.sendCtl(HvfAppWindows.watchOn)
@@ -103,14 +107,34 @@ final class HvfAppWindowsController {
                 self.session?.appWindowsPending = self
             }
         }
+        #if canImport(AppKit)
+        let screens = NSApplication.didChangeScreenParametersNotification
+        screenObservation = NotificationCenter.default.publisher(for: screens).receive(on: DispatchQueue.main).sink {
+            [weak self] _ in
+            MainActor.assumeIsolated { if let self, let next = self.screenDesktop?() { self.useDesktop(next) } }
+        }
+        #endif
         requestList()
         return true
+    }
+
+    /// The Mac screen changed (the Dock, its resolution, the display itself): the guest desktop takes the new size,
+    /// each Mac window its new place (owners first: AppKit moves a child window with its parent), and the windows are
+    /// listed again, as Windows moves them to fit its new desktop.
+    func useDesktop(_ next: HvfAppWindowsDesktop) {
+        guard next != desktop else { return }
+        desktop = next
+        guard isActive, let session else { return }
+        session.displayViewResized(to: next.points, scale: next.backingScale, settled: true)
+        for window in windows.filter({ $0.owner == nil }) + windows.filter({ $0.owner != nil }) { place(window) }
+        requestList()
     }
 
     func leave(notice: String? = nil) {
         guard isActive else { return }
         isActive = false
         bootObservation = nil
+        screenObservation = nil
         pending = nil
         listAgain = false
         if let session {
@@ -231,8 +255,7 @@ final class HvfAppWindowsController {
                     [weak self] action in self?.act(action, on: id)
                 }
             case let .update(window):
-                let crop = desktop.crop(for: window)
-                macWindows[window.id]?.update(window, frame: desktop.macFrame(for: crop), crop: crop)
+                place(window)
             case let .close(id):
                 macWindows.removeValue(forKey: id)?.close()
             }
@@ -252,6 +275,11 @@ final class HvfAppWindowsController {
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
         if let front, front != foreground || made.contains(front) { macWindows[front]?.activate() }
         foreground = front
+    }
+
+    private func place(_ window: HvfAppWindow) {
+        let crop = desktop.crop(for: window)
+        macWindows[window.id]?.update(window, frame: desktop.macFrame(for: crop), crop: crop)
     }
 }
 
@@ -278,15 +306,24 @@ extension HvfDisplayWindowState {
     }
 
     private func makeAppWindows() -> HvfAppWindowsController? {
-        guard let makeFactory = HvfAppWindowsController.makeFactory, let screen = window?.screen ?? NSScreen.main else { return nil }
-        let desktop = HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScaleFactor,
-                                           retina: session.config.retinaResizeSetting)
+        guard let makeFactory = HvfAppWindowsController.makeFactory,
+              let entered = window?.screen ?? NSScreen.main else { return nil }
+        // The screen the mode entered on as it is now, or the main one once that is gone.
+        let number = NSDeviceDescriptionKey("NSScreenNumber"), display = entered.deviceDescription[number] as? NSNumber
+        let screenDesktop = { @MainActor [weak session] () -> HvfAppWindowsDesktop? in
+            let same = NSScreen.screens.first { display != nil && $0.deviceDescription[number] as? NSNumber == display }
+            guard let session, let screen = same ?? NSScreen.main else { return nil }
+            return HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScaleFactor,
+                                        retina: session.config.retinaResizeSetting)
+        }
+        guard let desktop = screenDesktop() else { return nil }
         let controller = HvfAppWindowsController(session: session, factory: makeFactory(session), desktop: desktop) {
             [weak self, weak session] shown in
             guard let session else { return }
             if shown { HvfDisplayWindowController.present(session: session, title: session.displayTitle) }
             else { self?.hideForAppWindows() }
         }
+        controller.screenDesktop = screenDesktop
         controller.onNotice = { [weak self] in self?.tell($0) }
         controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }
         return controller
