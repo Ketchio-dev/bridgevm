@@ -285,7 +285,7 @@ extension HvfDisplayWindowState {
             [weak self, weak session] shown in
             guard let session else { return }
             if shown { HvfDisplayWindowController.present(session: session, title: session.displayTitle) }
-            else { self?.window?.orderOut(nil) }
+            else { self?.hideForAppWindows() }
         }
         controller.onNotice = { [weak self] in self?.tell($0) }
         controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }

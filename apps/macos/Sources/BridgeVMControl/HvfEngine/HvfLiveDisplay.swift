@@ -8,7 +8,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     private static var controllers: [ObjectIdentifier: HvfDisplayWindowController] = [:]
 
     private let sessionIdentifier: ObjectIdentifier
-    private let state: HvfDisplayWindowState
+    let state: HvfDisplayWindowState
     private let titleObservation: AnyCancellable
     private let subtitleObservation: AnyCancellable
     private let runObservation: AnyCancellable

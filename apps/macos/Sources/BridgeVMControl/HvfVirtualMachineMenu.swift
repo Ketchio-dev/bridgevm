@@ -198,6 +198,22 @@ extension HvfDisplayWindowState {
         window.close()
     }
 
+    /// App Windows hides the VM window. A sheet open on it closes (Settings saves as its Done does) and opens again in a
+    /// window of its own; the VM window hides on the next turn, once SwiftUI has closed the sheet: hidden at once, the
+    /// sheet's views never went and Settings kept its draft, refusing Start.
+    func hideForAppWindows() {
+        let open: HvfDisplaySheet? = showsSettings ? .settings : showsWindowInventory ? .windows : showsAllApps ? .allApps : nil
+        guard let open else { window?.orderOut(nil); return }
+        showsSettings = false
+        showsWindowInventory = false
+        showsAllApps = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if session.appWindows != nil { window?.orderOut(nil) }
+            show(open) // a sheet again if App Windows already ended
+        }
+    }
+
     func tell(_ message: String?) {
         guard let message else { return }
         let alert = NSAlert()
