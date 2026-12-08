@@ -4,6 +4,19 @@ All notable changes to BridgeVM are documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **App Windows** (experimental): while Windows runs with Guest Tools
+  connected, **Virtual Machine › Enter App Windows** shows each open Windows
+  app window as its own Mac window instead of the whole Windows desktop.
+  Windows draws each window's title bar and borders, so you move, resize,
+  minimize and close windows there; the Mac windows follow, in Windows' order.
+  ⌘\` and the **Window** menu switch between them, dialogs and menus open
+  above their windows, and Start, Search and Quick Settings open above the
+  others. While it is on, the Windows taskbar is hidden and set to auto-hide so
+  maximized windows reach the Dock; leaving App Windows, or the next start of
+  Guest Tools, sets it back. Not yet release-verified.
+
 ## [0.1.3] - 2026-12-07
 
 A General Preview fix release built from main at `70d424f3b`. It fixes
