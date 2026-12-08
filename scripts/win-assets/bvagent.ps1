@@ -154,15 +154,18 @@ namespace BridgeVM {
             } catch (Exception) { }
         }
 
-        // A taskbar that does not answer yet (Explorer still starting at logon) keeps the file, and
-        // RetryGiveBack, on the agent's idle polls, tries again until it answers or a hide comes first.
+        // A record that cannot be read yet (another process has it open) or a taskbar that does not answer
+        // yet (Explorer still starting at logon) keeps the file, and RetryGiveBack, on the agent's idle
+        // polls, tries again until the taskbar answers or a hide comes first.
         public static void GiveBackBarSpace() {
             giveBackPending = false;
             try {
                 if (BarStateFile == null || !File.Exists(BarStateFile)) return;
+                giveBackPending = true;
                 int state;
                 int.TryParse(File.ReadAllText(BarStateFile), out state);
-                if (!SetBarState(state & ~1)) { giveBackPending = true; return; }
+                if (!SetBarState(state & ~1)) return;
+                giveBackPending = false;
                 File.Delete(BarStateFile);
             } catch (Exception) { }
         }
@@ -3028,7 +3031,7 @@ while ($true) {
         $line = Read-Line $h
         if ($null -eq $line) {
             Log-PortInfo $h 'idle'
-            # A start-up auto-hide restore that found no taskbar yet (logon) tries again.
+            # A start-up auto-hide restore that found no taskbar yet (logon), or could not read its record, tries again.
             if ($null -ne $W) { $W::RetryGiveBack() }
         } elseif (-not [string]::IsNullOrWhiteSpace($line)) {
             $sp = $line.IndexOf(' ')

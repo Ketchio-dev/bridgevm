@@ -31,7 +31,7 @@ namespace BridgeVM {
     // front first, after an open shell flyout. Bounds are the visible frame (DWM extended frame bounds) in physical
     // pixels, as WINBOUNDS (BvWindow.SetBounds) takes them; the window rect around it is read too (InventoryWindow.OuterX).
     public static class NativeWindowInventory {
-        public const int MaxRows = 4096, MaxBytes = 4194304, MaxVisits = 65536, MaxMillis = 2000;
+        public const int MaxRows = 4096, MaxBytes = 4194304, MaxVisits = 65536, MaxMillis = 2000, MaxTitle = 16383;
         [StructLayout(LayoutKind.Sequential)]
         private struct Rect { public int Left, Top, Right, Bottom; }
         [UnmanagedFunctionPointer(CallingConvention.Winapi)]
@@ -130,16 +130,12 @@ namespace BridgeVM {
             bool owned = GetWindow(hwnd, Owner) != IntPtr.Zero;
             bool taskbar = (exStyle & AppWindow) != 0 || ((exStyle & ToolWindow) == 0 && !owned);
             bool popup = (GetWindowLong(hwnd, Style) & Caption) != Caption;
-            var text = new StringBuilder(16385);
-            int length = GetWindowTextW(hwnd, text, text.Capacity);
-            if (length >= 16384) {
-                if (!taskbar) return null;
-                throw new InvalidOperationException("window title limit");
-            }
-            string title = text.ToString();
+            var text = new StringBuilder(MaxTitle + 2);
+            GetWindowTextW(hwnd, text, text.Capacity);
+            string title = CleanTitle(text.ToString());
             bool app = taskbar && !String.IsNullOrWhiteSpace(title);
             if (!app && !owned && !popup) return null;
-            if (!app && String.IsNullOrWhiteSpace(title)) title = className.Length > 0 ? className : "window";
+            if (!app && String.IsNullOrWhiteSpace(title)) title = className.Length > 0 ? CleanTitle(className) : "window";
             uint pid;
             uint thread = GetWindowThreadProcessId(hwnd, out pid);
             if (thread == 0 || pid == 0) return null;
@@ -174,23 +170,38 @@ namespace BridgeVM {
             if (DwmGetWindowAttribute(hwnd, FrameBounds, out bounds, 16) != 0 && !GetWindowRect(hwnd, out bounds)) return null;
             long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
             if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) return null;
-            var text = new StringBuilder(16385);
-            if (GetWindowTextW(hwnd, text, text.Capacity) >= 16384) return null;
-            string title = text.ToString();
+            var text = new StringBuilder(MaxTitle + 2);
+            GetWindowTextW(hwnd, text, text.Capacity);
+            string title = CleanTitle(text.ToString());
             if (String.IsNullOrWhiteSpace(title)) {
                 var name = new StringBuilder(257);
                 GetClassNameW(hwnd, name, name.Capacity);
-                title = name.Length > 0 ? name.ToString() : "window";
+                title = name.Length > 0 ? CleanTitle(name.ToString()) : "window";
             }
             return new InventoryWindow { Handle = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
                 X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title, Foreground = true,
                 Exe = ExeName(pid, names) };
         }
 
+        // A title as the wire carries it (UTF-8): an app can give its window any UTF-16 text (SetWindowTextW), so a
+        // lone surrogate becomes U+FFFD and a title longer than MaxTitle is cut there, between code points (the
+        // caller reads one unit more). One odd window is listed like any other rather than failing the list.
+        public static string CleanTitle(string text) {
+            var clean = new StringBuilder(Math.Min(text.Length, MaxTitle));
+            for (int i = 0; i < text.Length; i++) {
+                bool pair = Char.IsHighSurrogate(text[i]) && i + 1 < text.Length && Char.IsLowSurrogate(text[i + 1]);
+                if (clean.Length + (pair ? 2 : 1) > MaxTitle) break;
+                if (pair) clean.Append(text[i]).Append(text[++i]);
+                else clean.Append(Char.IsSurrogate(text[i]) ? '\uFFFD' : text[i]);
+            }
+            return clean.ToString();
+        }
+
         // The rows with the foreground window first, as a popup of no app window (pop=1 without own=), when it is a
-        // shell flyout's and not listed already; else the rows as they are.
+        // shell flyout's, not listed already and the list has room for it (MaxRows, as the formatter and the host
+        // count); else the rows as they are.
         public static InventoryWindow[] WithShellFlyout(InventoryWindow[] rows, InventoryWindow foreground) {
-            if (foreground == null || foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
+            if (rows.Length >= MaxRows || foreground == null || foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
                     return String.Equals(host, foreground.Exe, StringComparison.OrdinalIgnoreCase); }))
                 return rows;
             foreach (InventoryWindow row in rows) if (row.Handle == foreground.Handle) return rows;
@@ -242,7 +253,6 @@ namespace BridgeVM {
             var names = new Dictionary<uint, string>();
             IntPtr foreground = GetForegroundWindow();
             var clock = Stopwatch.StartNew();
-            var utf8 = new UTF8Encoding(false, true);
             int visits = 0, bytes = 0;
             Exception failure = null;
             WindowCallback callback = delegate(IntPtr hwnd, IntPtr context) {
@@ -251,7 +261,7 @@ namespace BridgeVM {
                         throw new InvalidOperationException("window enumeration visit/time limit");
                     Candidate candidate = Read(hwnd, foreground, names);
                     if (candidate == null) return true;
-                    bytes += 128 + ((utf8.GetByteCount(candidate.Row.Title) + 2) / 3) * 4;
+                    bytes += 128 + ((Encoding.UTF8.GetByteCount(candidate.Row.Title) + 2) / 3) * 4;
                     if (candidates.Count >= MaxRows || bytes > MaxBytes || !handles.Add(candidate.Row.Handle))
                         throw new InvalidOperationException("window enumeration row/byte/duplicate limit");
                     candidates.Add(candidate);

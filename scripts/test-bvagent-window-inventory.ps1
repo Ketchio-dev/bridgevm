@@ -55,6 +55,8 @@ foreach ($field in @('ProcessId', 'X', 'Y', 'Width', 'Height')) {
 foreach ($field in @('ProcessId', 'Width', 'Height')) {
     $bad = New-Row '44'; $bad.$field = 0; Expect-Rejected @($first, $bad)
 }
+# Titles reach the formatter from NativeWindowInventory, which sends a lone surrogate as U+FFFD and cuts a long title
+# (CleanTitle, test-bvagent-window-inventory-native-schema.ps1); one handed to it anyway is a bug, not a title.
 foreach ($title in @('', ([string][char]0xd800), ('x' * 3145728))) {
     Expect-Rejected @($first, (New-Row '44' $title))
 }
