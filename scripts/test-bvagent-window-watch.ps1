@@ -19,9 +19,11 @@ namespace BridgeVM {
     public static class FrameModel {
         public static System.Collections.Generic.Dictionary<long, int[]> Frames = new System.Collections.Generic.Dictionary<long, int[]>();
         public static System.Collections.Generic.Dictionary<long, string> Classes = new System.Collections.Generic.Dictionary<long, string>();
-        public static void Install() { BvWinWatch.ReadFrame = Read; BvWinWatch.ClassOf = ClassOf; }
+        public static System.Collections.Generic.Dictionary<long, string> Titles = new System.Collections.Generic.Dictionary<long, string>();
+        public static void Install() { BvWinWatch.ReadFrame = Read; BvWinWatch.ClassOf = ClassOf; BvWinWatch.TitleOf = TitleOf; }
         static int[] Read(System.IntPtr hwnd) { int[] frame; return Frames.TryGetValue(hwnd.ToInt64(), out frame) ? frame : null; }
         static string ClassOf(System.IntPtr hwnd) { string name; return Classes.TryGetValue(hwnd.ToInt64(), out name) ? name : null; }
+        static string TitleOf(System.IntPtr hwnd) { string title; return Titles.TryGetValue(hwnd.ToInt64(), out title) ? title : null; }
     }
 }
 '@
@@ -30,7 +32,7 @@ else { Add-Type -TypeDefinition ($source + "`n" + $model) -ErrorAction Stop }
 [BridgeVM.FrameModel]::Install()
 $frames = [BridgeVM.FrameModel]::Frames
 $frames[42] = [int[]](-8, 20, 300, 200); $frames[43] = [int[]](0, 0, 10, 10)
-$move = 0x800B; $show = 0x8002; $hide = 0x8003; $foreground = 0x0003
+$move = 0x800B; $show = 0x8002; $hide = 0x8003; $foreground = 0x0003; $rename = 0x800C
 function Note([uint32]$ev, [long]$hwnd) { [BridgeVM.BvWinWatch]::Note($ev, [IntPtr]$hwnd) }
 function Expect([string]$want, [string]$what) {
     $got = [BridgeVM.BvWinWatch]::TakeNotice()
@@ -66,6 +68,18 @@ Note $foreground 61
 Expect 'WINCHANGED' 'a foreground change to the taskbar'
 Note $show 62
 Expect 'WINCHANGED' 'an app window shown'
+# Notepad sets its unchanged title again at every keystroke: no new list for that, but for a new title.
+$titles = [BridgeVM.FrameModel]::Titles
+$titles[62] = '*notes - Notepad'
+Note $rename 62
+Expect 'WINCHANGED' 'a window renamed'
+Note $rename 62; Note $rename 62
+Expect '' 'the same title set again while typing'
+$titles[62] = 'notes - Notepad'
+Note $rename 62
+Expect 'WINCHANGED' 'a window renamed again (saved)'
+Note $rename 63
+Expect 'WINCHANGED' 'a rename whose title cannot be read'
 # The same classes as the list skips.
 $inventory = Get-Content -Raw (Join-Path $PSScriptRoot 'win-assets/bv-window-inventory.cs')
 $skipped = [regex]::Match($inventory, 'SkippedClasses = \{([^}]*)\}').Groups[1].Value

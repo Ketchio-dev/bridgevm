@@ -254,7 +254,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         if whileSwiftUITearsDown {
             cancelModifierTap()
             cancelTextComposition()
-            DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() }
+            if crop == nil { DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() } }
         } else {
             cancelGuestInputTarget()
         }
@@ -478,11 +478,14 @@ final class FBLayerView: HvfFramebufferTextInput {
         commitTextComposition { [weak session] text in session?.displayTextPrecedesPointer(text) == true }
     }
 
-    /// Teardown, display loss and a move to another window also drop a pending modifier tap.
+    /// Teardown, display loss and a move to another window also drop a pending modifier tap. They change the guest
+    /// input target for the VM window's view only: an app window's view (`crop`) is one of several over the same
+    /// Windows desktop, so its window opening or closing (a dialog, a menu) leaves input queued for the others, and a
+    /// button held in another one, alone. The display going away reaches the VM window's view too.
     private func cancelGuestInputTarget() {
         cancelModifierTap()
         cancelTextComposition()
-        session?.cancelOrderedInputTarget()
+        if crop == nil { session?.cancelOrderedInputTarget() }
     }
 
     /// Window resign and first-responder loss: the tap and the syllable being composed are dropped, a held button

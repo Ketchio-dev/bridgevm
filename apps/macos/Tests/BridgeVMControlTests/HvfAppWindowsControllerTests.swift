@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import XCTest
@@ -50,9 +51,12 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let factory = FakeFactory()
         let vmWindow = VMWindowLog()
         var clock: TimeInterval = 1000
+        /// The app's real Mac windows (HvfAppWindowsFactory) instead of the fakes.
+        let realWindows: Bool
         private(set) var controller: HvfAppWindowsController!
 
-        init() throws {
+        init(realWindows: Bool = false) throws {
+            self.realWindows = realWindows
             root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let config = HvfEngineConfig(
@@ -75,7 +79,8 @@ final class HvfAppWindowsControllerTests: XCTestCase {
             let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875), backingScale: 2,
                                                retina: nil)
             let log = vmWindow, factory = factory, root = root
-            return HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { shown in
+            let windows: any HvfAppWindowFactory = realWindows ? HvfAppWindowsFactory(session: session) : factory
+            return HvfAppWindowsController(session: session, factory: windows, desktop: desktop) { shown in
                 log.calls.append((shown, Rig.lines(root, "agent.ctl"), Rig.lines(root, "input.ctl"),
                                   factory.made.filter { !$0.closed }.count))
             }
@@ -126,9 +131,12 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
 
         /// The agent's receipt for an ordered text request: Windows inserted all of `text`.
-        func inserted(_ command: String, text: String) throws {
+        func inserted(_ command: String, text: String) throws { try inserted(command, event: .text(text)) }
+
+        /// The agent's receipt for an ordered request: Windows inserted all of `event`.
+        func inserted(_ command: String, event: HvfOrderedInputQueue.Event) throws {
             let fields = command.split(separator: " "), label = fields.prefix(2).joined(separator: " ")
-            let events = try XCTUnwrap(HvfGuestInputEncoding(.text(text))).insertedEventCount
+            let events = try XCTUnwrap(HvfGuestInputEncoding(event)).insertedEventCount
             try log("BVAGENT CMD \(label) exit=0\nBVINPUT_INSERTED \(fields[1]) \(events)\nBVAGENT END \(label)\n")
         }
 
@@ -320,6 +328,53 @@ final class HvfAppWindowsControllerTests: XCTestCase {
     /// Text typed into Notepad and still going in when the user picks another window on the Mac reaches Notepad:
     /// WINFOCUS waits for its receipt, only the newest of two focus changes goes, and text typed into the new window
     /// follows its WINFOCUS.
+    /// Real Mac windows: Windows opening a dialog over Notepad, or closing it, while text typed into Notepad still waits
+    /// for the agent leaves that text queued; it goes in after the receipt before it (a window's view coming or going
+    /// is no input target change for the others).
+    func testAWindowOpeningOrClosingKeepsTheInputQueuedForTheOthers() throws {
+        _ = NSApplication.shared
+        for opening in [true, false] {
+            let rig = try Rig(realWindows: true); defer { rig.clean() }
+            try rig.readyOrderedInput()
+            XCTAssertTrue(rig.controller.enter())
+            let notepad = ("42", 0, 0, 640, 480, "Notepad"), find = ("43", 100, 80, 300, 200, "Find")
+            try rig.answer(opening ? [notepad] : [find, notepad], foreground: "42", tokens: ["43": "own=42"])
+            rig.session.sendText("abc")
+            let abc = try XCTUnwrap(rig.agent.last)
+            rig.session.sendText("de")
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer(opening ? [find, notepad] : [notepad], foreground: "42", tokens: ["43": "own=42"])
+            XCTAssertEqual(rig.session.inputDriver.router.count, 2, "opening \(opening): nothing queued is dropped")
+            let sent = rig.agent.count
+            try rig.inserted(abc, text: "abc")
+            let next = try XCTUnwrap(rig.agent.dropFirst(sent).first { $0.hasPrefix("TEXTINPUT ") })
+            let payload = try XCTUnwrap(Data(base64Encoded: String(next.split(separator: " ")[2])))
+            XCTAssertEqual(String(decoding: payload, as: UTF8.self), "de", "opening \(opening)")
+            rig.controller.leave()
+        }
+    }
+
+    /// Real Mac windows: the mouse button is down in Notepad (its press went in, the Mac's mouse-up has not come) when
+    /// Windows opens a dialog: no release goes to Windows before that mouse-up.
+    func testAButtonHeldInOneAppWindowStaysDownWhenAnotherOpens() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        let size = CGSize(width: 1440, height: 875)
+        rig.session.sendPointerPress(location: CGPoint(x: 100, y: 100), viewSize: size, imageSize: size)
+        let press = try XCTUnwrap(rig.agent.last)
+        let action = try XCTUnwrap(Data(base64Encoded: String(press.split(separator: " ")[2])))
+        try rig.inserted(press, event: .pointer(String(decoding: action, as: UTF8.self)))
+        let sent = rig.agent.count
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 100, 80, 300, 200, "Find"), ("42", 0, 0, 640, 480, "Notepad")], foreground: "42",
+                       tokens: ["43": "own=42"])
+        XCTAssertEqual(rig.agent.dropFirst(sent).filter { $0.hasPrefix("POINTERINPUT ") }, [], "no release before the mouse-up")
+        rig.controller.leave()
+    }
+
     func testFocusWaitsForInputTypedBeforeIt() throws {
         let rig = try Rig(); defer { rig.clean() }
         try rig.readyOrderedInput()
