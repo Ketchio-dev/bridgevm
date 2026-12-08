@@ -104,6 +104,14 @@ $bordered = @(ConvertTo-BvWindowInventoryLines -Rows @($first))[0]
 if ($bordered -cne 'WIN 42 7 -10 20 300 180 b25l outer=-17,20,314,187') {
     throw "Shipped native window rect fields do not match the outer= wire token: $bordered"
 }
+# A window region narrows what is seen of a window (Quick Settings: a 384x936 window whose region box is its lower
+# 355 rows, seen live); NULLREGION (Search, while shown), no region (a toast) or a box off the frame leaves the frame.
+$seen = { param($kind, $box) ([BridgeVM.NativeWindowInventory]::SeenFrame([int[]](1536, 0, 1920, 936), [int[]](1536, 0, 1920, 936), $kind, [int[]]$box)) -join ',' }
+foreach ($case in @(@(2, @(0, 581, 384, 936), '1536,581,1920,936'), @(3, @(0, 581, 384, 936), '1536,581,1920,936'),
+        @(1, @(-531, -46, -531, -46), '1536,0,1920,936'), @(0, @(0, 0, 0, 0), '1536,0,1920,936'), @(2, @(500, 0, 600, 10), '1536,0,1920,936'))) {
+    $got = & $seen $case[0] $case[1]
+    if ($got -cne $case[2]) { throw "Region kind $($case[0]) box $($case[1] -join ','): seen $got, want $($case[2])" }
+}
 # An app can give its window any UTF-16 title (SetWindowTextW). The enumeration puts every title, and a class name
 # standing in for one, through CleanTitle: a lone surrogate becomes U+FFFD and a title longer than MaxTitle is cut
 # there between code points, so the odd window is listed and the rest of the list with it. (The formatter still

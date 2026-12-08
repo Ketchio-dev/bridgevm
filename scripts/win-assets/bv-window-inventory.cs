@@ -50,6 +50,8 @@ namespace BridgeVM {
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
+        [DllImport("user32.dll")]
+        private static extern int GetWindowRgnBox(IntPtr hwnd, out Rect box);
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out Rect bounds, int size);
         [DllImport("dwmapi.dll")]
@@ -148,6 +150,9 @@ namespace BridgeVM {
             Rect bounds, outer;
             bool framed = DwmGetWindowAttribute(hwnd, FrameBounds, out bounds, 16) == 0;
             if (!framed && !GetWindowRect(hwnd, out bounds)) return null;
+            Rect seen = Seen(hwnd, bounds);
+            bool narrowed = seen.Left != bounds.Left || seen.Top != bounds.Top || seen.Right != bounds.Right || seen.Bottom != bounds.Bottom;
+            bounds = seen;
             long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
             if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) return null;
             long handle = hwnd.ToInt64();
@@ -155,7 +160,7 @@ namespace BridgeVM {
             var row = new InventoryWindow { Handle = handle.ToString(CultureInfo.InvariantCulture),
                 ProcessId = pid, X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title,
                 Minimized = IsIconic(hwnd), Foreground = hwnd == foreground, Exe = ExeName(pid, names), Popup = !app && popup };
-            if (framed && GetWindowRect(hwnd, out outer)) {
+            if (framed && !narrowed && GetWindowRect(hwnd, out outer)) {
                 long outerWidth = (long)outer.Right - outer.Left, outerHeight = (long)outer.Bottom - outer.Top;
                 if (outerWidth > 0 && outerHeight > 0 && outerWidth <= Int32.MaxValue && outerHeight <= Int32.MaxValue) {
                     row.OuterX = outer.Left; row.OuterY = outer.Top; row.OuterWidth = (int)outerWidth; row.OuterHeight = (int)outerHeight;
@@ -174,6 +179,7 @@ namespace BridgeVM {
             if (GetWindowThreadProcessId(hwnd, out pid) == 0 || pid == 0) return null;
             Rect bounds;
             if (DwmGetWindowAttribute(hwnd, FrameBounds, out bounds, 16) != 0 && !GetWindowRect(hwnd, out bounds)) return null;
+            bounds = Seen(hwnd, bounds);
             long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
             if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) return null;
             var text = new StringBuilder(MaxTitle + 2);
@@ -206,6 +212,27 @@ namespace BridgeVM {
                 if (row != null) rows.Add(row);
             }
             return rows;
+        }
+
+        // What is seen of a window: its frame, narrowed to its window region's box when it has one (Quick Settings is a
+        // 384x936 window whose region shows only its lower 355 rows, seen live; the rest would show the wallpaper on
+        // the Mac). Only a simple or complex region whose box meets the frame counts; an empty one (Search reports
+        // NULLREGION while shown) or none leaves the frame. Each rect is left, top, right, bottom; the box is relative
+        // to the window rect, as GetWindowRgnBox gives it.
+        public static int[] SeenFrame(int[] frame, int[] window, int regionKind, int[] box) {
+            if (regionKind != 2 && regionKind != 3) return frame; // SIMPLEREGION, COMPLEXREGION
+            int left = Math.Max(frame[0], window[0] + box[0]), top = Math.Max(frame[1], window[1] + box[1]);
+            int right = Math.Min(frame[2], window[0] + box[2]), bottom = Math.Min(frame[3], window[1] + box[3]);
+            return right > left && bottom > top ? new[] { left, top, right, bottom } : frame;
+        }
+
+        private static Rect Seen(IntPtr hwnd, Rect frame) {
+            Rect box, window;
+            int kind = GetWindowRgnBox(hwnd, out box);
+            if ((kind != 2 && kind != 3) || !GetWindowRect(hwnd, out window)) return frame;
+            int[] seen = SeenFrame(new[] { frame.Left, frame.Top, frame.Right, frame.Bottom },
+                new[] { window.Left, window.Top, window.Right, window.Bottom }, kind, new[] { box.Left, box.Top, box.Right, box.Bottom });
+            return new Rect { Left = seen[0], Top = seen[1], Right = seen[2], Bottom = seen[3] };
         }
 
         private static string ClassName(IntPtr hwnd) {
