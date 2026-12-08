@@ -27,12 +27,12 @@ if (@(ConvertTo-BvWindowInventoryLines -Rows @($second))[0] -cne 'WIN 43 7 310 2
     throw 'Shipped native owner fields do not match the own= and pop= wire tokens'
 }
 # Start, Search and Quick Settings are not in EnumWindows' walk; an open one is the foreground window and goes
-# first as a popup of no app window. Any other foreground window, or one already listed, adds nothing.
-function With-Foreground([string]$handle, [string]$exe) {
+# first as a popup of no app window. Any other foreground window the walk saw, or one already listed, adds nothing.
+function With-Foreground([string]$handle, [string]$exe, [bool]$walked = $true) {
     $foreground = New-NativeRow $handle
     $foreground.Title = 'Start'; $foreground.Foreground = $true; $foreground.Exe = $exe
     $rows = [BridgeVM.InventoryWindow[]]@((New-NativeRow '42'), (New-NativeRow '43'))
-    return @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithShellFlyout($rows, $foreground)))
+    return @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithShellFlyout($rows, $foreground, $walked)))
 }
 $apps = @('WIN 42 7 -10 20 300 180 b25l', 'WIN 43 7 -10 20 300 180 b25l')
 $start = With-Foreground '50' 'StartMenuExperienceHost.exe'
@@ -44,6 +44,12 @@ if (($start -join '|') -cne ((@($flyout) + $apps) -join '|')) {
 if (@(With-Foreground '50' 'searchhost.EXE')[0] -cnotmatch '^WIN 50 .* pop=1$') { throw 'Shell host names are not case-insensitive' }
 # Quick Settings on Windows 11 24H2: ControlCenterWindow in ShellHost.exe (seen live).
 if (@(With-Foreground '50' 'ShellHost.exe')[0] -cnotmatch '^WIN 50 .* pop=1$') { throw 'Quick Settings (ShellHost.exe) is not a flyout' }
+# A foreground window the walk did not see, from any process, goes first the same way: Windows Update's restart
+# prompt (Shell_SystemDialog in PickerHost.exe, seen live) opens in a window band EnumWindows leaves out, and it
+# takes the keys.
+foreach ($exe in @('PickerHost.exe', $null)) {
+    if (@(With-Foreground '52' $exe $false)[0] -cnotmatch '^WIN 52 .* fg=1( exe=\S+)? pop=1$') { throw "A foreground window outside the walk ($exe) is not a first pop=1 row" }
+}
 foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuExperienceHost.exe'))) {
     if (((With-Foreground $case[0] $case[1]) -join '|') -cne ($apps -join '|')) {
         throw ('A non-shell or already listed foreground window changed the rows: ' + ($case -join ' '))
@@ -54,7 +60,7 @@ foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuEx
 $open = New-NativeRow '50'; $open.Foreground = $true; $open.Exe = 'StartMenuExperienceHost.exe'
 foreach ($count in @(4095, 4096)) {
     $full = [BridgeVM.InventoryWindow[]]@(1..$count | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
-    $listed = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithShellFlyout($full, $open)))
+    $listed = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithShellFlyout($full, $open, $true)))
     $front = if ($count -lt 4096) { 'WIN 50 ' } else { 'WIN 1001 ' }
     if ($listed.Count -ne 4096 -or -not $listed[0].StartsWith($front)) {
         throw "$count windows and Start open: $($listed.Count) rows, first '$($listed[0])'"

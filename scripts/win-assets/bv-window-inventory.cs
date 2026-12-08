@@ -198,11 +198,14 @@ namespace BridgeVM {
         }
 
         // The rows with the foreground window first, as a popup of no app window (pop=1 without own=), when it is a
-        // shell flyout's, not listed already and the list has room for it (MaxRows, as the formatter and the host
-        // count); else the rows as they are.
-        public static InventoryWindow[] WithShellFlyout(InventoryWindow[] rows, InventoryWindow foreground) {
-            if (rows.Length >= MaxRows || foreground == null || foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
-                    return String.Equals(host, foreground.Exe, StringComparison.OrdinalIgnoreCase); }))
+        // shell flyout's or the walk did not see it (walked false: EnumWindows leaves out the shell's own window
+        // bands, where a system dialog such as Windows Update's restart prompt opens), is not listed already and
+        // the list has room for it (MaxRows, as the formatter and the host count); else the rows as they are. The
+        // keys go to the foreground window, so it must not be one the Mac cannot show.
+        public static InventoryWindow[] WithShellFlyout(InventoryWindow[] rows, InventoryWindow foreground, bool walked) {
+            if (rows.Length >= MaxRows || foreground == null) return rows;
+            if (walked && (foreground.Exe == null || !Array.Exists(ShellHosts, delegate(string host) {
+                    return String.Equals(host, foreground.Exe, StringComparison.OrdinalIgnoreCase); })))
                 return rows;
             foreach (InventoryWindow row in rows) if (row.Handle == foreground.Handle) return rows;
             foreground.Owner = null;
@@ -254,11 +257,13 @@ namespace BridgeVM {
             IntPtr foreground = GetForegroundWindow();
             var clock = Stopwatch.StartNew();
             int visits = 0, bytes = 0;
+            bool walked = false;
             Exception failure = null;
             WindowCallback callback = delegate(IntPtr hwnd, IntPtr context) {
                 try {
                     if (++visits > MaxVisits || clock.ElapsedMilliseconds >= MaxMillis)
                         throw new InvalidOperationException("window enumeration visit/time limit");
+                    if (hwnd == foreground) walked = true;
                     Candidate candidate = Read(hwnd, foreground, names);
                     if (candidate == null) return true;
                     bytes += 128 + ((Encoding.UTF8.GetByteCount(candidate.Row.Title) + 2) / 3) * 4;
@@ -278,7 +283,7 @@ namespace BridgeVM {
             if (!complete) throw new Win32Exception(nativeError);
             // Cooperative bound; an enclosing process deadline still owns a stuck native call.
             if (clock.ElapsedMilliseconds >= MaxMillis) throw new InvalidOperationException("window enumeration time limit");
-            return WithShellFlyout(Belonging(candidates), ReadForeground(foreground, names));
+            return WithShellFlyout(Belonging(candidates), ReadForeground(foreground, names), walked);
         }
     }
 }
