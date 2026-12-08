@@ -27,7 +27,10 @@ All notable changes to BridgeVM are documented in this file.
   app window is dimmed with Resume over it, as the VM window is. Files dropped
   on an app window are copied to the Windows desktop, as in the VM window, and
   the copy's notice shows in that app window. App Windows follows a change of
-  the Mac screen (Dock, resolution, display). Not yet release-verified.
+  the Mac screen (Dock, resolution, display). Notices the VM window shows,
+  such as low disk space or Guest Tools not responding, show in a small panel
+  at the bottom of the screen while App Windows is on. Not yet
+  release-verified.
 
 ### Fixed
 
