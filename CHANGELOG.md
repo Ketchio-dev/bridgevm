@@ -35,6 +35,10 @@ All notable changes to BridgeVM are documented in this file.
   Guest Tools now types the text the older way when Windows does not take it
   within a second. The fix arrives with the Guest Tools update BridgeVM
   installs when Windows starts.
+- In App Windows, Virtual Machine › Settings…, Show Open Windows and Windows
+  Apps › All Apps… showed nothing: they opened on the hidden VM window, and
+  Settings left that way kept Windows from starting. They now open in a window
+  of their own.
 
 ## [0.1.3] - 2026-12-07
 
