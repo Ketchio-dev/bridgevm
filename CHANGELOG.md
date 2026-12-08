@@ -24,8 +24,9 @@ All notable changes to BridgeVM are documented in this file.
   window shows it starting and App Windows comes back once Guest Tools runs
   again. Each VM keeps the choice: its next start returns to App Windows the
   same way, until you choose Leave App Windows. While the VM is paused, each
-  app window is dimmed with Resume over it, as the VM window is. Not yet
-  release-verified.
+  app window is dimmed with Resume over it, as the VM window is. Files dropped
+  on an app window are copied to the Windows desktop, as in the VM window, and
+  the copy's notice shows in that app window. Not yet release-verified.
 
 ### Fixed
 
