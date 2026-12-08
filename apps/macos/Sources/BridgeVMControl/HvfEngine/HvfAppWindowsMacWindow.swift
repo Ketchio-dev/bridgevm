@@ -3,18 +3,19 @@ import AppKit
 
 /// App Windows' real Mac windows: a borderless window per guest window, showing its crop of the session's frames;
 /// an owned window or popup is a child window of its owner's.
-/// Windows draws the title bar, buttons and frame inside the crop, so moving, resizing and closing happen there;
-/// the Mac window follows the next window list.
+/// Windows draws the title bar, buttons and frame inside the crop, so moving, resizing and closing happen there:
+/// the crop takes in the invisible border around the frame that Windows resizes a window from, see-through on the
+/// Mac. The Mac window follows the guest's moves and window lists.
 @MainActor
 final class HvfAppWindowsFactory: HvfAppWindowFactory {
     private weak var session: HvfEngineSession?
 
     init(session: HvfEngineSession) { self.session = session }
 
-    func makeWindow(for window: HvfAppWindow, frame: CGRect, owner: (any HvfAppMacWindow)?,
+    func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
                     act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
-        HvfAppMacNSWindow(session: session, window: window, frame: frame, parent: (owner as? HvfAppMacNSWindow)?.window,
-                          act: act)
+        HvfAppMacNSWindow(session: session, window: window, frame: frame, crop: crop,
+                          parent: (owner as? HvfAppMacNSWindow)?.window, act: act)
     }
 }
 
@@ -31,9 +32,11 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private let act: @MainActor (HvfAppWindowAction) -> Void
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
+    /// The visible frame's place in the crop, and the crop's size: the shadow is computed again when they change.
+    private var shape: (visible: CGRect, crop: CGSize)
 
     /// An owned window or popup is a child of `parent`, its owner's window, and is not miniaturized on its own.
-    init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect, parent: NSWindow?,
+    init(session: HvfEngineSession?, window guest: HvfAppWindow, frame: CGRect, crop: CGRect, parent: NSWindow?,
          act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
         self.act = act
         let rect = Self.placed(frame, guest)
@@ -42,12 +45,15 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window = guest.popup ? NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
             : HvfAppBorderlessWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         // Always a crop: a view without one would ask the guest to take its size.
-        let crop = guest.minimized ? CGRect(x: 0, y: 0, width: 800, height: 600) : guest.guestFrame
-        view = session.map { FBLayerView(session: $0, crop: crop) }
+        let crop = guest.minimized ? CGRect(x: 0, y: 0, width: 800, height: 600) : crop
+        let view = session.map { FBLayerView(session: $0, crop: crop) }
+        view?.visibleFrame = guest.minimized ? nil : guest.guestFrame
+        self.view = view
+        shape = Self.shape(guest.guestFrame, in: crop)
         super.init()
         window.title = guest.title
         window.isReleasedWhenClosed = false
-        window.hasShadow = true
+        Self.showResizeBorder(window)
         let cycle: NSWindow.CollectionBehavior = guest.popup ? .ignoresCycle : .participatesInCycle
         window.collectionBehavior = [.managed, cycle, .fullScreenNone]
         window.delegate = self
@@ -62,7 +68,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         if guest.minimized { follow { window.miniaturize(nil) } }
     }
 
-    func update(_ guest: HvfAppWindow, frame: CGRect) {
+    func update(_ guest: HvfAppWindow, frame: CGRect, crop: CGRect) {
         if window.title != guest.title {
             window.title = guest.title
             if !guest.popup { NSApp.changeWindowsItem(window, title: guest.title, filename: false) }
@@ -72,8 +78,28 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             return // Windows' parked placeholder is no frame to show
         }
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
-        view?.crop = guest.guestFrame
+        view?.crop = crop
+        view?.visibleFrame = guest.guestFrame
         if window.frame != frame { window.setFrame(frame, display: true) }
+        let shape = Self.shape(guest.guestFrame, in: crop)
+        if shape != self.shape {
+            self.shape = shape
+            window.invalidateShadow() // it follows the opaque part, not the see-through border
+        }
+    }
+
+    /// See-through where the view masks the crop (Windows' invisible resize border around the visible frame), with
+    /// the opaque part's shadow, and taking the pointer there all the same: AppKit passes a click on a clear pixel of a
+    /// window that is not opaque through to the window below, unless the window is told not to ignore mouse events.
+    static func showResizeBorder(_ window: NSWindow) {
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.ignoresMouseEvents = false
+        window.hasShadow = true
+    }
+
+    private static func shape(_ visible: CGRect, in crop: CGRect) -> (visible: CGRect, crop: CGSize) {
+        (visible.offsetBy(dx: -crop.minX, dy: -crop.minY), crop.size)
     }
 
     func order(behind other: any HvfAppMacWindow) {

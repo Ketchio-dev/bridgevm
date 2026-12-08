@@ -1,7 +1,8 @@
 # Resident WINLIST companion: no PowerShell callback crosses the native boundary.
 # WIN <hwnd> <pid> <x> <y> <w> <h> <b64(utf8 title)> [min=1] [fg=1] [exe=<b64(utf8 exe name)>] [own=<hwnd>]
-# [pop=1], one per app window, owned window (own=, the app window it belongs to) or popup (pop=1, a menu or
-# drop-down list) in z-order, front first; readers ignore trailing tokens they do not know.
+# [pop=1] [outer=<x>,<y>,<w>,<h>], one per app window, owned window (own=, the app window it belongs to) or popup
+# (pop=1, a menu or drop-down list) in z-order, front first; readers ignore trailing tokens they do not know.
+# outer= is the window rect around the visible frame (Windows' invisible resize border), only when they differ.
 function ConvertTo-BvWindowInventoryLines {
     param([object[]]$Rows)
     $ErrorActionPreference = 'Stop'
@@ -45,6 +46,11 @@ function ConvertTo-BvWindowInventoryLines {
             $line += ' own=' + [string]$row.Owner
         }
         if ($row.Popup) { $line += ' pop=1' }
+        if ($row.OuterWidth -gt 0 -and $row.OuterHeight -gt 0) {
+            $outer = [string]::Join(',', @(foreach ($name in @('OuterX', 'OuterY', 'OuterWidth', 'OuterHeight')) {
+                ([int]$row.$name).ToString($culture) }))
+            if ($outer -cne [string]::Join(',', $bounds.ToArray())) { $line += ' outer=' + $outer }
+        }
         $wireBytes += $line.Length + 1 # The complete line is ASCII; LF is one byte.
         if ($wireBytes -gt 4194304) { throw 'Window inventory wire budget exceeded' }
         $lines.Add($line)

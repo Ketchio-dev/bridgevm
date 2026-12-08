@@ -31,6 +31,18 @@ final class FBLayerView: HvfFramebufferTextInput {
             if (crop == nil) != (oldValue == nil) { updateTrackingAreas() }
         }
     }
+    /// The part of `crop` Windows draws, in guest pixels: an app window's visible frame. The rest of the crop, the
+    /// invisible border Windows resizes the window from, is masked out (see-through) but still takes the pointer, so
+    /// Windows hit-tests it, shows its resize cursor there and resizes the window. nil shows the whole crop.
+    var visibleFrame: CGRect? {
+        didSet { if visibleFrame != oldValue { placeContents() } }
+    }
+    /// Keeps `visibleFrame` opaque, and nothing else.
+    private let visibleMask: CALayer = {
+        let mask = CALayer()
+        mask.backgroundColor = NSColor.black.cgColor
+        return mask
+    }()
     private var guestSize: CGSize = .zero {
         didSet {
             if guestSize != oldValue { HvfDisplaySurfaceAccessibility.update(self, guestSize: guestSize) }
@@ -167,6 +179,26 @@ final class FBLayerView: HvfFramebufferTextInput {
         if layer.magnificationFilter != filter { layer.magnificationFilter = filter }
         let part = Self.contentsRect(crop: crop, imageSize: guestSize)
         if layer.contentsRect != part { layer.contentsRect = part }
+        if let visible = Self.visibleRect(visibleFrame, crop: crop, viewSize: bounds.size) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true) // a standalone layer would animate the change
+            if visibleMask.frame != visible { visibleMask.frame = visible }
+            if layer.mask !== visibleMask { layer.mask = visibleMask }
+            CATransaction.commit()
+        } else if layer.mask != nil {
+            layer.mask = nil
+        }
+    }
+
+    /// Where `visible` (guest pixels, inside `crop`) lies in a view of `viewSize` showing `crop`, in view points: the
+    /// crop is fitted and centred as HvfDisplayFit places it, and a flipped view's layer and its mask run down from the
+    /// top. nil when it is all of the crop.
+    static func visibleRect(_ visible: CGRect?, crop: CGRect?, viewSize: CGSize) -> CGRect? {
+        guard let visible, let crop, visible != crop, crop.width > 0, crop.height > 0 else { return nil }
+        let scale = min(viewSize.width / crop.width, viewSize.height / crop.height)
+        let left = (viewSize.width - crop.width * scale) / 2, top = (viewSize.height - crop.height * scale) / 2
+        return CGRect(x: left + (visible.minX - crop.minX) * scale, y: top + (visible.minY - crop.minY) * scale,
+                      width: visible.width * scale, height: visible.height * scale)
     }
 
     /// The part of the frame `crop` shows, in the layer's unit coordinates: AppKit flips a flipped view's layer,

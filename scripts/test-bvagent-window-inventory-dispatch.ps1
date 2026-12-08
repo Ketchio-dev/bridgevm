@@ -52,6 +52,10 @@ $windowSig = $ast.Find({ param($node) $node -is [Management.Automation.Language.
 if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -TypeDefinition $windowSig -CompilerOptions '/langversion:5' -ErrorAction Stop }
 else { Add-Type -TypeDefinition $windowSig -ErrorAction Stop }
 if ($null -eq [BridgeVM.BvWindow].GetMethod('SetBounds') -or $null -eq [BridgeVM.BvWindow].GetMethod('ShowShellBars')) { throw 'BvWindow lost SetBounds or ShowShellBars' }
+# WINBOUNDS posts the move to the window's thread (SWP_ASYNCWINDOWPOS), so a hung app cannot stall the command loop.
+if ([BridgeVM.BvWindow]::SetBoundsFlags -ne 0x4014 -or -not $windowSig.Contains('SetWindowPos(hWnd, IntPtr.Zero, x, y, w, h, SetBoundsFlags)')) {
+    throw "WINBOUNDS SetWindowPos flags are not SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS: '$([BridgeVM.BvWindow]::SetBoundsFlags)'"
+}
 $appClauses = @($switches | ForEach-Object { $_.Clauses } | Where-Object { $_.Item1.Extent.Text -cmatch "'(WINMIN|SHELLBAR|WINWATCH)'" })
 if ($appClauses.Count -ne 3) { throw 'expected one WINMIN/WINRESTORE, SHELLBAR and WINWATCH clause each' }
 $appDispatch = [scriptblock]::Create('switch ($tok) { ' + (($appClauses | ForEach-Object { $_.Item1.Extent.Text + ' ' + $_.Item2.Extent.Text }) -join "`n") + ' }')

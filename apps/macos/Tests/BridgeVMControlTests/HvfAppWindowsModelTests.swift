@@ -43,6 +43,25 @@ final class HvfAppWindowsModelTests: XCTestCase {
         XCTAssertEqual(shown, HvfAppWindow(id: "42", guestFrame: CGRect(x: 10, y: -8, width: 640, height: 480), title: "Notepad"))
         let parked = HvfAppWindow(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 43 7 -32000 -32000 160 28 \(title)")))
         XCTAssertTrue(parked.minimized)
+        XCTAssertEqual(shown.outerFrame, shown.guestFrame, "no outer=: the window rect is the visible frame")
+        let bordered = HvfAppWindow(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 10 -8 640 480 \(title) outer=3,-8,654,487")))
+        XCTAssertEqual(bordered.guestFrame, shown.guestFrame)
+        XCTAssertEqual(bordered.outerFrame, CGRect(x: 3, y: -8, width: 654, height: 487))
+    }
+
+    /// The crop is the window rect, Windows' invisible resize border included, cut to the guest desktop but never less
+    /// than the visible frame.
+    func testCropTakesInTheResizeBorderOnTheDesktop() {
+        let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 70, width: 1440, height: 805), backingScale: 2,
+                                           retina: nil)
+        let notepad = HvfAppWindow(id: "42", guestFrame: CGRect(x: 100, y: 0, width: 640, height: 480), title: "Notepad",
+                                   outerFrame: CGRect(x: 93, y: 0, width: 654, height: 487))
+        XCTAssertEqual(desktop.crop(for: notepad), notepad.outerFrame)
+        let maximized = HvfAppWindow(id: "43", guestFrame: CGRect(x: 0, y: 0, width: 1440, height: 805), title: "Word",
+                                     outerFrame: CGRect(x: -8, y: -8, width: 1456, height: 821))
+        XCTAssertEqual(desktop.crop(for: maximized), maximized.guestFrame)
+        let plain = HvfAppWindow(id: "44", guestFrame: CGRect(x: -50, y: 10, width: 300, height: 200), title: "Paint")
+        XCTAssertEqual(desktop.crop(for: plain), plain.guestFrame, "no border: the visible frame, off the desktop or not")
     }
 
     /// 1440x900 screen, 25 pt menu bar, 70 pt Dock: the guest desktop is the 1440x805 between them at 1x.
@@ -81,6 +100,11 @@ final class HvfAppWindowsModelTests: XCTestCase {
         let moves = HvfAppWindows.moves(in: "BVAGENT WINCHANGED at=1 move=42,-8,20,300,200 later=x move=43,0,0,10,10\r")
         XCTAssertEqual(moves.map { $0.id }, ["42", "43"])
         XCTAssertEqual(moves.map { $0.frame }, [CGRect(x: -8, y: 20, width: 300, height: 200), CGRect(x: 0, y: 0, width: 10, height: 10)])
+        XCTAssertEqual(moves.map { $0.outer }, moves.map { $0.frame }, "no outer=: the frame")
+        let resized = HvfAppWindows.moves(
+            in: "BVAGENT WINCHANGED at=1 move=42,10,20,300,200 outer=42,3,20,314,207 move=43,0,0,10,10 outer=43,1,1,5,5 outer=44,0,0,9,9")
+        XCTAssertEqual(resized.map { $0.outer }, [CGRect(x: 3, y: 20, width: 314, height: 207), CGRect(x: 0, y: 0, width: 10, height: 10)],
+                       "a window rect that does not contain the frame is not one")
         XCTAssertTrue(HvfAppWindows.moves(in: "BVAGENT WINCHANGED at=1").isEmpty)
         for bad in ["move=42,1,2,3", "move=42,1,2,0,4", "move=x,1,2,3,4", "move=42,1,2,3,4,5", "move=0,1,2,3,4"] {
             XCTAssertTrue(HvfAppWindows.moves(in: "BVAGENT WINCHANGED at=1 move=43,0,0,10,10 " + bad).isEmpty, bad)

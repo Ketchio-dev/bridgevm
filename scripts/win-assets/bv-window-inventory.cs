@@ -20,11 +20,15 @@ namespace BridgeVM {
         // without a caption bar (a menu, a drop-down list). One without a title has its class name as title.
         public string Owner;
         public bool Popup;
+        // The window rect (GetWindowRect, physical pixels): the visible frame and Windows' invisible resize border
+        // around it, where the host lets the pointer reach Windows. OuterWidth 0 when it was not read; the wire's
+        // outer=<x>,<y>,<w>,<h> token only when it differs from the visible frame.
+        public int OuterX, OuterY, OuterWidth, OuterHeight;
     }
 
     // The app windows a taskbar would show and the windows that belong to them, in EnumWindows' order: z-order,
     // front first. Bounds are the visible frame (DWM extended frame bounds) in physical pixels, as WINBOUNDS
-    // (BvWindow.SetBounds) takes them.
+    // (BvWindow.SetBounds) takes them; the window rect around it is read too (InventoryWindow.OuterX).
     public static class NativeWindowInventory {
         public const int MaxRows = 4096, MaxBytes = 4194304, MaxVisits = 65536, MaxMillis = 2000;
         [StructLayout(LayoutKind.Sequential)]
@@ -134,8 +138,9 @@ namespace BridgeVM {
             uint pid;
             uint thread = GetWindowThreadProcessId(hwnd, out pid);
             if (thread == 0 || pid == 0) return null;
-            Rect bounds;
-            if (DwmGetWindowAttribute(hwnd, FrameBounds, out bounds, 16) != 0 && !GetWindowRect(hwnd, out bounds)) return null;
+            Rect bounds, outer;
+            bool framed = DwmGetWindowAttribute(hwnd, FrameBounds, out bounds, 16) == 0;
+            if (!framed && !GetWindowRect(hwnd, out bounds)) return null;
             long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
             if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) return null;
             long handle = hwnd.ToInt64();
@@ -143,6 +148,12 @@ namespace BridgeVM {
             var row = new InventoryWindow { Handle = handle.ToString(CultureInfo.InvariantCulture),
                 ProcessId = pid, X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title,
                 Minimized = IsIconic(hwnd), Foreground = hwnd == foreground, Exe = ExeName(pid, names), Popup = !app && popup };
+            if (framed && GetWindowRect(hwnd, out outer)) {
+                long outerWidth = (long)outer.Right - outer.Left, outerHeight = (long)outer.Bottom - outer.Top;
+                if (outerWidth > 0 && outerHeight > 0 && outerWidth <= Int32.MaxValue && outerHeight <= Int32.MaxValue) {
+                    row.OuterX = outer.Left; row.OuterY = outer.Top; row.OuterWidth = (int)outerWidth; row.OuterHeight = (int)outerHeight;
+                }
+            }
             return new Candidate { Row = row, Hwnd = hwnd, Thread = thread, App = app };
         }
 

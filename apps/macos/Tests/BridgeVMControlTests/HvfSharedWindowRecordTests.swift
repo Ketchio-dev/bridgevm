@@ -36,6 +36,21 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     XCTAssertFalse(odd.isPopup)
   }
 
+  /// The window rect around the visible frame (Windows' invisible resize border); one that does not contain the
+  /// frame or does not read is none.
+  func testOuterToken() throws {
+    let title = Data("Notepad".utf8).base64EncodedString()
+    let record = try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 100 20 640 480 \(title) fg=1 outer=93,20,654,487"))
+    XCTAssertEqual(record.outer, CGRect(x: 93, y: 20, width: 654, height: 487))
+    XCTAssertEqual(record.x, 100)
+    XCTAssertTrue(record.isForeground)
+    XCTAssertNil(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 100 20 640 480 \(title)")).outer)
+    for bad in ["101,20,654,487", "93,20,654", "93,20,654,487,1", "93,20,0,487", "93,x,654,487", ""] {
+      let odd = try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 100 20 640 480 \(title) outer=\(bad)"), bad)
+      XCTAssertNil(odd.outer, bad)
+    }
+  }
+
   func testOptionalTrailingTokensAreReadAndUnknownOnesIgnored() throws {
     let title = Data("Untitled - Notepad".utf8).base64EncodedString()
     let exe = Data("notepad.exe".utf8).base64EncodedString()
