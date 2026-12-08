@@ -13,11 +13,12 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var closed = false
         var behind: String? // the window it was last ordered behind
         var activations = 0
+        var updates = 0
         let act: @MainActor (HvfAppWindowAction) -> Void
         init(window: HvfAppWindow, frame: CGRect, owner: FakeWindow?, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
             self.window = window; self.frame = frame; self.owner = owner; self.act = act
         }
-        func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame }
+        func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame; updates += 1 }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
         func activate() { activations += 1 }
         func close() { closed = true }
@@ -95,12 +96,18 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         /// The guest answers the last WINLIST; each window is `hwnd x y w h title`, with `tokens` after some.
         func answer(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil,
                     tokens: [String: String] = [:]) throws {
+            try log(reply(windows, foreground: foreground, tokens: tokens))
+        }
+
+        /// The run.log lines of `answer`.
+        func reply(_ windows: [(String, Int, Int, Int, Int, String)], foreground: String? = nil,
+                   tokens: [String: String] = [:]) throws -> String {
             let command = try XCTUnwrap(lists.last)
             let records = windows.map { id, x, y, w, h, title in
                 "BVAGENT \(command) WIN \(id) 7 \(x) \(y) \(w) \(h) \(Data(title.utf8).base64EncodedString())"
                     + (id == foreground ? " fg=1" : "") + (tokens[id].map { " " + $0 } ?? "") + "\n"
             }
-            try log(records.joined() + "BVAGENT \(command) WINEND\n")
+            return records.joined() + "BVAGENT \(command) WINEND\n"
         }
 
         func clean() {
@@ -180,6 +187,50 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.log("BVAGENT WINCHANGED\n")
         XCTAssertEqual(rig.lists.count, 4)
         XCTAssertEqual(rig.factory.made.count, 1, "an unchanged window is not made again")
+        rig.controller.leave()
+    }
+
+    /// A WINCHANGED that only moves shown windows moves their Mac windows and crops without a list; any other change,
+    /// or a move of a window not shown here, lists the windows again.
+    func testMovesOfShownWindowsNeedNoList() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("43", 700, 100, 300, 150, "Find"), ("42", 0, 0, 640, 480, "Notepad")], tokens: ["43": "own=42"])
+        let notepad = try XCTUnwrap(rig.factory.window("42")), find = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertEqual(rig.lists.count, 1)
+
+        try rig.log("BVAGENT WINCHANGED at=1 move=42,10,20,300,200\n")
+        XCTAssertEqual(rig.lists.count, 1, "no list for a move")
+        XCTAssertEqual(notepad.frame, CGRect(x: 10, y: 655, width: 300, height: 200))
+        XCTAssertEqual(notepad.window.guestFrame, CGRect(x: 10, y: 20, width: 300, height: 200), "its crop")
+        XCTAssertEqual(find.updates, 1, "AppKit moved the owned window with its owner, Windows did not: put back")
+        XCTAssertEqual(find.window.guestFrame, CGRect(x: 700, y: 100, width: 300, height: 150))
+        XCTAssertEqual(rig.factory.made.count, 2, "moved, not made again")
+
+        try rig.log("BVAGENT WINCHANGED at=2\n")
+        XCTAssertEqual(rig.lists.count, 2, "a plain WINCHANGED lists the windows again")
+        try rig.answer([("43", 700, 100, 300, 150, "Find"), ("42", 10, 20, 300, 200, "Notepad")], tokens: ["43": "own=42"])
+        try rig.log("BVAGENT WINCHANGED at=3 move=99,0,0,100,100\n")
+        XCTAssertEqual(rig.lists.count, 3, "a window not shown here is listed")
+        rig.controller.leave()
+    }
+
+    /// The agent reads a moved window's frame as it writes the notice: a move before the list's reply in run.log is
+    /// older than the list, one after it newer.
+    func testMovesAndListsApplyInRunLogOrder() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")])
+        let notepad = try XCTUnwrap(rig.factory.window("42"))
+
+        try rig.log("BVAGENT WINCHANGED at=1\n")
+        try rig.log("BVAGENT WINCHANGED at=2 move=42,5,5,640,480\n" + rig.reply([("42", 30, 40, 640, 480, "Notepad")]))
+        XCTAssertEqual(notepad.window.guestFrame, CGRect(x: 30, y: 40, width: 640, height: 480), "the list is newer")
+
+        try rig.log("BVAGENT WINCHANGED at=3\n")
+        try rig.log(rig.reply([("42", 30, 40, 640, 480, "Notepad")]) + "BVAGENT WINCHANGED at=4 move=42,60,70,640,480\n")
+        XCTAssertEqual(notepad.window.guestFrame, CGRect(x: 60, y: 70, width: 640, height: 480), "the move is newer")
+        XCTAssertEqual(rig.lists.count, 3, "neither move asked for a list")
         rig.controller.leave()
     }
 

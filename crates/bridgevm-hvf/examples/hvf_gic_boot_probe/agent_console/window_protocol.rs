@@ -4,8 +4,9 @@
 //! optionally followed by `key=value` tokens (`min=1`, `fg=1`, `exe=<b64>`, and `own=<hwnd>` with
 //! `pop=1` for owned windows and popups) that readers ignore when they do not know them. The mutations (`WINBOUNDS`, `WINFOCUS`, `WINCLOSE`, `WINMIN`,
 //! `WINRESTORE`, `SHELLBAR`, `WINWATCH`) answer `OK <verb>` or `ERR <verb>`. While `WINWATCH on`
-//! holds, the agent writes `WINCHANGED` between replies, at most one per 50 ms; it is printed for
-//! the app as `BVAGENT WINCHANGED at=<unix_ms>`.
+//! holds, the agent writes `WINCHANGED` between replies, at most one per 50 ms, with a
+//! `move=<hwnd>,<x>,<y>,<w>,<h>` token per window when windows only moved or resized; it is printed
+//! for the app as `BVAGENT WINCHANGED at=<unix_ms>` with the agent's tokens after it.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -83,21 +84,30 @@ fn window_list_label(command: &str) -> String {
         .unwrap_or_else(|| "WINLIST".to_string())
 }
 
-/// The run.log line for a `WINCHANGED` notice, stamped `unix_ms`.
-pub(super) fn windows_changed_line(unix_ms: u128) -> String {
-    format!("BVAGENT WINCHANGED at={unix_ms}")
+/// The run.log line for a `WINCHANGED` notice, stamped `unix_ms`, with the agent's `tokens` (the app
+/// reads the ones it knows).
+pub(super) fn windows_changed_line(unix_ms: u128, tokens: &str) -> String {
+    let mut line = format!("BVAGENT WINCHANGED at={unix_ms}");
+    for token in tokens.split_whitespace() {
+        line.push(' ');
+        line.push_str(token);
+    }
+    line
 }
 
 impl AgentConsoleHarness {
     /// A `WINCHANGED` line between replies: printed, never matched to the request in flight.
     pub(super) fn windows_changed(&self, line: &str) -> bool {
-        if line != "WINCHANGED" {
+        let Some(tokens) = line.strip_prefix("WINCHANGED") else {
+            return false;
+        };
+        if !tokens.is_empty() && !tokens.starts_with(' ') {
             return false;
         }
         let unix_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_millis());
-        println!("{}", windows_changed_line(unix_ms));
+        println!("{}", windows_changed_line(unix_ms, tokens));
         true
     }
 

@@ -1641,8 +1641,8 @@ namespace BridgeVM {
 
     // WINWATCH on: window events from every process (SetWinEventHook, out of context) on a thread of
     // its own with a message loop, so no callback runs in PowerShell. A change to a top-level window
-    // becomes one BvClipWatch.WindowsChanged, at most one per Interval. WINWATCH off ends the thread and
-    // its hooks: nothing watches windows while app windows are off.
+    // becomes one BvClipWatch.WindowsChanged, at most one per Interval, and Read-Line writes TakeNotice.
+    // WINWATCH off ends the thread and its hooks: nothing watches windows while app windows are off.
     public static class BvWinWatch {
         delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
         [StructLayout(LayoutKind.Sequential)]
@@ -1667,13 +1667,34 @@ namespace BridgeVM {
         static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")]
         static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [StructLayout(LayoutKind.Sequential)]
+        struct Rect { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr hwnd, out Rect bounds);
+        [DllImport("dwmapi.dll")]
+        static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out Rect bounds, int size);
+        [DllImport("dwmapi.dll")]
+        static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out int value, int size);
         [DllImport("kernel32.dll")]
         static extern uint GetCurrentThreadId();
         // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; OBJECT_CREATE, DESTROY, SHOW, HIDE;
         // OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED, UNCLOAKED (a Store app shows cloaked first).
         static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x8000, 0x8003, 0x800B, 0x800C, 0x8017, 0x8018 };
-        const uint Foreground = 0x0003, Destroy = 0x8001, Hide = 0x8003, Quit = 0x0012, Timer = 0x0113;
+        const uint Foreground = 0x0003, Destroy = 0x8001, Hide = 0x8003, LocationChange = 0x800B, Quit = 0x0012, Timer = 0x0113;
         public const int Interval = 50;
+        // Windows moved or resized since the last notice, the watch thread adds and Read-Line takes them: at
+        // most MaxMoves, and whether anything else changed (then the host lists the windows again).
+        public const int MaxMoves = 8;
+        static readonly object NoticeGate = new object();
+        static readonly List<IntPtr> moved = new List<IntPtr>();
+        static bool changed;
+        // A window's frame as WINLIST rows give it, {x, y, w, h}; null when it is gone, hidden, minimized or
+        // cloaked. The contract test substitutes a model.
+        public static Func<IntPtr, int[]> ReadFrame = NativeFrame;
         static readonly object Gate = new object();
         // Kept here for as long as the process lives: the hooks call it.
         static readonly WinEventProc OnEventProc = OnEvent;
@@ -1690,6 +1711,7 @@ namespace BridgeVM {
             lock (Gate) {
                 if (watcher != null && watcher.IsAlive) { return hooked; }
                 BvClipWatch.ClearWindows();
+                Clear();
                 hooked = false;
                 ManualResetEvent ready = new ManualResetEvent(false);
                 Thread thread = new Thread(delegate () { Run(ready); });
@@ -1711,6 +1733,67 @@ namespace BridgeVM {
                     thread.Join(2000);
                 }
                 BvClipWatch.ClearWindows();
+                Clear();
+            }
+        }
+
+        static void Clear() {
+            lock (NoticeGate) { moved.Clear(); changed = false; }
+        }
+
+        // A change to a top-level window: LOCATIONCHANGE moved or resized it, anything else (shown,
+        // hidden, gone, foreground, minimized, renamed, cloaked) needs a new list.
+        public static void Note(uint ev, IntPtr hwnd) {
+            lock (NoticeGate) {
+                if (ev != LocationChange) { changed = true; }
+                else if (!moved.Contains(hwnd)) {
+                    if (moved.Count < MaxMoves) { moved.Add(hwnd); } else { changed = true; }
+                }
+            }
+        }
+
+        // Read-Line's notice for the changes since the last one: "WINCHANGED move=<hwnd>,<x>,<y>,<w>,<h> ..."
+        // when windows only moved or resized, each frame read now, so it is no older than a WINLIST reply
+        // written before it; a plain "WINCHANGED" when anything else changed or a frame cannot be read;
+        // null when an earlier notice already told it all.
+        public static string TakeNotice() {
+            IntPtr[] windows;
+            lock (NoticeGate) {
+                bool other = changed;
+                windows = moved.ToArray();
+                moved.Clear();
+                changed = false;
+                if (other) { return "WINCHANGED"; }
+            }
+            if (windows.Length == 0) { return null; }
+            StringBuilder line = new StringBuilder("WINCHANGED");
+            System.Globalization.CultureInfo invariant = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (IntPtr hwnd in windows) {
+                int[] frame;
+                try { frame = ReadFrame(hwnd); } catch (Exception) { frame = null; }
+                if (frame == null || frame.Length != 4 || frame[2] <= 0 || frame[3] <= 0) { return "WINCHANGED"; }
+                line.Append(" move=").Append(hwnd.ToInt64().ToString(invariant));
+                for (int i = 0; i < 4; i++) { line.Append(',').Append(frame[i].ToString(invariant)); }
+            }
+            return line.ToString();
+        }
+
+        // As NativeWindowInventory reads a row (bv-window-inventory.cs): per-monitor aware v2 on this thread,
+        // the DWM extended frame bounds, else the window rect, in physical pixels.
+        static int[] NativeFrame(IntPtr hwnd) {
+            if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) { return null; }
+            int cloaked;
+            if (DwmGetWindowAttribute(hwnd, 14, out cloaked, 4) == 0 && cloaked != 0) { return null; } // DWMWA_CLOAKED
+            IntPtr previous = IntPtr.Zero;
+            try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+            try {
+                Rect bounds;
+                if (DwmGetWindowAttribute(hwnd, 9, out bounds, 16) != 0 && !GetWindowRect(hwnd, out bounds)) { return null; }
+                long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
+                if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) { return null; }
+                return new int[] { bounds.Left, bounds.Top, (int)width, (int)height };
+            } finally {
+                if (previous != IntPtr.Zero) { SetThreadDpiAwarenessContext(previous); }
             }
         }
 
@@ -1767,6 +1850,7 @@ namespace BridgeVM {
                         if (ev != Hide && ev != Destroy && !IsWindowVisible(hwnd)) { return; }
                     } else if (ev != Hide && ev != Destroy) { return; }
                 }
+                Note(ev, hwnd);
                 dirty = true;
                 if (timer != IntPtr.Zero) { return; }
                 int wait = Interval - unchecked(Environment.TickCount - told);
@@ -1816,7 +1900,9 @@ function Start-LinkWatch {
 # >>> window watch
 # WINWATCH on (the app's app windows mode): BvWinWatch, compiled with the clipboard watch, hooks
 # window events on a thread of its own, and Read-Line writes WINCHANGED between replies, at most one
-# per 50 ms; the host then lists the windows again. WINWATCH off ends that thread.
+# per 50 ms: with move=<hwnd>,<x>,<y>,<w>,<h> tokens when windows only moved or resized (the host
+# moves its windows), plain for anything else (the host lists the windows again). WINWATCH off ends
+# that thread.
 $script:BvWinWatch = $false
 function Set-BvWinWatch([string]$Arg) {
     try {
@@ -2137,7 +2223,10 @@ function Read-Line($handle) {
         if ($script:BvClipPush -or $script:BvLinkWatch -or $script:BvPrintWatch -or $script:BvWinWatch) {
             $read = [BridgeVM.BvClipWatch]::Read($handle, $script:BvReadBuffer)
             if ($read -eq -4) {
-                if ($script:BvWinWatch) { Write-Line $handle 'WINCHANGED' 'WINCHANGED' }
+                if ($script:BvWinWatch) {
+                    $notice = [BridgeVM.BvWinWatch]::TakeNotice()
+                    if ($notice) { Write-Line $handle $notice 'WINCHANGED' }
+                }
                 continue
             }
             if ($read -eq -2) {

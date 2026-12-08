@@ -25,6 +25,22 @@ enum HvfAppWindows {
         return line == "BVAGENT WINCHANGED" || line.hasPrefix("BVAGENT WINCHANGED ")
     }
 
+    /// The windows a WINCHANGED says only moved or resized: `move=<hwnd>,<x>,<y>,<w>,<h>` each, in WINLIST rows'
+    /// units, read by the agent just before it wrote the notice. Empty for a plain WINCHANGED (anything else
+    /// changed: the windows are listed again) and when a move token does not read; other tokens are ignored.
+    static func moves(in raw: String) -> [(id: String, frame: CGRect)] {
+        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+        var moves: [(id: String, frame: CGRect)] = []
+        for token in line.split(separator: " ").dropFirst(2) where token.hasPrefix("move=") {
+            let fields = token.dropFirst(5).split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 5, let id = HvfGuestWindowValidation.handle(fields[0]),
+                  let x = Int(fields[1]), let y = Int(fields[2]), let width = Int(fields[3]), let height = Int(fields[4]),
+                  HvfGuestWindowValidation.bounds(x: x, y: y, width: width, height: height) else { return [] }
+            moves.append((id, CGRect(x: x, y: y, width: width, height: height)))
+        }
+        return moves
+    }
+
     /// A new guest agent: the old one's taskbar and watch state is gone (as HvfWindowInventoryRequest reads it).
     static func agentRestarted(_ line: String) -> Bool {
         line.hasPrefix("BVAGENT READY ") || line.hasPrefix("BVAGENT re-READY ") || line.hasPrefix("BVAGENT SERVICE start")
@@ -44,8 +60,9 @@ enum HvfAppWindows {
     /// The listed windows that get a Mac window, in the list's order: every top-level window (a popup without an owner,
     /// an open shell flyout such as Start, too), and an owned window or popup while its owner is listed and not
     /// minimized. A popup entirely inside its owner needs none: the owner's crop already shows it.
-    static func shown(_ records: [GuestWindowRecord]) -> [HvfAppWindow] {
-        let all = records.map(HvfAppWindow.init)
+    static func shown(_ records: [GuestWindowRecord]) -> [HvfAppWindow] { shown(records.map(HvfAppWindow.init)) }
+
+    static func shown(_ all: [HvfAppWindow]) -> [HvfAppWindow] {
         let owners = Dictionary(all.filter { $0.owner == nil && !$0.minimized }.map { ($0.id, $0.guestFrame) },
                                 uniquingKeysWith: { first, _ in first })
         return all.filter { window in
