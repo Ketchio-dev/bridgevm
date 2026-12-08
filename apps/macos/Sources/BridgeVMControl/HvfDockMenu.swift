@@ -1,0 +1,80 @@
+#if canImport(AppKit)
+import AppKit
+
+/// The Dock icon's menu: for each VM window, Windows' Start menu, its apps (Virtual Machine > Windows Apps) and App
+/// Windows on or off. In App Windows the VM window is hidden, and the Dock is where a Mac user looks for them.
+@MainActor
+enum HvfDockMenu {
+    enum Action: Equatable { case startMenu, startApp(HvfGuestStartApp), appWindows }
+
+    /// One menu line: `action` nil is a label.
+    struct Entry: Equatable {
+        let title: String
+        let action: Action?
+    }
+
+    static let startMenuTitle = "Windows Start Menu"
+
+    /// The lines for one VM, by the Virtual Machine menu's rules (HvfVirtualMachineMenuState). `apps` and `appsStatus`
+    /// are the Windows Apps submenu's (HvfGuestStartAppsController.menuApps, statusText).
+    static func entries(state: HvfVirtualMachineMenuState, apps: [HvfGuestStartApp], appsStatus: String) -> [Entry] {
+        var entries: [Entry] = []
+        if state.sendsKeys { entries.append(Entry(title: startMenuTitle, action: .startMenu)) }
+        if state.windowsAppsUnavailable == nil {
+            if apps.isEmpty { entries.append(Entry(title: appsStatus, action: nil)) }
+            entries += apps.map { Entry(title: $0.name, action: .startApp($0)) }
+        }
+        if state.appWindowsAvailable {
+            entries.append(Entry(title: HvfAppWindows.menuTitle(on: state.appWindowsOn), action: .appWindows))
+        }
+        return entries
+    }
+
+    static func perform(_ action: Action, display: HvfDisplayWindowState) {
+        switch action {
+        case .startMenu:
+            // The Windows key alone, pressed and released: Start opens, in App Windows as a window of its own.
+            if !display.session.sendToolbarKey("win") { display.tell("Couldn’t open the Start menu. Try again in a moment.") }
+        case let .startApp(app): display.perform(.startApp(app))
+        case .appWindows: display.perform(.appWindows)
+        }
+    }
+
+    /// The menu for the open VM windows (applicationDockMenu); nil with none. A VM's name heads its lines when more than
+    /// one VM has a window. Opening it asks Windows for its apps again when the list is stale, as the menu bar does.
+    static func make(displays: [HvfDisplayWindowState]) -> NSMenu? {
+        let menu = NSMenu()
+        for display in displays {
+            let session = display.session
+            let state = HvfVirtualMachineMenuState(session: session)
+            if state.windowsAppsUnavailable == nil { display.startApps.loadIfStale() }
+            let lines = entries(state: state, apps: display.startApps.menuApps, appsStatus: display.startApps.statusText)
+            guard !lines.isEmpty else { continue }
+            if displays.count > 1 {
+                if !menu.items.isEmpty { menu.addItem(.separator()) }
+                menu.addItem(withTitle: session.displayTitle, action: nil, keyEquivalent: "").isEnabled = false
+            }
+            for line in lines {
+                let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
+                if let action = line.action {
+                    let run = HvfMenuAction { [weak display] in if let display { perform(action, display: display) } }
+                    item.target = run
+                    item.action = #selector(HvfMenuAction.run)
+                    item.representedObject = run // the item keeps its target
+                } else {
+                    item.isEnabled = false
+                }
+                menu.addItem(item)
+            }
+        }
+        return menu.items.isEmpty ? nil : menu
+    }
+}
+
+/// A menu item's action as a closure.
+final class HvfMenuAction: NSObject {
+    private let body: @MainActor () -> Void
+    init(_ body: @escaping @MainActor () -> Void) { self.body = body }
+    @MainActor @objc func run() { body() }
+}
+#endif

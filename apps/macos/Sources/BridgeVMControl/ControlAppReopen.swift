@@ -5,8 +5,15 @@ import SwiftUI
 struct ControlAppReopenPlan: Equatable {
     let showLibrary: Bool
     let displayIndices: [Int]
+    /// A VM in App Windows: the Dock icon opens its Windows Start menu, as the VM window it would show is hidden and
+    /// showing it would end App Windows.
+    var startMenuIndex: Int?
 
-    static func make(hasVisibleWindows: Bool, runningVMs: [Bool], visibleDisplays: [Bool]) -> Self {
+    static func make(hasVisibleWindows: Bool, runningVMs: [Bool], visibleDisplays: [Bool],
+                     appWindows: [Bool] = []) -> Self {
+        if let index = appWindows.firstIndex(of: true) {
+            return .init(showLibrary: false, displayIndices: [], startMenuIndex: index)
+        }
         guard !hasVisibleWindows else { return .init(showLibrary: false, displayIndices: []) }
         return .init(showLibrary: true, displayIndices: runningVMs.indices.filter {
             runningVMs[$0] && !visibleDisplays[$0]

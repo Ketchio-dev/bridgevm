@@ -37,13 +37,22 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         let sessions = NativeRuntimeAppOwner.sessions
         let plan = ControlAppReopenPlan.make(hasVisibleWindows: flag,
             runningVMs: sessions.map { $0.hasActiveRuntimeWork },
-            visibleDisplays: sessions.map { HvfDisplayWindowController.hasVisibleDisplay(for: $0) })
+            visibleDisplays: sessions.map { HvfDisplayWindowController.hasVisibleDisplay(for: $0) },
+            appWindows: sessions.map { $0.appWindows != nil && !$0.pause.holdsInput }) // paused: Resume first
+        if let index = plan.startMenuIndex {
+            _ = sessions[index].sendToolbarKey("win")
+            return false // AppKit would restore a minimized app window too
+        }
         if plan.showLibrary { ControlLibraryWindow.show() }
         for index in plan.displayIndices {
             let session = sessions[index]
             HvfDisplayWindowController.present(session: session, title: session.displayTitle)
         }
         return true
+    }
+    /// The Dock icon's menu: Windows' Start menu and apps for each VM window (HvfDockMenu).
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        HvfDockMenu.make(displays: HvfDisplayWindowController.openStates)
     }
     /// Finder's Open With > BridgeVM and files dropped on the Dock icon (CFBundleDocumentTypes,
     /// rank Alternate): copied to the running Windows and opened there (HvfOpenFiles).
