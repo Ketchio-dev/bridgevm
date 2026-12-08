@@ -20,7 +20,9 @@ All notable changes to BridgeVM are documented in this file.
   windows; a UAC request waiting in the hidden taskbar opens from the
   **Window** menu. While it is on, the Windows taskbar is hidden and set to
   auto-hide so maximized windows reach the Dock; leaving App Windows, or the
-  next start of Guest Tools, sets it back. Not yet release-verified.
+  next start of Guest Tools, sets it back. When Windows restarts, the VM
+  window shows it starting and App Windows comes back once Guest Tools runs
+  again. Not yet release-verified.
 
 ### Fixed
 

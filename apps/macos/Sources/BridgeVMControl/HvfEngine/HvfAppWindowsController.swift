@@ -38,7 +38,8 @@ protocol HvfAppWindowFactory: AnyObject {
 /// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
 /// a child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
 /// once; at any other the list is asked again, or every `fallbackInterval` until the agent has sent one, never
-/// twice at a time. A guest reset, an agent restart, the run's end or a failed list ends the mode.
+/// twice at a time. An agent restart, the run's end or a failed list ends the mode. A Windows restart (a guest
+/// reset) ends it while Windows starts, in the VM window, and it comes back once Guest Tools runs again.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -91,9 +92,14 @@ final class HvfAppWindowsController {
         session.sendCtl(HvfAppWindows.shellBarHide)
         session.sendCtl(HvfAppWindows.watchOn)
         showVMWindow(false)
-        // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged).
+        // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged): the session
+        // enters the mode again after a restart and drops the wait when the run ends.
         bootObservation = session.$guestBoot.dropFirst().sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.leave() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.leave()
+                self.session?.appWindowsAfterRestart = self
+            }
         }
         requestList()
         return true
@@ -240,6 +246,7 @@ extension HvfDisplayWindowState {
     /// Virtual Machine > Enter/Leave App Windows: the guest desktop takes the VM window's screen.
     func toggleAppWindows() {
         if let active = session.appWindows { active.leave(); return }
+        if session.appWindowsAfterRestart != nil { session.appWindowsAfterRestart = nil; return } // not after the restart
         guard let makeFactory = HvfAppWindowsController.makeFactory, let screen = window?.screen ?? NSScreen.main else { return }
         let desktop = HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScaleFactor,
                                            retina: session.config.retinaResizeSetting)

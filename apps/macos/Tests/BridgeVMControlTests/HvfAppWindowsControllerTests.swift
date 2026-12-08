@@ -492,8 +492,14 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
-    func testGuestResetAgentRestartAndStopLeaveTheMode() throws {
+    /// Windows restarting itself (an update) ends the mode while Windows starts, in the VM window, and the mode comes
+    /// back once Guest Tools runs again; until then the menu offers Leave, which keeps the VM window.
+    func testAWindowsRestartEndsTheModeUntilGuestToolsRunsAgain() throws {
         let rig = try Rig(); defer { rig.clean() }
+        let saved = HvfAppWindowsController.makeFactory
+        defer { HvfAppWindowsController.makeFactory = saved }
+        let factory = rig.factory
+        HvfAppWindowsController.makeFactory = { _ in factory }
         XCTAssertTrue(rig.controller.enter())
         try rig.answer([("42", 0, 0, 640, 480, "Mail")])
         try rig.log(HvfGuestResetRecord.processRecreation + "\n")
@@ -504,21 +510,44 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(rig.input.last, "RESIZE 1280x800")
         XCTAssertFalse(rig.agent.contains("SHELLBAR show"), "no agent to tell until Windows starts again")
         XCTAssertFalse(HvfAppWindowsController.canEnter(rig.session))
+        let state = HvfVirtualMachineMenuState(session: rig.session)
+        XCTAssertTrue(state.appWindowsOn && state.appWindowsAvailable, "Leave while Windows starts")
 
-        try rig.log("BVAGENT SERVICE start t=5\n")
+        let lists = rig.lists.count
+        try rig.log("BVAGENT READY host=test t=4\nBVAGENT SERVICE start t=5\n")
+        XCTAssertTrue(rig.controller.isActive)
+        XCTAssertTrue(rig.session.appWindows === rig.controller)
+        XCTAssertEqual(rig.lists.count, lists + 1)
+        XCTAssertEqual(rig.vmWindow.calls.last?.shown, false)
+        try rig.answer([("43", 0, 0, 640, 480, "Mail")])
+        XCTAssertFalse(try XCTUnwrap(rig.factory.window("43")).closed)
+
+        // The run ending while Windows starts drops the wait.
+        try rig.log(HvfGuestResetRecord.processRecreation + "\n")
+        XCTAssertNotNil(rig.session.appWindowsAfterRestart)
+        rig.session.markStopped()
+        XCTAssertNil(rig.session.appWindowsAfterRestart)
+        XCTAssertFalse(rig.controller.isActive)
+    }
+
+    func testAgentRestartAndStopLeaveTheMode() throws {
+        let rig = try Rig(); defer { rig.clean() }
         var notices: [String] = []
-        let again = rig.makeController()
-        again.onNotice = { notices.append($0) }
-        XCTAssertTrue(again.enter())
+        rig.controller.onNotice = { notices.append($0) }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 0, 0, 640, 480, "Mail")])
         try rig.log("BVAGENT re-READY host=test t=6\n")
-        XCTAssertFalse(again.isActive)
+        XCTAssertFalse(rig.controller.isActive)
+        XCTAssertNil(rig.session.appWindows)
+        XCTAssertTrue(try XCTUnwrap(rig.factory.window("42")).closed)
         XCTAssertEqual(notices, [HvfAppWindows.restartedNotice])
 
-        let third = rig.makeController()
-        XCTAssertTrue(third.enter())
+        let again = rig.makeController()
+        XCTAssertTrue(again.enter())
         rig.session.markStopped()
-        XCTAssertFalse(third.isActive)
+        XCTAssertFalse(again.isActive)
         XCTAssertNil(rig.session.appWindows)
+        XCTAssertNil(rig.session.appWindowsAfterRestart)
     }
 
     func testMenuItemFollowsTheSession() throws {
