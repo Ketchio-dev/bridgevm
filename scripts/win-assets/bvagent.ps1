@@ -1756,6 +1756,8 @@ namespace BridgeVM {
         static extern int DwmGetWindowAttribute(IntPtr hwnd, uint attribute, out int value, int size);
         [DllImport("kernel32.dll")]
         static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int count);
         // Event ranges: SYSTEM_FOREGROUND; SYSTEM_MINIMIZESTART..END; OBJECT_CREATE, DESTROY, SHOW, HIDE;
         // OBJECT_LOCATIONCHANGE, NAMECHANGE; OBJECT_CLOAKED, UNCLOAKED (a Store app shows cloaked first).
         static readonly uint[] Ranges = { 0x0003, 0x0003, 0x0016, 0x0017, 0x8000, 0x8003, 0x800B, 0x800C, 0x8017, 0x8018 };
@@ -1817,9 +1819,27 @@ namespace BridgeVM {
             lock (NoticeGate) { moved.Clear(); changed = false; }
         }
 
+        // The windows a list never has (NativeWindowInventory.SkippedClasses, bv-window-inventory.cs): the
+        // taskbars, the desktop and tooltips. Their changes change no row, and they are frequent: an auto-hidden
+        // taskbar slides in and out, tooltips come and go with the pointer. A foreground change still counts.
+        static readonly string[] Unlisted = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+            "tooltips_class32" };
+        // A window's class name, null when it cannot be read (gone). The contract test substitutes a model.
+        public static Func<IntPtr, string> ClassOf = NativeClass;
+
+        static string NativeClass(IntPtr hwnd) {
+            StringBuilder name = new StringBuilder(257);
+            return GetClassNameW(hwnd, name, name.Capacity) > 0 ? name.ToString() : null;
+        }
+
         // A change to a top-level window: LOCATIONCHANGE moved or resized it, anything else (shown,
         // hidden, gone, foreground, minimized, renamed, cloaked) needs a new list.
         public static void Note(uint ev, IntPtr hwnd) {
+            if (ev != Foreground) {
+                string name;
+                try { name = ClassOf(hwnd); } catch (Exception) { name = null; }
+                if (name != null && Array.IndexOf(Unlisted, name) >= 0) { return; }
+            }
             lock (NoticeGate) {
                 if (ev != LocationChange) { changed = true; }
                 else if (!moved.Contains(hwnd)) {
