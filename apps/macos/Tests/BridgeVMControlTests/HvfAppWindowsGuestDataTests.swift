@@ -136,4 +136,27 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertFalse(rig.controller.isActive)
         XCTAssertEqual(rig.notices, [HvfAppWindows.listFailedNotice])
     }
+
+    /// Notepad is listed again as a popup (an inconsistent row): its Mac window is made again, and so is Save As, owned
+    /// by it, as a child of the new one rather than of the closed one; the new Notepad is stacked behind Word as in
+    /// Windows, and Save As, Windows' foreground window, is key again.
+    func testWindowsOwnedByAWindowMadeAgainFollowIt() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let rows = [("43", 100, 80, 500, 400, "Save As"), ("44", 300, 300, 640, 480, "Word"),
+                    ("42", 0, 0, 640, 480, "Notepad")]
+        try rig.answer(rows, foreground: "43", tokens: ["43": "own=42"])
+        let oldNotepad = try XCTUnwrap(rig.factory.window("42")), oldSaveAs = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertEqual(oldSaveAs.activations, 1)
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer(rows, foreground: "43", tokens: ["43": "own=42", "42": "pop=1"])
+        let notepad = try XCTUnwrap(rig.factory.window("42")), saveAs = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertTrue(oldNotepad.closed && notepad !== oldNotepad, "a popup from the start")
+        XCTAssertTrue(oldSaveAs.closed, "not left on the closed Mac window")
+        XCTAssertTrue(saveAs.owner === notepad, "a child of the new one")
+        XCTAssertEqual(notepad.behind, "44", "behind Word, as in Windows")
+        XCTAssertEqual(saveAs.activations, 1, "Windows' foreground window is key again")
+        rig.controller.leave()
+    }
 }

@@ -200,10 +200,12 @@ final class HvfAppWindowsController {
     private func apply(_ next: [HvfAppWindow]) {
         let changes = HvfAppWindows.changes(from: windows, to: next)
         windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
+        var made: Set<String> = []
         for change in changes {
             switch change {
             case let .open(window):
                 let id = window.id, crop = desktop.crop(for: window)
+                made.insert(id)
                 macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: crop), crop: crop,
                                                     owner: window.owner.flatMap { macWindows[$0] }) {
                     [weak self] action in self?.act(action, on: id)
@@ -215,18 +217,20 @@ final class HvfAppWindowsController {
                 macWindows.removeValue(forKey: id)?.close()
             }
         }
-        // The list is front first. Restack when Windows' order changed, not only when a window opens. Child windows
-        // stay above their owners; an open shell flyout (Start, Search) is listed first, so it stays above them all.
+        // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
+        // was made again in its place (it opens in front). Child windows stay above their owners; an open shell flyout
+        // (Start, Search) is listed first, so it stays above them all.
         let shown = next.filter { !$0.minimized && $0.owner == nil }.map(\.id)
-        if shown != stack {
+        if shown != stack || !made.isDisjoint(with: shown) {
             stack = shown
             let ordered = shown.compactMap { macWindows[$0] }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
         // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
         // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
+        // A foreground window made again is made key again.
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
-        if let front, front != foreground { macWindows[front]?.activate() }
+        if let front, front != foreground || made.contains(front) { macWindows[front]?.activate() }
         foreground = front
     }
 }

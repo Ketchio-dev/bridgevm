@@ -89,16 +89,20 @@ enum HvfAppWindows {
 
     /// What the Mac windows do to follow a new list: close the gone, then open the new and update the moved,
     /// renamed, minimized or restored from back to front (the list is front first), so the front one ends on top.
-    /// Top-level windows go first, so an owned window's owner has its Mac window.
+    /// Top-level windows go first, so an owned window's owner has its Mac window. A window that becomes or stops being
+    /// owned or a popup is made again, and so are the windows it owns, as children of its new Mac window.
     static func changes(from old: [HvfAppWindow], to new: [HvfAppWindow]) -> [HvfAppWindowsChange] {
         let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let listed = Set(new.map(\.id))
         var changes: [HvfAppWindowsChange] = old.filter { !listed.contains($0.id) }.map { .close(id: $0.id) }
         // AppKit moves a child window with its parent; Windows leaves an owned window where it is.
         let moved = Set(new.filter { (before[$0.id]?.guestFrame ?? $0.guestFrame) != $0.guestFrame }.map(\.id))
+        var remade: Set<String> = []
         for window in new.reversed().filter({ $0.owner == nil }) + new.reversed().filter({ $0.owner != nil }) {
             guard let previous = before[window.id] else { changes.append(.open(window)); continue }
-            if previous.owner != window.owner || previous.popup != window.popup {
+            if previous.owner != window.owner || previous.popup != window.popup
+                || window.owner.map(remade.contains) == true {
+                remade.insert(window.id)
                 changes += [.close(id: window.id), .open(window)] // a child or a popup from the start
             } else if previous != window || window.owner.map(moved.contains) == true {
                 changes.append(.update(window))
