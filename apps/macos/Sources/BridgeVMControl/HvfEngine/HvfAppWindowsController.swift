@@ -11,8 +11,8 @@ enum HvfAppWindowAction: Equatable { case becameKey, close, miniaturize, deminia
 /// One Mac window showing one guest window. Its close button only reports `.close`; it closes when told.
 @MainActor
 protocol HvfAppMacWindow: AnyObject {
-    /// The guest window moved, was renamed, minimized or restored.
-    func update(_ window: HvfAppWindow, frame: CGRect)
+    /// The guest window moved, was resized, renamed, minimized or restored.
+    func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect)
     /// Directly behind `other`, so the Mac stacks the app windows as Windows does: with each guest window over the
     /// same spot of the screen, the part another guest window covers is covered on the Mac too.
     func order(behind other: any HvfAppMacWindow)
@@ -25,10 +25,12 @@ protocol HvfAppMacWindow: AnyObject {
 /// Makes the Mac windows of App Windows: in the app an NSWindow with a crop view of the session's frames, in tests a fake.
 @MainActor
 protocol HvfAppWindowFactory: AnyObject {
-    /// A window at `frame` (Mac screen points) showing `window.guestFrame` of the guest desktop, not on screen while
-    /// `window.minimized`. An owned window or popup is a child of its `owner`'s Mac window: above it, and moving and
-    /// hiding with it. It reports what the user does through `act`.
-    func makeWindow(for window: HvfAppWindow, frame: CGRect, owner: (any HvfAppMacWindow)?,
+    /// A window at `frame` (Mac screen points) showing `crop` of the guest desktop (HvfAppWindowsDesktop.crop), not on
+    /// screen while `window.minimized`. Only `window.guestFrame` is opaque; the rest of the crop, Windows' invisible
+    /// resize border, is see-through and still takes the pointer, so Windows resizes the window from there. An owned
+    /// window or popup is a child of its `owner`'s Mac window: above it, and moving and hiding with it. It reports what
+    /// the user does through `act`.
+    func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
                     act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow
 }
 
@@ -157,12 +159,13 @@ final class HvfAppWindowsController {
 
     /// Windows only moved or resized windows shown here: their Mac windows and crops follow without a list (owned
     /// windows too, through `apply`). False for anything else, a window not shown or minimized here included.
-    private func move(_ moves: [(id: String, frame: CGRect)]) -> Bool {
+    private func move(_ moves: [(id: String, frame: CGRect, outer: CGRect)]) -> Bool {
         guard !moves.isEmpty else { return false }
         var next = windows
         for move in moves {
             guard let index = next.firstIndex(where: { $0.id == move.id && !$0.minimized }) else { return false }
             next[index].guestFrame = move.frame
+            next[index].outerFrame = move.outer
         }
         apply(HvfAppWindows.shown(next))
         return true
@@ -195,13 +198,14 @@ final class HvfAppWindowsController {
         for change in changes {
             switch change {
             case let .open(window):
-                let id = window.id
-                macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: window.guestFrame),
+                let id = window.id, crop = desktop.crop(for: window)
+                macWindows[id] = factory.makeWindow(for: window, frame: desktop.macFrame(for: crop), crop: crop,
                                                     owner: window.owner.flatMap { macWindows[$0] }) {
                     [weak self] action in self?.act(action, on: id)
                 }
             case let .update(window):
-                macWindows[window.id]?.update(window, frame: desktop.macFrame(for: window.guestFrame))
+                let crop = desktop.crop(for: window)
+                macWindows[window.id]?.update(window, frame: desktop.macFrame(for: crop), crop: crop)
             case let .close(id):
                 macWindows.removeValue(forKey: id)?.close()
             }

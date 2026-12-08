@@ -9,16 +9,20 @@ final class HvfAppWindowsControllerTests: XCTestCase {
     private final class FakeWindow: HvfAppMacWindow {
         var window: HvfAppWindow
         var frame: CGRect
+        var crop: CGRect
         let owner: FakeWindow? // the window it is a child of
         var closed = false
         var behind: String? // the window it was last ordered behind
         var activations = 0
         var updates = 0
         let act: @MainActor (HvfAppWindowAction) -> Void
-        init(window: HvfAppWindow, frame: CGRect, owner: FakeWindow?, act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
-            self.window = window; self.frame = frame; self.owner = owner; self.act = act
+        init(window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: FakeWindow?,
+             act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
+            self.window = window; self.frame = frame; self.crop = crop; self.owner = owner; self.act = act
         }
-        func update(_ window: HvfAppWindow, frame: CGRect) { self.window = window; self.frame = frame; updates += 1 }
+        func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) {
+            self.window = window; self.frame = frame; self.crop = crop; updates += 1
+        }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
         func activate() { activations += 1 }
         func close() { closed = true }
@@ -26,9 +30,9 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
     private final class FakeFactory: HvfAppWindowFactory {
         var made: [FakeWindow] = []
-        func makeWindow(for window: HvfAppWindow, frame: CGRect, owner: (any HvfAppMacWindow)?,
+        func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
                         act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
-            let fake = FakeWindow(window: window, frame: frame, owner: owner as? FakeWindow, act: act)
+            let fake = FakeWindow(window: window, frame: frame, crop: crop, owner: owner as? FakeWindow, act: act)
             made.append(fake)
             return fake
         }
@@ -230,6 +234,32 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.answer([("43", 700, 100, 300, 150, "Find"), ("42", 10, 20, 300, 200, "Notepad")], tokens: ["43": "own=42"])
         try rig.log("BVAGENT WINCHANGED at=3 move=99,0,0,100,100\n")
         XCTAssertEqual(rig.lists.count, 3, "a window not shown here is listed")
+        rig.controller.leave()
+    }
+
+    /// Windows resizes a window from an invisible border around its visible frame (`outer=`): the Mac window and its
+    /// crop take that border in, cut to the desktop, and the visible frame inside it is what the Mac window shows opaque.
+    func testTheMacWindowTakesInWindowsResizeBorder() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("43", 0, 0, 1440, 875, "Word"), ("42", 100, 20, 640, 480, "Notepad")],
+                       tokens: ["42": "outer=93,20,654,487", "43": "outer=-8,-8,1456,891"])
+        let notepad = try XCTUnwrap(rig.factory.window("42")), word = try XCTUnwrap(rig.factory.window("43"))
+        XCTAssertEqual(notepad.crop, CGRect(x: 93, y: 20, width: 654, height: 487), "the crop is the window rect")
+        XCTAssertEqual(notepad.frame, CGRect(x: 93, y: 368, width: 654, height: 487), "so is the Mac window")
+        XCTAssertEqual(notepad.window.guestFrame, CGRect(x: 100, y: 20, width: 640, height: 480),
+                       "the visible frame: 7 px of border left, right and below it, none above")
+        XCTAssertEqual(word.crop, CGRect(x: 0, y: 0, width: 1440, height: 875), "maximized: cut to the desktop")
+        XCTAssertEqual(word.frame, CGRect(x: 0, y: 0, width: 1440, height: 875))
+
+        try rig.log("BVAGENT WINCHANGED at=1 move=42,50,20,700,500 outer=42,43,20,714,507\n")
+        XCTAssertEqual(rig.lists.count, 1, "a resize needs no list")
+        XCTAssertEqual(notepad.crop, CGRect(x: 43, y: 20, width: 714, height: 507))
+        XCTAssertEqual(notepad.frame, CGRect(x: 43, y: 348, width: 714, height: 507))
+        XCTAssertEqual(notepad.window.guestFrame, CGRect(x: 50, y: 20, width: 700, height: 500))
+        try rig.log("BVAGENT WINCHANGED at=2 move=42,-20,20,700,500 outer=42,-27,20,714,507\n")
+        XCTAssertEqual(notepad.crop, CGRect(x: -20, y: 20, width: 707, height: 507),
+                       "dragged past the desktop's left edge: the visible frame whole, the border on the desktop")
         rig.controller.leave()
     }
 

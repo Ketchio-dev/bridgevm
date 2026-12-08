@@ -157,6 +157,49 @@ final class HvfFramebufferCropTests: XCTestCase, HvfLegacyPasteFixture {
         }
     }
 
+    /// Windows' invisible resize border around an app window's visible frame is in the crop: the view masks it out and
+    /// the window lets it be see-through, yet takes the clicks there, which reach the guest pixels under them, and the
+    /// guest's cursor (Windows' resize arrows) shows there.
+    func testTheResizeBorderIsSeeThroughButTakesThePointer() throws {
+        try withFrame { session, _ in
+            // Crop 20,10 60x40 of the 200x100 frame around the visible 27,10 46x33: 7 px of border left, right and
+            // below it. The window is 120x80 points: two per guest pixel.
+            let view = FBLayerView(session: session, crop: CGRect(x: 20, y: 10, width: 60, height: 40))
+            view.visibleFrame = CGRect(x: 27, y: 10, width: 46, height: 33)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: .borderless,
+                                  backing: .buffered, defer: true)
+            HvfAppMacNSWindow.showResizeBorder(window)
+            window.contentView = view
+            defer { window.contentView = nil; view.teardown() }
+            XCTAssertFalse(window.isOpaque)
+            XCTAssertEqual(window.backgroundColor, .clear)
+            // Its default too: the getter cannot tell that showResizeBorder set it, as AppKit's click-through needs.
+            XCTAssertFalse(window.ignoresMouseEvents)
+            XCTAssertTrue(window.hasShadow)
+            XCTAssertEqual(view.layer?.mask?.frame, CGRect(x: 14, y: 0, width: 92, height: 66), "only the visible frame")
+            view.visibleFrame = view.crop
+            XCTAssertNil(view.layer?.mask, "no border, no mask")
+            view.visibleFrame = CGRect(x: 27, y: 10, width: 46, height: 33)
+            XCTAssertEqual(view.layer?.mask?.frame, CGRect(x: 14, y: 0, width: 92, height: 66))
+
+            view.refreshFrame(at: 0)
+            let border = CGPoint(x: 4, y: 40) // guest pixel (22, 30), left of the visible frame
+            for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: border, modifierFlags: [], timestamp: 1,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                type == .leftMouseDown ? view.mouseDown(with: event) : view.mouseUp(with: event)
+            }
+            let input = try String(contentsOf: URL(fileURLWithPath: session.config.evidenceDir)
+                .appendingPathComponent("input.ctl"), encoding: .utf8)
+            XCTAssertEqual(input, "POINTER press:3604x9830\nPOINTER release:3604x9830\n")
+            let fit = HvfDisplayFit(viewSize: view.bounds.size, imageSize: CGSize(width: 200, height: 100), crop: view.crop)
+            let cursor = HvfGuestCursorState(serial: 1, visible: true, shapeThisBoot: true, x: 22, y: 30, hotX: 0, hotY: 0,
+                                             width: 32, height: 32)
+            XCTAssertTrue(HvfGuestCursorPresentation.decide(cursor: cursor, keyWindow: true, pointer: border, fit: fit,
+                                                            imageSize: CGSize(width: 200, height: 100)).macCursor)
+        }
+    }
+
     func testACropViewInAVisibleWindowSendsNoDisplaySize() throws {
         final class Window: NSWindow {
             override var isVisible: Bool { true }

@@ -26,19 +26,34 @@ enum HvfAppWindows {
     }
 
     /// The windows a WINCHANGED says only moved or resized: `move=<hwnd>,<x>,<y>,<w>,<h>` each, in WINLIST rows'
-    /// units, read by the agent just before it wrote the notice. Empty for a plain WINCHANGED (anything else
-    /// changed: the windows are listed again) and when a move token does not read; other tokens are ignored.
-    static func moves(in raw: String) -> [(id: String, frame: CGRect)] {
+    /// units, read by the agent just before it wrote the notice, with the window rect of its
+    /// `outer=<hwnd>,<x>,<y>,<w>,<h>` (as WINLIST's `outer=`; the frame without one, or one that does not read).
+    /// Empty for a plain WINCHANGED (anything else changed: the windows are listed again) and when a move token
+    /// does not read; other tokens are ignored.
+    static func moves(in raw: String) -> [(id: String, frame: CGRect, outer: CGRect)] {
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         var moves: [(id: String, frame: CGRect)] = []
-        for token in line.split(separator: " ").dropFirst(2) where token.hasPrefix("move=") {
+        var outers: [String: Substring] = [:]
+        for token in line.split(separator: " ").dropFirst(2) {
+            if token.hasPrefix("outer=") {
+                let value = token.dropFirst(6)
+                if let comma = value.firstIndex(of: ","),
+                   let id = HvfGuestWindowValidation.handle(String(value[..<comma])) {
+                    outers[id] = value[value.index(after: comma)...]
+                }
+                continue
+            }
+            guard token.hasPrefix("move=") else { continue }
             let fields = token.dropFirst(5).split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             guard fields.count == 5, let id = HvfGuestWindowValidation.handle(fields[0]),
                   let x = Int(fields[1]), let y = Int(fields[2]), let width = Int(fields[3]), let height = Int(fields[4]),
                   HvfGuestWindowValidation.bounds(x: x, y: y, width: width, height: height) else { return [] }
             moves.append((id, CGRect(x: x, y: y, width: width, height: height)))
         }
-        return moves
+        return moves.map { move in
+            let outer = outers[move.id].flatMap { HvfGuestWindowValidation.outer($0, around: move.frame) }
+            return (move.id, move.frame, outer ?? move.frame)
+        }
     }
 
     /// A new guest agent: the old one's taskbar and watch state is gone (as HvfWindowInventoryRequest reads it).
@@ -96,8 +111,11 @@ enum HvfAppWindows {
 /// One guest app window as App Windows shows it.
 struct HvfAppWindow: Equatable {
     let id: String // the hwnd, as the verbs name it
-    /// Guest desktop pixels, origin at the desktop's top left.
+    /// The visible frame, in guest desktop pixels, origin at the desktop's top left.
     var guestFrame: CGRect
+    /// Windows' window rect (`outer=`): the visible frame with the invisible border around it that Windows resizes the
+    /// window from; the visible frame when the row has none.
+    var outerFrame: CGRect
     var title: String
     /// Not on screen on the Mac (miniaturized, so its Dock tile restores it).
     var minimized: Bool
@@ -110,9 +128,10 @@ struct HvfAppWindow: Equatable {
     var popup: Bool
 
     init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
-         owner: String? = nil, popup: Bool = false) {
+         owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil) {
         self.id = id
         self.guestFrame = guestFrame
+        self.outerFrame = outerFrame ?? guestFrame
         self.title = title
         self.minimized = minimized
         self.foreground = foreground
@@ -124,7 +143,7 @@ struct HvfAppWindow: Equatable {
     init(_ record: GuestWindowRecord) {
         self.init(id: record.id, guestFrame: CGRect(x: record.x, y: record.y, width: record.width, height: record.height),
                   title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
-                  foreground: record.isForeground, owner: record.owner, popup: record.isPopup)
+                  foreground: record.isForeground, owner: record.owner, popup: record.isPopup, outerFrame: record.outer)
     }
 }
 
@@ -148,6 +167,13 @@ struct HvfAppWindowsDesktop: Equatable {
         self.backingScale = backingScale
         let size = HvfDisplayResizeRequest.size(for: .init(points: visibleFrame.size, scale: backingScale), retina: retina)
         pixels = size.map { CGSize(width: $0.width, height: $0.height) } ?? visibleFrame.size
+    }
+
+    /// The part of the guest desktop a window's Mac window shows, in guest pixels: its outer frame, so the pointer
+    /// reaches Windows' resize border, cut to the desktop (a maximized window's reaches past every edge), but never
+    /// less than the visible frame, which a window dragged partly off the desktop still shows whole.
+    func crop(for window: HvfAppWindow) -> CGRect {
+        window.outerFrame.intersection(CGRect(origin: .zero, size: pixels)).union(window.guestFrame)
     }
 
     /// Where a guest rect is on the Mac, in screen points: y flips, and a desktop the guest's mode limits clamped
