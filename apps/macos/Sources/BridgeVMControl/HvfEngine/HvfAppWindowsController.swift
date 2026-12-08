@@ -34,8 +34,9 @@ protocol HvfAppWindowFactory: AnyObject {
 
 /// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
 /// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as
-/// a child of its owner's. The list is asked again at each WINCHANGED, or every `fallbackInterval` until the agent
-/// has sent one, never twice at a time. A guest reset, an agent restart, the run's end or a failed list ends the mode.
+/// a child of its owner's. A WINCHANGED that only moves shown windows (`move=` tokens) moves their Mac windows at
+/// once; at any other the list is asked again, or every `fallbackInterval` until the agent has sent one, never
+/// twice at a time. A guest reset, an agent restart, the run's end or a failed list ends the mode.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -124,24 +125,47 @@ final class HvfAppWindowsController {
     func consume(_ lines: [String]) {
         guard isActive, let session else { return }
         if lines.contains(where: HvfAppWindows.agentRestarted) { leave(notice: HvfAppWindows.restartedNotice); return }
-        if lines.contains(where: HvfAppWindows.isChangedNotice) {
-            watchSeen = true
-            listAgain = true
-        }
         let now = session.guestNow()
-        if let result = pending?.consume(lines: lines, now: now) {
-            pending = nil
-            nextFallback = now.addingTimeInterval(Self.fallbackInterval)
-            switch result {
-            case let .success(records):
-                apply(HvfAppWindows.shown(records))
-            case let .failure(error):
-                NSLog("App windows list failed: %@", String(describing: error))
-                leave(notice: HvfAppWindows.listFailedNotice)
-                return
-            }
+        // In run.log's order: the agent reads a move's frame as it writes the notice, so a move before the list's
+        // reply is older than the list, and one after it newer.
+        var from = 0
+        for (index, line) in lines.enumerated() where HvfAppWindows.isChangedNotice(line) {
+            guard listed(lines[from..<index], now: now) else { return }
+            from = index + 1
+            watchSeen = true
+            if !move(HvfAppWindows.moves(in: line)) { listAgain = true }
         }
+        guard listed(lines[from...], now: now) else { return }
         if pending == nil, listAgain || (!watchSeen && now >= nextFallback) { requestList() }
+    }
+
+    /// Applies the list under way if `lines` end it; false when it failed and the mode ended.
+    private func listed(_ lines: ArraySlice<String>, now: Date) -> Bool {
+        guard let result = pending?.consume(lines: Array(lines), now: now) else { return true }
+        pending = nil
+        nextFallback = now.addingTimeInterval(Self.fallbackInterval)
+        switch result {
+        case let .success(records):
+            apply(HvfAppWindows.shown(records))
+            return true
+        case let .failure(error):
+            NSLog("App windows list failed: %@", String(describing: error))
+            leave(notice: HvfAppWindows.listFailedNotice)
+            return false
+        }
+    }
+
+    /// Windows only moved or resized windows shown here: their Mac windows and crops follow without a list (owned
+    /// windows too, through `apply`). False for anything else, a window not shown or minimized here included.
+    private func move(_ moves: [(id: String, frame: CGRect)]) -> Bool {
+        guard !moves.isEmpty else { return false }
+        var next = windows
+        for move in moves {
+            guard let index = next.firstIndex(where: { $0.id == move.id && !$0.minimized }) else { return false }
+            next[index].guestFrame = move.frame
+        }
+        apply(HvfAppWindows.shown(next))
+        return true
     }
 
     /// From a Mac window, through the factory's `act`.
