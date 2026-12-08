@@ -81,16 +81,18 @@ $centerLine = 'WIN 42 7 -10 20 300 180 b25l fg=1 exe=' + (& $b64 'ShellExperienc
 if (($withToast -join '|') -cne (@($toastLine, $centerLine, 'WIN 43 7 -10 20 300 180 b25l') -join '|')) {
     throw ('A shown notification is not a first pop=1 row, or another shell window was added: ' + ($withToast -join ' | '))
 }
-# The clipboard history and emoji panel (Win+V, Win+.) are the shell's untitled ApplicationFrameWindow in its window
-# bands, shown beside the caret while Notepad keeps the keys (seen live): read as Flyout, listed first the same way.
-# Another explorer.exe window that is not one adds nothing.
+# The clipboard history and emoji panel (Win+V, Win+.), the shell's untitled ApplicationFrameWindow, and the snap
+# layouts (a PopupHost) are shown while Notepad keeps the keys, in the shell's window bands (seen live): read as
+# Flyout, listed first the same way, in the shell's order. Another explorer.exe window that is not one adds nothing.
 $panel = New-NativeRow '328322'; $panel.Title = 'ApplicationFrameWindow'; $panel.Exe = 'explorer.exe'; $panel.Flyout = $true
+$layouts = New-NativeRow '66486'; $layouts.Title = 'PopupHost'; $layouts.Exe = 'explorer.exe'; $layouts.Flyout = $true
 $explorer = New-NativeRow '65802'; $explorer.Title = 'ApplicationManager_ImmersiveShellWindow'; $explorer.Exe = 'explorer.exe'
 $withPanel = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithNotifications(
-    [BridgeVM.InventoryWindow[]]@(New-NativeRow '43'), [BridgeVM.InventoryWindow[]]@($explorer, $panel))))
+    [BridgeVM.InventoryWindow[]]@(New-NativeRow '43'), [BridgeVM.InventoryWindow[]]@($explorer, $panel, $layouts))))
 $panelLine = 'WIN 328322 7 -10 20 300 180 ' + (& $b64 'ApplicationFrameWindow') + ' exe=' + (& $b64 'explorer.exe') + ' pop=1'
-if (($withPanel -join '|') -cne (@($panelLine, 'WIN 43 7 -10 20 300 180 b25l') -join '|')) {
-    throw ('A shown input flyout is not a first pop=1 row, or another explorer window was added: ' + ($withPanel -join ' | '))
+$layoutsLine = 'WIN 66486 7 -10 20 300 180 ' + (& $b64 'PopupHost') + ' exe=' + (& $b64 'explorer.exe') + ' pop=1'
+if (($withPanel -join '|') -cne (@($panelLine, $layoutsLine, 'WIN 43 7 -10 20 300 180 b25l') -join '|')) {
+    throw ('A shown shell flyout is not a first pop=1 row, or another explorer window was added: ' + ($withPanel -join ' | '))
 }
 $full = [BridgeVM.InventoryWindow[]]@(1..4096 | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
 $fullShown = @([BridgeVM.NativeWindowInventory]::WithNotifications($full, [BridgeVM.InventoryWindow[]]@($toast)))

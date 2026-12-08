@@ -34,10 +34,11 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
-- In App Windows, the clipboard history and emoji panel (Win+V, Win+.) showed
-  only inside the app windows they overlapped. They now show whole, as a
-  window of their own beside the text you type. The fix arrives with the Guest
-  Tools update BridgeVM installs when Windows starts.
+- In App Windows, the clipboard history and emoji panel (Win+V, Win+.) and the
+  snap layouts over a window's maximize button showed only inside the app
+  windows they overlapped. They now show whole, as windows of their own. The
+  fix arrives with the Guest Tools update BridgeVM installs when Windows
+  starts.
 - Typing into Windows paused for about 20 seconds, and keys typed meanwhile
   could be lost, when another Windows window opened or closed while you typed.
   Guest Tools now types the text the older way when Windows does not take it

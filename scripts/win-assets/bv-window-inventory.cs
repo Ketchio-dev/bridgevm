@@ -94,10 +94,14 @@ namespace BridgeVM {
         private const int Style = -16, ExStyle = -20, Caption = 0x00C00000, ToolWindow = 0x80, AppWindow = 0x40000;
         // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
         private const string ShellWindowClass = "Windows.UI.Core.CoreWindow", NotificationHost = "ShellExperienceHost.exe";
-        // The clipboard history and emoji panel (Win+V, Win+.): an untitled ApplicationFrameWindow of the shell (an
-        // app's own is ApplicationFrameHost's) in its window bands, beside the caret, while the app keeps the keys
-        // (seen live: explorer.exe, 360x400, WS_EX_NOACTIVATE).
-        private const string FlyoutFrameClass = "ApplicationFrameWindow", FlyoutHost = "explorer.exe";
+        // The shell's flyouts that never take the keys (WS_EX_NOACTIVATE), shown while the app keeps them, seen live:
+        // the clipboard history and emoji panel (Win+V, Win+.), an untitled ApplicationFrameWindow (an app's own is
+        // ApplicationFrameHost's) beside the caret, 360x400; the snap layouts under a maximize button the pointer
+        // rests on, a PopupHost. Both explorer.exe's, in its window bands. Not its light-dismiss overlay over the
+        // whole screen, also WS_EX_NOACTIVATE.
+        private static readonly string[] FlyoutClasses = { "ApplicationFrameWindow", "Xaml_WindowedPopupClass" };
+        private const string FlyoutHost = "explorer.exe";
+        private const int NoActivate = 0x08000000;
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32" };
 
@@ -207,18 +211,22 @@ namespace BridgeVM {
         }
 
         // The shell's own windows that are shown, in Windows' order. They are CoreWindows in the shell's window bands,
-        // which EnumWindows leaves out, and Windows cloaks them while they are closed; then the shell's input flyouts
-        // (FlyoutFrameClass), as Flyout. Bounded like the walk.
+        // which EnumWindows leaves out, and Windows cloaks them while they are closed; then the shell's flyouts
+        // (FlyoutClasses), as Flyout. Bounded like the walk.
         private static List<InventoryWindow> ReadShellWindows(Dictionary<uint, string> names) {
             var rows = new List<InventoryWindow>();
-            foreach (string className in new[] { ShellWindowClass, FlyoutFrameClass }) {
+            var classes = new List<string> { ShellWindowClass };
+            classes.AddRange(FlyoutClasses);
+            foreach (string className in classes) {
+                bool flyout = className != ShellWindowClass;
                 IntPtr hwnd = IntPtr.Zero;
                 for (int visits = 0; visits < MaxVisits; visits++) {
                     hwnd = FindWindowExW(IntPtr.Zero, hwnd, className, null);
                     if (hwnd == IntPtr.Zero) break;
+                    if (flyout && (GetWindowLong(hwnd, ExStyle) & NoActivate) == 0) continue;
                     InventoryWindow row = ReadShown(hwnd, names);
                     if (row == null) continue;
-                    if (className == FlyoutFrameClass) {
+                    if (flyout) {
                         if (!String.Equals(row.Exe, FlyoutHost, StringComparison.OrdinalIgnoreCase)) continue;
                         row.Flyout = true;
                     }
