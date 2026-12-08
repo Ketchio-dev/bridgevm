@@ -65,6 +65,8 @@ namespace BridgeVM {
         private static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll")]
         private static extern IntPtr GetDesktopWindow();
         [DllImport("user32.dll")]
@@ -87,6 +89,7 @@ namespace BridgeVM {
         private const uint FrameBounds = 9, Cloaked = 14, Owner = 4;
         private const int Style = -16, ExStyle = -20, Caption = 0x00C00000, ToolWindow = 0x80, AppWindow = 0x40000;
         // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
+        private const string ShellWindowClass = "Windows.UI.Core.CoreWindow", NotificationHost = "ShellExperienceHost.exe";
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32" };
 
@@ -161,9 +164,9 @@ namespace BridgeVM {
             return new Candidate { Row = row, Hwnd = hwnd, Thread = thread, App = app };
         }
 
-        // The foreground window as a row: visible, not cloaked and with a frame, else null. Its title is its text,
-        // or its class name.
-        private static InventoryWindow ReadForeground(IntPtr hwnd, Dictionary<uint, string> names) {
+        // A window as a row: visible, not cloaked and with a frame, else null. Its title is its text, or its class
+        // name.
+        private static InventoryWindow ReadShown(IntPtr hwnd, Dictionary<uint, string> names) {
             if (hwnd.ToInt64() <= 0 || !IsWindowVisible(hwnd)) return null;
             int cloaked;
             if (DwmGetWindowAttribute(hwnd, Cloaked, out cloaked, 4) == 0 && cloaked != 0) return null;
@@ -181,8 +184,28 @@ namespace BridgeVM {
                 title = name.Length > 0 ? CleanTitle(name) : "window";
             }
             return new InventoryWindow { Handle = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
-                X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title, Foreground = true,
+                X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title,
                 Exe = ExeName(pid, names) };
+        }
+
+        private static InventoryWindow ReadForeground(IntPtr hwnd, Dictionary<uint, string> names) {
+            InventoryWindow row = ReadShown(hwnd, names);
+            if (row != null) row.Foreground = true;
+            return row;
+        }
+
+        // The shell's own windows that are shown, in Windows' order. They are CoreWindows in the shell's window bands,
+        // which EnumWindows leaves out, and Windows cloaks them while they are closed. Bounded like the walk.
+        private static List<InventoryWindow> ReadShellWindows(Dictionary<uint, string> names) {
+            var rows = new List<InventoryWindow>();
+            IntPtr hwnd = IntPtr.Zero;
+            for (int visits = 0; visits < MaxVisits; visits++) {
+                hwnd = FindWindowExW(IntPtr.Zero, hwnd, ShellWindowClass, null);
+                if (hwnd == IntPtr.Zero) break;
+                InventoryWindow row = ReadShown(hwnd, names);
+                if (row != null) rows.Add(row);
+            }
+            return rows;
         }
 
         private static string ClassName(IntPtr hwnd) {
@@ -217,6 +240,28 @@ namespace BridgeVM {
             foreground.Owner = null;
             foreground.Popup = true;
             var all = new List<InventoryWindow> { foreground };
+            all.AddRange(rows);
+            return all.ToArray();
+        }
+
+        // The rows with the shown notifications (toasts) the list does not have first, as popups of no app window
+        // (pop=1 without own=, shown over the app windows and never key), while the list has room (MaxRows); else the
+        // rows as they are. A notification shows where Windows shows it, and a click on it reaches it. Only the
+        // notification host's windows: the other shell windows show only while they have the keys, as the foreground
+        // row, and Start's own window, over the whole screen and see-through around the menu, is still shown for a
+        // moment after Start gives the keys back.
+        public static InventoryWindow[] WithNotifications(InventoryWindow[] rows, IList<InventoryWindow> shell) {
+            var listed = new HashSet<string>();
+            foreach (InventoryWindow row in rows) listed.Add(row.Handle);
+            var all = new List<InventoryWindow>();
+            foreach (InventoryWindow window in shell) {
+                if (rows.Length + all.Count >= MaxRows || !String.Equals(window.Exe, NotificationHost, StringComparison.OrdinalIgnoreCase)
+                    || !listed.Add(window.Handle)) continue;
+                window.Owner = null;
+                window.Popup = true;
+                all.Add(window);
+            }
+            if (all.Count == 0) return rows;
             all.AddRange(rows);
             return all.ToArray();
         }
@@ -313,8 +358,8 @@ namespace BridgeVM {
             if (!complete) throw new Win32Exception(nativeError);
             // Cooperative bound; an enclosing process deadline still owns a stuck native call.
             if (clock.ElapsedMilliseconds >= MaxMillis) throw new InvalidOperationException("window enumeration time limit");
-            return WithOtherDesktop(WithForeground(Belonging(candidates), ReadForeground(foreground, names), ClassName(foreground)),
-                ReadOtherDesktop());
+            InventoryWindow[] rows = WithForeground(Belonging(candidates), ReadForeground(foreground, names), ClassName(foreground));
+            return WithOtherDesktop(WithNotifications(rows, ReadShellWindows(names)), ReadOtherDesktop());
         }
     }
 }

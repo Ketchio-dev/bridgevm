@@ -12,15 +12,15 @@ All notable changes to BridgeVM are documented in this file.
   Windows draws each window's title bar and borders, so you move, resize,
   minimize and close windows there; the Mac windows follow, in Windows' order.
   ⌘\` and the **Window** menu switch between them, dialogs and menus open
-  above their windows, and Start, Search and Quick Settings open above the
-  others. Whatever window Windows has in front gets a Mac window too, such as
-  the Windows Update restart prompt or Edge's first-run page, and while Windows
-  shows a UAC prompt or the Ctrl+Alt+Delete screen, the whole Windows screen
-  shows above the app windows; a UAC request waiting in the hidden taskbar
-  opens from the **Window** menu. While it is on, the Windows taskbar is hidden
-  and set to auto-hide so maximized windows reach the Dock; leaving App
-  Windows, or the next start of Guest Tools, sets it back. Not yet
-  release-verified.
+  above their windows, Start, Search and Quick Settings open above the others,
+  and Windows notifications show in the corner. Whatever window Windows has in
+  front gets a Mac window too, such as the Windows Update restart prompt or
+  Edge's first-run page, and while Windows shows a UAC prompt or the
+  Ctrl+Alt+Delete screen, the whole Windows screen shows above the app
+  windows; a UAC request waiting in the hidden taskbar opens from the
+  **Window** menu. While it is on, the Windows taskbar is hidden and set to
+  auto-hide so maximized windows reach the Dock; leaving App Windows, or the
+  next start of Guest Tools, sets it back. Not yet release-verified.
 
 ### Fixed
 

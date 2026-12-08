@@ -64,6 +64,26 @@ if ($shown.Count -ne 2 -or $shown[0] -cnotmatch '^WIN 65548 7 -10 20 300 180 \S+
 if (@(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithOtherDesktop($one, $null))).Count -ne 1) { throw 'No other desktop added a row' }
 $full = [BridgeVM.InventoryWindow[]]@(1..4096 | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
 if (@([BridgeVM.NativeWindowInventory]::WithOtherDesktop($full, $screen)).Count -ne 4096) { throw 'Another desktop overfilled a full list' }
+# A notification (toast) is a shown shell CoreWindow (ShellExperienceHost) in a window band EnumWindows leaves out, and
+# not the foreground window (seen live): one the list lacks goes first as a popup of no app window; one already
+# listed, or a full list, adds nothing. Another shell window adds nothing: Start's own window, over the whole screen,
+# is still shown for a moment after Notepad has the keys again (seen live: a full-screen Mac window for ~240 ms).
+$toast = New-NativeRow '131548'; $toast.Title = 'New notification'; $toast.Exe = 'ShellExperienceHost.exe'
+$listedCenter = New-NativeRow '42'; $listedCenter.Foreground = $true; $listedCenter.Popup = $true; $listedCenter.Exe = 'ShellExperienceHost.exe'
+$startScreen = New-NativeRow '65918'; $startScreen.Title = 'Start'; $startScreen.Width = 1920; $startScreen.Height = 936
+$startScreen.Exe = 'StartMenuExperienceHost.exe'
+$rows = [BridgeVM.InventoryWindow[]]@($listedCenter, (New-NativeRow '43'))
+$withToast = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithNotifications($rows,
+    [BridgeVM.InventoryWindow[]]@($startScreen, $toast, $listedCenter))))
+$b64 = { param($text) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text)) }
+$toastLine = 'WIN 131548 7 -10 20 300 180 ' + (& $b64 'New notification') + ' exe=' + (& $b64 'ShellExperienceHost.exe') + ' pop=1'
+$centerLine = 'WIN 42 7 -10 20 300 180 b25l fg=1 exe=' + (& $b64 'ShellExperienceHost.exe') + ' pop=1'
+if (($withToast -join '|') -cne (@($toastLine, $centerLine, 'WIN 43 7 -10 20 300 180 b25l') -join '|')) {
+    throw ('A shown notification is not a first pop=1 row, or another shell window was added: ' + ($withToast -join ' | '))
+}
+$full = [BridgeVM.InventoryWindow[]]@(1..4096 | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
+$fullShown = @([BridgeVM.NativeWindowInventory]::WithNotifications($full, [BridgeVM.InventoryWindow[]]@($toast)))
+if ($fullShown.Count -ne 4096 -or $fullShown[0].Handle -cne '1001') { throw 'A notification overfilled a full list' }
 # A list at MaxRows (4096, as the formatter and the host count) has no room for the flyout: it is left out rather than
 # the whole list refused. One row fewer has room.
 $open = New-NativeRow '50'; $open.Foreground = $true; $open.Exe = 'StartMenuExperienceHost.exe'
