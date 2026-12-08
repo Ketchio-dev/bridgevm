@@ -49,6 +49,15 @@ foreach ($case in @(@('51', 'notepad.exe'), @('51', $null), @('42', 'StartMenuEx
         throw ('A non-shell or already listed foreground window changed the rows: ' + ($case -join ' '))
     }
 }
+$first.OuterX = -10; $first.OuterY = 20; $first.OuterWidth = 300; $first.OuterHeight = 180
+if (@(ConvertTo-BvWindowInventoryLines -Rows @($first))[0] -cne 'WIN 42 7 -10 20 300 180 b25l') {
+    throw 'A window rect equal to the visible frame changed the row'
+}
+$first.OuterX = -17; $first.OuterWidth = 314; $first.OuterHeight = 187
+$bordered = @(ConvertTo-BvWindowInventoryLines -Rows @($first))[0]
+if ($bordered -cne 'WIN 42 7 -10 20 300 180 b25l outer=-17,20,314,187') {
+    throw "Shipped native window rect fields do not match the outer= wire token: $bordered"
+}
 foreach ($field in @('Width', 'Height')) {
     $bad = New-NativeRow '44'; $bad.$field = 0
     $seen = [Collections.Generic.List[string]]::new()

@@ -95,6 +95,10 @@ namespace BridgeVM {
         [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [StructLayout(LayoutKind.Sequential)] public struct BvRect { public int Left, Top, Right, Bottom; }
 
+        // SWP_NOZORDER(0x4) | SWP_NOACTIVATE(0x10) | SWP_ASYNCWINDOWPOS(0x4000): posted to the window's thread,
+        // so an app that hangs cannot stall the agent's command loop.
+        public const uint SetBoundsFlags = 0x4014;
+
         // WINBOUNDS: x y w h are the visible frame WINLIST reports (DWM extended frame bounds, physical
         // pixels), so the window rect gets the invisible resize border back around it. Per-monitor aware
         // v2 for this call only, as WINLIST: GetWindowRect and SetWindowPos then use physical pixels too.
@@ -109,8 +113,7 @@ namespace BridgeVM {
                     w += (frame.Left - outer.Left) + (outer.Right - frame.Right);
                     h += (frame.Top - outer.Top) + (outer.Bottom - frame.Bottom);
                 }
-                // SWP_NOZORDER(0x4) | SWP_NOACTIVATE(0x10)
-                return SetWindowPos(hWnd, IntPtr.Zero, x, y, w, h, 0x14);
+                return SetWindowPos(hWnd, IntPtr.Zero, x, y, w, h, SetBoundsFlags);
             } finally {
                 if (previous != IntPtr.Zero) SetThreadDpiAwarenessContext(previous);
             }
@@ -1764,8 +1767,9 @@ namespace BridgeVM {
         static readonly object NoticeGate = new object();
         static readonly List<IntPtr> moved = new List<IntPtr>();
         static bool changed;
-        // A window's frame as WINLIST rows give it, {x, y, w, h}; null when it is gone, hidden, minimized or
-        // cloaked. The contract test substitutes a model.
+        // A window's frame as WINLIST rows give it, {x, y, w, h}, followed by its window rect {x, y, w, h} (outer=)
+        // when that was read too; null when it is gone, hidden, minimized or cloaked. The contract test substitutes
+        // a model.
         public static Func<IntPtr, int[]> ReadFrame = NativeFrame;
         static readonly object Gate = new object();
         // Kept here for as long as the process lives: the hooks call it.
@@ -1826,7 +1830,8 @@ namespace BridgeVM {
 
         // Read-Line's notice for the changes since the last one: "WINCHANGED move=<hwnd>,<x>,<y>,<w>,<h> ..."
         // when windows only moved or resized, each frame read now, so it is no older than a WINLIST reply
-        // written before it; a plain "WINCHANGED" when anything else changed or a frame cannot be read;
+        // written before it, and "outer=<hwnd>,<x>,<y>,<w>,<h>" after a move= whose window rect differs (as
+        // WINLIST's outer=); a plain "WINCHANGED" when anything else changed or a frame cannot be read;
         // null when an earlier notice already told it all.
         public static string TakeNotice() {
             IntPtr[] windows;
@@ -1843,15 +1848,21 @@ namespace BridgeVM {
             foreach (IntPtr hwnd in windows) {
                 int[] frame;
                 try { frame = ReadFrame(hwnd); } catch (Exception) { frame = null; }
-                if (frame == null || frame.Length != 4 || frame[2] <= 0 || frame[3] <= 0) { return "WINCHANGED"; }
+                if (frame == null || (frame.Length != 4 && frame.Length != 8) || frame[2] <= 0 || frame[3] <= 0) { return "WINCHANGED"; }
                 line.Append(" move=").Append(hwnd.ToInt64().ToString(invariant));
                 for (int i = 0; i < 4; i++) { line.Append(',').Append(frame[i].ToString(invariant)); }
+                if (frame.Length == 8 && frame[6] > 0 && frame[7] > 0 &&
+                        (frame[4] != frame[0] || frame[5] != frame[1] || frame[6] != frame[2] || frame[7] != frame[3])) {
+                    line.Append(" outer=").Append(hwnd.ToInt64().ToString(invariant));
+                    for (int i = 4; i < 8; i++) { line.Append(',').Append(frame[i].ToString(invariant)); }
+                }
             }
             return line.ToString();
         }
 
         // As NativeWindowInventory reads a row (bv-window-inventory.cs): per-monitor aware v2 on this thread,
-        // the DWM extended frame bounds, else the window rect, in physical pixels.
+        // the DWM extended frame bounds, else the window rect, in physical pixels; with the window rect after
+        // the frame bounds.
         static int[] NativeFrame(IntPtr hwnd) {
             if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || IsIconic(hwnd)) { return null; }
             int cloaked;
@@ -1859,10 +1870,18 @@ namespace BridgeVM {
             IntPtr previous = IntPtr.Zero;
             try { previous = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
             try {
-                Rect bounds;
-                if (DwmGetWindowAttribute(hwnd, 9, out bounds, 16) != 0 && !GetWindowRect(hwnd, out bounds)) { return null; }
+                Rect bounds, outer;
+                bool framed = DwmGetWindowAttribute(hwnd, 9, out bounds, 16) == 0;
+                if (!framed && !GetWindowRect(hwnd, out bounds)) { return null; }
                 long width = (long)bounds.Right - bounds.Left, height = (long)bounds.Bottom - bounds.Top;
                 if (width <= 0 || height <= 0 || width > Int32.MaxValue || height > Int32.MaxValue) { return null; }
+                if (framed && GetWindowRect(hwnd, out outer)) {
+                    long outerWidth = (long)outer.Right - outer.Left, outerHeight = (long)outer.Bottom - outer.Top;
+                    if (outerWidth > 0 && outerHeight > 0 && outerWidth <= Int32.MaxValue && outerHeight <= Int32.MaxValue) {
+                        return new int[] { bounds.Left, bounds.Top, (int)width, (int)height,
+                            outer.Left, outer.Top, (int)outerWidth, (int)outerHeight };
+                    }
+                }
                 return new int[] { bounds.Left, bounds.Top, (int)width, (int)height };
             } finally {
                 if (previous != IntPtr.Zero) { SetThreadDpiAwarenessContext(previous); }
@@ -1973,8 +1992,8 @@ function Start-LinkWatch {
 # WINWATCH on (the app's app windows mode): BvWinWatch, compiled with the clipboard watch, hooks
 # window events on a thread of its own, and Read-Line writes WINCHANGED between replies, at most one
 # per 50 ms: with move=<hwnd>,<x>,<y>,<w>,<h> tokens when windows only moved or resized (the host
-# moves its windows), plain for anything else (the host lists the windows again). WINWATCH off ends
-# that thread.
+# moves its windows), each followed by outer=<hwnd>,<x>,<y>,<w>,<h> when its window rect differs, plain
+# for anything else (the host lists the windows again). WINWATCH off ends that thread.
 $script:BvWinWatch = $false
 function Set-BvWinWatch([string]$Arg) {
     try {
@@ -3003,8 +3022,9 @@ while ($true) {
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
                 # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>
-                # [min=1] [fg=1] [exe=<b64>] [own=<hwnd>] [pop=1]' lines in z-order, front first, then WINEND;
-                # an owned window or popup names the app window it belongs to with own=. WINBOUNDS takes the
+                # [min=1] [fg=1] [exe=<b64>] [own=<hwnd>] [pop=1] [outer=<x>,<y>,<w>,<h>]' lines in z-order,
+                # front first, then WINEND; an owned window or popup names the app window it belongs to with
+                # own=; outer= is the window rect when it differs from the visible frame. WINBOUNDS takes the
                 # same physical-pixel frame. WINMIN, WINRESTORE <hwnd>; SHELLBAR hide|show; WINWATCH on|off.
                 # Each mutation answers 'OK <verb>' or 'ERR <verb>'.
                 'WINLIST' {

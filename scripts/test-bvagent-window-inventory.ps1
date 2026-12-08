@@ -29,6 +29,14 @@ $owned = @(ConvertTo-BvWindowInventoryLines -Rows @($menu, $dialog, $first))
 Assert-True ($owned[0] -ceq 'WIN 46 7 -10 20 300 180 b25l own=42 pop=1') 'Popup tokens changed'
 Assert-True ($owned[1] -ceq 'WIN 45 7 -10 20 300 180 b25l own=42') 'Owner token changed'
 Assert-True ($owned[2] -ceq $lines[0]) 'An app window row changed'
+# Windows' invisible resize border: the window rect around the visible frame, only when the two differ.
+$bordered = New-Row '48'; $bordered | Add-Member OuterX (-17); $bordered | Add-Member OuterY 20
+$bordered | Add-Member OuterWidth 314; $bordered | Add-Member OuterHeight 187
+$flush = New-Row '49'; $flush | Add-Member OuterX (-10); $flush | Add-Member OuterY 20
+$flush | Add-Member OuterWidth 300; $flush | Add-Member OuterHeight 180
+$outer = @(ConvertTo-BvWindowInventoryLines -Rows @($bordered, $flush))
+Assert-True ($outer[0] -ceq 'WIN 48 7 -10 20 300 180 b25l outer=-17,20,314,187') "Outer token changed: $($outer[0])"
+Assert-True ($outer[1] -ceq 'WIN 49 7 -10 20 300 180 b25l') "A window rect equal to the visible frame changed the row: $($outer[1])"
 foreach ($owner in @('0', '01', '42 43', '-1')) {
     $bad = New-Row '47'; $bad | Add-Member Owner $owner
     Expect-Rejected @($first, $bad)

@@ -1,8 +1,9 @@
+import CoreGraphics
 import Foundation
 
 /// One `WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title> [key=value ...]` row of WINLIST. Rows come in
 /// z-order, front first; bounds are the visible frame in physical guest pixels, as WINBOUNDS takes
-/// them. Trailing tokens are optional, and unknown ones are ignored.
+/// them (`outer=` adds the window rect around it). Trailing tokens are optional, and unknown ones are ignored.
 public struct GuestWindowRecord: Equatable, Identifiable {
   public let id: String
   public let processID: UInt32
@@ -22,6 +23,9 @@ public struct GuestWindowRecord: Equatable, Identifiable {
   /// `pop=1`: a popup of `owner` without a caption bar (a menu, a drop-down list), or without `owner` an open shell
   /// flyout (Start, Search, Quick Settings), listed first; its title may be its class name.
   public let isPopup: Bool
+  /// `outer=<x>,<y>,<w>,<h>`: the window rect around the visible frame, Windows' invisible resize border included,
+  /// in the same pixels; only sent when it differs, and nil when it does not contain the visible frame.
+  public let outer: CGRect?
 
   public init?(protocolLine: String) {
     let parts = protocolLine.split(separator: " ").map(String.init)
@@ -34,7 +38,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       let title = Self.text(parts[7]), !title.isEmpty
     else { return nil }
     var isMinimized = false, isForeground = false, isPopup = false
-    var exe: String?, owner: String?
+    var exe: String?, owner: String?, outer: CGRect?
     for token in parts.dropFirst(8) {
       let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
       guard pair.count == 2 else { continue }
@@ -44,6 +48,9 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       case "exe": exe = Self.text(pair[1]).flatMap { $0.isEmpty ? nil : $0 }
       case "own": owner = HvfGuestWindowValidation.handle(pair[1])
       case "pop": isPopup = pair[1] == "1"
+      case "outer":
+        outer = HvfGuestWindowValidation.outer(
+          Substring(pair[1]), around: CGRect(x: x, y: y, width: width, height: height))
       default: continue
       }
     }
@@ -59,6 +66,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
     self.exe = exe
     self.owner = owner
     self.isPopup = isPopup
+    self.outer = outer
   }
 
   private static func text(_ base64: String) -> String? {
