@@ -17,8 +17,10 @@ $model = @'
 namespace BridgeVM {
     public static class FrameModel {
         public static System.Collections.Generic.Dictionary<long, int[]> Frames = new System.Collections.Generic.Dictionary<long, int[]>();
-        public static void Install() { BvWinWatch.ReadFrame = Read; }
+        public static System.Collections.Generic.Dictionary<long, string> Classes = new System.Collections.Generic.Dictionary<long, string>();
+        public static void Install() { BvWinWatch.ReadFrame = Read; BvWinWatch.ClassOf = ClassOf; }
         static int[] Read(System.IntPtr hwnd) { int[] frame; return Frames.TryGetValue(hwnd.ToInt64(), out frame) ? frame : null; }
+        static string ClassOf(System.IntPtr hwnd) { string name; return Classes.TryGetValue(hwnd.ToInt64(), out name) ? name : null; }
     }
 }
 '@
@@ -27,7 +29,7 @@ else { Add-Type -TypeDefinition ($source + "`n" + $model) -ErrorAction Stop }
 [BridgeVM.FrameModel]::Install()
 $frames = [BridgeVM.FrameModel]::Frames
 $frames[42] = [int[]](-8, 20, 300, 200); $frames[43] = [int[]](0, 0, 10, 10)
-$move = 0x800B; $show = 0x8002
+$move = 0x800B; $show = 0x8002; $hide = 0x8003; $foreground = 0x0003
 function Note([uint32]$ev, [long]$hwnd) { [BridgeVM.BvWinWatch]::Note($ev, [IntPtr]$hwnd) }
 function Expect([string]$want, [string]$what) {
     $got = [BridgeVM.BvWinWatch]::TakeNotice()
@@ -47,4 +49,24 @@ Expect ((@('WINCHANGED') + @(100..107 | ForEach-Object { "move=$_,$_,1,2,3" })) 
 foreach ($hwnd in 100..107) { Note $move $hwnd }
 Note $move 42
 Expect 'WINCHANGED' 'more windows than MaxMoves: list again'
+# Windows a list never has (the taskbars, the desktop, tooltips) change nothing, but a foreground change counts.
+$classes = [BridgeVM.FrameModel]::Classes
+$classes[60] = 'tooltips_class32'; $classes[61] = 'Shell_TrayWnd'; $classes[62] = 'Notepad'
+$frames[61] = [int[]](0, 977, 1920, 48)
+Note $show 60; Note $hide 60
+Expect '' 'a tooltip shown and hidden'
+Note $move 61
+Expect '' 'the auto-hidden taskbar sliding'
+Note $foreground 61
+Expect 'WINCHANGED' 'a foreground change to the taskbar'
+Note $show 62
+Expect 'WINCHANGED' 'an app window shown'
+# The same classes as the list skips.
+$inventory = Get-Content -Raw (Join-Path $PSScriptRoot 'win-assets/bv-window-inventory.cs')
+$skipped = [regex]::Match($inventory, 'SkippedClasses = \{([^}]*)\}').Groups[1].Value
+$unlisted = [regex]::Match($source, 'Unlisted = \{([^}]*)\}').Groups[1].Value
+$names = { param($text) @([regex]::Matches($text, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) -join ',' }
+if ((& $names $skipped) -cne (& $names $unlisted) -or (& $names $skipped) -eq '') {
+    throw "the watch's unlisted classes ($(& $names $unlisted)) are not the list's skipped classes ($(& $names $skipped))"
+}
 Write-Output 'PASS: window watch notices: move= tokens per moved window as WINLIST frames, plain WINCHANGED for any other change, bounded (C# 5, model frames)'
