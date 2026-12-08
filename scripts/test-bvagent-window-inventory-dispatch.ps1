@@ -61,6 +61,10 @@ namespace BridgeVM {
         public static string Calls = "";
         public static bool ShowWindowAsync(System.IntPtr hwnd, int cmd) { Calls += hwnd + ":" + cmd + " "; return true; }
         public static int ShowShellBars(bool show) { Calls += "bars:" + show + " "; return 1; }
+        public static string BarStateFile;
+        public static void TakeBarSpace() { Calls += "take "; }
+        public static void GiveBackBarSpace() { Calls += "give "; }
+        public static void RetryGiveBack() { Calls += "retry "; }
     }
 }
 '@
@@ -75,8 +79,73 @@ $script:wire = New-Object 'System.Collections.Generic.List[string]'
 foreach ($line in 'WINMIN 42', 'WINRESTORE 42', 'WINMIN nope', 'SHELLBAR hide', 'SHELLBAR show', 'SHELLBAR maybe',
         'WINWATCH on', 'WINWATCH off', 'WINWATCH maybe') { Invoke-AppToken $line }
 $expected = 'OK WINMIN|OK WINRESTORE|ERR WINMIN|OK SHELLBAR|OK SHELLBAR|ERR SHELLBAR|OK WINWATCH|OK WINWATCH|ERR WINWATCH'
-if (($script:wire.ToArray() -join '|') -cne $expected -or [BridgeVM.FakeAppWindows]::Calls -cne '42:6 42:9 bars:False bars:True ') {
+if (($script:wire.ToArray() -join '|') -cne $expected -or [BridgeVM.FakeAppWindows]::Calls -cne '42:6 42:9 take bars:False give bars:True ') {
     throw ('app window verbs changed: ' + ($script:wire.ToArray() -join '|') + ' / ' + [BridgeVM.FakeAppWindows]::Calls)
+}
+
+# The agent's start gives the taskbar's space back before it shows the bars, with the record kept per
+# user, and the idle poll retries a give-back no taskbar answered yet.
+$startup = @($ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.IfStatementAst] -and $_.Extent.Text.Contains('ShowShellBars($true)') })
+$idle = @($ast.FindAll({ param($node) $node -is [Management.Automation.Language.IfStatementAst] -and $node.Clauses[0].Item1.Extent.Text -ceq '$null -eq $line' }, $true))
+if ($startup.Count -ne 1 -or $idle.Count -ne 1) { throw 'expected one start-up ShowShellBars and one idle branch' }
+$savedLocalAppData = $env:LOCALAPPDATA
+$localRoot = Join-Path ([IO.Path]::GetTempPath()) ('bv-taskbar-start-' + [guid]::NewGuid().ToString('N'))
+$record = [IO.Path]::Combine($localRoot, 'BridgeVM', 'taskbar-autohide.restore')
+[void](New-Item -ItemType Directory -Path (Split-Path -Parent $record) -Force -ErrorAction Stop)
+[IO.File]::WriteAllText($record, '0')
+$script:startLog = @()
+try {
+    $env:LOCALAPPDATA = $localRoot
+    [BridgeVM.FakeAppWindows]::Calls = ''
+    & { $W = [BridgeVM.FakeAppWindows]; function Log([string]$Message) { $script:startLog += $Message }; . ([scriptblock]::Create($startup[0].Extent.Text)) }
+    & { $W = [BridgeVM.FakeAppWindows]; $line = $null; function Log-PortInfo { }; . ([scriptblock]::Create($idle[0].Extent.Text)) }
+} finally {
+    $env:LOCALAPPDATA = $savedLocalAppData
+    Remove-Item -LiteralPath $localRoot -Recurse -Force -ErrorAction Stop
+}
+if ([BridgeVM.FakeAppWindows]::Calls -cne 'give bars:True retry ' -or [BridgeVM.FakeAppWindows]::BarStateFile -cne $record -or
+    ($script:startLog -join '|') -cne 'TASKBAR auto-hide given back at start: False') {
+    throw ('start-up or idle taskbar restore changed: ' + [BridgeVM.FakeAppWindows]::Calls + ' / ' + [BridgeVM.FakeAppWindows]::BarStateFile + ' / ' + ($script:startLog -join '|'))
+}
+
+# The real Take/GiveBackBarSpace over fake ABM_GETSTATE/ABM_SETSTATE: auto-hide set and recorded only
+# when it was off (other state bits kept), set back and the record deleted by show or a start, kept and
+# retried while no taskbar answers until a hide comes first, and a user's own auto-hide never touched.
+$bar = [BridgeVM.BvWindow]
+$script:barState = 0; $script:barSets = ''; $script:barAnswers = $true
+$bar::GetBarState = [Func[int]]{ $script:barState }
+$bar::SetBarState = [Func[int, bool]]{ param($s) $script:barSets += [string]$s + ' '; if ($script:barAnswers) { $script:barState = $s }; $script:barAnswers }
+$barRoot = Join-Path ([IO.Path]::GetTempPath()) ('bv-taskbar-' + [guid]::NewGuid().ToString('N'))
+$bar::BarStateFile = [IO.Path]::Combine($barRoot, 'BridgeVM', 'taskbar-autohide.restore')
+function Check-Bar([string]$Case, [scriptblock]$Steps, [int]$State, [string]$Sets, $Record) {
+    $script:barSets = ''
+    & $Steps
+    $file = if ([IO.File]::Exists($bar::BarStateFile)) { [IO.File]::ReadAllText($bar::BarStateFile) } else { $null }
+    if ($script:barState -ne $State -or $script:barSets -cne $Sets -or $file -cne $Record) {
+        throw "taskbar auto-hide ${Case}: state $($script:barState), set '$($script:barSets)', record '$file'"
+    }
+}
+try {
+    $script:barState = 2
+    Check-Bar 'hide when off' { $bar::TakeBarSpace(); $bar::TakeBarSpace() } 3 '3 ' '2'
+    Check-Bar 'show after hide' { $bar::GiveBackBarSpace(); $bar::GiveBackBarSpace() } 2 '2 ' $null
+    $script:barState = 1
+    Check-Bar 'user auto-hide' { $bar::TakeBarSpace(); $bar::GiveBackBarSpace() } 1 '' $null
+    $script:barState = -1
+    Check-Bar 'no taskbar at hide' { $bar::TakeBarSpace(); $bar::GiveBackBarSpace() } -1 '' $null
+    $script:barState = 0
+    Check-Bar 'hide before a stop' { $bar::TakeBarSpace() } 1 '1 ' '0'
+    $script:barAnswers = $false
+    Check-Bar 'start before the taskbar' { $bar::GiveBackBarSpace(); $bar::RetryGiveBack() } 1 '0 0 ' '0'
+    $script:barAnswers = $true
+    Check-Bar 'taskbar answers' { $bar::RetryGiveBack(); $bar::RetryGiveBack() } 0 '0 ' $null
+    Check-Bar 'hide again' { $bar::TakeBarSpace() } 1 '1 ' '0'
+    $script:barAnswers = $false
+    Check-Bar 'hide ends the retry' { $bar::GiveBackBarSpace(); $bar::TakeBarSpace(); $bar::RetryGiveBack() } 1 '0 ' '0'
+    $script:barAnswers = $true
+    Check-Bar 'show after all' { $bar::GiveBackBarSpace() } 0 '0 ' $null
+} finally {
+    if (Test-Path -LiteralPath $barRoot) { Remove-Item -LiteralPath $barRoot -Recurse -Force -ErrorAction Stop }
 }
 
 # Read-Line writes the window watch's notice between replies (the watch's -4), whole, and only while the window
@@ -151,4 +220,4 @@ try {
 } finally {
     if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force -ErrorAction Stop }
 }
-Write-Output 'PASS: actual resident inventory dispatch, whole-list buffering, ERR-only failure, PING continuity, app window verbs, WINCHANGED between replies and optional startup guards (no native calls)'
+Write-Output 'PASS: actual resident inventory dispatch, whole-list buffering, ERR-only failure, PING continuity, app window verbs, taskbar auto-hide taken and given back, WINCHANGED between replies and optional startup guards (no native calls)'
