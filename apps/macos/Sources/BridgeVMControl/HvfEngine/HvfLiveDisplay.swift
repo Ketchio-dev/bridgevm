@@ -11,6 +11,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
     private let state: HvfDisplayWindowState
     private let titleObservation: AnyCancellable
     private let subtitleObservation: AnyCancellable
+    private let runObservation: AnyCancellable
     private var closeQuestionOpen = false
     let placement: HvfDisplayWindowPlacement
 
@@ -55,6 +56,13 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
             }
             .removeDuplicates()
             .assign(to: \.subtitle, on: window)
+        // A new run in an open window (Start after the VM stopped in App Windows) resumes a remembered mode too.
+        runObservation = session.$connectionState
+            .map { $0 == .stopped }
+            .removeDuplicates()
+            .dropFirst()
+            .filter { !$0 }
+            .sink { [weak state] _ in MainActor.assumeIsolated { state?.resumeRememberedAppWindows() } }
         super.init(window: window)
         window.delegate = self
     }

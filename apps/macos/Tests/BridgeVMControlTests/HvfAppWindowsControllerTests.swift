@@ -142,6 +142,8 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
         func clean() {
             session.timer?.invalidate()
+            session.timer = nil // a session kept alive (a VM window) polls no more: its run.log watch checks it
+            session.ownedStartNow = { 1000 } // nor reads this rig's clock
             try? FileManager.default.removeItem(at: root)
         }
     }
@@ -622,7 +624,18 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertNil(waiting.session.appWindowsPending)
         XCTAssertFalse(placement.appWindows, "Leave forgets it")
 
+        // The VM stopped in App Windows and its window stayed open: Start again resumes the mode as well.
         placement.appWindows = true
+        let restarted = try Rig(); defer { restarted.clean() }
+        factory = restarted.factory
+        let window = HvfDisplayWindowController(session: restarted.session, title: "Windows 11")
+        defer { window.close() }
+        restarted.session.markStopped()
+        XCTAssertNil(restarted.session.appWindowsPending, "stopped: nothing to wait for")
+        XCTAssertTrue(restarted.session.attachToRunningVM()) // a new run in the open window; it polls at once
+        restarted.session.poll()
+        XCTAssertTrue(restarted.session.appWindows?.isActive == true, "entered once Guest Tools runs")
+
         UserDefaults.standard.set(true, forKey: placement.fullScreenKey)
         let fullScreen = try Rig(); defer { fullScreen.clean() }
         HvfDisplayWindowState(session: fullScreen.session).resumeRememberedAppWindows()
