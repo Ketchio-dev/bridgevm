@@ -3111,10 +3111,14 @@ while ($true) {
                     else { Write-Line $h 'ERR WINCLOSE' 'ERR' }
                 }
                 { $_ -cin @('WINMIN', 'WINRESTORE') } {
-                    # SW_MINIMIZE(6) or SW_RESTORE(9), posted: a hung window must not hang the agent.
+                    # SW_MINIMIZE(6) or SW_RESTORE(9), posted: a hung window must not hang the agent. A window of a
+                    # more privileged process refuses that (UAC's request waiting in the taskbar, consent.exe), so
+                    # then WM_SYSCOMMAND(0x112) SC_MINIMIZE or SC_RESTORE is posted, as the taskbar does.
                     [long]$hwnd = 0
                     $showCmd = if ($tok -ceq 'WINMIN') { 6 } else { 9 }
-                    if ($null -ne $W -and [long]::TryParse($arg, [ref]$hwnd) -and $W::ShowWindowAsync([IntPtr]$hwnd, $showCmd)) { Write-Line $h ('OK ' + $tok) 'OK' }
+                    $sysCmd = if ($tok -ceq 'WINMIN') { 0xF020 } else { 0xF120 }
+                    if ($null -ne $W -and [long]::TryParse($arg, [ref]$hwnd) -and ($W::ShowWindowAsync([IntPtr]$hwnd, $showCmd) -or
+                            $W::PostMessage([IntPtr]$hwnd, 0x112, [IntPtr]$sysCmd, [IntPtr]::Zero))) { Write-Line $h ('OK ' + $tok) 'OK' }
                     else { Write-Line $h ('ERR ' + $tok) 'ERR' }
                 }
                 'SHELLBAR' {

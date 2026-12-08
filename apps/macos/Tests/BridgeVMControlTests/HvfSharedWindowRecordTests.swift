@@ -72,6 +72,7 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     for line in [
       "WIN bad 7 0 0 10 10 QQ==", "WIN 1 0 0 0 10 10 QQ==",
       "WIN 1 7 0 0 0 10 QQ==", "WIN 1 7 2147483648 0 10 10 QQ==",
+      "WIN 1 7 40000 0 10 10 QQ==", "WIN 1 7 0 0 2147483647 2147483647 QQ==",
       "WIN 1 7 0 0 10 10 /w==", "WIN 1 7 0 0 10 10 ???",
       "WIN 1 7 0 0 10 10"
     ] {

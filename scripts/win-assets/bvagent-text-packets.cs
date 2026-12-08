@@ -11,6 +11,7 @@ namespace BridgeVM {
     // Its native callback dispatches the committed string on that editor thread.
     // A successful result proves window-message dispatch, not document mutation.
     public static class BvTextPackets {
+        public const uint StartMillis = 1000;
         private const uint Magic = 0x42565431;
         private const int MappingBytes = 64 + 65536 * 2;
         private const string LibraryName = "bvagent-text-packets-arm64.dll";
@@ -148,7 +149,12 @@ namespace BridgeVM {
                 carrier.Data.Keyboard.ExtraInfo = new UIntPtr(((ulong)Magic << 32) | nonce);
                 injected = true; // An exception crossing SendInput must not be treated as no dispatch.
                 if (SendInput(1, new[] { carrier }, Marshal.SizeOf(typeof(BvUnicodeInput.Input))) != 1) { injected = false; return false; }
-                uint waited = WaitForSingleObject(done, 20000);
+                // The editor thread takes the marker as it next reads its input, within milliseconds. One not taken
+                // soon went to another window (the focus moved after the check above) or waits behind a busy thread:
+                // cancel it while nothing started, so the host types the text the older way (SendInput, behind the
+                // marker in the same queue) rather than this agent, and every command after it, waiting 20 s.
+                uint waited = WaitForSingleObject(done, StartMillis);
+                if (waited != 0 && Marshal.ReadInt32(view, 24) != 0) { waited = WaitForSingleObject(done, 20000); }
                 int state = Marshal.ReadInt32(view, 24);
                 if (waited != 0 || state != 2) {
                     int previous = cancel(view);
