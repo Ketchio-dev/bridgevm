@@ -79,8 +79,10 @@ $K = Add-Type -MemberDefinition $sig -Name 'BvKernel32' -Namespace 'BridgeVM' -P
 # that measured failure boundary without changing the channel type's shape.
 $windowSig = @'
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 namespace BridgeVM {
     public static class BvWindow {
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out BvRect rect, int size);
@@ -128,6 +130,66 @@ namespace BridgeVM {
             }
             return found;
         }
+
+        // A hidden taskbar is still an appbar that keeps its work area (a maximized app stopped 46 px
+        // short of the bottom, and SPI_SETWORKAREA loses to it), so SHELLBAR hide also turns auto-hide on,
+        // one setting for every taskbar, but only when it is off: BarStateFile records the state found,
+        // and SHELLBAR show and the agent's start set it back. Auto-hide already on is never changed.
+        public static string BarStateFile;
+        // ABM_GETSTATE(4) and ABM_SETSTATE(10); -1 or false when no taskbar answers. Tests replace them.
+        public static Func<int> GetBarState = delegate { return AppBar(4, 0); };
+        public static Func<int, bool> SetBarState = delegate(int state) { return AppBar(10, state) > 0; };
+        static bool giveBackPending;
+
+        public static void TakeBarSpace() {
+            giveBackPending = false;
+            try {
+                if (BarStateFile == null) return;
+                int state = GetBarState();
+                if (state < 0 || (state & 1) != 0) return;
+                // Recorded first: an agent stopped right after the change still finds what to set back.
+                Directory.CreateDirectory(Path.GetDirectoryName(BarStateFile));
+                File.WriteAllText(BarStateFile, state.ToString());
+                SetBarState(state | 1);
+            } catch (Exception) { }
+        }
+
+        // A taskbar that does not answer yet (Explorer still starting at logon) keeps the file, and
+        // RetryGiveBack, on the agent's idle polls, tries again until it answers or a hide comes first.
+        public static void GiveBackBarSpace() {
+            giveBackPending = false;
+            try {
+                if (BarStateFile == null || !File.Exists(BarStateFile)) return;
+                int state;
+                int.TryParse(File.ReadAllText(BarStateFile), out state);
+                if (!SetBarState(state & ~1)) { giveBackPending = true; return; }
+                File.Delete(BarStateFile);
+            } catch (Exception) { }
+        }
+        public static void RetryGiveBack() { if (giveBackPending) GiveBackBarSpace(); }
+
+        [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint msg, ref AppBarData data);
+        [StructLayout(LayoutKind.Sequential)] struct AppBarData { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage, uEdge; public BvRect rc; public IntPtr lParam; }
+        // SHAppBarMessage waits for Explorer, so it gets two seconds on a thread of its own; a call still
+        // waiting then (no new one starts until it ends), or no taskbar at all, counts as unanswered (-1).
+        static Thread barCall;
+        static int AppBar(uint msg, int state) {
+            IntPtr tray = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null);
+            if ((barCall != null && barCall.IsAlive) || tray == IntPtr.Zero) return -1;
+            int answer = -1;
+            barCall = new Thread(delegate() {
+                try {
+                    AppBarData data = new AppBarData();
+                    data.cbSize = Marshal.SizeOf(typeof(AppBarData));
+                    data.hWnd = tray;
+                    data.lParam = new IntPtr(state);
+                    answer = (int)SHAppBarMessage(msg, ref data).ToUInt64();
+                } catch (Exception) { }
+            });
+            barCall.IsBackground = true;
+            barCall.Start();
+            return barCall.Join(2000) ? answer : -1;
+        }
     }
 }
 '@
@@ -139,8 +201,18 @@ try {
     Log ("WINDOW API init FAILED: " + $_.Exception.Message)
 }
 # SHELLBAR hide lasts only while its agent runs: whatever stopped the previous one (an update, a
-# crash), this one starts with the taskbars shown, and the host hides them again if it still wants.
-if ($null -ne $W) { try { [void]$W::ShowShellBars($true) } catch { } }
+# crash), this one starts with the taskbars shown and auto-hide as SHELLBAR hide found it (TakeBarSpace),
+# and the host hides them again if it still wants.
+if ($null -ne $W) {
+    try {
+        $W::BarStateFile = [IO.Path]::Combine($env:LOCALAPPDATA, 'BridgeVM', 'taskbar-autohide.restore')
+        if ([IO.File]::Exists($W::BarStateFile)) {
+            $W::GiveBackBarSpace()
+            Log ('TASKBAR auto-hide given back at start: ' + -not [IO.File]::Exists($W::BarStateFile))
+        }
+    } catch { }
+    try { [void]$W::ShowShellBars($true) } catch { }
+}
 
 # Optional inventory support must not break the resident command channel.
 $bvInventoryErrorAction = $ErrorActionPreference
@@ -2933,6 +3005,8 @@ while ($true) {
         $line = Read-Line $h
         if ($null -eq $line) {
             Log-PortInfo $h 'idle'
+            # A start-up auto-hide restore that found no taskbar yet (logon) tries again.
+            if ($null -ne $W) { $W::RetryGiveBack() }
         } elseif (-not [string]::IsNullOrWhiteSpace($line)) {
             $sp = $line.IndexOf(' ')
             $tok = if ($sp -lt 0) { $line } else { $line.Substring(0, $sp) }
@@ -2993,8 +3067,10 @@ while ($true) {
                     else { Write-Line $h ('ERR ' + $tok) 'ERR' }
                 }
                 'SHELLBAR' {
-                    # The taskbars, hidden while Windows apps show as Mac windows; this agent's start shows them.
-                    if ($null -ne $W -and $arg -ceq 'show') { [void]$W::ShowShellBars($true); Write-Line $h 'OK SHELLBAR' 'OK' }
+                    # The taskbars, hidden while Windows apps show as Mac windows, with auto-hide on so their
+                    # space goes to the apps (TakeBarSpace); this agent's start shows them and gives it back.
+                    if ($null -ne $W -and $arg -ceq 'hide') { $W::TakeBarSpace() }
+                    if ($null -ne $W -and $arg -ceq 'show') { $W::GiveBackBarSpace(); [void]$W::ShowShellBars($true); Write-Line $h 'OK SHELLBAR' 'OK' }
                     elseif ($null -ne $W -and $arg -ceq 'hide' -and $W::ShowShellBars($false) -gt 0) { Write-Line $h 'OK SHELLBAR' 'OK' }
                     else { Write-Line $h 'ERR SHELLBAR' 'ERR' }
                 }
