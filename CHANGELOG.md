@@ -13,9 +13,22 @@ All notable changes to BridgeVM are documented in this file.
   minimize and close windows there; the Mac windows follow, in Windows' order.
   ⌘\` and the **Window** menu switch between them, dialogs and menus open
   above their windows, and Start, Search and Quick Settings open above the
-  others. While it is on, the Windows taskbar is hidden and set to auto-hide so
-  maximized windows reach the Dock; leaving App Windows, or the next start of
-  Guest Tools, sets it back. Not yet release-verified.
+  others. Whatever window Windows has in front gets a Mac window too, such as
+  the Windows Update restart prompt or Edge's first-run page, and while Windows
+  shows a UAC prompt or the Ctrl+Alt+Delete screen, the whole Windows screen
+  shows above the app windows; a UAC request waiting in the hidden taskbar
+  opens from the **Window** menu. While it is on, the Windows taskbar is hidden
+  and set to auto-hide so maximized windows reach the Dock; leaving App
+  Windows, or the next start of Guest Tools, sets it back. Not yet
+  release-verified.
+
+### Fixed
+
+- Typing into Windows paused for about 20 seconds, and keys typed meanwhile
+  could be lost, when another Windows window opened or closed while you typed.
+  Guest Tools now types the text the older way when Windows does not take it
+  within a second. The fix arrives with the Guest Tools update BridgeVM
+  installs when Windows starts.
 
 ## [0.1.3] - 2026-12-07
 
