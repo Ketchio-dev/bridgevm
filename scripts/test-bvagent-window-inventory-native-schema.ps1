@@ -58,6 +58,29 @@ $bordered = @(ConvertTo-BvWindowInventoryLines -Rows @($first))[0]
 if ($bordered -cne 'WIN 42 7 -10 20 300 180 b25l outer=-17,20,314,187') {
     throw "Shipped native window rect fields do not match the outer= wire token: $bordered"
 }
+# An app can give its window any UTF-16 title (SetWindowTextW). The enumeration puts every title, and a class name
+# standing in for one, through CleanTitle: a lone surrogate becomes U+FFFD and a title longer than MaxTitle is cut
+# there between code points, so the odd window is listed and the rest of the list with it. (The formatter still
+# rejects a lone surrogate it is handed: test-bvagent-window-inventory.ps1.)
+$inventory = [BridgeVM.NativeWindowInventory]
+$pair = [string][char]0xd83d + [char]0xde42
+$titles = @(
+    @(('Report ' + [char]0xd83d + ' draft - Word'), ('Report ' + [char]0xfffd + ' draft - Word')),
+    @(('Dlg' + [char]0xdc00 + [char]0xd800), ('Dlg' + [char]0xfffd + [char]0xfffd)),
+    @(('ok ' + $pair), ('ok ' + $pair)),
+    @(('x' * 20000), ('x' * 16383)),
+    @((('x' * 16382) + $pair + 'tail'), ('x' * 16382)),
+    @((('x' * 16381) + $pair + 'tail'), (('x' * 16381) + $pair)))
+$oddRows = [Collections.Generic.List[object]]::new(); $oddRows.Add((New-NativeRow '42'))
+for ($i = 0; $i -lt $titles.Count; $i++) {
+    $row = New-NativeRow ([string](60 + $i)); $row.Title = $inventory::CleanTitle($titles[$i][0]); $oddRows.Add($row)
+}
+$oddLines = @(ConvertTo-BvWindowInventoryLines -Rows $oddRows.ToArray())
+if ($oddLines.Count -ne $titles.Count + 1 -or $oddLines[0] -cne 'WIN 42 7 -10 20 300 180 b25l') { throw 'An odd title cost the other rows' }
+for ($i = 0; $i -lt $titles.Count; $i++) {
+    $sent = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($oddLines[$i + 1] -split ' ')[7]))
+    if ($sent -cne $titles[$i][1]) { throw "Odd title $i was not sent clean: $($sent.Length) units, ending '$($sent.Substring([Math]::Max(0, $sent.Length - 8)))'" }
+}
 foreach ($field in @('Width', 'Height')) {
     $bad = New-NativeRow '44'; $bad.$field = 0
     $seen = [Collections.Generic.List[string]]::new()
