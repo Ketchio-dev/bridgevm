@@ -122,7 +122,11 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) { if let window { placement.frameChanged(window) } }
 
-    func windowWillEnterFullScreen(_ notification: Notification) { placement.willEnterFullScreen() }
+    /// App Windows waiting for Guest Tools would hide the full-screen window: the user chose the VM window.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        placement.willEnterFullScreen()
+        state.session.appWindowsPending = nil
+    }
 
     func windowDidEnterFullScreen(_ notification: Notification) { placement.didEnterFullScreen() }
 
