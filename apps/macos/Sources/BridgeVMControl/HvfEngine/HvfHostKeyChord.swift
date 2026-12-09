@@ -65,15 +65,15 @@ extension HvfHostKeyCommand {
     ]
 
     /// App shortcuts the Mac keeps in both modes: Quit, Hide, Minimize, Settings, Full Screen, Emoji &
-    /// Symbols (whose picks are typed into Windows like other text) and the app switcher (which the
-    /// system takes anyway).
+    /// Symbols (whose picks are typed into Windows like other text), App Windows (⌃⌘C; ⌘C still copies) and
+    /// the app switcher (which the system takes anyway).
     static func isReservedForMac(_ key: String, flags: EventModifiers) -> Bool {
         guard flags.contains(.command) else { return false }
         let others = flags.intersection([.control, .option, .shift])
         switch key {
         case "tab": return true
         case "q", "h", "m", "comma": return others.isEmpty
-        case "f", "space": return others == .control
+        case "f", "space", "c": return others == .control
         default: return false
         }
     }
