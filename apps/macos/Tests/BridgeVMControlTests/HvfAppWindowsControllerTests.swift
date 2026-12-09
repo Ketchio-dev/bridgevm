@@ -882,6 +882,13 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertFalse(rig.session.events.contains { $0.displayText.hasPrefix("BVAGENT WIN") }, "the list neither")
         try rig.log("BVAGENT SERVICE alive t=9\n")
         XCTAssertEqual(rig.session.events.count, before + 1, "Guest Tools' own lines still go in")
+        // Found by review: a failed answer is worth seeing, and out of App Windows the diagnostics box's own WINLIST or
+        // SHELLBAR answers belong in the feed.
+        try rig.log("BVAGENT WINWATCH on -> ERR WINWATCH\r\n")
+        XCTAssertTrue(rig.session.events.last?.displayText.hasPrefix("BVAGENT WINWATCH on -> ERR WINWATCH") == true)
+        rig.controller.leave()
+        try rig.log("BVAGENT SHELLBAR show -> OK SHELLBAR\n")
+        XCTAssertEqual(rig.session.events.last?.displayText, "BVAGENT SHELLBAR show -> OK SHELLBAR")
     }
 
     func testAWindowsRestartEndsTheModeUntilGuestToolsRunsAgain() throws {
