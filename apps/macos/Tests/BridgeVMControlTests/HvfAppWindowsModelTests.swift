@@ -88,6 +88,7 @@ final class HvfAppWindowsModelTests: XCTestCase {
     func testVerbsForMacWindowActions() {
         let shown = window("42", 0, 0, "Mail"), minimized = window("42", 0, 0, "Mail", minimized: true)
         XCTAssertEqual(HvfAppWindows.verb(for: .becameKey, on: shown), "WINFOCUS 42")
+        XCTAssertNil(HvfAppWindows.verb(for: .becameKey, on: minimized), "its restore brings it forward")
         XCTAssertEqual(HvfAppWindows.verb(for: .close, on: shown), "WINCLOSE 42")
         XCTAssertEqual(HvfAppWindows.verb(for: .miniaturize, on: shown), "WINMIN 42")
         XCTAssertNil(HvfAppWindows.verb(for: .miniaturize, on: minimized), "the Mac window follows the guest")

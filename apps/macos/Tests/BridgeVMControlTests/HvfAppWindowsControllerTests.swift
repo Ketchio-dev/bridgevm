@@ -879,6 +879,9 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertTrue(mail.window.minimized)
         let afterList = rig.agent.count
         mail.act(.miniaturize) // the Mac window following the guest
+        // Restored from the Window menu or its Dock tile: AppKit makes it key before it is restored. Windows refuses
+        // the foreground to a minimized window (ERR WINFOCUS, found live); the restore brings it forward.
+        mail.act(.becameKey)
         mail.act(.deminiaturize)
         XCTAssertEqual(Array(rig.agent.dropFirst(afterList)), ["WINRESTORE 42"])
 

@@ -52,6 +52,9 @@ All notable changes to BridgeVM are documented in this file.
   (a byte-order mark, U+FEFF) ended App Windows: BridgeVM said it couldn't get
   the window list. Such a window now shows like any other. The fix arrives
   with the Guest Tools update BridgeVM installs when Windows starts.
+- In App Windows, restoring a minimized app window from the Window menu or
+  its Dock tile no longer logs a refused focus request in the Guest Tools
+  activity; the restore brings the window forward in Windows.
 - Text typed faster than Windows took it, such as by a text expander, or typed
   while Windows was busy, dropped keys once 64 were waiting. Typed text now
   waits as one piece behind the text Windows is taking.
