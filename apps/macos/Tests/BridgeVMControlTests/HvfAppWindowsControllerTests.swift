@@ -601,9 +601,12 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
     /// Found live: Window › Center (and any Mac window manager) moved an app window on the Mac while Windows kept the
     /// window where it was, until Windows next moved it. A move or resize the Mac makes is now told to Windows
-    /// (WINBOUNDS, the visible frame); Windows' own moves are not told back, nor are an owned window's.
+    /// (WINBOUNDS, the visible frame) once it settles; Windows' own moves are not told back, nor are an owned window's.
     func testAMoveTheMacMakesIsToldToWindows() throws {
         _ = NSApplication.shared
+        let delay = HvfAppMacNSWindow.reportDelay
+        HvfAppMacNSWindow.reportDelay = 0.02
+        defer { HvfAppMacNSWindow.reportDelay = delay }
         let rig = try Rig(realWindows: true); defer { rig.clean() }
         XCTAssertTrue(rig.controller.enter())
         defer { rig.controller.leave() }
@@ -613,9 +616,13 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let find = try rig.macWindow("Find")
         XCTAssertEqual(notepad.frame, CGRect(x: 100, y: 295, width: 640, height: 480), "the 1x desktop of the rig")
         var sent = rig.agent.count
-        func verbs() -> [String] { let new = Array(rig.agent.dropFirst(sent)); sent = rig.agent.count; return new }
+        func verbs() -> [String] {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            let new = Array(rig.agent.dropFirst(sent)); sent = rig.agent.count; return new
+        }
 
-        notepad.setFrameOrigin(NSPoint(x: 300, y: 195)) // Window › Center, say: 200 right, 100 down
+        // Window › Center animates: the frames on its way are not told, the one it settles at is.
+        for x in stride(from: 120, through: 300, by: 45) { notepad.setFrameOrigin(NSPoint(x: x, y: 195)) }
         XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 640 480"])
         notepad.setFrame(NSRect(x: 300, y: 95, width: 840, height: 580), display: false) // wider and taller, same top
         XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 840 580"])
@@ -626,6 +633,37 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(verbs(), [], "Windows' own move is not told back")
         find.setFrameOrigin(NSPoint(x: 10, y: 10))
         XCTAssertEqual(verbs(), [], "an owned window follows its owner and Windows only")
+    }
+
+    /// Found by review: a move the Mac makes back to where Windows last listed the window still goes (the list is stale
+    /// until Windows answers the move before it), one of a window Windows minimized does not, one off this desktop
+    /// (another display) keeps the window on it, and a move still held behind typed text is dropped on leaving App
+    /// Windows (its pixels are not the VM window's).
+    func testMacMovesGoNewestFirstOnThisDesktopAndNotAfterLeaving() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("42", 100, 100, 640, 480, "Notepad"), ("43", 0, 0, 160, 28, "Paint")], foreground: "42",
+                       tokens: ["43": "min=1"])
+        let notepad = try XCTUnwrap(rig.factory.window("42"))
+        let placed = notepad.frame
+        var sent = rig.agent.count
+        func verbs() -> [String] { let new = Array(rig.agent.dropFirst(sent)); sent = rig.agent.count; return new }
+        notepad.act(.moved(placed.offsetBy(dx: 200, dy: -100)))
+        notepad.act(.moved(placed))
+        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 640 480", "WINBOUNDS 42 100 100 640 480"])
+        rig.factory.window("43")?.act(.moved(CGRect(x: 500, y: 500, width: 160, height: 28)))
+        XCTAssertEqual(verbs(), [], "Windows minimized it")
+        notepad.act(.moved(placed.offsetBy(dx: 1600, dy: 0)))
+        XCTAssertEqual(verbs(), ["WINBOUNDS 42 800 100 640 480"], "kept on the 1440-wide desktop")
+
+        try rig.readyOrderedInput()
+        rig.session.sendText("abc")
+        notepad.act(.moved(placed.offsetBy(dx: 10, dy: 0)))
+        XCTAssertEqual(verbs().filter { $0.hasPrefix("WINBOUNDS") }, [], "held behind the typed text")
+        rig.controller.leave()
+        let abc = try XCTUnwrap(rig.agent.last { $0.hasPrefix("TEXTINPUT ") })
+        try rig.inserted(abc, text: "abc")
+        XCTAssertEqual(rig.agent.filter { $0.hasPrefix("WINBOUNDS 42 110 ") }, [], "not sent after leaving")
     }
 
     /// In App Windows the VM window is hidden, and with it its sheets: Virtual Machine > Settings…, Show Open Windows

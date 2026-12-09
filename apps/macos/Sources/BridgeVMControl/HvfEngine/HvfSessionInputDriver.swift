@@ -82,6 +82,9 @@ final class HvfSessionInputDriver {
         return true
     }
 
+    /// Lines held by sendAfterInput that must not go after all.
+    func dropAfterInput(where unwanted: (String) -> Bool) { afterInput.removeAll { unwanted($0.line) } }
+
     /// `gone` events left the route in order; one that left otherwise (a cancel, a hand-back to input.ctl) lowers the
     /// count, which bounds what can still be ahead.
     private func sendDueAfterInput(gone: Int, send: (String) -> Bool) {

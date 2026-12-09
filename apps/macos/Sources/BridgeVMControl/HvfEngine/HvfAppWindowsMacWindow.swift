@@ -66,9 +66,12 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
     /// While any app window is placed where Windows has it (AppKit moves child windows with their parent), and the
-    /// frame this one was last placed at: a move or resize the Mac made itself is told to Windows (`.moved`).
+    /// frame this one was last placed at: a move or resize the Mac made itself is told to Windows (`.moved`) once it
+    /// settles for `reportDelay` (Window › Center animates through two dozen frames).
     private static var placing = 0
+    static var reportDelay: TimeInterval = 0.15
     private var placedFrame: CGRect
+    private var report: DispatchWorkItem?
     private let popup: Bool
     /// The visible frame's place in the crop, and the crop's size: the shadow is computed again when they change.
     private var shape: (visible: CGRect, crop: CGSize)
@@ -210,6 +213,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     }
 
     func close() {
+        report?.cancel()
+        report = nil
         pauseObservation = nil
         dropObservation = nil
         window.parent?.removeChildWindow(window)
@@ -237,11 +242,19 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         change()
     }
 
-    /// Moved or resized by the Mac, not to follow Windows: a top-level app window tells Windows its new frame. Owned
-    /// windows and popups follow their owner or Windows only.
+    /// Moved or resized by the Mac, not to follow Windows: a top-level app window tells Windows its new frame once it
+    /// settles, unless Windows placed it since. Owned windows and popups follow their owner or Windows only.
     private func reportFrame() {
-        guard Self.placing == 0, !following, !popup, window.parent == nil, !window.isMiniaturized,
-              window.frame != placedFrame else { return }
+        guard Self.placing == 0, !following, !popup, window.parent == nil else { return }
+        report?.cancel()
+        let report = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.reportSettledFrame() } }
+        self.report = report
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reportDelay, execute: report)
+    }
+
+    private func reportSettledFrame() {
+        report = nil
+        guard Self.placing == 0, window.isVisible, !window.isMiniaturized, window.frame != placedFrame else { return }
         placedFrame = window.frame
         act(.moved(window.frame))
     }

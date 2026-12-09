@@ -120,4 +120,24 @@ final class HvfAppWindowsModelTests: XCTestCase {
         XCTAssertEqual(HvfAppWindows.menuTitle(on: false), "Enter App Windows")
         XCTAssertEqual(HvfAppWindows.menuTitle(on: true), "Leave App Windows")
     }
+
+    /// Found by review: at a scale that is not whole (a 5120x1440 display fits the guest desktop to 3840x1061, 4/3 points
+    /// a pixel) a move the Mac made grew the window a pixel each time, as AppKit's whole points were rounded outwards.
+    /// A move keeps the size; a real resize changes it.
+    func testAMacMoveAtAScaleThatIsNotWholeKeepsTheSize() throws {
+        let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 25, width: 5120, height: 1415), backingScale: 1,
+                                           retina: nil)
+        XCTAssertEqual(desktop.pixels, CGSize(width: 3840, height: 1061))
+        let window = HvfAppWindow(id: "42", guestFrame: CGRect(x: 100, y: 300, width: 640, height: 480), title: "Notepad")
+        var mac = desktop.macFrame(for: desktop.crop(for: window)).integral // AppKit's whole points
+        for step in 1...4 {
+            mac = mac.offsetBy(dx: 100, dy: -50)
+            let moved = desktop.guestFrame(for: window, macFrame: mac)
+            XCTAssertEqual(moved.size, CGSize(width: 640, height: 480), "step \(step)")
+            XCTAssertEqual(moved.minX, (100 + 75 * CGFloat(step)).rounded(), accuracy: 1, "step \(step)")
+        }
+        let wider = desktop.guestFrame(for: window, macFrame: mac.insetBy(dx: -40, dy: 0))
+        XCTAssertEqual(wider.width, 640 + 60, accuracy: 1, "80 points wider is 60 pixels, give or take AppKit's rounding")
+    }
+
 }

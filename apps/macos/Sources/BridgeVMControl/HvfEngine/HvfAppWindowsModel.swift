@@ -207,14 +207,19 @@ struct HvfAppWindowsDesktop: Equatable {
     }
 
     /// The visible frame, in whole guest pixels, that puts `window`'s Mac window at `mac` (screen points), moved or
-    /// resized by the Mac: macFrame(for:) undone for its crop, with the crop's border around the visible frame kept.
+    /// resized by the Mac: the change from where macFrame(for:) puts its crop, applied to the visible frame. A size
+    /// within a point of the crop's is AppKit's rounding, not a resize: the size stays (rounding it grew the window at
+    /// a scale that is not whole). The window stays on this desktop (moved to another display, it comes back).
     func guestFrame(for window: HvfAppWindow, macFrame mac: CGRect) -> CGRect {
         let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
-        let crop = crop(for: window), visible = window.guestFrame
-        let moved = CGRect(x: (mac.minX - visibleFrame.minX) / scale, y: (visibleFrame.maxY - mac.maxY) / scale,
-                           width: mac.width / scale, height: mac.height / scale)
-        return CGRect(x: visible.minX + moved.minX - crop.minX, y: visible.minY + moved.minY - crop.minY,
-                      width: visible.width + moved.width - crop.width,
-                      height: visible.height + moved.height - crop.height).integral
+        let placed = macFrame(for: crop(for: window)), visible = window.guestFrame
+        func size(_ mac: CGFloat, _ placed: CGFloat, _ guest: CGFloat) -> CGFloat {
+            abs(mac - placed) <= 1 ? guest : max(1, (guest + (mac - placed) / scale).rounded())
+        }
+        let width = size(mac.width, placed.width, visible.width), height = size(mac.height, placed.height, visible.height)
+        let x = (visible.minX + (mac.minX - placed.minX) / scale).rounded()
+        let y = (visible.minY + (placed.maxY - mac.maxY) / scale).rounded()
+        return CGRect(x: min(max(x, 0), max(0, pixels.width - width)), y: min(max(y, 0), max(0, pixels.height - height)),
+                      width: width, height: height)
     }
 }
