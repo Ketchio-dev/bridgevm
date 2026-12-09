@@ -71,6 +71,9 @@ namespace BridgeVM {
         public static void TakeBarSpace() { Calls += "take "; }
         public static void GiveBackBarSpace() { Calls += "give "; }
         public static void RetryGiveBack() { Calls += "retry "; }
+        public static bool BarsHidden;
+        public static int Shown;
+        public static System.Func<bool> ShellBarShown = delegate { Calls += "shown? "; return Shown-- > 0; };
     }
 }
 '@
@@ -162,7 +165,9 @@ try {
 }
 
 # Read-Line writes the window watch's notice between replies (the watch's -4), whole, and only while the window
-# watch is on; nothing when an earlier notice already told it all (TakeNotice null).
+# watch is on; nothing when an earlier notice already told it all (TakeNotice null). A taskbar shown again while
+# hidden for App Windows (Explorer restarted; seen live inside the app windows) is hidden again at the next notice
+# of a change other than moves (a drag's move notices check nothing).
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -189,7 +194,9 @@ namespace BridgeVM {
 $readLine = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Read-Line' }, $true)
 . ([scriptblock]::Create($readLine.Extent.Text))
 function Is-BadHandle($handle) { return $false }
-foreach ($case in @(@($true, 'WINCHANGED|WINCHANGED move=42,-8,20,300,200'), @($false, ''))) {
+$W = [BridgeVM.FakeAppWindows]
+foreach ($case in @(@($true, 'WINCHANGED|WINCHANGED move=42,-8,20,300,200', 'shown? take bars:False '), @($false, '', ''))) {
+    $W::BarsHidden = $true; $W::Shown = 1; $W::Calls = ''
     $script:BvClipPush = $false; $script:BvPrintWatch = $false; $script:BvLinkWatch = -not $case[0]; $script:BvWinWatch = $case[0]
     $script:BvReadBuffer = New-Object byte[] 16384
     $script:BvPending = New-Object System.Text.StringBuilder
@@ -198,8 +205,11 @@ foreach ($case in @(@($true, 'WINCHANGED|WINCHANGED move=42,-8,20,300,200'), @($
     [BridgeVM.BvClipWatch]::Reads.Clear(); foreach ($r in @(-4, -4, -4, 5)) { [BridgeVM.BvClipWatch]::Reads.Enqueue($r) }
     [BridgeVM.BvWinWatch]::Notices.Clear(); foreach ($n in @('WINCHANGED', '', 'WINCHANGED move=42,-8,20,300,200')) { [BridgeVM.BvWinWatch]::Notices.Enqueue($n) }
     $line = Read-Line 123
-    if ($line -cne 'PING' -or ($script:wire.ToArray() -join '|') -cne $case[1]) { throw "Read-Line window watch=$($case[0]): '$line', wrote '$($script:wire.ToArray() -join '|')'" }
+    if ($line -cne 'PING' -or ($script:wire.ToArray() -join '|') -cne $case[1] -or $W::Calls -cne $case[2]) {
+        throw "Read-Line window watch=$($case[0]): '$line', wrote '$($script:wire.ToArray() -join '|')', taskbar '$($W::Calls)'"
+    }
 }
+$W::BarsHidden = $false; $W = $null
 Remove-Item Function:\Get-BvWindowInventoryLines -ErrorAction Stop
 $statements = $ast.EndBlock.Statements
 $indices = @(for ($i = 0; $i -lt $statements.Count; $i++) {
