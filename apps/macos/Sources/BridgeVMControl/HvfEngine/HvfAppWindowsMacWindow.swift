@@ -33,6 +33,24 @@ private final class HvfAppDropNoticeHost: NSHostingView<HvfFileDropNoticeView> {
 private final class HvfAppBorderlessWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// ⌘M and Window › Minimize: AppKit's performMiniaturize does nothing for a window without a minimize button, and
+    /// Windows draws this one's. Minimized here, the guest window is minimized too (windowDidMiniaturize).
+    override func performMiniaturize(_ sender: Any?) {
+        guard styleMask.contains(.miniaturizable) else { return super.performMiniaturize(sender) }
+        miniaturize(sender)
+    }
+
+    /// File › Close: AppKit greys it out and its performClose gives up without a close button. The delegate asks
+    /// Windows to close the window (windowShouldClose: WINCLOSE) and the Mac window goes when Windows' does. (⌘W
+    /// itself reaches Windows as Ctrl+W.)
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) ?? true { close() }
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(performClose(_:)) || super.validateMenuItem(item)
+    }
 }
 
 @MainActor

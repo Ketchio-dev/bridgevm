@@ -53,6 +53,11 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var clock: TimeInterval = 1000
         /// The app's real Mac windows (HvfAppWindowsFactory) instead of the fakes.
         let realWindows: Bool
+        /// The shown Mac window titled so (real windows): a closed one of an earlier test may still be in NSApp.windows,
+        /// as under the CI's test runner, which drains no autorelease pool between tests.
+        func macWindow(_ title: String) throws -> NSWindow {
+            try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == title && $0.contentView is FBLayerView })
+        }
         private(set) var controller: HvfAppWindowsController!
 
         init(realWindows: Bool = false) throws {
@@ -556,6 +561,42 @@ final class HvfAppWindowsControllerTests: XCTestCase {
                        tokens: ["43": "own=42"])
         XCTAssertEqual(rig.agent.dropFirst(sent).filter { $0.hasPrefix("POINTERINPUT ") }, [], "no release before the mouse-up")
         rig.controller.leave()
+    }
+
+    /// Found live: ⌘M and Window › Minimize did nothing to an app window (a borderless window has no minimize button,
+    /// and AppKit's performMiniaturize gives up without one). Now the Mac window minimizes and so does Windows'.
+    func testMinimizeOnTheMacMinimizesTheWindowsWindow() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        let window = try rig.macWindow("Notepad")
+        let sent = rig.agent.count
+        window.performMiniaturize(nil)
+        let deadline = Date().addingTimeInterval(3)
+        while !window.isMiniaturized || !rig.agent.contains("WINMIN 42"), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(window.isMiniaturized, "the Mac window minimized")
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINMIN 42"], "and Windows was told to minimize it")
+    }
+
+    /// Found by review: File › Close was greyed out for an app window, and performClose did nothing to it either.
+    /// Windows is asked to close it; the Mac window stays until Windows' goes (it may ask to save).
+    func testCloseOnTheMacAsksWindowsToCloseTheWindow() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        let window = try rig.macWindow("Notepad")
+        let close = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        XCTAssertTrue(window.validateMenuItem(close), "File › Close is not greyed out")
+        let sent = rig.agent.count
+        window.performClose(nil)
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINCLOSE 42"])
+        XCTAssertTrue(window.isVisible, "until Windows closes it")
     }
 
     /// In App Windows the VM window is hidden, and with it its sheets: Virtual Machine > Settings…, Show Open Windows
