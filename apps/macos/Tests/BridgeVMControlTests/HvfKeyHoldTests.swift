@@ -67,15 +67,16 @@ final class HvfKeyHoldTests: XCTestCase {
     func testAKeyUpBehindAFullQueueReachesTheAgentOnceItDrains() throws {
         try withClockedSession(hold: true) { session, fixture, _ in
             try press(left, session) // in flight
-            let texts = HvfOrderedInputQueue.maximumEvents - 1
-            for _ in 0..<texts { XCTAssertEqual(session.sendText("a"), .acceptedForProcessing) }
-            XCTAssertEqual(session.sendText("a"), .refused, "the queue is full")
+            // Keys: typed text would join the unsent text before it (HvfOrderedInputQueue.Event.absorbing).
+            let keys = HvfOrderedInputQueue.maximumEvents - 1
+            for _ in 0..<keys { XCTAssertTrue(session.sendDisplayInput(.key("enter"))) }
+            XCTAssertFalse(session.sendDisplayInput(.key("enter")), "the queue is full")
             try release(left, session)
             try insert(fixture, session, count: 1)
-            for _ in 0..<texts { try insert(fixture, session, count: 2) }
+            for _ in 0..<keys { try insert(fixture, session, count: 2) }
             try insert(fixture, session, count: 1)
             session.poll()
-            XCTAssertEqual(try payloads(fixture), ["KEYINPUT down:left"] + Array(repeating: "TEXTINPUT a", count: texts)
+            XCTAssertEqual(try payloads(fixture), ["KEYINPUT down:left"] + Array(repeating: "KEYINPUT enter", count: keys)
                 + ["KEYINPUT up:left"])
             XCTAssertNil(try fixture.bytes(fixture.input))
         }

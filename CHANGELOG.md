@@ -35,6 +35,9 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Text typed faster than Windows took it, such as by a text expander, or typed
+  while Windows was busy, dropped keys once 64 were waiting. Typed text now
+  waits as one piece behind the text Windows is taking.
 - In App Windows, the clipboard history and emoji panel (Win+V, Win+.) and the
   snap layouts over a window's maximize button showed only inside the app
   windows they overlapped. They now show whole, as windows of their own. The

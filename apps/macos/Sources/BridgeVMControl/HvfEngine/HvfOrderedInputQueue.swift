@@ -33,12 +33,17 @@ struct HvfOrderedInputQueue {
     private var entries: [Entry] = []
     private var active: Entry?
     private(set) var byteCount = 0
+    /// A control line waits right behind the newest unsent event (HvfSessionInputDriver.sendAfterInput, App Windows'
+    /// WINFOCUS): nothing joins that event any more, or what is typed after the line would go in before it.
+    private var tailSealed = false
     var count: Int { entries.count + (active == nil ? 0 : 1) }
+
+    mutating func sealTail() { tailSealed = true }
 
     /// False means the caller must surface rejection; existing input is retained.
     mutating func enqueue(_ event: Event, now: Date) -> Bool {
         let bytes = event.byteCount
-        if active != nil, let last = entries.last, last.ticket.generation == generation,
+        if active != nil, !tailSealed, let last = entries.last, last.ticket.generation == generation,
            let merged = last.ticket.event.absorbing(event) {
             // Behind an awaited receipt the newest unsent move or scroll absorbs the newer one in place
             // (Event.absorbing): no new slot, a fresh id and the original deadline. A sent ticket is never modified.
@@ -57,6 +62,7 @@ struct HvfOrderedInputQueue {
         let ticket = Ticket(id: UUID(), generation: generation, event: event)
         entries.append(Entry(ticket: ticket, deadline: now.addingTimeInterval(30)))
         byteCount += bytes
+        tailSealed = false
         return true
     }
 
@@ -87,6 +93,7 @@ struct HvfOrderedInputQueue {
         entries.removeAll(keepingCapacity: true)
         active = nil
         byteCount = 0
+        tailSealed = false
         generation = UUID()
         return .cancelled(reason, discarded: discarded)
     }

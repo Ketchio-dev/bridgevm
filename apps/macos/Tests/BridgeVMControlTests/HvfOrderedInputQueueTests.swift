@@ -84,6 +84,32 @@ final class HvfOrderedInputQueueTests: XCTestCase {
         XCTAssertEqual(queue.count, HvfOrderedInputQueue.maximumEvents)
     }
 
+    /// Typing faster than Windows takes each text (148 synthetic characters in 0.4 s, seen live, or any typing while
+    /// Windows stalls) filled the 64 slots one per key and refused the rest. Behind the awaited text, typed text joins
+    /// the typed text before it, in order; a key between them, or a draft's text, stays its own event.
+    func testTypedTextJoinsTheUnsentTextBeforeItBehindAnAwaitedReceipt() throws {
+        var queue = HvfOrderedInputQueue()
+        XCTAssertTrue(queue.enqueue(.text("a"), now: now))
+        let first = try ticket(queue.poll(now: now))
+        let typed = (0..<148).map { String(UnicodeScalar(UInt8(97 + $0 % 26))) }
+        for character in typed { XCTAssertTrue(queue.enqueue(.text(character), now: now), "\(character) refused") }
+        XCTAssertTrue(queue.enqueue(.key("enter"), now: now))
+        XCTAssertTrue(queue.enqueue(.text("한"), now: now))
+        XCTAssertTrue(queue.enqueue(.text("글"), now: now))
+        let draft = HvfTextDraftDelivery(multiline: false, onSent: nil)
+        XCTAssertTrue(queue.enqueue(.text("draft", draft: draft), now: now))
+        XCTAssertEqual(queue.count, 5, "the awaited text, the typed text, enter, 한글, the draft")
+
+        XCTAssertEqual(queue.acknowledge(first, succeeded: true, now: now), .completed)
+        var sent: [HvfOrderedInputQueue.Event] = []
+        while case .send(let next) = queue.poll(now: now) {
+            sent.append(next.event)
+            XCTAssertEqual(queue.acknowledge(next, succeeded: true, now: now), .completed)
+        }
+        XCTAssertEqual(sent, [.text(typed.joined()), .key("enter"), .text("한글"), .text("draft", draft: draft)])
+        XCTAssertEqual(queue.byteCount, 0)
+    }
+
     private func ticket(_ transition: HvfOrderedInputQueue.Transition) throws -> HvfOrderedInputQueue.Ticket {
         guard case .send(let ticket) = transition else {
             XCTFail("Expected a dispatched input ticket")

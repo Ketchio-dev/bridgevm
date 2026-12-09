@@ -17,6 +17,8 @@ struct HvfAcknowledgedInputStream {
         return queue.enqueue(event, now: now)
     }
 
+    mutating func sealTail() { queue.sealTail() }
+
     mutating func advance(lines: [String], now: Date, queuedTextDispatch: Bool = false, send: (String) -> Bool) -> Update {
         // A restart cancels even a batch whose earlier lines contain a valid receipt.
         if lines.contains(where: {

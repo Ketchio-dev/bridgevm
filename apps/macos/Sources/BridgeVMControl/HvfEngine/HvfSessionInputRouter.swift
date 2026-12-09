@@ -72,6 +72,9 @@ struct HvfSessionInputRouter {
         self.binding = binding
     }
 
+    /// Nothing routed after now joins an event routed before (HvfOrderedInputQueue.sealTail).
+    mutating func sealTail() { stream.sealTail() }
+
     mutating func route(_ event: HvfOrderedInputQueue.Event, binding: [String], now: Date) -> HvfNegotiatedInputStream.Admission {
         guard matches(binding) else { return .refused }
         var secureAttention = false

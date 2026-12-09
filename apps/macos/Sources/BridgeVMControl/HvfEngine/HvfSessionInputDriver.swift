@@ -78,6 +78,7 @@ final class HvfSessionInputDriver {
         guard ahead > 0 else { return send(line) }
         if let last = afterInput.last, last.ahead == ahead, replaces(last.line) { afterInput.removeLast() }
         afterInput.append((line, ahead))
+        router.sealTail() // input routed after the line stays behind it, typed text included
         return true
     }
 

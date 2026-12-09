@@ -27,6 +27,8 @@ struct HvfRecoverableInputStream {
     /// Sends that release (HvfPointerCleanup) ahead of anything else; the next polls report its outcome.
     mutating func releaseOwed(now: Date) { cleanup.begin(now: now) }
 
+    mutating func sealTail() { stream.sealTail() }
+
     mutating func enqueue(_ event: HvfOrderedInputQueue.Event, now: Date) -> HvfNegotiatedInputStream.Admission {
         guard !cleanup.blocked, !isRecovering else { return .refused }
         let held = stream.count, admission = stream.enqueue(event, now: now)

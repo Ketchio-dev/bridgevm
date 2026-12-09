@@ -349,6 +349,47 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// Typed text joins the unsent typed text before it (HvfOrderedInputQueue.Event.absorbing), but never across a
+    /// window verb held behind it: Notepad's "abc" is going in and "d" waits, the user picks Calculator (WINFOCUS 43
+    /// held) and types "12" there. Joined, "d12" went into Notepad and WINFOCUS after it (the #1423 interrogation's
+    /// repro). With Word picked and "w" typed between, both focus changes go, each before its own text.
+    func testTextTypedAfterAFocusChangeNeverJoinsTextTypedBeforeIt() throws {
+        func payload(_ line: String) -> String? {
+            let fields = line.split(separator: " ")
+            guard fields.first == "TEXTINPUT", fields.count >= 3, let data = Data(base64Encoded: String(fields[2]))
+            else { return nil }
+            return String(decoding: data, as: UTF8.self)
+        }
+        for word in [false, true] {
+            let rig = try Rig(); defer { rig.clean() }
+            try rig.readyOrderedInput()
+            XCTAssertTrue(rig.controller.enter())
+            try rig.answer([("42", 0, 0, 640, 480, "Notepad"), ("43", 700, 0, 300, 400, "Calculator"),
+                            ("44", 50, 50, 640, 480, "Word")], foreground: "42")
+            rig.session.sendText("abc")
+            let abc = try XCTUnwrap(rig.agent.last)
+            rig.session.sendText("d") // into Notepad, behind "abc"
+            let sent = rig.agent.count
+            if word {
+                try XCTUnwrap(rig.factory.window("44")).act(.becameKey)
+                rig.session.sendText("w")
+            }
+            try XCTUnwrap(rig.factory.window("43")).act(.becameKey)
+            rig.session.sendText("12") // into Calculator
+            var next = abc, order: [String] = []
+            for _ in 0..<6 {
+                try rig.inserted(next, text: payload(next) ?? "")
+                let fresh = rig.agent.dropFirst(sent + order.count)
+                order += fresh.map { line in payload(line).map { "text " + $0 } ?? line }
+                guard let text = fresh.last(where: { $0.hasPrefix("TEXTINPUT ") }) else { break }
+                next = text
+            }
+            XCTAssertEqual(order, word ? ["text d", "WINFOCUS 44", "text w", "WINFOCUS 43", "text 12"]
+                                       : ["text d", "WINFOCUS 43", "text 12"], "Word between: \(word)")
+            rig.controller.leave()
+        }
+    }
+
     /// Text typed into Notepad and still going in when the user picks another window on the Mac reaches Notepad:
     /// WINFOCUS waits for its receipt, only the newest of two focus changes goes, and text typed into the new window
     /// follows its WINFOCUS.

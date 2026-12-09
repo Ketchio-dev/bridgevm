@@ -25,6 +25,8 @@ struct HvfNegotiatedInputStream {
     /// agent's marker (HvfModifierChord.down).
     var keyHold: Bool { state != .ready || capability?.keyHold == true }
 
+    mutating func sealTail() { stream.sealTail() }
+
     mutating func enqueue(_ event: HvfOrderedInputQueue.Event, now: Date) -> Admission {
         switch state {
         case .ready: return capability?.supports(event) == true && stream.enqueue(event, now: now) ? .queued : .refused
