@@ -21,6 +21,8 @@ namespace BridgeVM {
         // A Popup without an Owner is a shell flyout (Start, Search, Quick Settings), listed first.
         public string Owner;
         public bool Popup;
+        // A shell flyout that never takes the keys, read from the shell's window bands: listed while shown (WithNotifications).
+        public bool Flyout;
         // The window rect (GetWindowRect, physical pixels): the visible frame and Windows' invisible resize border
         // around it, where the host lets the pointer reach Windows. OuterWidth 0 when it was not read; the wire's
         // outer=<x>,<y>,<w>,<h> token only when it differs from the visible frame.
@@ -92,6 +94,14 @@ namespace BridgeVM {
         private const int Style = -16, ExStyle = -20, Caption = 0x00C00000, ToolWindow = 0x80, AppWindow = 0x40000;
         // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
         private const string ShellWindowClass = "Windows.UI.Core.CoreWindow", NotificationHost = "ShellExperienceHost.exe";
+        // The shell's flyouts that never take the keys (WS_EX_NOACTIVATE), shown while the app keeps them, seen live:
+        // the clipboard history and emoji panel (Win+V, Win+.), an untitled ApplicationFrameWindow (an app's own is
+        // ApplicationFrameHost's) beside the caret, 360x400; the snap layouts under a maximize button the pointer
+        // rests on, a PopupHost. Both explorer.exe's, in its window bands. Not its light-dismiss overlay over the
+        // whole screen, also WS_EX_NOACTIVATE.
+        private static readonly string[] FlyoutClasses = { "ApplicationFrameWindow", "Xaml_WindowedPopupClass" };
+        private const string FlyoutHost = "explorer.exe";
+        private const int NoActivate = 0x08000000;
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32" };
 
@@ -201,15 +211,27 @@ namespace BridgeVM {
         }
 
         // The shell's own windows that are shown, in Windows' order. They are CoreWindows in the shell's window bands,
-        // which EnumWindows leaves out, and Windows cloaks them while they are closed. Bounded like the walk.
+        // which EnumWindows leaves out, and Windows cloaks them while they are closed; then the shell's flyouts
+        // (FlyoutClasses), as Flyout. Bounded like the walk.
         private static List<InventoryWindow> ReadShellWindows(Dictionary<uint, string> names) {
             var rows = new List<InventoryWindow>();
-            IntPtr hwnd = IntPtr.Zero;
-            for (int visits = 0; visits < MaxVisits; visits++) {
-                hwnd = FindWindowExW(IntPtr.Zero, hwnd, ShellWindowClass, null);
-                if (hwnd == IntPtr.Zero) break;
-                InventoryWindow row = ReadShown(hwnd, names);
-                if (row != null) rows.Add(row);
+            var classes = new List<string> { ShellWindowClass };
+            classes.AddRange(FlyoutClasses);
+            foreach (string className in classes) {
+                bool flyout = className != ShellWindowClass;
+                IntPtr hwnd = IntPtr.Zero;
+                for (int visits = 0; visits < MaxVisits; visits++) {
+                    hwnd = FindWindowExW(IntPtr.Zero, hwnd, className, null);
+                    if (hwnd == IntPtr.Zero) break;
+                    if (flyout && (GetWindowLong(hwnd, ExStyle) & NoActivate) == 0) continue;
+                    InventoryWindow row = ReadShown(hwnd, names);
+                    if (row == null) continue;
+                    if (flyout) {
+                        if (!String.Equals(row.Exe, FlyoutHost, StringComparison.OrdinalIgnoreCase)) continue;
+                        row.Flyout = true;
+                    }
+                    rows.Add(row);
+                }
             }
             return rows;
         }
@@ -274,15 +296,16 @@ namespace BridgeVM {
         // The rows with the shown notifications (toasts) the list does not have first, as popups of no app window
         // (pop=1 without own=, shown over the app windows and never key), while the list has room (MaxRows); else the
         // rows as they are. A notification shows where Windows shows it, and a click on it reaches it. Only the
-        // notification host's windows: the other shell windows show only while they have the keys, as the foreground
-        // row, and Start's own window, over the whole screen and see-through around the menu, is still shown for a
-        // moment after Start gives the keys back.
+        // notification host's windows and the input flyouts (Flyout, which never take the keys): the other shell
+        // windows show only while they have the keys, as the foreground row, and Start's own window, over the whole
+        // screen and see-through around the menu, is still shown for a moment after Start gives the keys back.
         public static InventoryWindow[] WithNotifications(InventoryWindow[] rows, IList<InventoryWindow> shell) {
             var listed = new HashSet<string>();
             foreach (InventoryWindow row in rows) listed.Add(row.Handle);
             var all = new List<InventoryWindow>();
             foreach (InventoryWindow window in shell) {
-                if (rows.Length + all.Count >= MaxRows || !String.Equals(window.Exe, NotificationHost, StringComparison.OrdinalIgnoreCase)
+                if (rows.Length + all.Count >= MaxRows
+                    || !(window.Flyout || String.Equals(window.Exe, NotificationHost, StringComparison.OrdinalIgnoreCase))
                     || !listed.Add(window.Handle)) continue;
                 window.Owner = null;
                 window.Popup = true;
