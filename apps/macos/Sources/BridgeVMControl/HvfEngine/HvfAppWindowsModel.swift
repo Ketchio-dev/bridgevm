@@ -88,7 +88,8 @@ enum HvfAppWindows {
     /// the guest (its last listed state already says so) sends nothing.
     static func verb(for action: HvfAppWindowAction, on window: HvfAppWindow) -> String? {
         switch action {
-        case .becameKey: return "WINFOCUS \(window.id)"
+        // A minimized window: Windows refuses it the foreground, and its restore (deminiaturize) brings it forward.
+        case .becameKey: return window.minimized ? nil : "WINFOCUS \(window.id)"
         case .close: return "WINCLOSE \(window.id)"
         case .miniaturize: return window.minimized ? nil : "WINMIN \(window.id)"
         case .deminiaturize: return window.minimized ? "WINRESTORE \(window.id)" : nil
