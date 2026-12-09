@@ -880,6 +880,22 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(keyWindows, 1, "a window that did not become key tells nothing")
     }
 
+    /// The app's real window becomes key only while BridgeVM is the active app; an XCTest process is not, so a window
+    /// Windows brings forward leaves the Virtual Machine menu where it was.
+    func testAWindowWindowsBringsForwardWhileBridgeVMIsInactiveMovesNoMenu() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        var keyWindows = 0
+        rig.controller.onKeyWindow = { keyWindows += 1 }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        XCTAssertFalse(NSApp.isActive)
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")], foreground: "42")
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")], foreground: "43")
+        XCTAssertEqual(keyWindows, 0)
+    }
+
     func testMacWindowActionsSendVerbs() throws {
         let rig = try Rig(); defer { rig.clean() }
         var keyWindows = 0
