@@ -48,9 +48,13 @@ foreach ($case in @(@('ShellHost.exe', 'ControlCenterWindow'), @('PickerHost.exe
     $listed = @(With-Foreground '52' $case[0] $case[1])
     if ($listed.Count -ne 3 -or $listed[0] -cnotmatch '^WIN 52 .* fg=1( exe=\S+)? pop=1$') { throw "A foreground window the list lacks ($($case -join ' ')) is not a first pop=1 row" }
 }
-foreach ($case in @(@('51', 'Progman'), @('51', 'WorkerW'), @('51', 'Shell_TrayWnd'), @('51', 'Shell_SecondaryTrayWnd'), @('42', 'Notepad'))) {
+# The walk leaves out the same classes. The PseudoConsoleWindow a Windows Terminal window owns is shown but never
+# drawn: layered without content, click-through, 16x16 at 0,0 (seen live as a Mac window under the menu bar and a
+# "PseudoConsoleWindow" item in the Window menu).
+foreach ($case in @(@('51', 'Progman'), @('51', 'WorkerW'), @('51', 'Shell_TrayWnd'), @('51', 'Shell_SecondaryTrayWnd'),
+        @('51', 'PseudoConsoleWindow'), @('42', 'Notepad'))) {
     if (((With-Foreground $case[0] 'explorer.exe' $case[1]) -join '|') -cne ($apps -join '|')) {
-        throw ('The desktop, a taskbar or an already listed foreground window changed the rows: ' + ($case -join ' '))
+        throw ('The desktop, a taskbar, a pseudo console or an already listed foreground window changed the rows: ' + ($case -join ' '))
     }
 }
 # While Windows shows another desktop (UAC's secure desktop, the lock screen) the whole screen, as the desktop window's

@@ -102,8 +102,10 @@ namespace BridgeVM {
         private static readonly string[] FlyoutClasses = { "ApplicationFrameWindow", "Xaml_WindowedPopupClass" };
         private const string FlyoutHost = "explorer.exe";
         private const int NoActivate = 0x08000000;
+        // The desktop, the taskbars and tooltips; and the pseudo console's window a Windows Terminal window owns, shown
+        // but never drawn: layered without content, click-through, 16x16 at 0,0.
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
-            "tooltips_class32" };
+            "tooltips_class32", "PseudoConsoleWindow" };
 
         // A window the walk keeps until it knows the app windows: an app window, or one that may belong to one.
         private sealed class Candidate {

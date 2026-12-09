@@ -87,6 +87,10 @@ All notable changes to BridgeVM are documented in this file.
   times a second, so the Mac window trailed it in steps. It now follows nearly
   every move Windows makes (about 36 of 38 a second, measured). The fix
   arrives with the Guest Tools update BridgeVM installs when Windows starts.
+- In App Windows, a Windows Terminal window brought a small square under the
+  Mac menu bar, at the left of the screen, and a "PseudoConsoleWindow" item in
+  the Window menu. They no longer appear. The fix arrives with the Guest Tools
+  update BridgeVM installs when Windows starts.
 
 ## [0.1.3] - 2026-12-07
 
