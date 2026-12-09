@@ -6,7 +6,11 @@ import AppKit
 #endif
 
 /// What the user did to an App Windows Mac window; the controller sends the guest verb (HvfAppWindows.verb).
-enum HvfAppWindowAction: Equatable { case becameKey, close, miniaturize, deminiaturize }
+enum HvfAppWindowAction: Equatable {
+    case becameKey, close, miniaturize, deminiaturize
+    /// The Mac moved or resized the window (Window › Center, a window manager): its new frame, in screen points.
+    case moved(CGRect)
+}
 
 /// One Mac window showing one guest window. Its close button only reports `.close`; it closes when told.
 @MainActor
@@ -244,6 +248,16 @@ final class HvfAppWindowsController {
     func act(_ action: HvfAppWindowAction, on id: String) {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
         if action == .becameKey { onKeyWindow?() }
+        if case let .moved(mac) = action {
+            // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins.
+            let frame = desktop.guestFrame(for: window, macFrame: mac)
+            guard frame != window.guestFrame, frame.width > 0, frame.height > 0 else { return }
+            let prefix = "WINBOUNDS \(window.id) "
+            session.sendCtlAfterInput(prefix + "\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))") {
+                $0.hasPrefix(prefix)
+            }
+            return
+        }
         guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
         let focus = action == .becameKey
         session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }

@@ -65,6 +65,11 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private let act: @MainActor (HvfAppWindowAction) -> Void
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
+    /// While any app window is placed where Windows has it (AppKit moves child windows with their parent), and the
+    /// frame this one was last placed at: a move or resize the Mac made itself is told to Windows (`.moved`).
+    private static var placing = 0
+    private var placedFrame: CGRect
+    private let popup: Bool
     /// The visible frame's place in the crop, and the crop's size: the shadow is computed again when they change.
     private var shape: (visible: CGRect, crop: CGSize)
     /// While the VM is paused, the VM window's paused overlay (dimmed, Resume) over the visible frame: the VM window is
@@ -95,6 +100,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         view?.visibleFrame = guest.minimized ? nil : guest.guestFrame
         self.view = view
         shape = Self.shape(guest.guestFrame, in: crop)
+        placedFrame = rect
+        popup = guest.popup
         super.init()
         window.title = guest.title
         window.isReleasedWhenClosed = false
@@ -163,7 +170,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
-        if window.frame != frame { window.setFrame(frame, display: true) }
+        if window.frame != frame { place { window.setFrame(frame, display: true) } }
+        placedFrame = window.frame
         if let view {
             pausedOverlay?.frame = view.visibleBounds
             let visible = view.visibleBounds
@@ -219,9 +227,28 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
 
     private func follow(_ change: () -> Void) {
         following = true
-        change()
+        place(change)
         following = false
     }
+
+    private func place(_ change: () -> Void) {
+        Self.placing += 1
+        defer { Self.placing -= 1 }
+        change()
+    }
+
+    /// Moved or resized by the Mac, not to follow Windows: a top-level app window tells Windows its new frame. Owned
+    /// windows and popups follow their owner or Windows only.
+    private func reportFrame() {
+        guard Self.placing == 0, !following, !popup, window.parent == nil, !window.isMiniaturized,
+              window.frame != placedFrame else { return }
+        placedFrame = window.frame
+        act(.moved(window.frame))
+    }
+
+    func windowDidMove(_ notification: Notification) { reportFrame() }
+
+    func windowDidResize(_ notification: Notification) { reportFrame() }
 
     func windowDidBecomeKey(_ notification: Notification) {
         if let view { window.makeFirstResponder(view) }

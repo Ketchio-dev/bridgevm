@@ -599,6 +599,35 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertTrue(window.isVisible, "until Windows closes it")
     }
 
+    /// Found live: Window › Center (and any Mac window manager) moved an app window on the Mac while Windows kept the
+    /// window where it was, until Windows next moved it. A move or resize the Mac makes is now told to Windows
+    /// (WINBOUNDS, the visible frame); Windows' own moves are not told back, nor are an owned window's.
+    func testAMoveTheMacMakesIsToldToWindows() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("43", 200, 200, 300, 200, "Find"), ("42", 100, 100, 640, 480, "Notepad")], foreground: "42",
+                       tokens: ["43": "own=42"])
+        let notepad = try rig.macWindow("Notepad")
+        let find = try rig.macWindow("Find")
+        XCTAssertEqual(notepad.frame, CGRect(x: 100, y: 295, width: 640, height: 480), "the 1x desktop of the rig")
+        var sent = rig.agent.count
+        func verbs() -> [String] { let new = Array(rig.agent.dropFirst(sent)); sent = rig.agent.count; return new }
+
+        notepad.setFrameOrigin(NSPoint(x: 300, y: 195)) // Window › Center, say: 200 right, 100 down
+        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 640 480"])
+        notepad.setFrame(NSRect(x: 300, y: 95, width: 840, height: 580), display: false) // wider and taller, same top
+        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 840 580"])
+
+        // Windows moves it (its own drag, or the WINBOUNDS above): the Mac window follows and tells nothing back.
+        try rig.log("BVAGENT WINCHANGED move=42,50,60,640,480\n")
+        XCTAssertEqual(notepad.frame, CGRect(x: 50, y: 335, width: 640, height: 480))
+        XCTAssertEqual(verbs(), [], "Windows' own move is not told back")
+        find.setFrameOrigin(NSPoint(x: 10, y: 10))
+        XCTAssertEqual(verbs(), [], "an owned window follows its owner and Windows only")
+    }
+
     /// In App Windows the VM window is hidden, and with it its sheets: Virtual Machine > Settings…, Show Open Windows
     /// and All Apps… open in a window of their own instead, one at a time, and their Close closes it.
     func testTheVMWindowSheetsOpenInAWindowOfTheirOwnInAppWindows() throws {

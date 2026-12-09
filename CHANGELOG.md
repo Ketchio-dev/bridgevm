@@ -34,7 +34,8 @@ All notable changes to BridgeVM are documented in this file.
   Windows apps and Leave App Windows. Control-Command-C (⌃⌘C) enters and
   leaves App Windows. With no Windows app open, as after Windows restarts, the
   panel at the bottom of the screen says how to open Start or show the Windows
-  desktop. Not yet release-verified.
+  desktop. An app window moved or resized on the Mac, by Window › Center or a
+  window manager, moves in Windows too. Not yet release-verified.
 
 ### Fixed
 

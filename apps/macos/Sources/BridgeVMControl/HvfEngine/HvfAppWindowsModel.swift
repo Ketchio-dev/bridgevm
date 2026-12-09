@@ -80,6 +80,7 @@ enum HvfAppWindows {
         case .close: return "WINCLOSE \(window.id)"
         case .miniaturize: return window.minimized ? nil : "WINMIN \(window.id)"
         case .deminiaturize: return window.minimized ? "WINRESTORE \(window.id)" : nil
+        case .moved: return nil // HvfAppWindowsController.act: it takes the desktop
         }
     }
 
@@ -203,5 +204,17 @@ struct HvfAppWindowsDesktop: Equatable {
         let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
         return CGRect(x: visibleFrame.minX + guest.minX * scale, y: visibleFrame.maxY - guest.maxY * scale,
                       width: guest.width * scale, height: guest.height * scale)
+    }
+
+    /// The visible frame, in whole guest pixels, that puts `window`'s Mac window at `mac` (screen points), moved or
+    /// resized by the Mac: macFrame(for:) undone for its crop, with the crop's border around the visible frame kept.
+    func guestFrame(for window: HvfAppWindow, macFrame mac: CGRect) -> CGRect {
+        let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
+        let crop = crop(for: window), visible = window.guestFrame
+        let moved = CGRect(x: (mac.minX - visibleFrame.minX) / scale, y: (visibleFrame.maxY - mac.maxY) / scale,
+                           width: mac.width / scale, height: mac.height / scale)
+        return CGRect(x: visible.minX + moved.minX - crop.minX, y: visible.minY + moved.minY - crop.minY,
+                      width: visible.width + moved.width - crop.width,
+                      height: visible.height + moved.height - crop.height).integral
     }
 }
