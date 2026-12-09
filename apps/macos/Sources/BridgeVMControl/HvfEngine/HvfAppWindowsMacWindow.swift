@@ -37,6 +37,11 @@ private final class HvfAppBorderlessWindow: NSWindow {
 
 @MainActor
 final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
+    /// The VM of the app window in front of BridgeVM's windows, if any (the Dock icon's Start goes there).
+    static func frontSession() -> HvfEngineSession? {
+        NSApp.orderedWindows.lazy.compactMap { ($0.contentView as? FBLayerView)?.session }.first
+    }
+
     fileprivate let window: NSWindow
     let view: FBLayerView?
     private let act: @MainActor (HvfAppWindowAction) -> Void

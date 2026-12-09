@@ -38,7 +38,8 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         let plan = ControlAppReopenPlan.make(hasVisibleWindows: flag,
             runningVMs: sessions.map { $0.hasActiveRuntimeWork },
             visibleDisplays: sessions.map { HvfDisplayWindowController.hasVisibleDisplay(for: $0) },
-            appWindows: sessions.map { $0.appWindows != nil && !$0.pause.holdsInput }) // paused: Resume first
+            appWindows: sessions.map { $0.appWindows != nil && !$0.pause.holdsInput }, // paused: Resume first
+            front: HvfAppMacNSWindow.frontSession().flatMap { front in sessions.firstIndex { $0 === front } })
         if let index = plan.startMenuIndex {
             _ = sessions[index].sendToolbarKey("win")
             return false // AppKit would restore a minimized app window too

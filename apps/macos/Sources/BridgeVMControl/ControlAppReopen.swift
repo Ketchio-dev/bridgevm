@@ -6,11 +6,14 @@ struct ControlAppReopenPlan: Equatable {
     let showLibrary: Bool
     let displayIndices: [Int]
     /// A VM in App Windows: the Dock icon opens its Windows Start menu, as the VM window it would show is hidden and
-    /// showing it would end App Windows.
+    /// showing it would end App Windows. With two, the one whose app window is in front (`front`).
     var startMenuIndex: Int?
 
     static func make(hasVisibleWindows: Bool, runningVMs: [Bool], visibleDisplays: [Bool],
-                     appWindows: [Bool] = []) -> Self {
+                     appWindows: [Bool] = [], front: Int? = nil) -> Self {
+        if let front, appWindows.indices.contains(front), appWindows[front] {
+            return .init(showLibrary: false, displayIndices: [], startMenuIndex: front)
+        }
         if let index = appWindows.firstIndex(of: true) {
             return .init(showLibrary: false, displayIndices: [], startMenuIndex: index)
         }
