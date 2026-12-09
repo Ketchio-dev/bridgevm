@@ -39,14 +39,18 @@ final class HvfAppWindowsNoticePanel {
     static var appIsActive: @MainActor () -> Bool = { NSApp.isActive }
 
     let panel: NSPanel
+    /// Whether the panel says App Windows shows no window (HvfAppWindows.emptyNotice), and whether it was closed.
+    let empty = Empty()
     private let host: Host
     private var visibleFrame: CGRect
+    /// Start, Search or a notification is open: it is where the panel would stand, so the panel waits.
+    private var flyoutOpen = false
     private var activation: AnyCancellable?
     private var refreshQueued = false
 
     init(session: HvfEngineSession, visibleFrame: CGRect) {
         self.visibleFrame = visibleFrame
-        host = Host(rootView: Content(session: session))
+        host = Host(rootView: Content(session: session, empty: empty))
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
                         defer: true)
         panel.becomesKeyOnlyIfNeeded = true
@@ -71,6 +75,19 @@ final class HvfAppWindowsNoticePanel {
         refresh()
     }
 
+    /// The last window list showed no window, or some: the empty notice shows until a window does, and once closed
+    /// stays closed until then.
+    func showEmpty(_ isEmpty: Bool) {
+        if empty.shown != isEmpty { empty.shown = isEmpty }
+        if !isEmpty, empty.dismissed { empty.dismissed = false }
+    }
+
+    func cover(byFlyout open: Bool) {
+        guard open != flyoutOpen else { return }
+        flyoutOpen = open
+        refresh()
+    }
+
     func close() {
         activation = nil
         host.onResize = nil
@@ -92,21 +109,57 @@ final class HvfAppWindowsNoticePanel {
         guard activation != nil else { return } // closed
         host.layoutSubtreeIfNeeded()
         let height = host.fittingSize.height
-        guard height > 0, Self.appIsActive() else { panel.orderOut(nil); return }
+        guard height > 0, !flyoutOpen, Self.appIsActive() else { panel.orderOut(nil); return }
         let frame = CGRect(x: visibleFrame.midX - Self.width / 2, y: visibleFrame.minY, width: Self.width,
                            height: height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         if !panel.isVisible { panel.orderFront(nil) }
     }
 
-    /// Over the hidden VM window's strips, which say nothing while App Windows is on (HvfLiveDisplaySurface).
+    final class Empty: ObservableObject {
+        @Published var shown = false
+        @Published var dismissed = false
+    }
+
+    /// Over the hidden VM window's strips, which say nothing while App Windows is on (HvfLiveDisplaySurface), and
+    /// App Windows' own: no window to show.
     fileprivate struct Content: View {
         let session: HvfEngineSession
+        @ObservedObject var empty: Empty
 
         var body: some View {
-            HvfDisplayNoticeStrips(session: session)
-                .frame(width: HvfAppWindowsNoticePanel.width)
-                .environment(\.hvfAnnouncesNotices, true)
+            VStack(spacing: 0) {
+                HvfDisplayNoticeStrips(session: session)
+                if empty.shown && !empty.dismissed { EmptyStrip(session: session, empty: empty) }
+            }
+            .frame(width: HvfAppWindowsNoticePanel.width)
+            .environment(\.hvfAnnouncesNotices, true)
+        }
+    }
+
+    /// No window to show; while the VM is paused (no app window shows the paused overlay then), with Resume.
+    fileprivate struct EmptyStrip: View {
+        @ObservedObject var session: HvfEngineSession
+        @ObservedObject var empty: Empty
+
+        var body: some View {
+            let paused = session.pause.holdsInput
+            let text = paused ? HvfAppWindows.emptyPausedNotice : HvfAppWindows.emptyNotice
+            HvfNoticeStrip(identifier: "bridgevm.appWindows.empty", title: "App Windows notice", announcement: text,
+                           dismiss: { empty.dismissed = true }) {
+                Label {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(text).fixedSize(horizontal: false, vertical: true)
+                        if paused {
+                            Button("Resume") { _ = session.requestResume() }
+                                .disabled(!session.pause.showsResume)
+                                .accessibilityIdentifier("bridgevm.appWindows.empty.resume")
+                        }
+                    }
+                } icon: {
+                    Image(systemName: paused ? "pause.circle" : "macwindow").foregroundStyle(.secondary)
+                }
+            }
         }
     }
 

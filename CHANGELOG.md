@@ -32,7 +32,9 @@ All notable changes to BridgeVM are documented in this file.
   at the bottom of the screen while App Windows is on. The BridgeVM Dock icon
   opens the Windows Start menu, and its menu lists Windows Start Menu, the
   Windows apps and Leave App Windows. Control-Command-C (⌃⌘C) enters and
-  leaves App Windows. Not yet release-verified.
+  leaves App Windows. With no Windows app open, as after Windows restarts, the
+  panel at the bottom of the screen says how to open Start or show the Windows
+  desktop. Not yet release-verified.
 
 ### Fixed
 
