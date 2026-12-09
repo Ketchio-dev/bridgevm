@@ -70,6 +70,10 @@ All notable changes to BridgeVM are documented in this file.
   windows they overlapped. They now show whole, as windows of their own. The
   fix arrives with the Guest Tools update BridgeVM installs when Windows
   starts.
+- In App Windows, the Windows taskbar came back inside the app windows over
+  the bottom of the screen after Windows Explorer restarted (a crash, an
+  installer). It is now hidden again within a moment. The fix arrives with
+  the Guest Tools update BridgeVM installs when Windows starts.
 - Typing into Windows paused for about 20 seconds, and keys typed meanwhile
   could be lost, when another Windows window opened or closed while you typed.
   Guest Tools now types the text the older way when Windows does not take it

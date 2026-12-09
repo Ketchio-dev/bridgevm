@@ -92,6 +92,7 @@ namespace BridgeVM {
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
         [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int cmd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
         [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
         [StructLayout(LayoutKind.Sequential)] public struct BvRect { public int Left, Top, Right, Bottom; }
 
@@ -122,6 +123,7 @@ namespace BridgeVM {
         // SHELLBAR: the taskbars hidden (SW_HIDE) or shown without activation (SW_SHOWNA), posted so a
         // busy Explorer cannot hold the agent. The count of taskbar windows found.
         public static int ShowShellBars(bool show) {
+            BarsHidden = !show;
             int found = 0;
             foreach (string name in new string[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" }) {
                 for (IntPtr bar = FindWindowEx(IntPtr.Zero, IntPtr.Zero, name, null); bar != IntPtr.Zero; bar = FindWindowEx(IntPtr.Zero, bar, name, null)) {
@@ -130,6 +132,19 @@ namespace BridgeVM {
             }
             return found;
         }
+
+        // SHELLBAR hide in force, until a show: Explorer started again (a crash, an installer) shows a new taskbar,
+        // which App Windows showed inside the app windows over the bottom of the screen (seen live). The window watch's
+        // next notice hides it again, with its space (Read-Line). Whether a taskbar is shown; tests replace it.
+        public static bool BarsHidden;
+        public static Func<bool> ShellBarShown = delegate {
+            foreach (string name in new string[] { "Shell_TrayWnd", "Shell_SecondaryTrayWnd" }) {
+                for (IntPtr bar = FindWindowEx(IntPtr.Zero, IntPtr.Zero, name, null); bar != IntPtr.Zero; bar = FindWindowEx(IntPtr.Zero, bar, name, null)) {
+                    if (IsWindowVisible(bar)) return true;
+                }
+            }
+            return false;
+        };
 
         // A hidden taskbar is still an appbar that keeps its work area (a maximized app stopped 46 px
         // short of the bottom, and SPI_SETWORKAREA loses to it), so SHELLBAR hide also turns auto-hide on,
@@ -2392,6 +2407,11 @@ function Read-Line($handle) {
             if ($read -eq -4) {
                 if ($script:BvWinWatch) {
                     $notice = [BridgeVM.BvWinWatch]::TakeNotice()
+                    # A taskbar Explorer showed again while hidden for App Windows (Explorer restarted) is hidden again;
+                    # a window shown is a change other than moves (a plain WINCHANGED), so a drag's notices skip this.
+                    if ($notice -ceq 'WINCHANGED' -and $null -ne $W -and $W::BarsHidden -and $W::ShellBarShown.Invoke()) {
+                        $W::TakeBarSpace(); [void]$W::ShowShellBars($false)
+                    }
                     if ($notice) { Write-Line $handle $notice 'WINCHANGED' }
                 }
                 continue
