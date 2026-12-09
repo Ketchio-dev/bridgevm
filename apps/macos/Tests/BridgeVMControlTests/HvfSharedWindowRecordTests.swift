@@ -19,6 +19,16 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     XCTAssertFalse(record.isPopup)
   }
 
+  /// Found live: a window titled only U+FEFF ended App Windows (Foundation dropped the byte-order mark, the title came
+  /// out empty and the list failed). Every invisible title is a title, and a leading U+FEFF stays.
+  func testATitleOfInvisibleCharactersIsKept() throws {
+    for title in ["\u{FEFF}", "\u{200B}", "\u{FEFF}Report.txt - Tool"] {
+      let encoded = Data(title.utf8).base64EncodedString()
+      let record = try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 0 0 640 480 \(encoded)"), "\(title.unicodeScalars.map(\.value))")
+      XCTAssertEqual(Array(record.title.unicodeScalars), Array(title.unicodeScalars))
+    }
+  }
+
   /// A dialog names the app window it belongs to; a menu (titled with its class name) is a popup of it too.
   func testOwnedAndPopupTokens() throws {
     let dialog = try XCTUnwrap(GuestWindowRecord(

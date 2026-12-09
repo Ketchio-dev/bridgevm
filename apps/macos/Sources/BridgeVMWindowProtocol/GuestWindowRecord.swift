@@ -69,7 +69,10 @@ public struct GuestWindowRecord: Equatable, Identifiable {
     self.outer = outer
   }
 
+  /// Foundation drops a leading byte-order mark as it decodes: a title of only U+FEFF came out empty, failing the whole
+  /// list (App Windows ended), and one starting with it lost it. It is kept.
   private static func text(_ base64: String) -> String? {
-    Data(base64Encoded: base64).flatMap { String(data: $0, encoding: .utf8) }
+    guard let data = Data(base64Encoded: base64), let text = String(data: data, encoding: .utf8) else { return nil }
+    return data.starts(with: [0xEF, 0xBB, 0xBF]) && !text.hasPrefix("\u{FEFF}") ? "\u{FEFF}" + text : text
   }
 }

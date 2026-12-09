@@ -60,6 +60,14 @@ foreach ($field in @('ProcessId', 'Width', 'Height')) {
 foreach ($title in @('', ([string][char]0xd800), ('x' * 3145728))) {
     Expect-Rejected @($first, (New-Row '44' $title))
 }
+# A title of only an invisible character (U+FEFF, U+200B, U+200E) is a title: one such window ended App Windows,
+# as the culture compare took it for an empty title and the whole list failed.
+foreach ($code in @(0xfeff, 0x200b, 0x200e)) {
+    $title = [string][char]$code
+    $row = @(ConvertTo-BvWindowInventoryLines -Rows @($first, (New-Row '44' $title)))
+    Assert-True ($row.Count -eq 2) "An invisible title U+$('{0:X4}' -f $code) failed the list"
+    Assert-True ($row[1] -ceq ('WIN 44 7 -10 20 300 180 ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($title)))) 'Its bytes changed'
+}
 $many = @(1..4096 | ForEach-Object { New-Row ([string]$_) })
 Assert-True (@(ConvertTo-BvWindowInventoryLines -Rows $many).Count -eq 4096) 'Row ceiling changed'
 Expect-Rejected ($many + @(New-Row '4097'))

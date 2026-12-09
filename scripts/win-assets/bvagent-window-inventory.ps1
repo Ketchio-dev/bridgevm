@@ -35,7 +35,8 @@ function ConvertTo-BvWindowInventoryLines {
             }
             $bounds.Add($value.ToString($culture))
         }
-        if ($null -eq $row.Title -or [string]$row.Title -eq '') { throw 'Empty window title' }
+        # Ordinal: -eq is a culture compare that takes a title of only U+FEFF or U+200B for an empty one.
+        if ([string]::IsNullOrEmpty([string]$row.Title)) { throw 'Empty window title' }
         $title = [Convert]::ToBase64String($utf8.GetBytes([string]$row.Title))
         $line = 'WIN ' + $handle + ' ' + $wpid.ToString($culture) + ' ' +
             [string]::Join(' ', $bounds.ToArray()) + ' ' + $title
