@@ -31,6 +31,16 @@ enum HvfAppWindows {
         return line == "BVAGENT \(watchOn) -> OK WINWATCH"
     }
 
+    /// App Windows' own lines in run.log: the window lists, the watch's notices and the answers to its verbs, dozens a
+    /// second while a window is dragged. They are not Guest Tools activity for the VM's feed.
+    static func isTraffic(_ raw: String) -> Bool {
+        guard raw.hasPrefix("BVAGENT ") else { return false }
+        let verb = raw.dropFirst(8).prefix { $0 != " " && $0 != "\r" }
+        return trafficVerbs.contains(String(verb))
+    }
+    private static let trafficVerbs: Set = ["WINLIST", "WINCHANGED", "WINWATCH", "WINBOUNDS", "WINFOCUS", "WINCLOSE",
+                                            "WINMIN", "WINRESTORE", "SHELLBAR"]
+
     static func isChangedNotice(_ raw: String) -> Bool {
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         return line == "BVAGENT WINCHANGED" || line.hasPrefix("BVAGENT WINCHANGED ")
