@@ -38,6 +38,9 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- In App Windows, the Mac now keeps the window Windows brings forward below a
+  notification or an always-on-top window (Task Manager), as Windows does;
+  its shadow fell over them, and a click there went to its Mac window.
 - In App Windows, ⌘M and Window › Minimize did nothing to an app window, and
   File › Close was greyed out. They now minimize or close the window in
   Windows too.

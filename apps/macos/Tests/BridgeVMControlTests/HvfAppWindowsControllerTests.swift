@@ -345,6 +345,40 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         return false
     }
 
+    /// Found by review (real windows, BridgeVM active): making Windows' new foreground window key brought it to the
+    /// front of the Mac's windows after they were stacked, over a notification Windows shows above it, and over an
+    /// always-on-top window (Task Manager) after Alt+Tab; an unchanged list never put them back.
+    func testTheForegroundWindowMadeKeyStaysBelowWhatWindowsKeepsAboveIt() throws {
+        _ = NSApplication.shared
+        let selector = #selector(getter: NSApplication.isActive)
+        let method = try XCTUnwrap(class_getInstanceMethod(NSApplication.self, selector))
+        let original = method_getImplementation(method)
+        let active: @convention(block) (AnyObject) -> Bool = { _ in true } // the test process is no active GUI app
+        method_setImplementation(method, imp_implementationWithBlock(active))
+        defer { method_setImplementation(method, original) }
+        let titles: Set = ["Toast", "TaskMgr", "Notepad", "Word"]
+        func macOrder() -> [String] {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            return NSApp.orderedWindows.filter(\.isVisible).map(\.title).filter(titles.contains)
+        }
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("90", 400, 150, 360, 100, "Toast"), ("42", 0, 0, 640, 480, "Notepad"),
+                        ("43", 50, 50, 640, 480, "Word")], foreground: "42", tokens: ["90": "pop=1"])
+        XCTAssertEqual(macOrder(), ["Toast", "Notepad", "Word"], "the notification stays above the foreground window")
+        rig.controller.leave()
+
+        let topmost = try Rig(realWindows: true); defer { topmost.clean() }
+        XCTAssertTrue(topmost.controller.enter())
+        defer { topmost.controller.leave() }
+        try topmost.answer([("50", 800, 0, 400, 300, "TaskMgr"), ("42", 0, 0, 640, 480, "Notepad"),
+                            ("43", 50, 50, 640, 480, "Word")], foreground: "50")
+        try topmost.log("BVAGENT WINCHANGED\n")
+        try topmost.answer([("50", 800, 0, 400, 300, "TaskMgr"), ("43", 50, 50, 640, 480, "Word"),
+                            ("42", 0, 0, 640, 480, "Notepad")], foreground: "43") // Alt+Tab to Word
+        XCTAssertEqual(macOrder(), ["TaskMgr", "Word", "Notepad"], "Task Manager, always on top, stays above Word")
+    }
+
     /// An agent whose watch started (WINWATCH on answered OK) tells every change, so no list is asked for until one
     /// comes, even while nothing changes (an empty desktop after Windows starts); one that refused it gets the fallback.
     func testAStartedWatchNeedsNoFallbackList() throws {

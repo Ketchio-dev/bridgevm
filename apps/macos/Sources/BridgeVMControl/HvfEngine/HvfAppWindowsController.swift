@@ -288,21 +288,23 @@ final class HvfAppWindowsController {
                 macWindows.removeValue(forKey: id)?.close()
             }
         }
+        // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
+        // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
+        // A foreground window made again is made key again. First: making it key brings it to the front of the Mac's
+        // windows, over a notification or an always-on-top window Windows keeps above it, so the restack follows.
+        let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
+        let activated = front.map { $0 != foreground || made.contains($0) } ?? false
+        if activated, let front { macWindows[front]?.activate() }
+        foreground = front
         // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
-        // was made again in its place (it opens in front). Child windows stay above their owners; an open shell flyout
-        // (Start, Search) is listed first, so it stays above them all.
+        // was made again in its place (it opens in front) or made key. Child windows stay above their owners; an open
+        // shell flyout (Start, Search) is listed first, so it stays above them all.
         let shown = next.filter { !$0.minimized && $0.owner == nil }.map(\.id)
-        if shown != stack || !made.isDisjoint(with: shown) {
+        if shown != stack || !made.isDisjoint(with: shown) || activated {
             stack = shown
             let ordered = shown.compactMap { macWindows[$0] }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
-        // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
-        // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
-        // A foreground window made again is made key again.
-        let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
-        if let front, front != foreground || made.contains(front) { macWindows[front]?.activate() }
-        foreground = front
         isEmpty = next.isEmpty
         covered = next.contains { $0.popup && $0.owner == nil && !$0.minimized }
         #if canImport(AppKit)
