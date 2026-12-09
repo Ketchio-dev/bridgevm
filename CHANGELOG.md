@@ -38,6 +38,10 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- In App Windows, a Windows window kept off the taskbar, such as a tray app's
+  settings window, no longer disappears from the Mac when another window is
+  brought forward. The fix arrives with the Guest Tools update BridgeVM
+  installs when Windows starts.
 - In App Windows, one Windows window titled with only an invisible character
   (a byte-order mark, U+FEFF) ended App Windows: BridgeVM said it couldn't get
   the window list. Such a window now shows like any other. The fix arrives
