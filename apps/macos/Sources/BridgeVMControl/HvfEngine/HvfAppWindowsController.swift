@@ -6,7 +6,12 @@ import AppKit
 #endif
 
 /// What the user did to an App Windows Mac window; the controller sends the guest verb (HvfAppWindows.verb).
-enum HvfAppWindowAction: Equatable { case becameKey, close, miniaturize, deminiaturize }
+enum HvfAppWindowAction: Equatable {
+    case becameKey, close, miniaturize, deminiaturize
+    /// The Mac moved or resized the window (Window › Center, a window manager) and the move settled: its frame, in
+    /// screen points.
+    case moved(CGRect)
+}
 
 /// One Mac window showing one guest window. Its close button only reports `.close`; it closes when told.
 @MainActor
@@ -161,6 +166,8 @@ final class HvfAppWindowsController {
         listAgain = false
         if let session {
             if session.appWindows === self { session.appWindows = nil }
+            // A move still held behind typed text is in this desktop's pixels, not the VM window's.
+            session.inputDriver.dropAfterInput { $0.hasPrefix("WINBOUNDS ") }
             if session.serviceStarted {
                 session.sendCtl(HvfAppWindows.shellBarShow)
                 session.sendCtl(HvfAppWindows.watchOff)
@@ -244,6 +251,17 @@ final class HvfAppWindowsController {
     func act(_ action: HvfAppWindowAction, on id: String) {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
         if action == .becameKey { onKeyWindow?() }
+        if case let .moved(mac) = action {
+            // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins,
+            // even one back where Windows last listed it (a move there and back). Not a window Windows minimized.
+            guard !window.minimized else { return }
+            let frame = desktop.guestFrame(for: window, macFrame: mac)
+            let prefix = "WINBOUNDS \(window.id) "
+            session.sendCtlAfterInput(prefix + "\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))") {
+                $0.hasPrefix(prefix)
+            }
+            return
+        }
         guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
         let focus = action == .becameKey
         session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
