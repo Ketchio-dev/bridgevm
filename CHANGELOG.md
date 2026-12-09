@@ -29,8 +29,9 @@ All notable changes to BridgeVM are documented in this file.
   the copy's notice shows in that app window. App Windows follows a change of
   the Mac screen (Dock, resolution, display). Notices the VM window shows,
   such as low disk space or Guest Tools not responding, show in a small panel
-  at the bottom of the screen while App Windows is on. Not yet
-  release-verified.
+  at the bottom of the screen while App Windows is on. The BridgeVM Dock icon
+  opens the Windows Start menu, and its menu lists Windows Start Menu, the
+  Windows apps and Leave App Windows. Not yet release-verified.
 
 ### Fixed
 

@@ -70,6 +70,29 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         XCTAssertFalse(state.stops, "the stop is under way")
     }
 
+    /// The Dock icon's menu (HvfDockMenu) for a running VM: its first item opens Windows' Start menu; a stopped VM's
+    /// window adds nothing.
+    func testTheDockMenuOpensStartForARunningVM() throws {
+        let root = URL(fileURLWithPath: "/tmp/bridgevm-menu-" + UUID().uuidString)
+        XCTAssertNil(HvfDockMenu.make(displays: [HvfDisplayWindowState(session:
+            HvfEngineSession(config: config(root), repoRoot: root) { _ in false })]), "a stopped VM: no menu")
+
+        let f = try Owned(); defer { f.clean() }
+        let session = bind(f)
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        session.beginOwnedInputBoot()
+        session.connectionState = .connected(host: "BRIDGEVM")
+        let display = HvfDisplayWindowState(session: session)
+        let menu = try XCTUnwrap(HvfDockMenu.make(displays: [display]))
+        let start = try XCTUnwrap(menu.items.first)
+        XCTAssertEqual(start.title, HvfDockMenu.startMenuTitle)
+        XCTAssertTrue(start.isEnabled)
+        let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
+        try? FileManager.default.removeItem(at: input)
+        _ = (start.target as? NSObject)?.perform(try XCTUnwrap(start.action))
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY win\n")
+    }
+
     /// Once a Shut Down waits for Windows the menu's Shut Down is off, so the display itself shows the wait with the
     /// library's Shut Down Again and Force Stop; a full-screen VM window had no sign of it and no way out.
     func testTheDisplayShowsAStopWaitingForWindowsWithItsWayOut() async throws {
