@@ -31,7 +31,8 @@ All notable changes to BridgeVM are documented in this file.
   such as low disk space or Guest Tools not responding, show in a small panel
   at the bottom of the screen while App Windows is on. The BridgeVM Dock icon
   opens the Windows Start menu, and its menu lists Windows Start Menu, the
-  Windows apps and Leave App Windows. Not yet release-verified.
+  Windows apps and Leave App Windows. Control-Command-C (⌃⌘C) enters and
+  leaves App Windows. Not yet release-verified.
 
 ### Fixed
 

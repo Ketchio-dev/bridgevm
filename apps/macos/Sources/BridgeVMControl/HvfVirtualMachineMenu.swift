@@ -294,8 +294,14 @@ struct HvfVirtualMachineMenuItems: View {
         Button("Show Open Windows") { perform(.windows) }.disabled(!state.listsWindows)
             .accessibilityIdentifier("runtime.windows.open")
         Button(HvfAppWindows.menuTitle(on: state.appWindowsOn)) { perform(.appWindows) }.disabled(!state.appWindowsAvailable)
+            .keyboardShortcut(HvfAppWindows.shortcut)
             .accessibilityIdentifier("runtime.appWindows")
     }
+}
+
+extension HvfAppWindows {
+    /// ⌃⌘C enters and leaves App Windows; the Mac keeps it from Windows (HvfHostKeyCommand.isReservedForMac).
+    static let shortcut = KeyboardShortcut("c", modifiers: [.control, .command])
 }
 
 /// Windows Apps's items: up to HvfGuestStartApps.menuLimit apps, alphabetically, or what the list is doing.
