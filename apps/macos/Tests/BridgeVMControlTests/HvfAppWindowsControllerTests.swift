@@ -15,6 +15,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var closed = false
         var behind: String? // the window it was last ordered behind
         var activations = 0
+        var becomesKey = true // false: BridgeVM is not the active app
         var updates = 0
         let act: @MainActor (HvfAppWindowAction) -> Void
         init(window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: FakeWindow?,
@@ -25,7 +26,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
             self.window = window; self.frame = frame; self.crop = crop; updates += 1
         }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
-        func activate() { activations += 1 }
+        func activate() -> Bool { activations += 1; return becomesKey }
         func close() { closed = true }
     }
 
@@ -857,6 +858,26 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(start.activations, 0)
         XCTAssertEqual(rig.factory.made.count, 3)
         rig.controller.leave()
+    }
+
+    /// Found by review: with two VMs in App Windows, a window Windows brought forward in VM A became the Mac's key
+    /// window, but the Virtual Machine menu (and Control-Command-C) still acted on VM B, whose window was key before:
+    /// a window made key by following Windows did not tell, as a click does.
+    func testAWindowMadeKeyByWindowsMovesTheVirtualMachineMenuHere() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        var keyWindows = 0
+        rig.controller.onKeyWindow = { keyWindows += 1 }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")], foreground: "42")
+        XCTAssertEqual(keyWindows, 1)
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", 0, 0, 640, 480, "Mail"), ("43", 50, 50, 640, 480, "Word")], foreground: "42")
+        XCTAssertEqual(keyWindows, 1, "an unchanged focus tells nothing")
+        try XCTUnwrap(rig.factory.window("43")).becomesKey = false // BridgeVM is not the active app
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")], foreground: "43")
+        XCTAssertEqual(keyWindows, 1, "a window that did not become key tells nothing")
     }
 
     func testMacWindowActionsSendVerbs() throws {
