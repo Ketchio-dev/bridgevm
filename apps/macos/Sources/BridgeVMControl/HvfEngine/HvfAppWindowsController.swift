@@ -64,6 +64,8 @@ final class HvfAppWindowsController {
     private var stack: [String] = [] // the shown windows' ids as last stacked, front first
     private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
+    /// The last list showed no window at all (none open, minimized or popped up).
+    private(set) var isEmpty = false
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
     private var watchSeen = false
@@ -108,6 +110,7 @@ final class HvfAppWindowsController {
         DispatchQueue.main.async { [weak self] in
             guard let self, isActive, notices == nil, let session = self.session else { return }
             notices = HvfAppWindowsNoticePanel(session: session, visibleFrame: desktop.visibleFrame)
+            notices?.showEmpty(isEmpty)
         }
         #endif
         // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged): the session
@@ -161,6 +164,7 @@ final class HvfAppWindowsController {
         }
         for window in macWindows.values { window.close() }
         macWindows = [:]
+        isEmpty = false
         listed = []
         windows = []
         stack = []
@@ -294,6 +298,10 @@ final class HvfAppWindowsController {
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
         if let front, front != foreground || made.contains(front) { macWindows[front]?.activate() }
         foreground = front
+        isEmpty = next.isEmpty
+        #if canImport(AppKit)
+        notices?.showEmpty(isEmpty)
+        #endif
     }
 
     private func place(_ window: HvfAppWindow) {

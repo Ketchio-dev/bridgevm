@@ -16,6 +16,9 @@ enum HvfAppWindows {
 
     static let listFailedNotice = "\(displayName) ended because BridgeVM couldn’t get the window list from Windows."
     static let notEnteredNotice = "BridgeVM couldn’t switch to \(displayName). Try again after Windows finishes starting."
+    /// With no Windows window open (Windows restarted, or its last app closed), App Windows shows nothing of the VM.
+    static let emptyNotice = "No Windows app is open. Click BridgeVM in the Dock to open Start, or press "
+        + "Control-Command-C to show the Windows desktop."
 
     /// The agent's pushed notice that a window opened, closed, moved or changed. The relay prints guest notices
     /// with its `BVAGENT ` prefix (as `BVAGENT OPENURL …`); later fields are allowed.

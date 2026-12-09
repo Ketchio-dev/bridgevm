@@ -222,6 +222,56 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// Found live: after Windows restarted, or once its last app closed, App Windows showed nothing of the VM and said
+    /// nothing. With an empty list the notice panel says how to go on, until Windows shows a window; closed, it stays
+    /// closed until then.
+    func testAnEmptyListSaysHowToGoOn() throws {
+        _ = NSApplication.shared
+        let wasActive = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { true }
+        defer { HvfAppWindowsNoticePanel.appIsActive = wasActive }
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.log("BVAGENT WINWATCH on -> OK WINWATCH\n")
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        settle { rig.controller.notices != nil }
+        let notices = try XCTUnwrap(rig.controller.notices), panel = notices.panel
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertFalse(panel.isVisible, "no list yet: nothing to say")
+
+        try rig.answer([])
+        settle { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "no window: the panel says how to go on")
+        XCTAssertTrue(notices.empty.shown)
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        settle { !panel.isVisible }
+        XCTAssertFalse(panel.isVisible, "a window shows: the notice goes")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([])
+        settle { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "the last window closed: the notice is back")
+        notices.empty.dismissed = true // its close button
+        settle { !panel.isVisible }
+        XCTAssertFalse(panel.isVisible, "closed")
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([])
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertFalse(panel.isVisible, "stays closed while nothing shows")
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([])
+        settle { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "a window came and went: it says so again")
+    }
+
     /// An agent whose watch started (WINWATCH on answered OK) tells every change, so no list is asked for until one
     /// comes, even while nothing changes (an empty desktop after Windows starts); one that refused it gets the fallback.
     func testAStartedWatchNeedsNoFallbackList() throws {

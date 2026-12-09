@@ -39,6 +39,8 @@ final class HvfAppWindowsNoticePanel {
     static var appIsActive: @MainActor () -> Bool = { NSApp.isActive }
 
     let panel: NSPanel
+    /// Whether the panel says App Windows shows no window (HvfAppWindows.emptyNotice), and whether it was closed.
+    let empty = Empty()
     private let host: Host
     private var visibleFrame: CGRect
     private var activation: AnyCancellable?
@@ -46,7 +48,7 @@ final class HvfAppWindowsNoticePanel {
 
     init(session: HvfEngineSession, visibleFrame: CGRect) {
         self.visibleFrame = visibleFrame
-        host = Host(rootView: Content(session: session))
+        host = Host(rootView: Content(session: session, empty: empty))
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
                         defer: true)
         panel.becomesKeyOnlyIfNeeded = true
@@ -69,6 +71,13 @@ final class HvfAppWindowsNoticePanel {
     func place(in visibleFrame: CGRect) {
         self.visibleFrame = visibleFrame
         refresh()
+    }
+
+    /// The last window list showed no window, or some: the empty notice shows until a window does, and once closed
+    /// stays closed until then.
+    func showEmpty(_ isEmpty: Bool) {
+        if empty.shown != isEmpty { empty.shown = isEmpty }
+        if !isEmpty, empty.dismissed { empty.dismissed = false }
     }
 
     func close() {
@@ -99,14 +108,33 @@ final class HvfAppWindowsNoticePanel {
         if !panel.isVisible { panel.orderFront(nil) }
     }
 
-    /// Over the hidden VM window's strips, which say nothing while App Windows is on (HvfLiveDisplaySurface).
+    final class Empty: ObservableObject {
+        @Published var shown = false
+        @Published var dismissed = false
+    }
+
+    /// Over the hidden VM window's strips, which say nothing while App Windows is on (HvfLiveDisplaySurface), and
+    /// App Windows' own: no window to show.
     fileprivate struct Content: View {
         let session: HvfEngineSession
+        @ObservedObject var empty: Empty
 
         var body: some View {
-            HvfDisplayNoticeStrips(session: session)
-                .frame(width: HvfAppWindowsNoticePanel.width)
-                .environment(\.hvfAnnouncesNotices, true)
+            VStack(spacing: 0) {
+                HvfDisplayNoticeStrips(session: session)
+                if empty.shown && !empty.dismissed {
+                    HvfNoticeStrip(identifier: "bridgevm.appWindows.empty", title: "App Windows notice",
+                                   announcement: HvfAppWindows.emptyNotice, dismiss: { empty.dismissed = true }) {
+                        Label {
+                            Text(HvfAppWindows.emptyNotice).fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "macwindow").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .frame(width: HvfAppWindowsNoticePanel.width)
+            .environment(\.hvfAnnouncesNotices, true)
         }
     }
 
