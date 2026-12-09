@@ -790,6 +790,9 @@ extension HvfEngineSession {
         fileDrops.consume(event)
         clipboardImageNotice.consume(event)
         agentSilenceNotice.consume(event)
+        // Measured live: with App Windows' lines in it, a dragged window's moves re-rendered every view of this VM (the
+        // library, its menus) dozens of times a second and pushed Guest Tools' messages out of the feed.
+        if appWindows?.isActive == true, case let .unknown(line) = event, HvfAppWindows.isTraffic(line) { return }
         events.append(HvfGuestLinks.feedEvent(event))
         if events.count > 500 { events.removeFirst(events.count - 500) }
     }

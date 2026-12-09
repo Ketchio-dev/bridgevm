@@ -31,6 +31,18 @@ enum HvfAppWindows {
         return line == "BVAGENT \(watchOn) -> OK WINWATCH"
     }
 
+    /// App Windows' own lines in run.log: the window lists, the watch's notices and the answers to its verbs, dozens a
+    /// second while a window is dragged. They are not Guest Tools activity for the VM's feed while App Windows runs; an
+    /// answer that failed (ERR) is, and so is every one out of App Windows (the diagnostics box sends these verbs too).
+    static func isTraffic(_ raw: String) -> Bool {
+        let line = raw.hasSuffix("\r") ? raw.dropLast() : Substring(raw)
+        guard line.hasPrefix("BVAGENT ") else { return false }
+        let tokens = line.split(separator: " ")
+        return tokens.count > 1 && trafficVerbs.contains(String(tokens[1])) && !tokens.contains("ERR")
+    }
+    private static let trafficVerbs: Set = ["WINLIST", "WINCHANGED", "WINWATCH", "WINBOUNDS", "WINFOCUS", "WINCLOSE",
+                                            "WINMIN", "WINRESTORE", "SHELLBAR"]
+
     static func isChangedNotice(_ raw: String) -> Bool {
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         return line == "BVAGENT WINCHANGED" || line.hasPrefix("BVAGENT WINCHANGED ")

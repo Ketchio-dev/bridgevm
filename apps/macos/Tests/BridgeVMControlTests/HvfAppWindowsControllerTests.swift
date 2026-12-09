@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CoreGraphics
 import Foundation
 import XCTest
@@ -893,6 +894,37 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
     /// Windows restarting itself (an update) ends the mode while Windows starts, in the VM window, and the mode comes
     /// back once Guest Tools runs again; until then the menu offers Leave, which keeps the VM window.
+    /// Measured live: a Windows window dragged in App Windows cost the app half a core. Each of App Windows' lines in
+    /// run.log (dozens a second) went into the VM's Guest Tools activity feed, so every view of the VM (the library, its
+    /// menus) was drawn again for each, and Guest Tools' own messages were pushed out of the feed.
+    func testAppWindowsTrafficStaysOutOfTheActivityFeed() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        var changes = 0
+        let watch = rig.session.objectWillChange.sink { changes += 1 }
+        defer { watch.cancel() }
+        let before = rig.session.events.count
+        for x in 1...20 {
+            try rig.log("BVAGENT WINCHANGED at=\(x) move=42,\(x),0,640,480\n"
+                        + "BVAGENT WINBOUNDS 42 \(x) 0 640 480 -> OK WINBOUNDS\n")
+        }
+        XCTAssertEqual(try XCTUnwrap(rig.factory.window("42")).frame.minX, 20, "the moves still move the window")
+        XCTAssertEqual(rig.session.events.count, before)
+        XCTAssertEqual(changes, 0, "nothing drawn again for App Windows' lines")
+        XCTAssertFalse(rig.session.events.contains { $0.displayText.hasPrefix("BVAGENT WIN") }, "the list neither")
+        try rig.log("BVAGENT SERVICE alive t=9\n")
+        XCTAssertEqual(rig.session.events.count, before + 1, "Guest Tools' own lines still go in")
+        // Found by review: a failed answer is worth seeing, and out of App Windows the diagnostics box's own WINLIST or
+        // SHELLBAR answers belong in the feed.
+        try rig.log("BVAGENT WINWATCH on -> ERR WINWATCH\r\n")
+        XCTAssertTrue(rig.session.events.last?.displayText.hasPrefix("BVAGENT WINWATCH on -> ERR WINWATCH") == true)
+        rig.controller.leave()
+        try rig.log("BVAGENT SHELLBAR show -> OK SHELLBAR\n")
+        XCTAssertEqual(rig.session.events.last?.displayText, "BVAGENT SHELLBAR show -> OK SHELLBAR")
+    }
+
     func testAWindowsRestartEndsTheModeUntilGuestToolsRunsAgain() throws {
         let rig = try Rig(); defer { rig.clean() }
         let saved = HvfAppWindowsController.makeFactory

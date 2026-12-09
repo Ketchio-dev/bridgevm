@@ -44,6 +44,9 @@ All notable changes to BridgeVM are documented in this file.
 - In App Windows, ⌘M and Window › Minimize did nothing to an app window, and
   File › Close was greyed out. They now minimize or close the window in
   Windows too.
+- In App Windows, moving a Windows window filled the VM's Guest Tools
+  activity with every step of the move, pushing Guest Tools' own messages
+  out, and made the app redraw the VM's views at each step.
 - In App Windows, a Windows window kept off the taskbar, such as a tray app's
   settings window, no longer disappears from the Mac when another window is
   brought forward. The fix arrives with the Guest Tools update BridgeVM
