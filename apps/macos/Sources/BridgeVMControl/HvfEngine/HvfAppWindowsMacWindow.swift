@@ -33,6 +33,13 @@ private final class HvfAppDropNoticeHost: NSHostingView<HvfFileDropNoticeView> {
 private final class HvfAppBorderlessWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// ⌘M and Window › Minimize: AppKit's performMiniaturize does nothing for a window without a minimize button, and
+    /// Windows draws this one's. Minimized here, the guest window is minimized too (windowDidMiniaturize).
+    override func performMiniaturize(_ sender: Any?) {
+        guard styleMask.contains(.miniaturizable) else { return super.performMiniaturize(sender) }
+        miniaturize(sender)
+    }
 }
 
 @MainActor

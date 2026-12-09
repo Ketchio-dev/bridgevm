@@ -558,6 +558,25 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// Found live: ⌘M and Window › Minimize did nothing to an app window (a borderless window has no minimize button,
+    /// and AppKit's performMiniaturize gives up without one). Now the Mac window minimizes and so does Windows'.
+    func testMinimizeOnTheMacMinimizesTheWindowsWindow() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "Notepad" && $0.contentView is FBLayerView })
+        let sent = rig.agent.count
+        window.performMiniaturize(nil)
+        let deadline = Date().addingTimeInterval(3)
+        while !window.isMiniaturized || !rig.agent.contains("WINMIN 42"), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertTrue(window.isMiniaturized, "the Mac window minimized")
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINMIN 42"], "and Windows was told to minimize it")
+    }
+
     /// In App Windows the VM window is hidden, and with it its sheets: Virtual Machine > Settings…, Show Open Windows
     /// and All Apps… open in a window of their own instead, one at a time, and their Close closes it.
     func testTheVMWindowSheetsOpenInAWindowOfTheirOwnInAppWindows() throws {
