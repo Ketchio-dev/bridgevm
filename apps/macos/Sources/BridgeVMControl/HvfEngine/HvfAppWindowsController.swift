@@ -22,8 +22,8 @@ protocol HvfAppMacWindow: AnyObject {
     /// same spot of the screen, the part another guest window covers is covered on the Mac too.
     func order(behind other: any HvfAppMacWindow)
     /// Windows brought this window to the front (Alt+Tab, a click it handled, an app that activated itself): make
-    /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back.
-    func activate()
+    /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back. True if it became key.
+    func activate() -> Bool
     func close()
 }
 
@@ -312,7 +312,8 @@ final class HvfAppWindowsController {
         // windows, over a notification or an always-on-top window Windows keeps above it, so the restack follows.
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
         let activated = front.map { $0 != foreground || made.contains($0) } ?? false
-        if activated, let front { macWindows[front]?.activate() }
+        // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
+        if activated, let front, macWindows[front]?.activate() == true { onKeyWindow?() }
         foreground = front
         // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
         // was made again in its place (it opens in front) or made key. Child windows stay above their owners; an open

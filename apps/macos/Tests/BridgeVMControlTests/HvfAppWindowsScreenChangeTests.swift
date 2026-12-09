@@ -17,7 +17,7 @@ final class HvfAppWindowsScreenChangeTests: XCTestCase {
             self.window = window; self.frame = frame; updates += 1
         }
         func order(behind other: any HvfAppMacWindow) {}
-        func activate() {}
+        func activate() -> Bool { false }
         func close() {}
     }
 
