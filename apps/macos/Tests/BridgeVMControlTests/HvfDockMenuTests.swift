@@ -29,6 +29,27 @@ final class HvfDockMenuTests: XCTestCase {
                        "a stopped VM: nothing")
     }
 
+    /// A Dock menu cannot fill in once open, so the apps are asked for when App Windows hides the VM window: the first
+    /// Dock menu lists them (the interrogation of #1424: it showed "Loading…" until the menu bar was opened once).
+    func testEnteringAppWindowsAsksForTheAppsTheDockMenuLists() throws {
+        let root = URL(fileURLWithPath: "/tmp/bridgevm-dock-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = HvfEngineConfig(targetDiskPath: root.appendingPathComponent("disk").path,
+            uefiVarsPath: root.appendingPathComponent("vars").path, evidenceDir: root.path,
+            watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true, shareHostDir: nil, shareGuestDir: nil,
+            virtioNet: true, virtioGpu3d: false, nvmeBufferedIO: true,
+            ctlFilePath: root.appendingPathComponent("agent.ctl").path)
+        let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
+        session.handle(.ready(host: "WIN v3-share2 putdata bigfile startapps agent=0123456789abcdef", tMs: 1))
+        session.serviceStarted = true
+        let display = HvfDisplayWindowState(session: session)
+        display.hideForAppWindows()
+        let sent = (try? String(contentsOf: root.appendingPathComponent("agent.ctl"), encoding: .utf8)) ?? ""
+        XCTAssertEqual(sent.split(separator: "\n").filter { $0.hasPrefix("STARTAPPS ") }.count, 1, sent)
+        XCTAssertEqual(display.startApps.status, .loading)
+    }
+
     /// Start Menu presses the Windows key alone, which opens Start.
     func testStartMenuSendsTheWindowsKey() throws {
         let root = URL(fileURLWithPath: "/tmp/bridgevm-dock-" + UUID().uuidString)

@@ -202,6 +202,8 @@ extension HvfDisplayWindowState {
     /// window of its own; the VM window hides on the next turn, once SwiftUI has closed the sheet: hidden at once, the
     /// sheet's views never went and Settings kept its draft, refusing Start.
     func hideForAppWindows() {
+        // The Dock menu lists Windows' apps (HvfDockMenu) and cannot fill in once open: ask for them now.
+        if startApps.unavailableReason == nil { startApps.loadIfStale() }
         let open: HvfDisplaySheet? = showsSettings ? .settings : showsWindowInventory ? .windows : showsAllApps ? .allApps : nil
         guard let open else { window?.orderOut(nil); return }
         showsSettings = false
