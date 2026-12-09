@@ -610,11 +610,13 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let rig = try Rig(realWindows: true); defer { rig.clean() }
         XCTAssertTrue(rig.controller.enter())
         defer { rig.controller.leave() }
-        try rig.answer([("43", 200, 200, 300, 200, "Find"), ("42", 100, 100, 640, 480, "Notepad")], foreground: "42",
+        // Small windows low on the rig's 1x desktop: a hosted runner's screen is small, and AppKit keeps a real window
+        // on it.
+        try rig.answer([("43", 200, 600, 200, 100, "Find"), ("42", 100, 500, 320, 240, "Notepad")], foreground: "42",
                        tokens: ["43": "own=42"])
         let notepad = try rig.macWindow("Notepad")
         let find = try rig.macWindow("Find")
-        XCTAssertEqual(notepad.frame, CGRect(x: 100, y: 295, width: 640, height: 480), "the 1x desktop of the rig")
+        XCTAssertEqual(notepad.frame, CGRect(x: 100, y: 135, width: 320, height: 240), "the 1x desktop of the rig")
         var sent = rig.agent.count
         func verbs() -> [String] {
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
@@ -622,14 +624,14 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
 
         // Window › Center animates: the frames on its way are not told, the one it settles at is.
-        for x in stride(from: 120, through: 300, by: 45) { notepad.setFrameOrigin(NSPoint(x: x, y: 195)) }
-        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 640 480"])
-        notepad.setFrame(NSRect(x: 300, y: 95, width: 840, height: 580), display: false) // wider and taller, same top
-        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 200 840 580"])
+        for x in stride(from: 120, through: 300, by: 45) { notepad.setFrameOrigin(NSPoint(x: x, y: 95)) }
+        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 540 320 240"])
+        notepad.setFrame(NSRect(x: 300, y: 35, width: 420, height: 300), display: false) // wider and taller, same top
+        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 540 420 300"])
 
         // Windows moves it (its own drag, or the WINBOUNDS above): the Mac window follows and tells nothing back.
-        try rig.log("BVAGENT WINCHANGED move=42,50,60,640,480\n")
-        XCTAssertEqual(notepad.frame, CGRect(x: 50, y: 335, width: 640, height: 480))
+        try rig.log("BVAGENT WINCHANGED move=42,50,400,320,240\n")
+        XCTAssertEqual(notepad.frame, CGRect(x: 50, y: 235, width: 320, height: 240))
         XCTAssertEqual(verbs(), [], "Windows' own move is not told back")
         find.setFrameOrigin(NSPoint(x: 10, y: 10))
         XCTAssertEqual(verbs(), [], "an owned window follows its owner and Windows only")
