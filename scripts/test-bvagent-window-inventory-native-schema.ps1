@@ -156,4 +156,11 @@ foreach ($field in @('Width', 'Height')) {
     catch { $failed = $true }
     if (-not $failed -or $seen.Count -ne 0) { throw 'Invalid native bounds leaked inventory rows' }
 }
+# The taskbar's rule decides an app window, with an owner that is not shown counting as none: a WinForms or WPF
+# window kept off the taskbar (ShowInTaskbar = false) is owned by a hidden window and was listed only while it had
+# the keys. A shown owner, or a tool window, still makes no app window; WS_EX_APPWINDOW always does.
+$taskbar = { param($exStyle, $shownOwner) [BridgeVM.NativeWindowInventory]::TaskbarWindow($exStyle, $shownOwner) }
+if (-not (& $taskbar 0 $false)) { throw 'A window with only a hidden owner is no app window' }
+if ((& $taskbar 0 $true) -or (& $taskbar 0x80 $false)) { throw 'An owned or tool window became an app window' }
+if (-not (& $taskbar 0x40080 $true)) { throw 'WS_EX_APPWINDOW no longer makes an app window' }
 Write-Output 'PASS: shipped C# row declarations and the shell flyout row match wire; no native enumeration or resident-agent proof'

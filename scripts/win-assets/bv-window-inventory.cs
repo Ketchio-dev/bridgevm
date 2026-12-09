@@ -134,8 +134,8 @@ namespace BridgeVM {
         }
 
         // Visible and not cloaked (another virtual desktop, a suspended Store app). An app window follows the
-        // taskbar's rule, WS_EX_APPWINDOW or neither a tool window nor owned, and has a title. Any other owned
-        // window, and a popup without a caption bar, may belong to an app window (Enumerate decides).
+        // taskbar's rule (TaskbarWindow) and has a title. Any other owned window, and a popup without a caption bar,
+        // may belong to an app window (Enumerate decides).
         private static Candidate Read(IntPtr hwnd, IntPtr foreground, Dictionary<uint, string> names) {
             if (!IsWindowVisible(hwnd)) return null;
             int cloaked;
@@ -145,8 +145,8 @@ namespace BridgeVM {
             string className = name.ToString();
             if (Array.IndexOf(SkippedClasses, className) >= 0) return null;
             int exStyle = GetWindowLong(hwnd, ExStyle);
-            bool owned = GetWindow(hwnd, Owner) != IntPtr.Zero;
-            bool taskbar = (exStyle & AppWindow) != 0 || ((exStyle & ToolWindow) == 0 && !owned);
+            bool owned = ShownOwner(hwnd);
+            bool taskbar = TaskbarWindow(exStyle, owned);
             bool popup = (GetWindowLong(hwnd, Style) & Caption) != Caption;
             var text = new StringBuilder(MaxTitle + 2);
             GetWindowTextW(hwnd, text, text.Capacity);
@@ -177,6 +177,24 @@ namespace BridgeVM {
                 }
             }
             return new Candidate { Row = row, Hwnd = hwnd, Thread = thread, App = app };
+        }
+
+        // The taskbar's rule, WS_EX_APPWINDOW or neither a tool window nor owned, with an owner that is not shown
+        // counting as none, as in Alt+Tab: WinForms and WPF keep a window off the taskbar (ShowInTaskbar = false) by
+        // owning it by a hidden window, so it belonged to no app window and showed on the Mac only while it had the
+        // keys (a tray app's settings window).
+        public static bool TaskbarWindow(int exStyle, bool shownOwner) {
+            return (exStyle & AppWindow) != 0 || ((exStyle & ToolWindow) == 0 && !shownOwner);
+        }
+
+        // Whether a shown window is up the owner chain (bounded).
+        private static bool ShownOwner(IntPtr hwnd) {
+            IntPtr owner = GetWindow(hwnd, Owner);
+            for (int depth = 0; owner != IntPtr.Zero && depth < 64; depth++) {
+                if (IsWindowVisible(owner)) return true;
+                owner = GetWindow(owner, Owner);
+            }
+            return false;
         }
 
         // A window as a row: visible, not cloaked and with a frame, else null. Its title is its text, or its class
