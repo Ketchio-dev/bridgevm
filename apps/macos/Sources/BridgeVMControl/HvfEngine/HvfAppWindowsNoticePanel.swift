@@ -43,6 +43,8 @@ final class HvfAppWindowsNoticePanel {
     let empty = Empty()
     private let host: Host
     private var visibleFrame: CGRect
+    /// Start, Search or a notification is open: it is where the panel would stand, so the panel waits.
+    private var flyoutOpen = false
     private var activation: AnyCancellable?
     private var refreshQueued = false
 
@@ -80,6 +82,12 @@ final class HvfAppWindowsNoticePanel {
         if !isEmpty, empty.dismissed { empty.dismissed = false }
     }
 
+    func cover(byFlyout open: Bool) {
+        guard open != flyoutOpen else { return }
+        flyoutOpen = open
+        refresh()
+    }
+
     func close() {
         activation = nil
         host.onResize = nil
@@ -101,7 +109,7 @@ final class HvfAppWindowsNoticePanel {
         guard activation != nil else { return } // closed
         host.layoutSubtreeIfNeeded()
         let height = host.fittingSize.height
-        guard height > 0, Self.appIsActive() else { panel.orderOut(nil); return }
+        guard height > 0, !flyoutOpen, Self.appIsActive() else { panel.orderOut(nil); return }
         let frame = CGRect(x: visibleFrame.midX - Self.width / 2, y: visibleFrame.minY, width: Self.width,
                            height: height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
@@ -122,19 +130,36 @@ final class HvfAppWindowsNoticePanel {
         var body: some View {
             VStack(spacing: 0) {
                 HvfDisplayNoticeStrips(session: session)
-                if empty.shown && !empty.dismissed {
-                    HvfNoticeStrip(identifier: "bridgevm.appWindows.empty", title: "App Windows notice",
-                                   announcement: HvfAppWindows.emptyNotice, dismiss: { empty.dismissed = true }) {
-                        Label {
-                            Text(HvfAppWindows.emptyNotice).fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "macwindow").foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                if empty.shown && !empty.dismissed { EmptyStrip(session: session, empty: empty) }
             }
             .frame(width: HvfAppWindowsNoticePanel.width)
             .environment(\.hvfAnnouncesNotices, true)
+        }
+    }
+
+    /// No window to show; while the VM is paused (no app window shows the paused overlay then), with Resume.
+    fileprivate struct EmptyStrip: View {
+        @ObservedObject var session: HvfEngineSession
+        @ObservedObject var empty: Empty
+
+        var body: some View {
+            let paused = session.pause.holdsInput
+            let text = paused ? HvfAppWindows.emptyPausedNotice : HvfAppWindows.emptyNotice
+            HvfNoticeStrip(identifier: "bridgevm.appWindows.empty", title: "App Windows notice", announcement: text,
+                           dismiss: { empty.dismissed = true }) {
+                Label {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(text).fixedSize(horizontal: false, vertical: true)
+                        if paused {
+                            Button("Resume") { _ = session.requestResume() }
+                                .disabled(!session.pause.showsResume)
+                                .accessibilityIdentifier("bridgevm.appWindows.empty.resume")
+                        }
+                    }
+                } icon: {
+                    Image(systemName: paused ? "pause.circle" : "macwindow").foregroundStyle(.secondary)
+                }
+            }
         }
     }
 

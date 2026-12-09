@@ -272,6 +272,74 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertTrue(panel.isVisible, "a window came and went: it says so again")
     }
 
+    /// Found by review: the notice panel stood over Start's bottom row (its account and power buttons) while Start was
+    /// open, and while the VM was paused the empty strip still said a Dock click opens Start, which a paused VM never
+    /// gets. Now the panel waits while a shell flyout or a notification is listed, and a paused VM's strip offers Resume.
+    func testTheNoticePanelStandsAsideForStartAndOffersResumeWhilePaused() throws {
+        _ = NSApplication.shared
+        let wasActive = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { true }
+        defer { HvfAppWindowsNoticePanel.appIsActive = wasActive }
+        let rig = try Rig(); defer { rig.clean() }
+        rig.session.timer?.invalidate()
+        rig.session.timer = nil // no poll reads this Mac's free space over the notice set below
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.log("BVAGENT WINWATCH on -> OK WINWATCH\n")
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        settle { rig.controller.notices != nil }
+        let panel = try XCTUnwrap(rig.controller.notices?.panel)
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        rig.session.lowSpaceNotice.refresh(now: 1_000_000, running: true, disk: { rig.root }, available: { _ in 1_000_000_000 })
+        settle { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "the low-space notice shows")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("90", 400, 175, 640, 700, "Start"), ("42", 0, 0, 640, 480, "Notepad")],
+                       tokens: ["90": "pop=1"])
+        settle { !panel.isVisible }
+        XCTAssertFalse(panel.isVisible, "Start is open where the panel stands: the panel waits")
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        settle { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "Start closed: the notice is back")
+
+        rig.session.lowSpaceNotice.reset()
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([])
+        rig.session.pause = .paused
+        func enhanced(_ on: Bool) { // SwiftUI builds its accessibility tree, which finds the button, for a client only
+            _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                             with: on as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        enhanced(true)
+        defer { enhanced(false) }
+        var resume = false
+        settle { resume = Self.hasElement(in: panel.contentView, id: "bridgevm.appWindows.empty.resume"); return resume }
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(resume, "paused with no window: the strip offers Resume")
+        rig.session.pause = .running
+    }
+
+    /// Whether the SwiftUI accessibility tree under `root` has a node with identifier `id`.
+    private static func hasElement(in root: Any?, id: String) -> Bool {
+        func get(_ object: NSObject, _ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return object.responds(to: selector) ? object.perform(selector)?.takeUnretainedValue() : nil
+        }
+        var pending = [root as? NSObject].compactMap { $0 }
+        var seen = Set<ObjectIdentifier>()
+        while let object = pending.popLast(), seen.count < 5_000 {
+            guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
+            if get(object, "accessibilityIdentifier") as? String == id { return true }
+            pending.append(contentsOf: (get(object, "accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject })
+        }
+        return false
+    }
+
     /// An agent whose watch started (WINWATCH on answered OK) tells every change, so no list is asked for until one
     /// comes, even while nothing changes (an empty desktop after Windows starts); one that refused it gets the fallback.
     func testAStartedWatchNeedsNoFallbackList() throws {
