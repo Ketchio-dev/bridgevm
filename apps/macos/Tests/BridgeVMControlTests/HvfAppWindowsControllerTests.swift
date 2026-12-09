@@ -577,6 +577,23 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINMIN 42"], "and Windows was told to minimize it")
     }
 
+    /// Found by review: File › Close was greyed out for an app window, and performClose did nothing to it either.
+    /// Windows is asked to close it; the Mac window stays until Windows' goes (it may ask to save).
+    func testCloseOnTheMacAsksWindowsToCloseTheWindow() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
+        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "Notepad" && $0.contentView is FBLayerView })
+        let close = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        XCTAssertTrue(window.validateMenuItem(close), "File › Close is not greyed out")
+        let sent = rig.agent.count
+        window.performClose(nil)
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINCLOSE 42"])
+        XCTAssertTrue(window.isVisible, "until Windows closes it")
+    }
+
     /// In App Windows the VM window is hidden, and with it its sheets: Virtual Machine > Settings…, Show Open Windows
     /// and All Apps… open in a window of their own instead, one at a time, and their Close closes it.
     func testTheVMWindowSheetsOpenInAWindowOfTheirOwnInAppWindows() throws {

@@ -38,6 +38,9 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- In App Windows, ⌘M and Window › Minimize did nothing to an app window, and
+  File › Close was greyed out. They now minimize or close the window in
+  Windows too.
 - In App Windows, ⌘M and Window › Minimize did nothing to an app window. They
   now minimize it, and Windows minimizes its window too.
 - In App Windows, a Windows window kept off the taskbar, such as a tray app's

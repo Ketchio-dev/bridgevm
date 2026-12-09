@@ -40,6 +40,17 @@ private final class HvfAppBorderlessWindow: NSWindow {
         guard styleMask.contains(.miniaturizable) else { return super.performMiniaturize(sender) }
         miniaturize(sender)
     }
+
+    /// File › Close: AppKit greys it out and its performClose gives up without a close button. The delegate asks
+    /// Windows to close the window (windowShouldClose: WINCLOSE) and the Mac window goes when Windows' does. (⌘W
+    /// itself reaches Windows as Ctrl+W.)
+    override func performClose(_ sender: Any?) {
+        if delegate?.windowShouldClose?(self) ?? true { close() }
+    }
+
+    override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(performClose(_:)) || super.validateMenuItem(item)
+    }
 }
 
 @MainActor
