@@ -53,6 +53,11 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var clock: TimeInterval = 1000
         /// The app's real Mac windows (HvfAppWindowsFactory) instead of the fakes.
         let realWindows: Bool
+        /// The shown Mac window titled so (real windows): a closed one of an earlier test may still be in NSApp.windows,
+        /// as under the CI's test runner, which drains no autorelease pool between tests.
+        func macWindow(_ title: String) throws -> NSWindow {
+            try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == title && $0.contentView is FBLayerView })
+        }
         private(set) var controller: HvfAppWindowsController!
 
         init(realWindows: Bool = false) throws {
@@ -566,7 +571,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertTrue(rig.controller.enter())
         defer { rig.controller.leave() }
         try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
-        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "Notepad" && $0.contentView is FBLayerView })
+        let window = try rig.macWindow("Notepad")
         let sent = rig.agent.count
         window.performMiniaturize(nil)
         let deadline = Date().addingTimeInterval(3)
@@ -585,7 +590,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertTrue(rig.controller.enter())
         defer { rig.controller.leave() }
         try rig.answer([("42", 0, 0, 640, 480, "Notepad")], foreground: "42")
-        let window = try XCTUnwrap(NSApp.windows.first { $0.title == "Notepad" && $0.contentView is FBLayerView })
+        let window = try rig.macWindow("Notepad")
         let close = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         XCTAssertTrue(window.validateMenuItem(close), "File › Close is not greyed out")
         let sent = rig.agent.count
