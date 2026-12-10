@@ -835,12 +835,17 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let rig = try Rig(realWindows: true); defer { rig.clean() }
         XCTAssertTrue(rig.controller.enter())
         defer { rig.controller.leave() }
-        try rig.answer([("44", 300, 300, 200, 100, "Search"), ("43", 200, 600, 200, 100, "Run"),
-                        ("42", 100, 500, 320, 240, "Notepad")], foreground: "42",
-                       tokens: ["44": "pop=1 resize=1", "42": "resize=1"])
+        try rig.answer([("45", 150, 520, 260, 160, "Properties"), ("44", 300, 300, 200, 100, "Search"),
+                        ("43", 200, 600, 200, 100, "Run"), ("42", 100, 500, 320, 240, "Notepad")], foreground: "42",
+                       tokens: ["45": "own=42 resize=1", "44": "pop=1 resize=1", "42": "resize=1"])
         XCTAssertTrue(try rig.macWindow("Notepad").styleMask.contains(.resizable))
         XCTAssertFalse(try rig.macWindow("Run").styleMask.contains(.resizable), "a dialog of fixed size")
         XCTAssertFalse(try rig.macWindow("Search").styleMask.contains(.resizable), "a popup")
+        // An owned window Windows shows on its taskbar (WS_EX_APPWINDOW) with a sizing border comes with resize=1 too,
+        // but its Mac window is a child of its owner's and moves with it.
+        let owned = try rig.macWindow("Properties")
+        XCTAssertNotNil(owned.parent)
+        XCTAssertFalse(owned.styleMask.contains(.resizable), "an owned window")
         try rig.log("BVAGENT WINCHANGED\n")
         try rig.answer([("42", 0, 0, 1440, 827, "Notepad")], foreground: "42") // maximized: no resize=1
         XCTAssertFalse(try rig.macWindow("Notepad").styleMask.contains(.resizable), "maximized in Windows")
