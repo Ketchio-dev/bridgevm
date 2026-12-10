@@ -777,16 +777,23 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let find = try rig.macWindow("Find")
         XCTAssertEqual(notepad.frame, CGRect(x: 100, y: 135, width: 320, height: 240), "the 1x desktop of the rig")
         var sent = rig.agent.count
-        func verbs() -> [String] {
+        // The report waits for the frame to settle (a main-queue delay): wait for the verbs a check expects, as a
+        // hosted runner under the thread sanitizer can take longer than the delay (CI on main, #1444), then a moment
+        // for any extra; a check that expects none waits that moment only.
+        func verbs(_ expected: Int = 0) -> [String] {
+            let deadline = Date().addingTimeInterval(3)
+            while rig.agent.count - sent < expected, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
             let new = Array(rig.agent.dropFirst(sent)); sent = rig.agent.count; return new
         }
 
         // Window › Center animates: the frames on its way are not told, the one it settles at is.
         for x in stride(from: 120, through: 300, by: 45) { notepad.setFrameOrigin(NSPoint(x: x, y: 95)) }
-        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 540 320 240"])
+        XCTAssertEqual(verbs(1), ["WINBOUNDS 42 300 540 320 240"])
         notepad.setFrame(NSRect(x: 300, y: 35, width: 420, height: 300), display: false) // wider and taller, same top
-        XCTAssertEqual(verbs(), ["WINBOUNDS 42 300 540 420 300"])
+        XCTAssertEqual(verbs(1), ["WINBOUNDS 42 300 540 420 300"])
 
         // Windows moves it (its own drag, or the WINBOUNDS above): the Mac window follows and tells nothing back.
         try rig.log("BVAGENT WINCHANGED move=42,50,400,320,240\n")
