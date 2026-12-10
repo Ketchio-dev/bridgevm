@@ -23,6 +23,8 @@ public struct GuestWindowRecord: Equatable, Identifiable {
   /// `pop=1`: a popup of `owner` without a caption bar (a menu, a drop-down list), or without `owner` an open shell
   /// flyout (Start, Search, Quick Settings), listed first; its title may be its class name.
   public let isPopup: Bool
+  /// `bar=1`: the Windows taskbar, listed while Windows shows it (a `pop=1` row without `owner`).
+  public let isTaskbar: Bool
   /// `outer=<x>,<y>,<w>,<h>`: the window rect around the visible frame, Windows' invisible resize border included,
   /// in the same pixels; only sent when it differs, and nil when it does not contain the visible frame.
   public let outer: CGRect?
@@ -37,7 +39,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       HvfGuestWindowValidation.bounds(x: x, y: y, width: width, height: height),
       let title = Self.text(parts[7]), !title.isEmpty
     else { return nil }
-    var isMinimized = false, isForeground = false, isPopup = false
+    var isMinimized = false, isForeground = false, isPopup = false, isTaskbar = false
     var exe: String?, owner: String?, outer: CGRect?
     for token in parts.dropFirst(8) {
       let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
@@ -48,6 +50,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       case "exe": exe = Self.text(pair[1]).flatMap { $0.isEmpty ? nil : $0 }
       case "own": owner = HvfGuestWindowValidation.handle(pair[1])
       case "pop": isPopup = pair[1] == "1"
+      case "bar": isTaskbar = pair[1] == "1"
       case "outer":
         outer = HvfGuestWindowValidation.outer(
           Substring(pair[1]), around: CGRect(x: x, y: y, width: width, height: height))
@@ -66,6 +69,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
     self.exe = exe
     self.owner = owner
     self.isPopup = isPopup
+    self.isTaskbar = isTaskbar
     self.outer = outer
   }
 

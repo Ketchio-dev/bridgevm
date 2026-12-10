@@ -39,13 +39,14 @@ protocol HvfAppWindowFactory: AnyObject {
                     act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow
 }
 
-/// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides, the VM window hides
-/// while the VM keeps running, and each listed guest window gets a Mac window, an owned one (a dialog, a menu) as a
-/// child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens) moves their Mac windows at
-/// once; at any other the list is asked again, or every `fallbackInterval` until the agent's watch has started or
-/// sent one, never twice at a time. The run's end or a failed list ends the mode. A Windows restart (a guest reset)
-/// ends it while Windows starts, in the VM window, and it comes back once Guest Tools runs again; a Guest Tools
-/// restart alone sets the new agent up again. The hidden VM window's notices show in a panel of their own.
+/// One session's App Windows: the guest desktop takes a Mac screen's size, the taskbar hides (unless the user shows it:
+/// `showTaskbar`), the VM window hides while the VM keeps running, and each listed guest window gets a Mac window, an
+/// owned one (a dialog, a menu) as a child of its owner's. A WINCHANGED that only moves listed windows (`move=` tokens)
+/// moves their Mac windows at once; at any other the list is asked again, or every `fallbackInterval` until the agent's
+/// watch has started or sent one, never twice at a time. The run's end or a failed list ends the mode. A Windows
+/// restart (a guest reset) ends it while Windows starts, in the VM window, and it comes back once Guest Tools runs
+/// again; a Guest Tools restart alone sets the new agent up again. The hidden VM window's notices show in a panel of
+/// their own.
 @MainActor
 final class HvfAppWindowsController {
     /// Set by the Mac window glue; until then the menu item stays off.
@@ -53,6 +54,8 @@ final class HvfAppWindowsController {
     static let fallbackInterval: TimeInterval = 0.5
 
     private(set) var isActive = false
+    /// Virtual Machine › Show Windows Taskbar: Windows shows its taskbar while the mode runs (`showTaskbar`).
+    private(set) var showsTaskbar = false
     /// Why the mode ended on its own, in one sentence.
     var onNotice: (@MainActor (String) -> Void)?
     /// An app window became key: the Virtual Machine menu acts on this VM.
@@ -109,7 +112,7 @@ final class HvfAppWindowsController {
         previousView = session.displayResize.view
         if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
         session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
-        session.sendCtl(HvfAppWindows.shellBarHide)
+        session.sendCtl(shellBar)
         session.sendCtl(HvfAppWindows.watchOn)
         showVMWindow(false)
         #if canImport(AppKit)
@@ -117,7 +120,7 @@ final class HvfAppWindowsController {
         // turn, the panel's hosting view left an open Settings sheet's draft behind, refusing Start.
         DispatchQueue.main.async { [weak self] in
             guard let self, isActive, notices == nil, let session = self.session else { return }
-            notices = HvfAppWindowsNoticePanel(session: session, visibleFrame: desktop.visibleFrame)
+            notices = HvfAppWindowsNoticePanel(session: session, visibleFrame: noticeFrame())
             notices?.showEmpty(isEmpty)
             notices?.cover(byFlyout: covered)
         }
@@ -149,7 +152,7 @@ final class HvfAppWindowsController {
         guard next != desktop else { return }
         desktop = next
         #if canImport(AppKit)
-        notices?.place(in: next.visibleFrame)
+        notices?.place(in: noticeFrame())
         #endif
         guard isActive, let session else { return }
         session.displayViewResized(to: next.points, scale: next.backingScale, settled: true)
@@ -267,13 +270,27 @@ final class HvfAppWindowsController {
         session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
     }
 
+    /// Virtual Machine › Show/Hide Windows Taskbar: Windows shows its taskbar, which then is listed (its `bar=1` row)
+    /// and gets a Mac window at the bottom of the screen, with the tray's icons and their menus; or hides it again. The
+    /// taskbar takes its space back from the apps while shown. Before the mode runs, only kept.
+    func showTaskbar(_ shown: Bool) {
+        guard shown != showsTaskbar else { return }
+        showsTaskbar = shown
+        session?.objectWillChange.send() // the Virtual Machine menu says Show or Hide
+        guard isActive, let session else { return }
+        session.sendCtl(shellBar)
+        requestList()
+    }
+
+    private var shellBar: String { showsTaskbar ? HvfAppWindows.shellBarShow : HvfAppWindows.shellBarHide }
+
     /// Guest Tools started again in the same Windows (an update, a crash): the new agent shows the taskbar again (its
     /// restore marker) and watches no windows, and a list asked of the old one gets no answer. The Mac windows stay.
     private func setUpRestartedAgent() {
         guard let session else { return }
         pending = nil
         watchSeen = false
-        session.sendCtl(HvfAppWindows.shellBarHide)
+        session.sendCtl(shellBar)
         session.sendCtl(HvfAppWindows.watchOn)
         requestList()
     }
@@ -324,9 +341,10 @@ final class HvfAppWindowsController {
             let ordered = shown.compactMap { macWindows[$0] }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
-        isEmpty = next.isEmpty
-        covered = next.contains { $0.popup && $0.owner == nil && !$0.minimized }
+        isEmpty = next.allSatisfy(\.taskbar)
+        covered = next.contains { $0.popup && $0.owner == nil && !$0.minimized && !$0.taskbar }
         #if canImport(AppKit)
+        notices?.place(in: noticeFrame())
         notices?.showEmpty(isEmpty)
         notices?.cover(byFlyout: covered)
         #endif
@@ -335,6 +353,15 @@ final class HvfAppWindowsController {
     private func place(_ window: HvfAppWindow) {
         let crop = desktop.crop(for: window)
         macWindows[window.id]?.update(window, frame: desktop.macFrame(for: crop), crop: crop)
+    }
+
+    /// Where the notice panel stands: the screen's visible frame, above the taskbar's Mac window while it shows there.
+    private func noticeFrame() -> CGRect {
+        let frame = desktop.visibleFrame
+        guard let bar = windows.first(where: { $0.taskbar && !$0.minimized }) else { return frame }
+        let top = desktop.macFrame(for: desktop.crop(for: bar)).maxY
+        guard top > frame.minY, top < frame.midY else { return frame }
+        return CGRect(x: frame.minX, y: top, width: frame.width, height: frame.maxY - top)
     }
 }
 
@@ -349,6 +376,15 @@ extension HvfDisplayWindowState {
         if session.appWindowsPending != nil { placement.appWindows = false; session.appWindowsPending = nil; return }
         guard let controller = makeAppWindows() else { return }
         if controller.enter() { placement.appWindows = true } else { tell(HvfAppWindows.notEnteredNotice) }
+    }
+
+    /// Virtual Machine › Show/Hide Windows Taskbar, while App Windows runs or waits. The VM keeps the choice
+    /// (HvfDisplayWindowPlacement.taskbar) for its next App Windows.
+    func toggleTaskbar() {
+        guard let controller = session.appWindows ?? session.appWindowsPending else { return }
+        let placement = HvfDisplayWindowPlacement(config: session.config)
+        placement.taskbar = !controller.showsTaskbar
+        controller.showTaskbar(placement.taskbar)
     }
 
     /// A new window for a VM last left in App Windows: the mode comes back once Guest Tools runs (the session's poll),
@@ -379,6 +415,7 @@ extension HvfDisplayWindowState {
             else { self?.hideForAppWindows() }
         }
         controller.screenDesktop = screenDesktop
+        controller.showTaskbar(HvfDisplayWindowPlacement(config: session.config).taskbar)
         controller.onNotice = { [weak self] in self?.tell($0) }
         controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }
         return controller

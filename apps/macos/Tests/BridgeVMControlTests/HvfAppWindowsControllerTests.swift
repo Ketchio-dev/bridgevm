@@ -331,6 +331,96 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.session.pause = .running
     }
 
+    /// App Windows hid the Windows taskbar, so a tray icon (OneDrive, a VPN client) and its menu could not be reached.
+    /// Asked for (Virtual Machine › Show Windows Taskbar), Windows shows it (SHELLBAR show, a new Guest Tools too), its
+    /// row (bar=1) gets a Mac window at the bottom of the screen that is never key and covers nothing, and the notice
+    /// panel stands above it. Asked to hide it, it hides again.
+    func testTheWindowsTaskbarShowsAtTheBottomWhenAsked() throws {
+        _ = NSApplication.shared
+        let wasActive = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { true }
+        defer { HvfAppWindowsNoticePanel.appIsActive = wasActive }
+        let rig = try Rig(); defer { rig.clean() }
+        rig.controller.showTaskbar(true)
+        XCTAssertEqual(rig.agent, [], "nothing to tell before the mode runs")
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        XCTAssertEqual(Array(rig.agent.prefix(2)), ["SHELLBAR show", "WINWATCH on"])
+        try rig.log("BVAGENT WINWATCH on -> OK WINWATCH\n")
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        settle { rig.controller.notices != nil }
+        let panel = try XCTUnwrap(rig.controller.notices?.panel)
+        let taskbar = ("65730", 0, 827, 1440, 48, "Taskbar"), notepad = ("42", 0, 0, 640, 480, "Notepad")
+        try rig.answer([taskbar], tokens: ["65730": "pop=1 bar=1"])
+        let bar = try XCTUnwrap(rig.factory.window("65730"))
+        XCTAssertTrue(bar.window.taskbar && bar.window.popup)
+        XCTAssertNil(bar.owner)
+        XCTAssertEqual(bar.frame, CGRect(x: 0, y: 0, width: 1440, height: 48), "at the bottom of the screen")
+        settle { panel.isVisible }
+        XCTAssertTrue(panel.isVisible, "no app is open, and the taskbar is no flyout the panel waits for")
+        XCTAssertEqual(panel.frame.minY, 48, "the panel stands above the taskbar")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([taskbar, notepad], foreground: "42", tokens: ["65730": "pop=1 bar=1"])
+        XCTAssertEqual([bar.activations, try XCTUnwrap(rig.factory.window("42")).activations], [0, 1])
+        settle { !panel.isVisible }
+        XCTAssertFalse(panel.isVisible, "an app is open")
+
+        let restarted = rig.agent.count
+        try rig.log("BVAGENT re-READY host=test t=6\n")
+        XCTAssertEqual(rig.agent.dropFirst(restarted).first, "SHELLBAR show", "a new Guest Tools shows it too")
+        try rig.answer([taskbar, notepad], foreground: "42", tokens: ["65730": "pop=1 bar=1"])
+
+        let hidden = rig.agent.count
+        rig.controller.showTaskbar(false)
+        XCTAssertEqual(rig.agent.dropFirst(hidden).first, "SHELLBAR hide")
+        XCTAssertTrue(rig.agent.last?.hasPrefix("WINLIST ") == true, "listed again: the taskbar is gone")
+        try rig.answer([notepad], foreground: "42")
+        XCTAssertTrue(bar.closed)
+        rig.controller.leave()
+        XCTAssertEqual(Array(rig.agent.suffix(2)), ["SHELLBAR show", "WINWATCH off"], "the VM window shows it as before")
+    }
+
+    /// The choice is the VM's, as App Windows itself (HvfDisplayWindowPlacement): kept for its next App Windows, made
+    /// from the menu while the mode runs or waits.
+    func testTheTaskbarChoiceIsKeptForTheVM() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no screen to size the guest desktop")
+        let saved = HvfAppWindowsController.makeFactory
+        defer { HvfAppWindowsController.makeFactory = saved }
+        let rig = try Rig(); defer { rig.clean() }
+        let placement = HvfDisplayWindowPlacement(config: rig.session.config)
+        defer {
+            UserDefaults.standard.removeObject(forKey: placement.appWindowsKey)
+            UserDefaults.standard.removeObject(forKey: placement.taskbarKey)
+        }
+        placement.taskbar = false
+        let factory = rig.factory
+        HvfAppWindowsController.makeFactory = { _ in factory }
+        let display = HvfDisplayWindowState(session: rig.session)
+        display.toggleAppWindows()
+        let active = try XCTUnwrap(rig.session.appWindows)
+        XCTAssertFalse(HvfVirtualMachineMenuState(session: rig.session).taskbarShown)
+        let sent = rig.agent.count
+        display.perform(.taskbar)
+        XCTAssertTrue(placement.taskbar && active.showsTaskbar)
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: rig.session).taskbarShown)
+        XCTAssertEqual(rig.agent.dropFirst(sent).first, "SHELLBAR show")
+        display.toggleAppWindows() // left
+
+        let next = try Rig(); defer { next.clean() }
+        let nextFactory = next.factory
+        HvfAppWindowsController.makeFactory = { _ in nextFactory }
+        HvfDisplayWindowState(session: next.session).toggleAppWindows()
+        XCTAssertTrue(try XCTUnwrap(next.session.appWindows).showsTaskbar, "kept for the VM's next App Windows")
+        XCTAssertEqual(next.agent.first, "SHELLBAR show")
+        HvfDisplayWindowState(session: next.session).perform(.taskbar)
+        XCTAssertFalse(placement.taskbar)
+        HvfDisplayWindowState(session: next.session).toggleAppWindows()
+    }
+
     /// Whether the SwiftUI accessibility tree under `root` has a node with identifier `id`.
     private static func hasElement(in root: Any?, id: String) -> Bool {
         func get(_ object: NSObject, _ name: String) -> Any? {

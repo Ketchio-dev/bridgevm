@@ -2,12 +2,14 @@ import CoreGraphics
 import Foundation
 import BridgeVMWindowProtocol
 
-/// App Windows: each Windows app window is a Mac window of its own and the Windows taskbar is hidden.
+/// App Windows: each Windows app window is a Mac window of its own and the Windows taskbar is hidden, unless the user
+/// shows it: then it is a Mac window at the bottom of the screen, with the tray's icons and their menus.
 /// The words and guest verbs live here; HvfAppWindowsController runs the mode.
 enum HvfAppWindows {
     /// The mode's name everywhere it is shown; the operator chooses the final one.
     static let displayName = "App Windows"
     static func menuTitle(on: Bool) -> String { (on ? "Leave " : "Enter ") + displayName }
+    static func taskbarMenuTitle(shown: Bool) -> String { (shown ? "Hide" : "Show") + " Windows Taskbar" }
 
     static let shellBarHide = "SHELLBAR hide"
     static let shellBarShow = "SHELLBAR show"
@@ -155,9 +157,12 @@ struct HvfAppWindow: Equatable {
     /// A popup (`pop=1`: a menu, a drop-down list; without `owner`, a shell flyout such as Start): its Mac window never
     /// becomes key, the keyboard stays with the key window.
     var popup: Bool
+    /// The Windows taskbar (`bar=1`, a popup without `owner`), shown when the user asks: no flyout the notice panel
+    /// waits for, and no open app.
+    var taskbar: Bool
 
     init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
-         owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil) {
+         owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil, taskbar: Bool = false) {
         self.id = id
         self.guestFrame = guestFrame
         self.outerFrame = outerFrame ?? guestFrame
@@ -166,13 +171,15 @@ struct HvfAppWindow: Equatable {
         self.foreground = foreground
         self.owner = owner
         self.popup = popup
+        self.taskbar = taskbar
     }
 
     /// The list's `min=1`; an older agent's minimized window is parked at -32000,-32000.
     init(_ record: GuestWindowRecord) {
         self.init(id: record.id, guestFrame: CGRect(x: record.x, y: record.y, width: record.width, height: record.height),
                   title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
-                  foreground: record.isForeground, owner: record.owner, popup: record.isPopup, outerFrame: record.outer)
+                  foreground: record.isForeground, owner: record.owner, popup: record.isPopup, outerFrame: record.outer,
+                  taskbar: record.isTaskbar)
     }
 }
 

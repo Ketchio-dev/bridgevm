@@ -23,6 +23,9 @@ namespace BridgeVM {
         public bool Popup;
         // A shell flyout that never takes the keys, read from the shell's window bands: listed while shown (WithNotifications).
         public bool Flyout;
+        // The taskbar while Windows shows it (App Windows hides it unless asked to show it), titled Taskbar: a Popup
+        // of no app window (bar=1). Read on its own (ReadTaskbar), not in the walk.
+        public bool Bar;
         // The window rect (GetWindowRect, physical pixels): the visible frame and Windows' invisible resize border
         // around it, where the host lets the pointer reach Windows. OuterWidth 0 when it was not read; the wire's
         // outer=<x>,<y>,<w>,<h> token only when it differs from the visible frame.
@@ -92,7 +95,8 @@ namespace BridgeVM {
         // WS_EX_APPWINDOW.
         private const uint FrameBounds = 9, Cloaked = 14, Owner = 4;
         private const int Style = -16, ExStyle = -20, Caption = 0x00C00000, ToolWindow = 0x80, AppWindow = 0x40000;
-        // The desktop and the taskbars are never listed; tooltips neither: hover text a Mac window would only trail.
+        // The desktop and a second display's taskbar are never listed; tooltips neither: hover text a Mac window would
+        // only trail. The taskbar is listed while shown, read on its own (ReadTaskbar).
         private const string ShellWindowClass = "Windows.UI.Core.CoreWindow", NotificationHost = "ShellExperienceHost.exe";
         // The shell's flyouts that never take the keys (WS_EX_NOACTIVATE), shown while the app keeps them, seen live:
         // the clipboard history and emoji panel (Win+V, Win+.), an untitled ApplicationFrameWindow (an app's own is
@@ -102,8 +106,9 @@ namespace BridgeVM {
         private static readonly string[] FlyoutClasses = { "ApplicationFrameWindow", "Xaml_WindowedPopupClass" };
         private const string FlyoutHost = "explorer.exe";
         private const int NoActivate = 0x08000000;
-        // The desktop, the taskbars and tooltips; and the pseudo console's window a Windows Terminal window owns, shown
-        // but never drawn: layered without content, click-through, 16x16 at 0,0.
+        // The desktop, the taskbars (the taskbar is read on its own: ReadTaskbar) and tooltips; and the pseudo console's
+        // window a Windows Terminal window owns, shown but never drawn: layered without content, click-through, 16x16 at
+        // 0,0.
         private static readonly string[] SkippedClasses = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
             "tooltips_class32", "PseudoConsoleWindow" };
 
@@ -230,6 +235,18 @@ namespace BridgeVM {
             return row;
         }
 
+        // The taskbar while Windows shows it, as a row titled Taskbar (Bar), else null. Found by its class: once it has
+        // the keys, or Search opened from it, the shell keeps it in a window band EnumWindows leaves out (seen live).
+        private static InventoryWindow ReadTaskbar(IntPtr foreground, Dictionary<uint, string> names) {
+            IntPtr hwnd = FindWindowExW(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null);
+            InventoryWindow row = ReadShown(hwnd, names);
+            if (row == null) return null;
+            row.Title = "Taskbar";
+            row.Bar = true;
+            row.Foreground = hwnd == foreground;
+            return row;
+        }
+
         // The shell's own windows that are shown, in Windows' order. They are CoreWindows in the shell's window bands,
         // which EnumWindows leaves out, and Windows cloaks them while they are closed; then the shell's flyouts
         // (FlyoutClasses), as Flyout. Bounded like the walk.
@@ -298,11 +315,11 @@ namespace BridgeVM {
         }
 
         // The rows with Windows' foreground window first, as a popup of no app window (pop=1 without own=), when the
-        // list does not have it, it is not the desktop or a taskbar (SkippedClasses, foregroundClass) and the list has
-        // room for it (MaxRows, as the formatter and the host count); else the rows as they are. The keys go to the
-        // foreground window, so the Mac must show it: Start, Search and Quick Settings, a system dialog in the shell's
-        // own window bands, which EnumWindows leaves out (Windows Update's restart prompt), or a window the rules
-        // above leave out (an untitled popup before its app has a window: Edge's first-run page).
+        // list does not have it, it is not the desktop or a taskbar (SkippedClasses, foregroundClass) and the
+        // list has room for it (MaxRows, as the formatter and the host count); else the rows as they are. The keys go
+        // to the foreground window, so the Mac must show it: Start, Search and Quick Settings, a system dialog in the
+        // shell's own window bands, which EnumWindows leaves out (Windows Update's restart prompt), or a window the
+        // rules above leave out (an untitled popup before its app has a window: Edge's first-run page).
         public static InventoryWindow[] WithForeground(InventoryWindow[] rows, InventoryWindow foreground, string foregroundClass) {
             if (rows.Length >= MaxRows || foreground == null || Array.IndexOf(SkippedClasses, foregroundClass) >= 0) return rows;
             foreach (InventoryWindow row in rows) if (row.Handle == foreground.Handle) return rows;
@@ -320,13 +337,25 @@ namespace BridgeVM {
         // windows show only while they have the keys, as the foreground row, and Start's own window, over the whole
         // screen and see-through around the menu, is still shown for a moment after Start gives the keys back.
         public static InventoryWindow[] WithNotifications(InventoryWindow[] rows, IList<InventoryWindow> shell) {
+            var shown = new List<InventoryWindow>();
+            foreach (InventoryWindow window in shell) {
+                if (window.Flyout || String.Equals(window.Exe, NotificationHost, StringComparison.OrdinalIgnoreCase)) shown.Add(window);
+            }
+            return WithPopups(rows, shown);
+        }
+
+        // The rows with the `windows` they do not have first, as popups of no app window (pop=1 without own=), while the
+        // list has room (MaxRows); else the rows as they are. Also the taskbar (ReadTaskbar), after the popups of the
+        // foreground window's thread that belong to no app window: a tray icon's menu, whose app makes a hidden window
+        // of the menu's thread the foreground one so the menu closes when a click lands elsewhere (seen live: a #32768
+        // menu, and a WinForms ContextMenuStrip with its SysShadow; Explorer's own menus while the taskbar has the
+        // keys). Windows sends that thread the keys.
+        public static InventoryWindow[] WithPopups(InventoryWindow[] rows, IList<InventoryWindow> windows) {
             var listed = new HashSet<string>();
             foreach (InventoryWindow row in rows) listed.Add(row.Handle);
             var all = new List<InventoryWindow>();
-            foreach (InventoryWindow window in shell) {
-                if (rows.Length + all.Count >= MaxRows
-                    || !(window.Flyout || String.Equals(window.Exe, NotificationHost, StringComparison.OrdinalIgnoreCase))
-                    || !listed.Add(window.Handle)) continue;
+            foreach (InventoryWindow window in windows) {
+                if (rows.Length + all.Count >= MaxRows || !listed.Add(window.Handle)) continue;
                 window.Owner = null;
                 window.Popup = true;
                 all.Add(window);
@@ -428,7 +457,16 @@ namespace BridgeVM {
             if (!complete) throw new Win32Exception(nativeError);
             // Cooperative bound; an enclosing process deadline still owns a stuck native call.
             if (clock.ElapsedMilliseconds >= MaxMillis) throw new InvalidOperationException("window enumeration time limit");
-            InventoryWindow[] rows = WithForeground(Belonging(candidates), ReadForeground(foreground, names), ClassName(foreground));
+            uint foregroundProcess, foregroundThread = GetWindowThreadProcessId(foreground, out foregroundProcess);
+            var popups = new List<InventoryWindow>(); // the foreground thread's popups, then the taskbar: WithPopups
+            foreach (Candidate candidate in candidates) {
+                bool menu = !candidate.App && candidate.Row.Popup && candidate.Thread == foregroundThread;
+                if (menu && foregroundThread != 0) popups.Add(candidate.Row);
+            }
+            InventoryWindow bar = ReadTaskbar(foreground, names);
+            if (bar != null) popups.Add(bar);
+            InventoryWindow[] rows = WithForeground(WithPopups(Belonging(candidates), popups), ReadForeground(foreground, names),
+                ClassName(foreground));
             return WithOtherDesktop(WithNotifications(rows, ReadShellWindows(names)), ReadOtherDesktop());
         }
     }

@@ -36,6 +36,11 @@ All notable changes to BridgeVM are documented in this file.
   panel at the bottom of the screen says how to open Start or show the Windows
   desktop. An app window moved on the Mac, by Window › Center, Move & Resize
   or a window manager, moves in Windows too. Not yet release-verified.
+- In App Windows, **Virtual Machine › Show Windows Taskbar**, also in the
+  Dock menu, shows the Windows taskbar at the bottom of the Mac screen, with
+  its tray icons and their menus, and gives maximized windows the space above
+  it; **Hide Windows Taskbar** hides it again. Each VM keeps the choice. Not
+  yet release-verified.
 
 ### Fixed
 

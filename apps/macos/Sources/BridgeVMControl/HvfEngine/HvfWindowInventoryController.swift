@@ -69,7 +69,8 @@ final class HvfWindowInventoryController: ObservableObject {
         pending = nil
         isLoading = false
         switch result {
-        case let .success(windows):
+        case let .success(listed):
+            let windows = listed.filter { !$0.isTaskbar } // shown in App Windows when asked; no open window
             records = windows
             status = windows.isEmpty ? "No windows are open in Windows."
                 : windows.count == 1 ? "1 open window." : "\(windows.count) open windows."

@@ -51,6 +51,7 @@ foreach ($case in @(@('ShellHost.exe', 'ControlCenterWindow'), @('PickerHost.exe
 # The walk leaves out the same classes. The PseudoConsoleWindow a Windows Terminal window owns is shown but never
 # drawn: layered without content, click-through, 16x16 at 0,0 (seen live as a Mac window under the menu bar and a
 # "PseudoConsoleWindow" item in the Window menu).
+# (The taskbar is a row of its own while shown, below.)
 foreach ($case in @(@('51', 'Progman'), @('51', 'WorkerW'), @('51', 'Shell_TrayWnd'), @('51', 'Shell_SecondaryTrayWnd'),
         @('51', 'PseudoConsoleWindow'), @('42', 'Notepad'))) {
     if (((With-Foreground $case[0] 'explorer.exe' $case[1]) -join '|') -cne ($apps -join '|')) {
@@ -101,6 +102,25 @@ if (($withPanel -join '|') -cne (@($panelLine, $layoutsLine, 'WIN 43 7 -10 20 30
 $full = [BridgeVM.InventoryWindow[]]@(1..4096 | ForEach-Object { New-NativeRow ([string](1000 + $_)) })
 $fullShown = @([BridgeVM.NativeWindowInventory]::WithNotifications($full, [BridgeVM.InventoryWindow[]]@($toast)))
 if ($fullShown.Count -ne 4096 -or $fullShown[0].Handle -cne '1001') { throw 'A notification overfilled a full list' }
+# While Windows shows the taskbar (App Windows' Show Windows Taskbar) it is a row of its own, titled Taskbar: a popup of
+# no app window marked bar=1, read by its class (once it has the keys, EnumWindows leaves it out: seen live).
+$bar = New-NativeRow '65730'; $bar.Title = 'Taskbar'; $bar.Popup = $true; $bar.Bar = $true
+$bar.X = 0; $bar.Y = 752; $bar.Width = 1280; $bar.Height = 48
+$barLine = @(ConvertTo-BvWindowInventoryLines -Rows @($bar))[0]
+if ($barLine -cne ('WIN 65730 7 0 752 1280 48 ' + (& $b64 'Taskbar') + ' pop=1 bar=1')) { throw "The taskbar row is not a pop=1 bar=1 row: $barLine" }
+# A tray icon's menu belongs to no window: its app makes a hidden window of the menu's thread the foreground one, so
+# the menu closes when a click lands elsewhere (seen live: a #32768 menu, and a WinForms ContextMenuStrip with its
+# SysShadow, each listed by no rule). The foreground thread's popups the list lacks go first as popups of no app
+# window, then the taskbar; one already listed, or a full list, adds nothing.
+$menu = New-NativeRow '393800'; $menu.Title = '#32768'; $menu.Popup = $true
+$owned = New-NativeRow '44'; $owned.Owner = '42'; $owned.Popup = $true
+$withMenu = @(ConvertTo-BvWindowInventoryLines -Rows ([BridgeVM.NativeWindowInventory]::WithPopups(
+    [BridgeVM.InventoryWindow[]]@((New-NativeRow '42'), $owned), [BridgeVM.InventoryWindow[]]@($menu, $owned, $bar))))
+$menuLine = 'WIN 393800 7 -10 20 300 180 ' + (& $b64 '#32768') + ' pop=1'
+if (($withMenu -join '|') -cne (@($menuLine, $barLine, 'WIN 42 7 -10 20 300 180 b25l', 'WIN 44 7 -10 20 300 180 b25l own=42 pop=1') -join '|')) {
+    throw ('A tray menu and the taskbar are not first pop=1 rows, or a listed popup was added again: ' + ($withMenu -join ' | '))
+}
+if (@([BridgeVM.NativeWindowInventory]::WithPopups($full, [BridgeVM.InventoryWindow[]]@($menu))).Count -ne 4096) { throw 'A tray menu overfilled a full list' }
 # A list at MaxRows (4096, as the formatter and the host count) has no room for the flyout: it is left out rather than
 # the whole list refused. One row fewer has room.
 $open = New-NativeRow '50'; $open.Foreground = $true; $open.Exe = 'StartMenuExperienceHost.exe'
