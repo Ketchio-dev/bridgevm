@@ -3,7 +3,7 @@
 # one or more names that Test-DropName takes, directly below Get-DropRoot, that exist and are no
 # reparse points; the native drop gets the full paths in order. Anything else is refused before the
 # drop. The native answer maps to 'OK DROPAT <copy|move|link|none|desktop>', and a failure to
-# 'ERR DROPAT failed'. On Windows the helper must compile (C# 5 with Windows PowerShell 5.1).
+# 'ERR DROPAT failed'. With Windows PowerShell the helper must compile as the agent compiles it (C# 5).
 # Get-DropRoot is a temporary folder and the native drop is a stub.
 $ErrorActionPreference = 'Stop'
 $tokens = $null; $errors = $null
@@ -104,8 +104,9 @@ try {
     if (-not $text.Contains("'DROPAT' { Write-Line `$h (Invoke-BvDropAt `$arg) 'DROPAT' }")) { throw 'DROPAT is not dispatched' }
     $cases++
 
-    # 6. On Windows the native drop compiles as the agent compiles it.
-    if ($windows) {
+    # 6. The native drop compiles as the agent, which runs in Windows PowerShell 5.1, compiles it. (PowerShell 7
+    # would need .NET's separate WinForms reference assemblies, and no agent runs there.)
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
         $assign = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and
             $n.Left.Extent.Text -ceq '$script:BvDropAtSource' }, $true))
         if ($assign.Count -ne 1) { throw 'BvDropAtSource not found' }
