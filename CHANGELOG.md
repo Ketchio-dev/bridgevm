@@ -61,8 +61,10 @@ All notable changes to BridgeVM are documented in this file.
 - Open Display in the library while a VM was in App Windows showed its VM
   window but brought App Windows back the next time the window opened, and
   while App Windows waited for Guest Tools (after a Windows restart) it hid
-  the window again once Guest Tools ran. Open Display now leaves App Windows
-  for that VM, as Leave App Windows does.
+  the window again once Guest Tools ran. For a running VM without an open
+  window, such as one started from the command line, it entered App Windows
+  instead of showing the VM window. Open Display now leaves App Windows for
+  that VM, as Leave App Windows does.
 - In App Windows, moving a Windows window filled the VM's Guest Tools
   activity with every step of the move, pushing Guest Tools' own messages
   out, and made the app redraw the VM's views at each step.

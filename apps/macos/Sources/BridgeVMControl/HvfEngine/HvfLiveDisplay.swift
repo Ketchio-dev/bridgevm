@@ -75,18 +75,17 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         controllers[ObjectIdentifier(session)]?.window?.isVisible == true
     }
 
-    /// Open Display, asked for by name (the VM's controls; the library forgets first, then starts or presents): the VM
-    /// window, where App Windows ends. Quitting and the Dock show the VM window without forgetting it (`present`).
+    /// Open Display, asked for by name for a running VM (its controls, the library's): the VM window, where App Windows
+    /// ends. Quitting, the Dock and a Start show the VM window without forgetting it (`present`).
     static func open(session: HvfEngineSession, title: String) {
         forgetAppWindows(of: session)
         present(session: session, title: title)
     }
 
-    /// App Windows, on or waiting for Guest Tools, is forgotten for the VM's next window, as after Leave App Windows,
-    /// and the waiting one is called off: it would hide the window just asked for. A stopped VM has neither, so a
-    /// Start still brings back the mode it was left in.
+    /// App Windows is forgotten for the VM's next window, as after Leave App Windows, whether it is on, waiting for
+    /// Guest Tools, or only remembered (the VM ran on while its window was closed): any of them would hide the window
+    /// just asked for.
     static func forgetAppWindows(of session: HvfEngineSession) {
-        guard session.appWindows != nil || session.appWindowsPending != nil else { return }
         HvfDisplayWindowPlacement(config: session.config).appWindows = false
         session.appWindowsPending = nil
     }
