@@ -45,6 +45,15 @@ enum HvfAppWindows {
     private static let trafficVerbs: Set = ["WINLIST", "WINCHANGED", "WINWATCH", "WINBOUNDS", "WINFOCUS", "WINCLOSE",
                                             "WINMIN", "WINRESTORE", "SHELLBAR"]
 
+    /// The window Windows answered a WINBOUNDS for (`BVAGENT WINBOUNDS <hwnd> … -> OK WINBOUNDS`, or ERR): it took the
+    /// frame or kept its own, and its move notice says where. Nil for any other line.
+    static func boundsAnswered(_ raw: String) -> String? {
+        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+        let prefix = "BVAGENT WINBOUNDS "
+        guard line.hasPrefix(prefix), line.contains(" -> ") else { return nil }
+        return HvfGuestWindowValidation.handle(String(line.dropFirst(prefix.count).prefix { $0 != " " }))
+    }
+
     static func isChangedNotice(_ raw: String) -> Bool {
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
         return line == "BVAGENT WINCHANGED" || line.hasPrefix("BVAGENT WINCHANGED ")
@@ -160,9 +169,13 @@ struct HvfAppWindow: Equatable {
     /// The Windows taskbar (`bar=1`, a popup without `owner`), shown when the user asks: no flyout the notice panel
     /// waits for, and no open app.
     var taskbar: Bool
+    /// A restored window Windows lets the user resize (`resize=1`): Window › Move & Resize, Fill and other Mac tiling
+    /// resize its Mac window too, and the new size goes to Windows (WINBOUNDS). Others only move on the Mac.
+    var resizable: Bool
 
     init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
-         owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil, taskbar: Bool = false) {
+         owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil, taskbar: Bool = false,
+         resizable: Bool = false) {
         self.id = id
         self.guestFrame = guestFrame
         self.outerFrame = outerFrame ?? guestFrame
@@ -172,6 +185,7 @@ struct HvfAppWindow: Equatable {
         self.owner = owner
         self.popup = popup
         self.taskbar = taskbar
+        self.resizable = resizable
     }
 
     /// The list's `min=1`; an older agent's minimized window is parked at -32000,-32000.
@@ -179,7 +193,7 @@ struct HvfAppWindow: Equatable {
         self.init(id: record.id, guestFrame: CGRect(x: record.x, y: record.y, width: record.width, height: record.height),
                   title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
                   foreground: record.isForeground, owner: record.owner, popup: record.isPopup, outerFrame: record.outer,
-                  taskbar: record.isTaskbar)
+                  taskbar: record.isTaskbar, resizable: record.isResizable)
     }
 }
 

@@ -141,6 +141,18 @@ $bordered = @(ConvertTo-BvWindowInventoryLines -Rows @($first))[0]
 if ($bordered -cne 'WIN 42 7 -10 20 300 180 b25l outer=-17,20,314,187') {
     throw "Shipped native window rect fields do not match the outer= wire token: $bordered"
 }
+# resize=1: an app window the Mac may resize too (Window > Move & Resize), one with a sizing border (WS_THICKFRAME)
+# in its restored state; not a dialog of fixed size, a popup, nor a minimized or maximized window.
+$first.Resizable = $true
+$sized = @(ConvertTo-BvWindowInventoryLines -Rows @($first))[0]
+if ($sized -cne 'WIN 42 7 -10 20 300 180 b25l outer=-17,20,314,187 resize=1') { throw "No resize=1 token: $sized" }
+$first.Resizable = $false
+foreach ($case in @(@($true, 0x00CF0000, $false, $false, $true), @($true, 0x00C80000, $false, $false, $false),
+        @($false, 0x00CF0000, $false, $false, $false), @($true, 0x00CF0000, $true, $false, $false),
+        @($true, 0x00CF0000, $false, $true, $false))) {
+    $got = [BridgeVM.NativeWindowInventory]::Resizable($case[0], $case[1], $case[2], $case[3])
+    if ($got -ne $case[4]) { throw "Resizable(app $($case[0]), style $($case[1]), min $($case[2]), max $($case[3])): $got" }
+}
 # A window region narrows what is seen of a window (Quick Settings: a 384x936 window whose region box is its lower
 # 355 rows, seen live); NULLREGION (Search, while shown), no region (a toast) or a box off the frame leaves the frame.
 $seen = { param($kind, $box) ([BridgeVM.NativeWindowInventory]::SeenFrame([int[]](1536, 0, 1920, 936), [int[]](1536, 0, 1920, 936), $kind, [int[]]$box)) -join ',' }

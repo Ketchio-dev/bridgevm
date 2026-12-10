@@ -1,10 +1,11 @@
 # Resident WINLIST companion: no PowerShell callback crosses the native boundary.
 # WIN <hwnd> <pid> <x> <y> <w> <h> <b64(utf8 title)> [min=1] [fg=1] [exe=<b64(utf8 exe name)>] [own=<hwnd>]
-# [pop=1] [bar=1] [outer=<x>,<y>,<w>,<h>], one per app window, owned window (own=, the app window it belongs to) or
-# popup (pop=1, a menu or drop-down list) in z-order, front first; readers ignore trailing tokens they do not know.
+# [pop=1] [bar=1] [outer=<x>,<y>,<w>,<h>] [resize=1], one per app window, owned window (own=, the app window it
+# belongs to) or popup (pop=1, a menu or drop-down list) in z-order, front first; readers ignore trailing tokens they
+# do not know.
 # outer= is the window rect around the visible frame (Windows' invisible resize border), only when they differ.
 # A pop=1 row without own= is an open shell flyout (Start, Search, Quick Settings), the foreground window, first;
-# with bar=1 it is the taskbar, listed while Windows shows it.
+# with bar=1 it is the taskbar, listed while Windows shows it. resize=1: an app window the Mac may resize too.
 function ConvertTo-BvWindowInventoryLines {
     param([object[]]$Rows)
     $ErrorActionPreference = 'Stop'
@@ -55,6 +56,7 @@ function ConvertTo-BvWindowInventoryLines {
                 ([int]$row.$name).ToString($culture) }))
             if ($outer -cne [string]::Join(',', $bounds.ToArray())) { $line += ' outer=' + $outer }
         }
+        if ($row.Resizable) { $line += ' resize=1' }
         $wireBytes += $line.Length + 1 # The complete line is ASCII; LF is one byte.
         if ($wireBytes -gt 4194304) { throw 'Window inventory wire budget exceeded' }
         $lines.Add($line)

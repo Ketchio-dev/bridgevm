@@ -107,6 +107,12 @@ All notable changes to BridgeVM are documented in this file.
   Mac menu bar, at the left of the screen, and a "PseudoConsoleWindow" item in
   the Window menu. They no longer appear. The fix arrives with the Guest Tools
   update BridgeVM installs when Windows starts.
+- In App Windows, Window › Move & Resize and Fill moved an app window but
+  kept its size. A window Windows lets you resize now takes the new size in
+  Windows too; a dialog of fixed size or a maximized window still only moves,
+  and a window Windows will not make that small keeps the size Windows gives
+  it. The fix arrives with the Guest Tools update BridgeVM installs when
+  Windows starts.
 
 ## [0.1.3] - 2026-12-07
 

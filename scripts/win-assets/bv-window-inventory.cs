@@ -30,6 +30,10 @@ namespace BridgeVM {
         // around it, where the host lets the pointer reach Windows. OuterWidth 0 when it was not read; the wire's
         // outer=<x>,<y>,<w>,<h> token only when it differs from the visible frame.
         public int OuterX, OuterY, OuterWidth, OuterHeight;
+        // An app window Windows lets the user resize (a sizing border) that is neither minimized nor maximized
+        // (resize=1): the host lets the Mac resize its Mac window too (Window > Move & Resize), which WINBOUNDS
+        // gives Windows.
+        public bool Resizable;
     }
 
     // The app windows a taskbar would show and the windows that belong to them, in EnumWindows' order: z-order,
@@ -71,6 +75,9 @@ namespace BridgeVM {
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
@@ -92,9 +99,10 @@ namespace BridgeVM {
         private static extern bool CloseHandle(IntPtr handle);
 
         // DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_CLOAKED, GW_OWNER, GWL_STYLE, GWL_EXSTYLE, WS_CAPTION, WS_EX_TOOLWINDOW,
-        // WS_EX_APPWINDOW.
+        // WS_EX_APPWINDOW, WS_THICKFRAME.
         private const uint FrameBounds = 9, Cloaked = 14, Owner = 4;
         private const int Style = -16, ExStyle = -20, Caption = 0x00C00000, ToolWindow = 0x80, AppWindow = 0x40000;
+        private const int SizeBorder = 0x00040000;
         // The desktop and a second display's taskbar are never listed; tooltips neither: hover text a Mac window would
         // only trail. The taskbar is listed while shown, read on its own (ReadTaskbar).
         private const string ShellWindowClass = "Windows.UI.Core.CoreWindow", NotificationHost = "ShellExperienceHost.exe";
@@ -154,7 +162,8 @@ namespace BridgeVM {
             int exStyle = GetWindowLong(hwnd, ExStyle);
             bool owned = ShownOwner(hwnd);
             bool taskbar = TaskbarWindow(exStyle, owned);
-            bool popup = (GetWindowLong(hwnd, Style) & Caption) != Caption;
+            int style = GetWindowLong(hwnd, Style);
+            bool popup = (style & Caption) != Caption;
             var text = new StringBuilder(MaxTitle + 2);
             GetWindowTextW(hwnd, text, text.Capacity);
             string title = CleanTitle(text.ToString());
@@ -177,6 +186,7 @@ namespace BridgeVM {
             var row = new InventoryWindow { Handle = handle.ToString(CultureInfo.InvariantCulture),
                 ProcessId = pid, X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title,
                 Minimized = IsIconic(hwnd), Foreground = hwnd == foreground, Exe = ExeName(pid, names), Popup = !app && popup };
+            row.Resizable = Resizable(app, style, row.Minimized, IsZoomed(hwnd));
             if (framed && !narrowed && GetWindowRect(hwnd, out outer)) {
                 long outerWidth = (long)outer.Right - outer.Left, outerHeight = (long)outer.Bottom - outer.Top;
                 if (outerWidth > 0 && outerHeight > 0 && outerWidth <= Int32.MaxValue && outerHeight <= Int32.MaxValue) {
@@ -192,6 +202,12 @@ namespace BridgeVM {
         // keys (a tray app's settings window).
         public static bool TaskbarWindow(int exStyle, bool shownOwner) {
             return (exStyle & AppWindow) != 0 || ((exStyle & ToolWindow) == 0 && !shownOwner);
+        }
+
+        // Resizable (resize=1): an app window with a sizing border, in its restored state. A dialog of fixed size is
+        // left out (resized by the Mac, its content would not follow), and so is a maximized or minimized window.
+        public static bool Resizable(bool app, int style, bool minimized, bool maximized) {
+            return app && (style & SizeBorder) != 0 && !minimized && !maximized;
         }
 
         // Whether a shown window is up the owner chain (bounded).
