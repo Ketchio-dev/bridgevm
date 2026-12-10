@@ -1248,6 +1248,60 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertNil(fullScreen.session.appWindowsPending, "a window reopening in full screen stays the VM window")
     }
 
+    /// Open Display asked for by name (the library's dashboard or command palette) while App Windows runs or waits
+    /// for Guest Tools: the VM window, and the mode is forgotten for the VM's next window, as Leave does; waiting, it
+    /// would hide the window just asked for. Quitting and the Dock show the VM window without forgetting it.
+    func testOpenDisplayByNameForgetsAppWindows() throws {
+        try XCTSkipIf(NSScreen.main == nil, "no screen to size the guest desktop")
+        let saved = HvfAppWindowsController.makeFactory
+        defer { HvfAppWindowsController.makeFactory = saved }
+        let rig = try Rig(); defer { rig.clean() }
+        let placement = HvfDisplayWindowPlacement(config: rig.session.config)
+        defer { UserDefaults.standard.removeObject(forKey: placement.appWindowsKey) }
+        func vmWindows(_ session: HvfEngineSession) -> [HvfDisplayWindowController] {
+            NSApp.windows.compactMap { $0.windowController as? HvfDisplayWindowController }
+                .filter { $0.state.session === session }
+        }
+        var factory = rig.factory
+        HvfAppWindowsController.makeFactory = { _ in factory }
+        placement.appWindows = false
+        HvfDisplayWindowController.present(session: rig.session, title: "Windows 11")
+        defer { vmWindows(rig.session).forEach { $0.close() } }
+        let display = try XCTUnwrap(vmWindows(rig.session).first).state
+        display.toggleAppWindows()
+        XCTAssertTrue(placement.appWindows)
+        HvfDisplayWindowController.present(session: rig.session, title: "Windows 11") // quitting, the Dock
+        XCTAssertNil(rig.session.appWindows, "the VM window shows")
+        XCTAssertTrue(placement.appWindows, "not asked for by name: kept")
+
+        display.toggleAppWindows()
+        XCTAssertNotNil(rig.session.appWindows)
+        HvfDisplayWindowController.open(session: rig.session, title: "Windows 11")
+        XCTAssertNil(rig.session.appWindows, "the VM window shows")
+        XCTAssertFalse(placement.appWindows, "asked for by name: forgotten")
+
+        // A new window for a VM left in App Windows waits for Guest Tools to enter it again.
+        placement.appWindows = true
+        let waiting = try Rig(); defer { waiting.clean() }
+        factory = waiting.factory
+        HvfDisplayWindowController.present(session: waiting.session, title: "Windows 11")
+        defer { vmWindows(waiting.session).forEach { $0.close() } }
+        XCTAssertNotNil(waiting.session.appWindowsPending)
+        HvfDisplayWindowController.open(session: waiting.session, title: "Windows 11")
+        XCTAssertNil(waiting.session.appWindowsPending, "waiting, it would hide the window just asked for")
+        XCTAssertFalse(placement.appWindows)
+        waiting.session.poll()
+        XCTAssertNil(waiting.session.appWindows, "Guest Tools runs: the VM window stays")
+        XCTAssertEqual(vmWindows(waiting.session).count, 1)
+
+        // The library forgets before it starts a stopped VM, which has App Windows neither on nor waiting: the mode it
+        // was left in comes back with the run.
+        placement.appWindows = true
+        let stopped = try Rig(); defer { stopped.clean() }
+        HvfDisplayWindowController.forgetAppWindows(of: stopped.session)
+        XCTAssertTrue(placement.appWindows)
+    }
+
     func testMenuItemFollowsTheSession() throws {
         let rig = try Rig(); defer { rig.clean() }
         let saved = HvfAppWindowsController.makeFactory

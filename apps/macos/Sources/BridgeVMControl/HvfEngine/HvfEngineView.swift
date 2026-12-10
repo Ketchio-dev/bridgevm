@@ -219,7 +219,7 @@ struct HvfEngineView: View {
                     }
                     Spacer()
                     Button {
-                        HvfDisplayWindowController.present(session: session, title: session.displayTitle)
+                        HvfDisplayWindowController.open(session: session, title: session.displayTitle)
                     } label: {
                         Label("Open Display", systemImage: "macwindow")
                     }.accessibilityIdentifier("bridgevm.runtime.display.open")
