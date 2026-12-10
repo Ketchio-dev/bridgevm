@@ -26,6 +26,9 @@ protocol HvfAppMacWindow: AnyObject {
     /// Windows brought this window to the front (Alt+Tab, a click it handled, an app that activated itself): make
     /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back. True if it became key.
     func activate() -> Bool
+    /// Windows answered the frame this window asked it for (WINBOUNDS): where it put the window comes with its move
+    /// notice, and the window ends there.
+    func windowsAnswered()
     func close()
 }
 
@@ -81,6 +84,12 @@ final class HvfAppWindowsController {
     private var covered = false
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
+    /// Windows maximizing or restoring the window that has the focus tells only that it moved (the watch hears no
+    /// state change), and a row's `resize=1` comes with lists only: a size change asks for a list once the moves
+    /// settle for `relistDelay`, so Window › Move & Resize resizes the windows Windows lets the user resize, and only
+    /// those. One list after a drag at a window's edge, not one per move.
+    private var relist: DispatchWorkItem?
+    static var relistDelay: TimeInterval = 0.3
     private var watchSeen = false
     private var nextFallback = Date.distantPast
     private var bootObservation: AnyCancellable?
@@ -169,6 +178,8 @@ final class HvfAppWindowsController {
         screenObservation = nil
         pending = nil
         listAgain = false
+        relist?.cancel()
+        relist = nil
         if let session {
             if session.appWindows === self { session.appWindows = nil }
             // A move still held behind typed text is in this desktop's pixels, not the VM window's.
@@ -202,6 +213,7 @@ final class HvfAppWindowsController {
         guard isActive, let session else { return }
         if lines.contains(where: HvfAppWindows.agentRestarted) { setUpRestartedAgent(); return }
         if lines.contains(where: HvfAppWindows.watchStarted) { watchSeen = true }
+        for id in lines.compactMap(HvfAppWindows.boundsAnswered) { macWindows[id]?.windowsAnswered() }
         let now = session.guestNow()
         // In run.log's order: the agent reads a move's frame as it writes the notice, so a move before the list's
         // reply is older than the list, and one after it newer.
@@ -239,14 +251,30 @@ final class HvfAppWindowsController {
     private func move(_ moves: [(id: String, frame: CGRect, outer: CGRect)]) -> Bool {
         guard !moves.isEmpty else { return false }
         var next = listed
+        var resized = false
         for move in moves {
             guard let index = next.firstIndex(where: { $0.id == move.id && !$0.minimized }) else { return false }
+            resized = resized || next[index].guestFrame.size != move.frame.size
             next[index].guestFrame = move.frame
             next[index].outerFrame = move.outer
         }
         listed = next
         apply(HvfAppWindows.shown(next))
+        if resized { listOnceSettled() }
         return true
+    }
+
+    private func listOnceSettled() {
+        relist?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isActive else { return }
+                self.relist = nil
+                self.requestList()
+            }
+        }
+        relist = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.relistDelay, execute: work)
     }
 
     /// From a Mac window, through the factory's `act`. Every verb can move Windows' foreground (WINFOCUS; WINRESTORE

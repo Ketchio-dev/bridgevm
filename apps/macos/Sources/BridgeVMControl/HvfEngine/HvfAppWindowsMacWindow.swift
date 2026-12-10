@@ -51,6 +51,22 @@ private final class HvfAppBorderlessWindow: NSWindow {
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
         item.action == #selector(performClose(_:)) || super.validateMenuItem(item)
     }
+
+    /// AppKit keeps a press within the last few points inside a resizable window's edge for a resize of its own, and a
+    /// borderless window's view never gets it. Windows' resize border lies there (the crop's see-through margin), and
+    /// the window is resizable only for Window › Move & Resize and other Mac tiling (allowResize): the press goes to
+    /// the view, and on to Windows.
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .leftMouseDown, resizes else { return super.sendEvent(event) }
+        styleMask.remove(.resizable)
+        super.sendEvent(event)
+        if resizes { styleMask.insert(.resizable) } // a list read during the press may have said otherwise
+    }
+
+    /// Resizable on the Mac (allowResize), but for the press `sendEvent` hands to the view.
+    var resizes = false {
+        didSet { if resizes { styleMask.insert(.resizable) } else { styleMask.remove(.resizable) } }
+    }
 }
 
 @MainActor
@@ -72,6 +88,15 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     static var reportDelay: TimeInterval = 0.15
     private var placedFrame: CGRect
     private var report: DispatchWorkItem?
+    /// Where Windows' latest row puts the window. A move the Mac told Windows ends there `answerWait` after Windows
+    /// answered it (`windowsAnswered`), if the Mac window is elsewhere then: Windows kept a frame of its own (a window
+    /// that cannot be that small), or macOS put a window it had just tiled back at its tile once more after the Mac
+    /// window followed Windows' answer. Not while a move waits for its answer (`asked`: held behind typed text, or
+    /// Windows is slow) or another one settles.
+    private var windowsFrame: CGRect
+    static var answerWait: TimeInterval = 1
+    private var answerCheck: DispatchWorkItem?
+    private var asked = false
     private let popup: Bool
     /// The visible frame's place in the crop, and the crop's size: the shadow is computed again when they change.
     private var shape: (visible: CGRect, crop: CGSize)
@@ -104,6 +129,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         self.view = view
         shape = Self.shape(guest.guestFrame, in: crop)
         placedFrame = rect
+        windowsFrame = rect
         popup = guest.popup
         super.init()
         window.title = guest.title
@@ -118,6 +144,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         }
         window.orderFront(nil)
         parent?.addChildWindow(window, ordered: .above)
+        allowResize(guest)
         // Borderless windows are not listed in the Window menu on their own; popups are not listed.
         if !guest.popup { NSApp.addWindowsItem(window, title: guest.title, filename: false) }
         if guest.minimized { follow { window.miniaturize(nil) } }
@@ -166,6 +193,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             window.title = guest.title
             if !guest.popup { NSApp.changeWindowsItem(window, title: guest.title, filename: false) }
         }
+        allowResize(guest)
         if guest.minimized {
             if !window.isMiniaturized { follow { window.miniaturize(nil) } }
             return // Windows' parked placeholder is no frame to show
@@ -173,6 +201,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
+        windowsFrame = frame
         if window.frame != frame { place { window.setFrame(frame, display: true) } }
         placedFrame = window.frame
         if let view {
@@ -186,6 +215,15 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             self.shape = shape
             window.invalidateShadow() // it follows the opaque part, not the see-through border
         }
+    }
+
+    /// A top-level app window Windows lets the user resize is resizable on the Mac too, so Window › Move & Resize, Fill
+    /// and other Mac tiling change its size, not only its place (the new frame goes to Windows, `reportFrame`). Its
+    /// edges stay Windows': a borderless window has no resize border of its own.
+    private func allowResize(_ guest: HvfAppWindow) {
+        guard let window = window as? HvfAppBorderlessWindow else { return } // a popup: never
+        let resizable = guest.resizable && !guest.popup && window.parent == nil
+        if window.resizes != resizable { window.resizes = resizable }
     }
 
     /// See-through where the view masks the crop (Windows' invisible resize border around the visible frame), with
@@ -221,6 +259,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     func close() {
         report?.cancel()
         report = nil
+        answerCheck?.cancel()
+        answerCheck = nil
         pauseObservation = nil
         dropObservation = nil
         window.parent?.removeChildWindow(window)
@@ -253,6 +293,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private func reportFrame() {
         guard Self.placing == 0, !following, !popup, window.parent == nil else { return }
         report?.cancel()
+        answerCheck?.cancel() // a new move: its own answer decides
+        answerCheck = nil
         let report = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.reportSettledFrame() } }
         self.report = report
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.reportDelay, execute: report)
@@ -262,7 +304,25 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         report = nil
         guard Self.placing == 0, window.isVisible, !window.isMiniaturized, window.frame != placedFrame else { return }
         placedFrame = window.frame
+        asked = true
         act(.moved(window.frame))
+    }
+
+    func windowsAnswered() {
+        asked = false
+        guard report == nil else { return }
+        answerCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.endAtWindowsFrame() } }
+        answerCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerWait, execute: check)
+    }
+
+    private func endAtWindowsFrame() {
+        answerCheck = nil
+        guard !asked, report == nil, Self.placing == 0, window.isVisible, !window.isMiniaturized,
+              window.frame != windowsFrame else { return }
+        place { window.setFrame(windowsFrame, display: true) }
+        placedFrame = window.frame
     }
 
     func windowDidMove(_ notification: Notification) { reportFrame() }

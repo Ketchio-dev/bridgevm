@@ -28,6 +28,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
         func orderFront() {}
+        func windowsAnswered() {}
         func activate() -> Bool { activations += 1; return becomesKey }
         func close() { closed = true }
     }
@@ -824,6 +825,186 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(verbs(), [], "Windows' own move is not told back")
         find.setFrameOrigin(NSPoint(x: 10, y: 10))
         XCTAssertEqual(verbs(), [], "an owned window follows its owner and Windows only")
+    }
+
+    /// Found live: Window › Move & Resize › Left (Fill, other Mac tiling) moved an app window but kept its size,
+    /// as AppKit resizes only a resizable window. An app window Windows lets the user resize (`resize=1`) is resizable
+    /// on the Mac too (its new size goes to Windows, above); a fixed dialog, a popup or a maximized window only moves.
+    func testAWindowWindowsLetsResizeIsResizableOnTheMac() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("44", 300, 300, 200, 100, "Search"), ("43", 200, 600, 200, 100, "Run"),
+                        ("42", 100, 500, 320, 240, "Notepad")], foreground: "42",
+                       tokens: ["44": "pop=1 resize=1", "42": "resize=1"])
+        XCTAssertTrue(try rig.macWindow("Notepad").styleMask.contains(.resizable))
+        XCTAssertFalse(try rig.macWindow("Run").styleMask.contains(.resizable), "a dialog of fixed size")
+        XCTAssertFalse(try rig.macWindow("Search").styleMask.contains(.resizable), "a popup")
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("42", 0, 0, 1440, 827, "Notepad")], foreground: "42") // maximized: no resize=1
+        XCTAssertFalse(try rig.macWindow("Notepad").styleMask.contains(.resizable), "maximized in Windows")
+    }
+
+    /// Found live: AppKit keeps the last few points inside a resizable window's edge for a resize of its own, and gives
+    /// a borderless window's view no mouse-down there: Windows' own resize border went dead. A press there still
+    /// reaches Windows, and the window stays resizable for Window › Move & Resize.
+    func testAPressAtTheEdgeOfAResizableAppWindowReachesWindows() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 500, 320, 240, "Notepad")], foreground: "42", tokens: ["42": "resize=1"])
+        let notepad = try rig.macWindow("Notepad")
+        XCTAssertTrue(notepad.styleMask.contains(.resizable))
+        // The view takes the focus on a press (FBLayerView.mouseDown) before it sends the press to Windows.
+        notepad.makeFirstResponder(nil)
+        notepad.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: notepad.frame.width - 1, y: notepad.frame.height / 2),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: notepad.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        XCTAssertTrue(notepad.firstResponder === notepad.contentView, "the press reached the view")
+        XCTAssertTrue(notepad.styleMask.contains(.resizable))
+    }
+
+    /// Found live: Window › Move & Resize › Top Left made Calculator shorter than Windows lets it be. Windows kept its
+    /// minimum height and said so, the Mac window followed, and macOS then put the window it had just tiled back at its
+    /// tile once more: the Mac window stayed shorter than Windows' window. It ends at Windows' frame.
+    func testAMacResizeWindowsDoesNotTakeEndsAtWindowsFrame() throws {
+        _ = NSApplication.shared
+        let delays = (HvfAppMacNSWindow.reportDelay, HvfAppMacNSWindow.answerWait)
+        (HvfAppMacNSWindow.reportDelay, HvfAppMacNSWindow.answerWait) = (0.02, 0.2)
+        defer { (HvfAppMacNSWindow.reportDelay, HvfAppMacNSWindow.answerWait) = delays }
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 500, 320, 240, "Calculator")], foreground: "42", tokens: ["42": "resize=1"])
+        let calculator = try rig.macWindow("Calculator")
+        XCTAssertEqual(calculator.frame, CGRect(x: 100, y: 135, width: 320, height: 240))
+        func run(until done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(3)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+
+        let tile = NSRect(x: 0, y: 175, width: 320, height: 200) // at the left, 40 points shorter, same top
+        let asked = "WINBOUNDS 42 0 500 320 200"
+        calculator.setFrame(tile, display: false)
+        run { rig.agent.contains(asked) }
+        XCTAssertTrue(rig.agent.contains(asked))
+        // Windows moves it but keeps its height, and says so: the Mac window follows. Then macOS tiles it once more,
+        // and the Mac asks again; Windows answers and leaves the window as it is.
+        try rig.log("BVAGENT \(asked) -> OK WINBOUNDS\nBVAGENT WINCHANGED move=42,0,500,320,240\n")
+        XCTAssertEqual(calculator.frame, CGRect(x: 0, y: 135, width: 320, height: 240))
+        calculator.setFrame(tile, display: false)
+        run { rig.agent.filter { $0 == asked }.count == 2 }
+        try rig.log("BVAGENT \(asked) -> OK WINBOUNDS\n")
+        run { calculator.frame != tile }
+        XCTAssertEqual(calculator.frame, CGRect(x: 0, y: 135, width: 320, height: 240), "where Windows has it")
+    }
+
+    /// Found by review: the Mac window went back to Windows' frame `answerWait` after the Mac asked, before Windows
+    /// had answered (a move held behind typed text, a slow guest), and a second Mac move made just before that undid
+    /// itself and never went. Only Windows' answer starts the wait, and a new move cancels it.
+    func testAMacMoveIsUndoneOnlyAfterWindowsAnswered() throws {
+        _ = NSApplication.shared
+        let delays = (HvfAppMacNSWindow.reportDelay, HvfAppMacNSWindow.answerWait)
+        (HvfAppMacNSWindow.reportDelay, HvfAppMacNSWindow.answerWait) = (0.02, 0.2)
+        defer { (HvfAppMacNSWindow.reportDelay, HvfAppMacNSWindow.answerWait) = delays }
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 500, 320, 240, "Notepad")], foreground: "42", tokens: ["42": "resize=1"])
+        let notepad = try rig.macWindow("Notepad")
+        func run(for seconds: TimeInterval, until done: () -> Bool = { false }) {
+            let deadline = Date().addingTimeInterval(seconds)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+
+        let left = NSRect(x: 0, y: 95, width: 360, height: 280), right = NSRect(x: 400, y: 95, width: 360, height: 280)
+        notepad.setFrame(left, display: false)
+        run(for: 3) { rig.agent.contains("WINBOUNDS 42 0 500 360 280") }
+        run(for: 0.6) // no answer yet: three times answerWait
+        XCTAssertEqual(notepad.frame, left, "Windows has not answered")
+
+        try rig.log("BVAGENT WINBOUNDS 42 0 500 360 280 -> OK WINBOUNDS\nBVAGENT WINCHANGED move=42,0,500,360,280\n")
+        run(for: 0.1)
+        notepad.setFrame(right, display: false) // before the first answer's wait is over
+        run(for: 3) { rig.agent.contains("WINBOUNDS 42 400 500 360 280") }
+        XCTAssertTrue(rig.agent.contains("WINBOUNDS 42 400 500 360 280"), "the second move goes")
+        run(for: 0.6)
+        XCTAssertEqual(notepad.frame, right, "not undone while Windows has not answered it")
+    }
+
+    /// Found by review: a press polls the session (ordered input) inside the window's sendEvent, and may read a list
+    /// that says Windows maximized the window; the press then made the window resizable again all the same, and Move &
+    /// Resize resized a window Windows has maximized. The list has the last word.
+    func testAListReadDuringAPressHasTheLastWordOnResizing() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 500, 320, 240, "Notepad")], foreground: "42", tokens: ["42": "resize=1"])
+        let notepad = try rig.macWindow("Notepad")
+        let view = try XCTUnwrap(notepad.contentView as? FBLayerView)
+        XCTAssertTrue(notepad.styleMask.contains(.resizable))
+        try rig.log("BVAGENT WINCHANGED\n") // Windows maximized it: a list is asked for; its answer waits in run.log
+        let maximized = try rig.reply([("42", 0, 0, 1440, 827, "Notepad")], foreground: "42") // no resize=1
+        let log = try FileHandle(forWritingTo: rig.root.appendingPathComponent("run.log"))
+        try log.seekToEnd()
+        try log.write(contentsOf: Data(maximized.utf8))
+        try log.close()
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        view.show(try XCTUnwrap(context.makeImage()), guestSize: CGSize(width: 1440, height: 875)) // a frame came
+        notepad.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: notepad.frame.width / 2, y: notepad.frame.height / 2),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: notepad.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        // Its size only: where AppKit keeps a window this tall depends on the screen (a hosted runner's is small).
+        XCTAssertEqual(notepad.frame.size, CGSize(width: 1440, height: 827), "the list was read in the press")
+        XCTAssertFalse(notepad.styleMask.contains(.resizable), "maximized in Windows")
+    }
+
+    /// Found by review, then live with Edge: Windows maximizing or restoring the window that has the focus tells only
+    /// that it moved, so a window restored from maximized stayed fixed on the Mac (Move & Resize only moved it) and a
+    /// maximized one stayed resizable. A size change asks for a list once the moves settle; its rows say which.
+    func testAWindowWindowsMaximizesOrRestoresAsksForAList() throws {
+        _ = NSApplication.shared
+        let delay = HvfAppWindowsController.relistDelay
+        HvfAppWindowsController.relistDelay = 0.05
+        defer { HvfAppWindowsController.relistDelay = delay }
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 0, 0, 1440, 875, "Notepad")], foreground: "42") // maximized: no resize=1
+        let notepad = try rig.macWindow("Notepad")
+        XCTAssertFalse(notepad.styleMask.contains(.resizable))
+        func listAsked(after count: Int) -> Bool {
+            let deadline = Date().addingTimeInterval(3)
+            while rig.lists.count == count, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            return rig.lists.count > count
+        }
+
+        var lists = rig.lists.count
+        try rig.log("BVAGENT WINCHANGED at=1 move=42,100,500,320,240 outer=42,93,500,334,247\n") // restored
+        XCTAssertTrue(listAsked(after: lists), "restored: a list")
+        try rig.answer([("42", 100, 500, 320, 240, "Notepad")], foreground: "42", tokens: ["42": "resize=1"])
+        XCTAssertTrue(notepad.styleMask.contains(.resizable))
+
+        lists = rig.lists.count
+        try rig.log("BVAGENT WINCHANGED at=2 move=42,0,0,1440,875\n") // maximized again
+        XCTAssertTrue(listAsked(after: lists), "maximized: a list")
+        try rig.answer([("42", 0, 0, 1440, 875, "Notepad")], foreground: "42")
+        XCTAssertFalse(notepad.styleMask.contains(.resizable))
+
+        lists = rig.lists.count
+        try rig.log("BVAGENT WINCHANGED at=3 move=42,10,0,1440,875\n") // only moved
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(rig.lists.count, lists, "a move alone asks for no list")
     }
 
     /// Found by review: a move the Mac makes back to where Windows last listed the window still goes (the list is stale

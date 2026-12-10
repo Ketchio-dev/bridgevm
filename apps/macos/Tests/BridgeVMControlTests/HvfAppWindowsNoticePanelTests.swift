@@ -12,6 +12,7 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
         func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) {}
         func order(behind other: any HvfAppMacWindow) {}
         func orderFront() {}
+        func windowsAnswered() {}
         func activate() -> Bool { false }
         func close() {}
     }

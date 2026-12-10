@@ -53,6 +53,13 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     XCTAssertFalse(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 65730 7 0 752 1280 48 \(title) pop=1")).isTaskbar)
   }
 
+  /// An app window Windows lets the user resize, in its restored state; an older agent sends no token.
+  func testResizeToken() throws {
+    let title = Data("Notepad".utf8).base64EncodedString()
+    XCTAssertTrue(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 0 0 640 480 \(title) resize=1")).isResizable)
+    XCTAssertFalse(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 42 7 0 0 640 480 \(title)")).isResizable)
+  }
+
   /// The window rect around the visible frame (Windows' invisible resize border); one that does not contain the
   /// frame or does not read is none.
   func testOuterToken() throws {
