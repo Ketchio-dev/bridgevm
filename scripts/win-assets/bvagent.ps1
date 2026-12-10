@@ -1850,11 +1850,11 @@ namespace BridgeVM {
             lock (NoticeGate) { moved.Clear(); changed = false; titles.Clear(); }
         }
 
-        // The windows a list never has (NativeWindowInventory.SkippedClasses, bv-window-inventory.cs): the
-        // taskbars, the desktop, tooltips and Windows Terminal's pseudo console windows. Their changes change no
-        // row, and they are frequent: an auto-hidden taskbar slides in and out, tooltips come and go with the
-        // pointer. A foreground change still counts.
-        static readonly string[] Unlisted = { "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+        // The windows a list never has (NativeWindowInventory.SkippedClasses, bv-window-inventory.cs, but the taskbar,
+        // which the list reads on its own while shown; hidden, it tells nothing): a second display's taskbar, the
+        // desktop, tooltips and Windows Terminal's pseudo console windows. Their changes change no row, and they are
+        // frequent: tooltips come and go with the pointer. A foreground change still counts.
+        static readonly string[] Unlisted = { "Progman", "WorkerW", "Shell_SecondaryTrayWnd",
             "tooltips_class32", "PseudoConsoleWindow" };
         // A window's class name, null when it cannot be read (gone). The contract test substitutes a model.
         public static Func<IntPtr, string> ClassOf = NativeClass;

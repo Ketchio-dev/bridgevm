@@ -56,14 +56,21 @@ Expect ((@('WINCHANGED') + @(100..107 | ForEach-Object { "move=$_,$_,1,2,3" })) 
 foreach ($hwnd in 100..107) { Note $move $hwnd }
 Note $move 42
 Expect 'WINCHANGED' 'more windows than MaxMoves: list again'
-# Windows a list never has (the taskbars, the desktop, tooltips) change nothing, but a foreground change counts.
+# Windows a list never has (the desktop, a second display's taskbar, tooltips) change nothing, but a foreground change
+# counts. The taskbar is listed while Windows shows it (App Windows' Show Windows Taskbar): its moves (auto-hide
+# sliding it) move its row, and a new one Explorer shows (Explorer restarted) is listed.
 $classes = [BridgeVM.FrameModel]::Classes
 $classes[60] = 'tooltips_class32'; $classes[61] = 'Shell_TrayWnd'; $classes[62] = 'Notepad'
+$classes[70] = 'Shell_SecondaryTrayWnd'
 $frames[61] = [int[]](0, 977, 1920, 48)
 Note $show 60; Note $hide 60
 Expect '' 'a tooltip shown and hidden'
+Note $move 70
+Expect '' "a second display's taskbar sliding"
 Note $move 61
-Expect '' 'the auto-hidden taskbar sliding'
+Expect 'WINCHANGED move=61,0,977,1920,48' 'the shown taskbar sliding (auto-hide)'
+Note $show 61
+Expect 'WINCHANGED' 'a new taskbar shown (Explorer restarted)'
 Note $foreground 61
 Expect 'WINCHANGED' 'a foreground change to the taskbar'
 Note $show 62
@@ -89,9 +96,9 @@ for ($i = 0; $i -lt $ranges.Count; $i += 2) { if ($ranges[$i] -le 0x0020 -and 0x
 if (-not $hooked) { throw "SYSTEM_DESKTOPSWITCH is not hooked: $($ranges -join ',')" }
 $null = [BridgeVM.BvWinWatch].GetMethod('OnEvent', $flags).Invoke($null, @([IntPtr]::Zero, [uint32]0x0020, [IntPtr]::Zero, 0, 0, [uint32]0, [uint32]0))
 Expect 'WINCHANGED' 'a desktop switch (UAC, the lock screen)'
-# The same classes as the list skips.
+# The same classes as the list skips, but the taskbar, which the list reads on its own (ReadTaskbar).
 $inventory = Get-Content -Raw (Join-Path $PSScriptRoot 'win-assets/bv-window-inventory.cs')
-$skipped = [regex]::Match($inventory, 'SkippedClasses = \{([^}]*)\}').Groups[1].Value
+$skipped = [regex]::Match($inventory, 'SkippedClasses = \{([^}]*)\}').Groups[1].Value -replace '"Shell_TrayWnd",?', ''
 $unlisted = [regex]::Match($source, 'Unlisted = \{([^}]*)\}').Groups[1].Value
 $names = { param($text) @([regex]::Matches($text, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) -join ',' }
 if ((& $names $skipped) -cne (& $names $unlisted) -or (& $names $skipped) -eq '') {

@@ -46,6 +46,13 @@ final class HvfSharedWindowRecordTests: XCTestCase {
     XCTAssertFalse(odd.isPopup)
   }
 
+  /// The taskbar, listed while Windows shows it: a popup of no app window marked bar=1.
+  func testTaskbarToken() throws {
+    let title = Data("Taskbar".utf8).base64EncodedString()
+    XCTAssertTrue(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 65730 7 0 752 1280 48 \(title) pop=1 bar=1")).isTaskbar)
+    XCTAssertFalse(try XCTUnwrap(GuestWindowRecord(protocolLine: "WIN 65730 7 0 752 1280 48 \(title) pop=1")).isTaskbar)
+  }
+
   /// The window rect around the visible frame (Windows' invisible resize border); one that does not contain the
   /// frame or does not read is none.
   func testOuterToken() throws {

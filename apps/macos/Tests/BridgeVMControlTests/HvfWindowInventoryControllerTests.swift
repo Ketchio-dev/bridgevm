@@ -11,7 +11,9 @@ final class HvfWindowInventoryControllerTests: XCTestCase {
             XCTAssertTrue(model.isLoading)
             let control = root.appendingPathComponent("agent.ctl")
             let command = try String(contentsOf: control, encoding: .utf8).trimmingCharacters(in: .newlines)
-            try append("BVAGENT \(command) WIN 42 7 0 0 640 480 QQ==\n", root: root)
+            // The taskbar, listed while Windows shows it (bar=1), is no open window.
+            try append("BVAGENT \(command) WIN 42 7 0 0 640 480 QQ==\n"
+                + "BVAGENT \(command) WIN 65730 7 0 752 1280 48 QQ== pop=1 bar=1\n", root: root)
             model.poll()
             XCTAssertTrue(model.records.isEmpty)
             try append("BVAGENT \(command) WINEND\n", root: root)

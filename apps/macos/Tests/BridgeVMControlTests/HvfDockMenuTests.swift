@@ -22,7 +22,14 @@ final class HvfDockMenuTests: XCTestCase {
             .init(title: "Calculator", action: .startApp(calculator)),
             .init(title: "Notepad", action: .startApp(notepad)),
             .init(title: "Leave App Windows", action: .appWindows),
+            .init(title: "Show Windows Taskbar", action: .taskbar),
         ])
+        state.taskbarShown = true
+        XCTAssertEqual(HvfDockMenu.entries(state: state, apps: [], appsStatus: "").last,
+                       .init(title: "Hide Windows Taskbar", action: .taskbar))
+        state.appWindowsOn = false
+        XCTAssertFalse(HvfDockMenu.entries(state: state, apps: [], appsStatus: "").contains { $0.action == .taskbar },
+                       "the VM window shows the taskbar anyway")
         XCTAssertEqual(HvfDockMenu.entries(state: state, apps: [], appsStatus: "Loading Windows apps…")[1],
                        .init(title: "Loading Windows apps…", action: nil), "no apps yet: what the list is doing")
         XCTAssertEqual(HvfDockMenu.entries(state: HvfVirtualMachineMenuState(), apps: [calculator], appsStatus: ""), [],

@@ -1,11 +1,12 @@
 #if canImport(AppKit)
 import AppKit
 
-/// The Dock icon's menu: for each VM window, Windows' Start menu, its apps (Virtual Machine > Windows Apps) and App
-/// Windows on or off. In App Windows the VM window is hidden, and the Dock is where a Mac user looks for them.
+/// The Dock icon's menu: for each VM window, Windows' Start menu, its apps (Virtual Machine > Windows Apps), App
+/// Windows on or off and, while App Windows is on, Windows' taskbar shown or hidden. In App Windows the VM window is
+/// hidden, and the Dock is where a Mac user looks for them.
 @MainActor
 enum HvfDockMenu {
-    enum Action: Equatable { case startMenu, startApp(HvfGuestStartApp), appWindows }
+    enum Action: Equatable { case startMenu, startApp(HvfGuestStartApp), appWindows, taskbar }
 
     /// One menu line: `action` nil is a label.
     struct Entry: Equatable {
@@ -27,6 +28,9 @@ enum HvfDockMenu {
         if state.appWindowsAvailable {
             entries.append(Entry(title: HvfAppWindows.menuTitle(on: state.appWindowsOn), action: .appWindows))
         }
+        if state.appWindowsOn {
+            entries.append(Entry(title: HvfAppWindows.taskbarMenuTitle(shown: state.taskbarShown), action: .taskbar))
+        }
         return entries
     }
 
@@ -37,6 +41,7 @@ enum HvfDockMenu {
             if !display.session.sendToolbarKey("win") { display.tell("Couldn’t open the Start menu. Try again in a moment.") }
         case let .startApp(app): display.perform(.startApp(app))
         case .appWindows: display.perform(.appWindows)
+        case .taskbar: display.perform(.taskbar)
         }
     }
 

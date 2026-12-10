@@ -68,6 +68,7 @@ struct HvfVirtualMachineMenuState: Equatable {
     var windowsAppsUnavailable: String? = HvfGuestStartApps.notRunning
     var appWindowsOn = false
     var appWindowsAvailable = false // Leave always; Enter while Windows runs with Guest Tools connected
+    var taskbarShown = false // App Windows shows Windows' taskbar (offered while App Windows is on)
 }
 
 extension HvfVirtualMachineMenuState {
@@ -86,6 +87,7 @@ extension HvfVirtualMachineMenuState {
         appWindowsOn = session.appWindows != nil || session.appWindowsPending != nil
         appWindowsAvailable = appWindowsOn
             || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))
+        taskbarShown = (session.appWindows ?? session.appWindowsPending)?.showsTaskbar ?? false
     }
 }
 
@@ -104,7 +106,7 @@ extension EnvironmentValues {
 }
 
 enum HvfVirtualMachineMenuAction {
-    case ctrlAltDelete, screenCapture, pause, restart, stop, windows, appWindows
+    case ctrlAltDelete, screenCapture, pause, restart, stop, windows, appWindows, taskbar
     case startApp(HvfGuestStartApp), allApps, refreshApps
 }
 
@@ -130,6 +132,8 @@ extension HvfDisplayWindowState {
             show(.windows)
         case .appWindows:
             toggleAppWindows()
+        case .taskbar:
+            toggleTaskbar()
         case let .startApp(app):
             if !startApps.launch(app) { tell(HvfGuestStartApps.notSent) }
         case .allApps:
@@ -296,6 +300,10 @@ struct HvfVirtualMachineMenuItems: View {
         Button(HvfAppWindows.menuTitle(on: state.appWindowsOn)) { perform(.appWindows) }.disabled(!state.appWindowsAvailable)
             .keyboardShortcut(HvfAppWindows.shortcut)
             .accessibilityIdentifier("runtime.appWindows")
+        if state.appWindowsOn { // the VM window shows the taskbar anyway
+            Button(HvfAppWindows.taskbarMenuTitle(shown: state.taskbarShown)) { perform(.taskbar) }
+                .accessibilityIdentifier("runtime.appWindows.taskbar")
+        }
     }
 }
 

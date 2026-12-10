@@ -26,11 +26,11 @@ struct HvfDisplayNoticeStrips: View {
 }
 
 /// App Windows hides the VM window and its notices ("Guest Tools stopped responding", low disk space): while one shows,
-/// the same strips show in this panel at the bottom centre of the screen's visible frame, above the Dock (Windows'
-/// taskbar is hidden). The panel takes the strips' size, not the screen's: a hosting view takes every click in its
-/// bounds. It never becomes key, so the app window keeps the keyboard, and it floats over the app windows while
-/// BridgeVM is active only. It shows while the strips take any height, measured whenever their size changes: some
-/// strips close by their own state, which no session property tells.
+/// the same strips show in this panel at the bottom centre of the screen's visible frame, above the Dock, or above
+/// Windows' taskbar when the user shows it. The panel takes the strips' size, not the screen's: a hosting view takes
+/// every click in its bounds. It never becomes key, so the app window keeps the keyboard, and it floats over the app
+/// windows while BridgeVM is active only. It shows while the strips take any height, measured whenever their size
+/// changes: some strips close by their own state, which no session property tells.
 @MainActor
 final class HvfAppWindowsNoticePanel {
     /// HvfNoticeStrip's widest, 640 pt, with its 8 pt margin on each side.
@@ -69,8 +69,10 @@ final class HvfAppWindowsNoticePanel {
         refresh()
     }
 
-    /// App Windows' screen changed (HvfAppWindowsController.useDesktop): the panel moves with it.
+    /// App Windows' screen changed (HvfAppWindowsController.useDesktop), or Windows' taskbar showed or hid below it:
+    /// the panel moves with it.
     func place(in visibleFrame: CGRect) {
+        guard visibleFrame != self.visibleFrame else { return }
         self.visibleFrame = visibleFrame
         refresh()
     }
