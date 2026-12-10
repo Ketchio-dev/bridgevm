@@ -1294,12 +1294,18 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertNil(waiting.session.appWindows, "Guest Tools runs: the VM window stays")
         XCTAssertEqual(vmWindows(waiting.session).count, 1)
 
-        // The library forgets before it starts a stopped VM, which has App Windows neither on nor waiting: the mode it
-        // was left in comes back with the run.
+        // Found live: a running VM left in App Windows whose window is not open (BridgeVM opened again, a VM started
+        // from the command line) has App Windows neither on nor waiting; Open Display brought App Windows back.
         placement.appWindows = true
-        let stopped = try Rig(); defer { stopped.clean() }
-        HvfDisplayWindowController.forgetAppWindows(of: stopped.session)
-        XCTAssertTrue(placement.appWindows)
+        let notOpen = try Rig(); defer { notOpen.clean() }
+        factory = notOpen.factory
+        HvfDisplayWindowController.open(session: notOpen.session, title: "Windows 11")
+        defer { vmWindows(notOpen.session).forEach { $0.close() } }
+        XCTAssertNil(notOpen.session.appWindowsPending, "App Windows does not wait to come back")
+        XCTAssertFalse(placement.appWindows)
+        notOpen.session.poll()
+        XCTAssertNil(notOpen.session.appWindows, "Guest Tools runs: the VM window stays")
+        XCTAssertEqual(vmWindows(notOpen.session).count, 1)
     }
 
     func testMenuItemFollowsTheSession() throws {

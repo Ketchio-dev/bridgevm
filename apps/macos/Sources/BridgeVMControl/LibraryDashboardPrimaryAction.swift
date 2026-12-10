@@ -7,16 +7,14 @@ enum LibraryDashboardPrimaryAction {
         let saved = library.latestConfiguration(for: config)
         let launch = HvfEngineConfig.libraryVM(saved, rootURL: library.rootURL,
             e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted)
-        let session = library.hvfRuntimeDetailSession(for: saved)
-        // Open Display asked for by name: before a Start, whose run may bring back App Windows at once.
-        if let session { HvfDisplayWindowController.forgetAppWindows(of: session) }
         perform(observedRunning: model.running,
-            session: session,
+            session: library.hvfRuntimeDetailSession(for: saved),
             requestStart: { session in
                 guard let launch else { return .refused("Couldn’t read the saved VM configuration.") }
                 return session.requestGUIStart(configuration: launch)
             },
             attach: { $0.attachIfStopped() },
+            open: { HvfDisplayWindowController.open(session: $0, title: saved.name) },
             present: { HvfDisplayWindowController.present(session: $0, title: saved.name) },
             report: { model.statusNote = $0 })
     }
@@ -41,13 +39,17 @@ extension LibraryDashboardPrimaryAction {
 }
 
 extension LibraryDashboardPrimaryAction {
+    /// A running VM's Open Display uses `open` (App Windows ends and is forgotten for it), a Start `present` (the VM's
+    /// window comes back as it was left, App Windows included); without `open`, both use `present`.
     static func perform(observedRunning: Bool, session: HvfEngineSession?,
                         requestStart: (HvfEngineSession) -> HvfGUIStartAdmission,
                         attach: (HvfEngineSession) -> Bool,
+                        open: ((HvfEngineSession) -> Void)? = nil,
                         present: (HvfEngineSession) -> Void,
                         report: (String) -> Void) {
         guard let session else { report("Couldn’t open this VM. Press Command-K in the library window and choose Refresh Library, then try again."); return }
-        if session.hasActiveRuntimeWork && !session.runnerDiedWithoutCleanup { present(session); return }
+        func openDisplay() { if let open { open(session) } else { present(session) } }
+        if session.hasActiveRuntimeWork && !session.runnerDiedWithoutCleanup { openDisplay(); return }
         if !observedRunning {
             switch requestStart(session) {
             case .accepted: report("Starting VM…"); present(session)
@@ -60,6 +62,6 @@ extension LibraryDashboardPrimaryAction {
                 || session.hasPendingRuntimeStart || session.mayHaveOwnedWork else {
             report("Couldn’t open the display for the running VM."); return
         }
-        present(session)
+        openDisplay()
     }
 }
