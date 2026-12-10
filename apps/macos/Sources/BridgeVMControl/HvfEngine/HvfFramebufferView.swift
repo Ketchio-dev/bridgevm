@@ -428,7 +428,8 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
     }
 
-    // Finder drops: files and folders are copied to the guest Desktop (HvfEngineSessionFileDrop.swift).
+    // Finder drops: files and folders are copied to the guest Desktop, then dropped on the window at the drop's
+    // point (HvfEngineSessionFileDrop.swift).
     private static let fileURLsOnly: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -444,17 +445,19 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         showDropTarget(false)
-        return acceptFileDrop(from: sender.draggingPasteboard)
+        let at = HvfDisplayCoordinates.guestPixel(location: convert(sender.draggingLocation, from: nil),
+                                                  viewSize: bounds.size, imageSize: guestSize, crop: crop)
+        return acceptFileDrop(from: sender.draggingPasteboard, at: at)
     }
 
     /// A drop was handed to the session (its notice shows the copy): App Windows shows that notice in this view's window.
     var onFileDrop: (() -> Void)?
 
-    func acceptFileDrop(from pasteboard: NSPasteboard) -> Bool {
+    func acceptFileDrop(from pasteboard: NSPasteboard, at: HvfGuestPixel? = nil) -> Bool {
         guard let session,
               let items = pasteboard.readObjects(forClasses: [NSURL.self], options: Self.fileURLsOnly) as? [URL],
               !items.isEmpty else { return false }
-        let copying = session.copyDroppedFiles(items) != nil
+        let copying = session.copyDroppedFiles(items, at: at) != nil
         onFileDrop?()
         return copying
     }

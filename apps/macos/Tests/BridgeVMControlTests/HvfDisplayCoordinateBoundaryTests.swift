@@ -4,6 +4,26 @@ import XCTest
 @testable import BridgeVMControl
 
 final class HvfDisplayCoordinateBoundaryTests: XCTestCase {
+    /// A Finder drop's point in guest pixels: the aspect-fitted image, an app window's crop, and nothing past
+    /// the image.
+    func testADropPointIsTheGuestPixelUnderIt() {
+        let image = CGSize(width: 1280, height: 800)
+        func pixel(_ x: CGFloat, _ y: CGFloat, view: CGSize, crop: CGRect? = nil) -> HvfGuestPixel? {
+            HvfDisplayCoordinates.guestPixel(location: CGPoint(x: x, y: y), viewSize: view, imageSize: image,
+                                             crop: crop)
+        }
+        let half = CGSize(width: 640, height: 400)
+        XCTAssertEqual(pixel(320, 200, view: half), HvfGuestPixel(x: 640, y: 400))
+        XCTAssertEqual(pixel(640, 400, view: half), HvfGuestPixel(x: 1279, y: 799))
+        // Letterboxed: a 640x500 view shows the image 50 points down.
+        let tall = CGSize(width: 640, height: 500)
+        XCTAssertEqual(pixel(0.4, 50, view: tall), HvfGuestPixel(x: 0, y: 0))
+        XCTAssertNil(pixel(10, 20, view: tall))
+        // An app window shows the crop 100,50 400x300 at 1:1.
+        let crop = CGRect(x: 100, y: 50, width: 400, height: 300)
+        XCTAssertEqual(pixel(10, 20, view: CGSize(width: 400, height: 300), crop: crop), HvfGuestPixel(x: 110, y: 70))
+    }
+
     func testNonfiniteCoordinatesAndDimensionsAreRejected() {
         for invalid in [CGFloat.nan, .infinity, -.infinity] {
             for component in 0..<6 {

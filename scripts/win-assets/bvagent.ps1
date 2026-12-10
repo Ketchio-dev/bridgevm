@@ -1217,6 +1217,213 @@ function Open-BvDropItem([string]$Arg) {
     }
 }
 
+# >>> drop at the point (DROPAT)
+# DROPAT <x> <y> <b64(name)>...: once a Finder drop has copied its items to the Desktop, they are dropped
+# where the Mac drop was (guest pixels), as a drag from Explorer would: a folder window moves them in, an
+# app opens them. The items are the names the drop gave them, checked as for OPENFILE. Over the desktop
+# or the taskbar nothing happens, the items are there already. 'OK DROPAT <copy|move|link|none|desktop>',
+# where none means the window took nothing; a refused request or a failure answers 'ERR DROPAT <why>'.
+# Either way an item the target did not take stays on the Desktop.
+$script:BvDropAtSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+namespace BridgeVM {
+    // Shown without taking the focus: the agent may not, and the press on it activates it anyway. Kept off
+    // the taskbar as a topmost tool window: ShowInTaskbar = false gives a form a hidden owner, and a process's
+    // first such form then stayed below the other windows (2026-12-10: 3 of 4 new processes, none of 7 so).
+    public class BvDropAtForm : Form {
+        protected override bool ShowWithoutActivation { get { return true; } }
+        // WS_EX_TOOLWINDOW | WS_EX_TOPMOST
+        protected override CreateParams CreateParams {
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x88; return p; }
+        }
+    }
+
+    // Windows' drag loop follows real input only: a press on a one-pixel window of ours at the point
+    // starts DoDragDrop, and the release there drops onto the window below it. Both are SendInput events;
+    // physical pixels throughout (per-monitor aware threads).
+    public static class BvDropAt {
+        [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+        [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder name, int size);
+        [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, uint flags);
+        [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+        // INPUT with its MOUSEINPUT: the union starts after 8 bytes on 64-bit Windows.
+        [StructLayout(LayoutKind.Sequential)] public struct Input {
+            public uint Type; public int Pad; public int Dx, Dy; public uint Data, Flags, Time; public IntPtr Extra;
+        }
+        const uint LeftDown = 0x2, LeftUp = 0x4;
+        // The last drop's target window class, and what was at the point when our window never was.
+        public static string Note = "";
+
+        static void PerMonitor() {
+            try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+        }
+
+        // MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, plus a button.
+        static void Mouse(int x, int y, uint button) {
+            Input[] input = new Input[1];
+            input[0].Dx = (int)(x * 65535L / Math.Max(1, GetSystemMetrics(0) - 1));
+            input[0].Dy = (int)(y * 65535L / Math.Max(1, GetSystemMetrics(1) - 1));
+            input[0].Flags = 0x8001 | button;
+            SendInput(1, input, Marshal.SizeOf(typeof(Input)));
+        }
+
+        public static string Drop(int x, int y, string[] paths) {
+            string[] result = { "none" };
+            Note = "";
+            Thread thread = new Thread(delegate() { result[0] = Run(x, y, paths); });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            return thread.Join(10000) ? result[0] : "none";
+        }
+
+        static string Run(int x, int y, string[] paths) {
+            PerMonitor();
+            Application.OleRequired();
+            Point point; point.X = x; point.Y = y;
+            IntPtr root = GetAncestor(WindowFromPoint(point), 2);
+            StringBuilder name = new StringBuilder(256);
+            if (root == IntPtr.Zero || GetClassName(root, name, name.Capacity) == 0) return "desktop";
+            string cls = name.ToString();
+            Note = cls;
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return "desktop";
+            DragDropEffects effect = DragDropEffects.None;
+            bool pressed = false;
+            DateTime started = DateTime.UtcNow;
+            ManualResetEvent closed = new ManualResetEvent(false);
+            Form form = new BvDropAtForm();
+            form.FormBorderStyle = FormBorderStyle.None;
+            form.TopMost = true;
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new System.Drawing.Point(x, y);
+            form.QueryContinueDrag += delegate(object sender, QueryContinueDragEventArgs e) {
+                if ((DateTime.UtcNow - started).TotalSeconds > 5) e.Action = DragAction.Cancel;
+            };
+            form.MouseDown += delegate(object sender, MouseEventArgs e) {
+                if (pressed) return;
+                pressed = true;
+                form.Hide();
+                effect = form.DoDragDrop(new DataObject(DataFormats.FileDrop, paths),
+                    DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+                form.Close();
+            };
+            IntPtr own = IntPtr.Zero;
+            MethodInvoker place = delegate { SetWindowPos(own, new IntPtr(-1), x, y, 1, 1, 0x10); };
+            MethodInvoker close = delegate { form.Close(); };
+            Thread driver = new Thread(delegate() {
+                PerMonitor();
+                // Press only on our own window: a press that reached the window below would click it instead.
+                bool ours = false;
+                for (int i = 0; i < 20 && !ours; i++) {
+                    if (closed.WaitOne(50)) return;
+                    ours = GetAncestor(WindowFromPoint(point), 2) == own;
+                    if (!ours) form.BeginInvoke(place);
+                }
+                if (!ours) {
+                    StringBuilder seen = new StringBuilder(256);
+                    GetClassName(GetAncestor(WindowFromPoint(point), 2), seen, seen.Capacity);
+                    Note += " saw=" + seen;
+                    form.BeginInvoke(close);
+                    return;
+                }
+                Mouse(x, y, LeftDown);
+                for (int i = 0; i < 6; i++) { if (closed.WaitOne(60)) return; Mouse(x + 1 - i % 2, y, 0); }
+                Mouse(x, y, 0);
+                if (closed.WaitOne(120)) return;
+                Mouse(x, y, LeftUp);
+                // Moves keep the drag loop turning until the target has answered.
+                for (int i = 0; i < 60 && !closed.WaitOne(50); i++) Mouse(x + i % 2, y, 0);
+            });
+            driver.IsBackground = true;
+            // A press that never reaches the window ends it after 3 seconds.
+            System.Windows.Forms.Timer giveUp = new System.Windows.Forms.Timer();
+            giveUp.Interval = 3000;
+            giveUp.Tick += delegate { giveUp.Stop(); if (!pressed) form.Close(); };
+            form.Shown += delegate {
+                // HWND_TOPMOST, SWP_NOACTIVATE: above the focused window even when not activated, and one pixel,
+                // below the smallest size a form takes.
+                own = form.Handle;
+                place();
+                giveUp.Start();
+                driver.Start();
+            };
+            try { Application.Run(form); }
+            finally { closed.Set(); giveUp.Dispose(); form.Dispose(); }
+            if (!pressed) Note += " missed";
+            if ((effect & DragDropEffects.Move) != 0) return "move";
+            if ((effect & DragDropEffects.Copy) != 0) return "copy";
+            if ((effect & DragDropEffects.Link) != 0) return "link";
+            return "none";
+        }
+    }
+}
+'@
+$script:BvDropAtReady = $null
+function Initialize-BvDropAt {
+    if ($null -eq $script:BvDropAtReady) {
+        try {
+            Add-Type -TypeDefinition $script:BvDropAtSource -ReferencedAssemblies System.Windows.Forms, System.Drawing -ErrorAction Stop
+            $script:BvDropAtReady = $true
+        } catch {
+            $script:BvDropAtReady = $false
+            Log ('DROPAT compile failed: ' + $_.Exception.Message)
+        }
+    }
+    return $script:BvDropAtReady
+}
+# $Call stands in for the native drop in the contract (tests/integration/agent-drop-at-contract.ps1).
+function Invoke-BvDropAt([string]$Arg, [scriptblock]$Call = $null) {
+    $parts = $Arg.Split(' ')
+    if ($parts.Length -lt 3 -or $parts.Length -gt 1026 -or $parts[0] -cnotmatch '^[0-9]{1,5}\z' -or $parts[1] -cnotmatch '^[0-9]{1,5}\z' -or
+        [int]$parts[0] -gt 16384 -or [int]$parts[1] -gt 16384) {
+        Log 'DROPAT refused'
+        return 'ERR DROPAT refused'
+    }
+    $paths = New-Object 'System.Collections.Generic.List[string]'
+    try { $root = Get-DropRoot } catch { Log ('DROPAT failed: ' + $_.Exception.Message); return 'ERR DROPAT failed' }
+    for ($i = 2; $i -lt $parts.Length; $i++) {
+        $name = $null
+        if ($parts[$i].Length -le 4096 -and $parts[$i] -cmatch '^[A-Za-z0-9+/]+={0,2}\z') {
+            try { $name = (New-Object System.Text.UTF8Encoding($false, $true)).GetString([System.Convert]::FromBase64String($parts[$i])) } catch { $name = $null }
+        }
+        if (-not (Test-DropName $name)) {
+            Log 'DROPAT refused'
+            return 'ERR DROPAT refused'
+        }
+        $path = [System.IO.Path]::Combine($root, $name)
+        $io = Get-IoPath $path
+        if (-not ([System.IO.File]::Exists($io) -or [System.IO.Directory]::Exists($io)) -or
+            ([System.IO.File]::GetAttributes($io) -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Log ('DROPAT missing ' + $path)
+            return 'ERR DROPAT missing'
+        }
+        [void]$paths.Add($path)
+    }
+    $native = $null -eq $Call
+    if ($native) {
+        if (-not (Initialize-BvDropAt)) { return 'ERR DROPAT unavailable' }
+        $Call = { param($X, $Y, $Items) [BridgeVM.BvDropAt]::Drop($X, $Y, $Items) }
+    }
+    try {
+        $effect = [string](& $Call ([int]$parts[0]) ([int]$parts[1]) ([string[]]$paths.ToArray()))
+        if ($effect -cnotmatch '^(copy|move|link|none|desktop)\z') { $effect = 'none' }
+        $note = if ($native) { ' target=' + [BridgeVM.BvDropAt]::Note } else { '' }
+        Log ('DROPAT ' + $parts[0] + ' ' + $parts[1] + ' items=' + $paths.Count + ' ' + $effect + $note)
+        return 'OK DROPAT ' + $effect
+    } catch {
+        Log ('DROPAT failed: ' + $_.Exception.Message)
+        return 'ERR DROPAT failed'
+    }
+}
+
 # >>> clipboard watch
 # CLIPCAPS PUSH: a background thread checks the clipboard sequence number every
 # 100 ms. On a change it cancels the main thread's ReadFile on the port, and
@@ -3756,6 +3963,7 @@ while ($true) {
                 }
                 'DROPABORT' { Close-DropStream $false; Write-Line $h 'OK DROPABORT' 'OK' }
                 'OPENFILE' { Write-Line $h (Open-BvDropItem $arg) 'OPEN' }
+                'DROPAT' { Write-Line $h (Invoke-BvDropAt $arg) 'DROPAT' }
                 'DEL' {
                     # DEL <b64(path)> deletes files only. Directories are never
                     # removed recursively by the shared-folder protocol.

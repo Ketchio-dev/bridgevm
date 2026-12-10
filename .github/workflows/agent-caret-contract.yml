@@ -13,6 +13,7 @@ on:
       - tests/integration/agent-drop-decode-contract.ps1
       - tests/integration/agent-drop-path-contract.ps1
       - tests/integration/agent-open-file-contract.ps1
+      - tests/integration/agent-drop-at-contract.ps1
       - .github/workflows/agent-drop-decode-contract.yml
       - scripts/win-assets/bvagent-firstboot.ps1
       - scripts/test-bvagent-firstboot-acl.ps1
@@ -120,6 +121,14 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: tests/integration/agent-open-file-contract.ps1
+      - name: DROPAT drops only dropped Desktop items, and its helper compiles (Windows PowerShell 5.1)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: tests/integration/agent-drop-at-contract.ps1
+      - name: The same with PowerShell 7
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: tests/integration/agent-drop-at-contract.ps1
   windows-acl:
     name: Lock a folder with the provisioner's code and read the permissions back
     runs-on: windows-latest

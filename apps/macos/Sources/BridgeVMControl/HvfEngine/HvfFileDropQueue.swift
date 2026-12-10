@@ -22,6 +22,8 @@ final class HvfFileDropQueue: ObservableObject {
         let staging: URL
         /// Open each item in Windows once copied (Finder's Open With, a drop on the Dock icon).
         let open: Bool
+        /// Then drop the items on the window at this point (guest pixels), as a drag from Explorer would.
+        let at: HvfGuestPixel?
         let itemName: String?
         var skipped = 0
         var unreadable = 0
@@ -51,7 +53,8 @@ final class HvfFileDropQueue: ObservableObject {
 
     /// A new job and its staging folder below `root`. With no other job in flight, whatever an
     /// earlier run left in `root` goes first.
-    func begin(in root: URL, open: Bool = false, itemName: String? = nil) -> (id: String, staging: URL) {
+    func begin(in root: URL, open: Bool = false, itemName: String? = nil,
+               at: HvfGuestPixel? = nil) -> (id: String, staging: URL) {
         if jobs.isEmpty {
             earlierIssue = nil
             Self.discard(root, root: root)
@@ -59,7 +62,7 @@ final class HvfFileDropQueue: ObservableObject {
         }
         let id = UUID().uuidString
         let staging = root.appendingPathComponent(id, isDirectory: true)
-        jobs.append(Job(id: id, staging: staging, open: open, itemName: itemName))
+        jobs.append(Job(id: id, staging: staging, open: open, at: at, itemName: itemName))
         show()
         return (id, staging)
     }
@@ -86,8 +89,9 @@ final class HvfFileDropQueue: ObservableObject {
     }
 
     /// The drops waiting for Windows, in drop order. Each one then gets `staged(_:_:sent:)`.
-    func waitingForWindows() -> [(id: String, staging: URL, open: Bool, summary: HvfFileDropStaging.Summary)] {
-        jobs.compactMap { job in job.waiting.map { (job.id, job.staging, job.open, $0) } }
+    func waitingForWindows()
+        -> [(id: String, staging: URL, open: Bool, at: HvfGuestPixel?, summary: HvfFileDropStaging.Summary)] {
+        jobs.compactMap { job in job.waiting.map { (job.id, job.staging, job.open, job.at, $0) } }
     }
 
     func nothingToCopy(_ id: String, unreadable: Bool = false) {
@@ -126,7 +130,10 @@ final class HvfFileDropQueue: ObservableObject {
             show()
         case "done":
             let job = jobs[index]
-            let copied = "Copied to the Windows desktop (\(Self.quantity(job.files.done, "file")), \(Self.size(job.bytes.done)))."
+            let amount = "\(Self.quantity(job.files.done, "file")), \(Self.size(job.bytes.done))"
+            // A window at the drop's point took them (file_drop.rs `placed=`); otherwise they are on the desktop.
+            let taken = ["copy", "move", "link"].contains(values["placed"] ?? "")
+            let copied = taken ? "Dropped into Windows (\(amount))." : "Copied to the Windows desktop (\(amount))."
             var done = Notice(text: copied, failed: false)
             // 'opened' counts selected items, which may include folders with multiple files.
             if job.open, let opened = values["opened"] {

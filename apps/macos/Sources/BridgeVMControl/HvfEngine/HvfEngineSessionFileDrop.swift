@@ -4,10 +4,11 @@ extension HvfEngineSession {
     /// A Finder drop onto the display: stage the items next to the control file, then hand the
     /// folder to the runtime, which copies it to the guest user's Desktop (file_drop.rs); with
     /// `open` (Finder's Open With, a drop on the Dock icon, HvfOpenFiles) it then opens each item
-    /// there with its default Windows app. While Windows is still starting, the staged items wait for
+    /// there with its default Windows app; `at` (a drop on the display) then drops them on the window at
+    /// that point, as a drag from Explorer would. While Windows is still starting, the staged items wait for
     /// the agent's SERVICE start. Returns the staging work so tests can wait for it.
     @discardableResult
-    func copyDroppedFiles(_ items: [URL], open: Bool = false) -> Task<Void, Never>? {
+    func copyDroppedFiles(_ items: [URL], open: Bool = false, at: HvfGuestPixel? = nil) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
         switch connectionState {
         case .booting, .connected, .timedOut: break
@@ -18,16 +19,17 @@ extension HvfEngineSession {
         let root = URL(fileURLWithPath: (config.ctlFilePath as NSString).deletingLastPathComponent)
             .appendingPathComponent("drops", isDirectory: true)
         let itemName = items.count == 1 ? items[0].lastPathComponent : nil
-        let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName)
+        let (id, staging) = fileDrops.begin(in: root, open: open, itemName: itemName, at: at)
         return Task { [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) {
                 Result(catching: { try HvfFileDropStaging.stage(items, into: staging) })
             }.value
-            self?.finishStaging(id: id, staging: staging, open: open, outcome: outcome)
+            self?.finishStaging(id: id, staging: staging, open: open, at: at, outcome: outcome)
         }
     }
 
-    private func finishStaging(id: String, staging: URL, open: Bool, outcome: Result<HvfFileDropStaging.Summary, Error>) {
+    private func finishStaging(id: String, staging: URL, open: Bool, at: HvfGuestPixel?,
+                               outcome: Result<HvfFileDropStaging.Summary, Error>) {
         // The VM stopped while this drop was staging: never hand it to a later run.
         guard fileDrops.isPending(id) else {
             HvfFileDropQueue.discard(staging)
@@ -44,18 +46,20 @@ extension HvfEngineSession {
             guard summary.files + summary.folders > 0 else { return fileDrops.nothingToCopy(id, unreadable: summary.unreadable > 0) }
             // The runtime reads the control file only once the agent's service started.
             guard serviceStarted, case .connected = connectionState else { return fileDrops.waitForWindows(id, summary) }
-            fileDrops.staged(id, summary, sent: sendDrop(id, staging: staging, open: open))
+            fileDrops.staged(id, summary, sent: sendDrop(id, staging: staging, open: open, at: at))
         }
     }
 
     /// At the agent's SERVICE start: the drops staged while Windows was starting go now, in drop order.
     func sendDropsWaitingForWindows() {
         for job in fileDrops.waitingForWindows() {
-            fileDrops.staged(job.id, job.summary, sent: sendDrop(job.id, staging: job.staging, open: job.open))
+            let sent = sendDrop(job.id, staging: job.staging, open: job.open, at: job.at)
+            fileDrops.staged(job.id, job.summary, sent: sent)
         }
     }
 
-    private func sendDrop(_ id: String, staging: URL, open: Bool) -> Bool {
-        sendCtl("BVDROP \(id) \(Data(staging.path.utf8).base64EncodedString())" + (open ? " open" : ""))
+    private func sendDrop(_ id: String, staging: URL, open: Bool, at: HvfGuestPixel?) -> Bool {
+        sendCtl("BVDROP \(id) \(Data(staging.path.utf8).base64EncodedString())" + (open ? " open" : "")
+            + (at.map { " at=\($0.x),\($0.y)" } ?? ""))
     }
 }

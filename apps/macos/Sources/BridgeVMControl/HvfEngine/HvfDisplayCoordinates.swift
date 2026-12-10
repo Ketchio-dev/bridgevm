@@ -64,7 +64,26 @@ struct HvfDisplayFit: Equatable {
     }
 }
 
+/// A point on the guest's screen in its pixels, as Windows' own coordinates count them.
+struct HvfGuestPixel: Equatable {
+    var x: Int
+    var y: Int
+}
+
 enum HvfDisplayCoordinates {
+    /// The guest pixel under a view point on the image (crop included), else nil.
+    static func guestPixel(location: CGPoint, viewSize: CGSize, imageSize: CGSize,
+                           crop: CGRect? = nil) -> HvfGuestPixel? {
+        guard let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
+              fit.contains(location) else { return nil }
+        let x = ((location.x - fit.rect.minX) / fit.scale).rounded(.down)
+        let y = ((location.y - fit.rect.minY) / fit.scale).rounded(.down)
+        guard x.isFinite, y.isFinite else { return nil }
+        return HvfGuestPixel(x: min(max(Int(x), 0), Int(imageSize.width) - 1),
+                             y: min(max(Int(y), 0), Int(imageSize.height) - 1))
+    }
+
+
     static func absolutePointer(
         location: CGPoint,
         viewSize: CGSize,
