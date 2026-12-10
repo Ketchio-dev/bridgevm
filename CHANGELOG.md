@@ -63,6 +63,10 @@ All notable changes to BridgeVM are documented in this file.
 - In App Windows, moving a Windows window filled the VM's Guest Tools
   activity with every step of the move, pushing Guest Tools' own messages
   out, and made the app redraw the VM's views at each step.
+- In App Windows, while the Windows taskbar or a notification showed, a
+  window Windows brought forward took the keys but could stay hidden behind
+  the library or another VM's windows. It now comes to the front, with the
+  taskbar or notification still above it.
 - In App Windows, a Windows window kept off the taskbar, such as a tray app's
   settings window, no longer disappears from the Mac when another window is
   brought forward. The fix arrives with the Guest Tools update BridgeVM

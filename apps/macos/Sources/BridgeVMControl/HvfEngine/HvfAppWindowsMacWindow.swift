@@ -207,6 +207,11 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window.order(.below, relativeTo: other.window.windowNumber)
     }
 
+    func orderFront() {
+        guard window.isVisible, !window.isMiniaturized else { return }
+        window.orderFront(nil)
+    }
+
     func activate() -> Bool {
         guard NSApp.isActive, !window.isKeyWindow, !window.isMiniaturized else { return false }
         follow { window.makeKeyAndOrderFront(nil) }

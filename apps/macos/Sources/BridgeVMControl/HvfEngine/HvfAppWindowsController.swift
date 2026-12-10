@@ -21,6 +21,8 @@ protocol HvfAppMacWindow: AnyObject {
     /// Directly behind `other`, so the Mac stacks the app windows as Windows does: with each guest window over the
     /// same spot of the screen, the part another guest window covers is covered on the Mac too.
     func order(behind other: any HvfAppMacWindow)
+    /// To the front of the Mac's windows without becoming key, as the window Windows keeps above the one made key.
+    func orderFront()
     /// Windows brought this window to the front (Alt+Tab, a click it handled, an app that activated itself): make
     /// it the key window if BridgeVM is the active app, without reporting `.becameKey` back. True if it became key.
     func activate() -> Bool
@@ -330,7 +332,8 @@ final class HvfAppWindowsController {
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
         let activated = front.map { $0 != foreground || made.contains($0) } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
-        if activated, let front, macWindows[front]?.activate() == true { onKeyWindow?() }
+        let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true
+        if madeKey { onKeyWindow?() }
         foreground = front
         // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
         // was made again in its place (it opens in front) or made key. Child windows stay above their owners; an open
@@ -339,6 +342,9 @@ final class HvfAppWindowsController {
         if shown != stack || !made.isDisjoint(with: shown) || activated {
             stack = shown
             let ordered = shown.compactMap { macWindows[$0] }
+            // Made key, a window comes in front of all the Mac's windows (another VM's, the library): what Windows
+            // lists above it (the taskbar, a notification) comes along, else the window would stack behind it there.
+            if madeKey { ordered.first?.orderFront() }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
         isEmpty = next.allSatisfy(\.taskbar)
