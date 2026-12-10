@@ -92,9 +92,9 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
          act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
         self.act = act
         let rect = Self.placed(frame, guest)
-        let style: NSWindow.StyleMask = parent == nil ? [.borderless, .miniaturizable] : .borderless
-        // A popup (a menu, a drop-down list, a shell flyout) is a plain borderless window, never key: the keyboard stays
-        // with the key window.
+        let style: NSWindow.StyleMask = parent == nil && !guest.popup ? [.borderless, .miniaturizable] : .borderless
+        // A popup (a menu, a drop-down list, a shell flyout, the taskbar) is a plain borderless window, never key: the
+        // keyboard stays with the key window. Nor is it minimized (Window › Minimize All): it is no app window.
         window = guest.popup ? NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
             : HvfAppBorderlessWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         // Always a crop: a view without one would ask the guest to take its size.

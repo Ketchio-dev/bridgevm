@@ -741,6 +741,29 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINMIN 42"], "and Windows was told to minimize it")
     }
 
+    /// Found by review: Window › Minimize All minimized the Windows taskbar's Mac window too, into the Dock, and asked
+    /// Windows to minimize its taskbar. A popup (the taskbar, a flyout, a notification) is no app window to minimize.
+    func testMinimizeAllLeavesTheTaskbar() throws {
+        _ = NSApplication.shared
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        rig.controller.showTaskbar(true)
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("65730", 0, 827, 1440, 48, "Taskbar"), ("42", 0, 0, 640, 480, "Notepad")], foreground: "42",
+                       tokens: ["65730": "pop=1 bar=1"])
+        let bar = try rig.macWindow("Taskbar"), notepad = try rig.macWindow("Notepad")
+        let sent = rig.agent.count
+        NSApp.miniaturizeAll(nil)
+        let deadline = Date().addingTimeInterval(3)
+        while !notepad.isMiniaturized || !rig.agent.contains("WINMIN 42"), Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(notepad.isMiniaturized)
+        XCTAssertFalse(bar.isMiniaturized, "the taskbar stays")
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINMIN 42"], "Windows minimizes the app window only")
+    }
+
     /// Found by review: File › Close was greyed out for an app window, and performClose did nothing to it either.
     /// Windows is asked to close it; the Mac window stays until Windows' goes (it may ask to save).
     func testCloseOnTheMacAsksWindowsToCloseTheWindow() throws {
