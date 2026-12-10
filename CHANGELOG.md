@@ -55,6 +55,9 @@ All notable changes to BridgeVM are documented in this file.
 - In App Windows, ⌘M and Window › Minimize did nothing to an app window, and
   File › Close was greyed out. They now minimize or close the window in
   Windows too.
+- In App Windows, Window › Minimize All (Option-Command-M) also minimized
+  the Windows taskbar shown on the Mac into the Dock. It now minimizes the
+  app windows only.
 - Open Display in the library while a VM was in App Windows showed its VM
   window but brought App Windows back the next time the window opened, and
   while App Windows waited for Guest Tools (after a Windows restart) it hid
