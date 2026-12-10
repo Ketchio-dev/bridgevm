@@ -6,6 +6,11 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- Files dropped from Finder on the VM window or on an app window land where
+  you drop them, as a drag between Windows windows would: on a File Explorer
+  folder window they move into that folder, and on an app such as Notepad it
+  opens them. Anywhere else, or when the window takes nothing, they stay on
+  the Windows desktop as before. Not yet release-verified.
 - **App Windows** (experimental): while Windows runs with Guest Tools
   connected, **Virtual Machine › Enter App Windows** shows each open Windows
   app window as its own Mac window instead of the whole Windows desktop.
@@ -25,8 +30,8 @@ All notable changes to BridgeVM are documented in this file.
   again. Each VM keeps the choice: its next start returns to App Windows the
   same way, until you choose Leave App Windows. While the VM is paused, each
   app window is dimmed with Resume over it, as the VM window is. Files dropped
-  on an app window are copied to the Windows desktop, as in the VM window, and
-  the copy's notice shows in that app window. App Windows follows a change of
+  on an app window go to Windows as in the VM window, and the copy's notice
+  shows in that app window. App Windows follows a change of
   the Mac screen (Dock, resolution, display). Notices the VM window shows,
   such as low disk space or Guest Tools not responding, show in a small panel
   at the bottom of the screen while App Windows is on. The BridgeVM Dock icon

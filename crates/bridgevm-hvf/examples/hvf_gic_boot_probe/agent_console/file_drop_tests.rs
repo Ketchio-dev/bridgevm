@@ -371,11 +371,104 @@ fn a_bvdrop_line_opens_only_with_the_open_field_and_ignores_unknown_ones() {
         (format!("j4 {path} opened"), false),
     ] {
         drops.submit(&line);
-        let (_, staged, opens) = drops.waiting.pop_back().unwrap();
-        assert_eq!((staged, opens), (PathBuf::from("/tmp/staging"), open), "{line}");
+        let job = drops.waiting.pop_back().unwrap();
+        assert_eq!((job.staging, job.open), (PathBuf::from("/tmp/staging"), open), "{line}");
     }
     drops.submit("j5 not-base64! open");
     assert!(drops.waiting.is_empty());
+}
+
+/// A drop on the display: everything is copied first, then one DROPAT drops the top-level items
+/// (a folder, never what is inside it) on the window at the drop's point, by the names the guest
+/// gave them. The window's answer goes on the done line and ends the drop.
+#[test]
+fn a_drop_at_a_point_drops_the_top_level_items_there_once_all_are_copied() {
+    let root = staging("at");
+    std::fs::create_dir(root.join("A")).unwrap();
+    std::fs::write(root.join("A/b.txt"), b"hi").unwrap();
+    std::fs::write(root.join("c.txt"), b"").unwrap();
+    let mut wire = Wire::new();
+    let line = format!("job-at {} at=640,400", b64(root.to_str().unwrap().as_bytes()));
+    wire.h.drops.submit(&line);
+    assert_eq!(wire.tick(), ["DROPCAPS"]);
+    assert_eq!(wire.reply("BVDROP_CAPS 1"), [format!("DROPDIR {}", b64(b"A"))]);
+    wire.reply(&format!("OK DROPDIR {}", b64(b"A (2)")));
+    wire.reply(&format!("OK DROPBEG {}", b64(b"b.txt")));
+    wire.reply("OK DROPCHUNK 0");
+    assert_eq!(wire.reply("OK DROPEND 2"), [format!("DROPBEG {} 0", b64(b"c.txt"))]);
+    wire.reply(&format!("OK DROPBEG {}", b64(b"c.txt")));
+    // The Desktop got a c.txt meanwhile: the copy is c (2).txt, and that is what is dropped.
+    assert_eq!(
+        wire.reply(&format!("OK DROPEND 0 {}", b64(b"c (2).txt"))),
+        [format!("DROPAT 640 400 {} {}", b64(b"A (2)"), b64(b"c (2).txt"))]
+    );
+    assert!(wire.reply("OK DROPAT move").is_empty());
+    assert!(wire.h.drops.active.is_none());
+    assert!(wire.h.queue.is_empty() && wire.h.in_flight.is_none());
+
+    // An agent without DROPAT leaves the items on the Desktop and the drop ends all the same.
+    wire.h.drops.submit(&format!("job-at-2 {} at=0,0", b64(root.to_str().unwrap().as_bytes())));
+    wire.tick();
+    wire.reply("BVDROP_CAPS 1");
+    wire.reply(&format!("OK DROPDIR {}", b64(b"A (3)")));
+    wire.reply(&format!("OK DROPBEG {}", b64(b"b.txt")));
+    wire.reply("OK DROPCHUNK 0");
+    wire.reply("OK DROPEND 2");
+    wire.reply(&format!("OK DROPBEG {}", b64(b"c (3).txt")));
+    assert_eq!(wire.reply("OK DROPEND 0"), [format!("DROPAT 0 0 {} {}", b64(b"A (3)"), b64(b"c (3).txt"))]);
+    assert_eq!(opened_field(wire.h.drops.active.as_ref().unwrap()), " placed=asked");
+    assert!(wire.reply(&format!("OUT 255 {}", b64(b"unknown token: DROPAT"))).is_empty());
+    assert!(wire.h.drops.active.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_window_s_answer_to_dropat_is_one_word_and_never_fails_the_copy() {
+    let req = DropReq::Place { x: 1, y: 2, names: vec!["a.txt".into()] };
+    for (line, want) in [
+        ("OK DROPAT move", Some("move")),
+        ("OK DROPAT copy", Some("copy")),
+        ("OK DROPAT link", Some("link")),
+        ("OK DROPAT none", Some("none")),
+        ("OK DROPAT desktop", Some("desktop")),
+        ("OK DROPAT Move it", Some("none")),
+        ("ERR DROPAT refused", Some("failed")),
+        ("ERR DROPAT", Some("failed")),
+        ("OUT 255 dW5rbm93bg==", Some("old-agent")),
+        ("OK DROPATX move", None),
+        ("OK OPENFILE", None),
+    ] {
+        let got = match classify_drop_reply(&req, line) {
+            DropReply::Placed(word) => Some(word),
+            DropReply::Ignored => None,
+            _ => panic!("{line}: not a DROPAT answer"),
+        };
+        assert_eq!(got.as_deref(), want, "{line}");
+    }
+}
+
+#[test]
+fn a_bvdrop_line_takes_a_point_only_as_two_guest_pixel_coordinates() {
+    let path = b64(b"/tmp/staging");
+    let mut drops = FileDrops::default();
+    for (fields, at) in [
+        ("at=640,400", Some((640, 400))),
+        ("at=0,0 open", Some((0, 0))),
+        ("later at=16384,16384", Some((16384, 16384))),
+        ("at=16385,1", None),
+        ("at=-1,4", None),
+        ("at=1,2,3", None),
+        ("at=1", None),
+        ("at=,2", None),
+        ("at=+1,2", None),
+        ("at=123456,2", None),
+        ("AT=1,2", None),
+    ] {
+        drops.submit(&format!("j {path} {fields}"));
+        let job = drops.waiting.pop_back().unwrap();
+        assert_eq!(job.at, at, "{fields}");
+        assert_eq!(job.open, fields.contains("open"), "{fields}");
+    }
 }
 
 #[test]

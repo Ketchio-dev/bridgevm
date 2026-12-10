@@ -139,6 +139,43 @@ final class HvfFileDropQueueTests: XCTestCase {
         XCTAssertEqual(queue.notice, .init(text: failure, failed: true))
     }
 
+    /// A drop on the display carries its guest point to the runtime, a drop staged while Windows started keeps
+    /// it, and the notice says where the items went: into the window there, or onto the desktop.
+    func testADropOnTheDisplayCarriesItsPointAndSaysWhereTheItemsWent() async throws {
+        let root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let session = session(root: root)
+        session.connectionState = .connected(host: "WIN")
+        let item = root.appendingPathComponent("notes.txt")
+        try Data().write(to: item)
+        func lastLine() throws -> [Substring] {
+            let ctl = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8)
+            return try XCTUnwrap(ctl.split(separator: "\n").last).split(separator: " ")
+        }
+
+        // Staged before the agent's service started: the point goes out with it at SERVICE start.
+        await session.copyDroppedFiles([item], at: HvfGuestPixel(x: 640, y: 400))?.value
+        session.serviceStarted = true
+        session.sendDropsWaitingForWindows()
+        let first = try lastLine()
+        XCTAssertEqual(first.first, "BVDROP")
+        XCTAssertEqual(first.last, "at=640,400")
+        session.append(.unknown("BVAGENT DROP done \(first[1]) files=1 bytes=0 placed=move"))
+        XCTAssertEqual(session.fileDrops.notice, .init(text: "Dropped into Windows (1 file, 0 B).", failed: false))
+
+        // The window there took nothing (or the agent is older): the items are on the desktop.
+        await session.copyDroppedFiles([item], at: HvfGuestPixel(x: 0, y: 799))?.value
+        let second = try lastLine()
+        XCTAssertEqual(second.last, "at=0,799")
+        session.append(.unknown("BVAGENT DROP done \(second[1]) files=1 bytes=0 placed=none"))
+        XCTAssertEqual(session.fileDrops.notice?.text, "Copied to the Windows desktop (1 file, 0 B).")
+
+        // Finder's Open With has no point.
+        await session.copyDroppedFiles([item], open: true)?.value
+        XCTAssertEqual(try lastLine().last, "open")
+    }
+
     func testQueuedSuccessReportsEarlierFailedFileAndNextCopyStartsFresh() async throws {
         let root = scratch()
         defer { try? FileManager.default.removeItem(at: root) }

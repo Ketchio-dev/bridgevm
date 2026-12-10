@@ -3,6 +3,9 @@
 //! streams that tree into the guest user's Desktop. Jobs run one at a time in arrival order.
 //! `BVDROP <id> <b64> open` (Finder's Open With, a drop on the Dock icon) then opens each
 //! top-level item in Windows, once all are copied, when the agent's READY carries `openfile`.
+//! `BVDROP <id> <b64> at=<x>,<y>` (a drop on the display, guest pixels) then drops the top-level
+//! items on the window at that point (DROPAT), as a drag from Explorer would: a folder window
+//! moves them in, an app opens them. Whatever the window does not take stays on the Desktop.
 //!
 //! Every wire step is its own lockstep request, so control and clipboard traffic still go out
 //! between chunks, and a file is read one chunk at a time. The guest's reply wakes the service at
@@ -37,7 +40,15 @@ pub(super) enum DropReq {
     /// `OPENFILE <b64(name)>` -> `OK OPENFILE` | `ERR OPENFILE <why>`: the guest opens a top-level
     /// item by the final name it gave it, with its default Windows app.
     Open { name: String },
+    /// `DROPAT <x> <y> <b64(name)>...` -> `OK DROPAT <copy|move|link|none|desktop>` |
+    /// `ERR DROPAT <why>`: the guest drops the top-level items on the window at the point.
+    Place { x: u32, y: u32, names: Vec<String> },
 }
+
+/// The most top-level items one DROPAT names (bvagent.ps1 Invoke-BvDropAt): more stay on the Desktop.
+const DROP_PLACE_MAX_ITEMS: usize = 1024;
+/// Guest pixels past this are no screen point (as the agent checks).
+const DROP_PLACE_MAX_COORD: u32 = 16384;
 
 pub(super) fn is_drop_req(req: &ServiceReq) -> bool {
     matches!(req, ServiceReq::Drop(_))
@@ -78,23 +89,36 @@ struct ActiveDrop {
     /// `BVDROP ... open`, and whether the agent takes OPENFILE.
     open: bool,
     agent_opens: bool,
-    /// The top-level items' final guest names, opened in this order once all are copied.
+    /// `BVDROP ... at=<x>,<y>`: drop the items there once all are copied, and how that went.
+    at: Option<(u32, u32)>,
+    placed: Option<String>,
+    /// The top-level items' final guest names, opened or dropped in this order once all are copied.
     top: Vec<String>,
     open_next: usize,
     opened: usize,
 }
 
+/// A `BVDROP` request waiting for the drop before it to end.
+struct DropJob {
+    id: String,
+    staging: PathBuf,
+    /// Open each item after copying.
+    open: bool,
+    /// Drop the items on the window at this guest point after copying.
+    at: Option<(u32, u32)>,
+}
+
 #[derive(Default)]
 pub(super) struct FileDrops {
-    /// id, staging folder, open after copying.
-    waiting: VecDeque<(String, PathBuf, bool)>,
+    waiting: VecDeque<DropJob>,
     active: Option<ActiveDrop>,
     /// The agent's READY carries `openfile`.
     pub(super) agent_opens: bool,
 }
 
 impl FileDrops {
-    /// `<id> <b64(staging folder)> [open]` from a `BVDROP` control line.
+    /// `<id> <b64(staging folder)> [open] [at=<x>,<y>]` from a `BVDROP` control line. Unknown
+    /// fields, and a point that is not one, are ignored.
     pub(super) fn submit(&mut self, request: &str) {
         let parsed = request.split_once(' ').and_then(|(id, rest)| {
             let id_ok = !id.is_empty()
@@ -102,8 +126,19 @@ impl FileDrops {
                 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
             let mut fields = rest.split_whitespace();
             let path = String::from_utf8(base64_decode(fields.next()?).ok()?).ok()?;
-            let open = fields.any(|field| field == "open");
-            (id_ok && path.starts_with('/')).then(|| (id.to_string(), PathBuf::from(path), open))
+            let (mut open, mut at) = (false, None);
+            for field in fields {
+                open |= field == "open";
+                if let Some(point) = field.strip_prefix("at=").and_then(drop_point) {
+                    at = Some(point);
+                }
+            }
+            (id_ok && path.starts_with('/')).then(|| DropJob {
+                id: id.to_string(),
+                staging: PathBuf::from(path),
+                open,
+                at,
+            })
         });
         match parsed {
             Some(job) => self.waiting.push_back(job),
@@ -115,6 +150,16 @@ impl FileDrops {
     pub(super) fn is_running(&self) -> bool {
         self.active.is_some()
     }
+}
+
+/// `<x>,<y>` in guest pixels.
+fn drop_point(text: &str) -> Option<(u32, u32)> {
+    let coord = |n: &str| {
+        let digits = !n.is_empty() && n.len() <= 5 && n.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| n.parse::<u32>().ok()).flatten().filter(|&v| v <= DROP_PLACE_MAX_COORD)
+    };
+    let (x, y) = text.split_once(',')?;
+    Some((coord(x)?, coord(y)?))
 }
 
 /// Folders before their contents, names sorted. Only regular files and folders count: a symlink,
@@ -186,12 +231,27 @@ impl ActiveDrop {
             }));
         }
         let Some(entry) = self.entries.get(self.next) else {
-            if !(self.open && self.agent_opens) {
-                return Ok(None);
+            if self.open {
+                if !self.agent_opens {
+                    return Ok(None);
+                }
+                let name = self.top.get(self.open_next).cloned();
+                self.open_next += 1;
+                return Ok(name.map(|name| DropReq::Open { name }));
             }
-            let name = self.top.get(self.open_next).cloned();
-            self.open_next += 1;
-            return Ok(name.map(|name| DropReq::Open { name }));
+            // One DROPAT for all the items, once; its answer ends the drop.
+            return Ok(match self.at {
+                Some((x, y)) if self.placed.is_none() && !self.top.is_empty() => {
+                    if self.top.len() > DROP_PLACE_MAX_ITEMS {
+                        self.placed = Some("too-many".into());
+                        None
+                    } else {
+                        self.placed = Some("asked".into());
+                        Some(DropReq::Place { x, y, names: self.top.clone() })
+                    }
+                }
+                _ => None,
+            });
         };
         let rel = guest_rel(&self.folders, &entry.host_rel);
         Ok(Some(match entry.size {
@@ -212,8 +272,11 @@ impl ActiveDrop {
 }
 
 /// The done line's ` opened=<ok>/<asked>`, or ` opened=old-agent` when the agent has no OPENFILE;
-/// nothing for a plain drop.
+/// ` placed=<what the window did>` for a drop at a point; nothing for a plain drop.
 fn opened_field(active: &ActiveDrop) -> String {
+    if let Some(placed) = &active.placed {
+        return format!(" placed={placed}");
+    }
     match (active.open, active.agent_opens) {
         (false, _) => String::new(),
         (true, true) => format!(" opened={}/{}", active.opened, active.top.len()),
@@ -232,6 +295,8 @@ enum DropReply {
     Aborted,
     /// OPENFILE's answer; a failed open never fails the copy.
     Opened(bool),
+    /// DROPAT's answer, one word; a failed drop never fails the copy either.
+    Placed(String),
 }
 
 /// A guest name (one path component) the next requests may build on.
@@ -250,6 +315,16 @@ fn classify_drop_reply(req: &DropReq, line: &str) -> DropReply {
             _ => DropReply::Ignored,
         };
     }
+    if let DropReq::Place { .. } = req {
+        let word = |w: &str| matches!(w, "copy" | "move" | "link" | "none" | "desktop");
+        return match line.strip_prefix("OK DROPAT ") {
+            Some(effect) if word(effect) => DropReply::Placed(effect.into()),
+            Some(_) => DropReply::Placed("none".into()),
+            None if unknown_verb => DropReply::Placed("old-agent".into()),
+            None if line == "ERR DROPAT" || line.starts_with("ERR DROPAT ") => DropReply::Placed("failed".into()),
+            None => DropReply::Ignored,
+        };
+    }
     if unknown_verb {
         return DropReply::Failed("agent-too-old".into());
     }
@@ -260,7 +335,7 @@ fn classify_drop_reply(req: &DropReq, line: &str) -> DropReply {
         DropReq::Chunk { .. } => "ERR DROPCHUNK",
         DropReq::End { .. } => "ERR DROPEND",
         DropReq::Abort => "ERR DROPABORT",
-        DropReq::Open { .. } => unreachable!("answered above"),
+        DropReq::Open { .. } | DropReq::Place { .. } => unreachable!("answered above"),
     };
     if let Some(rest) = line.strip_prefix(err) {
         if rest.is_empty() || rest.starts_with(' ') {
@@ -331,7 +406,7 @@ impl AgentConsoleHarness {
     }
 
     fn start_next_drop(&mut self, now: Instant) -> bool {
-        while let Some((id, root, open)) = self.drops.waiting.pop_front() {
+        while let Some(DropJob { id, staging: root, open, at }) = self.drops.waiting.pop_front() {
             let mut entries = Vec::new();
             if walk_staged(&root, "", &mut entries).is_err() {
                 println!("BVAGENT DROP failed {id} staging-unreadable t={}", self.t_ms(now));
@@ -361,6 +436,8 @@ impl AgentConsoleHarness {
                 chunk_wire: Duration::ZERO,
                 open,
                 agent_opens: self.drops.agent_opens,
+                at,
+                placed: None,
                 top: Vec::new(),
                 open_next: 0,
                 opened: 0,
@@ -428,9 +505,10 @@ impl AgentConsoleHarness {
             DropReply::Failed(reason) => return self.fail_drop(&reason, now),
             DropReply::Caps => active.caps = true,
             DropReply::Opened(ok) => active.opened += usize::from(ok),
+            DropReply::Placed(effect) => active.placed = Some(effect),
             DropReply::Named(name) => {
                 let host_rel = active.entries[active.next].host_rel.clone();
-                if active.open && !host_rel.contains('/') {
+                if (active.open || active.at.is_some()) && !host_rel.contains('/') {
                     active.top.push(name.clone());
                 }
                 // The file's chunks follow; only a folder's final name matters to later requests.
@@ -457,7 +535,8 @@ impl AgentConsoleHarness {
                 }
                 // A top-level file's name went on `top` at its DROPBEG: the copy opens by the name it has.
                 if let Some(name) = renamed {
-                    if active.open && !active.entries[active.next].host_rel.contains('/') {
+                    let top_level = !active.entries[active.next].host_rel.contains('/');
+                    if (active.open || active.at.is_some()) && top_level {
                         if let Some(last) = active.top.last_mut() {
                             *last = name;
                         }
@@ -509,6 +588,13 @@ pub(super) fn write_drop_wire_line(req: &DropReq, out: &mut String) {
         DropReq::Open { name } => {
             out.push_str("OPENFILE ");
             base64_encode_into(name.as_bytes(), out);
+        }
+        DropReq::Place { x, y, names } => {
+            let _ = write!(out, "DROPAT {x} {y}");
+            for name in names {
+                out.push(' ');
+                base64_encode_into(name.as_bytes(), out);
+            }
         }
     }
     out.push('\n');
