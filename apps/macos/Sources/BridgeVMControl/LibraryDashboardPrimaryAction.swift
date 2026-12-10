@@ -7,8 +7,11 @@ enum LibraryDashboardPrimaryAction {
         let saved = library.latestConfiguration(for: config)
         let launch = HvfEngineConfig.libraryVM(saved, rootURL: library.rootURL,
             e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted)
+        let session = library.hvfRuntimeDetailSession(for: saved)
+        // Open Display asked for by name: before a Start, whose run may bring back App Windows at once.
+        if let session { HvfDisplayWindowController.forgetAppWindows(of: session) }
         perform(observedRunning: model.running,
-            session: library.hvfRuntimeDetailSession(for: saved),
+            session: session,
             requestStart: { session in
                 guard let launch else { return .refused("Couldn’t read the saved VM configuration.") }
                 return session.requestGUIStart(configuration: launch)
