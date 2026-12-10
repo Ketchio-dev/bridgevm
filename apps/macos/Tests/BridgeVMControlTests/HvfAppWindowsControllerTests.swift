@@ -27,6 +27,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
             self.window = window; self.frame = frame; self.crop = crop; updates += 1
         }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
+        func orderFront() {}
         func activate() -> Bool { activations += 1; return becomesKey }
         func close() { closed = true }
     }
@@ -441,13 +442,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
     /// front of the Mac's windows after they were stacked, over a notification Windows shows above it, and over an
     /// always-on-top window (Task Manager) after Alt+Tab; an unchanged list never put them back.
     func testTheForegroundWindowMadeKeyStaysBelowWhatWindowsKeepsAboveIt() throws {
-        _ = NSApplication.shared
-        let selector = #selector(getter: NSApplication.isActive)
-        let method = try XCTUnwrap(class_getInstanceMethod(NSApplication.self, selector))
-        let original = method_getImplementation(method)
-        let active: @convention(block) (AnyObject) -> Bool = { _ in true } // the test process is no active GUI app
-        method_setImplementation(method, imp_implementationWithBlock(active))
-        defer { method_setImplementation(method, original) }
+        let restore = try makeBridgeVMActive(); defer { restore() }
         let titles: Set = ["Toast", "TaskMgr", "Notepad", "Word"]
         func macOrder() -> [String] {
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
@@ -469,6 +464,44 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try topmost.answer([("50", 800, 0, 400, 300, "TaskMgr"), ("43", 50, 50, 640, 480, "Word"),
                             ("42", 0, 0, 640, 480, "Notepad")], foreground: "43") // Alt+Tab to Word
         XCTAssertEqual(macOrder(), ["TaskMgr", "Word", "Notepad"], "Task Manager, always on top, stays above Word")
+    }
+
+    /// Found by review (real windows): with the Windows taskbar shown, listed first, a window Windows brought forward
+    /// was made key and then stacked behind the taskbar's Mac window, which stayed where it was made: behind the
+    /// library or another VM's window opened since, so the key window was hidden behind them.
+    func testAWindowWindowsBringsForwardComesInFrontOfOtherMacWindowsWithTheTaskbar() throws {
+        let restore = try makeBridgeVMActive(); defer { restore() }
+        let titles: Set = ["Taskbar", "Calc", "Notepad", "Library"]
+        let rig = try Rig(realWindows: true); defer { rig.clean() }
+        rig.controller.showTaskbar(true)
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        let bar = ("65730", 0, 827, 1440, 48, "Taskbar"), tokens = ["65730": "pop=1 bar=1"]
+        let notepad = ("42", 0, 0, 640, 480, "Notepad"), calc = ("43", 700, 100, 400, 300, "Calc")
+        try rig.answer([bar, notepad], foreground: "42", tokens: tokens)
+        let library = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 700), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        library.title = "Library"
+        library.isReleasedWhenClosed = false
+        library.makeKeyAndOrderFront(nil)
+        defer { library.close() }
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([bar, calc, notepad], foreground: "43", tokens: tokens) // a click on Calc's taskbar button
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(try rig.macWindow("Calc").isKeyWindow)
+        XCTAssertEqual(NSApp.orderedWindows.filter(\.isVisible).map(\.title).filter(titles.contains),
+                       ["Taskbar", "Calc", "Notepad", "Library"], "the key window shows, the taskbar above it")
+    }
+
+    /// The test process is no active GUI app: NSApp.isActive answers true until the returned closure runs.
+    private func makeBridgeVMActive() throws -> () -> Void {
+        _ = NSApplication.shared
+        let selector = #selector(getter: NSApplication.isActive)
+        let method = try XCTUnwrap(class_getInstanceMethod(NSApplication.self, selector))
+        let original = method_getImplementation(method)
+        let active: @convention(block) (AnyObject) -> Bool = { _ in true }
+        method_setImplementation(method, imp_implementationWithBlock(active))
+        return { method_setImplementation(method, original) }
     }
 
     /// An agent whose watch started (WINWATCH on answered OK) tells every change, so no list is asked for until one

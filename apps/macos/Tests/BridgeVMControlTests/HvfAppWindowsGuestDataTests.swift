@@ -22,6 +22,7 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
             self.window = window; self.frame = frame; self.crop = crop
         }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
+        func orderFront() {}
         func activate() -> Bool { activations += 1; return true }
         func close() { closed = true }
     }
