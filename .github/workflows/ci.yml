@@ -237,6 +237,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Windows product E2E contracts build nothing (3-4 min of Python and
+      # shell checks; the T17 one signs a synthetic app, so it needs macOS):
+      # they run beside the builds and suites below, and a late step waits
+      # for their result.
+      - name: Windows product E2E contracts (started)
+        run: |
+          ( rc=0; bash tests/integration/windows-product-e2e-contract-smoke.sh || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/e2e-contracts.rc" ) > "$RUNNER_TEMP/e2e-contracts.log" 2>&1 &
       - run: swift build --package-path apps/macos
       - name: Native app CLI and runtime contracts (no GUI or VM)
         run: bash scripts/check-native-runtime.sh "$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl"
@@ -258,9 +266,12 @@ jobs:
       # The installer's malicious-input and rollback gate needs codesign, so it
       # runs here rather than in the Linux truth job.
       - run: bash tests/integration/install-verify-smoke.sh
-      # The T17 contract signs and verifies a synthetic app bundle as part of
-      # its fail-closed checks, so it also requires the hosted macOS toolchain.
-      - run: bash tests/integration/windows-product-e2e-contract-smoke.sh
+      - name: Windows product E2E contracts (result)
+        timeout-minutes: 15
+        run: |
+          while [ ! -f "$RUNNER_TEMP/e2e-contracts.rc" ]; do sleep 2; done
+          cat "$RUNNER_TEMP/e2e-contracts.log"
+          exit "$(cat "$RUNNER_TEMP/e2e-contracts.rc")"
       - run: bash scripts/verify-app-hvf-entitlements.sh --self-test
 
   swift-optimized:
