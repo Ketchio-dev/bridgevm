@@ -29,7 +29,10 @@ class DisplayClick(unittest.TestCase):
         self.assertIsNotNone(view_initializer)
         initializer_body = view[view_initializer.end():].split("\n    }\n", 1)[0]
         self.assertIn("HvfDisplaySurfaceAccessibility.configure(self)", initializer_body)
-        self.assertIn("if guestSize != oldValue { HvfDisplaySurfaceAccessibility.update(self, guestSize: guestSize) }", view)
+        self.assertIn("if guestSize != oldValue { describeShownSize() }", view)
+        # The VM window's view has no crop: its value is the whole guest image, which the harness reads.
+        self.assertIn("(visibleFrame ?? crop)?.size ?? guestSize", view)
+        self.assertIn("HvfDisplaySurfaceAccessibility.update(self, shownSize: shown)", view)
         down = view.split("override func mouseDown(with event: NSEvent) {", 1)[1].split("\n    }\n", 1)[0]
         self.assertIn("guard let session, hasGuestSize else {", down)
         self.assertIn("guestSize.width > 0 && guestSize.height > 0", view)

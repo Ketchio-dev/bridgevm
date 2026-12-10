@@ -28,6 +28,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         didSet {
             guard crop != oldValue else { return }
             placeContents()
+            describeShownSize()
             if (crop == nil) != (oldValue == nil) { updateTrackingAreas() }
         }
     }
@@ -35,7 +36,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// invisible border Windows resizes the window from, is masked out (see-through) but still takes the pointer, so
     /// Windows hit-tests it, shows its resize cursor there and resizes the window. nil shows the whole crop.
     var visibleFrame: CGRect? {
-        didSet { if visibleFrame != oldValue { placeContents() } }
+        didSet { if visibleFrame != oldValue { placeContents(); describeShownSize() } }
     }
     /// Keeps `visibleFrame` opaque, and nothing else.
     private let visibleMask: CALayer = {
@@ -45,9 +46,15 @@ final class FBLayerView: HvfFramebufferTextInput {
     }()
     private var guestSize: CGSize = .zero {
         didSet {
-            if guestSize != oldValue { HvfDisplaySurfaceAccessibility.update(self, guestSize: guestSize) }
+            if guestSize != oldValue { describeShownSize() }
             if hasGuestSize, let session, !session.displayShowedFrame { session.displayShowedFrame = true }
         }
+    }
+    /// VoiceOver's value: the size of what the view shows once Windows shows a picture, the guest image or an app
+    /// window's part of it (its visible frame, else its crop), not the whole Windows desktop behind an app window.
+    private func describeShownSize() {
+        let shown = guestSize.width > 0 && guestSize.height > 0 ? (visibleFrame ?? crop)?.size ?? guestSize : .zero
+        HvfDisplaySurfaceAccessibility.update(self, shownSize: shown)
     }
     private var pointerMoves = HvfPointerMoveMailbox()
     private let pointerCapture = HvfPointerCapture()

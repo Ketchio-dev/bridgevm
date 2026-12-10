@@ -22,6 +22,27 @@ final class HvfDisplaySurfaceAccessibilityTests: XCTestCase {
         XCTAssertEqual(view.accessibilityValue() as? String, "Waiting for Windows to show a picture")
     }
 
+    /// App Windows: an app window's view shows part of the guest image, so VoiceOver gets the size of that part, the
+    /// window's visible frame (else its crop), not the whole Windows desktop's; the VM window's view keeps the latter.
+    func testAnAppWindowReportsTheSizeItShows() {
+        let desktop = CGSize(width: 1920, height: 984)
+        let vm = makeView()
+        let app = makeView(crop: CGRect(x: 265, y: 212, width: 906, height: 551))
+        defer { vm.teardown(); app.teardown() }
+        app.visibleFrame = CGRect(x: 273, y: 220, width: 890, height: 535)
+        XCTAssertEqual(app.accessibilityValue() as? String, "Waiting for Windows to show a picture")
+        vm.show(NSImage(), guestSize: desktop)
+        app.show(NSImage(), guestSize: desktop)
+        XCTAssertEqual(vm.accessibilityValue() as? String, "1920 by 984 pixels")
+        XCTAssertEqual(app.accessibilityValue() as? String, "890 by 535 pixels")
+        app.visibleFrame = CGRect(x: 0, y: 0, width: 1920, height: 938) // maximized
+        XCTAssertEqual(app.accessibilityValue() as? String, "1920 by 938 pixels")
+        app.visibleFrame = nil
+        XCTAssertEqual(app.accessibilityValue() as? String, "906 by 551 pixels")
+        app.crop = CGRect(x: 0, y: 0, width: 300, height: 200)
+        XCTAssertEqual(app.accessibilityValue() as? String, "300 by 200 pixels")
+    }
+
     /// VoiceOver reads the help aloud: outside the end-to-end harness it says where input goes, and a press
     /// never turns it into the harness's press count.
     func testAPressOutsideTheEndToEndHarnessKeepsThePlainHelp() throws {
@@ -44,14 +65,14 @@ final class HvfDisplaySurfaceAccessibilityTests: XCTestCase {
         XCTAssertEqual(view.accessibilityHelp(), "presses=2 last=no-guest-size")
     }
 
-    private func makeView() -> FBLayerView {
+    private func makeView(crop: CGRect? = nil) -> FBLayerView {
         let root = URL(fileURLWithPath: "/tmp/bridgevm-surface-" + UUID().uuidString)
         let config = HvfEngineConfig(
             targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: root.path,
             watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true,
             shareHostDir: nil, shareGuestDir: nil, virtioNet: true, virtioGpu3d: false,
             nvmeBufferedIO: true, ctlFilePath: root.appendingPathComponent("agent.ctl").path)
-        return FBLayerView(session: HvfEngineSession(config: config, repoRoot: root) { _ in true })
+        return FBLayerView(session: HvfEngineSession(config: config, repoRoot: root) { _ in true }, crop: crop)
     }
 }
 #endif

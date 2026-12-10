@@ -17,11 +17,13 @@ enum HvfDisplaySurfaceAccessibility {
         view.setAccessibilityLabel("Windows display")
         view.setAccessibilityIdentifier(identifier)
         if !reports { view.setAccessibilityHelp(help) }
-        update(view, guestSize: .zero)
+        update(view, shownSize: .zero)
     }
 
-    static func update(_ view: NSView, guestSize: CGSize) {
-        view.setAccessibilityValue(value(guestSize))
+    /// `shownSize`: the guest pixels the view shows, the whole image or an app window's part of it; zero before a
+    /// picture.
+    static func update(_ view: NSView, shownSize: CGSize) {
+        view.setAccessibilityValue(value(shownSize))
     }
 
     static func value(_ size: CGSize) -> String {
