@@ -164,16 +164,34 @@ final class HvfFileDropQueueTests: XCTestCase {
         session.append(.unknown("BVAGENT DROP done \(first[1]) files=1 bytes=0 placed=move"))
         XCTAssertEqual(session.fileDrops.notice, .init(text: "Dropped into Windows (1 file, 0 B).", failed: false))
 
-        // The window there took nothing (or the agent is older): the items are on the desktop.
+        // Nothing accepted the drop at that point: the desktop is the normal destination.
         await session.copyDroppedFiles([item], at: HvfGuestPixel(x: 0, y: 799))?.value
         let second = try lastLine()
         XCTAssertEqual(second.last, "at=0,799")
         session.append(.unknown("BVAGENT DROP done \(second[1]) files=1 bytes=0 placed=none"))
-        XCTAssertEqual(session.fileDrops.notice?.text, "Copied to the Windows desktop (1 file, 0 B).")
+        XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Windows desktop (1 file, 0 B).", failed: false))
 
         // Finder's Open With has no point.
         await session.copyDroppedFiles([item], open: true)?.value
         XCTAssertEqual(try lastLine().last, "open")
+    }
+
+    func testACompletedCopyWhoseWindowDropFailedSurvivesAQueuedSuccess() throws {
+        let queue = HvfFileDropQueue(), root = scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let point = HvfGuestPixel(x: 42, y: 86)
+        let first = queue.begin(in: root, itemName: "보고서.txt", at: point)
+        let second = queue.begin(in: root, at: point)
+        for job in [first, second] { queue.staged(job.id, summary(files: 1, bytes: 0), sent: true) }
+        queue.consume(.unknown("BVAGENT DROP done \(first.id) files=1 bytes=0 placed=failed"))
+        queue.consume(.unknown("BVAGENT DROP done \(second.id) files=1 bytes=0 placed=move"))
+        let notice = try XCTUnwrap(queue.notice)
+        XCTAssertTrue(notice.failed)
+        XCTAssertTrue(notice.text.contains("보고서.txt"))
+        XCTAssertTrue(notice.text.contains("Copied to the Windows desktop (1 file, 0 B)."))
+        XCTAssertTrue(notice.text.contains("couldn’t drop"))
+        queue.dismiss()
+        XCTAssertNil(queue.notice)
     }
 
     func testQueuedSuccessReportsEarlierFailedFileAndNextCopyStartsFresh() async throws {
