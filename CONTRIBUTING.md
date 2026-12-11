@@ -52,10 +52,18 @@ for an unrelated documentation or Rust-only change.
 | Windows HVF VMM | `crates/bridgevm-hvf/` | `cargo test -p bridgevm-hvf --locked` |
 | Runtime lifecycle | `crates/bridgevm-hvf-runtime/`, `runners/hvf-runner/` | focused crate tests |
 | Media leases | `crates/bridgevm-media/` | `cargo test -p bridgevm-media --locked` |
-| macOS UI | `apps/macos/` | `scripts/run-swift-tests.sh` |
+| macOS UI and runtime | [Swift targets and session map](apps/macos/Sources/README.md) | `scripts/run-control-xctest.sh` or a focused `swift test --package-path apps/macos --filter …` |
 | Packaging | `apps/macos/scripts/package-hvf-control-app.sh`, release scripts | relevant integration smoke plus full check |
 | Documentation | `README.md`, `STATUS.md`, `docs/` | `bash scripts/check-documentation-system.sh` |
 | Live evidence | `scripts/live-gates/` | policy smoke first; real runs use the physical-Mac live queue |
+
+The shipped VM process is a Cargo **example**, not the runner or the device
+library. In [the probe](crates/bridgevm-hvf/examples/hvf_gic_boot_probe/),
+start at `probe_runtime.rs` for VM ownership, reboot decisions and final
+persistence. In its `probe_runtime/` directory, `generation_start.rs` prepares
+one boot, `cpu0.rs` runs the primary vCPU and dispatches exits, and
+`cpu0_mmio.rs` handles data aborts and device work. Exercise that target with
+`cargo test -p bridgevm-hvf --example hvf_gic_boot_probe --locked`.
 
 The [documentation index](docs/README.md) separates current product guides,
 plans, decisions, and historical evidence.

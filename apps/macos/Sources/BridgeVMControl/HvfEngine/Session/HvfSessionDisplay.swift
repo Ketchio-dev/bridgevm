@@ -1,0 +1,151 @@
+import CoreGraphics
+import Foundation
+
+extension HvfEngineSession {
+    /// The display view's size in points and its window's backing scale factor; `settled` (live resize
+    /// ended) sends it without the debounce.
+    func displayViewResized(to points: CGSize, scale: CGFloat = 1, settled: Bool) {
+        displayResize.retina = config.retinaResizeSetting
+        displayResize.viewResized(to: .init(points: points, scale: scale), at: ProcessInfo.processInfo.systemUptime)
+        if settled {
+            displayResize.settle()
+            flushDisplayResize()
+        }
+    }
+
+    /// The Retina setting changed while the view stays: the size for the new setting goes out now.
+    func displayResizeSettingChanged() {
+        displayResize.settingChanged(retina: config.retinaResizeSetting)
+        flushDisplayResize()
+    }
+
+    func flushDisplayResize() {
+        displayResize.retina = config.retinaResizeSetting
+        guard let size = displayResize.take(at: ProcessInfo.processInfo.systemUptime, fallback: savedDisplaySize)
+        else { return }
+        if appendDisplayResize(size) { displayResize.didSend(size) } else { displayResize.sendFailed() }
+    }
+
+    /// With no laid-out window, restore the saved pixel mode after each service start.
+    /// Keep Windows' DPI until a window supplies its actual backing scale.
+    private var savedDisplaySize: HvfDisplayResizeRequest.Size? {
+        guard serviceStarted, !attachedToExistingProcess,
+              let mode = HvfGuestResolutionPicker.firmwareMode(config.guestResolution) else { return nil }
+        let parts = mode.split(separator: "x")
+        guard let width = Int(parts[0]), let height = Int(parts[1]) else { return nil }
+        return .init(width: width, height: height)
+    }
+
+    /// A Stop waiting for Windows leaves the window open with input on, so its size still reaches Windows.
+    private func appendDisplayResize(_ size: HvfDisplayResizeRequest.Size) -> Bool {
+        stopWaitsForWindows ? appendRunControl(size.command) : appendVMMControl(size.command)
+    }
+}
+
+#if canImport(AppKit)
+extension HvfEngineSession {
+    func sendPointerClick(location: CGPoint, viewSize: CGSize, imageSize: CGSize) {
+        sendPointerAction(.click, location: location, viewSize: viewSize, imageSize: imageSize)
+    }
+
+    /// `modifiers` are the guest modifiers held for the action (HvfHostKeyMapping.pointerModifiers); they reach
+    /// only an agent that takes them, and are dropped otherwise. `crop`: the part of the image an app window's view
+    /// shows (HvfDisplayFit), nil for the whole image.
+    @discardableResult func sendPointerPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                                             modifiers: String = "") -> String {
+        sendPointerAction(.press, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
+    }
+
+    func sendPointerMove(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil) {
+        sendPointerAction(.move, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop)
+    }
+
+    func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                            modifiers: String = "", button: Int = 0) {
+        let action: HvfPointerAction = switch button {
+        case 1: .rightRelease
+        case 2: .middleRelease
+        case 3: .backRelease
+        case 4: .forwardRelease
+        default: .release
+        }
+        sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
+    }
+
+    func sendPointerRightClick(location: CGPoint, viewSize: CGSize, imageSize: CGSize) {
+        sendPointerAction(.rightClick, location: location, viewSize: viewSize, imageSize: imageSize)
+    }
+
+    @discardableResult func sendPointerRightPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                                                  modifiers: String = "") -> String {
+        sendPointerAction(.rightPress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
+    }
+
+    /// Only for an agent that takes the middle button (`guestMiddleButton`).
+    @discardableResult func sendPointerMiddlePress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+                                                   modifiers: String = "") -> String {
+        guard guestMiddleButton else { return "no-middle-button" }
+        return sendPointerAction(.middlePress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop,
+                                 modifiers: modifiers)
+    }
+
+    /// Only for an agent that takes them (`guestXButtons`): a mouse's back (3) and forward (4) buttons, as AppKit
+    /// numbers them.
+    @discardableResult func sendPointerXPress(button: Int, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
+                                              crop: CGRect? = nil, modifiers: String = "") -> String {
+        guard guestXButtons, button == 3 || button == 4 else { return "no-x-button" }
+        return sendPointerAction(button == 3 ? .backPress : .forwardPress, location: location, viewSize: viewSize,
+                                 imageSize: imageSize, crop: crop, modifiers: modifiers)
+    }
+
+    /// Whether a press outcome went to a route: queued for the agent or written to input.ctl. Only such a press gets
+    /// a release at its mouse-up; a refused one's would reach Windows alone, and a lone right up opens a context menu.
+    static func pressAdmitted(_ outcome: String) -> Bool { outcome == "queued" || outcome.hasPrefix("legacy-") }
+
+    /// An agent that advertised SCROLL_UNITS gets raw wheel units on both axes; an older agent and the
+    /// VMM's HID wheel get whole vertical notches. True when a scroll request was formed.
+    @discardableResult
+    func sendPointerScroll(_ delta: HvfScrollAccumulator.Delta, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
+                           crop: CGRect? = nil, modifiers: String = "") -> Bool {
+        guard !pause.holdsInput, let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
+              let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return false }
+        let units = inputDriver.router.scrollUnits
+        // Windows scrolls in its scaled pixels: at the 200 % a Retina request asks for, a notch moves twice the pixels.
+        let windowsScale = Double(displayResize.sent?.scale ?? 100) / 100
+        guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale / windowsScale,
+                                                 wholeNotches: !units) else { return false }
+        let at = "@\(point.x)x\(point.y)", held = heldModifiers(modifiers)
+        if units {
+            _ = inputDriver.route(.pointer("scrollunits:\(scroll.vertical),\(scroll.horizontal)" + at + held), binding: inputBinding)
+            return true
+        }
+        let command = "scroll:\(scroll.vertical / HvfScrollAccumulator.notch)" + at
+        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy { appendLiveInput("POINTER " + command) }
+        return true
+    }
+
+    /// Returns where the event went (queued, legacy, refused or unmapped) for the display's diagnostic.
+    @discardableResult private func sendPointerAction(_ action: HvfPointerAction, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
+                                                      crop: CGRect? = nil, modifiers: String = "") -> String {
+        // A button's release still goes, as a key-up does (sendKeyUp): a full disk can pause Windows mid-drag, and the
+        // button stayed down in Windows after Resume. The probe and the agent apply it once the guest runs again.
+        guard !pause.holdsInput || action.releasesButton else { return "paused" }
+        guard let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return "unmapped" }
+        if action.mayMoveGuestFocus { cancelPendingPaste("pointer pressed") }
+        let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(point.x)x\(point.y)" + heldModifiers(modifiers)),
+                                          binding: inputBinding)
+        if admission != .legacy { return admission == .queued ? "queued" : "refused-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess) }
+        appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)"); return "legacy-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess)
+    }
+
+    /// The `:<modifiers>` field for an agent that takes held modifiers on a pointer action, else nothing. Each
+    /// request presses and releases them itself, so a drag's press and release carry their own.
+    private func heldModifiers(_ modifiers: String) -> String {
+        modifiers.isEmpty || !inputDriver.router.pointerModifiers ? "" : ":" + modifiers
+    }
+
+    private func mappedPointer(_ location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect?) -> (x: UInt16, y: UInt16)? {
+        HvfDisplayCoordinates.absolutePointer(location: location, viewSize: viewSize, imageSize: imageSize, crop: crop)
+    }
+}
+#endif
