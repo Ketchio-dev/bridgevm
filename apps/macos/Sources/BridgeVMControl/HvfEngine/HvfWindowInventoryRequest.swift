@@ -27,9 +27,9 @@ struct HvfWindowInventoryRequest {
     ) -> Result<[GuestWindowRecord], HvfWindowInventoryError>? {
         guard !finished else { return nil }
         guard now < deadline else { return finish(.failure(.expired)) }
-        if lines.contains(where: { $0.hasPrefix("BVAGENT READY ") || $0.hasPrefix("BVAGENT re-READY ")
-            || $0.hasPrefix("BVAGENT SERVICE start")
-            || HvfGuestResetRecord.matches($0) }) { return finish(.failure(.restarted)) }
+        if lines.contains(where: { GuestWindowWire.agentRestarted($0) || HvfGuestResetRecord.matches($0) }) {
+            return finish(.failure(.restarted))
+        }
         for raw in lines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             guard line.hasPrefix(prefix) else { continue }

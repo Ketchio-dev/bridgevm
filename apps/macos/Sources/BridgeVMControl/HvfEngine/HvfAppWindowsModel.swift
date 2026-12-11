@@ -11,11 +11,6 @@ enum HvfAppWindows {
     static func menuTitle(on: Bool) -> String { (on ? "Leave " : "Enter ") + displayName }
     static func taskbarMenuTitle(shown: Bool) -> String { (shown ? "Hide" : "Show") + " Windows Taskbar" }
 
-    static let shellBarHide = "SHELLBAR hide"
-    static let shellBarShow = "SHELLBAR show"
-    static let watchOn = "WINWATCH on"
-    static let watchOff = "WINWATCH off"
-
     static let listFailedNotice = "\(displayName) ended because BridgeVM couldn’t get the window list from Windows."
     static let notEnteredNotice = "BridgeVM couldn’t switch to \(displayName). Try again after Windows finishes starting."
     /// With no Windows window open (Windows restarted, or its last app closed), App Windows shows nothing of the VM.
@@ -24,76 +19,6 @@ enum HvfAppWindows {
     /// The same while the VM is paused: the Dock opens no Start then, and the strip offers Resume.
     static let emptyPausedNotice = "Windows is paused, and no Windows app is open. Resume it, or press "
         + "Control-Command-C to show the Windows desktop."
-
-    /// The agent's pushed notice that a window opened, closed, moved or changed. The relay prints guest notices
-    /// with its `BVAGENT ` prefix (as `BVAGENT OPENURL …`); later fields are allowed.
-    /// The agent's watch runs (WINWATCH on answered OK): it tells every change, so no fallback list is needed.
-    static func watchStarted(_ raw: String) -> Bool {
-        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-        return line == "BVAGENT \(watchOn) -> OK WINWATCH"
-    }
-
-    /// App Windows' own lines in run.log: the window lists, the watch's notices and the answers to its verbs, dozens a
-    /// second while a window is dragged. They are not Guest Tools activity for the VM's feed while App Windows runs; an
-    /// answer that failed (ERR) is, and so is every one out of App Windows (the diagnostics box sends these verbs too).
-    static func isTraffic(_ raw: String) -> Bool {
-        let line = raw.hasSuffix("\r") ? raw.dropLast() : Substring(raw)
-        guard line.hasPrefix("BVAGENT ") else { return false }
-        let tokens = line.split(separator: " ")
-        return tokens.count > 1 && trafficVerbs.contains(String(tokens[1])) && !tokens.contains("ERR")
-    }
-    private static let trafficVerbs: Set = ["WINLIST", "WINCHANGED", "WINWATCH", "WINBOUNDS", "WINFOCUS", "WINCLOSE",
-                                            "WINMIN", "WINRESTORE", "SHELLBAR"]
-
-    /// The window Windows answered a WINBOUNDS for (`BVAGENT WINBOUNDS <hwnd> … -> OK WINBOUNDS`, or ERR): it took the
-    /// frame or kept its own, and its move notice says where. Nil for any other line.
-    static func boundsAnswered(_ raw: String) -> String? {
-        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-        let prefix = "BVAGENT WINBOUNDS "
-        guard line.hasPrefix(prefix), line.contains(" -> ") else { return nil }
-        return HvfGuestWindowValidation.handle(String(line.dropFirst(prefix.count).prefix { $0 != " " }))
-    }
-
-    static func isChangedNotice(_ raw: String) -> Bool {
-        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-        return line == "BVAGENT WINCHANGED" || line.hasPrefix("BVAGENT WINCHANGED ")
-    }
-
-    /// The windows a WINCHANGED says only moved or resized: `move=<hwnd>,<x>,<y>,<w>,<h>` each, in WINLIST rows'
-    /// units, read by the agent just before it wrote the notice, with the window rect of its
-    /// `outer=<hwnd>,<x>,<y>,<w>,<h>` (as WINLIST's `outer=`; the frame without one, or one that does not read).
-    /// Empty for a plain WINCHANGED (anything else changed: the windows are listed again) and when a move token
-    /// does not read; other tokens are ignored.
-    static func moves(in raw: String) -> [(id: String, frame: CGRect, outer: CGRect)] {
-        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-        var moves: [(id: String, frame: CGRect)] = []
-        var outers: [String: Substring] = [:]
-        for token in line.split(separator: " ").dropFirst(2) {
-            if token.hasPrefix("outer=") {
-                let value = token.dropFirst(6)
-                if let comma = value.firstIndex(of: ","),
-                   let id = HvfGuestWindowValidation.handle(String(value[..<comma])) {
-                    outers[id] = value[value.index(after: comma)...]
-                }
-                continue
-            }
-            guard token.hasPrefix("move=") else { continue }
-            let fields = token.dropFirst(5).split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            guard fields.count == 5, let id = HvfGuestWindowValidation.handle(fields[0]),
-                  let x = Int(fields[1]), let y = Int(fields[2]), let width = Int(fields[3]), let height = Int(fields[4]),
-                  HvfGuestWindowValidation.bounds(x: x, y: y, width: width, height: height) else { return [] }
-            moves.append((id, CGRect(x: x, y: y, width: width, height: height)))
-        }
-        return moves.map { move in
-            let outer = outers[move.id].flatMap { HvfGuestWindowValidation.outer($0, around: move.frame) }
-            return (move.id, move.frame, outer ?? move.frame)
-        }
-    }
-
-    /// A new guest agent: the old one's taskbar and watch state is gone (as HvfWindowInventoryRequest reads it).
-    static func agentRestarted(_ line: String) -> Bool {
-        line.hasPrefix("BVAGENT READY ") || line.hasPrefix("BVAGENT re-READY ") || line.hasPrefix("BVAGENT SERVICE start")
-    }
 
     /// The guest verb for what the user did to a Mac window. A miniaturize or restore the Mac window made to follow
     /// the guest (its last listed state already says so) sends nothing.
@@ -146,6 +71,14 @@ enum HvfAppWindows {
         }
         return changes
     }
+}
+
+/// What the user did to an App Windows Mac window; the controller sends the guest verb (HvfAppWindows.verb).
+enum HvfAppWindowAction: Equatable {
+    case becameKey, close, miniaturize, deminiaturize
+    /// The Mac moved or resized the window (Window › Center, a window manager) and the move settled: its frame, in
+    /// screen points.
+    case moved(CGRect)
 }
 
 /// One guest app window as App Windows shows it.
