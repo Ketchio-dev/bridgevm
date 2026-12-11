@@ -15,5 +15,7 @@ extension HvfHostKeyMapping {
 extension HvfEngineSession {
     /// Whether the guest takes the middle button now: only an agent that advertised it.
     var guestMiddleButton: Bool { inputDriver.router.middleButton }
+    /// Whether the guest takes a mouse's back and forward buttons: only an agent that advertised them.
+    var guestXButtons: Bool { inputDriver.router.xButtons }
 }
 #endif

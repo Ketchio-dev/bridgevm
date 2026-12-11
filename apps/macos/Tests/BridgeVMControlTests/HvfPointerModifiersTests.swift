@@ -50,6 +50,26 @@ final class HvfPointerModifiersTests: XCTestCase {
         }
     }
 
+    func testTheReceiptGrantsTheBackAndForwardButtonsOnlyWithTheirMarker() {
+        for markers in [[], ["XBUTTONS"], ["MIDDLE"], ["XBUTTONS", "MODIFIERS"]] {
+            let id = UUID()
+            var receipt = HvfInputCapabilityReceipt(id: id)
+            let caps = "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
+            let lines = ["BVAGENT CMD \(receipt.command) exit=0", caps]
+                + markers.map { "BVINPUT_POINTER \(id.uuidString) \($0)" }
+                + ["BVINPUT_POINTER \(id.uuidString) XBUTTON",
+                   "BVINPUT_POINTER 00000000-0000-0000-0000-000000000000 XBUTTONS", "BVAGENT END \(receipt.command)"]
+            XCTAssertEqual(lines.compactMap { receipt.consume($0) }, [.supported])
+            let x = markers.contains("XBUTTONS"), modifiers = markers.contains("MODIFIERS")
+            XCTAssertEqual(receipt.xButtons, x, "\(markers)")
+            for verb in ["backpress", "backrelease", "forwardpress", "forwardrelease"] {
+                XCTAssertEqual(receipt.supports(.pointer("\(verb):1x2")), x, "\(verb) \(markers)")
+            }
+            XCTAssertEqual(receipt.supports(.pointer("backpress:1x2:c")), x && modifiers, "\(markers)")
+            XCTAssertEqual(receipt.supports(.pointer("middlepress:1x2")), markers.contains("MIDDLE"), "\(markers)")
+        }
+    }
+
     func testTheReceiptGrantsModifiersAndTheMiddleButtonOnlyWithTheirMarkers() {
         for markers in [[], ["MODIFIERS"], ["MIDDLE"], ["MODIFIERS", "MIDDLE"], ["SCROLL_UNITS"]] {
             let id = UUID()
@@ -87,6 +107,23 @@ final class HvfPointerModifiersTests: XCTestCase {
         held.sent(.pointer("middleclick:1x1:a"))
         held.inserted(.pointer("middleclick:1x1:a"))
         XCTAssertNil(held.release)
+    }
+
+    /// A back or forward press is lifted by its own release: the agent's releaseall leaves them, as a browser goes
+    /// back at their release.
+    func testABackOrForwardPressIsLiftedByItsOwnRelease() {
+        var held = HvfPointerHeldState()
+        held.sent(.pointer("backpress:3x4"))
+        held.sent(.pointer("forwardpress:3x4:c"))
+        held.sent(.pointer("press:3x4"))
+        XCTAssertEqual(held.releases, ["release:3x4", "backrelease:3x4", "forwardrelease:3x4"].map { .pointer($0) })
+        held.inserted(.pointer("releaseall:3x4"))
+        XCTAssertEqual(held.releases, [.pointer("backrelease:3x4"), .pointer("forwardrelease:3x4")])
+        held.inserted(.pointer("backrelease:3x4"))
+        held.inserted(.pointer("forwardrelease:3x4:c"))
+        XCTAssertEqual(held.releases, [])
+        XCTAssertTrue(HvfOrderedInputQueue.Event.pointer("forwardrelease:1x1").isRelease)
+        XCTAssertEqual(HvfPointerInputEncoding.eventCount("backpress:1x1:cs"), 5)
     }
 }
 #endif

@@ -18,6 +18,7 @@ struct HvfInputCapabilitiesRequest {
     var scrollUnits: Bool { supported && receipt.scrollUnits }
     var pointerModifiers: Bool { supported && receipt.pointerModifiers }
     var middleButton: Bool { supported && receipt.middleButton }
+    var xButtons: Bool { supported && receipt.xButtons }
     var caret: Bool { supported && receipt.caret }
     var keyHold: Bool { supported && receipt.keyHold }
     var queuedTextDispatch: Bool { supported && receipt.queuedTextDispatch }

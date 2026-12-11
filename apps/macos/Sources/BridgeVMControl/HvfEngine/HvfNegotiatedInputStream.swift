@@ -19,6 +19,7 @@ struct HvfNegotiatedInputStream {
     /// Held modifiers on a pointer action and the middle button likewise reach only an agent with their markers.
     var pointerModifiers: Bool { state == .ready && capability?.pointerModifiers == true }
     var middleButton: Bool { state == .ready && capability?.middleButton == true }
+    var xButtons: Bool { state == .ready && capability?.xButtons == true }
     /// And only such an agent is asked where its text caret is.
     var caret: Bool { state == .ready && capability?.caret == true }
     /// Keys held from press to release reach the guest through the VMM until this stream is ready, then only with the

@@ -155,6 +155,30 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// A mouse's back (3) and forward (4) buttons reach only an agent that advertised XBUTTONS. A release goes out
+    /// only for a press that did: alone, it would make a browser go back.
+    func testTheBackAndForwardButtonsReachOnlyAnAgentThatTakesThem() throws {
+        try withOrderedDisplay(pointer: ["XBUTTONS"]) { view, session, fixture in
+            view.otherMouseDown(with: PointerEvent(button: 3))
+            view.otherMouseUp(with: PointerEvent(button: 3))
+            view.otherMouseDown(with: PointerEvent(button: 4))
+            view.otherMouseUp(with: PointerEvent(button: 4))
+            view.otherMouseUp(with: PointerEvent(button: 3))
+            view.otherMouseDown(with: PointerEvent(button: 5))
+            view.otherMouseUp(with: PointerEvent(button: 5))
+            XCTAssertEqual(try deliver(fixture, session), ["backpress:16384x16384", "backrelease:16384x16384",
+                                                           "forwardpress:16384x16384", "forwardrelease:16384x16384"])
+        }
+        try withOrderedDisplay(pointer: ["MIDDLE", "MODIFIERS"]) { view, session, fixture in
+            view.otherMouseDown(with: PointerEvent(button: 3))
+            view.otherMouseUp(with: PointerEvent(button: 3))
+            view.otherMouseDown(with: PointerEvent(button: 2))
+            view.otherMouseUp(with: PointerEvent(button: 2))
+            XCTAssertEqual(try deliver(fixture, session), ["middlepress:16384x16384", "middlerelease:16384x16384"],
+                           "no XBUTTONS marker: back stays with the Mac")
+        }
+    }
+
     /// An agent without the markers, and the VMM's HID path, get exactly what they got before.
     func testWithoutTheMarkersModifiersAreDroppedAndTheMiddleButtonStaysWithTheMac() throws {
         try withOrderedDisplay(pointer: ["SCROLL_UNITS"]) { view, session, fixture in

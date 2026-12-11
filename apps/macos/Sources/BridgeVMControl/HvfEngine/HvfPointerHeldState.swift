@@ -10,7 +10,9 @@ struct HvfPointerHeldState {
     var releases: [HvfOrderedInputQueue.Event] {
         var events = keys.map { HvfOrderedInputQueue.Event.key(HvfModifierChord.up + $0) }
         if let location {
-            for (mask, verb) in [(1, "release"), (2, "rightrelease"), (4, "middlerelease")] where buttons & mask != 0 {
+            let verbs = [(1, "release"), (2, "rightrelease"), (4, "middlerelease"), (8, "backrelease"),
+                         (16, "forwardrelease")]
+            for (mask, verb) in verbs where buttons & mask != 0 {
                 events.append(.pointer(verb + ":" + location))
             }
         }
@@ -28,6 +30,8 @@ struct HvfPointerHeldState {
         case "press", "click": buttons |= 1
         case "rightpress", "rightclick": buttons |= 2
         case "middlepress", "middleclick": buttons |= 4
+        case "backpress": buttons |= 8
+        case "forwardpress": buttons |= 16
         default: break
         }
         guard buttons != 0, fields[0] != "wheel" else { return }
@@ -42,7 +46,10 @@ struct HvfPointerHeldState {
         case "release", "click": buttons &= ~1
         case "rightrelease", "rightclick": buttons &= ~2
         case "middlerelease", "middleclick": buttons &= ~4
-        case "releaseall": buttons = 0
+        case "backrelease": buttons &= ~8
+        case "forwardrelease": buttons &= ~16
+        // The agent's releaseall leaves back and forward: a browser goes back at their release.
+        case "releaseall": buttons &= 8 | 16
         default: break
         }
         if buttons == 0 { location = nil }

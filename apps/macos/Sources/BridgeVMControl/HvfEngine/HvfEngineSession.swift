@@ -390,7 +390,13 @@ final class HvfEngineSession: ObservableObject {
 
     func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
                             modifiers: String = "", button: Int = 0) {
-        let action: HvfPointerAction = button == 1 ? .rightRelease : button == 2 ? .middleRelease : .release
+        let action: HvfPointerAction = switch button {
+        case 1: .rightRelease
+        case 2: .middleRelease
+        case 3: .backRelease
+        case 4: .forwardRelease
+        default: .release
+        }
         sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
     }
 
@@ -409,6 +415,15 @@ final class HvfEngineSession: ObservableObject {
         guard guestMiddleButton else { return "no-middle-button" }
         return sendPointerAction(.middlePress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop,
                                  modifiers: modifiers)
+    }
+
+    /// Only for an agent that takes them (`guestXButtons`): a mouse's back (3) and forward (4) buttons, as AppKit
+    /// numbers them.
+    @discardableResult func sendPointerXPress(button: Int, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
+                                              crop: CGRect? = nil, modifiers: String = "") -> String {
+        guard guestXButtons, button == 3 || button == 4 else { return "no-x-button" }
+        return sendPointerAction(button == 3 ? .backPress : .forwardPress, location: location, viewSize: viewSize,
+                                 imageSize: imageSize, crop: crop, modifiers: modifiers)
     }
 
     /// Whether a press outcome went to a route: queued for the agent or written to input.ctl. Only such a press gets

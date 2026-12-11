@@ -306,6 +306,12 @@ function Get-InputCapabilities([string]$Request) {
             $middle = @('middlepress:0x0', 'middlerelease:0x0', 'middleclick:0x0', 'releaseall:0x0' | ForEach-Object { [BridgeVM.BvUnicodeInput]::BuildPointer($_) | ForEach-Object { $_.Data.Mouse.Flags } }) -join ','
             if ($middle -ceq '32801,32833,32801,32833,32853') { $keySupport += "`nBVINPUT_POINTER $Request MIDDLE" }
         } catch { }
+        # Back and forward buttons (XBUTTON1, XBUTTON2 in mouseData).
+        try {
+            $xbuttons = @('backpress:0x0', 'backrelease:0x0', 'forwardpress:0x0', 'forwardrelease:0x0' | ForEach-Object {
+                [BridgeVM.BvUnicodeInput]::BuildPointer($_) | ForEach-Object { '{0}/{1}' -f $_.Data.Mouse.Flags, $_.Data.Mouse.MouseData } }) -join ','
+            if ($xbuttons -ceq '32897/1,33025/1,32897/2,33025/2') { $keySupport += "`nBVINPUT_POINTER $Request XBUTTONS" }
+        } catch { }
         # The text caret query (CARET, Get-BvCaret), once its helper compiled.
         try { if (Initialize-BvCaret) { $keySupport += "`nBVINPUT_TEXT $Request CARET" } } catch { }
         # Queued committed-text dispatch is optional; older hosts ignore the marker.
