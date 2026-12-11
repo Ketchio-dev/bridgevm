@@ -8,6 +8,7 @@ final class HvfSessionRunLog {
     private var stream = BvAgentEvent.Stream()
     private var backlogEnd: UInt64?
     private var resumePending = false
+    private var serviceBoot: Int?
 
     func beginBacklog(at url: URL) {
         backlogEnd = TailOffsetReader.size(of: url)
@@ -18,6 +19,20 @@ final class HvfSessionRunLog {
     /// Once dispatched, that same batch completes replay and can release the pending resume.
     var readingBacklog: Bool { backlogEnd.map { reader.offset <= $0 } ?? false }
     var caughtUp: Bool { reader.offset >= (backlogEnd ?? 0) }
+
+    /// Several generations can share a run.log. Remember only the last service start
+    /// until the whole attachment snapshot has been observed, even across many polls.
+    func deferService(boot: Int) -> Bool {
+        guard resumePending else { return false }
+        serviceBoot = boot
+        return true
+    }
+
+    func takeService(boot: Int) -> Bool {
+        guard caughtUp, let serviceBoot else { return false }
+        self.serviceBoot = nil
+        return serviceBoot == boot
+    }
 
     func takeResume() -> Bool {
         guard resumePending, caughtUp else { return false }

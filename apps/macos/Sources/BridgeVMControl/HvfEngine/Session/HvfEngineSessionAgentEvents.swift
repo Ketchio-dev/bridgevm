@@ -17,6 +17,31 @@ extension HvfEngineSession {
         if events.count > 500 { events.removeFirst(events.count - 500) }
     }
 
+    func agentServiceStarted() {
+        serviceStarted = true
+        // An already-running guest agent can answer the initial probe with
+        // PONG instead of READY. The resident service still proves the link
+        // is usable; otherwise ordered input never starts on that boot.
+        if (connectionState == .booting || connectionState == .timedOut), ownedController?.failure == nil {
+            connectionState = .connected(host: "BRIDGEVM")
+        }
+        noteAgentServiceStarted()
+        // A guest reboot recreates the helper, whose display device starts at its default size
+        // and reads input.ctl from its end: poll() sends the window size again.
+        displayResize.deviceRestarted()
+        applyGuestHardwareCursorSetting()
+        applyGuestLinksSetting()
+        applyPrintSetting()
+        // Port forwards changed while Windows ran go again; a helper recreated since opened the start's
+        // rules, so what it said of a rule no longer set is stale (the VMM reports a kept rule's failure again).
+        if liveControlLines["BVNETFORWARD"] != nil { portForwardNotice.forwardsChanged() }
+        for verb in liveControlLines.keys.sorted() { sendCtl(liveControlLines[verb]!) }
+        extendGrownDisk()
+        sendDropsWaitingForWindows()
+        if let ownedController { ownedController.guestServiceReady() }
+        else { sendGracefulStopIfReady() }
+    }
+
     /// The control gate is per boot generation. After a guest reset record the next harness
     /// tails agent.ctl from its own start offset, so a line appended before that generation's
     /// `BVAGENT SERVICE start` can be skipped (AGENTS.md, guest agent). `BVAGENT re-READY` restarts only
@@ -30,28 +55,7 @@ extension HvfEngineSession {
                 connectionState = .connected(host: host)
             }
         case .serviceStart:
-            serviceStarted = true
-            // An already-running guest agent can answer the initial probe with
-            // PONG instead of READY. The resident service still proves the link
-            // is usable; otherwise ordered input never starts on that boot.
-            if (connectionState == .booting || connectionState == .timedOut), ownedController?.failure == nil {
-                connectionState = .connected(host: "BRIDGEVM")
-            }
-            noteAgentServiceStarted()
-            // A guest reboot recreates the helper, whose display device starts at its default size
-            // and reads input.ctl from its end: poll() sends the window size again.
-            displayResize.deviceRestarted()
-            applyGuestHardwareCursorSetting()
-            applyGuestLinksSetting()
-            applyPrintSetting()
-            // Port forwards changed while Windows ran go again; a helper recreated since opened the start's
-            // rules, so what it said of a rule no longer set is stale (the VMM reports a kept rule's failure again).
-            if liveControlLines["BVNETFORWARD"] != nil { portForwardNotice.forwardsChanged() }
-            for verb in liveControlLines.keys.sorted() { sendCtl(liveControlLines[verb]!) }
-            extendGrownDisk()
-            sendDropsWaitingForWindows()
-            if let ownedController { ownedController.guestServiceReady() }
-            else { sendGracefulStopIfReady() }
+            if !deferServiceUntilCaughtUp() { agentServiceStarted() }
         case let .unknown(line) where HvfGuestResetRecord.matches(line):
             serviceStarted = false
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale

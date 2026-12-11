@@ -229,6 +229,8 @@ final class HvfEngineSession: ObservableObject {
         runLog.beginBacklog(at: config.runLogURL)
     }
 
+    func deferServiceUntilCaughtUp() -> Bool { runLog.deferService(boot: guestBoot) }
+
     func startPolling() {
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
@@ -272,6 +274,7 @@ final class HvfEngineSession: ObservableObject {
         finishLegacyPaste(lines: lines)
         answerGuestCaret(lines: lines)
         for event in runLog.events(in: lines) { handle(event) }
+        if runLog.takeService(boot: guestBoot) { agentServiceStarted() }
         appWindows?.consume(lines)
         // Guest Tools from a boot in the attachment backlog is not the one running now.
         if let waiting = appWindowsPending, runLog.caughtUp, HvfAppWindowsController.canEnter(self) {
