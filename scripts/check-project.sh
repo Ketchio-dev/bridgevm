@@ -16,6 +16,10 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
 
+# Non-login checks can see Homebrew's rustup but not its cargo/rustc proxies.
+# Keep the caller's tools first, including in Python and shell subprocesses.
+export PATH="$PATH:/usr/sbin:/sbin:${CARGO_HOME:-$HOME/.cargo}/bin:/opt/homebrew/opt/rustup/bin"
+
 TOOLCHAIN="${BRIDGEVM_CHECK_TOOLCHAIN:-+1.97.0}"
 FAST=0
 [[ "${1:-}" == "--fast" ]] && FAST=1
