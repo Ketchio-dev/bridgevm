@@ -1,8 +1,15 @@
 import Darwin
 import Foundation
 
-/// Appends one already-framed control command. Callers retain creation and service admission.
-enum HvfControlFileAppend {
+/// File transport only. The session validates commands and admits them for this boot before calling.
+public enum HvfControlFileAppend {
+    public static func appendLine(_ line: String, to path: String) throws {
+        let files = FileManager.default
+        try? files.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        if !files.fileExists(atPath: path) { files.createFile(atPath: path, contents: nil) }
+        try append(Data((line + "\n").utf8), to: URL(fileURLWithPath: path))
+    }
+
     typealias Write = (Int32, UnsafeRawPointer?, Int) -> Int
 
     /// One checked write, without retrying a partial command. The dependency is the final write only.

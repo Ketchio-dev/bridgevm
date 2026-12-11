@@ -1,13 +1,19 @@
 import Foundation
 
-final class TailOffsetReader {
+public final class TailOffsetReader {
     private var cursor: HvfTailFileCursor
     private var accumulator = HvfTailLineAccumulator()
-    private(set) var bytesReadLastCall = 0
+    public private(set) var bytesReadLastCall = 0
     /// Where the next read starts: the end of what has been read.
-    var offset: UInt64 { cursor.offset }
-    init(startingAt offset: UInt64 = 0) { cursor = HvfTailFileCursor(startingAt: offset) }
-    func readNewLines(from url: URL) -> [String] {
+    public var offset: UInt64 { cursor.offset }
+    public init(startingAt offset: UInt64 = 0) { cursor = HvfTailFileCursor(startingAt: offset) }
+
+    /// Capture the boundary before sending a command or replaying an existing run.
+    public static func size(of url: URL) -> UInt64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.uint64Value
+    }
+
+    public func readNewLines(from url: URL) -> [String] {
         bytesReadLastCall = 0
         guard let handle = HvfTailFileCursor.openFile(url) else { return [] }
         defer { try? handle.close() }

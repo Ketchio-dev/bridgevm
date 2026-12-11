@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 final class InstallLineAccumulatorCompatibilityTests: XCTestCase {
     func testExactLimitAndOverflowAtSeparateNewline() {

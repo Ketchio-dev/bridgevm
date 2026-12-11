@@ -3,10 +3,17 @@ import Foundation
 
 /// One legacy channel identity until an explicit session lifecycle reset.
 /// The consumer may compact this inode, but a replacement is not the same channel.
-final class HvfLiveInputFile {
+public final class HvfLiveInputFile {
     private var handle: FileHandle?
     private var path: URL?
     private var identity: stat?
+
+    public init() {}
+
+    public func appendLine(_ line: String, in evidenceDirectory: String) throws {
+        let url = URL(fileURLWithPath: evidenceDirectory).appendingPathComponent("input.ctl")
+        try append(Data((line + "\n").utf8), to: url)
+    }
 
     func append(_ data: Data, to url: URL) throws {
         guard path == nil || path == url else { throw failure() }
@@ -42,7 +49,7 @@ final class HvfLiveInputFile {
         path = url
     }
 
-    func close() {
+    public func close() {
         try? handle?.close()
         handle = nil
         identity = nil

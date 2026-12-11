@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import BridgeVMRuntimeIO
 
 @MainActor
 final class HvfWindowsInstallProcess: HvfWindowsInstallProcessRunning {

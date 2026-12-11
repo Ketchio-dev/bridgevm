@@ -1,5 +1,5 @@
 import Foundation
-import BridgeVMWindowProtocol
+import BridgeVME2EContract
 
 final class E2EAdmissionFixture {
     let parent: URL, work: URL, lane: URL, library: URL, request: URL

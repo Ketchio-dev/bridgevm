@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import XCTest
 @testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 final class HvfControlFileAppendTests: XCTestCase {
     func testConcurrentOwnedShutdownRetainsBothCompleteCommands() throws {

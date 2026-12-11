@@ -1,4 +1,5 @@
 import Foundation
+import BridgeVMRuntimeIO
 import Combine
 import BridgeVMWindowProtocol
 
@@ -15,9 +16,8 @@ final class HvfWindowInventoryController: ObservableObject {
 
     init(session: HvfEngineSession) {
         self.session = session
-        logURL = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("run.log")
-        let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path)
-        reader = TailOffsetReader(startingAt: (attrs?[.size] as? NSNumber)?.uint64Value ?? 0)
+        logURL = session.config.runLogURL
+        reader = TailOffsetReader(startingAt: TailOffsetReader.size(of: logURL) ?? 0)
     }
 
     deinit { timer?.invalidate() }

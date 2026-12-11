@@ -1,4 +1,5 @@
 import Foundation
+import BridgeVMRuntimeIO
 import Combine
 
 /// One VM window's Windows apps: the list the guest last gave, asked again when the menu bar opens and the list is
@@ -69,7 +70,7 @@ final class HvfGuestStartAppsController: ObservableObject {
 
     func poll() {
         guard let session, let reader else { return }
-        let lines = reader.readNewLines(from: Self.logURL(session))
+        let lines = reader.readNewLines(from: session.config.runLogURL)
         let now = session.guestNow()
         if let result = pending?.consume(lines: lines, now: now) {
             pending = nil
@@ -91,14 +92,9 @@ final class HvfGuestStartAppsController: ObservableObject {
         endReadingIfIdle()
     }
 
-    private static func logURL(_ session: HvfEngineSession) -> URL {
-        URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("run.log")
-    }
-
     private func beginReading(_ session: HvfEngineSession) {
         guard reader == nil else { return }
-        let size = (try? FileManager.default.attributesOfItem(atPath: Self.logURL(session).path)[.size] as? NSNumber)?.uint64Value
-        reader = TailOffsetReader(startingAt: size ?? 0)
+        reader = TailOffsetReader(startingAt: TailOffsetReader.size(of: session.config.runLogURL) ?? 0)
         // The common modes include the menu's event tracking: the list fills in while the menu that asked is open.
         // A main run-loop timer fires on the main thread, so it reads at once (a Task would wait for the menu).
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in

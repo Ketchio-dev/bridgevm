@@ -1,5 +1,5 @@
 import Foundation
-import BridgeVMWindowProtocol
+import BridgeVME2EContract
 
 struct ProductWorkFixture {
     let parent: URL, work: URL, lane: URL

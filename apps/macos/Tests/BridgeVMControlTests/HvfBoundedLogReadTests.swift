@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 final class HvfBoundedLogReadTests: XCTestCase {
     private let limit = 1_048_576

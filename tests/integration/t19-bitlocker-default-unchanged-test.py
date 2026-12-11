@@ -86,7 +86,7 @@ class DefaultUnchangedTest(unittest.TestCase):
         for relative in ("scripts/live-gates/make-windows-import-product-e2e-request.py", "scripts/live-gates/windows-product-e2e-manifest.py",
                          "scripts/live-gates/run-windows-product-e2e-tier.sh", "scripts/live-gates/run-windows-import-product-e2e-tier.sh",
                          "scripts/live-gates/write-windows-product-e2e-receipt.py", "scripts/live-gates/product_e2e_private_lane.py",
-                         "apps/macos/Sources/BridgeVMWindowProtocol/ProductE2EWorkBoundary.swift",
+                         "apps/macos/Sources/BridgeVME2EContract/ProductE2EWorkBoundary.swift",
                          "apps/macos/Sources/BridgeVMProductE2E/T17ProductRunner.swift",
                          "apps/macos/Sources/BridgeVMProductE2E/T17GuestJourney.swift"):
             with self.subTest(relative):

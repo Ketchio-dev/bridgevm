@@ -11,23 +11,25 @@ let package = Package(
         .executable(name: "BridgeVMProductE2E", targets: ["BridgeVMProductE2E"]),
     ],
     targets: [
+        .target(name: "BridgeVME2EContract"),
+        .target(name: "BridgeVMRuntimeIO"),
         .target(name: "BridgeVMWindowProtocol"),
         .executableTarget(
             name: "BridgeVMControl",
-            dependencies: ["BridgeVMWindowProtocol"],
+            dependencies: ["BridgeVME2EContract", "BridgeVMRuntimeIO", "BridgeVMWindowProtocol"],
             path: "Sources/BridgeVMControl",
             resources: [
                 .copy("Resources/windows-boot-seed-vars.fd.gz"),
                 .copy("Resources/secureboot-microsoft-windows-transition-aarch64-v1.6.5.json")
             ]
         ),
-        .executableTarget(name: "BridgeVMProductE2E", dependencies: ["BridgeVMWindowProtocol"], path: "Sources/BridgeVMProductE2E"),
+        .executableTarget(name: "BridgeVMProductE2E", dependencies: ["BridgeVME2EContract"]),
         .testTarget(
             name: "BridgeVMControlTests",
-            dependencies: ["BridgeVMControl", "BridgeVMWindowProtocol"],
+            dependencies: ["BridgeVMControl", "BridgeVME2EContract", "BridgeVMRuntimeIO", "BridgeVMWindowProtocol"],
             path: "Tests/BridgeVMControlTests"
         ),
         .testTarget(name: "BridgeVMAppUIHostTests", dependencies: ["BridgeVMControl"]),
-        .testTarget(name: "BridgeVMProductE2ETests", dependencies: ["BridgeVMProductE2E"], path: "Tests/BridgeVMProductE2ETests")
+        .testTarget(name: "BridgeVMProductE2ETests", dependencies: ["BridgeVMProductE2E", "BridgeVME2EContract"])
     ]
 )

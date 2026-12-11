@@ -1,4 +1,5 @@
 import Foundation
+import BridgeVMRuntimeIO
 import SwiftUI
 
 /// One-click install of a Microsoft-signed driver for the 1AF4:1050 virtio-gpu (`Driver`): the Red Hat
@@ -177,8 +178,8 @@ enum HvfDisplayDriverInstall {
         case let .failure(error): return (error.message, -1)
         }
         guard agentReady(session) else { return (HvfAgentServiceGate.serviceNotStartedMessage, -1) }
-        let log = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("run.log")
-        let offset = ((try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        let log = session.config.runLogURL
+        let offset = TailOffsetReader.size(of: log) ?? 0
         let reader = HvfCommandReplyReader(command: normalized, offset: offset)
         guard session.sendCtl(normalized) else {
             NSLog("Guest command: couldn’t write to the control file %@", session.config.ctlFilePath)

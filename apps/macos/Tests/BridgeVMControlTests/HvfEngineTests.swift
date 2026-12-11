@@ -1,5 +1,6 @@
 import XCTest
 @testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 final class HvfEngineConfigTests: XCTestCase {
     func testReadinessSeparatesLaunchAndReleaseBlockers() throws {

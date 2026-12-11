@@ -1,5 +1,5 @@
 import Foundation
-import BridgeVMWindowProtocol
+import BridgeVME2EContract
 
 struct BridgeVMControlLaunchOptions: Equatable {
     let e2eLibraryRoot: URL?
