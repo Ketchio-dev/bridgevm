@@ -58,10 +58,7 @@ final class HvfWindowInventoryController: ObservableObject {
             return
         }
         let lines = reader.readNewLines(from: logURL)
-        if lines.contains(where: {
-            $0.hasPrefix("BVAGENT READY ") || $0.hasPrefix("BVAGENT re-READY ")
-                || $0.hasPrefix("BVAGENT SERVICE start") || HvfGuestResetRecord.matches($0)
-        }) {
+        if lines.contains(where: { GuestWindowWire.agentRestarted($0) || HvfGuestResetRecord.matches($0) }) {
             invalidate(Self.restarted)
             return
         }

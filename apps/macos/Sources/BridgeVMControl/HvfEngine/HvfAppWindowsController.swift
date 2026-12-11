@@ -1,17 +1,10 @@
 import Combine
 import CoreGraphics
 import Foundation
+import BridgeVMWindowProtocol
 #if canImport(AppKit)
 import AppKit
 #endif
-
-/// What the user did to an App Windows Mac window; the controller sends the guest verb (HvfAppWindows.verb).
-enum HvfAppWindowAction: Equatable {
-    case becameKey, close, miniaturize, deminiaturize
-    /// The Mac moved or resized the window (Window › Center, a window manager) and the move settled: its frame, in
-    /// screen points.
-    case moved(CGRect)
-}
 
 /// One Mac window showing one guest window. Its close button only reports `.close`; it closes when told.
 @MainActor
@@ -124,7 +117,7 @@ final class HvfAppWindowsController {
         if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
         session.displayViewResized(to: desktop.points, scale: desktop.backingScale, settled: true)
         session.sendCtl(shellBar)
-        session.sendCtl(HvfAppWindows.watchOn)
+        session.sendCtl(GuestWindowWire.watchOn)
         showVMWindow(false)
         #if canImport(AppKit)
         // On the next turn, once the VM window's sheet has closed and the window hid (hideForAppWindows): made in this
@@ -185,8 +178,8 @@ final class HvfAppWindowsController {
             // A move still held behind typed text is in this desktop's pixels, not the VM window's.
             session.inputDriver.dropAfterInput { $0.hasPrefix("WINBOUNDS ") }
             if session.serviceStarted {
-                session.sendCtl(HvfAppWindows.shellBarShow)
-                session.sendCtl(HvfAppWindows.watchOff)
+                session.sendCtl(GuestWindowWire.shellBarShow)
+                session.sendCtl(GuestWindowWire.watchOff)
             }
         }
         for window in macWindows.values { window.close() }
@@ -211,18 +204,18 @@ final class HvfAppWindowsController {
     /// The session's run.log lines of one poll.
     func consume(_ lines: [String]) {
         guard isActive, let session else { return }
-        if lines.contains(where: HvfAppWindows.agentRestarted) { setUpRestartedAgent(); return }
-        if lines.contains(where: HvfAppWindows.watchStarted) { watchSeen = true }
-        for id in lines.compactMap(HvfAppWindows.boundsAnswered) { macWindows[id]?.windowsAnswered() }
+        if lines.contains(where: GuestWindowWire.agentRestarted) { setUpRestartedAgent(); return }
+        if lines.contains(where: GuestWindowWire.watchStarted) { watchSeen = true }
+        for id in lines.compactMap(GuestWindowWire.boundsAnswered) { macWindows[id]?.windowsAnswered() }
         let now = session.guestNow()
         // In run.log's order: the agent reads a move's frame as it writes the notice, so a move before the list's
         // reply is older than the list, and one after it newer.
         var from = 0
-        for (index, line) in lines.enumerated() where HvfAppWindows.isChangedNotice(line) {
+        for (index, line) in lines.enumerated() where GuestWindowWire.isChangedNotice(line) {
             guard listed(lines[from..<index], now: now) else { return }
             from = index + 1
             watchSeen = true
-            if !move(HvfAppWindows.moves(in: line)) { listAgain = true }
+            if !move(GuestWindowWire.moves(in: line)) { listAgain = true }
         }
         guard listed(lines[from...], now: now) else { return }
         if pending == nil, listAgain || (!watchSeen && now >= nextFallback) { requestList() }
@@ -312,7 +305,7 @@ final class HvfAppWindowsController {
         requestList()
     }
 
-    private var shellBar: String { showsTaskbar ? HvfAppWindows.shellBarShow : HvfAppWindows.shellBarHide }
+    private var shellBar: String { showsTaskbar ? GuestWindowWire.shellBarShow : GuestWindowWire.shellBarHide }
 
     /// Guest Tools started again in the same Windows (an update, a crash): the new agent shows the taskbar again (its
     /// restore marker) and watches no windows, and a list asked of the old one gets no answer. The Mac windows stay.
@@ -321,7 +314,7 @@ final class HvfAppWindowsController {
         pending = nil
         watchSeen = false
         session.sendCtl(shellBar)
-        session.sendCtl(HvfAppWindows.watchOn)
+        session.sendCtl(GuestWindowWire.watchOn)
         requestList()
     }
 

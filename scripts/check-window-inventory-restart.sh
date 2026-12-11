@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP="$(mktemp -d "${TMPDIR:-/tmp}/bridgevm-check.XXXXXX")"; trap 'rm -rf "$TEMP"' EXIT
 PROTOCOL="$ROOT/apps/macos/Sources/BridgeVMWindowProtocol"
 swiftc -emit-module -emit-library -module-name BridgeVMWindowProtocol \
-  "$PROTOCOL/GuestWindowRecord.swift" "$PROTOCOL/HvfGuestWindowValidation.swift" \
+  "$PROTOCOL/"*.swift \
   -emit-module-path "$TEMP/BridgeVMWindowProtocol.swiftmodule" -o "$TEMP/libBridgeVMWindowProtocol.dylib"
 swiftc -parse-as-library -I "$TEMP" -L "$TEMP" -lBridgeVMWindowProtocol \
   -Xlinker -rpath -Xlinker "$TEMP" \

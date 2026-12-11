@@ -43,6 +43,9 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
         try "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n".write(
             to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
         let session = HvfEngineSession(config: config, repoRoot: root) { _ in true }
+        // Attach polls immediately. Use the same clock for that first check and the simulated low space.
+        session.ownedStartNow = { 0 }
+        session.freeSpace = { _ in HvfLowSpaceNotice.threshold }
         XCTAssertTrue(session.attachToRunningVM())
         session.timer?.invalidate()
         session.timer = nil // no poll reads this Mac's free space over the notice set below
@@ -57,7 +60,7 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
             while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         }
         func showLowSpace() {
-            session.lowSpaceNotice.refresh(now: 1_000_000, running: true, disk: { root },
+            session.lowSpaceNotice.refresh(now: HvfLowSpaceNotice.interval, running: true, disk: { root },
                                            available: { _ in 1_000_000_000 })
         }
 
