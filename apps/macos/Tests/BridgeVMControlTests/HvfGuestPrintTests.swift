@@ -413,7 +413,7 @@ final class HvfGuestPrintTests: XCTestCase {
         let log = URL(fileURLWithPath: session.config.evidenceDir).appendingPathComponent("run.log")
         let refused = Data("BVPRINT refused reason=short bytes=3000\n".utf8)
         try refused.write(to: log)
-        session.runLogBacklogEnd = UInt64(refused.count)
+        session.beginRunLogBacklog()
         session.poll()
         XCTAssertNil(session.printNotice.shown, "the app that saw it happen said so")
         let handle = try FileHandle(forWritingTo: log)

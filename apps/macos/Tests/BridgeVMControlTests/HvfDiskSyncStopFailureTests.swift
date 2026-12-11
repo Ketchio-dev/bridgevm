@@ -99,6 +99,26 @@ final class HvfDiskSyncStopFailureTests: XCTestCase {
         XCTAssertEqual(session.guiStartFailureText, "Windows stopped unexpectedly, so wait a moment before starting it again.")
     }
 
+    /// The final drain continues a command opened by a regular poll. Only diagnostics outside
+    /// the guest command should survive; starting a second parser would report a false save failure.
+    @MainActor
+    func testStopContinuesTheOpenCommandBeforeReadingHostDiagnostics() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture()
+        defer { f.clean() }
+        let session = HvfEngineSession(config: f.base.config, repoRoot: f.base.root) { _ in false }
+        let log = session.config.runLogURL
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("BVAGENT CMD guest-program exit=0\n".utf8).write(to: log)
+        session.poll()
+        let file = try FileHandle(forWritingTo: log)
+        try file.seekToEnd()
+        try file.write(contentsOf: Data("BVSTORAGE final-save-failed\nBVAGENT END guest-program\nBVSTORAGE durability-failed\n".utf8))
+        try file.close()
+        session.markStopped()
+        XCTAssertFalse(session.diskSyncNotice.finalSaveFailed)
+        XCTAssertTrue(session.diskSyncNotice.isVisible)
+    }
+
     @MainActor
     func testStopDrainsPastAChunkWithoutACompleteLine() throws {
         let f = try HvfOwnedRuntimeControllerTests.Fixture()

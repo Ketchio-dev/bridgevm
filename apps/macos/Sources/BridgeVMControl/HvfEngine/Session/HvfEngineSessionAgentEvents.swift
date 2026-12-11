@@ -1,6 +1,22 @@
 import Foundation
+import BridgeVMWindowProtocol
 
 extension HvfEngineSession {
+    func append(_ event: BvAgentEvent) {
+        shareRootNotice.consume(event)
+        diskSyncNotice.consume(event)
+        bootFailureNotice.consume(event)
+        agentUpdateNotice.consume(event)
+        fileDrops.consume(event)
+        clipboardImageNotice.consume(event)
+        agentSilenceNotice.consume(event)
+        // Measured live: with App Windows' lines in it, a dragged window's moves re-rendered every view of this VM (the
+        // library, its menus) dozens of times a second and pushed Guest Tools' messages out of the feed.
+        if appWindows?.isActive == true, case let .unknown(line) = event, GuestWindowWire.isTraffic(line) { return }
+        events.append(HvfGuestLinks.feedEvent(event))
+        if events.count > 500 { events.removeFirst(events.count - 500) }
+    }
+
     /// The control gate is per boot generation. After a guest reset record the next harness
     /// tails agent.ctl from its own start offset, so a line appended before that generation's
     /// `BVAGENT SERVICE start` can be skipped (AGENTS.md, guest agent). `BVAGENT re-READY` restarts only
