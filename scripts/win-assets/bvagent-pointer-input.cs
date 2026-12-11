@@ -75,6 +75,11 @@ namespace BridgeVM {
                 case "rightrelease": return new Input[] { MouseEvent(x, y, 0x8011) };
                 case "middlepress": return new Input[] { MouseEvent(x, y, 0x8021) };
                 case "middlerelease": return new Input[] { MouseEvent(x, y, 0x8041) };
+                // A mouse's back and forward buttons. releaseall leaves them: a browser goes back at the release.
+                case "backpress": return new Input[] { XButton(x, y, 0x8081, 1) };
+                case "backrelease": return new Input[] { XButton(x, y, 0x8101, 1) };
+                case "forwardpress": return new Input[] { XButton(x, y, 0x8081, 2) };
+                case "forwardrelease": return new Input[] { XButton(x, y, 0x8101, 2) };
                 case "click": down = 0x8003; up = 0x8005; break;
                 case "rightclick": down = 0x8009; up = 0x8011; break;
                 case "middleclick": down = 0x8021; up = 0x8041; break;
@@ -97,6 +102,12 @@ namespace BridgeVM {
             uint inserted = send(inputs);
             RequireComplete(inserted, (uint)inputs.Length);
             return inserted;
+        }
+        // MOUSEEVENTF_XDOWN 0x80 and XUP 0x100 name their button in mouseData: XBUTTON1 (back) 1, XBUTTON2 (forward) 2.
+        private static Input XButton(int x, int y, uint flags, uint button) {
+            Input input = MouseEvent(x, y, flags);
+            input.Data.Mouse.MouseData = button;
+            return input;
         }
         private static Input Wheel(uint flags, int units) {
             Input wheel = MouseEvent(0, 0, flags);

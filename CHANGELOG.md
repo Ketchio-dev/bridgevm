@@ -41,6 +41,10 @@ All notable changes to BridgeVM are documented in this file.
   panel at the bottom of the screen says how to open Start or show the Windows
   desktop. An app window moved on the Mac, by Window › Center, Move & Resize
   or a window manager, moves in Windows too. Not yet release-verified.
+- A mouse's back and forward buttons now reach Windows: Explorer and other
+  apps go back and forward with them, as on a Windows PC. This needs
+  Guest Tools from this build; with older Guest Tools the buttons do nothing
+  in Windows, as before.
 - In App Windows, **Virtual Machine › Show Windows Taskbar**, also in the
   Dock menu, shows the Windows taskbar at the bottom of the Mac screen, with
   its tray icons and their menus, and gives maximized windows the space above

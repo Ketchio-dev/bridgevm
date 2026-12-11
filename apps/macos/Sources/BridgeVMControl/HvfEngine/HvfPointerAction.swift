@@ -1,9 +1,11 @@
 #if canImport(AppKit)
 /// A pointer button or motion action; the raw value is the legacy `POINTER` verb. The VMM's HID path has
-/// no middle button, so `middlePress` goes only to an agent that takes it.
+/// no middle, back or forward button, so those go only to an agent that takes them.
 enum HvfPointerAction: String {
     case click, press, move, release, rightClick = "right-click", rightPress = "right-press", middlePress = "middle-press"
     case rightRelease = "right-release", middleRelease = "middle-release"
+    case backPress = "back-press", backRelease = "back-release", forwardPress = "forward-press"
+    case forwardRelease = "forward-release"
 
     /// The verb the ordered input route uses for this action.
     var orderedVerb: String { rawValue.replacingOccurrences(of: "-", with: "") }
@@ -11,14 +13,14 @@ enum HvfPointerAction: String {
     // The legacy HID route releases its complete button bitmap.
     var legacyVerb: String {
         switch self {
-        case .rightRelease, .middleRelease: return "release"
+        case .rightRelease, .middleRelease, .backRelease, .forwardRelease: return "release"
         default: return rawValue
         }
     }
 
     var releasesButton: Bool {
         switch self {
-        case .release, .rightRelease, .middleRelease: true
+        case .release, .rightRelease, .middleRelease, .backRelease, .forwardRelease: true
         default: false
         }
     }
@@ -27,8 +29,8 @@ enum HvfPointerAction: String {
     /// invalidates a legacy clipboard paste still aimed at the previous target.
     var mayMoveGuestFocus: Bool {
         switch self {
-        case .click, .press, .rightClick, .rightPress, .middlePress: true
-        case .move, .release, .rightRelease, .middleRelease: false
+        case .click, .press, .rightClick, .rightPress, .middlePress, .backPress, .forwardPress: true
+        case .move, .release, .rightRelease, .middleRelease, .backRelease, .forwardRelease: false
         }
     }
 }

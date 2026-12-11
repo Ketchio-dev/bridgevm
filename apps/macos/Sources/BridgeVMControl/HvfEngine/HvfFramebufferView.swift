@@ -387,29 +387,39 @@ final class FBLayerView: HvfFramebufferTextInput {
         releasePointer(with: event, button: 1)
     }
 
-    /// The middle button (2) reaches an agent that takes it; other buttons, and every button without it, stay
-    /// with the Mac.
+    /// The middle button (2) reaches an agent that takes it, and so do a mouse's back (3) and forward (4) buttons;
+    /// other buttons, and every button without such an agent, stay with the Mac.
     override func otherMouseDown(with event: NSEvent) {
         cancelModifierTap()
-        guard event.buttonNumber == 2, let session, hasGuestSize, session.guestMiddleButton else {
-            return super.otherMouseDown(with: event)
-        }
+        guard guestTakes(event), let session, hasGuestSize else { return super.otherMouseDown(with: event) }
         settleCompositionForClick()
         window?.makeFirstResponder(self)
         pointerMoves.reset()
-        let outcome = session.sendPointerMiddlePress(location: point(event), viewSize: bounds.size, imageSize: guestSize,
-                                                     crop: crop, modifiers: guestModifiers(event))
-        armRelease(after: outcome, at: point(event), button: 2)
+        let button = event.buttonNumber, location = point(event), modifiers = guestModifiers(event)
+        let outcome = button == 2
+            ? session.sendPointerMiddlePress(location: location, viewSize: bounds.size, imageSize: guestSize,
+                                             crop: crop, modifiers: modifiers)
+            : session.sendPointerXPress(button: button, location: location, viewSize: bounds.size,
+                                        imageSize: guestSize, crop: crop, modifiers: modifiers)
+        armRelease(after: outcome, at: location, button: button)
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        guard event.buttonNumber == 2, session?.guestMiddleButton == true else { return super.otherMouseUp(with: event) }
-        releasePointer(with: event, button: 2)
+        guard guestTakes(event) else { return super.otherMouseUp(with: event) }
+        releasePointer(with: event, button: event.buttonNumber)
     }
 
     override func otherMouseDragged(with event: NSEvent) {
-        guard event.buttonNumber == 2, session?.guestMiddleButton == true else { return super.otherMouseDragged(with: event) }
+        guard guestTakes(event) else { return super.otherMouseDragged(with: event) }
         mouseDragged(with: event)
+    }
+
+    private func guestTakes(_ event: NSEvent) -> Bool {
+        switch event.buttonNumber {
+        case 2: session?.guestMiddleButton == true
+        case 3, 4: session?.guestXButtons == true
+        default: false
+        }
     }
 
     /// The guest modifiers held for a button or scroll event, mapped as keys are (HvfHostKeyMapping.pointerModifiers).

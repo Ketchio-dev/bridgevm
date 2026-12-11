@@ -65,13 +65,14 @@ extension HvfOrderedInputQueue {
         }
 
         /// A held key's release (`up:<action>`, HvfModifierChord.up) or a button's (`release`, `releaseall`,
-        /// `rightrelease`, `middlerelease`).
+        /// `rightrelease`, `middlerelease`, `backrelease`, `forwardrelease`).
         var isRelease: Bool {
             switch self {
             case let .key(value): return value.hasPrefix(HvfModifierChord.up)
             case let .pointer(value):
                 let verb = String(value.prefix { $0 != ":" })
-                return ["release", "releaseall", "rightrelease", "middlerelease"].contains(verb)
+                return ["release", "releaseall", "rightrelease", "middlerelease", "backrelease", "forwardrelease"]
+                    .contains(verb)
             case .text: return false
             }
         }
