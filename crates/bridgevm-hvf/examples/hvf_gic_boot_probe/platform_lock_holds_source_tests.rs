@@ -5,6 +5,9 @@
 fn runtime() -> String {
     [
         include_str!("probe_runtime.rs"),
+        include_str!("probe_runtime/generation_start.rs"),
+        include_str!("probe_runtime/cpu0.rs"),
+        include_str!("probe_runtime/cpu0_mmio.rs"),
         include_str!("probe_runtime/automation_tick.rs"),
         include_str!("probe_runtime/input_prepare.rs"),
         include_str!("probe_runtime/automation_stop.rs"),
