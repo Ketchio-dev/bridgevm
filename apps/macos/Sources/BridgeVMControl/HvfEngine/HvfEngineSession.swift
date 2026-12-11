@@ -1,4 +1,5 @@
 import Foundation
+import BridgeVMRuntimeIO
 import Combine
 import BridgeVMWindowProtocol
 #if os(macOS)
@@ -179,8 +180,7 @@ final class HvfEngineSession: ObservableObject {
         didSet {
             guard (appWindows == nil) != (runLogWatch == nil) else { return }
             runLogWatch?.cancel()
-            let path = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log").path
-            runLogWatch = appWindows == nil ? nil : HvfRunLogWatch(path: path) { [weak self] in
+            runLogWatch = appWindows == nil ? nil : HvfRunLogWatch(path: config.runLogURL.path) { [weak self] in
                 if let self, self.timer != nil { self.poll() }
             }
         }
@@ -316,14 +316,8 @@ final class HvfEngineSession: ObservableObject {
             append(.unknown("control command refused: guest service has not started"))
             return false
         }
-        let path = config.ctlFilePath
-        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        guard let data = "\(cleaned)\n".data(using: .utf8) else { return false }
         do {
-            try HvfControlFileAppend.append(data, to: URL(fileURLWithPath: path))
+            try HvfControlFileAppend.appendLine(cleaned, to: config.ctlFilePath)
         } catch {
             append(.unknown("control command write failed: \(error.localizedDescription)"))
             return false
@@ -545,10 +539,8 @@ final class HvfEngineSession: ObservableObject {
     }
 
     private func writeLiveInput(_ line: String) -> Bool {
-        let path = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("input.ctl")
-        guard let data = "\(line)\n".data(using: .utf8) else { return false }
         do {
-            try liveInputFile.append(data, to: path)
+            try liveInputFile.appendLine(line, in: config.evidenceDir)
             liveInputWriteFailureReported = false
             return true
         } catch {
@@ -578,8 +570,7 @@ final class HvfEngineSession: ObservableObject {
     func poll() {
         defer { updateSleepPrevention() }
         if guiStartCleanupOnly { pollGUIStartCleanup(); return }
-        let logURL = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log")
-        let lines = tailReader.readNewLines(from: logURL)
+        let lines = tailReader.readNewLines(from: config.runLogURL)
         finishLegacyPaste(lines: lines)
         answerGuestCaret(lines: lines)
         for event in agentEvents.parse(lines) {
@@ -674,7 +665,7 @@ final class HvfEngineSession: ObservableObject {
         // final diagnostics before cancelling polling, including a final-save failure.
         // Owned cleanup has reaped the helper; legacy callers also observed exit. Cap at
         // 64 one-MiB reads anyway so an unexpected external appender cannot spin this actor.
-        let logURL = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log")
+        let logURL = config.runLogURL
         for _ in 0..<64 {
             let lines = tailReader.readNewLines(from: logURL)
             for event in agentEvents.parse(lines) { diskSyncNotice.consume(event) }
@@ -862,8 +853,7 @@ extension HvfEngineSession {
     /// An attaching app reads the helper's run.log from its start: what it holds so far happened before
     /// (an old print refusal is not said again), and a VM the earlier app left paused runs again once it is read.
     func beginRunLogBacklog() {
-        let log = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("run.log").path
-        runLogBacklogEnd = (try? FileManager.default.attributesOfItem(atPath: log)[.size] as? NSNumber)?.uint64Value
+        runLogBacklogEnd = TailOffsetReader.size(of: config.runLogURL)
         resumesAfterRunLogBacklog = true
     }
 

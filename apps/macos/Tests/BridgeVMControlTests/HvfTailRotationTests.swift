@@ -5,7 +5,7 @@ import Darwin
 #else
 import Glibc
 #endif
-@testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 final class HvfTailRotationTests: XCTestCase {
     func testLargerReplacementDoesNotJoinStalePartialOrSkipNewPrefix() throws {

@@ -10,6 +10,7 @@ struct HvfEngineConfig: Equatable {
     var targetDiskPath: String
     var uefiVarsPath: String
     var evidenceDir: String
+    var runLogURL: URL { URL(fileURLWithPath: evidenceDir).appendingPathComponent("run.log") }
     /// Per-boot diagnostic watchdog. `nil` is the normal app mode: the VM stays
     /// alive until the guest or user requests shutdown.
     var watchdogMs: Int?

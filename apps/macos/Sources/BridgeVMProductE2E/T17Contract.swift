@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import BridgeVMWindowProtocol
+import BridgeVME2EContract
 
 struct T17Blocker: Error, Equatable {
     let code: String

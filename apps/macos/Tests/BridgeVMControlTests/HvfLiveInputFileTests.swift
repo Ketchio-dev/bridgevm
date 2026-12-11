@@ -1,6 +1,7 @@
 import Darwin
 import XCTest
 @testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 @MainActor
 final class HvfLiveInputFileTests: XCTestCase {

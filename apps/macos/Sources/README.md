@@ -18,9 +18,15 @@ historical; it stays because it prefixes the app's resource bundle
     the app;
   - `AppUIHost*`: a DEBUG-only UI host (`BRIDGEVM_APP_UI_HOST`) for the UI
     contract tests; a release build with that flag does not compile.
-- `BridgeVMWindowProtocol/` is a small library shared by the app and the
-  product end-to-end helper: the guest `WIN` record grammar, window validation
-  and the product end-to-end work boundary.
+- `BridgeVMWindowProtocol/` parses guest window rows, changes and replies.
+  `BridgeVMControl` decides which windows to show and owns the AppKit windows.
+- `BridgeVMRuntimeIO/` owns file and pipe framing, log cursors, change
+  notifications and control writes. It has no app dependency. The app decides
+  when a command is allowed; the transport never starts a VM or retries a
+  partial command.
+- `BridgeVME2EContract/` validates the isolated work directories and request
+  keys shared by the app and the end-to-end driver. The driver does not depend
+  on the window protocol or runtime I/O.
 - `BridgeVMProductE2E/` is the product end-to-end driver (T17/T19/A9 lanes). The
   packager installs it inside the app as a separate helper app; it drives the
   real app through Accessibility and is not a user-facing feature.

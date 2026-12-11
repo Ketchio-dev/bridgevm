@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import BridgeVMControl
+@testable import BridgeVMRuntimeIO
 
 final class HvfTailLineAccumulatorTests: XCTestCase {
     func testNewlineFreeInputRemainsBoundedAcrossSixteenPolls() {
@@ -18,6 +18,13 @@ final class HvfTailLineAccumulatorTests: XCTestCase {
         XCTAssertEqual(reader.consume(Data(repeating: 120, count: HvfTailLineAccumulator.maximumLineBytes)), [])
         XCTAssertEqual(reader.consume(Data("xBVAGENT READY forged\nBVAGENT READY real\npartial".utf8)), ["BVAGENT READY real"])
         XCTAssertEqual(reader.consume(Data("-done\r\n".utf8)), ["partial-done"])
+    }
+
+    func testRunLogAndInstallerKeepTheirOwnDecodingRules() {
+        let bytes = Data("a\r\n\n".utf8) + Data([0xff, 10])
+        var log = HvfTailLineAccumulator()
+        XCTAssertEqual(log.consume(bytes), ["a", "", "\u{fffd}"])
+        XCTAssertEqual(LineAccumulator().append(bytes), ["a\r"])
     }
 
     func testExactlyMaximumLineRemainsIntact() {

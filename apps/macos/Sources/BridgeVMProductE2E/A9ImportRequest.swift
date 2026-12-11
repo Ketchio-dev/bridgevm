@@ -1,5 +1,5 @@
 import Foundation
-import BridgeVMWindowProtocol
+import BridgeVME2EContract
 struct A9ImportRequest: Decodable, Equatable, T17JourneyRequest {
     let schemaVersion: String
     let jobID: String
