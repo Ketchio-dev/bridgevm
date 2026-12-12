@@ -405,7 +405,10 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        guard guestTakes(event) else { return super.otherMouseUp(with: event) }
+        guard guestTakes(event) else {
+            pointerCapture.disarm(button: event.buttonNumber)
+            return super.otherMouseUp(with: event)
+        }
         releasePointer(with: event, button: event.buttonNumber)
     }
 

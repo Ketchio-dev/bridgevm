@@ -179,6 +179,39 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// No Back press reached Windows. Neither a physical up nor a later focus loss should navigate
+    /// when the ordered route comes back, even if the user held the button through recovery.
+    func testUninsertedBackPressCannotLeaveAReleaseArmedAfterFallback() throws {
+        for heldThroughRecovery in [false, true] {
+            try withOrderedDisplay(pointer: ["XBUTTONS"]) { view, session, fixture in
+                let now = session.hostNow()
+                session.hostNow = { now }
+                view.otherMouseDown(with: PointerEvent(button: 3))
+                let press = try XCTUnwrap(try fixture.commands().last)
+                let id = try XCTUnwrap(press.split(separator: " ").dropFirst().first)
+                try fixture.appendLog("BVAGENT CMD POINTERINPUT \(id) exit=1\n"
+                    + "BVINPUT_FAILED \(id) unicode-input-incomplete inserted=0 requested=1\n"
+                    + "BVAGENT END POINTERINPUT \(id)\n")
+                session.poll()
+                XCTAssertTrue(session.inputDriver.router.fallback)
+                if !heldThroughRecovery { view.otherMouseUp(with: PointerEvent(button: 3)) }
+                XCTAssertNil(try fixture.bytes(fixture.input))
+                negotiated = try fixture.commands().count
+                session.hostNow = { now.addingTimeInterval(2) }
+                session.poll()
+                XCTAssertTrue(session.guestXButtons)
+                if heldThroughRecovery { view.otherMouseUp(with: PointerEvent(button: 3)) }
+                view.windowResignedKey()
+                XCTAssertEqual(try deliver(fixture, session), [], "held through recovery: \(heldThroughRecovery)")
+
+                // A fresh press after recovery must still be released on focus loss.
+                view.otherMouseDown(with: PointerEvent(button: 3))
+                view.windowResignedKey()
+                XCTAssertEqual(try deliver(fixture, session), ["backpress:16384x16384", "backrelease:16384x16384"])
+            }
+        }
+    }
+
     /// An agent without the markers, and the VMM's HID path, get exactly what they got before.
     func testWithoutTheMarkersModifiersAreDroppedAndTheMiddleButtonStaysWithTheMac() throws {
         try withOrderedDisplay(pointer: ["SCROLL_UNITS"]) { view, session, fixture in

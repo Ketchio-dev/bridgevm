@@ -25,6 +25,16 @@ struct HvfRecoverableInputStream {
     /// The keys sent `down:` halves may have pressed in Windows and no `up:` has released (HvfPointerHeldState).
     var heldKeys: [String] { cleanup.held.keys }
 
+    /// A physical mouse-up can arrive before the press goes out or after a fallback dropped it.
+    /// Once cleanup takes over it supplies any necessary releases itself.
+    func hasPress(button: Int, verb: String) -> Bool {
+        guard state == .ready else { return false }
+        return cleanup.held.holds(button: button) || queued.contains { event in
+            guard case let .pointer(value) = event else { return false }
+            return value.hasPrefix(verb + ":")
+        }
+    }
+
     /// Sends that release (HvfPointerCleanup) ahead of anything else; the next polls report its outcome.
     mutating func releaseOwed(now: Date) { cleanup.begin(now: now) }
 

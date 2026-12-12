@@ -6,6 +6,9 @@ struct HvfPointerHeldState {
     private var location: String?
     private(set) var keys: [String] = []
     var release: String? { buttons == 0 ? nil : location.map { "releaseall:" + $0 } }
+    /// The bit positions match the Mac button numbers used for the press.
+    func holds(button: Int) -> Bool { buttons & (1 << button) != 0 }
+
     /// Lift only buttons we sent down. A spurious right up opens a Windows context menu.
     var releases: [HvfOrderedInputQueue.Event] {
         var events = keys.map { HvfOrderedInputQueue.Event.key(HvfModifierChord.up + $0) }
