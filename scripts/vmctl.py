@@ -52,21 +52,24 @@ class Guest:
         self.evidence = self.bundle / "logs/hvf"
         self.check()
 
-    def current(self):
+    def current(self, *, after_reply=False):
         value = native(self.options, "status", self.options.vm, query=True)
         sessions = [s for s in value["sessions"] if s["ownership"] == "owned"]
         if len(sessions) != 1 or sessions[0].get("configurationMatch") != "same":
             raise ControlError(f"{self.options.vm} isn't running in BridgeVM, or runs with settings changed since "
                                f"it started. Start it with: vmctl.py start {self.options.vm}")
         session = sessions[0]
+        # A queued command could run much later on Resume. Keep accepting already completed replies.
+        if self.options.command != "screenshot" and session.get("paused") and not after_reply:
+            raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
         if self.options.command != "screenshot" and session.get("connectionState") != "connected":
             raise ControlError("Guest agent is not connected yet; wait and query status.")
         process = session["ownedProcess"]
         os.kill(process["processID"], 0)
         return (value["appInstanceID"], process["token"], process["processID"])
 
-    def check(self):
-        if self.current() != self.identity:
+    def check(self, *, after_reply=False):
+        if self.current(after_reply=after_reply) != self.identity:
             raise ControlError("VM run changed; command was not retried.")
 
     def run(self, command, timeout=None, vmm=False, expected=None):
@@ -103,7 +106,7 @@ class Guest:
                 if finish < 0:
                     finish = result.find(end + b"\r\n", match.end())
                 if finish >= 0:
-                    self.check()
+                    self.check(after_reply=True)
                     output = result[match.end():finish].decode("utf-8", "replace")
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
             if len(result) > 8 * 1024 * 1024:

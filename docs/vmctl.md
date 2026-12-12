@@ -69,6 +69,10 @@ to the shared folder instead.
 Guest operations require one live app-owned own-HVF run whose saved
 configuration still matches. The tool checks the run identity before writing
 and after receiving a reply, and reads only new command-specific output.
+When the app reports a paused VM, the tool does not queue new guest commands,
+input or display changes. Choose **Resume** in BridgeVM first. You can still
+capture the last frame. Older apps do not report a pause; a pause after a
+command is sent does not cancel it.
 It uses the existing local `hvf.ctl` developer channel, not a new network
 listener. Start/stop retain the native CLI's ownership and cleanup behavior.
 This is a source-checkout developer tool, not an additional packaged app API.
