@@ -38,6 +38,32 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.session.lastOwnedExit?.status, 0)
     }
 
+    func testStatusDistinguishesAnAgentHelloFromTheCurrentBootsCommandService() async throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.owned.clean() }
+        f.owned.waitScript()
+        guard case .ownedLaunchAccepted = f.session.start(policy: .requireNew) else {
+            return XCTFail("Expected a harmless owned child")
+        }
+        func check(_ state: String, _ started: Bool) throws {
+            let value = try f.status()
+            XCTAssertEqual(value.connectionState, state)
+            let data = try NativeRuntimeCodec.encode(value)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["guestServiceStarted"] as? Bool, started)
+        }
+        f.session.handle(.ready(host: "WIN", tMs: 1))
+        try check("connected", false)
+        f.session.handle(.serviceStart(tMs: 3))
+        try check("connected", true)
+        f.session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        try check("booting", false)
+        f.session.handle(.serviceStart(tMs: 4))
+        try check("connected", true)
+        try f.owned.releaseChild()
+        try await f.owned.observeExit(f.session)
+    }
+
     func testPauseAndResumeReachCLIStatusWithoutChangingTheConnection() async throws {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.owned.clean() }

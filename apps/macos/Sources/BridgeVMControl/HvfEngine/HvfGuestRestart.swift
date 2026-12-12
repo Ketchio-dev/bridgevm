@@ -110,6 +110,12 @@ extension HvfEngineSession {
 
     /// A guest reset record, or the run starting or ending: the next boot is a different one.
     func guestBootChanged() {
+        // Close the gate before publishing the boot: App Windows leaves synchronously and must
+        // not send commands to the previous guest. PONG can start a service without a fresh READY.
+        serviceStarted = false
+        guestStartApps = false
+        lastHeartbeatDate = nil
+        lastHeartbeatAge = nil
         guestBoot += 1
         pauseEnded()
         agentSilenceNotice.reset()

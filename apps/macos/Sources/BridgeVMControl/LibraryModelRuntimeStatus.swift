@@ -18,6 +18,9 @@ extension LibraryModel {
             let session = record.session
             var status = session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
             if session.hasPendingRuntimeStart { status.pendingStart = true }
+            if status.ownership == .owned || status.ownership == .attachedObservation {
+                status.guestServiceStarted = session.serviceStarted
+            }
             // Skip disconnected drives before checking failures: that path can query Process.isRunning.
             if status.canReportPause, session.pause.holdsInput, !session.driveDisconnected,
                !session.hasPendingRuntimeMutation, session.runtimeFailureText == nil {

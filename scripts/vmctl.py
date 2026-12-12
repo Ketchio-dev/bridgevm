@@ -60,10 +60,11 @@ class Guest:
                                f"it started. Start it with: vmctl.py start {self.options.vm}")
         session = sessions[0]
         # A queued command could run much later on Resume. Keep accepting already completed replies.
-        if self.options.command != "screenshot" and session.get("paused") and not after_reply:
-            raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
-        if self.options.command != "screenshot" and session.get("connectionState") != "connected":
-            raise ControlError("Guest agent is not connected yet; wait and query status.")
+        if self.options.command != "screenshot" and not after_reply:
+            if session.get("paused"):
+                raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
+            if session.get("connectionState") != "connected" or session.get("guestServiceStarted") is False:
+                raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
         process = session["ownedProcess"]
         os.kill(process["processID"], 0)
         return (value["appInstanceID"], process["token"], process["processID"])

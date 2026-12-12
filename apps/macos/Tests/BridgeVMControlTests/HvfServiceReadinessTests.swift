@@ -30,12 +30,34 @@ final class HvfServiceReadinessTests: XCTestCase {
         XCTAssertTrue(commands.contains("INPUTCAPS "), "A live resident service must negotiate ordered input")
     }
 
+    func testRebootDropsTheOldConnectionHeartbeatAndStartMenuCapability() throws {
+        let session = try session()
+        session.handle(.ready(host: "WIN startapps", tMs: 1))
+        session.handle(.serviceStart(tMs: 2))
+        session.handle(.aliveHeartbeat(tMs: 3))
+        XCTAssertNil(HvfGuestStartApps.unavailableReason(session))
+        XCTAssertEqual(session.lastHeartbeatAge, 0)
+
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+        XCTAssertEqual(session.connectionState, .booting)
+        XCTAssertEqual(LibraryDashboardRuntimeState(session: session, observedRunning: true), .booting)
+        XCTAssertNil(session.lastHeartbeatDate)
+        XCTAssertNil(session.lastHeartbeatAge)
+        // A PONG-only next boot can start the service without a fresh READY advertisement.
+        session.handle(.serviceStart(tMs: 1))
+        XCTAssertEqual(session.connectionState, .connected(host: "BRIDGEVM"))
+        XCTAssertEqual(HvfGuestStartApps.unavailableReason(session), HvfGuestStartApps.agentTooOld)
+        session.handle(.unknown("BVAGENT re-READY host=WIN startapps t=2"))
+        XCTAssertNil(HvfGuestStartApps.unavailableReason(session))
+    }
+
     func testServicePreservesAdvertisedHostAndDoesNotReopenAStoppingSession() throws {
         let session = try session()
         session.handle(.ready(host: "BRIDGEVM startapps", tMs: 8000))
         session.handle(.serviceStart(tMs: 9000))
         XCTAssertEqual(session.connectionState, .connected(host: "BRIDGEVM startapps"))
         session.connectionState = .stopping
+        session.handle(.unknown(HvfGuestResetRecord.processRecreation))
         session.handle(.serviceStart(tMs: 10000))
         XCTAssertEqual(session.connectionState, .stopping)
     }

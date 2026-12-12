@@ -30,6 +30,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var pendingStart: Bool? = nil
     /// True while the session holds guest input for pause or resume; omitted otherwise and by older apps.
     var paused: Bool? = nil
+    /// Guest Tools reached the current boot's command service. Older apps omit this observation.
+    var guestServiceStarted: Bool? = nil
 
     var canReportPause: Bool {
         guard pendingStart != true, connectionState == "connected" || connectionState == "booting" else { return false }
