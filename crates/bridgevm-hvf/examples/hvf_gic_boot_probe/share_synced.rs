@@ -131,7 +131,7 @@ impl ShareSync {
         self.synced_dirty = true;
     }
 
-    /// The content hash matched, so keep the previous revision for rollback.
+    /// The content matched, so keep the previous revision for rollback.
     /// Remember each copy's own time instead of treating a touch as an edit.
     pub(super) fn note_same_bytes(&mut self, name: String) {
         let (Some(file), Some(record)) = (self.synced.get_mut(&name), self.records.get(&name)) else {
@@ -231,9 +231,7 @@ impl ShareSync {
 
     /// A preferred copy turned out to hold the bytes of the Mac file `mac` (size, time) it was
     /// preferred to, so it was not published (#651: an agent from before putmtime keeps its own
-    /// write time on an upload). Synced as it is: the Mac's time is the last version, the guest's
-    /// listed one the previous, so the next session takes that guest copy for no edit (the Mac
-    /// copy wins and is sent once, with its time).
+    /// write time on an upload). Keep both clocks just as for a same-content save during sync.
     pub fn on_host_copy_same(&mut self, name: &str, mac: (u64, u128)) {
         let name = normalize_rel(name);
         self.guest_changed.remove(&name);
@@ -243,21 +241,12 @@ impl ShareSync {
         };
         record.host_write_failed = false;
         record.host_mtime_ms = Some(mac.1);
-        let guest = record.guest_mtime.as_deref().and_then(share_mtime::guest_mtime_ms);
-        let file = SyncedFile {
-            last: SyncedVersion { size: mac.0, mtime_ms: mac.1 },
-            prev: guest.map(|mtime_ms| SyncedVersion { size: record.size, mtime_ms }),
-            mac_mtime_ms: None,
-        };
-        self.synced.insert(name.clone(), file);
-        self.synced_changes.insert(name, Some(file));
-        self.synced_dirty = true;
+        self.note_same_bytes(name);
     }
 
     /// A recovery copy of `name` is kept beside the Mac file, which is sent back next (the caller
-    /// saves the versions now, before that PUT's mark). Synced as on_host_copy_same takes it: the
-    /// Mac file's version the copy was preferred to is the last, the kept guest version (its size
-    /// and listed time) the previous. A session stopped again before that PUT is confirmed left
+    /// saves the versions now, before that PUT's mark). The Mac version is last, the kept guest
+    /// version (size and listed time) previous. A stop before that PUT is confirmed leaves
     /// the guest copy at the kept version, and the next one takes it for no edit (the Mac copy is
     /// sent again) instead of keeping a second, identical copy (#675). A guest copy changed since
     /// is neither version and is kept or fetched as before.

@@ -2,10 +2,9 @@
 //! it sent every Mac file to the guest again: the whole guest folder rewritten
 //! at each start. Both sides keep a file's modification time (share_mtime.rs),
 //! so a Mac file without a record now waits for the session's first guest
-//! listing. A guest copy listed with the same size and time is recorded as
-//! synced instead of sent. Any other file is sent as before, and the Mac keeps
-//! winning for a file both sides hold: the waiting name is held from that
-//! listing like any changed host file.
+//! listing. A guest copy with the same size and time, or the pair of times
+//! saved after a same-content change, is recorded as synced instead of sent.
+//! Other files are sent unless the listing prefers a Windows edit (share_synced.rs).
 //!
 //! Only that first listing is adopted from. The service lists again only once
 //! no host change is left to send, so the first sync pass ends before a second
@@ -40,7 +39,7 @@ impl ShareSync {
     }
 
     /// Record the Mac file `name` (as read: `bytes`, `mtime_ms`) as synced
-    /// when the last listing holds a guest copy of that size and time.
+    /// when the listed copy matches it or both still match their saved versions.
     pub fn adopt_listed_copy(&mut self, name: &str, bytes: &[u8], mtime_ms: u128) -> bool {
         self.adopt_listed_version(name, bytes.len() as u64, mtime_ms, || Some(fnv1a64(bytes)))
     }
@@ -60,12 +59,26 @@ impl ShareSync {
         let Some(entry) = self.guest_file_entries_scratch.get(name) else {
             return false;
         };
-        if entry.size != size || share_mtime::guest_mtime_ms(&entry.mtime) != Some(mtime_ms) {
+        if entry.size != size {
             return false;
+        }
+        let Some(guest_ms) = share_mtime::guest_mtime_ms(&entry.mtime) else {
+            return false;
+        };
+        let guest = share_synced::SyncedVersion { size, mtime_ms: guest_ms };
+        // A known split pair is still one revision. Recording the Mac time as a new
+        // revision would evict the previous Windows version needed to detect rollback.
+        if guest_ms != mtime_ms {
+            let Some(file) = self.synced.get(name) else { return false };
+            if file.last != guest || file.mac_mtime_ms != Some(mtime_ms) {
+                return false;
+            }
         }
         let guest_mtime = Some(entry.mtime.clone());
         let hash = hash();
-        self.note_synced(name.to_string(), share_synced::SyncedVersion { size, mtime_ms });
+        if guest_ms == mtime_ms {
+            self.note_synced(name.to_string(), guest);
+        }
         // Both copies agree: a mark an earlier session left settles like a finished transfer.
         if self.marks.contains_key(name) {
             self.mark_settling(name, std::time::Instant::now());
