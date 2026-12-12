@@ -17,7 +17,9 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
 
                 XCTAssertEqual(draft, original, "Refused text must remain editable: \(state)")
                 XCTAssertEqual(session.connectionState, state)
-                XCTAssertEqual(session.events.last, .unknown("clipboard paste refused: guest service is not connected"))
+                if state != .stopped {
+                    XCTAssertEqual(session.events.last, .unknown("clipboard paste refused: guest service is not connected"))
+                }
                 XCTAssertNil(try fixture.bytes(fixture.control))
                 XCTAssertNil(try fixture.bytes(fixture.input))
             }
@@ -66,6 +68,7 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try fixture.withSession { session in
+            session.connectionState = .booting
             session.beginOwnedInputBoot()
             let changed = fixture.root.appendingPathComponent("changed-input")
             session.config.evidenceDir = changed.path
@@ -210,7 +213,7 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         }
     }
 
-    func testEmptyAndASCIIDraftsPreserveLegacyClearBehavior() throws {
+    func testStoppedASCIIDraftStaysEditableUntilBootAcceptsHIDInput() throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try fixture.withSession { session in
@@ -222,11 +225,19 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
             XCTAssertNil(try fixture.bytes(fixture.input))
 
             draft = "hello"
+            XCTAssertEqual(session.connectionState, .stopped)
+            XCTAssertEqual(HvfKeyboardDraft.submit(&draft, to: session), .refused)
+            XCTAssertEqual(draft, "hello")
+            XCTAssertNil(session.submittedKeyboardDraft)
+            XCTAssertNil(try fixture.bytes(fixture.input))
+            XCTAssertNil(try fixture.bytes(fixture.control))
+
+            // The sign-in screen can take HID keys before Guest Tools starts.
+            session.connectionState = .booting
             XCTAssertEqual(HvfKeyboardDraft.submit(&draft, to: session), .legacyAttempted)
             XCTAssertEqual(draft, "")
             XCTAssertEqual(try fixture.bytes(fixture.input), Data("KEY text-hex:68656c6c6f\n".utf8))
             XCTAssertNil(try fixture.bytes(fixture.control))
-            XCTAssertEqual(session.connectionState, .stopped)
         }
     }
 
@@ -253,6 +264,7 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try fixture.withSession { session in
+            session.connectionState = .booting
             try FileManager.default.createDirectory(at: fixture.input, withIntermediateDirectories: false)
             var draft = "legacy ASCII"
 
