@@ -97,6 +97,38 @@ class FailureTextTests(unittest.TestCase):
         self.assertIn("Start it with: vmctl.py start work", str(raised.exception))
 
 class GuestTests(unittest.TestCase):
+    def test_pause_before_write_does_not_queue_work_for_resume(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            (bundle / "logs/hvf/run.log").touch()
+            session = {"ownership": "owned", "configurationMatch": "same", "connectionState": "connected",
+                       "ownedProcess": {"token": "run", "processID": os.getpid()}}
+            status = {"sessions": [session], "appInstanceID": "app"}
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+
+            with patch.object(vmctl, "native", side_effect=lambda _, verb, *a, **kw: inventory if verb == "inspect" else status):
+                for command, path in [("key", "metadata/hvf.ctl"), ("resize", "logs/hvf/input.ctl")]:
+                    control = bundle / path
+                    control.write_text("previous\n")
+                    session.pop("paused", None)  # Older app or running VM.
+                    guest = vmctl.Guest(SimpleNamespace(command=command, vm="work", timeout=0.001))
+                    session["paused"] = True  # Pause between selecting a live run and writing to it.
+                    with self.subTest(command=command), self.assertRaisesRegex(vmctl.ControlError, "paused.*Resume"):
+                        guest.run("RESIZE 1280x800" if command == "resize" else "KEYINPUT id YQ==", vmm=command == "resize")
+                    with self.subTest(control=path):
+                        self.assertEqual(control.read_text(), "previous\n")
+                # A read-only capture can still use the last frame, even while paused.
+                vmctl.Guest(SimpleNamespace(command="screenshot", vm="work")).check()
+                # A pause after the write does not invalidate a complete receipt for the same run.
+                guest.options.timeout = 1
+                reply = b"BVAGENT CMD cmd exit=0\n| done\nBVAGENT END cmd\n"
+                with (guest.evidence / "run.log").open("w+b") as log:
+                    log.write(reply)
+                    log.seek(0)
+                    self.assertEqual(guest.reply(log, Path(log.name), "cmd"), (0, "done"))
+
     def test_resize_exit_requires_the_requested_size_to_be_read_back(self):
         prefix = "BVDISPLAY target=2560x1600 virtio=found before=1280x800"
         for after, status in (("1280x800", 1), ("2560x1600", 0)):
