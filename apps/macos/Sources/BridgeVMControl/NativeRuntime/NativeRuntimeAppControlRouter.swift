@@ -49,13 +49,20 @@ final class NativeRuntimeAppControlRouter {
               session.lastOwnedExit?.identity != identity, session.process?.isRunning == true else {
             return reply(NativeRuntimeStopRefused.notOwned.reason)
         }
-        guard session.pauseAvailable, session.ownedController?.operation == nil else {
+        guard session.pauseAvailable, session.ownedController?.operation == nil,
+              session.ownedController?.ledger.helperRunning != false else {
             return reply("Wait until the VM is running in BridgeVM, then try again.")
         }
-        // The main actor may have been busy since the socket accepted this request.
-        try validateOwner()
-        try context.validateAdmission()
-        let outcome = request.operation == .pause ? session.requestPause() : session.requestResume()
+        // Check after the main actor hop and again at the write, under the channel lock.
+        let admit = { [self] in
+            try validateOwner()
+            try context.validateAdmission()
+            guard session.process?.isRunning == true, session.ownedProcessIdentity == identity else {
+                throw NativeRuntimeStopRefused.notOwned
+            }
+        }
+        try admit()
+        let outcome = request.operation == .pause ? session.requestPause(admit: admit) : session.requestResume(admit: admit)
         return reply(outcome.message)
     }
 }

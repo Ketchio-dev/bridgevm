@@ -80,26 +80,35 @@ extension HvfEngineSession {
         pause.showsResume ? requestResume() : requestPause()
     }
 
-    func requestPause() -> HvfPauseOutcome {
+    func requestPause(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
         guard pause == .running else { return .refused("The VM is already pausing or paused.") }
         guard pauseAvailable else { return .refused("Only a running VM can be paused.") }
-        // Held keys and buttons go up first, as when the window loses focus.
-        cancelOrderedInputTarget()
-        guard appendVMMControl(Self.pauseCommand) else {
+        // Write HID key-ups and PAUSE together. A busy or replaced channel must not forget
+        // a physical key that still needs its release. Do not run a full log poll here.
+        let releases = inputDriver.router.legacyHeldKeys.map { "KEY " + HvfModifierChord.up + $0 }
+        let batch = (releases + [Self.pauseCommand]).joined(separator: "\n")
+        guard appendRunControl(batch, admit: { [self] in
+            try admit?()
+            cancelPendingPaste("input target changed")
+            inputDriver.cancelTarget(beforePause: { [self] line in sendCtl(line) })
+            try admit?()
+        }) else {
             return .refused("Couldn’t send the pause request to the VM.")
         }
+        for line in releases { _ = inputDriver.allowLegacyWrite(line, binding: inputBinding) }
+        heldKeys = HvfHeldKeys()
         pause = .pausing(sentAt: ownedStartNow())
         pauseNotice = nil
         append(.unknown("pause requested"))
         return .requested
     }
 
-    func requestResume() -> HvfPauseOutcome {
+    func requestResume(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
         switch pause {
         case .running: return .refused("The VM is already running.")
         case .resuming: return .requested
         case .pausing, .paused:
-            guard appendRunControl(Self.resumeCommand) else {
+            guard appendRunControl(Self.resumeCommand, admit: admit) else {
                 return .refused("Couldn’t send the resume request to the VM.")
             }
             pause = .resuming(sentAt: ownedStartNow())

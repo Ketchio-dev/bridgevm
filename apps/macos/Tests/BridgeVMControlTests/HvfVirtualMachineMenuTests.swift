@@ -91,7 +91,8 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         XCTAssertEqual(start.title, HvfDockMenu.startMenuTitle)
         XCTAssertTrue(start.isEnabled)
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
-        try? FileManager.default.removeItem(at: input)
+        // The owned launch pins this run's channel. Do not unlink it between launch and the first key.
+        XCTAssertEqual(try Data(contentsOf: input), Data())
         _ = (start.target as? NSObject)?.perform(try XCTUnwrap(start.action))
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY win\n")
     }

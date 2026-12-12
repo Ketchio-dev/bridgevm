@@ -23,6 +23,7 @@ extension HvfEngineSession {
     }
 
     func beginOwnedInputBoot() {
+        if ownedProcessIdentity != nil { liveInputFile.pin(in: config.evidenceDir) }
         legacyPaste = HvfLegacyPasteState()
         heldKeys = HvfHeldKeys()
         inputDriver.beginOwnedBoot(binding: inputBinding)

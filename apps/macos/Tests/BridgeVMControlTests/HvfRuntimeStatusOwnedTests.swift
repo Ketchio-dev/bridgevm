@@ -117,6 +117,12 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertThrowsError(try send(.pause))
         currentOwner = true
         f.session.handle(.unknown("BVPAUSE paused"))
+        let lock = try FileHandle(forWritingTo: input)
+        XCTAssertEqual(flock(lock.fileDescriptor, LOCK_EX | LOCK_NB), 0)
+        // A stuck reader must not stall the main actor and let an expired command run later.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { try? lock.close() }
+        XCTAssertEqual(try send(.resume).refusal, .refused)
+        try lock.close()
         f.session.connectionState = .stopping
         XCTAssertEqual(try send(.resume).refusal, .refused)
         f.session.connectionState = .booting
