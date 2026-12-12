@@ -211,6 +211,14 @@ on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
 items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
 instead of copying them again from Finder.
 
+### Open Windows links on Mac
+
+With Guest Tools running, turn on **Open Windows links on Mac** in the VM’s
+settings. In Windows, go to **Settings > Apps > Default apps** and choose
+**BridgeVM** as your browser. Web links then open in the Mac’s default browser.
+To stop forwarding, turn the setting off. If Windows still lists BridgeVM as
+its default, choose your Windows browser again under **Default apps**.
+
 ### Display drivers after setup
 
 The General Preview bundles no Windows driver and accepts no graphics-driver

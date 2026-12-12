@@ -35,6 +35,7 @@ final class HvfGuestLinkNotice: ObservableObject {
         /// The guest could not register BridgeVM as a browser or watch for links (`BVLINKS result=failed`,
         /// `BVLINKS watch=unavailable`): no link can reach the Mac until that works.
         case setupFailed(detail: String?)
+        case removalFailed
     }
 
     @Published private(set) var shown: Kind?
@@ -51,6 +52,8 @@ final class HvfGuestLinkNotice: ObservableObject {
         case let .loopback(host): return "Open the link to \(Self.short(host)) in Windows. On your Mac, that address points back to the Mac itself."
         case let .tooFrequent(host): return "BridgeVM opens one Windows link per second. Try the link to \(Self.short(host)) again."
         case let .failed(host): return "Your Mac couldn’t open the Windows link to \(Self.short(host))."
+        case .removalFailed:
+            return "Windows couldn’t remove the BridgeVM browser, so choose another browser in Windows Settings > Apps > Default apps."
         case let .setupFailed(detail):
             return "Windows couldn’t set up opening its links on your Mac" + (detail.map { " (\($0))" } ?? "")
                 + ". Restart Windows to try again."
