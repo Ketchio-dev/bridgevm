@@ -459,7 +459,7 @@ fn unstamped_host_record_keeps_legacy_delete_behavior() {
     engine.on_guest_file("doc.txt".into(), b"original".to_vec(), None);
     // Successful publication without a readable destination mtime is valid.
     engine.on_host_write_succeeded("doc.txt", None);
-    assert!(engine.delete_host_stat("doc.txt").is_none());
+    assert!(engine.synced_host_stat("doc.txt").is_none());
     assert!(engine.on_guest_listing_normalized(Vec::new()).iter().any(|a| matches!(a, SyncAction::DeleteHost { .. })));
     rig.h.handle_share_delete("doc.txt", ShareDelDirection::GuestToHost, rig.now);
     assert!(rig.host("doc.txt").is_none(), "unknown stamp must not silently suppress a planned delete");
@@ -491,7 +491,7 @@ fn queued_guest_delete_preserves_a_newer_mac_save() {
     // Guest disappearance was planned while the Mac still held the synced version.
     rig.guest.files.clear();
     let share = rig.h.share.as_mut().unwrap();
-    assert!(share.engine.delete_host_stat("doc.txt").is_some());
+    assert!(share.engine.synced_host_stat("doc.txt").is_some());
     assert!(share.engine.on_guest_listing_normalized(Vec::new()).iter().any(|a| matches!(a, SyncAction::DeleteHost { .. })));
     std::fs::write(rig.dir.join("doc.txt"), b"newer Mac save").unwrap();
     rig.h.handle_share_delete("doc.txt", ShareDelDirection::GuestToHost, rig.now);

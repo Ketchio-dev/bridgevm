@@ -25,7 +25,7 @@ pub(in crate::agent_console) struct ShareState {
     pub(in crate::agent_console) last_poll: Option<Instant>,
     pub(in crate::agent_console) host_skip_seen: HashSet<(String, u128, HostSkipKind)>,
     pub(in crate::agent_console) guest_ls_scratch: Vec<LsEntry>,
-    /// Destination version when a GET was queued, retained through publish retries.
+    /// Expected Mac version at GET (None for a new name), retained through publish retries.
     pub(in crate::agent_console) fetch_mac: std::collections::HashMap<String, Option<(u64, u128)>>,
     pub(in crate::agent_console) host_scan_scratch: Vec<HostFile>,
     pub(in crate::agent_console) host_scan_work: Vec<HostFile>,

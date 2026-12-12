@@ -222,10 +222,11 @@ impl AgentConsoleHarness {
                 SyncAction::Get { name } => {
                     if let Some(share) = self.share.as_mut() {
                         if !share.fetch_mac.contains_key(&name) {
-                            let mac = share.engine.preferred_mac_stat(&name).or_else(|| {
-                                let meta = std::fs::symlink_metadata(share.host_dir.join(&name)).ok()?;
-                                Some((meta.len(), file_mtime_ms_from_meta(&meta)?))
-                            });
+                            // A Mac save may already be on disk but not in our last walk.
+                            // Replace only the version we synced (or preferred at restart),
+                            // never take a fresh stat here as permission to overwrite it.
+                            let mac = share.engine.preferred_mac_stat(&name)
+                                .or_else(|| share.engine.synced_host_stat(&name));
                             share.fetch_mac.insert(name.clone(), mac);
                         }
                     }
