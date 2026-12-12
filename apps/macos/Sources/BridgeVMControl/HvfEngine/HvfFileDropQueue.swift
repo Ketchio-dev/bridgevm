@@ -131,10 +131,21 @@ final class HvfFileDropQueue: ObservableObject {
         case "done":
             let job = jobs[index]
             let amount = "\(Self.quantity(job.files.done, "file")), \(Self.size(job.bytes.done))"
-            // A window at the drop's point took them (file_drop.rs `placed=`); otherwise they are on the desktop.
-            let taken = ["copy", "move", "link"].contains(values["placed"] ?? "")
-            let copied = taken ? "Dropped into Windows (\(amount))." : "Copied to the Windows desktop (\(amount))."
-            var done = Notice(text: copied, failed: false)
+            let copied = "Copied to the Windows desktop (\(amount))."
+            // DROPAT runs after the copy. A placement error must not suggest copying the files again.
+            var done: Notice
+            switch values["placed"] {
+            case "copy", "move", "link":
+                done = Notice(text: "Dropped into Windows (\(amount)).", failed: false)
+            case "failed":
+                done = Notice(text: "\(copied) Windows couldn’t drop the items into the window. Drag them from the desktop.", failed: true)
+            case "too-many":
+                done = Notice(text: "\(copied) Drag the items from the desktop in smaller groups.", failed: true)
+            case "old-agent":
+                done = Notice(text: "\(copied) This version of Guest Tools can’t drop items into a window. Drag them from the desktop.", failed: true)
+            default: // No drop target, a desktop drop, or a helper without placement results.
+                done = Notice(text: copied, failed: false)
+            }
             // 'opened' counts selected items, which may include folders with multiple files.
             if job.open, let opened = values["opened"] {
                 if opened == "old-agent" {

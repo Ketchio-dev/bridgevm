@@ -206,8 +206,10 @@ created by v0.1.0 use the folder named under
 [Uninstall](#updating-rolling-back-uninstalling). To share another folder, shut
 down Windows and change it in the VM's **Settings** under **Sharing**. Files you
 drop on the VM window are copied into Windows: on a folder window they move into
-that folder, on an app it opens them, and anywhere else they stay on the Windows
-desktop.
+that folder, apps that accept drops can open them, and anywhere else they stay
+on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
+items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
+instead of copying them again from Finder.
 
 ### Display drivers after setup
 
