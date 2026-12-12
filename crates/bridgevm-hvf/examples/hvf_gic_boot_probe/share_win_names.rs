@@ -79,12 +79,34 @@ impl ShareSync {
         }
     }
 
+    /// The last session may have synced under the old spelling, even if the Mac
+    /// already renamed the file before that session stopped. Never move a
+    /// version away from an unconfirmed PUT: it may have cut the file short.
+    fn align_saved_spellings(&mut self) {
+        let host = &self.host_files_scratch;
+        if self.synced.is_empty() || !host.keys().any(|name| !self.synced.contains_key(name)) {
+            return;
+        }
+        for (new, old) in renamed_pairs(host.keys(), &self.synced, |old, _| !host.contains_key(old)) {
+            if self.marks.contains_key(&old) || self.marks.contains_key(&new) {
+                continue;
+            }
+            let versions = self.synced[&old];
+            self.forget_synced(&old);
+            self.synced.insert(new.clone(), versions);
+            self.synced_changes.insert(new, Some(versions));
+        }
+    }
+
     /// The guest keeps its own spelling: list it under the record's name, so
     /// a guest-side case rename neither deletes nor re-fetches the file. A new
     /// session has no records yet: its first listing pairs with the Mac files,
     /// so the synced state and adoption (share_synced.rs, share_adopt.rs) find
     /// a Windows edit made under the other spelling.
     pub(super) fn alias_guest_renames(&mut self) {
+        if self.listings == 0 {
+            self.align_saved_spellings();
+        }
         let listed = &self.guest_file_entries_scratch;
         let present = &self.present_scratch;
         let records = &self.records;
