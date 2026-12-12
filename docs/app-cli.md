@@ -100,6 +100,10 @@ for removed registrations accessible.
 Ownership distinguishes `owned`, `attached-observation`, `owned-exit-observed`, and
 `not-observed`. Current-app owned sessions may add `graphicsMode` as `basic-3d-off` or `experimental-3d`; attached sessions report `unverified`, while older app responses omit it. An observed owned child
 exit does not prove guest shutdown, guest health, or descendant cleanup.
+For owned and attached sessions, `guestServiceStarted` reports whether the app
+has seen Guest Tools start its command service in this boot. The first agent
+hello can set `connectionState` to `connected` before that. A Windows restart
+clears the observation until the next service start. Older apps omit the field.
 A session the app is still preparing to start (for example while it waits on a
 keychain prompt) adds `pendingStart: true`, reads `Preparing to start` in text, and
 makes `runtimeState` `observed`; older app responses omit it.

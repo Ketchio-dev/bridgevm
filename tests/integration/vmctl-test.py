@@ -129,6 +129,26 @@ class GuestTests(unittest.TestCase):
                     log.seek(0)
                     self.assertEqual(guest.reply(log, Path(log.name), "cmd"), (0, "done"))
 
+    def test_a_connected_agent_hello_cannot_admit_commands_before_service_start(self):
+        guest = vmctl.Guest.__new__(vmctl.Guest)
+        guest.options = SimpleNamespace(vm="work", command="exec")
+        session = {"ownership": "owned", "configurationMatch": "same", "connectionState": "connected",
+                   "ownedProcess": {"token": "run", "processID": os.getpid()}, "guestServiceStarted": False}
+        with patch.object(vmctl, "native", return_value={"sessions": [session], "appInstanceID": "app"}):
+            with self.assertRaisesRegex(vmctl.ControlError, "Guest Tools"):
+                guest.current()
+            guest.options.command = "screenshot"
+            guest.current()
+            guest.options.command = "exec"
+            session["guestServiceStarted"] = True
+            guest.identity = ("app", "run", os.getpid())
+            self.assertEqual(guest.current(), guest.identity)
+            session.update(connectionState="booting", guestServiceStarted=False)
+            guest.check(after_reply=True)  # The completed reply may itself have requested a restart.
+            session["ownedProcess"]["token"] = "other"
+            with self.assertRaisesRegex(vmctl.ControlError, "run changed"):
+                guest.check(after_reply=True)
+
     def test_resize_exit_requires_the_requested_size_to_be_read_back(self):
         prefix = "BVDISPLAY target=2560x1600 virtio=found before=1280x800"
         for after, status in (("1280x800", 1), ("2560x1600", 0)):

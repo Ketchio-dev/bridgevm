@@ -53,13 +53,15 @@ final class HvfWindowInventoryController: ObservableObject {
 
     func poll() {
         session?.poll()
-        guard let session, case .connected = session.connectionState else {
-            invalidate("Windows isn’t connected. Choose Refresh after Windows starts.")
-            return
-        }
+        // Consume the restart before the connection check: the session can already be booting
+        // again. Never leave the old marker for the next list request.
         let lines = reader.readNewLines(from: logURL)
         if lines.contains(where: { GuestWindowWire.agentRestarted($0) || HvfGuestResetRecord.matches($0) }) {
             invalidate(Self.restarted)
+            return
+        }
+        guard let session, case .connected = session.connectionState else {
+            invalidate("Windows isn’t connected. Choose Refresh after Windows starts.")
             return
         }
         guard let result = pending?.consume(lines: lines, now: session.guestNow()) else { return }

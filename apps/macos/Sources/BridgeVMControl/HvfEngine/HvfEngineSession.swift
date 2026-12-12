@@ -323,9 +323,6 @@ final class HvfEngineSession: ObservableObject {
         process = nil
         closeLiveInput()
         attachedToExistingProcess = false
-        lastHeartbeatDate = nil
-        lastHeartbeatAge = nil
-        serviceStarted = false
         shareRootNotice.reset()
         lowSpaceNotice.reset()
         agentUpdateNotice.reset()
@@ -356,9 +353,6 @@ final class HvfEngineSession: ObservableObject {
         runLog = HvfSessionRunLog()
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
-        lastHeartbeatDate = nil
-        lastHeartbeatAge = nil
-        serviceStarted = false
         guestToolsDriveAttached = false
         shareRootNotice.reset(missingFolder: config.missingShareFolder())
         portForwardNotice.reset()

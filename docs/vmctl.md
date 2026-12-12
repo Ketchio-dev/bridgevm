@@ -69,6 +69,8 @@ to the shared folder instead.
 Guest operations require one live app-owned own-HVF run whose saved
 configuration still matches. The tool checks the run identity before writing
 and after receiving a reply, and reads only new command-specific output.
+Wait for `guestServiceStarted: true` in the session reported by `status --json`
+before sending guest commands. Older apps report only the connection state.
 When the app reports a paused VM, the tool does not queue new guest commands,
 input or display changes. Choose **Resume** in BridgeVM first. You can still
 capture the last frame. Older apps do not report a pause; a pause after a
