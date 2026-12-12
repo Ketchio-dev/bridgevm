@@ -469,8 +469,8 @@ impl AgentConsoleHarness {
             ServiceReq::PrintDel { path } => self.write_print_del_line(path),
         }
     }
-    /// Guards exist only while a queued/in-flight GET or ranged writer owns the fetch.
-    /// Covers errors, skips, dropped queue entries and completed requests on the next step.
+    /// Retain the original Mac stat across publish retries. A fresh stat would take a
+    /// concurrent Mac save for the version a failed GET was supposed to replace.
     pub(super) fn prune_fetch_guards(&mut self) {
         let mut live = HashSet::new();
         for req in self.queue.iter().chain(self.in_flight.iter().map(|(req, _)| req)) {
@@ -480,7 +480,7 @@ impl AgentConsoleHarness {
         }
         if let Some(share) = self.share.as_mut() {
             if let Some(BigTransfer::Get(get)) = share.big.as_ref() { live.insert(get.name.clone()); }
-            share.fetch_mac.retain(|name, _| live.contains(name));
+            share.fetch_mac.retain(|name, _| live.contains(name) || share.engine.host_write_pending(name));
         }
     }
 

@@ -520,6 +520,38 @@ fn ordinary_fetch_preserves_mac_save_and_guest_conflict() {
 }
 
 #[test]
+fn retry_after_a_full_drive_preserves_a_mac_save_during_an_ordinary_fetch() {
+    use crate::agent_console::share::host_destination::{CONFLICT_COPY_FAULT, LINK_FAULT, TEMPORARY_FAULT};
+    for stage_failed in [false, true] {
+        let mut rig = Rig::synced("fetch-mac-retry", "doc.txt", b"original");
+        rig.guest.write("doc.txt", b"Windows edit");
+        let path = rig.dir.join("doc.txt");
+        rig.guest.on_get = Some(Box::new(move |_| std::fs::write(&path, b"Mac save during GET").unwrap()));
+        if stage_failed {
+            TEMPORARY_FAULT.with(|fault| fault.set(Some(libc::ENOSPC)));
+        } else {
+            LINK_FAULT.with(|fault| fault.set(Some(libc::ENOTSUP)));
+            CONFLICT_COPY_FAULT.with(|fault| fault.set(Some(libc::ENOSPC)));
+        }
+        rig.run(8);
+        TEMPORARY_FAULT.with(|fault| fault.set(None));
+        LINK_FAULT.with(|fault| fault.set(None));
+        CONFLICT_COPY_FAULT.with(|fault| fault.set(None));
+        rig.guest.on_get = None;
+        assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac save during GET"[..]));
+        assert_eq!(rig.guest.content("doc.txt"), Some(&b"Windows edit"[..]));
+        assert_eq!(rig.host_names(), ["doc.txt"]);
+        rig.run(24);
+        assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac save during GET"[..]));
+        assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac save during GET"[..]));
+        assert_eq!(rig.host("doc (Windows copy).txt").as_deref(), Some(&b"Windows edit"[..]));
+        assert_eq!(rig.guest.content("doc (Windows copy).txt"), Some(&b"Windows edit"[..]));
+        assert!(rig.h.share.as_ref().unwrap().fetch_mac.is_empty());
+        rig.assert_settled();
+    }
+}
+
+#[test]
 fn host_case_only_rename_keeps_both_copies_and_never_rewrites_the_host() {
     let mut rig = Rig::synced("host-case", "report.txt", b"DATA");
     let gets = rig.guest.gets.len();

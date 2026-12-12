@@ -126,6 +126,34 @@ fn ranged_fetch_preserves_mac_save_and_guest_conflict() {
 }
 
 #[test]
+fn a_ranged_fetch_keeps_the_original_mac_guard_until_the_conflict_copy_lands() {
+    let mut rig = rig("mac-save-retry", 1 << 30);
+    let path = rig.dir.join("doc.bin");
+    std::fs::write(&path, b"original").unwrap();
+    let bytes = data(SHARE_RANGE_BYTES as usize + 3);
+    let size = bytes.len() as u64;
+    for failed in [true, false] {
+        super::super::host_destination::LINK_FAULT.with(|f| f.set(failed.then_some(libc::ENOSPC)));
+        rig.list("doc.bin", size, TIME);
+        if failed { std::fs::write(&path, b"concurrent Mac edit").unwrap(); }
+        for _ in 0..2 {
+            let request = rig.step().expect("missing range");
+            for reply in range_reply(&request, &bytes, size, TIME) { rig.reply(&reply); }
+            rig.wait(|r| writer_backlog(r) <= SHARE_RANGE_BYTES);
+        }
+        rig.wait(|r| !r.h.big_share_active());
+        rig.h.prune_fetch_guards();
+        assert_eq!(std::fs::read(&path).unwrap(), b"concurrent Mac edit");
+        if failed {
+            assert_eq!(rig.files(), ["doc.bin"]);
+            assert!(!rig.h.enqueue_one_share_host_change(rig.now));
+        }
+    }
+    assert!(std::fs::read(rig.dir.join("doc (Windows copy).bin")).unwrap() == bytes);
+    assert!(rig.h.share.as_ref().unwrap().fetch_mac.is_empty());
+}
+
+#[test]
 fn a_large_guest_file_is_reassembled_range_by_range_and_appears_only_complete() {
     let mut rig = rig("whole", 1 << 30);
     let bytes = data(2 * SHARE_RANGE_BYTES as usize + 12_345);
