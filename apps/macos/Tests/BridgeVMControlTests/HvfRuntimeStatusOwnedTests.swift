@@ -38,6 +38,81 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.session.lastOwnedExit?.status, 0)
     }
 
+    func testPauseAndResumeReachCLIStatusWithoutChangingTheConnection() async throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.owned.clean() }
+        let root = f.library.rootURL, id = f.config.slug
+        XCTAssertTrue(VMLibrary.save(f.config, rootURL: root))
+        let library = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
+        let owner = try NativeRuntimeOwner(library: library)
+        defer { owner.close() }
+        let appID = UUID().uuidString
+        try owner.start { [model = f.library] request in
+            try await NativeRuntimeAppObservation.response(request, library: library.identity,
+                appInstanceID: appID, retainedModel: model)
+        }
+        f.owned.waitScript()
+        guard case .ownedLaunchAccepted = f.session.start(policy: .requireNew) else {
+            return XCTFail("Expected a harmless owned child")
+        }
+        XCTAssertEqual(f.session.requestPause(), .requested)
+        XCTAssertEqual(try f.status().cliLines.first, "State: Paused", "Input is held while pausing")
+        let log = f.session.config.runLogURL
+        try Data("BVAGENT READY host=test t=1\nBVPAUSE paused\n".utf8).write(to: log)
+        f.session.poll()
+        XCTAssertEqual(f.session.pause, .paused)
+        func checkStatus(_ state: String, paused: Bool) async throws {
+            let status = await Task.detached { NativeCLIRuntimeStatus.snapshot(rootURL: root, id: id) }.value
+            XCTAssertTrue(status.text.contains("State: \(state)\n"), status.text)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(status)) as? [String: Any])
+            XCTAssertEqual(json["schema"] as? String, "bridgevm.app-runtime.v1")
+            let session = try XCTUnwrap((json["sessions"] as? [[String: Any]])?.first)
+            XCTAssertEqual(session["connectionState"] as? String, "connected")
+            if paused { XCTAssertEqual(session["paused"] as? Bool, true) }
+            else { XCTAssertNil(session["paused"]) }
+        }
+        try await checkStatus("Paused", paused: true)
+
+        XCTAssertEqual(f.session.requestResume(), .requested)
+        XCTAssertEqual(try f.status().cliLines.first, "State: Paused", "Input is held until the resume record")
+        let file = try FileHandle(forWritingTo: log)
+        try file.seekToEnd()
+        try file.write(contentsOf: Data("BVPAUSE resumed paused_ms=200 vtimer_offset=0x2b\n".utf8))
+        try file.close()
+        f.session.poll()
+        XCTAssertEqual(f.session.pause, .running)
+        try await checkStatus("Running", paused: false)
+        try f.owned.releaseChild()
+        try await f.owned.observeExit(f.session)
+    }
+
+    func testPauseDoesNotOverrideStartupShutdownOrFailure() throws {
+        let f = try HvfRuntimeStatusOwnedFixture(readyForLaunch: false)
+        defer { f.owned.clean() }
+        f.session.handle(.unknown("BVPAUSE paused"))
+        XCTAssertNil(try f.status().paused, "No retained process")
+        f.owned.existingRuntime = true
+        XCTAssertEqual(f.session.start(), .observedAttachment)
+        f.session.handle(.unknown("BVPAUSE paused"))
+        let start = HvfGUIStartOperation(configuration: f.session.config)
+        func checkPrecedence(_ state: String) throws {
+            var value = try f.status()
+            XCTAssertNil(value.paused)
+            value.paused = true // Even an overlapping wire observation must not hide this state.
+            XCTAssertEqual(value.cliLines.first, "State: \(state)")
+        }
+        f.session.guiStartOperation = start
+        try checkPrecedence("Preparing to start")
+        start.finish(.observedAttachment)
+        f.session.connectionState = .stopping
+        try checkPrecedence("Shutting down")
+        f.session.connectionState = .timedOut
+        try checkPrecedence("Needs attention. Check the VM in BridgeVM.")
+        f.session.connectionState = .booting
+        f.session.handle(.diskFinalSaveFailed)
+        XCTAssertNil(try f.status().paused, "A dashboard failure takes precedence")
+    }
+
     func testExitedChildRemainsOwnedUntilSessionExplicitlyObservesItsExit() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
         defer { f.owned.clean() }
@@ -93,14 +168,19 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         child.terminate()
         try f.waitForChildExit()
         f.session.poll()
+        f.session.handle(.unknown("BVPAUSE paused")) // A stale record cannot pause an exited run.
         let exited = try f.status()
         XCTAssertEqual(exited.ownership, .ownedExitObserved)
+        XCTAssertNil(exited.paused)
         XCTAssertEqual(exited.lastOwnedExit?.reason, "uncaughtSignal")
         XCTAssertEqual(exited.lastOwnedExit?.status, SIGTERM)
         f.owned.existingRuntime = true
         XCTAssertTrue(f.session.attachToRunningVM())
+        f.session.handle(.unknown("BVPAUSE paused"))
         let effects = f.effects
         let attached = try f.status()
+        XCTAssertEqual(attached.connectionState, "booting")
+        XCTAssertEqual(attached.cliLines.first, "State: Paused")
         XCTAssertEqual(attached.ownership, .attachedObservation)
         XCTAssertNil(attached.ownedProcess)
         XCTAssertEqual(attached.lastOwnedExit, exited.lastOwnedExit)

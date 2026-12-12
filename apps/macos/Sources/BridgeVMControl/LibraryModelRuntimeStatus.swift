@@ -15,8 +15,14 @@ extension LibraryModel {
             if let accepted, let requestedConfigurationIdentity {
                 match = accepted == requestedConfigurationIdentity ? .same : .different
             } else { match = .unknown }
-            var status = record.session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
-            if record.session.hasPendingRuntimeStart { status.pendingStart = true }
+            let session = record.session
+            var status = session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
+            if session.hasPendingRuntimeStart { status.pendingStart = true }
+            // Skip disconnected drives before checking failures: that path can query Process.isRunning.
+            if status.canReportPause, session.pause.holdsInput, !session.driveDisconnected,
+               !session.hasPendingRuntimeMutation, session.runtimeFailureText == nil {
+                status.paused = true
+            }
             return status
         }
     }

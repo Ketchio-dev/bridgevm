@@ -57,6 +57,7 @@ extension NativeRuntimeSessionObservation {
         let state: String
         switch connectionState {
         case _ where pendingStart == true: state = "Preparing to start"
+        case _ where paused == true && canReportPause: state = "Paused"
         case "connected"?: state = "Running"
         case "booting"?: state = "Booting Windows"
         case "stopping"?: state = "Shutting down"
