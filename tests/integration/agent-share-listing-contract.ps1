@@ -360,6 +360,15 @@ try {
     Assert ([IO.File]::ReadAllBytes($report).Length -eq 1 -and @([IO.Directory]::GetFiles($root, 'report*')).Count -eq 4) 'the version the host saw was kept as a copy'
     $cases++
 
+    # The host expects this name to be free. Even a new empty file must survive.
+    $fresh = Join-Path $root 'fresh.txt'
+    [IO.File]::WriteAllBytes($fresh, [byte[]]@())
+    $arg = (& $b64 $fresh) + ' AQ== 1794096312123 0 -'
+    & $verbs['PUT']
+    Assert ($script:sent -clike 'PUTOK *' -and [IO.File]::ReadAllBytes($fresh).Length -eq 1) "new PUT: $script:sent"
+    Assert ([IO.File]::ReadAllBytes((Join-Path $root 'fresh (Windows copy).txt')).Length -eq 0) 'PUT lost an unlisted empty file'
+    $cases++
+
     # Past 260 characters: Win32 refuses the path unless it starts with \\?\. One such file used to
     # fail every listing of the folder, and its PUT failed.
     if ([IO.Path]::DirectorySeparatorChar -eq '\') {
