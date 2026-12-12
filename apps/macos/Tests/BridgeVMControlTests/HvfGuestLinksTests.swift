@@ -90,6 +90,47 @@ final class HvfGuestLinksTests: XCTestCase {
         XCTAssertEqual(library.latestConfiguration(for: saved).openGuestLinksOnMac, false, "the next agent start removes it")
     }
 
+    func testFirstLiveEnableThenDisableRemovesTheBrowserEvenAcrossAGuestRestart() throws {
+        for restart in [false, true] {
+            let fixture = try HvfRuntimeSessionStoreFixture()
+            defer { fixture.clean() }
+            let saved = fixture.config(); fixture.save(saved)
+            let library = fixture.library(probe: HvfClipboardSyncProbe())
+            let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+            let control = URL(fileURLWithPath: session.config.ctlFilePath)
+            try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+            func sent(_ command: String) throws -> Int {
+                try String(contentsOf: control, encoding: .utf8).split(separator: "\n").filter { $0 == command }.count
+            }
+            session.connectionState = .booting
+            session.handle(.serviceStart(tMs: 1))
+            XCTAssertTrue(session.applyGuestLinksToggle(true) == (true, nil))
+            XCTAssertEqual(try sent(Links.watchCommand), 1)
+            if restart { session.handle(.unknown(HvfGuestResetRecord.processRecreation)) }
+            XCTAssertTrue(session.applyGuestLinksToggle(false) == (false, nil))
+            XCTAssertEqual(try sent(Links.removeCommand), restart ? 0 : 1)
+            session.handle(.serviceStart(tMs: 2))
+            XCTAssertEqual(try sent(Links.removeCommand), 1)
+            if restart {
+                func removalReply(_ result: String) {
+                    let command = Links.removeCommand
+                    let lines = ["BVAGENT CMD \(command) exit=0", "| BVLINKS result=\(result)", "BVAGENT END \(command)"]
+                    for event in BvAgentEvent.parse(lines: lines) { session.handle(event) }
+                }
+                removalReply("failed detail=in use")
+                XCTAssertTrue(session.guestLinkNotice.text?.contains("Default apps") == true)
+                session.handle(.unknown(HvfGuestResetRecord.processRecreation))
+                session.handle(.serviceStart(tMs: 3))
+                XCTAssertEqual(try sent(Links.removeCommand), 2, "retry a removal Windows rejected")
+                removalReply("absent")
+                XCTAssertNil(session.guestLinkNotice.shown)
+            }
+            XCTAssertNil(library.latestConfiguration(for: saved).openGuestLinksOnMac)
+            session.markStopped()
+            XCTAssertEqual(library.latestConfiguration(for: saved).openGuestLinksOnMac, false)
+        }
+    }
+
     /// On: every agent start registers the handler and starts the link watch. Turned off: the registration's
     /// removal once per app session. Never set: nothing at all.
     func testAgentStartRegistersAndWatchesWhenOnAndRemovesOnceWhenTurnedOff() throws {
@@ -185,7 +226,7 @@ final class HvfGuestLinksTests: XCTestCase {
     }
 
     /// A registration or link watch Windows could not set up is said once, in the links notice: before,
-    /// the setting stayed on and links silently never reached the Mac. Off, a failed removal says nothing.
+    /// the setting stayed on and links silently never reached the Mac. Ignore late setup replies when off.
     func testAFailedRegistrationOrLinkWatchIsShownWhileTheSettingIsOn() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

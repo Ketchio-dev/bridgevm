@@ -91,7 +91,7 @@ extension HvfEngineSession {
             printLineReported(line)
         case let .commandOutput(label, body):
             displayDriverReported(body)
-            guestLinksSetupReported(body)
+            guestLinksSetupReported(body, label: label)
             if label == HvfGuestPrint.watchCommand || label == HvfGuestPrint.offCommand { printWatchReported(body) }
         case let .unknown(line) where line.hasPrefix("BVDISPLAY "):
             displayDriverReported(line)

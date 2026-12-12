@@ -221,10 +221,15 @@ extension HvfEngineSession {
     func applyGuestLinksSetting() {
         switch guestLinksSetting {
         case true?:
+            if guestLinkNotice.shown == .removalFailed { guestLinkNotice.show(nil) }
             guestLinksOffSent = false
             if HvfGuestLinks.registerCommands.allSatisfy({ sendCtl($0) }) { _ = sendCtl(HvfGuestLinks.watchCommand) }
         case false?:
-            if !guestLinksOffSent { guestLinksOffSent = sendCtl(HvfGuestLinks.removeCommand) }
+            if case .setupFailed? = guestLinkNotice.shown { guestLinkNotice.show(nil) }
+            if !guestLinksOffSent {
+                guestLinksOffSent = sendCtl(HvfGuestLinks.removeCommand)
+                if !guestLinksOffSent { guestLinkNotice.show(.removalFailed) }
+            }
         case nil:
             break
         }
@@ -233,8 +238,20 @@ extension HvfEngineSession {
     /// The output of a registration or `LINKWATCH` command: a failure becomes the links notice, so the
     /// setting does not stay on while nothing can work. The notice asks for a Windows restart, so a
     /// watch that starts later (the next boot) clears it.
-    func guestLinksSetupReported(_ output: String) {
-        guard guestLinksWanted else { return }
+    func guestLinksSetupReported(_ output: String, label: String) {
+        if label == HvfGuestLinks.removeCommand {
+            guard guestLinksSetting == false else { return }
+            if HvfGuestLinks.setupFailure(in: output) != nil {
+                guestLinksOffSent = false // retry at the next service start
+                guestLinkNotice.show(.removalFailed)
+            } else if guestLinkNotice.shown == .removalFailed,
+                      output.contains("BVLINKS result=removed") || output.contains("BVLINKS result=absent") {
+                guestLinkNotice.show(nil)
+            }
+            return
+        }
+        guard label == HvfGuestLinks.watchCommand || HvfGuestLinks.registerCommands.contains(label),
+              guestLinksWanted else { return }
         if let detail = HvfGuestLinks.setupFailure(in: output) {
             guestLinkNotice.show(.setupFailed(detail: detail.isEmpty ? nil : detail))
         } else if case .setupFailed? = guestLinkNotice.shown,
@@ -265,9 +282,10 @@ extension HvfEngineSession {
     /// the next agent start removes the registration; never turned on stays absent.
     func applyGuestLinksToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
-        let change: HvfHostSettingLiveSave.Change = {
-            $0.openGuestLinksOnMac = enabled ? true : ($0.openGuestLinksOnMac == nil ? nil : false)
-        }
+        // Recording this change replaces the pending one. Read the live value first: the browser
+        // may be registered already even though vm.json still says it was never enabled.
+        let setting: Bool? = enabled || guestLinksSetting != nil ? enabled : nil
+        let change: HvfHostSettingLiveSave.Change = { $0.openGuestLinksOnMac = setting }
         // The Mac opens each link, so this changes while Windows runs: Windows registers or removes
         // BridgeVM as its browser now, and vm.json follows at the stop.
         if let slug = HvfHostSettingLiveSave.liveSlug(self) {
