@@ -57,11 +57,13 @@ extension HvfEngineSession {
         case .serviceStart:
             if !deferServiceUntilCaughtUp() { agentServiceStarted() }
         case let .unknown(line) where HvfGuestResetRecord.matches(line):
+            let recreated = line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation
+            if recreated { frameSource.discardPointerInput() }
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale
             if case .connected = connectionState { connectionState = .booting }
             ownedController?.guestServiceLost()
             // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again and says only what fails.
-            if line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation {
+            if recreated {
                 audioNotice.reset()
                 portForwardNotice.reset()
                 graphics3DFellBack = false
