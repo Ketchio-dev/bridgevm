@@ -16,7 +16,7 @@ from pathlib import Path
 
 CLASS_RE = re.compile(r'^(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b', re.M)
 # `throws` matters: the call site needs `try`, and a thrown XCTSkip is a skip.
-FUNC_RE = re.compile(r'^\s*func\s+(test\w*)\s*\(\s*\)\s*(async\s+)?(throws)?', re.M)
+FUNC_RE = re.compile(r'^\s*(?:@MainActor\s+)?func\s+(test\w*)\s*\(\s*\)\s*(async\s+)?(throws)?', re.M)
 
 
 def suites(root: Path):
