@@ -234,6 +234,9 @@ def send_text(guest, text):
             while end < len(text) and byte_count + len(text[end].encode()) <= 65536:
                 byte_count += len(text[end].encode())
                 end += 1
+            # RichEdit gets one replacement per request. Keep CRLF in one edit.
+            if text[end - 1:end + 1] == "\r\n":
+                end -= 1
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ControlError(f"Text deadline exceeded after {offset} codepoints; no input was replayed.")
@@ -337,7 +340,8 @@ def main(argv=None):
             print(json.dumps(dict(metadata, output=str(options.output))))
             return 0
         if options.command == "exec":
-            script = options.file.read_text(encoding="utf-8-sig") if options.file else sys.stdin.read()
+            # Universal newline translation would also change multiline literals.
+            script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
             if not script.strip():
                 raise ControlError("Supply PowerShell on stdin or with --file.")
             command = powershell(script)

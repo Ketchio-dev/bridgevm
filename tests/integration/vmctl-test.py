@@ -397,12 +397,14 @@ class GuestTests(unittest.TestCase):
             value = base64.b64decode(fields[2]).decode()
             return 0, f"BVTEXT_DISPATCHED {fields[1]} {len(value.encode('utf-16-le')) // 2}"
         guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=reply)
-        value = "한" * 22000 + "🙂"
-        self.assertEqual(vmctl.send_text(guest, value)[0], 0)
-        pieces = [base64.b64decode(c.split()[2]).decode() for c in commands[1:]]
-        self.assertEqual("".join(pieces), value)
-        self.assertTrue(all(len(p.encode()) <= 65536 for p in pieces))
-        self.assertTrue(all(c.endswith(" S") for c in commands[1:]))
+        for value in ("한" * 22000 + "🙂", "한" * 21845 + "\r\nX"):
+            commands.clear()
+            self.assertEqual(vmctl.send_text(guest, value)[0], 0)
+            pieces = [base64.b64decode(c.split()[2]).decode() for c in commands[1:]]
+            self.assertEqual("".join(pieces), value)
+            self.assertTrue(all(len(p.encode()) <= 65536 for p in pieces))
+            self.assertEqual(sum(p.count("\r\n") for p in pieces), value.count("\r\n"))
+            self.assertTrue(all(c.endswith(" S") for c in commands[1:]))
         def bad(command, **_):
             fields = command.split()
             if fields[0] == "INPUTCAPS":
@@ -439,6 +441,18 @@ class GuestTests(unittest.TestCase):
         with self.assertRaisesRegex(vmctl.ControlError, "Invalid text dispatch receipt"):
             vmctl.send_text(guest, "한🙂")
         self.assertEqual(guest.run.call_count, 2)
+
+    def test_exec_file_preserves_line_endings_inside_powershell_literals(self):
+        source = '"한\r\nb".Length\r\n'
+        with tempfile.TemporaryDirectory() as directory, patch.object(vmctl, "Guest") as guest:
+            path = Path(directory) / "query.ps1"
+            path.write_bytes(source.encode("utf-8-sig"))
+            guest.return_value.run.return_value = (0, "")
+            with patch("sys.stdout", io.StringIO()):
+                self.assertEqual(vmctl.main(["exec", "work", "--file", str(path)]), 0)
+            command = guest.return_value.run.call_args.args[0]
+            payload = base64.b64decode(command.rsplit(" ", 1)[1]).decode("utf-16-le")
+            self.assertEqual(payload.split("\n", 1)[1], source)
 
     def test_powershell_keeps_script_directives_before_executable_code(self):
         source = "using namespace System.Text\nparam()\n[Encoding]::UTF8.WebName\n"

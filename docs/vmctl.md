@@ -67,9 +67,10 @@ Pointer coordinates cover the whole guest desktop from 0 to 32767 on each
 axis. `text` sends Unicode through the guest agent without using the clipboard.
 With a current agent and compatible ARM64 editor, it dispatches text on the
 focused editor thread after earlier queued keys. A writable RichEdit control
-(Windows 11 Notepad, RichEdit 5) takes one undoable selection replacement; other
-compatible controls receive Unicode character messages. Requests split at 64 KiB of UTF-8 without splitting a
-Unicode scalar. Older agents and unsupported editors retain receipt-paced
+(Windows 11 Notepad, RichEdit 5) takes one undoable selection replacement per
+request; other compatible controls receive Unicode character messages. Each
+request carries up to 64 KiB of UTF-8 without splitting a Unicode scalar or a
+CRLF pair. Older agents and unsupported editors retain receipt-paced
 codepoints. That path can still corrupt long commits in some Windows apps.
 The whole operation shares one reply deadline, and an unknown result is never
 automatically replayed. `key` accepts
@@ -81,7 +82,8 @@ or window-message dispatch, depending on the negotiated path; verify the applica
 prove that an arbitrary application changed or saved its document.
 
 `exec` runs PowerShell as the existing guest agent user, with that user's
-permissions. Its exit code is returned to the shell (unsupported exit values
+permissions. `--file` reads UTF-8 with or without a BOM and preserves line
+endings, including those inside strings. The exit code goes back to the shell (unsupported exit values
 map to 1). Commands and their output remain in the VM's local run log, so do
 not use it to transmit passwords or keys. `--timeout 120` before the command
 extends the default 40-second reply wait. A timeout does not cancel guest work
