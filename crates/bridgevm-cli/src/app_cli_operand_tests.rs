@@ -38,6 +38,54 @@ fn assert_rejected(arguments: &[&str]) {
 }
 
 #[test]
+fn a_second_library_across_the_verb_cannot_retarget_the_command() {
+    for args in [
+        &[
+            "--library",
+            "/A",
+            "pause",
+            "dev",
+            "--library",
+            "/B",
+            "--json",
+        ][..],
+        &["--library=/A", "resume", "--library=/B", "dev"],
+        &["--library=/A", "list", "--library", "/B"],
+    ] {
+        let error = forwarded(&[&["bridgevm", "app"][..], args].concat()).unwrap_err();
+        assert_eq!(error.exit_code(), 2, "{args:?}: {error}");
+        assert!(error.to_string().contains("--library"), "{args:?}: {error}");
+    }
+}
+
+#[test]
+fn option_like_path_text_and_a_verb_as_id_are_forwarded_unchanged() {
+    let native = forwarded(&[
+        "bridgevm",
+        "app",
+        "--json",
+        "pause",
+        "--library=/A/--library=/B",
+        "--json",
+        "--",
+        "resume",
+    ])
+    .unwrap();
+    assert_eq!(
+        native,
+        [
+            "--cli",
+            "pause",
+            "resume",
+            "--library",
+            "/A/--library=/B",
+            "--json"
+        ]
+        .map(OsString::from)
+    );
+}
+
+#[test]
 fn stop_after_separator_rejects_help_instead_of_forwarding_it() {
     assert_rejected(&["bridgevm", "app", "stop", "--", "--help"]);
 }

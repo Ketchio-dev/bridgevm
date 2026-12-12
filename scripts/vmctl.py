@@ -203,10 +203,24 @@ def send_text(guest, text):
     return 0, f"BVCLI_TEXT accepted_codepoints={len(text)} (guest input/window dispatch receipts)"
 
 
+def vm_id(value):
+    # The forwarded bridgevm command has no separator before the ID.
+    if value.startswith("-"):
+        raise argparse.ArgumentTypeError("VM IDs starting with '-' are not accepted by the CLI")
+    return value
+
+
+class LibraryOption(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if namespace.library is not None:
+            raise argparse.ArgumentError(self, "cannot be used multiple times")
+        namespace.library = values
+
+
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--bridgevm", default="/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm")
-    result.add_argument("--library", help="Native app library (absolute path)")
+    result.add_argument("--library", action=LibraryOption, help="Native app library (absolute path)")
     result.add_argument("--timeout", type=float, default=40, help="Guest reply deadline, seconds; no automatic retry")
     commands = result.add_subparsers(dest="command", required=True)
     for name in NATIVE_COMMANDS:
@@ -216,11 +230,11 @@ def parser():
         command = commands.add_parser(name, help=description or "Delegate to bridgevm app " + name,
                                       description=description)
         if name != "list":
-            command.add_argument("vm", help="Exact VM ID")
+            command.add_argument("vm", type=vm_id, help="Exact VM ID")
         command.add_argument("--json", action="store_true")
     for name in ("exec", "key", "text", "pointer", "resize", "screenshot"):
         command = commands.add_parser(name)
-        command.add_argument("vm", help="Exact running own-HVF VM ID")
+        command.add_argument("vm", type=vm_id, help="Exact running own-HVF VM ID")
         if name == "exec":
             command.add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
         elif name == "screenshot":

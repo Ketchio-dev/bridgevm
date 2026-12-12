@@ -82,6 +82,18 @@ fn invalid_app_arguments_fail_in_the_real_parser() {
         &["app", "status", "vm", "--library", "/tmp/../x"],
         &["app", "status", "vm", "--json", "--json"],
         &["app", "list", "--library", "/a", "--library", "/b"],
+        &[
+            "app",
+            "--library",
+            "/A",
+            "pause",
+            "dev",
+            "--library",
+            "/B",
+            "--json",
+        ],
+        &["app", "--library=/A", "resume", "--library=/B", "dev"],
+        &["app", "--library=/A", "list", "--library", "/B"],
     ] {
         let output = fixture.invoke(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
