@@ -95,6 +95,7 @@ fn a_large_mac_file_streams_in_chunks_with_other_requests_between_and_is_then_sy
     assert!(rig.scan());
     let beg = rig.step().unwrap();
     assert!(beg.starts_with("LPUTBEG ") && beg.contains(&format!(" {} ", bytes.len())), "{beg}");
+    assert!(beg.ends_with(" 0 -\n"), "no expected-absent guard: {beg}");
     rig.reply("OK LPUTBEG");
     let (first, _) = send_chunks(&mut rig, Some(1));
     // A control command and a clipboard poll queued mid-file go out before the next chunk.

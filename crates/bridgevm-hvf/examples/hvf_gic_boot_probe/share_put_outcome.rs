@@ -39,6 +39,7 @@ impl ShareSync {
         self.pending_host_changed.remove(&name);
         self.pending_guest_mtime.remove(&name);
         self.put_rejected.remove(&name);
+        self.new_puts.remove(&name);
         self.records.insert(
             name,
             FileRecord {

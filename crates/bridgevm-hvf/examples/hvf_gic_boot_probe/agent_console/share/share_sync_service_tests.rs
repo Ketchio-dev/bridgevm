@@ -520,6 +520,36 @@ fn ordinary_fetch_preserves_mac_save_and_guest_conflict() {
 }
 
 #[test]
+fn a_new_mac_copy_does_not_replace_a_windows_save_at_its_name() {
+    // A GET conflicted with a Mac save, so the first Windows edit is now
+    // beside the Mac original. The guest also uses that name before its PUT.
+    let mut rig = Rig::synced("copy-collision", "doc.txt", b"original");
+    let path = rig.dir.join("doc.txt");
+    rig.guest.write("doc.txt", b"first Windows edit");
+    rig.guest.on_get = Some(Box::new(move |_| std::fs::write(&path, b"Mac edit").unwrap()));
+    let copy = "doc (Windows copy).txt";
+    for _ in 0..8 {
+        rig.run(1);
+        if rig.host(copy).is_some() { break; }
+    }
+    rig.guest.on_get = None;
+    assert_eq!(rig.host(copy).as_deref(), Some(&b"first Windows edit"[..]));
+    rig.guest.write(copy, b"unlisted Windows save");
+    // A Windows app holds it through another listing; the retry must still be guarded.
+    rig.guest.failing.insert(copy.into());
+    rig.run(8);
+    assert!(rig.guest.puts.iter().any(|name| name == copy));
+    rig.guest.failing.clear();
+    rig.run(24);
+    assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac edit"[..]));
+    assert_eq!(rig.guest.content(copy), Some(&b"first Windows edit"[..]));
+    let saved = "doc (Windows copy) (Windows copy).txt";
+    assert_eq!(rig.host(saved).as_deref(), Some(&b"unlisted Windows save"[..]));
+    assert_eq!(rig.guest.content(saved), Some(&b"unlisted Windows save"[..]));
+    rig.assert_settled();
+}
+
+#[test]
 fn retry_after_a_full_drive_preserves_a_mac_save_during_an_ordinary_fetch() {
     use crate::agent_console::share::host_destination::{CONFLICT_COPY_FAULT, LINK_FAULT, TEMPORARY_FAULT};
     for stage_failed in [false, true] {

@@ -214,6 +214,10 @@ pub(super) fn write_put_guest_version(share: &ShareState, name: &str, out: &mut 
     if let Some((size, stamp)) = share.engine.synced_guest_stat(name) {
         use std::fmt::Write as _;
         let _ = write!(out, " {size} {stamp}");
+    } else if share.engine.put_expects_absent(name) {
+        // No LastWriteTimeUtc is "-". Even a zero-byte file created since
+        // the listing must be kept before Windows installs this new name.
+        out.push_str(" 0 -");
     }
 }
 

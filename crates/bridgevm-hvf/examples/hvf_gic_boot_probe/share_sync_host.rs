@@ -83,6 +83,7 @@ impl ShareSync {
             }
         }
         self.retain_put_rejected();
+        self.new_puts.retain(|name| self.host_files_scratch.contains_key(name) || self.put_rejected.contains_key(name));
 
         let mut flagged = false;
         for (name, record) in &self.records {
@@ -128,8 +129,7 @@ impl ShareSync {
             // The guest truncates before writing: its copy is unknown until PUTOK.
             record.put_unconfirmed = true;
         }
-        // For the same reason the listed copy may be gone: never adopt it (share_adopt.rs).
-        self.guest_file_entries_scratch.remove(&name);
+        self.prepare_put(&name);
         Some(PushGuest { bytes, hash })
     }
 
@@ -148,7 +148,19 @@ impl ShareSync {
         if let Some(record) = self.records.get_mut(&name) {
             record.put_unconfirmed = true;
         }
-        self.guest_file_entries_scratch.remove(&name);
+        self.prepare_put(&name);
         true
+    }
+
+    fn prepare_put(&mut self, name: &str) {
+        if !self.records.contains_key(name) && !self.present_scratch.contains(name) {
+            self.new_puts.insert(name.to_string());
+        }
+        // A failed upload may have changed the listed copy: never adopt it (share_adopt.rs).
+        self.guest_file_entries_scratch.remove(name);
+    }
+
+    pub fn put_expects_absent(&self, name: &str) -> bool {
+        self.new_puts.contains(name)
     }
 }

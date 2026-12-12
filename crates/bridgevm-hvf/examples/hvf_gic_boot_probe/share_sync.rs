@@ -91,6 +91,8 @@ pub struct ShareSync {
     guest_file_entries_scratch: HashMap<String, GuestFileStat>,
     host_files_scratch: HashMap<String, HostFileStat>,
     put_rejected: HashMap<String, share_put_outcome::RefusedPut>,
+    /// Names absent from Windows at their first PUT. A retry may see them listed.
+    new_puts: HashSet<String>,
     host_unseen: HashSet<String>,
     /// Directory rows with size 1: the guest listed but did not enter a reparse point.
     guest_unseen: HashSet<String>,
