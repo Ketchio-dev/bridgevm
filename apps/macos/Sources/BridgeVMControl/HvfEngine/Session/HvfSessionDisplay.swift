@@ -62,13 +62,14 @@ extension HvfEngineSession {
 
     func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
                             modifiers: String = "", button: Int = 0) {
-        let action: HvfPointerAction = switch button {
-        case 1: .rightRelease
-        case 2: .middleRelease
-        case 3: .backRelease
-        case 4: .forwardRelease
-        default: .release
+        let (action, agentPress): (HvfPointerAction, HvfPointerAction?) = switch button {
+        case 1: (.rightRelease, nil)
+        case 2: (.middleRelease, .middlePress)
+        case 3: (.backRelease, .backPress)
+        case 4: (.forwardRelease, .forwardPress)
+        default: (.release, nil)
         }
+        if let agentPress, !inputDriver.router.hasAgentPress(button: button, verb: agentPress.orderedVerb) { return }
         sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
     }
 
