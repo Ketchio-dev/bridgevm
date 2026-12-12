@@ -253,11 +253,7 @@ impl SyncStateFile {
         let held = self.lock();
         let mut text = format!("bridgevm-share-sync 2\nroot {}\nseq {}\nsession {}\n", self.root, held.seq, if clean { "clean" } else { "unclean" });
         push_marks(&mut text, held.names.iter());
-        for (name, file) in files {
-            let mut b64 = String::new(); base64_encode_into(name.as_bytes(), &mut b64);
-            let prev = file.prev.map_or("- -".to_string(), |v| format!("{} {}", v.size, v.mtime_ms));
-            let _ = writeln!(text, "file {b64} {} {} {prev}", file.last.size, file.last.mtime_ms);
-        }
+        push_files(&mut text, files);
         let file = write_replace(&self.versions, text.as_bytes())?;
         file.sync_all()?;
         std::fs::File::open(self.versions.parent().unwrap())?.sync_all()
@@ -498,13 +494,7 @@ fn run(versions: &Path, marks: &MarksFile, root: &str, mut files: HashMap<String
         }
         let mut text = format!("bridgevm-share-sync 2\nroot {root}\nseq {seq}\nsession unclean\n");
         push_marks(&mut text, marked.iter());
-        let mut b64 = String::new();
-        for (name, file) in &files {
-            b64.clear();
-            base64_encode_into(name.as_bytes(), &mut b64);
-            let prev = file.prev.map_or("- -".to_string(), |v| format!("{} {}", v.size, v.mtime_ms));
-            let _ = writeln!(text, "file {b64} {} {} {prev}", file.last.size, file.last.mtime_ms);
-        }
+        push_files(&mut text, &files);
         #[cfg(test)]
         test_hold(marks);
         // Under the write lock: once the state is off (and its files removed) nothing re-creates it.
@@ -519,6 +509,23 @@ fn run(versions: &Path, marks: &MarksFile, root: &str, mut files: HashMap<String
                 warned = true;
             }
         }
+    }
+}
+
+fn push_files(text: &mut String, files: &HashMap<String, SyncedFile>) {
+    for (name, file) in files {
+        text.push_str("file ");
+        base64_encode_into(name.as_bytes(), text);
+        let _ = write!(text, " {} {}", file.last.size, file.last.mtime_ms);
+        match file.prev {
+            Some(v) => { let _ = write!(text, " {} {}", v.size, v.mtime_ms); }
+            None => text.push_str(" - -"),
+        }
+        // Optional trailing field: older readers ignore it.
+        if let Some(mac) = file.mac_mtime_ms {
+            let _ = write!(text, " {mac}");
+        }
+        text.push('\n');
     }
 }
 
@@ -570,7 +577,8 @@ fn parse(text: &str, header: &str, root: &str) -> Option<Loaded> {
                     ("-", "-") => None,
                     (size, mtime_ms) => Some(SyncedVersion { size: size.parse().ok()?, mtime_ms: mtime_ms.parse().ok()? }),
                 };
-                files.insert(key, SyncedFile { last, prev });
+                let mac_mtime_ms = it.next().and_then(|s| s.parse().ok());
+                files.insert(key, SyncedFile { last, prev, mac_mtime_ms });
             }
             _ => return None,
         }

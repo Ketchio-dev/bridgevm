@@ -123,6 +123,7 @@ impl ShareSync {
             if record.hash == Some(hash) && !record.put_unconfirmed {
                 record.size = bytes.len() as u64;
                 record.host_mtime_ms = Some(mtime_ms);
+                self.note_same_bytes(name);
                 return None;
             }
             // The guest truncates before writing: its copy is unknown until PUTOK.

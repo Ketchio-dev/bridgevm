@@ -50,7 +50,7 @@ fn recovery_guard_leaves_when_guest_name_disappears() {
 fn recovery_guard_applies_only_to_the_first_listed_version() {
     let mut sync = ShareSync::new(512);
     sync.set_previous_unclean(true);
-    sync.load_synced(HashMap::from([("doc".into(), share_synced::SyncedFile { last: share_synced::SyncedVersion { size: 4, mtime_ms: 1 }, prev: None })]), HashSet::new());
+    sync.load_synced(HashMap::from([("doc".into(), share_synced::SyncedFile { last: share_synced::SyncedVersion { size: 4, mtime_ms: 1 }, prev: None, mac_mtime_ms: None })]), HashSet::new());
     sync.on_host_scan(vec![host_file("doc", 4, 1)]);
     sync.on_guest_listing(vec![ls_file("doc", 7, "2026-01-01T00:00:01Z")]);
     assert!(sync.recovery_copy("doc"));
