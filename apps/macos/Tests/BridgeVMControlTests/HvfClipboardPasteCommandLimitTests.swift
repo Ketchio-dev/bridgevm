@@ -58,7 +58,11 @@ final class HvfClipboardPasteCommandLimitTests: XCTestCase {
         try fixture.withSession { session in
             try fixture.connect(session)
             session.beginOwnedInputBoot()
-            let text = String(repeating: "한🙂e\u{301}", count: 1_100)
+            // Adjacent raw lengths can encode to the very same number of base64 bytes.
+            let text = String(repeating: "한🙂e\u{301}", count: 6_553) + "한글"
+            XCTAssertEqual(text.utf8.count, 65_536)
+            XCTAssertEqual(session.sendText(text + "a"), .refused)
+            XCTAssertNil(try fixture.bytes(fixture.control))
             var draft = text
             var sent = 0
             XCTAssertEqual(HvfKeyboardDraft.submit(&draft, to: session) { sent += 1 }, .acceptedForProcessing)
@@ -69,6 +73,8 @@ final class HvfClipboardPasteCommandLimitTests: XCTestCase {
             let parts = command.split(separator: " ")
             guard parts.count == 3, parts[0] == "CLIPPASTE" else { return XCTFail("Expected a clipboard request") }
             XCTAssertEqual(Data(base64Encoded: String(parts[2])), Data(text.utf8))
+            XCTAssertFalse(session.sendDisplayInput(.text(text + "a")))
+            XCTAssertFalse(session.sendCtl(command), "A general command still has its own smaller limit")
             XCTAssertNil(try fixture.bytes(fixture.input))
             let marker = "BVPASTE_READY \(parts[1])"
             let receipt = "BVAGENT CMD \(marker) exit=0\n\(marker)\nBVAGENT END \(marker)\n"

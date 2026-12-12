@@ -15,7 +15,7 @@ extension HvfEngineSession {
         guard legacyPaste.pending != nil else { return deliverDisplayInput(input) }
         if case let .text(text, draft) = input, let base64 = HvfTextInputPlan.clipboardBase64(for: text) {
             let request = clipboardPaste(base64: base64, preferRelay: draft?.multiline == true)
-            guard request.fitsGuestCommandLine(reportingTo: self) else { return false }
+            guard request.fitsGuestCommandLine(text: text, reportingTo: self) else { return false }
         }
         if legacyPaste.hold(input) { return true }
         append(.unknown("display input refused: \(HvfLegacyPasteState.maximumBacklog) entries already wait for a clipboard paste"))

@@ -49,13 +49,15 @@ extension HvfEngineSession {
         return true
     }
 
-    /// Ordered input has its own encoded line limit, distinct from a user command.
+    /// Generated input and clipboard pastes share the relay's encoded limit. User commands use sendCtl.
+    func sendInputLine(_ command: String) -> Bool {
+        guard command.utf8.count <= 87_434,
+              !command.utf8.contains(where: { $0 == 10 || $0 == 13 || $0 == 0 }) else { return false }
+        return appendControlCommand(command)
+    }
+
     func pollOrderedInput(lines: [String]) {
         inputDriver.poll(binding: inputBinding, serviceReady: serviceStarted && guestTakesInput,
-                         legacyPending: legacyPaste.pending != nil, lines: lines) { [self] command in
-            guard command.utf8.count <= 87_434, !command.contains("\n"),
-                  !command.contains("\r"), !command.contains("\0") else { return false }
-            return appendControlCommand(command)
-        }
+                         legacyPending: legacyPaste.pending != nil, lines: lines) { [self] in sendInputLine($0) }
     }
 }

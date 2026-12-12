@@ -55,7 +55,8 @@ fn legacy_paste_marker_tracks_swift_paste_command() {
 
 #[test]
 fn legacy_paste_is_not_published_to_mac_pasteboard() {
-    let long = "한글🙂".repeat(1_000);
+    let long = "한글🙂".repeat(6_553) + "한글";
+    assert_eq!(long.len(), 65_536);
     let direct = format!(
         "CLIPPASTE 0F6A2C1E-7B3D-4E59-9A8C-5D2E1F0B3A47 {}",
         base64_encode(long.as_bytes())
