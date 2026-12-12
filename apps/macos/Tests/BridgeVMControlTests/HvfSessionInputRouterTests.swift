@@ -2,6 +2,15 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
+extension HvfSessionInputRouter {
+    /// Simulate a successful file append when the router admits it.
+    mutating func allowLegacyWrite(_ line: String, binding: [String], now: Date) -> Bool {
+        guard admitsLegacyWrite(line, binding: binding) else { return false }
+        recordLegacyWrite(line, now: now)
+        return true
+    }
+}
+
 final class HvfSessionInputRouterTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 2_000)
     private let binding = ["disk", "vars", "evidence", "control"]

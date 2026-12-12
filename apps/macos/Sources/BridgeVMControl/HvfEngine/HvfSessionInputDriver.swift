@@ -97,10 +97,13 @@ final class HvfSessionInputDriver {
         }
     }
 
-    /// `line` is the input.ctl line about to be written.
-    func allowLegacyWrite(_ line: String, binding: [String]) -> Bool {
+    /// A failed write can publish a session event, so do not hold a mutating router access
+    /// across it. Omit the closure for a line already sent as part of a control batch.
+    func allowLegacyWrite(_ line: String, binding: [String], write: () -> Bool = { true }) -> Bool {
         let held = router.count; defer { observeBindingDiscard(held: held) }
-        return router.allowLegacyWrite(line, binding: binding, now: now())
+        guard router.admitsLegacyWrite(line, binding: binding), write() else { return false }
+        router.recordLegacyWrite(line, now: now())
+        return true
     }
 
     func cancelTarget(beforePause send: ((String) -> Bool)? = nil) {

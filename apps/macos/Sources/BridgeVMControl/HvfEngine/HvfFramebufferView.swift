@@ -584,6 +584,11 @@ final class FBLayerView: HvfFramebufferTextInput {
         session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize, crop: crop)
     }
 
+    func discardPointerInput() {
+        pointerCapture.disarm()
+        pointerMoves.reset()
+    }
+
     /// The session's display went away (HvfFramebufferFrameSource).
     func invalidateDisplay() {
         guard hasGuestSize else { return }

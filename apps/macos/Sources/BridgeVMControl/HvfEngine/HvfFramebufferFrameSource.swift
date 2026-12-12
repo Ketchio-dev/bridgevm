@@ -40,6 +40,11 @@ final class HvfFramebufferFrameSource {
         if let frame { view.show(frame.contents, guestSize: frame.size) }
     }
 
+    /// A replacement helper starts with a fresh mouse. Nothing in any view is held there.
+    func discardPointerInput() {
+        for view in views.allObjects { view.discardPointerInput() }
+    }
+
     /// The last view to go lets the mapping and the surfaces go.
     func unsubscribe(_ view: FBLayerView) {
         views.remove(view)

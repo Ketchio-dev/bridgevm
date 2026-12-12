@@ -386,8 +386,7 @@ final class HvfEngineSession: ObservableObject {
     }
 
     @discardableResult func appendLiveInput(_ line: String) -> Bool {
-        guard !guiStartCleanupOnly, inputDriver.allowLegacyWrite(line, binding: inputBinding) else { return false }
-        return writeLiveInput(line)
+        !guiStartCleanupOnly && inputDriver.allowLegacyWrite(line, binding: inputBinding) { writeLiveInput(line) }
     }
 
     /// True while a running VM's VMM takes requests on this run's input channel.

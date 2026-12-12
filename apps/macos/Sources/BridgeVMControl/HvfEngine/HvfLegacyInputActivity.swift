@@ -65,7 +65,7 @@ struct HvfLegacyInputActivity {
     mutating func observe(_ lines: [String], now: Date) {
         for line in lines {
             if line == HvfGuestResetRecord.processRecreation || line == HvfGuestResetRecord.processRecreation + "\r" {
-                written = 0; taken = 0; keys = [] // a new VMM holds no key
+                self = Self() // The new mouse and keyboard have no held buttons, moves or keys.
             } else if Self.takesCommand(line) {
                 taken = min(taken + 1, written) // a line never stands for one written later
                 last = now

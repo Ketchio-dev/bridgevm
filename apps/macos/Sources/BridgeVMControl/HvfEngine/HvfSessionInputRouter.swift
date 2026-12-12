@@ -109,19 +109,22 @@ struct HvfSessionInputRouter {
         return stream.enqueue(.key(HvfModifierChord.up + action), now: now)
     }
 
-    /// Called with the line before every input.ctl write of guest input, clipboard-backed paste included.
-    mutating func allowLegacyWrite(_ line: String, binding: [String], now: Date) -> Bool {
+    /// Admission is separate from recording: a failed write never gets a VMM receipt.
+    mutating func admitsLegacyWrite(_ line: String, binding: [String]) -> Bool {
         guard matches(binding) else { return false }
         let secureAttention = line.hasPrefix("KEY ") && HvfGuestInputEncoding.isSecureAttention(String(line.dropFirst(4)))
         // A key the VMM holds always goes up there, even once the router failed: nothing else would release it.
         let release = line.hasPrefix("KEY " + HvfModifierChord.up)
             && legacy.keys.contains(HvfModifierChord.heldAction(String(line.dropFirst(4))) ?? "")
-        guard secureAttention || release || fallback || (!failed && !activated) else { return false }
+        return secureAttention || release || fallback || (!failed && !activated)
+    }
+
+    mutating func recordLegacyWrite(_ line: String, now: Date) {
         // Input after the chord follows it on input.ctl (Windows may switch desktops only once the VMM's keyboard
         // queue moves), until the VMM has taken it and input.ctl is quiet.
-        if secureAttention, activated, !failed, stream.count == 0, stream.state == .ready { fallback = true }
+        if activated, !failed, stream.count == 0, stream.state == .ready,
+           line.hasPrefix("KEY "), HvfGuestInputEncoding.isSecureAttention(String(line.dropFirst(4))) { fallback = true }
         legacy.wrote(line, now: now)
-        return true
     }
 
     /// `legacyPending`: a legacy clipboard paste still has its `KEY ctrl+v` to write, so input.ctl is not quiet.

@@ -96,6 +96,33 @@ final class HvfInputRouteSwitchTests: XCTestCase {
         }
     }
 
+    func testRecreatedHelperDoesNotInheritAPressOrMoveTheCursorToAnOldPosition() throws {
+        for pressed in [false, true] {
+            try withClockedSession(negotiated: false) { session, fixture, clock in
+                session.beginOwnedInputBoot()
+                if pressed { session.sendPointerRightPress(location: point, viewSize: size, imageSize: size) }
+                session.sendPointerMove(location: point, viewSize: size, imageSize: size)
+                let previous = try legacy(fixture)
+                try fixture.appendLog(HvfGuestResetRecord.processRecreation + "\n" + HvfEngineSessionGuestResetGateTests.boot)
+                session.poll(); session.poll()
+                let query = try XCTUnwrap(try fixture.commands().last)
+                try answer(query, fixture); session.poll()
+                clock.advance(5); session.poll()
+                XCTAssertEqual(try legacy(fixture), previous, "no release at the old cursor position")
+                XCTAssertTrue(session.sendKey("enter"))
+                XCTAssertEqual(try payload(try fixture.commands().last), "KEYINPUT enter", "the new mouse holds nothing")
+            }
+        }
+    }
+
+    func testAnInProcessRebootKeepsTheOldHIDQueue() {
+        var activity = HvfLegacyInputActivity()
+        let now = Date()
+        activity.wrote("POINTER move:100x200", now: now)
+        activity.observe(["PSCI SYSTEM_RESET: reboot 1/8"], now: now)
+        XCTAssertEqual(activity.barrier(now: now.addingTimeInterval(2)), "POINTER release:100x200")
+    }
+
     func testAHeldHIDButtonBlocksTheSwitch() throws {
         try withClockedSession(negotiated: false) { session, fixture, clock in
             session.beginOwnedInputBoot()

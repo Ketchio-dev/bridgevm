@@ -136,7 +136,8 @@ extension HvfEngineSession {
         let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(point.x)x\(point.y)" + heldModifiers(modifiers)),
                                           binding: inputBinding)
         if admission != .legacy { return admission == .queued ? "queued" : "refused-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess) }
-        appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)"); return "legacy-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess)
+        guard appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)") else { return "refused-write" }
+        return "legacy-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess)
     }
 
     /// The `:<modifiers>` field for an agent that takes held modifiers on a pointer action, else nothing. Each

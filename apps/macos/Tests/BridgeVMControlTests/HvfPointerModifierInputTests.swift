@@ -212,6 +212,49 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    func testNewHelperDoesNotReceiveThePreviousBootsRightMouseUp() throws {
+        try withOrderedDisplay(pointer: []) { view, session, fixture in
+            view.rightMouseDown(with: PointerEvent(button: 1))
+            XCTAssertEqual(try deliver(fixture, session), ["rightpress:16384x16384"])
+            try fixture.appendLog(HvfGuestResetRecord.processRecreation + "\n" + HvfEngineSessionGuestResetGateTests.boot)
+            session.poll(); session.poll()
+            let query = try XCTUnwrap(try fixture.commands().last)
+            XCTAssertTrue(query.hasPrefix("INPUTCAPS "))
+            let id = try XCTUnwrap(query.split(separator: " ").dropFirst().first)
+            try fixture.appendLog("BVAGENT CMD \(query) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\nBVAGENT END \(query)\n")
+            session.poll(); session.poll()
+            negotiated = try fixture.commands().count
+            view.rightMouseUp(with: PointerEvent(button: 1))
+            XCTAssertEqual(try deliver(fixture, session), [])
+            XCTAssertNil(try fixture.bytes(fixture.input))
+        }
+    }
+
+    func testUnwritableHIDPressDoesNotArmAReleaseAfterTheFileRecovers() throws {
+        let fixture = try HvfRuntimeKeyboardDraftFixture()
+        defer { fixture.remove() }
+        try withDisplay(fixture) { view, session in
+            try fixture.connect(session)
+            session.beginOwnedInputBoot()
+            try FileManager.default.createDirectory(at: fixture.input, withIntermediateDirectories: false)
+            view.rightMouseDown(with: PointerEvent(button: 1))
+            try FileManager.default.removeItem(at: fixture.input)
+            view.rightMouseUp(with: PointerEvent(button: 1))
+            XCTAssertNil(try fixture.bytes(fixture.input))
+            view.rightMouseDown(with: PointerEvent(button: 1))
+            view.rightMouseUp(with: PointerEvent(button: 1))
+            XCTAssertEqual(try fixture.bytes(fixture.input), Data("POINTER right-press:16384x16384\nPOINTER release:16384x16384\n".utf8))
+            try fixture.probeTakes(); session.poll()
+            let query = try XCTUnwrap(try fixture.commands().last)
+            let id = try XCTUnwrap(query.split(separator: " ").dropFirst().first)
+            try fixture.appendLog("BVAGENT CMD \(query) exit=0\nBVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\nBVAGENT END \(query)\n")
+            let later = session.hostNow().addingTimeInterval(2)
+            session.hostNow = { later }
+            session.poll(); session.poll()
+            XCTAssertTrue(session.inputDriver.router.activated, "the failed press cannot have an outstanding receipt")
+        }
+    }
+
     /// An agent without the markers, and the VMM's HID path, get exactly what they got before.
     func testWithoutTheMarkersModifiersAreDroppedAndTheMiddleButtonStaysWithTheMac() throws {
         try withOrderedDisplay(pointer: ["SCROLL_UNITS"]) { view, session, fixture in
