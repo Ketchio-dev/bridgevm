@@ -7,15 +7,16 @@ struct NativeCLIRuntimePause: Encodable {
     let vmID: String
     let operation: String
     let target: NativeRuntimeStopTarget?
-    let requested: Bool
+    /// Omitted when the control exchange failed and the app may have acted.
+    let requested: Bool?
     let unavailableReason: String?
 
     static func run(rootURL: URL, id: String, paused: Bool) -> Self {
         let operation: NativeRuntimeControlRequest.Operation = paused ? .pause : .resume
         var target: NativeRuntimeStopTarget?
-        func result(_ failure: String? = nil) -> Self {
+        func result(requested: Bool?, reason: String? = nil) -> Self {
             Self(vmID: id, operation: operation.rawValue, target: target,
-                 requested: failure == nil, unavailableReason: failure)
+                 requested: requested, unavailableReason: reason)
         }
         do {
             let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
@@ -25,26 +26,36 @@ struct NativeCLIRuntimePause: Encodable {
             let owned = status.sessions.filter { $0.ownership == .owned }
             guard owned.count == 1, let session = owned.first, let process = session.ownedProcess,
                   session.canReportPause else {
-                if status.sessions.contains(where: { $0.pendingStart == true }) { return result(NativeRuntimeStopRefused.startPending.reason) }
-                if owned.count > 1 { return result("More than one run has this ID. Use the VM window in BridgeVM.") }
-                return result("Only a running VM started by this app can be paused or resumed.")
+                if status.sessions.contains(where: { $0.pendingStart == true }) {
+                    return result(requested: false, reason: NativeRuntimeStopRefused.startPending.reason)
+                }
+                if owned.count > 1 {
+                    return result(requested: false, reason: "More than one run has this ID. Use the VM window in BridgeVM.")
+                }
+                return result(requested: false, reason: "Only a running VM started by this app can be paused or resumed.")
             }
             let run = NativeRuntimeStopTarget(appInstanceID: status.appInstanceID, runToken: process.token, processID: process.processID)
             target = run
             let response = try NativeRuntimeControlClient.query(rootURL: rootURL, request: .init(
                 schema: NativeRuntimeControlCodec.requestSchema, operation: operation, requestID: UUID().uuidString,
                 library: library.identity, vmID: id, operationID: UUID().uuidString, target: run))
-            if let refusal = response.refusal { return result(response.reason ?? refusal.rawValue) }
-            return result()
+            if let refusal = response.refusal {
+                return result(requested: false, reason: response.reason ?? refusal.rawValue)
+            }
+            return result(requested: true)
         } catch {
-            return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
+            return result(requested: target == nil ? false : nil,
+                          reason: (error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
     }
 
     var text: String {
+        if requested == nil {
+            return "BridgeVM couldn’t confirm the request. Check the VM in BridgeVM before trying again.\n"
+        }
         if let unavailableReason {
-            if target != nil && !unavailableReason.contains(" ") {
-                return "BridgeVM couldn’t confirm the request. Check the VM in BridgeVM before trying again.\n"
+            if unavailableReason == "refused" || unavailableReason == "operationUnknown" {
+                return "BridgeVM refused the \(operation) request. Check the VM in BridgeVM.\n"
             }
             return NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: operation) + "\n"
         }

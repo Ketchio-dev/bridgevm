@@ -23,24 +23,31 @@ enum NativeRuntimeControlContracts {
         init(control: URL) { self.control = control }
 
         func respond(_ request: NativeRuntimeControlRequest) throws -> NativeRuntimeControlResponse {
+            func reply(_ disposition: NativeRuntimeControlResponse.Disposition,
+                       observation: NativeRuntimeStopObservation? = nil,
+                       refusal: NativeRuntimeStopRefusal? = nil) -> NativeRuntimeControlResponse {
+                .init(schema: NativeRuntimeControlCodec.responseSchema, scope: NativeRuntimeControlCodec.scope,
+                    requestID: request.requestID, library: request.library, vmID: request.vmID,
+                    appInstanceID: request.target.appInstanceID, requestedOperationID: request.operationID,
+                    target: request.target, disposition: disposition, observation: observation, refusal: refusal,
+                    reason: refusal.map { "fixture refusal: \($0.rawValue)" })
+            }
+            if request.operation == .pause || request.operation == .resume { return reply(.requested) }
+
             lock.lock(); defer { lock.unlock() }
             let known = requests[request.operationID]
-            var refusal: NativeRuntimeStopRefusal?
-            if let known, known.target != request.target || known.vmID != request.vmID { refusal = .refused }
-            if known == nil, request.operation == .stopStatus { refusal = .operationUnknown }
+            if let known, known.target != request.target || known.vmID != request.vmID {
+                return reply(.refused, refusal: .refused)
+            }
+            if known == nil, request.operation == .stopStatus { return reply(.refused, refusal: .operationUnknown) }
             if known == nil, request.operation == .stop {
                 requests[request.operationID] = request
                 try Data().write(to: control.appendingPathComponent("admitted-" + request.operationID), options: .withoutOverwriting)
             }
             let observation = NativeRuntimeStopObservation(operationID: request.operationID, phase: .guestGrace,
                 acceptedUptime: 10, deadlineUptime: 202, supervisorComplete: nil, runnerExit: nil, failure: nil)
-            return .init(schema: NativeRuntimeControlCodec.responseSchema, scope: NativeRuntimeControlCodec.scope,
-                requestID: request.requestID, library: request.library, vmID: request.vmID,
-                appInstanceID: request.target.appInstanceID, requestedOperationID: request.operationID,
-                target: request.target, disposition: refusal != nil ? .refused
-                    : request.operation == .stopStatus ? .status : known == nil ? .accepted : .existing,
-                observation: refusal == nil ? observation : nil, refusal: refusal,
-                reason: refusal.map { "fixture refusal: \($0.rawValue)" })
+            return reply(request.operation == .stopStatus ? .status : known == nil ? .accepted : .existing,
+                         observation: observation)
         }
     }
 }

@@ -86,7 +86,7 @@ extension NativeCLI {
         case let .setPaused(id, paused):
             let result = NativeCLIRuntimePause.run(rootURL: options.libraryRoot, id: id, paused: paused)
             try output(result, json: options.json, text: result.text)
-            return result.requested ? 0 : 1
+            return result.requested == true ? 0 : 1
         case .stop(let id):
             let result = NativeCLIRuntimeStop.run(rootURL: options.libraryRoot, id: id)
             try output(result, json: options.json, text: result.text)

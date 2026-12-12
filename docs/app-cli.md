@@ -117,8 +117,10 @@ in memory; it does not save the session to disk. Both commands return when
 BridgeVM accepts the request (exit 0, `requested: true` in `bridgevm.app-pause.v1`),
 not when the VM has finished pausing or resuming. Use `status` to follow the
 app's observation or check the VM window for a refusal. A full drive can keep
-Windows paused until space is available. If the reply is lost, check the VM
-before trying again; the CLI does not resend the request.
+Windows paused until space is available. Exit 1 with `requested: false` means
+no request was sent or the app refused it. If the control reply is lost or
+invalid, the CLI exits 1 and omits `requested` because the app may have acted.
+Check the VM before trying again; the CLI does not resend the request.
 
 The runtime endpoint belongs to the same macOS account and the selected native
 library. It uses a fixed private namespace; there is no release socket or

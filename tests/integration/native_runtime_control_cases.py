@@ -49,6 +49,18 @@ class NativeRuntimeControlCases:
             self.assertEqual(self.control_exchange(request)["disposition"], "status")
             self.assertEqual(len(list(control.glob("admitted-*"))), 1)
 
+    def test_pause_and_resume_request_only_without_stop_admission(self):
+        with self.owner(mode="control") as (_, control):
+            for operation in ("pause", "resume"):
+                request = self.control_request(operation)
+                result = self.control_exchange(request)
+                self.assertEqual(result["disposition"], "requested")
+                self.assertNotIn("observation", result)
+                self.assertEqual(result["target"], request["target"])
+                status = self.control_request("stopStatus", request["operationID"])
+                self.assertEqual(self.control_exchange(status)["refusal"], "operationUnknown")
+            self.assertEqual(list(control.glob("admitted-*")), [])
+
     def test_status_only_owner_refuses_control_without_poisoning_v1(self):
         with self.owner() as (_, control):
             self.assertIsNone(self.control_exchange(self.control_request()))
