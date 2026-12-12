@@ -232,6 +232,22 @@ fn a_mac_edit_while_the_vm_was_off_is_sent_though_the_guest_clock_runs_ahead() {
     assert_eq!(rig.guest.gets.iter().filter(|name| *name == "doc.bin").count(), 1, "the older guest copy was fetched again");
 }
 
+#[test]
+fn a_mac_timestamp_change_does_not_mask_a_later_windows_save() {
+    let (mut rig, vars) = synced_from_guest("mac-touch", now_ms() - HOUR_MS, true);
+    settle(&mut rig);
+    std::fs::write(rig.dir.join("doc.bin"), b"old version").unwrap();
+    rig.run(12);
+    assert!(rig.guest.puts.is_empty());
+    rig.guest.write("doc.bin", b"Windows edit");
+    rig.guest.stamps.insert("DOC.BIN".into(), now_ms() + HOUR_MS);
+    new_session(&mut rig, Some(&vars));
+    rig.run(24);
+    assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"Windows edit"[..]));
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"Windows edit"[..]));
+    rig.assert_settled();
+}
+
 /// v0 then v1 made in Windows and synced; then the guest copy is back at v0 (a crash undid v1).
 fn reverted(label: &str) -> (Rig, PathBuf, u128) {
     let v0 = now_ms() - 2 * HOUR_MS;
@@ -244,6 +260,39 @@ fn reverted(label: &str) -> (Rig, PathBuf, u128) {
     rig.guest.write("doc.bin", b"old version");
     rig.guest.stamps.insert("DOC.BIN".into(), v0);
     (rig, vars, v0)
+}
+
+#[test]
+fn a_timestamp_change_does_not_create_a_recovery_copy_after_an_unclean_stop() {
+    for on_mac in [true, false] {
+        let (mut rig, vars) = synced_from_guest("touch-unclean", now_ms() - HOUR_MS, true);
+        settle(&mut rig);
+        if on_mac {
+            std::fs::write(rig.dir.join("doc.bin"), b"old version").unwrap();
+        } else {
+            rig.guest.stamps.insert("DOC.BIN".into(), now_ms());
+        }
+        rig.run(12);
+        rig.h.share = None;
+        new_session(&mut rig, Some(&vars));
+        rig.run(24);
+        assert_eq!(rig.host_names(), ["doc.bin"], "on_mac={on_mac}");
+    }
+}
+
+#[test]
+fn a_mac_timestamp_change_still_protects_against_windows_rollback() {
+    let (mut rig, vars, v0) = reverted("touch-rollback");
+    rig.guest.write("doc.bin", b"version one");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0 + 60_000);
+    std::fs::write(rig.dir.join("doc.bin"), b"version one").unwrap();
+    rig.run(12);
+    rig.guest.write("doc.bin", b"old version");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0);
+    new_session(&mut rig, Some(&vars));
+    rig.run(24);
+    assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"version one"[..]));
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"version one"[..]));
 }
 
 #[test]

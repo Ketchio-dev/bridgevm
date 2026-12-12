@@ -339,6 +339,7 @@ impl ShareSync {
                 record.awaiting_guest_stamp = false;
                 self.guest_changed.remove(&name);
                 self.recovery_copies.remove(&name);
+                self.note_same_bytes(name);
                 return GuestVersion::AlreadySynced;
             }
         }

@@ -5,8 +5,8 @@
 //! A new session knows no synced file, and its first listing let the Mac win for every name
 //! both sides hold: a Windows edit the last session had not copied to the Mac yet (a large copy
 //! a guest restart or a crash cut off) was overwritten by the older Mac copy. Each name keeps
-//! its last and previous synced version (size and modification time, which both sides share
-//! once synced, share_mtime.rs), and every PUT is marked before it can touch the guest copy
+//! its last and previous synced version (size and Windows modification time, plus the Mac time
+//! when a same-content save left it different), and every PUT is marked before it can touch the guest copy
 //! until it is confirmed. At the first listing, a name whose Mac copy is still the last synced
 //! one, whose guest copy is neither that nor the previous one and that is not marked is a guest
 //! edit: it is fetched, not overwritten, unless the Mac file changes first (fetched with the Mac
@@ -45,6 +45,9 @@ pub struct SyncedVersion {
 pub struct SyncedFile {
     pub last: SyncedVersion,
     pub prev: Option<SyncedVersion>,
+    /// A same-content save changes one clock without transferring anything.
+    /// When absent, the Mac and Windows copies both have last.mtime_ms.
+    pub mac_mtime_ms: Option<u128>,
 }
 
 impl ShareSync {
@@ -117,13 +120,29 @@ impl ShareSync {
 
     pub(super) fn note_synced(&mut self, name: String, version: SyncedVersion) {
         let prev = match self.synced.get(&name) {
-            Some(file) if file.last == version => return,
+            Some(file) if file.last == version && file.mac_mtime_ms.is_none() => return,
+            Some(file) if file.last == version => file.prev,
             Some(file) => Some(file.last),
             None => None,
         };
-        let file = SyncedFile { last: version, prev };
+        let file = SyncedFile { last: version, prev, mac_mtime_ms: None };
         self.synced.insert(name.clone(), file);
         self.synced_changes.insert(name, Some(file));
+        self.synced_dirty = true;
+    }
+
+    /// The content hash matched, so keep the previous revision for rollback.
+    /// Remember each copy's own time instead of treating a touch as an edit.
+    pub(super) fn note_same_bytes(&mut self, name: String) {
+        let (Some(file), Some(record)) = (self.synced.get_mut(&name), self.records.get(&name)) else {
+            return;
+        };
+        let Some(mac) = record.host_mtime_ms else { return };
+        if let Some(guest) = record.guest_mtime.as_deref().and_then(share_mtime::guest_mtime_ms) {
+            file.last.mtime_ms = guest;
+        }
+        file.mac_mtime_ms = (mac != file.last.mtime_ms).then_some(mac);
+        self.synced_changes.insert(name, Some(*file));
         self.synced_dirty = true;
     }
 
@@ -173,7 +192,9 @@ impl ShareSync {
             };
             let (synced, marked) = (self.synced.get(name), self.marks.contains_key(name));
             let mac = SyncedVersion { size: host.size, mtime_ms: host.mtime_ms };
-            let unknown = synced.is_none_or(|synced| synced.last != mac);
+            let unknown = synced.is_none_or(|file| {
+                file.last.size != mac.size || file.mac_mtime_ms.unwrap_or(file.last.mtime_ms) != mac.mtime_ms
+            });
             if (marked && !self.previous_unclean) || (!marked && unknown) {
                 continue;
             }
@@ -226,6 +247,7 @@ impl ShareSync {
         let file = SyncedFile {
             last: SyncedVersion { size: mac.0, mtime_ms: mac.1 },
             prev: guest.map(|mtime_ms| SyncedVersion { size: record.size, mtime_ms }),
+            mac_mtime_ms: None,
         };
         self.synced.insert(name.clone(), file);
         self.synced_changes.insert(name, Some(file));
@@ -250,7 +272,7 @@ impl ShareSync {
         let (Some(mac), Some(kept)) = (mac, kept) else {
             return;
         };
-        let file = SyncedFile { last: SyncedVersion { size: mac.size, mtime_ms: mac.mtime_ms }, prev: Some(kept) };
+        let file = SyncedFile { last: SyncedVersion { size: mac.size, mtime_ms: mac.mtime_ms }, prev: Some(kept), mac_mtime_ms: None };
         self.synced.insert(name.clone(), file);
         self.synced_changes.insert(name, Some(file));
         self.synced_dirty = true;
