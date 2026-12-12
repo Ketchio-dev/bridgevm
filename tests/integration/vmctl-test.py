@@ -2,6 +2,7 @@
 """Exercise CLI correlation, failed-run protection and real framebuffer bytes."""
 import io
 import base64
+import fcntl
 import os
 from pathlib import Path
 import struct
@@ -78,6 +79,12 @@ class FrameTests(unittest.TestCase):
 class FailureTextTests(unittest.TestCase):
     """A failed query printed the status JSON or an internal phrase instead of what to do."""
 
+    def test_an_empty_library_never_selects_the_default_library(self):
+        # e.g. an unset shell variable in --library "$TEST_LIBRARY". The native CLI rejects "".
+        with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=2)) as run:
+            self.assertEqual(vmctl.main(["--library=", "stop", "work"]), 2)
+            self.assertEqual(run.call_args.args[0][-2:], ["--library", ""])
+
     def test_a_failed_json_query_says_what_the_plain_command_says(self):
         options = SimpleNamespace(bridgevm="bridgevm", library=None)
         failed = SimpleNamespace(returncode=1, stdout='{\n  "unavailableReason" : "ownerUnavailable"\n}', stderr="")
@@ -148,6 +155,37 @@ class GuestTests(unittest.TestCase):
             session["ownedProcess"]["token"] = "other"
             with self.assertRaisesRegex(vmctl.ControlError, "run changed"):
                 guest.check(after_reply=True)
+
+    def test_resize_cannot_append_during_a_locked_app_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            guest = vmctl.Guest.__new__(vmctl.Guest)
+            guest.evidence = Path(directory)
+            (guest.evidence / "run.log").touch()
+            control = guest.evidence / "input.ctl"
+            control.write_text("KEY up:left\n")
+            with control.open("r+b") as app, patch.object(guest, "check"), patch.object(guest, "reply") as reply:
+                fcntl.flock(app, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                app.seek(0, os.SEEK_END)  # The app will write PAUSE at this offset.
+                with self.assertRaisesRegex(vmctl.ControlError, "busy"):
+                    guest.run("RESIZE 1600x900", vmm=True)
+                reply.assert_not_called()
+                app.write(b"PAUSE\n")
+            self.assertEqual(control.read_text(), "KEY up:left\nPAUSE\n")
+
+    def test_key_and_pointer_success_requires_the_complete_insertion_receipt(self):
+        for verb, value, count in [("key", "ctrl+v", 4), ("key", "up:ctrl", 1),
+                                   ("pointer", "click:1x2", 2), ("pointer", "scrollunits:1,2@3x4:cs", 7)]:
+            success = f"BVINPUT_INSERTED req {count}"
+            for output in [success, "<base64 decode error: invalid output>", f"BVINPUT_INSERTED req {count - 1}",
+                           success + "\nBVINPUT_FAILED req error", f"BVINPUT_INSERTED other {count}"]:
+                guest = SimpleNamespace(run=Mock(return_value=(0, output)))
+                with self.subTest(value=value, output=output), patch.object(vmctl, "Guest", return_value=guest), \
+                        patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                        patch("sys.stdout", new=io.StringIO()), patch("sys.stderr", new=io.StringIO()) as error:
+                    self.assertEqual(vmctl.main([verb, "work", value]), 0 if output == success else 1)
+                    guest.run.assert_called_once()
+                    if output != success:
+                        self.assertIn("not replayed", error.getvalue())
 
     def test_resize_exit_requires_the_requested_size_to_be_read_back(self):
         prefix = "BVDISPLAY target=2560x1600 virtio=found before=1280x800"

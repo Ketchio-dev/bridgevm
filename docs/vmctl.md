@@ -51,7 +51,9 @@ codepoints. That path can still corrupt long commits in some Windows apps.
 The whole operation shares one reply deadline, and an unknown result is never
 automatically replayed. `key` accepts
 the guest key protocol, including `enter`, `ctrl+v`, `win+r` and held-key
-forms such as `down:ctrl` / `up:ctrl`. An input receipt confirms event insertion
+forms such as `down:ctrl` / `up:ctrl`. Both `key` and `pointer` require a
+matching receipt for the full event count. If confirmation fails, check the
+VM before repeating the action. An input receipt confirms event insertion
 or window-message dispatch, depending on the negotiated path; verify the application result separately. It does not
 prove that an arbitrary application changed or saved its document.
 

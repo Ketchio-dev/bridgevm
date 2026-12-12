@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ class ControlError(Exception):
 
 def native(options, command, *operands, query=False):
     args = [options.bridgevm, "app", command, *operands]
-    if options.library:
+    if options.library is not None:  # Forward even an empty path for rejection, never select the default.
         args += ["--library", options.library]
     if query:
         args += ["--json"]
@@ -84,6 +85,12 @@ class Guest:
             self.check()
             control = self.evidence / "input.ctl" if vmm else self.bundle / "metadata/hvf.ctl"
             with regular(control, os.O_WRONLY | os.O_APPEND) as ctl:
+                if vmm:
+                    # The app seeks before writing, and the VMM can truncate the file under this lock.
+                    try:
+                        fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        raise ControlError("The VM input channel is busy. Try resizing again.") from None
                 if os.write(ctl.fileno(), encoded) != len(encoded):
                     raise ControlError("Incomplete control write; command was not retried.")
             return self.reply(log, log_path, expected or command, timeout)
@@ -145,7 +152,20 @@ def input_command(verb, value):
     return verb + " " + str(uuid.uuid4()) + " " + base64.b64encode(value.encode()).decode()
 
 
-def text_receipts(output, request_id):
+def input_event_count(verb, value):
+    # Count only after Guest Tools accepts the action. BuildKey and BuildPointer in
+    # bvagent-{key,pointer}-input.cs validate the grammar and insert one batch.
+    if verb == "key":
+        return (value.count("+") + 1) * (1 if value.startswith(("down:", "up:")) else 2)
+    action, _, rest = value.partition(":")
+    payload, _, modifiers = rest.partition(":")
+    count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
+    if action == "scrollunits":  # One move, then one wheel event per nonzero axis.
+        count += sum(axis != "0" for axis in payload.partition("@")[0].split(","))
+    return count + 2 * len(modifiers)
+
+
+def input_receipts(output, request_id):
     markers = {"BVTEXT_DISPATCHED", "BVTEXT_UNSUPPORTED", "BVINPUT_INSERTED", "BVINPUT_FAILED"}
     receipts = []
     for line in output.splitlines():
@@ -178,7 +198,7 @@ def send_text(guest, text):
             code, output = guest.run(command, timeout=remaining)
             if code:
                 return code, f"Text stopped after {offset} codepoints; dispatch may be partial.\n" + output
-            receipts = text_receipts(output, request_id)
+            receipts = input_receipts(output, request_id)
             units = len(chunk.encode("utf-16-le")) // 2
             if receipts == [["BVTEXT_DISPATCHED", request_id, str(units)]]:
                 offset = end
@@ -199,7 +219,7 @@ def send_text(guest, text):
         if code:
             return code, f"Text stopped after {index} codepoints.\n" + output
         event_count = len(char.encode("utf-16-le"))  # a press and release for each UTF-16 unit
-        if text_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(event_count)]]:
+        if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(event_count)]]:
             raise ControlError(f"Invalid text insertion receipt after {index} confirmed codepoints.")
     return 0, f"BVCLI_TEXT accepted_codepoints={len(text)} (guest input/window dispatch receipts)"
 
@@ -265,6 +285,11 @@ def main(argv=None):
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))
         else:
             code, output = guest.run(command)
+        if not code and options.command in ("key", "pointer"):
+            request_id = command.split()[1]
+            count = input_event_count(options.command, options.value)
+            if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(count)]]:
+                raise ControlError("Could not confirm input insertion; input was not replayed.")
         print(output)
         if options.command == "resize" and not re.search(
             rf"^BVDISPLAY target={options.value} (?:[^\r\n]* )?after={options.value} (?:[^\r\n]* )?result=0\r?$",
