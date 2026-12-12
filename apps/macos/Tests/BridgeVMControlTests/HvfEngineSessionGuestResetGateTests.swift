@@ -34,6 +34,24 @@ final class HvfEngineSessionGuestResetGateTests: XCTestCase {
         }
     }
 
+    /// The wrapper appends every boot to the same run.log. A start near the top can belong
+    /// to a Windows that has already restarted, with the reset in the next poll's chunk.
+    func testReattachingDoesNotWriteToAServiceFromAnEarlierBoot() throws {
+        let root = try Self.root(); defer { try? FileManager.default.removeItem(at: root) }
+        let session = HvfEngineSession(config: Self.config(root), repoRoot: root) { _ in true }
+        let filler = String(repeating: "x", count: 1_048_576) + "\n"
+        try Self.append(Self.boot + filler + Self.resets[1], root)
+        XCTAssertTrue(session.attachToRunningVM())
+        defer { session.markStopped() }
+        XCTAssertFalse(session.sendCtl("hostname"), "the old start is not proof the current helper is listening")
+        session.poll() // catches up through the reset; no new service yet
+        XCTAssertFalse(session.sendCtl("whoami"))
+        XCTAssertNil(try? Self.control(root))
+        try Self.append(Self.boot, root); session.poll()
+        XCTAssertTrue(session.sendCtl("ver"))
+        XCTAssertEqual(try Self.control(root), "ver\n")
+    }
+
     func testResetAndNextServiceStartInOneChunkReopensTheGate() throws {
         let root = try Self.root(); defer { try? FileManager.default.removeItem(at: root) }
         let session = HvfEngineSession(config: Self.config(root), repoRoot: root) { _ in true }

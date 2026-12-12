@@ -404,6 +404,28 @@ final class HvfGuestPrintTests: XCTestCase {
         XCTAssertNil(library.operationError)
     }
 
+    func testReattachmentStartsThePrintWatchOnlyForTheCurrentBoot() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let (session, _, library, _) = try session(fixture)
+        let boot = "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n"
+        let log = boot + HvfGuestResetRecord.processRecreation + "\n" + boot
+            + String(repeating: "x", count: 1_048_576) + "\n"
+        try Data(log.utf8).write(to: session.config.runLogURL)
+        session.beginRunLogBacklog()
+        session.poll()
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        func watches() -> Int {
+            let lines = (try? String(contentsOf: control, encoding: .utf8)) ?? ""
+            return lines.split(separator: "\n").filter { $0 == HvfGuestPrint.watchCommand }.count
+        }
+        XCTAssertEqual(watches(), 0, "an older boot may still follow this one in the backlog")
+        session.poll()
+        session.poll()
+        XCTAssertTrue(session.serviceStarted)
+        XCTAssertEqual(watches(), 1, "one watch for the boot that survived replay")
+        XCTAssertNil(library.operationError)
+    }
+
     /// Reopening BridgeVM while Windows runs reads run.log again from its start: a job refused hours ago
     /// showed "didn't reach your Mac" again.
     func testAReattachedAppDoesNotRepeatAnOldRefusal() throws {
