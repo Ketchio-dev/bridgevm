@@ -7,6 +7,7 @@ final class HvfVMSettingsDraft: ObservableObject {
     @Published var name: String
     @Published var nameMessage: String?
     private var savedName: String
+    private var renameNeedsConfirmation = false
     @Published var shareEnabled: Bool
     @Published var host: String
     @Published var guest: String
@@ -57,18 +58,22 @@ final class HvfVMSettingsDraft: ObservableObject {
         guard let current = session.config.libraryContext?.config.name, current != savedName, name == savedName else { return }
         name = current
         savedName = current
+        renameNeedsConfirmation = false
         nameMessage = nil
     }
 
-    @discardableResult func commitName() -> Bool {
+    @discardableResult func commitName(confirmConflict: Bool = true) -> Bool {
         refreshName()
-        guard name != savedName else { nameMessage = nil; return true }
+        guard name != savedName else { renameNeedsConfirmation = false; nameMessage = nil; return true }
         guard let trimmed = VMLibrary.normalizedDisplayName(name) else {
             nameMessage = "Enter a VM name with 1 to \(VMLibrary.maximumVMNameCharacters) characters and no control characters."
             return false
         }
-        if let current = session.config.libraryContext?.config.name, current != savedName, current != trimmed {
+        if let current = session.config.libraryContext?.config.name, current != trimmed,
+           current != savedName || (renameNeedsConfirmation && !confirmConflict) {
+            // A second Done can confirm this choice. Quit or a disappearing sheet cannot.
             savedName = current
+            renameNeedsConfirmation = true
             nameMessage = "Another window saved the name “\(current)”. Click Done again to use your edit."
             return false
         }
@@ -79,6 +84,7 @@ final class HvfVMSettingsDraft: ObservableObject {
         if session.config.libraryContext?.config.name == trimmed {
             name = trimmed
             savedName = trimmed
+            renameNeedsConfirmation = false
         }
         return nameMessage == nil
     }
@@ -136,8 +142,8 @@ final class HvfVMSettingsDraft: ObservableObject {
         return result.message == nil
     }
 
-    func finish() -> Bool {
-        let nameOK = commitName()
+    func finish(confirmRename: Bool = true) -> Bool {
+        let nameOK = commitName(confirmConflict: confirmRename)
         let shareOK = commitShare()
         let forwardsOK = !session.config.virtioNet || commitForwards()
         return nameOK && shareOK && forwardsOK
@@ -156,15 +162,18 @@ final class HvfVMSettingsDraft: ObservableObject {
     /// onDisappear does not run when the app quits.
     @discardableResult static func saveOpenSheets() -> Bool {
         var allSaved = true
-        for draft in open.allObjects where !draft.finish() { allSaved = false }
+        for draft in open.allObjects where !draft.finish(confirmRename: false) { allSaved = false }
         return allSaved
     }
 
     /// The sheet can also close without Done (another VM gets selected, say). Its edits are still
     /// saved, and what could not be saved is shown in the library window.
     func didDisappear() {
-        if !finish(), let library = session.library {
-            let messages = [nameMessage, shareMessage, session.config.virtioNet ? forwardsMessage : nil]
+        if !finish(confirmRename: false), let library = session.library {
+            let rename = renameNeedsConfirmation
+                ? "Another window saved the name “\(savedName)”, so your rename wasn’t saved."
+                : nameMessage
+            let messages = [rename, shareMessage, session.config.virtioNet ? forwardsMessage : nil]
             library.operationError = messages.compactMap { $0 }.joined(separator: "\n")
         }
         session.openSettingsSheets.remove(ObjectIdentifier(self))
