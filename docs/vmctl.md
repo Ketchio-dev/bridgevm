@@ -73,10 +73,15 @@ request carries up to 64 KiB of UTF-8 without splitting a Unicode scalar or a
 CRLF pair. Older agents and unsupported editors retain receipt-paced
 codepoints. That path can still corrupt long commits in some Windows apps.
 The whole operation shares one reply deadline, and an unknown result is never
-automatically replayed. `key` accepts
-the guest key protocol, including `enter`, `ctrl+v`, `win+r` and held-key
-forms such as `down:ctrl` / `up:ctrl`. Both `key` and `pointer` require a
-matching receipt for the full event count. If confirmation fails, check the
+automatically replayed. If a later request times out or Guest Tools becomes
+unavailable, `text` reports how many leading Unicode codepoints had guest
+receipts. That count does not prove what the application consumed. An
+unconfirmed request may still take effect. Check Windows before retrying so
+you don't duplicate text.
+
+`key` accepts the guest key protocol, including `enter`, `ctrl+v`, `win+r`
+and held-key forms such as `down:ctrl` / `up:ctrl`. Both `key` and `pointer`
+require a matching receipt for the full event count. If confirmation fails, check the
 VM before repeating the action. An input receipt confirms event insertion
 or window-message dispatch, depending on the negotiated path; verify the application result separately. It does not
 prove that an arbitrary application changed or saved its document.

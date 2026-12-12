@@ -220,10 +220,33 @@ def input_receipts(output, request_id):
     return receipts
 
 
+def text_error(reason, confirmed):
+    unit = "codepoint" if confirmed == 1 else "codepoints"
+    return ControlError(f"{reason} after {confirmed} confirmed {unit} (guest receipts only). "
+                        "Input may be partial or still pending; it was not replayed. Check Windows before retrying.")
+
+
 def send_text(guest, text):
     if not text or len(text.encode("utf-16-le")) > 131072:
         raise ControlError("Text must contain 1..65536 UTF-16 code units.")
     deadline = time.monotonic() + guest.options.timeout
+
+    def request(value, confirmed, *, queued=False):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise text_error("Text deadline exceeded", confirmed)
+        command = input_command("TEXTINPUT", value) + (" S" if queued else "")
+        try:
+            code, output = guest.run(command, timeout=remaining)
+        except (ControlError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+            if not confirmed:
+                raise
+            # Readiness errors can suggest retrying the whole command, duplicating the prefix.
+            raise text_error("Text stopped", confirmed) from error
+        if code:
+            output = f"{text_error('Text stopped', confirmed)}\n{output}"
+        return code, output, command.split()[1]
+
     capability_id = str(uuid.uuid4())
     code, capabilities = guest.run("INPUTCAPS " + capability_id, timeout=max(0.001, deadline - time.monotonic()))
     offset = 0
@@ -237,15 +260,10 @@ def send_text(guest, text):
             # RichEdit gets one replacement per request. Keep CRLF in one edit.
             if text[end - 1:end + 1] == "\r\n":
                 end -= 1
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ControlError(f"Text deadline exceeded after {offset} codepoints; no input was replayed.")
             chunk = text[offset:end]
-            command = input_command("TEXTINPUT", chunk) + " S"
-            request_id = command.split()[1]
-            code, output = guest.run(command, timeout=remaining)
+            code, output, request_id = request(chunk, offset, queued=True)
             if code:
-                return code, f"Text stopped after {offset} codepoints; dispatch may be partial.\n" + output
+                return code, output
             receipts = input_receipts(output, request_id)
             units = len(chunk.encode("utf-16-le")) // 2
             if receipts == [["BVTEXT_DISPATCHED", request_id, str(units)]]:
@@ -253,22 +271,17 @@ def send_text(guest, text):
             elif receipts == [["BVTEXT_UNSUPPORTED", request_id]]:
                 break  # Positively no text dispatched; retain the paced compatibility path.
             else:
-                raise ControlError("Invalid text dispatch receipt; input was not replayed.")
+                raise text_error("Invalid text dispatch receipt", offset)
         if offset == len(text):
             return 0, f"BVCLI_TEXT dispatched_codepoints={offset} (guest window dispatch receipts)"
     # Older agents and unsupported editors keep receipt-paced complete scalars.
     for index, char in enumerate(text[offset:], start=offset):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ControlError(f"Text deadline exceeded after {index} codepoints; no input was replayed.")
-        command = input_command("TEXTINPUT", char)
-        request_id = command.split()[1]
-        code, output = guest.run(command, timeout=remaining)
+        code, output, request_id = request(char, index)
         if code:
-            return code, f"Text stopped after {index} codepoints.\n" + output
+            return code, output
         event_count = len(char.encode("utf-16-le"))  # a press and release for each UTF-16 unit
         if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(event_count)]]:
-            raise ControlError(f"Invalid text insertion receipt after {index} confirmed codepoints.")
+            raise text_error("Invalid text insertion receipt", index)
     return 0, f"BVCLI_TEXT accepted_codepoints={len(text)} (guest input/window dispatch receipts)"
 
 
