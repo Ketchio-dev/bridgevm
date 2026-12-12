@@ -103,12 +103,14 @@ final class HvfSessionInputDriver {
         return router.allowLegacyWrite(line, binding: binding, now: now())
     }
 
-    func cancelTarget() {
+    func cancelTarget(beforePause send: ((String) -> Bool)? = nil) {
         textInputGeneration = UUID()
         let cancelled = router.cancelTarget(now: now())
         onUpdate?(cancelled); reportPollUpdate(cancelled)
         startPumpIfNeeded()
-        onPoll?()
+        if let send {
+            if let update = router.sendPendingRelease(now: now(), send: send) { onUpdate?(update) }
+        } else { onPoll?() }
     }
 
     /// `legacyPending`: a legacy clipboard paste still has its `KEY ctrl+v` to write (HvfSessionInputRouter.poll).

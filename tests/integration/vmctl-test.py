@@ -75,6 +75,39 @@ class FrameTests(unittest.TestCase):
                 capture(io.BytesIO(data))
 
 
+class NativeCommandTests(unittest.TestCase):
+    def test_option_like_vm_ids_and_duplicate_libraries_fail_before_dispatch(self):
+        for args in (
+            ["pause", "--", "--help"],
+            ["resume", "--", "--json"],
+            ["status", "--", "-"],
+            ["exec", "--", "-h"],
+            ["--library", "/A", "--library=/B", "pause", "dev", "--json"],
+            ["--library=/A", "resume", "dev", "--library", "/B"],
+        ):
+            with self.subTest(args=args), patch.object(vmctl.subprocess, "run") as run:
+                with patch("sys.stderr", new=io.StringIO()) as error, self.assertRaises(SystemExit) as raised:
+                    vmctl.main(args)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("usage:", error.getvalue())
+                run.assert_not_called()
+
+    def test_separator_protects_guest_text_without_disabling_real_flags(self):
+        args = ["--library=/A/--library=/B", "text", "--", "pause", "--help"]
+        options = vmctl.parser().parse_args(args)
+        self.assertEqual((options.library, options.vm, options.value), ("/A/--library=/B", "pause", "--help"))
+
+    def test_pause_and_resume_forward_once_and_return_the_app_exit_code(self):
+        for verb in ("pause", "resume"):
+            with self.subTest(verb=verb), patch.object(vmctl.subprocess, "run") as run:
+                run.return_value.returncode = 23
+                args = ["--bridgevm", "bridgevm", "--library", "/owned library", verb, "개발-vm", "--json"]
+                self.assertEqual(vmctl.main(args), 23)
+                run.assert_called_once_with(
+                    ["bridgevm", "app", verb, "개발-vm", "--json", "--library", "/owned library"],
+                    capture_output=False, text=True, check=False,
+                )
+
 
 class FailureTextTests(unittest.TestCase):
     """A failed query printed the status JSON or an internal phrase instead of what to do."""

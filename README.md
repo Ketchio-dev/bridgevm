@@ -163,7 +163,7 @@ State reviewed 2026-12-07 at commit `70d424f3b0c0a6a72ff4fa5b8c0e508db3bb6fe2`. 
 ## Develop the VMM
 
 Control test VMs from the terminal with the [native app CLI](docs/app-cli.md)
-and [guest development CLI](docs/vmctl.md): start/stop/status, PowerShell,
+and [guest development CLI](docs/vmctl.md): start/pause/resume/stop/status, PowerShell,
 keyboard/mouse input, display-mode requests and 2D PNG captures. The native
 `app status` command distinguishes a paused VM from a running one even when
 the guest agent stays connected.

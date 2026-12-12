@@ -10,22 +10,35 @@ public final class HvfLiveInputFile {
 
     public init() {}
 
-    public func appendLine(_ line: String, in evidenceDirectory: String) throws {
+    /// Owned launches prepare this file before the first key or control request. Keep its
+    /// identity even if an ancestor is replaced before the first write.
+    public func pin(in evidenceDirectory: String) {
         let url = URL(fileURLWithPath: evidenceDirectory).appendingPathComponent("input.ctl")
-        try append(Data((line + "\n").utf8), to: url)
+        guard path == nil else { return }
+        // A failed pin cannot silently turn into a first write to a different file.
+        path = url
+        try? open(url)
     }
 
-    func append(_ data: Data, to url: URL) throws {
+    public func appendLine(_ line: String, in evidenceDirectory: String,
+                           admit: (() throws -> Void)? = nil) throws {
+        let url = URL(fileURLWithPath: evidenceDirectory).appendingPathComponent("input.ctl")
+        try append(Data((line + "\n").utf8), to: url, admit: admit)
+    }
+
+    func append(_ data: Data, to url: URL, admit: (() throws -> Void)? = nil) throws {
         guard path == nil || path == url else { throw failure() }
-        if handle == nil { try open(url) }
+        if handle == nil, path == nil { try open(url) }
         guard let handle, let identity else { throw failure() }
         let descriptor = handle.fileDescriptor
-        guard flock(descriptor, LOCK_EX) == 0 else { throw failure() }
+        // A CLI request has a deadline. Never block the app waiting for a busy control file.
+        guard flock(descriptor, admit == nil ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { throw failure() }
         defer { flock(descriptor, LOCK_UN) }
         var opened = stat(), named = stat()
         guard fstat(descriptor, &opened) == 0, lstat(url.path, &named) == 0,
               Self.regularOwned(opened), Self.regularOwned(named),
               Self.same(identity, opened), Self.same(identity, named) else { throw failure() }
+        try admit?()
         // A cached offset is stale after the consumer truncates this same inode.
         try handle.seekToEnd()
         try handle.write(contentsOf: data)

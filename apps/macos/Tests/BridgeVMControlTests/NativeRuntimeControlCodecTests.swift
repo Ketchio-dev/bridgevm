@@ -16,6 +16,19 @@ final class NativeRuntimeControlCodecTests: XCTestCase {
         XCTAssertThrowsError(try NativeRuntimeCodec.decode(NativeRuntimeControlRequest.self, from: Data(status.utf8), limit: 8192))
     }
 
+    @MainActor func testPauseAndResumeNeverAdmitAStopOrUseItsProof() throws {
+        let ledger = NativeRuntimeStopLedger(appInstanceID: Fixture.app, library: Fixture.library)
+        for verb in [NativeRuntimeControlRequest.Operation.pause, .resume] {
+            let request = Fixture.request(verb)
+            XCTAssertThrowsError(try ledger.process(request) { XCTFail("Entered stop admission"); return .refused(.notOwned) })
+            let stop = Fixture.response(request, disposition: .accepted)
+            XCTAssertThrowsError(try NativeRuntimeControlCodec.validate(stop, for: request))
+        }
+        let request = Fixture.request(.stop)
+        let requested = Fixture.response(request, disposition: .requested)
+        XCTAssertThrowsError(try NativeRuntimeControlCodec.validate(requested, for: request))
+    }
+
     func testTargetAndOperationIdentityAreMandatory() {
         for target in [
             NativeRuntimeStopTarget(appInstanceID: "bad", runToken: Fixture.token, processID: 123),

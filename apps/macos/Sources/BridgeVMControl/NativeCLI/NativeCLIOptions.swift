@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), readiness(String), status(String), start(String), stop(String), install(String), installStatus(String), installCancel(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), readiness(String), status(String), start(String), setPaused(String, Bool), stop(String), install(String), installStatus(String), installCancel(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -47,7 +47,7 @@ struct NativeCLIOptions: Equatable {
 extension NativeCLIOptions.Command {
     static func parse(positionals: [String], help: Bool) throws -> Self {
         if positionals.isEmpty || positionals == ["list"] { return .list }
-        guard let verb = positionals.first, ["inspect", "readiness", "status", "start", "stop", "install", "install-status", "install-cancel", "snapshot-create", "snapshot-restore"].contains(verb),
+        guard let verb = positionals.first, ["inspect", "readiness", "status", "start", "pause", "resume", "stop", "install", "install-status", "install-cancel", "snapshot-create", "snapshot-restore"].contains(verb),
               positionals.count == 2 || (help && positionals.count == 1) else {
             throw NativeCLIError.invalid("Expected a supported command and a VM ID. Run `bridgevm app --help`.")
         }
@@ -72,7 +72,10 @@ extension NativeCLIOptions.Command {
         case "readiness": return .readiness(id)
         case "install", "install-status", "install-cancel", "snapshot-create", "snapshot-restore":
             return lifecycle(verb: verb, id: id)
-        case "start", "stop": return runtime(verb: verb, id: id)
+        case "start": return .start(id)
+        case "pause": return .setPaused(id, true)
+        case "resume": return .setPaused(id, false)
+        case "stop": return .stop(id)
         default: return .status(id)
         }
     }
@@ -87,12 +90,6 @@ extension NativeCLIOptions.Command {
         case "snapshot-create": return .snapshotCreate(id)
         default: return .snapshotRestore(id)
         }
-    }
-}
-
-extension NativeCLIOptions.Command {
-    static func runtime(verb: String, id: String) -> Self {
-        verb == "start" ? .start(id) : .stop(id)
     }
 }
 

@@ -11,6 +11,8 @@ fn actual_help_exposes_native_commands_without_discovery() {
         &["app", "inspect", "--help"],
         &["app", "readiness", "--help"],
         &["app", "status", "--help"],
+        &["app", "pause", "--help"],
+        &["app", "resume", "--help"],
     ] {
         let output = fixture.invoke(args);
         assert_eq!(output.status.code(), Some(0));
@@ -72,10 +74,26 @@ fn invalid_app_arguments_fail_in_the_real_parser() {
         &["app", "readiness"],
         &["app", "status"],
         &["app", "status", "vm", "other"],
+        &["app", "pause"],
+        &["app", "pause", "vm", "other"],
+        &["app", "resume"],
+        &["app", "resume", "vm", "other"],
         &["app", "status", "vm", "--library", "relative"],
         &["app", "status", "vm", "--library", "/tmp/../x"],
         &["app", "status", "vm", "--json", "--json"],
         &["app", "list", "--library", "/a", "--library", "/b"],
+        &[
+            "app",
+            "--library",
+            "/A",
+            "pause",
+            "dev",
+            "--library",
+            "/B",
+            "--json",
+        ],
+        &["app", "--library=/A", "resume", "--library=/B", "dev"],
+        &["app", "--library=/A", "list", "--library", "/B"],
     ] {
         let output = fixture.invoke(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
@@ -104,7 +122,7 @@ fn paired_fixture_preserves_unicode_streams_exit_status_and_process_identity() {
     std::fs::write(&helper, script).unwrap();
     std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
     let library = fixture.0.join("library with 'quotes'");
-    for verb in ["inspect", "status", "stop"] {
+    for verb in ["inspect", "status", "pause", "resume", "stop"] {
         let mut child = Command::new(&cli)
             .env_clear()
             .env("PATH", &fixture.0)

@@ -1,23 +1,68 @@
 //! Native app query and owned-control arguments.
 
 use crate::*;
-use clap::{Arg, Args, Command};
+use clap::{Arg, ArgAction, ArgMatches, Args, Command, FromArgMatches};
 use std::ffi::OsString;
 use std::path::Component;
 
-#[derive(Debug, Parser)]
-#[command(
-    after_help = "Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, stop, status and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down."
-)]
+#[derive(Debug)]
 pub(crate) struct AppArgs {
-    #[command(subcommand)]
     pub(crate) command: AppCommand,
-    /// Native VM library root; must be absolute and contain no '..' component.
-    #[arg(long, global = true, value_name = "PATH", value_parser = absolute_library)]
     pub(crate) library: Option<PathBuf>,
-    /// Print versioned native JSON for the selected command.
-    #[arg(long, global = true)]
     pub(crate) json: bool,
+}
+
+impl Args for AppArgs {
+    fn augment_args(cmd: Command) -> Command {
+        // A clap global silently replaces the parent value with the verb's value.
+        // Keep the two matches separate until we have checked for a duplicate.
+        let library = Arg::new("library")
+            .long("library")
+            .value_name("PATH")
+            .value_parser(absolute_library)
+            .help("Native VM library root; must be absolute and contain no '..' component");
+        let json = Arg::new("json")
+            .long("json")
+            .action(ArgAction::SetTrue)
+            .global(true)
+            .help("Print versioned native JSON for the selected command");
+        AppCommand::augment_subcommands(cmd)
+            .subcommand_required(true)
+            .arg_required_else_help(true)
+            .mut_subcommands(|verb| verb.arg(library.clone()))
+            .arg(library)
+            .arg(json)
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, stop, status and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+    }
+
+    fn augment_args_for_update(cmd: Command) -> Command {
+        Self::augment_args(cmd)
+    }
+}
+
+impl FromArgMatches for AppArgs {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> {
+        let before = matches.get_one("library");
+        let after = matches
+            .subcommand()
+            .and_then(|(_, verb)| verb.get_one("library"));
+        if before.is_some() && after.is_some() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "the argument '--library <PATH>' cannot be used multiple times",
+            ));
+        }
+        Ok(Self {
+            command: AppCommand::from_arg_matches(matches)?,
+            library: before.or(after).cloned(),
+            json: matches.get_flag("json"),
+        })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 /// Validate the native library path without opening or modifying it.
@@ -161,6 +206,8 @@ pub(crate) enum AppCommand {
     Query(AppQueryCommand), #[command(about = "Diagnose native app discovery and CLI protocol compatibility without opening the app.")] Doctor,
     #[command(about = "Create a Windows VM in your library, ready to install; does not install or start it.", after_help = include_str!("app_windows_setup_help.txt"))] CreateWindows(AppCreateWindowsArgs),
     #[command(about = "Start a VM and wait until BridgeVM confirms it started.")] Start { id: String },
+    #[command(about = "Request Pause for a VM this app started.")] Pause { id: String },
+    #[command(about = "Request Resume for a VM this app started.")] Resume { id: String },
     #[command(about = "Stop a VM that BridgeVM started and wait until it has shut down.")] Stop { id: String },
     #[command(about = "Install Windows in a VM created for installation, from the ISO saved with it; no paths or secrets are accepted.", after_help = include_str!("app_windows_setup_help.txt"))] Install { id: String }, #[command(about = "Show the progress of the VM's Windows installation.")] InstallStatus { id: String }, #[command(about = "Cancel the VM's Windows installation.")] InstallCancel { id: String }, #[command(about = "Take a snapshot of a shut-down VM's disk and boot settings.")] SnapshotCreate { id: String }, #[command(about = "Restore a shut-down VM's disk and boot settings from its newest snapshot.")] SnapshotRestore { id: String }, #[command(about = "Copy a shut-down VM's current disk and boot settings to a folder outside the VM.")] SnapshotExport(AppSnapshotExportArgs),
 }

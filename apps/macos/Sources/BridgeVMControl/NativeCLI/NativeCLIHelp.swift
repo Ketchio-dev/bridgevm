@@ -58,6 +58,12 @@ extension NativeCLI {
 
 extension NativeCLI {
     static let statusHelp = """
+    Pause and resume (BridgeVM must already be open):
+      pause ID      Ask BridgeVM to pause a VM it started, keeping it in memory.
+      resume ID     Ask BridgeVM to resume a paused VM it started.
+      Exit 0 means the app accepted the request, not that the VM has finished
+      pausing or resuming. Check status or the VM window. JSON: bridgevm.app-pause.v1.
+
     VM status:
       status ID     Ask the running app whether it is running this Windows VM.
       bridgevm app status dev-vm --json

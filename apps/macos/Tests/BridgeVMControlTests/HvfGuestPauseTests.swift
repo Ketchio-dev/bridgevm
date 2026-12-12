@@ -7,6 +7,74 @@ import XCTest
 final class HvfGuestPauseTests: XCTestCase {
     private typealias Owned = HvfOwnedRuntimeControllerTests.Fixture
 
+    func testPauseDoesNotPollUnrelatedLogEventsOrNegotiateInput() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        try append("BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n", to: f)
+        XCTAssertEqual(session.requestPause(), .requested)
+        XCTAssertEqual(session.connectionState, .booting)
+        XCTAssertFalse(session.serviceStarted)
+        XCTAssertEqual(session.requestResume(), .requested)
+        try append("BVPAUSE resumed paused_ms=0\n", to: f)
+        session.poll()
+        XCTAssertTrue(session.serviceStarted)
+        XCTAssertEqual(session.requestPause(), .requested)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: f.base.config.ctlFilePath)), Data())
+        XCTAssertEqual(try input(f), "PAUSE\nRESUME\nPAUSE\n")
+    }
+
+    func testTheCLIRefusesPauseAfterTheHelperExitsButBeforeItsRunnerDoes() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        let model = LibraryModel(rootURL: f.base.root, migrateLegacy: false,
+            runtimeSessionFactory: { _ in session }, startsModelsAutomatically: false)
+        let library = NativeRuntimeControlTestSupport.library
+        let config = VMConfig(id: "work", name: "work", displayName: "Work", backendKind: "hvf-engine",
+            bootMode: "windows-hvf", bundlePath: f.base.root.appendingPathComponent("work").path,
+            runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
+            guestName: "work", displayWidth: 1280, displayHeight: 720, installPending: false)
+        XCTAssertTrue(model.hvfRuntimeSessions.session(for: config, libraryRoot: f.base.root) === session)
+        let identity = f.controller.identity
+        let target = NativeRuntimeStopTarget(appInstanceID: UUID().uuidString,
+            runToken: identity.token.uuidString, processID: identity.processID)
+        let router = NativeRuntimeAppControlRouter(appInstanceID: target.appInstanceID, library: library,
+            validateOwner: {}, retainedModel: { model })
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        f.controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        XCTAssertTrue(f.process.isRunning)
+        let request = NativeRuntimeControlTestSupport.request(.pause, target: target, vmID: config.slug)
+        XCTAssertEqual(try router.handle(request, context: .init(deadline: NativeRuntimeTransport.now + 1)).refusal, .refused)
+        XCTAssertEqual(try input(f), "")
+    }
+
+    func testFirstPauseRefusesAReplacedChannelAndFailedPausePreservesKeyUp() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = bind(f)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        let channel = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
+        let original = channel.appendingPathExtension("saved")
+        try FileManager.default.moveItem(at: channel, to: original)
+        try Data("other run\n".utf8).write(to: channel)
+        XCTAssertNotNil(session.requestPause().message)
+        XCTAssertEqual(try input(f), "other run\n")
+        try FileManager.default.removeItem(at: channel)
+        try FileManager.default.moveItem(at: original, to: channel)
+        XCTAssertTrue(session.sendKeyDown("left", keyCode: 0x7b, repeat: false))
+        try FileManager.default.moveItem(at: channel, to: original)
+        XCTAssertNotNil(session.requestPause().message)
+        try FileManager.default.moveItem(at: original, to: channel)
+        session.sendKeyUp(keyCode: 0x7b)
+        XCTAssertTrue(session.sendKeyDown("right", keyCode: 0x7c, repeat: false))
+        XCTAssertEqual(session.requestPause(), .requested)
+        XCTAssertEqual(try input(f), "KEY down:left\nKEY up:left\nKEY down:right\nKEY up:right\nPAUSE\n")
+    }
+
     /// Keys and text do not reach a paused guest, from the press of Pause until the probe says the
     /// guest runs again.
     func testInputIsIgnoredFromPauseUntilTheGuestRunsAgain() throws {

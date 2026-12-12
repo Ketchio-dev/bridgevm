@@ -7,7 +7,7 @@ struct NativeRuntimeStopTarget: Codable, Equatable, Sendable {
 }
 
 struct NativeRuntimeControlRequest: Codable, Equatable, Sendable {
-    enum Operation: String, Codable, Sendable { case stop, stopStatus }
+    enum Operation: String, Codable, Sendable { case stop, stopStatus, pause, resume }
     let schema: String
     let operation: Operation
     let requestID: String
@@ -18,7 +18,7 @@ struct NativeRuntimeControlRequest: Codable, Equatable, Sendable {
 }
 
 struct NativeRuntimeControlResponse: Codable, Equatable, Sendable {
-    enum Disposition: String, Codable, Sendable { case accepted, existing, status, refused }
+    enum Disposition: String, Codable, Sendable { case accepted, existing, status, requested, refused }
     let schema: String
     let scope: String
     let requestID: String
@@ -30,7 +30,7 @@ struct NativeRuntimeControlResponse: Codable, Equatable, Sendable {
     let disposition: Disposition
     let observation: NativeRuntimeStopObservation?
     let refusal: NativeRuntimeStopRefusal?
-    /// One plain sentence for the user when the stop was refused.
+    /// One plain sentence for the user when the request was refused.
     let reason: String?
 }
 

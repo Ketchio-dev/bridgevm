@@ -159,7 +159,7 @@ final class HvfEngineSession: ObservableObject {
     var nextAttachedLivenessCheck = Date.distantPast
     private var attachedLivenessGeneration: UInt64 = 0 // a late lookup answers for an earlier attachment
     private var attachedLivenessLookupInFlight = false
-    private let liveInputFile = HvfLiveInputFile()
+    let liveInputFile = HvfLiveInputFile()
     private var liveInputWriteFailureReported = false
     var displayResize = HvfDisplayResizeRequest() // the display window size the guest display should follow
     /// App Windows waiting for Guest Tools: after a Windows restart, or a VM window opened for a VM last left in App
@@ -408,13 +408,13 @@ final class HvfEngineSession: ObservableObject {
 
     /// `RESUME`, which a Stop or Force Stop already under way still sends: only this run's input
     /// channel takes it.
-    func appendRunControl(_ line: String) -> Bool {
-        !guiStartCleanupOnly && inputDriver.router.binding == inputBinding && writeLiveInput(line)
+    func appendRunControl(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
+        !guiStartCleanupOnly && inputDriver.router.binding == inputBinding && writeLiveInput(line, admit: admit)
     }
 
-    private func writeLiveInput(_ line: String) -> Bool {
+    private func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
         do {
-            try liveInputFile.appendLine(line, in: config.evidenceDir)
+            try liveInputFile.appendLine(line, in: config.evidenceDir, admit: admit)
             liveInputWriteFailureReported = false
             return true
         } catch {

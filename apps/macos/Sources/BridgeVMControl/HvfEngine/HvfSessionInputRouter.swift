@@ -200,6 +200,13 @@ struct HvfSessionInputRouter {
         return replay
     }
 
+    /// Send only cleanup during Pause. Polling the entire router could start negotiation,
+    /// release deferred window commands or write a HID barrier inside the pause write.
+    mutating func sendPendingRelease(now: Date, send: (String) -> Bool) -> HvfAcknowledgedInputStream.Update? {
+        guard stream.isRecovering else { return nil }
+        return stream.poll(serviceReady: true, legacyQuiescent: false, lines: [], now: now, send: send)
+    }
+
     /// A changed target discards what waits for the old one: the stream's queue, and input held behind a
     /// Ctrl+Alt+Delete, which must never reach the guest later.
     mutating func cancelTarget(now: Date = Date()) -> HvfAcknowledgedInputStream.Update {
