@@ -382,8 +382,8 @@ impl ShareSync {
         !self.records.is_empty()
     }
 
-    /// Last synchronized versions, used at deletion execution rather than a later listing.
-    pub fn delete_host_stat(&self, name: &str) -> Option<(u64, u128)> {
+    /// A guest write or deletion may replace only this synced Mac version.
+    pub fn synced_host_stat(&self, name: &str) -> Option<(u64, u128)> {
         let record = self.records.get(&normalize_rel(name))?;
         Some((record.size, record.host_mtime_ms?))
     }

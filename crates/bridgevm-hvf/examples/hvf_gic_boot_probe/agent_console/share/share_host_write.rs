@@ -181,7 +181,7 @@ impl AgentConsoleHarness {
             return;
         };
         share.forget_host_walk();
-        let expected = share.engine.delete_host_stat(name);
+        let expected = share.engine.synced_host_stat(name);
         match root.try_clone().and_then(|dir| Destination::from_root(dir, name, false)).and_then(|d| match expected {
             Some(expected) => d.delete_unless_changed(expected),
             None => {

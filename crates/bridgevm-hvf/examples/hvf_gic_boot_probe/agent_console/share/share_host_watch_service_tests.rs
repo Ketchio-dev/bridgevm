@@ -34,6 +34,34 @@ fn a_quiet_watch_spares_the_walk_and_a_reported_change_lands() {
 }
 
 #[test]
+fn a_guest_listing_before_fsevents_preserves_an_unreported_mac_save() {
+    unreported_mac_save("watch-both-edited", true);
+}
+
+#[test]
+fn a_guest_listing_before_fsevents_preserves_an_unreported_new_mac_file() {
+    unreported_mac_save("watch-both-created", false);
+}
+
+fn unreported_mac_save(label: &str, existing: bool) {
+    let (mut rig, changes) = watched(label);
+    let path = rig.dir.join("doc.txt");
+    if existing { std::fs::write(&path, b"original").unwrap(); }
+    rig.run(12);
+    // The next listing races a Mac save the watcher hasn't reported yet.
+    std::fs::write(&path, b"unreported Mac edit").unwrap();
+    rig.guest.write("doc.txt", b"Windows edit");
+    rig.run(4);
+    changes.fetch_add(1, Ordering::Release);
+    rig.run(16);
+    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"unreported Mac edit"[..]));
+    assert_eq!(rig.host("doc (Windows copy).txt").as_deref(), Some(&b"Windows edit"[..]));
+    assert_eq!(rig.guest.content("doc.txt"), Some(&b"unreported Mac edit"[..]));
+    assert_eq!(rig.guest.content("doc (Windows copy).txt"), Some(&b"Windows edit"[..]));
+    rig.assert_settled();
+}
+
+#[test]
 fn a_minute_old_walk_is_redone_even_when_the_watch_is_quiet() {
     let (mut rig, _changes) = watched("watch-age");
     std::fs::write(rig.dir.join("a.txt"), b"one").unwrap();
