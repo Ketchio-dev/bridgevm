@@ -370,7 +370,9 @@ class GuestTests(unittest.TestCase):
         self.assertEqual([base64.b64decode(c.split()[2]).decode() for c in commands], ["A", "한", "🙂"])
         self.assertEqual(len(set(c.split()[1] for c in commands)), 3)
         guest.run.reset_mock()
-        self.assertEqual(vmctl.send_text(guest, "ABC"), (1, "Text stopped after 1 codepoints.\nfailed"))
+        code, output = vmctl.send_text(guest, "ABC")
+        self.assertEqual(code, 1)
+        self.assertRegex(output, r"after 1 confirmed codepoint .*Check Windows before retrying\.\nfailed$")
         self.assertEqual(guest.run.call_count, 3)
 
     def test_fallback_stops_if_relay_has_no_insertion_receipt(self):
@@ -383,7 +385,8 @@ class GuestTests(unittest.TestCase):
             return 0, f"BVINPUT_INSERTED {request_id} 2"
 
         guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=reply))
-        with self.assertRaisesRegex(vmctl.ControlError, "Invalid text insertion receipt after 1 confirmed codepoints"):
+        message = "Invalid text insertion receipt after 1 confirmed codepoint .*not replayed"
+        with self.assertRaisesRegex(vmctl.ControlError, message):
             vmctl.send_text(guest, "A🙂B")
         self.assertEqual(guest.run.call_count, 3)
 
@@ -429,6 +432,41 @@ class GuestTests(unittest.TestCase):
         guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=reply)
         self.assertEqual(vmctl.send_text(guest, "한🙂")[0], 0)
         self.assertEqual([base64.b64decode(c.split()[2]).decode() for c in commands[2:]], ["한", "🙂"])
+
+    def test_text_timeout_after_unsupported_fallback_keeps_scalar_progress(self):
+        replies = [(0, "BVINPUT_TEXT caps QUEUED_DISPATCH"), (0, "BVTEXT_UNSUPPORTED batch"),
+                   (0, "BVINPUT_INSERTED first 2"), vmctl.ControlError("Timed out waiting for guest reply.")]
+        guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=replies))
+        with patch.object(vmctl, "Guest", return_value=guest), patch("sys.stderr", new=io.StringIO()) as error, \
+                patch.object(vmctl.uuid, "uuid4", side_effect=["caps", "batch", "first", "second"]):
+            self.assertEqual(vmctl.main(["text", "work", "A🙂B"]), 1)
+        commands = [call.args[0] for call in guest.run.call_args_list]
+        self.assertEqual([base64.b64decode(c.split()[2]).decode() for c in commands[1:]], ["A🙂B", "A", "🙂"])
+        self.assertRegex(error.getvalue(), "after 1 confirmed codepoint.*guest receipts.*may.*not replayed")
+        self.assertIn("Check Windows before retrying", error.getvalue())
+
+    def test_queued_text_losing_guest_readiness_keeps_codepoints_not_utf16_units(self):
+        first = "🙂" * 16384  # One 64 KiB chunk, 32768 UTF-16 units.
+        replies = [(0, "BVINPUT_TEXT caps QUEUED_DISPATCH"), (0, "BVTEXT_DISPATCHED first 32768"),
+                   vmctl.ControlError("Wait for Guest Tools to start in Windows, then try the command again.")]
+        guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=replies))
+        with patch.object(vmctl, "Guest", return_value=guest), patch("sys.stderr", new=io.StringIO()) as error, \
+                patch.object(vmctl.uuid, "uuid4", side_effect=["caps", "first", "second"]):
+            self.assertEqual(vmctl.main(["text", "work", first + "한" * 22000]), 1)
+        self.assertEqual(guest.run.call_count, 3)  # No third chunk or scalar fallback.
+        self.assertTrue(all(call.args[0].endswith(" S") for call in guest.run.call_args_list[1:]))
+        self.assertRegex(error.getvalue(), "after 16384 confirmed codepoints.*guest receipts.*may.*not replayed")
+        self.assertIn("Check Windows before retrying", error.getvalue())
+        self.assertNotIn("try the command again", error.getvalue())
+
+    def test_text_deadline_between_scalars_reports_the_confirmed_prefix(self):
+        guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=[
+            (0, ""), (0, "BVINPUT_INSERTED req 4")]))
+        with patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                patch.object(vmctl.time, "monotonic", side_effect=[0, 0, 1, 5]), \
+                self.assertRaisesRegex(vmctl.ControlError, "deadline.*1 confirmed codepoint.*Check Windows before retrying"):
+            vmctl.send_text(guest, "🙂AB")
+        self.assertEqual(guest.run.call_count, 2)
 
     def test_conflicting_queued_receipts_never_trigger_fallback(self):
         def reply(command, **_):
