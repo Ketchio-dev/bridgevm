@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn status_and_stop_accept_namespace_options_before_or_after_the_exact_id() {
-    for verb in ["status", "stop"] {
+fn runtime_commands_accept_namespace_options_before_or_after_the_exact_id() {
+    for verb in ["status", "pause", "resume", "stop"] {
         for arguments in [
             vec![
                 "bridgevm",

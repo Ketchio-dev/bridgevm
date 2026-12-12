@@ -51,6 +51,7 @@ final class HvfOwnedStartCLITests: XCTestCase {
             let sessions = try XCTUnwrap(status["sessions"] as? [[String: Any]])
             XCTAssertEqual(sessions.count, 1); XCTAssertEqual(sessions.first?["ownership"] as? String, "owned")
             XCTAssertEqual(sessions.first?["acceptedConfigurationDigest"] as? String, digest)
+            try await exercisePause(fixture, token: token, pairedPause: pairedStart)
             let (duplicateExit, duplicate) = try await fixture.command("start", pairedRust: !pairedStart)
             XCTAssertEqual(duplicateExit, 1); XCTAssertEqual(duplicate["started"] as? Bool, false)
             XCTAssertEqual(runner.effects.snapshot.launches, 1)
@@ -72,5 +73,32 @@ final class HvfOwnedStartCLITests: XCTestCase {
             XCTAssertEqual(historical.observation?.phase, .started); XCTAssertEqual(historical.observation?.proof, retained.observation?.proof)
             await fixture.close()
         } catch { await fixture.close(); throw error }
+    }
+
+    /// Use both CLI entry points and the real owner socket. The harmless fixture helper does not
+    /// park vCPUs: check the VMM commands and feed the same receipts the pause gate writes.
+    private func exercisePause(_ fixture: HvfOwnedStartCLIFixture, token: String, pairedPause: Bool) async throws {
+        let session = try XCTUnwrap(fixture.runner.session)
+        let input = session.config.runLogURL.deletingLastPathComponent().appendingPathComponent("input.ctl")
+        for (verb, paired) in [("pause", pairedPause), ("resume", !pairedPause)] {
+            let (exit, result) = try await fixture.command(verb, pairedRust: paired)
+            XCTAssertEqual(exit, 0, "\(result)")
+            XCTAssertEqual(result["schema"] as? String, "bridgevm.app-pause.v1")
+            XCTAssertEqual(result["operation"] as? String, verb)
+            XCTAssertEqual(result["requested"] as? Bool, true)
+            XCTAssertEqual((result["target"] as? [String: Any])?["runToken"] as? String, token)
+            XCTAssertNil(session.ownedController?.operation, "Pause and Resume never start a stop")
+            session.handle(.unknown(verb == "pause" ? "BVPAUSE paused" : "BVPAUSE resumed paused_ms=100"))
+            let (statusExit, status) = try await fixture.command("status", pairedRust: !paired)
+            XCTAssertEqual(statusExit, 0)
+            let observed = try XCTUnwrap((status["sessions"] as? [[String: Any]])?.first)
+            XCTAssertEqual(observed["paused"] as? Bool, verb == "pause" ? true : nil)
+            let (again, refused) = try await fixture.command(verb, pairedRust: paired)
+            XCTAssertEqual(again, 1)
+            XCTAssertEqual(refused["requested"] as? Bool, false)
+            XCTAssertNotNil(refused["unavailableReason"])
+        }
+        let lines = try String(contentsOf: input, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.filter { $0 == "PAUSE" || $0 == "RESUME" }, ["PAUSE", "RESUME"])
     }
 }

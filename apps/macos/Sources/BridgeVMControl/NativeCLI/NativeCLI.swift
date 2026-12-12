@@ -55,7 +55,7 @@ enum NativeCLIReason {
 extension NativeCLI {
     static func execute(_ options: NativeCLIOptions) throws -> Int32 {
         switch options.command {
-        case .start, .stop: return try executeRuntime(options)
+        case .start, .setPaused, .stop: return try executeRuntime(options)
         case .install, .installStatus, .installCancel: return try executeInstall(options)
         case .snapshotCreate, .snapshotRestore: return try executeSnapshot(options)
         case .snapshotExport: return try executeSnapshotExport(options)
@@ -83,6 +83,10 @@ extension NativeCLI {
             let result = NativeCLIRuntimeStart.run(rootURL: options.libraryRoot, id: id)
             try output(result, json: options.json, text: result.text)
             return result.started ? 0 : 1
+        case let .setPaused(id, paused):
+            let result = NativeCLIRuntimePause.run(rootURL: options.libraryRoot, id: id, paused: paused)
+            try output(result, json: options.json, text: result.text)
+            return result.requested ? 0 : 1
         case .stop(let id):
             let result = NativeCLIRuntimeStop.run(rootURL: options.libraryRoot, id: id)
             try output(result, json: options.json, text: result.text)

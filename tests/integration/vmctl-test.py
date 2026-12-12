@@ -74,6 +74,18 @@ class FrameTests(unittest.TestCase):
                 capture(io.BytesIO(data))
 
 
+class NativeCommandTests(unittest.TestCase):
+    def test_pause_and_resume_forward_once_and_return_the_app_exit_code(self):
+        for verb in ("pause", "resume"):
+            with self.subTest(verb=verb), patch.object(vmctl.subprocess, "run") as run:
+                run.return_value.returncode = 23
+                args = ["--bridgevm", "bridgevm", "--library", "/owned library", verb, "개발-vm", "--json"]
+                self.assertEqual(vmctl.main(args), 23)
+                run.assert_called_once_with(
+                    ["bridgevm", "app", verb, "개발-vm", "--json", "--library", "/owned library"],
+                    capture_output=False, text=True, check=False,
+                )
+
 
 class FailureTextTests(unittest.TestCase):
     """A failed query printed the status JSON or an internal phrase instead of what to do."""

@@ -1,11 +1,13 @@
 use super::*;
 use clap::error::ErrorKind;
 
-const ID_VERBS: [&str; 10] = [
+const ID_VERBS: [&str; 12] = [
     "inspect",
     "readiness",
     "status",
     "start",
+    "pause",
+    "resume",
     "stop",
     "install",
     "install-status",

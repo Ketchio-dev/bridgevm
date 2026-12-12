@@ -13,12 +13,14 @@ bridgevm app readiness dev-vm --json
 # After you finish Windows setup in the app's VM window and shut the VM down:
 bridgevm app start dev-vm --json
 bridgevm app status dev-vm --json
+bridgevm app pause dev-vm
+bridgevm app resume dev-vm
 bridgevm app stop dev-vm --json
 ```
 
 Use the exact ID returned by `list`, including IDs with non-English characters. `--library` accepts an
 absolute path without `..`; omitting it uses the native app's default library.
-`status` and `stop` also accept the exact ID of a removed registration whose session the
+`status`, `pause`, `resume` and `stop` also accept the exact ID of a removed registration whose session the
 running app still retains.
 `--json` and `--library` can follow the command or appear before it within the
 `app` namespace. `bridgevm app --help` and each subcommand's `--help` work without
@@ -109,13 +111,22 @@ pause request until the guest runs again. The field is omitted otherwise and by
 older apps. `not-observed` does not mean the VM is globally stopped. Likewise, a
 connected session is not a guest-health result.
 
+`pause` and `resume` require a single running VM started by this app. They use
+the same controls as the VM window, not guest commands. Pause keeps the VM
+in memory; it does not save the session to disk. Both commands return when
+BridgeVM accepts the request (exit 0, `requested: true` in `bridgevm.app-pause.v1`),
+not when the VM has finished pausing or resuming. Use `status` to follow the
+app's observation or check the VM window for a refusal. A full drive can keep
+Windows paused until space is available. If the reply is lost, check the VM
+before trying again; the CLI does not resend the request.
+
 The runtime endpoint belongs to the same macOS account and the selected native
 library. It uses a fixed private namespace; there is no release socket or
 environment override. When the native command runs, an unavailable owner produces
 structured runtime-unobserved output with exit 1. It does not create a library or
 launch an app to obtain a response.
 
-| Exit | Inventory (`list` / `inspect`) | `readiness` | `status` | Create / install / start / stop |
+| Exit | Inventory (`list` / `inspect`) | `readiness` | `status` | Create / install / start / pause / resume / stop |
 | --- | --- | --- | --- | --- |
 | 0 | Complete query | Launch prerequisites ready | Complete owner observation, including `not-observed` | Requested host control accepted or its command-specific proof confirmed |
 | 1 | Unavailable or incomplete inventory; discovery/exec failure | Blocked, unavailable configuration, or unsupported backend | Owner query unavailable; discovery/exec failure | Unavailable, refused, terminal failure, timeout, or missing required proof |
@@ -129,6 +140,6 @@ evidence that a VM is running.
 With `--json`, a command that can't run at all, such as `inspect` or `readiness`
 with an unknown ID, or any invalid usage, prints no JSON: its sentence goes to
 standard error and the exit code says which kind it was.
-`status`, `start`, `stop` and `install` print their JSON result whenever they
+`status`, `start`, `pause`, `resume`, `stop` and `install` print their JSON result whenever they
 reach the app, success or not. Scripts read standard output only after checking
 the exit code.

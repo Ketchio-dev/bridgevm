@@ -86,6 +86,47 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         try await f.owned.observeExit(f.session)
     }
 
+    func testPauseControlCannotWriteToAStaleRunOrResumeAStoppingVM() throws {
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.owned.clean() }
+        f.owned.waitScript()
+        guard case let .ownedLaunchAccepted(identity) = f.session.start(policy: .requireNew) else {
+            return XCTFail("Expected a harmless owned child")
+        }
+        let app = UUID().uuidString, token = identity.token.uuidString, pid = identity.processID
+        let input = f.session.config.runLogURL.deletingLastPathComponent().appendingPathComponent("input.ctl")
+        let initial = try? Data(contentsOf: input)
+        let library = NativeRuntimeControlTestSupport.library
+        var currentOwner = true
+        let router = NativeRuntimeAppControlRouter(appInstanceID: app, library: library, validateOwner: {
+            if !currentOwner { throw NativeRuntimeError.ownerUnavailable }
+        }, retainedModel: { f.library })
+        func send(_ operation: NativeRuntimeControlRequest.Operation, owner: String = app, run: String = token,
+                  process: Int32 = pid, deadline: Double = NativeRuntimeTransport.now + 1) throws -> NativeRuntimeControlResponse {
+            let target = NativeRuntimeStopTarget(appInstanceID: owner, runToken: run, processID: process)
+            let request = NativeRuntimeControlTestSupport.request(operation, target: target, vmID: f.config.slug)
+            let response = try router.handle(request, context: .init(deadline: deadline))
+            try NativeRuntimeControlCodec.validate(response, for: request)
+            return response
+        }
+        XCTAssertEqual(try send(.pause, owner: UUID().uuidString).refusal, .ownerChanged)
+        XCTAssertEqual(try send(.pause, run: UUID().uuidString).refusal, .refused)
+        XCTAssertEqual(try send(.pause, process: pid + 1).refusal, .refused)
+        XCTAssertThrowsError(try send(.pause, deadline: 0))
+        currentOwner = false
+        XCTAssertThrowsError(try send(.pause))
+        currentOwner = true
+        f.session.handle(.unknown("BVPAUSE paused"))
+        f.session.connectionState = .stopping
+        XCTAssertEqual(try send(.resume).refusal, .refused)
+        f.session.connectionState = .booting
+        try f.owned.releaseChild()
+        try f.waitForChildExit() // Process exited but the owning timer has not polled yet.
+        XCTAssertEqual(try send(.resume).refusal, .refused)
+        XCTAssertEqual(try? Data(contentsOf: input), initial)
+        f.session.poll()
+    }
+
     func testPauseDoesNotOverrideStartupShutdownOrFailure() throws {
         let f = try HvfRuntimeStatusOwnedFixture(readyForLaunch: false)
         defer { f.owned.clean() }

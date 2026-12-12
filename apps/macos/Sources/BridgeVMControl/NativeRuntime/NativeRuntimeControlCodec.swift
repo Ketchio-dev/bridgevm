@@ -28,8 +28,16 @@ enum NativeRuntimeControlCodec {
             else { throw NativeRuntimeError.invalidMessage }
             return
         }
-        guard response.refusal == nil, response.appInstanceID == request.target.appInstanceID,
-              let observation = response.observation,
+        guard response.refusal == nil, response.appInstanceID == request.target.appInstanceID else {
+            throw NativeRuntimeError.invalidMessage
+        }
+        if request.operation == .pause || request.operation == .resume {
+            guard response.disposition == .requested, response.observation == nil else {
+                throw NativeRuntimeError.invalidMessage
+            }
+            return
+        }
+        guard response.disposition != .requested, let observation = response.observation,
               request.operation == .stop || response.disposition == .status,
               response.disposition != .status || request.operation == .stopStatus,
               response.disposition == .existing || observation.operationID == request.operationID

@@ -1,7 +1,7 @@
 # Control a development VM from the terminal
 
 Use the native [`bridgevm app` CLI](app-cli.md) for saved VM inventory,
-start, status, normal shutdown and powered-off snapshots. It asks the running
+start, pause, resume, status, normal shutdown and powered-off snapshots. It asks the running
 app to manage its own process; it does not click the app or open a VM window.
 Start the installed app once first:
 
@@ -37,6 +37,11 @@ python3 scripts/vmctl.py pointer MY_VM click:16000x16000
 python3 scripts/vmctl.py pointer MY_VM rightclick:16000x16000
 python3 scripts/vmctl.py resize MY_VM 2560x1600
 python3 scripts/vmctl.py screenshot MY_VM /tmp/guest.png
+# Pause keeps the VM in memory. Check status after each request.
+python3 scripts/vmctl.py pause MY_VM
+python3 scripts/vmctl.py status MY_VM
+python3 scripts/vmctl.py resume MY_VM
+python3 scripts/vmctl.py status MY_VM
 python3 scripts/vmctl.py stop MY_VM --json
 ```
 

@@ -17,6 +17,9 @@ import uuid
 from vmctl_frame import capture
 
 
+NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "resume", "stop")
+
+
 class ControlError(Exception):
     pass
 
@@ -206,8 +209,12 @@ def parser():
     result.add_argument("--library", help="Native app library (absolute path)")
     result.add_argument("--timeout", type=float, default=40, help="Guest reply deadline, seconds; no automatic retry")
     commands = result.add_subparsers(dest="command", required=True)
-    for name in ("list", "inspect", "readiness", "status", "start", "stop"):
-        command = commands.add_parser(name, help="Delegate to bridgevm app " + name)
+    for name in NATIVE_COMMANDS:
+        description = None
+        if name in ("pause", "resume"):
+            description = f"Request {name.capitalize()} for a VM this app started."
+        command = commands.add_parser(name, help=description or "Delegate to bridgevm app " + name,
+                                      description=description)
         if name != "list":
             command.add_argument("vm", help="Exact VM ID")
         command.add_argument("--json", action="store_true")
@@ -228,7 +235,7 @@ def main(argv=None):
     try:
         if not 0 < options.timeout <= 900:
             raise ControlError("--timeout must be between 0 and 900 seconds.")
-        if options.command in ("list", "inspect", "readiness", "status", "start", "stop"):
+        if options.command in NATIVE_COMMANDS:
             operands = ([] if options.command == "list" else [options.vm]) + (["--json"] if options.json else [])
             return native(options, options.command, *operands)
         guest = Guest(options)
