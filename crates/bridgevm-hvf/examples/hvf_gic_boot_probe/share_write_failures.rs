@@ -35,6 +35,10 @@ impl RefusedWrites {
 }
 
 impl ShareSync {
+    pub fn host_write_pending(&self, name: &str) -> bool {
+        self.records.get(name).is_some_and(|record| record.host_write_failed)
+    }
+
     pub fn forget_absent_failed(&mut self, mut is_absent: impl FnMut(&str) -> bool) {
         let lens = |sync: &Self| (sync.records.len(), sync.pending_guest_mtime.len(), sync.pending_host_changed.len());
         let before = lens(self);
