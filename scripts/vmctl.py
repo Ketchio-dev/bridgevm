@@ -25,23 +25,75 @@ class ControlError(Exception):
     pass
 
 
-def native(options, command, *operands, query=False):
+def native(options, command, *operands, query=False, timeout=None):
     args = [options.bridgevm, "app", command, *operands]
     if options.library is not None:  # Forward even an empty path for rejection, never select the default.
         args += ["--library", options.library]
-    if query:
-        args += ["--json"]
-    result = subprocess.run(args, capture_output=query, text=True, check=False)
     if not query:
-        return result.returncode
+        return subprocess.run(args, capture_output=False, text=True, check=False).returncode
+    result = subprocess.run([*args, "--json"], capture_output=True, text=True, check=False, timeout=timeout)
     if result.returncode:
         # A failed --json query puts its sentence on stderr, or only JSON on stdout (status: the
         # whole report); the plain command says what happened in words.
         if result.stderr.strip():
             raise ControlError(result.stderr.strip())
-        plain = subprocess.run([arg for arg in args if arg != "--json"], capture_output=True, text=True, check=False)
+        if timeout is not None:  # Don't start another query for diagnostics during a bounded wait.
+            raise ControlError(f"Could not check the VM. Run vmctl.py status {options.vm} for details.")
+        plain = subprocess.run(args, capture_output=True, text=True, check=False)
         raise ControlError((plain.stderr.strip() or plain.stdout.strip()) or f"bridgevm app {command} failed.")
     return json.loads(result.stdout)
+
+
+def owned_session(options, *, timeout=None):
+    value = native(options, "status", options.vm, query=True, timeout=timeout)
+    sessions = [s for s in value["sessions"] if s["ownership"] == "owned"]
+    if len(sessions) != 1 or sessions[0].get("configurationMatch") != "same":
+        raise ControlError(f"{options.vm} isn't running in BridgeVM, or runs with settings changed since "
+                           f"it started. Start it with: vmctl.py start {options.vm}")
+    session = sessions[0]
+    process = session.get("ownedProcess") or {}
+    app, token, pid = value.get("appInstanceID"), process.get("token"), process.get("processID")
+    if not app or not token or type(pid) is not int or not 0 < pid < 2**31:
+        raise ControlError("BridgeVM did not identify a running VM. Check its status.")
+    os.kill(pid, 0)
+    return (app, token, pid), session
+
+
+def guest_ready(session, *, require_service=False):
+    if session.get("paused"):
+        raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
+    if session.get("connectionState") != "connected":
+        return False
+    # Existing commands also support older apps that only report the connection.
+    started = session.get("guestServiceStarted")
+    if require_service and not isinstance(started, bool):
+        raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
+    return started is not False
+
+
+def wait_guest(options):
+    deadline = time.monotonic() + options.timeout
+    identity = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            current, session = owned_session(options, timeout=remaining)
+        except subprocess.TimeoutExpired:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if identity is None:
+            identity = current
+        elif current != identity:
+            raise ControlError("BridgeVM app or VM run changed. Check its status before trying again.")
+        if (session.get("connectionState") not in ("booting", "connected") or session.get("pendingStart")
+                or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
+            raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
+        if guest_ready(session, require_service=True):
+            print("Guest Tools command service started.")
+            return 0
+        time.sleep(min(0.5, remaining))
+    raise ControlError("Timed out waiting for the Guest Tools command service. Check Windows in BridgeVM.")
 
 
 class Guest:
@@ -57,21 +109,11 @@ class Guest:
         self.check()
 
     def current(self, *, after_reply=False):
-        value = native(self.options, "status", self.options.vm, query=True)
-        sessions = [s for s in value["sessions"] if s["ownership"] == "owned"]
-        if len(sessions) != 1 or sessions[0].get("configurationMatch") != "same":
-            raise ControlError(f"{self.options.vm} isn't running in BridgeVM, or runs with settings changed since "
-                               f"it started. Start it with: vmctl.py start {self.options.vm}")
-        session = sessions[0]
+        identity, session = owned_session(self.options)
         # A queued command could run much later on Resume. Keep accepting already completed replies.
-        if self.options.command != "screenshot" and not after_reply:
-            if session.get("paused"):
-                raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
-            if session.get("connectionState") != "connected" or session.get("guestServiceStarted") is False:
-                raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
-        process = session["ownedProcess"]
-        os.kill(process["processID"], 0)
-        return (value["appInstanceID"], process["token"], process["processID"])
+        if self.options.command != "screenshot" and not after_reply and not guest_ready(session):
+            raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
+        return identity
 
     def check(self, *, after_reply=False):
         if self.current(after_reply=after_reply) != self.identity:
@@ -245,7 +287,7 @@ def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--bridgevm", default="/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm")
     result.add_argument("--library", action=LibraryOption, help="Native app library (absolute path)")
-    result.add_argument("--timeout", type=float, default=40, help="Guest reply deadline, seconds; no automatic retry")
+    result.add_argument("--timeout", type=float, default=40, help="Guest readiness or reply deadline in seconds (default: 40)")
     commands = result.add_subparsers(dest="command", required=True)
     for name in NATIVE_COMMANDS:
         description = None
@@ -256,6 +298,9 @@ def parser():
         if name != "list":
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
         command.add_argument("--json", action="store_true")
+    description = "Wait for Guest Tools to start its command service using only app status."
+    wait = commands.add_parser("wait-guest", help=description, description=description)
+    wait.add_argument("vm", type=vm_id, help="Exact running own-HVF VM ID")
     for name in ("exec", "key", "text", "pointer", "resize", "screenshot"):
         command = commands.add_parser(name)
         command.add_argument("vm", type=vm_id, help="Exact running own-HVF VM ID")
@@ -276,6 +321,8 @@ def main(argv=None):
         if options.command in NATIVE_COMMANDS:
             operands = ([] if options.command == "list" else [options.vm]) + (["--json"] if options.json else [])
             return native(options, options.command, *operands)
+        if options.command == "wait-guest":
+            return wait_guest(options)
         guest = Guest(options)
         if options.command == "text":
             code, output = send_text(guest, options.value)
