@@ -185,6 +185,7 @@ fn timed_put_stamp_requires_exact_guest_ticks_but_legacy_still_adopts() {
         let mut sync = ShareSync::new(1);
         sync.set_guest_applies_put_mtime(capable);
         sync.on_put_ok_with_mtime("a.txt".into(), 3, fnv1a64(b"old"), Some(1_794_096_312_123));
+        assert_eq!(sync.synced_guest_stat("a.txt"), capable.then_some((3, "2026-11-08T00:05:12.1230000Z")));
         let actions = sync.on_guest_listing(vec![ls_file("a.txt", 3, stamp)]);
         assert_eq!(actions, if fetch { vec![SyncAction::Get { name: "a.txt".into() }] } else { vec![] }, "{capable} {stamp}");
         if !fetch { assert!(sync.on_guest_listing(vec![ls_file("a.txt", 3, stamp)]).is_empty()); }
