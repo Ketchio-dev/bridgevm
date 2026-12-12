@@ -50,6 +50,30 @@ final class HvfVMSettingsDraftTests: XCTestCase {
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: fixture.root, id: other.slug), other)
     }
 
+    func testImplicitSavesCannotConfirmAConflictingRename() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        let saved = f.config(); f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let draft = HvfVMSettingsDraft(session: session), other = HvfVMSettingsDraft(session: session)
+        draft.didAppear()
+        draft.name = "Lab"
+        other.name = "Work"
+        XCTAssertTrue(other.finish())
+        XCTAssertFalse(draft.finish(), "Warn before replacing the other window’s edit")
+        XCTAssertFalse(HvfVMSettingsDraft.saveOpenSheets(), "Quit is not a second Done")
+        XCTAssertEqual(draft.name, "Lab")
+        draft.forwards = "8080:80"
+        draft.didDisappear()
+        let reopened = try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug)
+        XCTAssertEqual(reopened.name, "Work")
+        XCTAssertEqual(library.latestConfiguration(for: saved).name, "Work")
+        XCTAssertEqual(reopened.portForwards, "8080:80", "Unrelated changes still save")
+        XCTAssertTrue(library.operationError?.contains("Work") == true)
+        XCTAssertFalse(library.operationError?.contains("Done") == true, "The sheet is gone")
+    }
+
     func testInvalidAndBusyRenameKeepTheSavedName() throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
