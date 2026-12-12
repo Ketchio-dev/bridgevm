@@ -28,4 +28,12 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     let graphicsMode: GraphicsMode?
     /// True while the app prepares a start (e.g. waits on a keychain prompt); omitted otherwise and by older apps.
     var pendingStart: Bool? = nil
+    /// True while the session holds guest input for pause or resume; omitted otherwise and by older apps.
+    var paused: Bool? = nil
+
+    var canReportPause: Bool {
+        guard pendingStart != true, connectionState == "connected" || connectionState == "booting" else { return false }
+        // An attachment can retain an earlier run's exit. An owned runner can exit before teardown finishes.
+        return ownership == .attachedObservation || (ownership == .owned && ownedProcess != lastOwnedExit?.process)
+    }
 }

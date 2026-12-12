@@ -103,8 +103,11 @@ exit does not prove guest shutdown, guest health, or descendant cleanup.
 A session the app is still preparing to start (for example while it waits on a
 keychain prompt) adds `pendingStart: true`, reads `Preparing to start` in text, and
 makes `runtimeState` `observed`; older app responses omit it.
-`not-observed` does not mean the VM is globally stopped. Likewise, a connected
-session is not a guest-health result.
+An owned or attached session shown as `Paused` adds `paused: true` without
+changing `connectionState`. As on the dashboard, this includes the time from a
+pause request until the guest runs again. The field is omitted otherwise and by
+older apps. `not-observed` does not mean the VM is globally stopped. Likewise, a
+connected session is not a guest-health result.
 
 The runtime endpoint belongs to the same macOS account and the selected native
 library. It uses a fixed private namespace; there is no release socket or
