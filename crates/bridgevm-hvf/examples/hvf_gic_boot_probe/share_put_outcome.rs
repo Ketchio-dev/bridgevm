@@ -31,7 +31,13 @@ impl ShareSync {
     pub fn on_put_ok_with_mtime(&mut self, name: String, size: u64, hash: u64, mtime_ms: Option<u128>) {
         let key = normalize_rel(&name);
         self.on_put_ok(name, size, hash);
-        self.records.get_mut(&key).unwrap().host_mtime_ms = mtime_ms;
+        let record = self.records.get_mut(&key).unwrap();
+        record.host_mtime_ms = mtime_ms;
+        // Another Mac save or deletion can reach Windows before the next listing.
+        // A putmtime agent already told us which stamp to check at replacement.
+        if self.guest_applies_put_mtime {
+            record.guest_mtime = mtime_ms.and_then(share_mtime::put_mtime);
+        }
     }
 
     pub fn on_put_ok(&mut self, name: String, size: u64, hash: u64) {

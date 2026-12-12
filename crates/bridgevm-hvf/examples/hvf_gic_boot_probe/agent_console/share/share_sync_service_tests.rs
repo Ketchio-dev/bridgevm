@@ -279,33 +279,26 @@ impl NtfsGuest {
                     vec![format!("PUTOK {} {}", b64(rel.as_bytes()), staged.len())]
                 }
             },
-            "DEL" => match self.find(&Self::rel(&text(arg))) {
-                Some(i) => {
-                    self.files.remove(i);
-                    vec!["OK DEL".into()]
+            "DEL" => {
+                let mut parts = arg.split(' ');
+                let rel = Self::rel(&text(parts.next().unwrap()));
+                let Some(i) = self.find(&rel) else { return vec!["OK DEL absent".into()] };
+                if let Some((size, stamp)) = Self::seen(parts) {
+                    let (name, bytes, clock) = &self.files[i];
+                    if bytes.len() != size || self.listed_time(name, *clock) != stamp {
+                        return vec!["OK DEL changed".into()];
+                    }
                 }
-                None => vec!["OK DEL absent".into()],
-            },
+                self.files.remove(i);
+                vec!["OK DEL".into()]
+            }
             other => panic!("unexpected guest request {other}"),
         }
     }
 }
 
-/// `LastWriteTimeUtc.ToString('o')` of a time in ms since 1970 (H. Hinnant's civil_from_days).
 fn dotnet_time(ms: u128) -> String {
-    let (secs, millis) = ((ms / 1000) as i64, ms % 1000);
-    let (days, clock) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let mp = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    let (hour, minute, second) = (clock / 3600, clock / 60 % 60, clock % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}0000Z")
+    share_sync::share_mtime::put_mtime(ms).unwrap()
 }
 
 struct Rig {
@@ -399,8 +392,19 @@ impl Drop for Rig {
 
 #[test]
 fn same_size_guest_edit_before_first_post_put_listing_is_fetched() {
-    let mut rig = Rig::new("post-put-edit");
-    rig.h.note_agent_ready("GUEST v3-share2 putmtime", rig.now);
+    let mut rig = edited_before_post_put_listing("post-put-edit");
+    rig.run(24);
+    assert_eq!(rig.host("a.txt").as_deref(), Some(&b"edit"[..]));
+    rig.assert_settled();
+}
+
+/// The guest saves before the first listing after PUTOK. A second Mac save or
+/// a deletion can go out before that listing, too.
+fn edited_before_post_put_listing(label: &str) -> Rig {
+    let mut rig = Rig::new(label);
+    rig.h.note_agent_ready("GUEST v3-share2 putmtime delcheck", rig.now);
+    // The host scan gets the next turn (the listing is not overdue).
+    rig.h.share.as_mut().unwrap().interval = Duration::from_secs(3);
     std::fs::write(rig.dir.join("a.txt"), b"host").unwrap();
     for _ in 0..24 {
         rig.run(1);
@@ -408,7 +412,25 @@ fn same_size_guest_edit_before_first_post_put_listing_is_fetched() {
     }
     assert_eq!(rig.guest.content("a.txt"), Some(&b"host"[..]));
     rig.guest.write("a.txt", b"edit");
-    rig.run(24);
+    rig
+}
+
+#[test]
+fn second_mac_save_before_post_put_listing_keeps_the_windows_edit() {
+    let mut rig = edited_before_post_put_listing("post-put-save");
+    std::fs::write(rig.dir.join("a.txt"), b"second save").unwrap();
+    rig.run(16);
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"second save"[..]));
+    assert_eq!(rig.host("a (Windows copy).txt").as_deref(), Some(&b"edit"[..]));
+    rig.assert_settled();
+}
+
+#[test]
+fn mac_delete_before_post_put_listing_keeps_the_windows_edit() {
+    let mut rig = edited_before_post_put_listing("post-put-delete");
+    std::fs::remove_file(rig.dir.join("a.txt")).unwrap();
+    rig.run(16);
+    assert_eq!(rig.guest.content("a.txt"), Some(&b"edit"[..]));
     assert_eq!(rig.host("a.txt").as_deref(), Some(&b"edit"[..]));
     rig.assert_settled();
 }
