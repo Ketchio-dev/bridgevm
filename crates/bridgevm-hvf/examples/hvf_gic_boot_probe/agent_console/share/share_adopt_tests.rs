@@ -295,8 +295,8 @@ fn a_mac_timestamp_change_does_not_mask_a_later_windows_save() {
     rig.assert_settled();
 }
 
-/// v0 then v1 made in Windows and synced; then the guest copy is back at v0 (a crash undid v1).
-fn reverted(label: &str) -> (Rig, PathBuf, u128) {
+/// v0 then v1 made in Windows and synced. Return v0's time for a later rollback.
+fn synced_v1(label: &str) -> (Rig, PathBuf, u128) {
     let v0 = now_ms() - 2 * HOUR_MS;
     let (mut rig, vars) = synced_from_guest(label, v0, true);
     rig.guest.write("doc.bin", b"version one");
@@ -304,9 +304,70 @@ fn reverted(label: &str) -> (Rig, PathBuf, u128) {
     rig.run(8);
     assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"version one"[..]));
     settle(&mut rig);
+    (rig, vars, v0)
+}
+
+fn reverted(label: &str) -> (Rig, PathBuf, u128) {
+    let (mut rig, vars, v0) = synced_v1(label);
     rig.guest.write("doc.bin", b"old version");
     rig.guest.stamps.insert("DOC.BIN".into(), v0);
     (rig, vars, v0)
+}
+
+/// Restart with identical bytes but different clocks, then restart with Windows back at v0.
+fn restart_then_rollback(mut rig: Rig, vars: &Path, v0: u128, expected_gets: &[&str]) {
+    let inode = rig.inode("doc.bin");
+    let gets = rig.guest.gets.len();
+    new_session(&mut rig, Some(vars));
+    rig.run(16);
+    assert_eq!(&rig.guest.gets[gets..], expected_gets);
+    assert_eq!(rig.inode("doc.bin"), inode, "the Mac file was rewritten");
+    let restart_puts = rig.guest.puts.len();
+
+    rig.guest.write("doc.bin", b"old version");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0);
+    new_session(&mut rig, Some(vars));
+    rig.run(16);
+    assert_eq!(rig.host("doc.bin").as_deref(), Some(&b"version one"[..]), "v0 replaced v1 after {restart_puts} restart PUTs");
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"version one"[..]));
+    assert_eq!(restart_puts, 0, "sent the unchanged v1");
+    assert_eq!(&rig.guest.gets[gets..], expected_gets, "fetched the rollback");
+    assert_eq!(rig.guest.puts, ["doc.bin"], "only the rollback needs a PUT");
+}
+
+#[test]
+fn a_mac_touch_clock_pair_survives_restart_and_windows_rollback() {
+    let (mut rig, vars, v0) = synced_v1("clock-pair-mac");
+    std::fs::write(rig.dir.join("doc.bin"), b"version one").unwrap();
+    rig.run(12);
+    restart_then_rollback(rig, &vars, v0, &[]);
+}
+
+#[test]
+fn a_windows_touch_clock_pair_survives_restart_and_windows_rollback() {
+    let (mut rig, vars, v0) = synced_v1("clock-pair-windows");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0 + 120_000);
+    rig.run(12);
+    restart_then_rollback(rig, &vars, v0, &[]);
+}
+
+#[test]
+fn a_clock_pair_first_seen_by_a_same_content_get_at_restart_survives_windows_rollback() {
+    let (mut rig, vars, v0) = synced_v1("clock-pair-get");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0 + 120_000);
+    restart_then_rollback(rig, &vars, v0, &["doc.bin"]);
+}
+
+#[test]
+fn a_clock_pair_does_not_hide_a_same_size_mac_edit_while_off() {
+    let (mut rig, vars, v0) = synced_v1("clock-pair-edit");
+    rig.guest.stamps.insert("DOC.BIN".into(), v0 + 120_000);
+    rig.run(12);
+    std::fs::write(rig.dir.join("doc.bin"), b"version two").unwrap();
+    new_session(&mut rig, Some(&vars));
+    rig.run(16);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"version two"[..]));
+    assert_eq!(rig.guest.puts, ["doc.bin"]);
 }
 
 #[test]
