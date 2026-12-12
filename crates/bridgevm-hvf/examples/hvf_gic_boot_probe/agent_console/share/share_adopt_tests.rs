@@ -216,6 +216,36 @@ fn a_mac_case_rename_does_not_lose_a_windows_edit_at_restart() {
 }
 
 #[test]
+fn an_unconfirmed_put_under_a_third_spelling_cannot_replace_the_complete_mac_copy() {
+    let stamp = now_ms() - HOUR_MS;
+    let (mut rig, vars) = synced_from_guest("case-partial", stamp, true);
+    settle(&mut rig);
+    // History says doc.bin. An older agent opens DOC.bin, truncates it
+    // and fails. Undo the Mac change under yet another spelling.
+    let upper = rig.dir.join("DOC.bin");
+    std::fs::rename(rig.dir.join("doc.bin"), &upper).unwrap();
+    std::fs::write(&upper, b"Mac update").unwrap();
+    rig.guest.old_agent = true;
+    rig.guest.failing.insert("DOC.bin".into());
+    rig.run(8);
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"Mac u"[..]));
+    rig.guest.stamps.insert("DOC.BIN".into(), now_ms());
+    let restored = rig.dir.join("Doc.bin");
+    std::fs::rename(upper, &restored).unwrap();
+    std::fs::write(&restored, b"old version").unwrap();
+    let time = std::time::UNIX_EPOCH + Duration::from_millis(stamp as u64);
+    std::fs::File::options().write(true).open(&restored).unwrap().set_modified(time).unwrap();
+    rig.guest.old_agent = false;
+    rig.guest.failing.clear();
+    new_session(&mut rig, Some(&vars));
+    rig.run(24);
+    assert_eq!(rig.host("Doc.bin").as_deref(), Some(&b"old version"[..]));
+    assert_eq!(rig.guest.content("doc.bin"), Some(&b"old version"[..]));
+    assert_eq!(rig.host_names(), ["Doc.bin"]);
+    rig.assert_settled();
+}
+
+#[test]
 fn a_guest_edit_a_restart_cut_off_under_a_case_renamed_name_is_not_overwritten() {
     // Explorer renamed doc.bin to Doc.bin (the Mac keeps its spelling), then a Windows edit was
     // cut off by a restart: the next session must still take the listed Doc.bin for doc.bin.

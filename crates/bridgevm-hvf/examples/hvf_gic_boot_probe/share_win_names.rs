@@ -87,8 +87,11 @@ impl ShareSync {
         if self.synced.is_empty() || !host.keys().any(|name| !self.synced.contains_key(name)) {
             return;
         }
+        // A failed PUT can predate another rename, so its spelling may
+        // match neither the saved history nor the current Mac name.
+        let marked: HashSet<_> = self.marks.keys().map(|name| windows_key(name)).collect();
         for (new, old) in renamed_pairs(host.keys(), &self.synced, |old, _| !host.contains_key(old)) {
-            if self.marks.contains_key(&old) || self.marks.contains_key(&new) {
+            if !marked.is_empty() && marked.contains(&windows_key(&new)) {
                 continue;
             }
             let versions = self.synced[&old];
