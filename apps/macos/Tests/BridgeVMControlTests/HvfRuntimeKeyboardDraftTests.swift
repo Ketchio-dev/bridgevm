@@ -87,7 +87,8 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
         defer { fixture.remove() }
         try fixture.withSession { session in
             try fixture.negotiateOrderedInput(session, text: ["QUEUED_DISPATCH"])
-            let original = "첫째 줄\r\n둘째 줄 🙂"
+            // The draft fits ordered input, but its base64 fallback exceeds a general command.
+            let original = String(repeating: "한", count: 16_372) + "첫째 줄\r\n둘째 줄 🙂"
             var draft = original
             var sent = 0
             XCTAssertEqual(HvfKeyboardDraft.submit(&draft, to: session) { sent += 1 }, .acceptedForProcessing)
@@ -108,6 +109,7 @@ final class HvfRuntimeKeyboardDraftTests: XCTestCase {
             let request = try XCTUnwrap(session.legacyPaste.pending)
             XCTAssertEqual(commands.last, request.command)
             XCTAssertTrue(request.command.hasPrefix("CLIPPASTE "))
+            XCTAssertTrue(request.command.hasSuffix(" " + Data(original.utf8).base64EncodedString()))
             XCTAssertNil(try fixture.bytes(fixture.input))
             XCTAssertEqual(sent, 0)
 
