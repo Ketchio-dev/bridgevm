@@ -3,9 +3,11 @@
 import io
 import base64
 import fcntl
+import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -82,6 +84,7 @@ class NativeCommandTests(unittest.TestCase):
             ["resume", "--", "--json"],
             ["status", "--", "-"],
             ["exec", "--", "-h"],
+            ["wait-guest", "--", "--json"],
             ["--library", "/A", "--library=/B", "pause", "dev", "--json"],
             ["--library=/A", "resume", "dev", "--library", "/B"],
         ):
@@ -135,6 +138,60 @@ class FailureTextTests(unittest.TestCase):
             with self.assertRaises(vmctl.ControlError) as raised:
                 guest.current()
         self.assertIn("Start it with: vmctl.py start work", str(raised.exception))
+
+
+class WaitGuestTests(unittest.TestCase):
+    def status(self, app="app", token="run", **fields):
+        session = dict(ownership="owned", configurationMatch="same", connectionState="connected",
+                       ownedProcess={"token": token, "processID": os.getpid()})
+        session.update(fields)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"appInstanceID": app, "sessions": [session]}))
+
+    def test_only_polls_status_until_service_start_not_just_hello(self):
+        replies = [self.status(connectionState="booting", guestServiceStarted=False),
+                   self.status(guestServiceStarted=False), self.status(guestServiceStarted=True)]
+        args = ["--bridgevm", "bridgevm", "--library", "/my library", "--timeout", "120", "wait-guest", "work"]
+        with patch.object(vmctl.subprocess, "run", side_effect=replies) as run, patch.object(vmctl.time, "sleep"), \
+                patch.object(vmctl, "regular") as channel, patch("sys.stdout", new=io.StringIO()) as out:
+            self.assertEqual(vmctl.main(args), 0)
+        self.assertIn("service started", out.getvalue())
+        channel.assert_not_called()
+        expected = ["bridgevm", "app", "status", "work", "--library", "/my library", "--json"]
+        self.assertEqual([call.args[0] for call in run.call_args_list], [expected] * 3)
+
+    def test_wait_stops_on_replacement_pause_exit_or_loss_of_ownership(self):
+        initial = self.status(connectionState="booting", guestServiceStarted=False)
+        # An exited runner may still be marked owned during teardown.
+        exit_record = {"process": {"token": "run", "processID": os.getpid()}}
+        for change, message in [({"app": "new"}, "run changed"), ({"token": "new"}, "run changed"),
+                                ({"paused": True}, "Resume"), ({"connectionState": "stopping"}, "Check its status"),
+                                ({"lastOwnedExit": exit_record}, "Check its status"),
+                                ({"ownership": "attached-observation"}, "isn't running"),
+                                ({"configurationMatch": "different"}, "settings changed")]:
+            replies = [initial, self.status(guestServiceStarted=True, **change)]
+            with self.subTest(change=change), patch.object(vmctl.subprocess, "run", side_effect=replies), \
+                    patch.object(vmctl.time, "sleep"), patch("sys.stderr", new=io.StringIO()) as error:
+                self.assertEqual(vmctl.main(["wait-guest", "work"]), 1)
+                self.assertIn(message, error.getvalue())
+
+    def test_older_connection_is_not_proof_of_service_start(self):
+        with patch.object(vmctl.subprocess, "run", side_effect=[self.status(), self.status()]), \
+                patch("sys.stderr", new=io.StringIO()) as error:
+            self.assertEqual(vmctl.main(["wait-guest", "work"]), 1)
+            self.assertIn("Update BridgeVM", error.getvalue())
+            guest = vmctl.Guest.__new__(vmctl.Guest)
+            guest.options = vmctl.parser().parse_args(["exec", "work"])
+            self.assertEqual(guest.current(), ("app", "run", os.getpid()))
+
+    def test_status_subprocess_gets_only_the_remaining_wait_deadline(self):
+        replies = [self.status(guestServiceStarted=False), subprocess.TimeoutExpired("status", 1)]
+        with patch.object(vmctl.subprocess, "run", side_effect=replies) as run, patch.object(vmctl.time, "sleep"), \
+                patch.object(vmctl.time, "monotonic", side_effect=[0, 0, 2, 3]), \
+                patch("sys.stderr", new=io.StringIO()) as error:
+            self.assertEqual(vmctl.main(["--timeout", "4", "wait-guest", "work"]), 1)
+        self.assertIn("Timed out", error.getvalue())
+        self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list], [4, 1])
+
 
 class GuestTests(unittest.TestCase):
     def test_pause_before_write_does_not_queue_work_for_resume(self):

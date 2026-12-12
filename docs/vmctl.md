@@ -20,15 +20,33 @@ From the source checkout, substitute the exact ID returned by `list`:
 
 ```sh
 python3 scripts/vmctl.py list --json
-python3 scripts/vmctl.py start MY_VM --json
-python3 scripts/vmctl.py status MY_VM --json
 
-# PowerShell source goes to the guest, without host-shell interpolation.
-python3 scripts/vmctl.py exec MY_VM <<'PS'
+# Send PowerShell only if start and wait-guest both succeed.
+python3 scripts/vmctl.py start MY_VM --json &&
+  python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM &&
+  python3 scripts/vmctl.py exec MY_VM <<'PS'
 Write-Output 'Guest command works'
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption,OSArchitecture
 PS
+```
 
+`start` confirms host startup, not Windows readiness. `wait-guest` polls only
+`status --json` and follows the app and VM run identified by the first poll.
+It exits 0 only when that run is connected and the app reports
+`guestServiceStarted: true` for this boot. It never starts or resumes the VM
+or sends a guest command. The deadline (default 40 seconds) includes the
+status queries.
+
+A pause, stopped or replaced run, unavailable status, or timeout returns a
+nonzero exit code. Older apps that report only a connection cannot confirm
+service startup, so `wait-guest` fails there; existing guest commands still
+accept that connection. Success is a point-in-time observation, not a guest
+health check. Each later command checks the current run independently.
+
+Other examples:
+
+```sh
+python3 scripts/vmctl.py status MY_VM --json
 python3 scripts/vmctl.py exec MY_VM --file /absolute/path/check.ps1
 python3 scripts/vmctl.py key MY_VM win+r
 python3 scripts/vmctl.py text MY_VM 'notepad.exe'
@@ -76,8 +94,6 @@ to the shared folder instead.
 Guest operations require one live app-owned own-HVF run whose saved
 configuration still matches. The tool checks the run identity before writing
 and after receiving a reply, and reads only new command-specific output.
-Wait for `guestServiceStarted: true` in the session reported by `status --json`
-before sending guest commands. Older apps report only the connection state.
 When the app reports a paused VM, the tool does not queue new guest commands,
 input or display changes. Choose **Resume** in BridgeVM first. You can still
 capture the last frame. Older apps do not report a pause; a pause after a
