@@ -19,32 +19,33 @@ struct FirstRunWelcomeView: View {
     }
 
     var choices: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            VStack(alignment: .leading, spacing: 12) {
-                LibraryVMEmblem(engine: .hvfEngine)
-                Text("Add your first virtual machine")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text("Engineering Preview · No 3D acceleration")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 16) {
+                LibraryVMEmblem(engine: .hvfEngine, compact: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Set up Windows 11 Arm")
+                        .font(.largeTitle.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Engineering Preview · No 3D acceleration")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumCardWidth), spacing: 16)],
                       alignment: .leading, spacing: 16) {
                 FirstRunChoiceCard(title: "Install Windows", symbol: "opticaldisc",
-                    description: "Drop a Windows 11 Arm ISO here, or click to set up a new VM.",
+                    description: "Click to set up a new virtual machine or drop an installer here.",
                     choice: .installer, action: createAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.create")
                 FirstRunChoiceCard(title: "Import an existing disk", symbol: "externaldrive",
-                    description: "Drop a RAW, QCOW2, fixed-size VHD, or VHDX disk with Windows 11 for Arm installed, or click to set up the import.",
+                    description: "Choose or drop an installed Windows disk. The original stays intact.",
                     choice: .disk, action: importAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.import")
             }
 
-            // Install Windows needs the installer first; Microsoft offers it free.
             Link(destination: CreateWindowsInstallFields.windowsISODownload) {
-                Label("Get the Windows 11 Arm ISO from Microsoft", systemImage: "arrow.down.circle")
+                Label("Get the Windows 11 Arm ISO from Microsoft", systemImage: "arrow.up.right.square")
             }
             .font(.callout)
             .accessibilityIdentifier("bridgevm.first-run.iso.download")
@@ -66,36 +67,35 @@ private struct FirstRunChoiceCard: View {
     @State private var targeted = false
     @State private var rejected = false
     private var prominent: Bool { choice == .installer }
+    private var formats: String { prominent ? "Windows 11 Arm ISO" : "RAW, QCOW2, VHDX or fixed-size VHD" }
 
     var body: some View {
         let accent = LibraryAppearance.accent
         let shape = RoundedRectangle(cornerRadius: LibraryAppearance.cornerRadius)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: symbol)
                         .font(.title2.weight(.medium))
-                        .foregroundStyle(prominent ? accent : Color.secondary)
-                        .frame(width: 46, height: 46)
-                        .background((prominent ? accent : Color.secondary).opacity(0.12),
-                                    in: RoundedRectangle(cornerRadius: 12))
-                    Spacer()
-                    Image(systemName: targeted ? "arrow.down.circle.fill" : "arrow.right")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(prominent || hovered || focused ? accent : Color.secondary)
-                }
-                VStack(alignment: .leading, spacing: 6) {
+                        .foregroundStyle(accent)
                     Text(title).font(.title3.weight(.semibold))
-                    if rejected {
-                        Label(choice.rejection, systemImage: "exclamationmark.circle").foregroundStyle(.red)
-                    } else {
-                        Text(description).foregroundStyle(.secondary)
-                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: targeted ? "arrow.down.circle.fill" : "chevron.forward")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(hovered || focused || targeted ? accent : Color.secondary)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                if rejected {
+                    Label(choice.rejection, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                } else {
+                    Text(description).foregroundStyle(.primary.opacity(contrast == .increased ? 1 : 0.78))
+                }
+                Text(formats)
+                    .font(.callout.weight(.medium))
             }
-            .padding(22)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(accent.opacity(targeted ? 0.16 : (prominent || hovered ? 0.06 : 0)), in: shape)
             .background(LibraryAppearance.surface, in: shape)
             .overlay {
                 shape.strokeBorder(focused || hovered || targeted ? accent : borderColor,
@@ -113,7 +113,7 @@ private struct FirstRunChoiceCard: View {
             return accepted
         } isTargeted: { targeted = $0 }
         .accessibilityLabel(title)
-        .accessibilityHint(rejected ? choice.rejection : description)
+        .accessibilityHint(rejected ? choice.rejection : "\(description) \(formats).")
     }
 
     private var borderColor: Color {

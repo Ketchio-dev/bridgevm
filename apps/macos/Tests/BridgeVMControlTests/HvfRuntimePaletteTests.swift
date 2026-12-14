@@ -141,6 +141,18 @@ final class HvfRuntimePaletteTests: XCTestCase {
         assertCommands(library, fixture: fixture, slug: config.slug, runtime: ["Open Display for Windows", "Shut Down Windows"])
         let shutDown = try XCTUnwrap(library.selectedPaletteCommands(dismiss: {}).first { $0.id == "stop.\(config.slug)" })
         XCTAssertEqual(shutDown.subtitle, "Ask Windows to shut down")
+
+        // A name alone no longer identifies which Windows will shut down.
+        var other = config
+        other.id = "other-windows"
+        library.vms.insert(other, at: 0)
+        XCTAssertEqual(library.selectedPaletteCommands(dismiss: {}).map(\.subtitle), [
+            "Show this VM’s window · windows", "Ask Windows to shut down · windows",
+        ])
+        library.selectedID = other.slug
+        XCTAssertEqual(library.selectedPaletteCommands(dismiss: {}).map(\.subtitle), [
+            "Start this VM and open its window · other-windows",
+        ])
         XCTAssertEqual(fixture.creations, [0, 1, 0], "listing creates no model; the session was created above")
     }
 
