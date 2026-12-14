@@ -11,7 +11,10 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     @Published private(set) var sourceActivity: String?
     @Published private(set) var startedAt: Date?
 
-    /// The source builder found no Arm64 boot file on the ISO (an x64 Windows ISO).
+    /// These inputs are sealed into the VM. Retrying cannot replace them.
+    enum Replacement { case installer, drivers }
+    private(set) var replacement: Replacement?
+
     /// The VM's driver files failed stage-hvf-windows-guest-payload.sh (`BLOCKER[guest-payload-<code>]:
     /// <why>`); they are sealed into the VM like the ISO. Codes about BridgeVM's own tools are not the user's.
     nonisolated static func unusableDrivers(_ lines: [String]) -> String? {
@@ -22,11 +25,11 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         let why = line.components(separatedBy: "]: ").dropFirst().joined(separator: "]: ")
             .trimmingCharacters(in: .whitespaces).prefix(160)
         return "The driver files for this VM can’t be used" + (why.isEmpty ? "" : " (\(why))")
-            + ", so delete this VM and create a new one with Download Drivers."
+            + ". Create a new VM and choose Download Drivers."
     }
 
     nonisolated static let notArm64ISO =
-        "This ISO isn’t Windows 11 for Arm, so delete this VM and create a new one with the Windows 11 for Arm ISO from Microsoft."
+        "This ISO isn’t Windows 11 for Arm. Create a new VM with the Windows 11 Arm ISO from Microsoft."
     /// The screen shows a sentence, not the log's path (WindowsFileFailureFeedback): Try Again deletes
     /// that log, and its path stays in the log lines below the progress.
     nonisolated static let setupDidNotFinish = "Windows Setup didn’t finish. Choose Try Again."
@@ -97,6 +100,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         startedAt = Date()
         logLines = []
         sourceActivity = nil
+        replacement = nil
         stage = cancelled ? .cancelling : .validating
     }
 
@@ -113,9 +117,11 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         onCompleted?()
     }
 
-    func failUnlessCancelled(_ message: String) {
-        let message = diskFull ? Self.diskFullMessage : message
-        if !acknowledgeCancellation(cleanup: true) { cleanupTemporaryMedia(); finish(.failed(message)) }
+    func failUnlessCancelled(_ message: String, replacing input: Replacement? = nil) {
+        guard !acknowledgeCancellation(cleanup: true) else { return }
+        cleanupTemporaryMedia()
+        replacement = diskFull ? nil : input
+        finish(.failed(diskFull ? Self.diskFullMessage : message))
     }
 
     func acknowledgeCancellation(cleanup: Bool = false) -> Bool {
@@ -180,10 +186,13 @@ extension HvfWindowsInstallSession {
             guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment,
                                    progressLog: nil) else {
                 try? FileManager.default.removeItem(atPath: plan.sourceImagePath)
-                // The ISO is sealed into this VM, so Try Again cannot help an x64 one.
-                let notArm = logLines.contains { $0.contains("FAIL: not-arm64-iso") }
-                failUnlessCancelled(notArm ? Self.notArm64ISO
-                    : Self.unusableDrivers(logLines) ?? Self.setupFilesFailed)
+                if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
+                    failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
+                } else if let message = Self.unusableDrivers(logLines) {
+                    failUnlessCancelled(message, replacing: .drivers)
+                } else {
+                    failUnlessCancelled(Self.setupFilesFailed)
+                }
                 return
             }
             guard !acknowledgeCancellation(cleanup: true) else { return }

@@ -73,6 +73,10 @@ In **Create a Windows VM**, switching between installation and import keeps
 your selections. To undo an optional UEFI variables selection, click the × next
 to its filename. BridgeVM keeps the disk selected and uses default boot settings.
 
+If **Install Windows** reports that the ISO isn’t for Arm or the setup drivers
+are unusable, choose **New VM…**. BridgeVM keeps the original VM and preselects
+its ISO only when the drivers need replacing.
+
 If BitLocker protected an imported disk with another TPM, have your BitLocker
 recovery key ready before the first start. Every new VM shares the Mac folder
 `~/BridgeVM Shared Folders/<VM name>` as `C:\bridgevm-share` in Windows. To share another folder, shut down Windows and

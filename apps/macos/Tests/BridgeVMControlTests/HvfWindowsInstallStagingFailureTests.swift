@@ -17,7 +17,8 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
 
         let result = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
 
-        XCTAssertEqual(result.stage, .failed("The driver files for this VM can’t be used (driver binary is not ARM64: storage/viostor.sys), so delete this VM and create a new one with Download Drivers."))
+        XCTAssertEqual(result.stage, .failed("The driver files for this VM can’t be used (driver binary is not ARM64: storage/viostor.sys). Create a new VM and choose Download Drivers."))
+        XCTAssertEqual(result.replacement, .drivers)
         XCTAssertNil(HvfWindowsInstallSession.unusableDrivers(["BLOCKER[guest-payload-signature-tool]: osslsigncode missing"]),
                      "BridgeVM's own tool is not the user's drivers")
     }
@@ -32,6 +33,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
 
         // One sentence on screen; the log's path stays in the log lines (Try Again deletes the log).
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.setupDidNotFinish))
+        XCTAssertNil(result.replacement, "A failed Windows Setup can still be retried")
         let log = media.evidence.appendingPathComponent("run.log")
         XCTAssertTrue(result.log.contains("Windows Setup log: \(log.path)"), "\(result.log)")
         XCTAssertEqual(installer.mediaPresentAtRun, [true], "the installer ran without prepared media")
@@ -52,9 +54,10 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
 
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
         XCTAssertEqual(installer.cancels, 1, "the paused VM is stopped at once")
-        let builder = FailingInstaller(output: "rsync: write failed on \"sources/install.wim\": No space left on device (28)")
+        let builder = FailingInstaller(output: "BLOCKER[guest-payload-copy]: No space left on device (28)")
         let build = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
         XCTAssertEqual(build.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
+        XCTAssertNil(build.replacement, "Running out of space during a driver copy must still allow retry")
     }
 
     func testBundleOrMetadataOthersCanWriteIsRefusedWithThePermissionCause() async throws {
@@ -83,6 +86,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         let result = try await runFreshAttempt(f.plan, builder, sourceVerified: false)
 
         XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.notArm64ISO))
+        XCTAssertEqual(result.replacement, .installer)
     }
 
     /// The Mac stayed free to idle-sleep through a half-hour install, which froze it when unattended.
@@ -100,7 +104,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
     private func runFreshAttempt(
         _ plan: HvfWindowsInstallPlan, _ installer: FailingInstaller, sourceVerified: Bool = true,
         configure: (HvfWindowsInstallSession) -> (() -> Void) = { _ in {} }
-    ) async throws -> (stage: HvfWindowsInstallStage, log: [String]) {
+    ) async throws -> (stage: HvfWindowsInstallStage, log: [String], replacement: HvfWindowsInstallSession.Replacement?) {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
         let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
@@ -110,7 +114,7 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         whileRunning()
         await acknowledgment.value
         if !queue.jobs.isEmpty { await queue.runNext() }
-        return (session.stage, session.logLines)
+        return (session.stage, session.logLines, session.replacement)
     }
 }
 
