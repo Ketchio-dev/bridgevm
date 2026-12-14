@@ -37,7 +37,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import product_e2e_work as WORK  # noqa: E402
 from product_e2e_identity import is_sha256  # noqa: E402
-from stop_signals import stoppable  # noqa: E402
+from stop_signals import defer_stop, stoppable  # noqa: E402
 from t17_lane_request import Refusal, bounded_json, lane_request, lane_state  # noqa: E402
 
 # VTPMStateSecurityError.missingKeyForExistingState as VTPMLifecycleCommand prints it.
@@ -91,11 +91,20 @@ def require_sealed(executable: Path, digest: str) -> None:
 
 def run(executable: Path, digest: str, arguments: list[str]) -> subprocess.CompletedProcess:
     require_sealed(executable, digest)
+    command = [str(executable), "--vtpm-lifecycle", *arguments]
+    child = None
     try:
-        completed = subprocess.run([str(executable), "--vtpm-lifecycle", *arguments], stdin=subprocess.DEVNULL,
-                                   capture_output=True, timeout=TIMEOUT_SECONDS, check=False)
+        # The app can already be running before Popen returns its handle.
+        with defer_stop():
+            child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        stdout, stderr = child.communicate(timeout=TIMEOUT_SECONDS)
+        completed = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
     except subprocess.TimeoutExpired as error:
         raise Refusal(f"packaged vTPM {arguments[0]} did not finish within {TIMEOUT_SECONDS} s") from error
+    finally:
+        if child is not None and child.returncode is None:
+            with child:
+                child.kill()
     if len(completed.stdout) > OUTPUT_LIMIT or len(completed.stderr) > OUTPUT_LIMIT:
         raise Refusal(f"packaged vTPM {arguments[0]} output exceeds {OUTPUT_LIMIT} bytes")
     return completed

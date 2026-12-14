@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import time
+from unittest import mock
 
 FIXTURE = Path(__file__).with_name("t17-lane-key-forget-test.py")
 SPEC = importlib.util.spec_from_file_location("t17_lane_key_forget_fixture", FIXTURE)
@@ -70,6 +71,29 @@ class LaneKeyForgetSignalCases(base.LaneKeyForgetCase):
                 self.assertEqual([call[1] for call in self.calls()], ["export"])
                 self.assertTrue(self.key(request).exists(), "an interrupted forget removed the key")
                 self.assertNotIn(str(self.temporary), stderr)
+
+    def test_sigint_after_spawn_before_popen_returns_still_reaps_the_app(self) -> None:
+        tool = base.load("t17_lane_key_forget", base.TOOL)
+        import stop_signals
+        saved = {sig: signal.getsignal(sig) for sig in stop_signals.STOP_SIGNALS}
+        self.addCleanup(lambda: [signal.signal(sig, handler) for sig, handler in saved.items()])
+        self.executable.write_text("#!/bin/sh\nexec sleep 60\n")
+        self.seal(self.mode)
+        _, _, executable, digest = tool.sealed_app(self.verified)
+        launch = subprocess.Popen.__init__
+        children = []
+
+        def interrupt(child, *args, **kwargs):
+            launch(child, *args, **kwargs)
+            children.append(child)
+            self.addCleanup(child.wait, timeout=5)
+            self.addCleanup(child.kill)
+            signal.raise_signal(signal.SIGINT)
+
+        with mock.patch.object(subprocess.Popen, "__init__", interrupt), self.assertRaises(SystemExit) as stopped:
+            stop_signals.stoppable(lambda: tool.run(executable, digest, ["forget-import"]))
+        self.assertEqual(stopped.exception.code, 128 + signal.SIGINT)
+        self.assertIsNotNone(children[0].returncode, "the app must be reaped before the tool exits")
 
     def test_the_first_stop_signal_ignores_repeats_so_its_cleanup_finishes(self) -> None:
         sys.path.insert(0, str(base.TOOL.parent))
