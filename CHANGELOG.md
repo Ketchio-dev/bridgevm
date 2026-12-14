@@ -53,6 +53,8 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- A partial scroll no longer carries over when the window loses focus or a
+  modifier changes. A normal scroll could otherwise trigger Ctrl+wheel zoom.
 - With two VMs in App Windows, a window Windows brings forward in one VM now
   moves the Virtual Machine menu and Control-Command-C to that VM, as a click
   on the window does.

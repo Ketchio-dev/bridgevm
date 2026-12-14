@@ -151,7 +151,6 @@ final class HvfEngineSession: ObservableObject {
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
     var guestCaretQuery: HvfGuestCaretQuery? // where the guest's text caret is, asked once per composition
     let inputDriver = HvfSessionInputDriver()
-    var scrollAccumulator = HvfScrollAccumulator() // the scroll fraction not yet sent to the guest
     let appPacing = HvfAppPacingRecords() // the session's app-side display and input records
     var stopCommandSent = false
     var stopDeadline: Date?

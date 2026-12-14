@@ -28,14 +28,21 @@ struct HvfScrollAccumulator {
     static let maxUnitsPerEvent = HvfPointerScrollEncoding.maxUnits
 
     private var vertical = 0.0, horizontal = 0.0
+    private var modifiers = ""
+    private var notchesOnly = false
 
     /// `guestPixelsPerPoint` is the display's guest pixels per view point (1 / HvfDisplayFit.scale), in
     /// Windows' scaled pixels (divided by the display scale the app asked Windows for).
     /// `wholeNotches` serves a receiver that takes notches only (the VMM's HID wheel byte, an agent
     /// without SCROLL_UNITS): vertical comes out in multiples of 120 and horizontal is dropped.
     /// Nil when nothing whole has accumulated yet.
-    mutating func add(_ delta: Delta, guestPixelsPerPoint: Double, wholeNotches: Bool = false) -> Units? {
-        if delta.beginsGesture { vertical = 0; horizontal = 0 }
+    mutating func add(_ delta: Delta, guestPixelsPerPoint: Double, wholeNotches: Bool = false,
+                      held: String = "") -> Units? {
+        // A partial wheel turn must not become Ctrl+wheel zoom or spill into a new input route.
+        if delta.beginsGesture || modifiers != held || notchesOnly != wholeNotches {
+            vertical = 0; horizontal = 0
+            modifiers = held; notchesOnly = wholeNotches
+        }
         let scale = delta.precise ? guestPixelsPerPoint * Self.unitsPerGuestPixel : Self.unitsPerLine
         let up = Self.take(&vertical, adding: delta.y * scale, step: wholeNotches ? Self.notch : 1)
         // AppKit's positive X scrolls toward the left edge; Windows' positive HWHEEL scrolls right.
