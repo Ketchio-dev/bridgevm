@@ -34,7 +34,7 @@ struct FirstRunView: View {
                                 }
                                 Text("Import a Windows VM").font(.system(size: 28, weight: .bold))
                                 if showsInputs {
-                                    Text("Choose your installed Windows disk. After import, open the VM in your library to start Windows.").foregroundStyle(.secondary)
+                                    Text("BridgeVM makes a RAW copy in your library. Your original disk stays intact.").foregroundStyle(.secondary)
                                 }
                             }
                             if showsInputs {

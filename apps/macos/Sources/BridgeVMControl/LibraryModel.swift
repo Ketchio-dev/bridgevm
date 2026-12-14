@@ -593,14 +593,17 @@ extension LibraryModel {
             dismiss()
             act(self.model(for: config))
         } }
+        // Match “Go to” when more than one VM has this name.
+        let ambiguous = vms.contains { $0.name == config.name && $0.slug != config.slug }
+        let suffix = ambiguous ? " · \(config.slug)" : ""
         var commands = [PaletteCommand(id: "run.\(config.slug)",
             title: active ? "Open Display for \(config.name)" : "Start \(config.name)",
-            subtitle: active ? "Show this VM’s window" : "Start this VM and open its window",
+            subtitle: (active ? "Show this VM’s window" : "Start this VM and open its window") + suffix,
             systemImage: active ? "macwindow" : "play.fill",
             action: run { LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self) })]
         if let session, HvfVirtualMachineMenuState(session: session).stops {
             commands.append(.init(id: "stop.\(config.slug)", title: "Shut Down \(config.name)",
-                subtitle: "Ask Windows to shut down", systemImage: "stop.fill",
+                subtitle: "Ask Windows to shut down" + suffix, systemImage: "stop.fill",
                 action: run { LibraryDashboardPrimaryAction.stop(config: config, model: $0, library: self) }))
         }
         return commands
