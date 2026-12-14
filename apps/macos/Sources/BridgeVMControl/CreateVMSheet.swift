@@ -52,6 +52,10 @@ struct CreateVMSheet: View {
         }
         .frame(width: 480, height: 640)
         .interactiveDismissDisabled(working)
+        .onChange(of: mode) { clearMediaError() }
+        .onChange(of: hvfVarsPath) { clearMediaError() }
+        .onChange(of: hvfTargetPath) { clearMediaError() }
+        .onChange(of: isoPath) { clearMediaError() }
         .onDisappear { driverFetch?.cancel() }
     }
 
@@ -59,7 +63,7 @@ struct CreateVMSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 CreateVMMethodChoiceTile(title: "Install from ISO", selected: mode == .windowsHVFInstall) {
-                    mode = .windowsHVFInstall; autofillWin11()
+                    mode = .windowsHVFInstall
                 }
                 .accessibilityIdentifier("bridgevm.create.windows.install")
                 CreateVMMethodChoiceTile(title: "Import an installed disk", selected: mode == .windowsHVF) {
@@ -81,28 +85,24 @@ struct CreateVMSheet: View {
             }
 
             if mode == .windowsHVF {
-                Text("Choose a RAW, QCOW2, fixed-size VHD, or VHDX disk with Windows 11 for Arm installed. BridgeVM creates a RAW copy in your library. If you omit the UEFI variables file, BridgeVM creates default boot settings.")
-                    .font(.callout).foregroundColor(.secondary)
-                let disk = hvfTargetPath.isEmpty ? "No disk selected" : (hvfTargetPath as NSString).lastPathComponent
-                let vars = hvfVarsPath.isEmpty ? "No file selected" : (hvfVarsPath as NSString).lastPathComponent
-                HStack {
-                    Button("Choose Disk…") { pickHVFTarget() }
-                        .accessibilityValue(disk)
-                    Text(disk)
-                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Windows 11 Arm disk").font(.headline)
+                    CreateVMFileRow(title: "Choose Disk…", path: hvfTargetPath, id: "disk", action: pickHVFTarget)
+                    Text("Choose a RAW, QCOW2, VHDX or fixed-size VHD disk. BridgeVM makes a RAW copy and keeps the original intact.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-                HStack {
-                    Button("Choose UEFI Variables… (optional)") { pickHVFVars() }
-                        .accessibilityValue(vars)
-                    Text(vars)
-                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Boot settings (optional)").font(.headline)
+                    CreateVMFileRow(title: "Choose UEFI Variables…", path: hvfVarsPath, id: "vars", action: pickHVFVars) {
+                        hvfVarsPath = ""
+                    }
+                    Text("For BitLocker or custom boot entries, choose the matching UEFI variables file. Otherwise, leave it empty to use default boot settings.")
+                        .font(.callout).foregroundStyle(.secondary)
+                    Text(HvfWindowsImportNotice.bitLockerHelp).font(.callout).foregroundStyle(.secondary)
                 }
-                Text(HvfWindowsImportNotice.varsHelp)
-                    .font(.caption).foregroundColor(.secondary)
-                Text(HvfWindowsImportNotice.bitLockerHelp)
-                    .font(.caption).foregroundColor(.secondary)
                 Text("The imported VM uses the standard display with 3D acceleration off.")
-                    .font(.caption).foregroundColor(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 CreateWindowsInstallFields(isoPath: isoPath, drivers: $drivers, pickISO: pickISO,
                     pickGuestPayload: pickGuestPayload, pickGuestPayloadManifest: pickGuestPayloadManifest,
@@ -211,10 +211,8 @@ struct CreateVMSheet: View {
             return "Choose the Windows disk to continue."
         case .windowsHVFInstall where isoPath.isEmpty:
             return "Choose a Windows 11 Arm ISO to continue."
-        case .windowsHVFInstall where drivers.status == .preparing:
-            return nil // the drivers section shows its progress
         case .windowsHVFInstall where !drivers.ready:
-            return "Choose Download Drivers to continue."
+            return drivers.missingInputHint
         default:
             return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? CreateVMCreationFooter.nameHint : nil
         }
@@ -224,15 +222,11 @@ struct CreateVMSheet: View {
         !working && creationState.permitsCreation && mediaReady && VMLibrary.normalizedVMName(name) != nil
     }
 
-    private func autofillWin11() {
-        guard isoPath.isEmpty else { return }
-        // Downloads only: a second entry named one developer's folder under
-        // /Users/user, which on another machine is either meaningless or a file
-        // the user never chose.
-        let candidate = "\(NSHomeDirectory())/Downloads/Win11_25H2_English_Arm64_v2.iso"
-        if FileManager.default.fileExists(atPath: candidate) { isoPath = candidate }
+    private func clearMediaError() {
+        guard creationState.permitsCreation, creationFailureCode == "hvf-import-invalid" else { return }
+        error = ""
+        creationFailureCode = ""
     }
-
 }
 
 extension CreateVMSheet {

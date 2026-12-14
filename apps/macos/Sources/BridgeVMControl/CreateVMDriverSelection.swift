@@ -15,6 +15,14 @@ struct CreateVMDriverSelection {
 
     var ready: Bool { status != .preparing && !payloadPath.isEmpty && !manifestPath.isEmpty }
 
+    /// A partial manual selection can survive a failed automatic download.
+    var missingInputHint: String? {
+        guard !ready, status != .preparing else { return nil }
+        if !payloadPath.isEmpty { return "Choose the SHA-256 manifest to continue." }
+        if !manifestPath.isEmpty { return "Choose the driver folder to continue." }
+        return showsOwnDrivers ? "Download drivers or choose a folder and manifest." : "Choose Download Drivers to continue."
+    }
+
     mutating func choosePayload(_ path: String) {
         payloadPath = path
         status = .manual

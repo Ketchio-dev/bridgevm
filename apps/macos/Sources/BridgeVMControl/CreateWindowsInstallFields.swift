@@ -20,7 +20,7 @@ struct CreateWindowsInstallFields: View {
                     Link("Download from Microsoft", destination: Self.windowsISODownload)
                         .accessibilityIdentifier("bridgevm.create.windows.iso.download")
                 }
-                fileRow("Choose ISO…", path: isoPath, id: "iso", action: pickISO)
+                CreateVMFileRow(title: "Choose ISO…", path: isoPath, id: "iso", action: pickISO)
             }
 
             Divider()
@@ -38,13 +38,12 @@ struct CreateWindowsInstallFields: View {
                 // the group through the labelled button, as with the runtime diagnostics.
                 DisclosureGroup(isExpanded: $drivers.showsOwnDrivers) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Arm64 driver folder and its SHA-256 manifest (.tsv).")
-                            .font(.caption).foregroundStyle(.secondary)
-                        fileRow("Driver Folder…", path: drivers.payloadPath,
-                                id: "guest-payload", action: pickGuestPayload)
-                        fileRow("SHA-256 Manifest…", path: drivers.manifestPath,
-                                id: "guest-manifest", action: pickGuestPayloadManifest)
+                        CreateVMFileRow(title: "Driver Folder…", path: drivers.payloadPath,
+                                        id: "guest-payload", action: pickGuestPayload)
+                        CreateVMFileRow(title: "SHA-256 Manifest…", path: drivers.manifestPath,
+                                        id: "guest-manifest", action: pickGuestPayloadManifest)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
                 } label: {
                     Button("Use drivers you already have") { drivers.showsOwnDrivers.toggle() }
@@ -62,34 +61,62 @@ struct CreateWindowsInstallFields: View {
     @ViewBuilder private var driverStatus: some View {
         switch drivers.status {
         case .idle:
-            Text("Downloads and verifies the Microsoft-signed virtio-win drivers (about 95 MB).")
+            Text(drivers.showsOwnDrivers ? "Choose an Arm64 driver folder and its SHA-256 manifest (.tsv)."
+                                         : "Downloads and verifies Microsoft-signed virtio-win drivers (about 95 MB).")
                 .foregroundStyle(.secondary)
         case .preparing:
-            HStack {
-                ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text(drivers.downloadPercent.map { "Downloading the drivers… \($0)%" } ?? "Preparing the drivers…")
+            if let percent = drivers.downloadPercent {
+                ProgressView(value: Double(percent), total: 100) {
+                    Text("Downloading drivers…")
+                } currentValueLabel: {
+                    Text("\(percent)%").monospacedDigit()
+                }
+                .progressViewStyle(.linear)
+            } else {
+                HStack {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text("Preparing the drivers…")
+                }
             }
         case .prepared:
-            Label("Drivers and SHA-256 manifest are ready.", systemImage: "checkmark.circle")
+            Label("Drivers and SHA-256 manifest are ready.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.primary, .green)
         case .manual:
             Text(drivers.ready ? "Using your driver folder and SHA-256 manifest."
-                               : "Choose both the driver folder and its SHA-256 manifest.")
+                               : "Use an Arm64 driver folder and its SHA-256 manifest (.tsv).")
         case .failed(let message):
             Text(message).foregroundStyle(.red)
             Text(drivers.ready ? "You can continue with the drivers and manifest already selected."
                                : "You can also choose a driver folder and its SHA-256 manifest.")
         }
     }
+}
 
-    private func fileRow(_ title: String, path: String, id: String, action: @escaping () -> Void) -> some View {
+struct CreateVMFileRow: View {
+    let title: String
+    let path: String
+    let id: String
+    let action: () -> Void
+    var clear: (() -> Void)? = nil
+
+    var body: some View {
         let identifier = "bridgevm.create.windows.\(id)"
-        return HStack(spacing: 8) {
-            Button(title, action: action).accessibilityIdentifier(identifier)
+        HStack(spacing: 8) {
+            Button(title, action: action).fixedSize().accessibilityIdentifier(identifier)
             Text(path.isEmpty ? "None selected" : (path as NSString).lastPathComponent)
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(path.isEmpty ? .secondary : .primary)
                 .lineLimit(1).truncationMode(.middle)
+                .help(path)
                 .accessibilityIdentifier("\(identifier).selection")
                 .accessibilityValue(path)
+            if let clear, !path.isEmpty {
+                Button(action: clear) { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("\(identifier).clear")
+                    .help("Use default boot settings")
+                    .accessibilityLabel("Remove UEFI variables file and use default boot settings")
+            }
         }
     }
 }
