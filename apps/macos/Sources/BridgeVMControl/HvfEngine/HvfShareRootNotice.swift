@@ -84,16 +84,23 @@ final class HvfShareRootNotice: ObservableObject {
         let names = line.dropFirst(prefix.count)
         guard !names.contains("/"), !names.contains("\\"), hvfShareShowable(names) else { return nil }
 
-        // A literal field separator in the original name also occurs in the copy's name.
-        // The host only inserts " (Windows copy...)" before the extension, so the middle
-        // separator always divides the two names.
+        // A literal separator normally occurs in both names. But conflict_name in
+        // host_destination.rs can cut any number of them off the end of a long stem.
+        // A cut copy fills 255 bytes, less at most three for a UTF-8 scalar boundary.
         let separator = " windows-copy="
         let pieces = names.components(separatedBy: separator)
-        guard pieces.count.isMultiple(of: 2) else { return nil }
         let half = pieces.count / 2
-        guard !pieces.prefix(half).joined(separator: separator).isEmpty else { return nil }
+        guard half > 0, !pieces.prefix(half).joined(separator: separator).isEmpty else { return nil }
         let copy = pieces.suffix(half).joined(separator: separator)
-        return copy.isEmpty ? nil : copy
+        if pieces.count.isMultiple(of: 2), copy.utf8.count <= 255 {
+            return copy.isEmpty ? nil : copy
+        }
+        // Only one separator can end 252–255 bytes from the end of the line.
+        let tail = String(decoding: names.utf8.suffix(255 + separator.utf8.count), as: UTF8.self)
+        guard let split = tail.range(of: separator) else { return nil }
+        let shortened = tail[split.upperBound...]
+        guard shortened.utf8.count >= 252, shortened.contains(" (Windows copy") else { return nil }
+        return String(shortened)
     }
 
     /// The file the too-large notice names was synced after all (the limit rose), or one of the names

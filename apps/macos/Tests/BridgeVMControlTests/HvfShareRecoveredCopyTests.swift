@@ -3,6 +3,21 @@ import XCTest
 
 final class HvfShareRecoveredCopyTests: XCTestCase {
     @MainActor
+    func testShortenedCopyNameCanLoseAFieldSeparatorFromTheOriginal() {
+        let notice = HvfShareRootNotice()
+        let stem = String(repeating: "가", count: 76)
+        let original = stem + " windows-copy=Q3.xlsx"
+        // host_destination.rs cuts the stem to 235 UTF-8 bytes for the label and extension.
+        let copy = stem + " window (Windows copy).xlsx"
+        XCTAssertEqual(copy.utf8.count, 255)
+        var stream = BvAgentEvent.Stream()
+        for event in stream.parse(["BVAGENT SHARE conflict kept-mac=\(original) windows-copy=\(copy)"]) {
+            notice.consume(event)
+        }
+        XCTAssertEqual(notice.lastRecoveredCopy, copy)
+    }
+
+    @MainActor
     func testRecoveredSiblingKeepsItsExactNameAlongsideExistingWarningUntilReset() {
         let notice = HvfShareRootNotice()
         var stream = BvAgentEvent.Stream()
