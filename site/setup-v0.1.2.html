@@ -4,11 +4,18 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <meta name="theme-color" content="#b42121">
+    <meta name="theme-color" content="#102333">
     <meta name="description" content="Set up Windows 11 Arm in BridgeVM v0.1.2 from an ISO or import your installed disk.">
     <title>Set up Windows in v0.1.2 — BridgeVM</title>
+    <meta property="og:title" content="Set up Windows in v0.1.2 — BridgeVM">
+    <meta property="og:description" content="Set up Windows 11 Arm in BridgeVM v0.1.2 from an ISO or import your installed disk.">
+    <meta property="og:type" content="article">
+    <meta property="og:image" content="https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/site/images/mac-setup-20261126.webp">
+    <meta property="og:image:alt" content="BridgeVM setup options for installing Windows or importing a disk">
+    <meta name="twitter:card" content="summary_large_image">
+    <!-- seo-ok: canonical-missing, open-graph — Set canonical and og:url together once this static site has a public origin. -->
     <link rel="icon" href="mark.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="styles.css?v=20261207r2c">
+    <link rel="stylesheet" href="styles.css?v=20261214">
   </head>
   <body class="guide">
     <a class="skip-link" href="#main">Skip to setup</a>
@@ -41,11 +48,12 @@
 
         <section class="path-panel disk-panel">
           <h2>Import an installed disk</h2>
-          <p>BridgeVM copies the installed disk into its library and leaves the original unchanged.</p>
+          <p>BridgeVM leaves the original disk unchanged. Check that Windows has VirtIO Serial for Guest Tools and NetKVM for networking. If BitLocker used a different TPM, have your recovery key ready.</p>
           <ol>
             <li><strong>Open the import form.</strong> Choose Import an existing disk. Keep the prefilled name “Windows 11” or enter your own.</li>
             <li><strong>Choose the installed disk.</strong> Next to Windows disk, choose Choose or Drop File… and select your RAW, QCOW2, VHDX or fixed-size VHD file. If you have its matching UEFI variables file, open Keep BitLocker and boot settings from the original VM and select it there.</li>
             <li><strong>Start Windows.</strong> Choose Import. Select the saved VM in the library, then choose Start.</li>
+            <li><strong>Enable sharing.</strong> Choose Install Guest Tools when prompted. Shut down Windows and start it again. Run <strong>install.cmd</strong> from the <strong>BVTOOLS</strong> drive in Windows and approve the prompt.</li>
           </ol>
           <p class="more"><a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#import-an-installed-windows-disk">Supported disks and import requirements</a></p>
         </section>
