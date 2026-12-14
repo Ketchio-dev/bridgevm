@@ -53,6 +53,10 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- A Windows edit or deletion could overwrite a Mac edit of the same size
+  and timestamp in the shared folder. For files up to 8 MiB with a known
+  synced hash, BridgeVM now checks the Mac contents first and keeps a
+  conflicting Windows edit in a separate copy.
 - A partial scroll no longer carries over when the window loses focus or a
   modifier changes. A normal scroll could otherwise trigger Ctrl+wheel zoom.
 - With two VMs in App Windows, a window Windows brings forward in one VM now

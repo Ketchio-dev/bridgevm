@@ -481,7 +481,7 @@ fn unstamped_host_record_keeps_legacy_delete_behavior() {
     engine.on_guest_file("doc.txt".into(), b"original".to_vec(), None);
     // Successful publication without a readable destination mtime is valid.
     engine.on_host_write_succeeded("doc.txt", None);
-    assert!(engine.synced_host_stat("doc.txt").is_none());
+    assert!(engine.synced_host_version("doc.txt").is_none());
     assert!(engine.on_guest_listing_normalized(Vec::new()).iter().any(|a| matches!(a, SyncAction::DeleteHost { .. })));
     rig.h.handle_share_delete("doc.txt", ShareDelDirection::GuestToHost, rig.now);
     assert!(rig.host("doc.txt").is_none(), "unknown stamp must not silently suppress a planned delete");
@@ -513,13 +513,27 @@ fn queued_guest_delete_preserves_a_newer_mac_save() {
     // Guest disappearance was planned while the Mac still held the synced version.
     rig.guest.files.clear();
     let share = rig.h.share.as_mut().unwrap();
-    assert!(share.engine.synced_host_stat("doc.txt").is_some());
+    assert!(share.engine.synced_host_version("doc.txt").is_some());
     assert!(share.engine.on_guest_listing_normalized(Vec::new()).iter().any(|a| matches!(a, SyncAction::DeleteHost { .. })));
-    std::fs::write(rig.dir.join("doc.txt"), b"newer Mac save").unwrap();
+    save_with_same_stamp(&rig.dir.join("doc.txt"));
     rig.h.handle_share_delete("doc.txt", ShareDelDirection::GuestToHost, rig.now);
-    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"newer Mac save"[..]));
+    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac edit"[..]));
     rig.run(16);
-    assert_eq!(rig.guest.content("doc.txt"), Some(&b"newer Mac save"[..]));
+    assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac edit"[..]));
+}
+
+#[test]
+fn unchanged_mac_contents_allow_windows_replacement_and_deletion() {
+    // Exercise the last partial buffer as well as a full one.
+    let mut rig = Rig::synced("unchanged-mac", "doc.txt", &vec![b'a'; 32 * 1024 + 1]);
+    rig.guest.write("doc.txt", b"Windows edit");
+    rig.run(16);
+    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Windows edit"[..]));
+    assert_eq!(rig.host_names(), ["doc.txt"]);
+    rig.guest.files.clear();
+    rig.run(16);
+    assert!(rig.host_names().is_empty());
+    rig.assert_settled();
 }
 
 #[test]
@@ -541,6 +555,17 @@ fn ordinary_fetch_preserves_mac_save_and_guest_conflict() {
     assert!(rig.h.share.as_ref().unwrap().fetch_mac.is_empty());
 }
 
+// Reproduce two same-length saves in one filesystem clock tick without relying on test timing.
+fn save_with_same_stamp(path: &std::path::Path) {
+    let before = std::fs::metadata(path).unwrap();
+    std::fs::write(path, b"Mac edit").unwrap();
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(before.modified().unwrap()).unwrap();
+    let after = file.metadata().unwrap();
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+}
+
 #[test]
 fn a_new_mac_copy_does_not_replace_a_windows_save_at_its_name() {
     // A GET conflicted with a Mac save, so the first Windows edit is now
@@ -548,13 +573,14 @@ fn a_new_mac_copy_does_not_replace_a_windows_save_at_its_name() {
     let mut rig = Rig::synced("copy-collision", "doc.txt", b"original");
     let path = rig.dir.join("doc.txt");
     rig.guest.write("doc.txt", b"first Windows edit");
-    rig.guest.on_get = Some(Box::new(move |_| std::fs::write(&path, b"Mac edit").unwrap()));
+    rig.guest.on_get = Some(Box::new(move |_| save_with_same_stamp(&path)));
     let copy = "doc (Windows copy).txt";
     for _ in 0..8 {
         rig.run(1);
         if rig.host(copy).is_some() { break; }
     }
     rig.guest.on_get = None;
+    assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac edit"[..]));
     assert_eq!(rig.host(copy).as_deref(), Some(&b"first Windows edit"[..]));
     rig.guest.write(copy, b"unlisted Windows save");
     // A Windows app holds it through another listing; the retry must still be guarded.
@@ -578,7 +604,7 @@ fn retry_after_a_full_drive_preserves_a_mac_save_during_an_ordinary_fetch() {
         let mut rig = Rig::synced("fetch-mac-retry", "doc.txt", b"original");
         rig.guest.write("doc.txt", b"Windows edit");
         let path = rig.dir.join("doc.txt");
-        rig.guest.on_get = Some(Box::new(move |_| std::fs::write(&path, b"Mac save during GET").unwrap()));
+        rig.guest.on_get = Some(Box::new(move |_| save_with_same_stamp(&path)));
         if stage_failed {
             TEMPORARY_FAULT.with(|fault| fault.set(Some(libc::ENOSPC)));
         } else {
@@ -590,12 +616,12 @@ fn retry_after_a_full_drive_preserves_a_mac_save_during_an_ordinary_fetch() {
         LINK_FAULT.with(|fault| fault.set(None));
         CONFLICT_COPY_FAULT.with(|fault| fault.set(None));
         rig.guest.on_get = None;
-        assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac save during GET"[..]));
+        assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac edit"[..]));
         assert_eq!(rig.guest.content("doc.txt"), Some(&b"Windows edit"[..]));
         assert_eq!(rig.host_names(), ["doc.txt"]);
         rig.run(24);
-        assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac save during GET"[..]));
-        assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac save during GET"[..]));
+        assert_eq!(rig.host("doc.txt").as_deref(), Some(&b"Mac edit"[..]));
+        assert_eq!(rig.guest.content("doc.txt"), Some(&b"Mac edit"[..]));
         assert_eq!(rig.host("doc (Windows copy).txt").as_deref(), Some(&b"Windows edit"[..]));
         assert_eq!(rig.guest.content("doc (Windows copy).txt"), Some(&b"Windows edit"[..]));
         assert!(rig.h.share.as_ref().unwrap().fetch_mac.is_empty());

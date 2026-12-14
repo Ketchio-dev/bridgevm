@@ -1,5 +1,6 @@
 //! Descriptor-relative guest writes: no symlink traversal below the chosen root.
 
+use super::share_sync::{self, MacVersion};
 use std::ffi::{CStr, CString};
 use std::fs::File;
 #[cfg(test)]
@@ -36,9 +37,8 @@ thread_local! {
     pub(super) static RENAME_FAULT: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
-/// The Mac file a preferred guest copy is to replace, as the session's first scan saw it: size
-/// and modification time (ms), as the scan reads them (share_synced.rs).
-pub(super) type MacStat = Option<(u64, u128)>;
+/// None for a new name: any existing Mac file must be kept.
+pub(super) type MacStat = Option<MacVersion>;
 
 /// A preferred guest copy was not published: the Mac file changed since the first scan (or is
 /// no longer a plain file).
@@ -123,7 +123,7 @@ fn link_at(parent: &File, from: &CStr, to: &CStr) -> io::Result<()> {
 }
 
 /// An open file's size and modification time (ms), as the scan reads them.
-fn file_stat(file: &File) -> MacStat {
+fn file_stat(file: &File) -> Option<(u64, u128)> {
     let meta = file.metadata().ok()?;
     Some((meta.len(), super::file_mtime_ms_from_meta(&meta)?))
 }
@@ -207,7 +207,7 @@ impl Destination {
         if !recovery { before_replace(); }
         // Last, right before the rename: a Mac edit since the first scan wins over a preferred
         // copy. A Mac file deleted since does not: the guest's edit wins over the deletion.
-        if recovery || mac.is_some_and(|mac| self.mac_stat().is_some_and(|now| now != mac)) {
+        if recovery || mac.is_some_and(|mac| self.mac_matches(mac) == Some(false)) {
                 // Preserve the fully fetched guest bytes beside the newer Mac copy. Reserve
                 // the name exclusively: a conflict never replaces a user's existing file.
                 let original = self.leaf.to_string_lossy();
@@ -286,15 +286,33 @@ impl Destination {
         Ok(Staged { temporary, file })
     }
 
-    /// The destination's size and modification time (ms) now: None when it is missing,
-    /// Some(None) when it is not a plain file (or cannot be read).
-    fn mac_stat(&self) -> Option<MacStat> {
+    /// A same-size edit can share the synced millisecond. Verify known contents
+    /// only at replacement/deletion, not on idle scans. Never read a multi-range
+    /// file on the service thread. None means absent: allow GET, not deletion.
+    fn mac_matches(&self, expected: MacStat) -> Option<bool> {
+        use std::os::unix::fs::MetadataExt;
         let file = match self.existing(libc::O_RDONLY) {
-            Ok(Some(file)) => file,
-            Ok(None) => return None,
-            Err(_) => return Some(None),
+            Ok(file) => file?,
+            Err(_) => return Some(false),
         };
-        Some(file_stat(&file))
+        let Some(mac) = expected else { return Some(false) };
+        let Ok(before) = file.metadata() else { return Some(false) };
+        let (size, time) = mac.stat;
+        if before.len() != size || super::file_mtime_ms_from_meta(&before) != Some(time) {
+            return Some(false);
+        }
+        let Some(hash) = mac.hash.filter(|_| size <= super::SHARE_RANGE_BYTES) else { return Some(true) };
+        let mut input = file.take(size);
+        let mut actual = share_sync::FNV1A64_START;
+        let mut buffer = [0; 16 * 1024];
+        while input.limit() > 0 {
+            let Ok(n @ 1..) = input.read(&mut buffer) else { return Some(false) };
+            actual = share_sync::fnv1a64_continue(actual, &buffer[..n]);
+        }
+        // A save can replace the name or modify the open file while we read it.
+        let Ok((_, after)) = self.open_source() else { return Some(false) };
+        Some(actual == hash && before.ino() == after.ino() && before.dev() == after.dev()
+            && snapshot::version(&before) == snapshot::version(&after))
     }
 
     /// Whether the destination is the plain file `mac` says (size and time, as the scan saw it)
@@ -357,8 +375,8 @@ impl Destination {
         matches!(destination.existing(libc::O_RDONLY), Ok(None))
     }
 
-    pub(super) fn delete_unless_changed(&self, expected: (u64, u128)) -> io::Result<()> {
-        if self.mac_stat() != Some(Some(expected)) {
+    pub(super) fn delete_unless_changed(&self, expected: MacVersion) -> io::Result<()> {
+        if self.mac_matches(Some(expected)) != Some(true) {
             return Err(io::Error::other(MacChanged));
         }
         self.delete()
