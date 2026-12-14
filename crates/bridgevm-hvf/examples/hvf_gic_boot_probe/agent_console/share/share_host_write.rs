@@ -92,7 +92,7 @@ impl AgentConsoleHarness {
         let recovery = share.engine.recovery_copy(name);
         let empty_recovery = recovery && finished.bytes.is_empty();
         let preferred = share.engine.preferred_mac_stat(name);
-        let mac = share.fetch_mac.get(name).copied().or_else(|| preferred.map(Some));
+        let mac = share.fetch_mac.get(name).copied().or_else(|| preferred.map(|stat| Some(stat.into())));
         let bytes = match share
             .engine
             .on_guest_file(name.to_string(), finished.bytes, None)
@@ -181,7 +181,7 @@ impl AgentConsoleHarness {
             return;
         };
         share.forget_host_walk();
-        let expected = share.engine.synced_host_stat(name);
+        let expected = share.engine.synced_host_version(name);
         match root.try_clone().and_then(|dir| Destination::from_root(dir, name, false)).and_then(|d| match expected {
             Some(expected) => d.delete_unless_changed(expected),
             None => {

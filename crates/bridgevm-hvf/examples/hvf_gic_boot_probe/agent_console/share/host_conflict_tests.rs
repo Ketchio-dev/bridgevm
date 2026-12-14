@@ -32,9 +32,9 @@ fn mac_save_during_mark_callback_is_kept_for_memory_and_staged_publication() {
         let save=|| std::fs::write(&path,b"new Mac save during mark barrier").unwrap();
         let result=if staged {
             let mut stage=destination.stage().unwrap();stage.file.write_all(b"Windows edit").unwrap();
-            destination.publish(stage,None,Some(Some(seen)),false,save)
+            destination.publish(stage,None,Some(Some(seen.into())),false,save)
         } else {
-            destination.write_at_unless_changed(b"Windows edit",None,Some(Some(seen)),false,save)
+            destination.write_at_unless_changed(b"Windows edit",None,Some(Some(seen.into())),false,save)
         };
         assert_eq!(std::fs::read(&path).unwrap(),b"new Mac save during mark barrier","Mac save during mark callback was overwritten");
         assert!(result.as_ref().is_err_and(is_mac_changed));
@@ -51,7 +51,7 @@ fn unsupported_links_preserve_conflicts_without_clobbering_or_retrying() {
     std::fs::write(root.join("report (Windows copy).docx"), b"previous conflict").unwrap();
     LINK_FAULT.with(|fault| fault.set(Some(libc::ENOTSUP))); // real exFAT returned errno 45
     let result = Destination::open(&root, "report.docx", true).unwrap()
-        .write_at_unless_changed(b"Windows bytes", None, Some(Some((3, 1))), false, || {});
+        .write_at_unless_changed(b"Windows bytes", None, Some(Some((3, 1).into())), false, || {});
     LINK_FAULT.with(|fault| fault.set(None));
     assert!(result.as_ref().is_err_and(is_mac_changed), "expected MacChanged, got {result:?}");
     assert_eq!(std::fs::read(root.join("report.docx")).unwrap(), b"newer Mac save");
@@ -66,7 +66,7 @@ fn a_long_names_windows_copy_is_kept_under_a_shorter_name() {
     let name = format!("{}.docx", "가".repeat(80));
     std::fs::write(f.root().join(&name), b"newer Mac save").unwrap();
     let result = Destination::open(&f.root(), &name, true).unwrap()
-        .write_at_unless_changed(b"Windows edit", None, Some(Some((3, 1))), false, || {});
+        .write_at_unless_changed(b"Windows edit", None, Some(Some((3, 1).into())), false, || {});
     assert!(result.as_ref().is_err_and(is_mac_changed));
     assert_eq!(std::fs::read(f.root().join(&name)).unwrap(), b"newer Mac save");
     let copy = format!("{} (Windows copy).docx", "가".repeat(78));
@@ -81,7 +81,7 @@ fn failed_conflict_copy_removes_partial_and_reports_the_write_error() {
     LINK_FAULT.with(|fault| fault.set(Some(libc::ENOTSUP)));
     CONFLICT_COPY_FAULT.with(|fault| fault.set(Some(libc::ENOSPC)));
     let result = Destination::open(&f.root(), "Q3 report.docx", true).unwrap()
-        .write_at_unless_changed(b"Windows bytes", None, Some(Some((3, 1))), false, || {});
+        .write_at_unless_changed(b"Windows bytes", None, Some(Some((3, 1).into())), false, || {});
     LINK_FAULT.with(|fault| fault.set(None));
     CONFLICT_COPY_FAULT.with(|fault| fault.set(None));
     assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::ENOSPC));
@@ -113,7 +113,7 @@ fn real_exfat_conflict_publication() {
     std::fs::write(root.join("report.docx"), b"newer Mac save").unwrap();
     std::fs::write(root.join("report (Windows copy).docx"), b"previous conflict").unwrap();
     let result = Destination::open(&root, "report.docx", true).unwrap()
-        .write_at_unless_changed(b"Windows bytes", None, Some(Some((3, 1))), false, || {});
+        .write_at_unless_changed(b"Windows bytes", None, Some(Some((3, 1).into())), false, || {});
     println!("REAL_EXFAT_PUBLICATION {result:?}");
     assert!(result.as_ref().is_err_and(is_mac_changed), "expected settled MacChanged, got {result:?}");
     assert_eq!(std::fs::read(root.join("report.docx")).unwrap(), b"newer Mac save");

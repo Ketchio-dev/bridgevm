@@ -51,6 +51,20 @@ pub struct PushGuest {
     pub hash: u64,
 }
 
+/// The Mac version a guest edit may replace. Restart preferences and large
+/// files adopted without a read have only the scan's size and time.
+#[derive(Debug, Clone, Copy)]
+pub struct MacVersion {
+    pub stat: (u64, u128),
+    pub hash: Option<u64>,
+}
+
+impl From<(u64, u128)> for MacVersion {
+    fn from(stat: (u64, u128)) -> Self {
+        Self { stat, hash: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct FileRecord {
     size: u64,
@@ -386,9 +400,9 @@ impl ShareSync {
     }
 
     /// A guest write or deletion may replace only this synced Mac version.
-    pub fn synced_host_stat(&self, name: &str) -> Option<(u64, u128)> {
+    pub fn synced_host_version(&self, name: &str) -> Option<MacVersion> {
         let record = self.records.get(&normalize_rel(name))?;
-        Some((record.size, record.host_mtime_ms?))
+        Some(MacVersion { stat: (record.size, record.host_mtime_ms?), hash: record.hash })
     }
 
     /// The synced size and guest time (listed, or expected after a timed PUT).
