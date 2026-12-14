@@ -28,6 +28,7 @@ struct HvfScrollAccumulator {
     static let maxUnitsPerEvent = HvfPointerScrollEncoding.maxUnits
 
     private var vertical = 0.0, horizontal = 0.0
+    private var generation: UUID?
     private var modifiers = ""
     private var notchesOnly = false
 
@@ -37,10 +38,11 @@ struct HvfScrollAccumulator {
     /// without SCROLL_UNITS): vertical comes out in multiples of 120 and horizontal is dropped.
     /// Nil when nothing whole has accumulated yet.
     mutating func add(_ delta: Delta, guestPixelsPerPoint: Double, wholeNotches: Bool = false,
-                      held: String = "") -> Units? {
+                      held: String = "", inputGeneration: UUID? = nil) -> Units? {
         // A partial wheel turn must not become Ctrl+wheel zoom or spill into a new input route.
-        if delta.beginsGesture || modifiers != held || notchesOnly != wholeNotches {
+        if delta.beginsGesture || generation != inputGeneration || modifiers != held || notchesOnly != wholeNotches {
             vertical = 0; horizontal = 0
+            generation = inputGeneration
             modifiers = held; notchesOnly = wholeNotches
         }
         let scale = delta.precise ? guestPixelsPerPoint * Self.unitsPerGuestPixel : Self.unitsPerLine

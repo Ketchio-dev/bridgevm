@@ -20,10 +20,7 @@ final class HvfSessionInputDriver {
     /// The clock of the receipt deadlines; the session's leaves paused time out (HvfGuestRunClock).
     var now: () -> Date = Date.init
     private(set) var router = HvfSessionInputRouter()
-    var scrollAccumulator = HvfScrollAccumulator()
-    private(set) var textInputGeneration = UUID() {
-        didSet { scrollAccumulator = HvfScrollAccumulator() }
-    }
+    private(set) var textInputGeneration = UUID()
     private var timer: Timer?
     private var fallbackReported = false // since the last insertion
     /// Control lines held behind the ordered events routed before them (`sendAfterInput`), with how many are ahead.

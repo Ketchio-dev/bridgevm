@@ -56,7 +56,7 @@ extension HvfEngineSession {
     /// button as a mouse-up would). A route a request failure stopped takes no release: the cleanup that failure
     /// started lifts what its requests may hold, and the router retries one Windows refused (HvfSessionInputRouter.poll).
     func displayLostFocus() {
-        inputDriver.scrollAccumulator = HvfScrollAccumulator()
+        scrollAccumulator = HvfScrollAccumulator()
         releaseHeldKeys()
     }
 
