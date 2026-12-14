@@ -43,7 +43,7 @@ h1, h2, h3 { font-weight: 730; letter-spacing: -0.04em; text-wrap: balance; }
 p, li, dd { text-wrap: pretty; }
 code { font-family: var(--mono); font-size: 0.86em; letter-spacing: 0; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
-a:focus-visible, label:focus-visible, summary:focus-visible, input:focus-visible + label {
+a:focus-visible, button:focus-visible, label:focus-visible, summary:focus-visible, input:focus-visible + label {
   outline: 3px solid var(--red);
   outline-offset: 3px;
   border-radius: 4px;
@@ -117,14 +117,48 @@ nav { font-size: 1rem; font-weight: 580; }
 nav a { text-decoration: none; padding-block: 9px; }
 nav a:hover { text-decoration: underline; }
 
+/* The two landscape plates have a common horizon, but different lighting. */
+.evening {
+  --ink: #f6f8ff;
+  --paper: #08132b;
+  --muted: #b4bfd7;
+  --rule: #303f5d;
+  --red: #ff9682;
+  --sky: #021344;
+  --landscape: url("images/dusk.webp");
+  --shore: #101f3e;
+  color-scheme: dark;
+}
+.evening .button { background: #f9fbff; color: #111e3e; }
+.evening .button:hover { background: #dfe9ff; }
+.evening .bar .mark { fill: #ff6244; }
+.evening .close { background: #030b1c; color: var(--ink); }
+.evening .close a:focus-visible { outline-color: var(--ink); }
+.evening #download-details, .evening .pitch p { color: #e2ebff; }
+.evening figure img { box-shadow: 0 2px 6px #04092380, 0 20px 54px -16px #02071999; }
+button { color: inherit; font: inherit; cursor: pointer; }
+.lighting, #gallery button, .original {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  background: transparent;
+}
+.lighting[hidden], .sun, .evening .moon { display: none; }
+.evening .sun { display: block; }
+.lighting:hover, #gallery button:hover, .original:hover, .preview:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.sun, #gallery svg, .preview svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
 /* Keep the central copy clear of the cables, even with enlarged text. */
 .hero {
   isolation: isolate;
   position: relative;
   overflow: clip;
-  background: #d4ebf6;
-  min-height: min(52vw, 970px);
-  padding-bottom: min(21vw, 390px);
+  background: var(--sky, #d4ebf6);
+  min-height: min(55vw, 1020px);
+  padding-bottom: min(24vw, 460px);
 }
 .hero::before {
   content: "";
@@ -132,12 +166,21 @@ nav a:hover { text-decoration: underline; }
   z-index: -1;
   inset: auto 0 0;
   height: min(50vw, 960px);
-  background: url("images/strait.webp") center bottom / 100% 100% no-repeat;
+  background: var(--landscape, url("images/strait.webp")) center bottom / 100% 100% no-repeat;
   mask-image: linear-gradient(transparent, #102333 15%);
 }
 @media (prefers-reduced-motion: no-preference) {
   .hero::before { animation: arrive 650ms var(--ease-out); }
   @keyframes arrive { from { transform: translateY(12px); } }
+  @supports (animation-timeline: view()) {
+    .hero { view-timeline-name: --crossing; }
+    .hero::before {
+      animation: drift linear both;
+      animation-timeline: --crossing;
+      animation-range: exit 0% exit 100%;
+    }
+    @keyframes drift { to { transform: translateY(8%); } }
+  }
 }
 .bar { width: min(87%, 1300px); margin: auto; justify-content: space-between; padding: 24px 0; }
 .bar .mark { fill: var(--red); width: 1.56em; height: 1.56em; }
@@ -147,7 +190,22 @@ nav a:hover { text-decoration: underline; }
 .pitch { width: 90%; text-align: center; margin: clamp(42px, 4.3vw, 90px) auto 0; }
 .pitch h1 { margin: 0; font-size: clamp(3.25rem, 6.5vw, 7.75rem); line-height: 1.02; letter-spacing: -0.035em; }
 .pitch p { font-size: clamp(1.15rem, 1.48vw, 1.55rem); max-width: 25em; margin: 1em auto 1.35em; line-height: 1.42; text-wrap: balance; }
-#download-details { font-size: 0.9rem; margin: 14px 0 0; }
+.pitch-actions { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 14px; }
+.pitch .button { box-shadow: 0 5px 14px #020e311a; }
+.preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 23px;
+  font-size: 1.04rem;
+  line-height: 1.3;
+  font-weight: 610;
+  border: 1px solid color-mix(in srgb, currentColor 48%, transparent);
+  border-radius: 3em;
+  text-decoration: none;
+}
+#download-details { font-size: 0.9rem; margin: 16px 0 0; }
 #download-details a { text-decoration-color: transparent; }
 #download-details a:hover { text-decoration-color: currentColor; }
 .send { display: none; }
@@ -156,18 +214,51 @@ nav a:hover { text-decoration: underline; }
   .download { display: none; }
 }
 
+html:has(#gallery[open]) { overflow: hidden; }
+#gallery {
+  padding: 0;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  width: min(1100px, 94vw);
+  max-width: none;
+  max-height: 94dvh;
+}
+#gallery::backdrop { background: rgb(2 8 30 / 82%); }
+#gallery form, .gallery-controls {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 20px;
+}
+#gallery h2 { font-size: 1.35rem; letter-spacing: -0.025em; }
+#gallery button, .original { flex: none; }
+.original { margin-left: auto; }
+#gallery[open] { display: flex; flex-direction: column; }
+#gallery form, .gallery-controls { flex-shrink: 0; }
+.slide { display: grid; place-items: center; min-height: 120px; height: min(62dvh, 670px); overflow: auto; background: var(--shore, #eef6f9); }
+.slide img { margin: auto; max-width: 100%; width: auto; height: auto; max-height: min(62dvh, 670px); object-fit: contain; }
+.gallery-controls { text-align: center; font-size: 1rem; }
+.gallery-controls span { color: var(--muted); display: block; font-size: 0.875rem; }
+@media (max-width: 900px) {
+  .slide, .slide img { max-height: min(62dvh, 65vw); }
+  #gallery form, .gallery-controls { padding: 10px; }
+}
 main section, .close { padding-block: clamp(64px, 7vw, 118px); }
 h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
 .share, .close { text-align: center; }
 .lead { font-size: 1.175rem; color: var(--muted); max-width: 35em; margin: 20px auto 28px; }
 .viewer { margin: 0; border: 0; padding: 0; min-inline-size: 0; }
-.viewer label { display: inline-block; padding: 9px 12px; font-weight: 610; font-size: 1rem; cursor: pointer; }
-.viewer input:checked + label { color: var(--red); text-decoration: underline 2px; text-underline-offset: 8px; }
+.viewer label { display: inline-block; padding: 10px 18px; border: 1px solid var(--rule); border-radius: 2em; font-weight: 610; font-size: 1rem; cursor: pointer; }
+.viewer input:checked + label { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.viewer label:hover { border-color: currentColor; }
 .viewer figure { width: min(100%, 1000px); margin: 30px auto 0; }
 .viewer figure > a { display: block; cursor: zoom-in; }
 #detail:checked ~ figure .desktop, #full:checked ~ figure picture { display: none; }
 .viewer figcaption { margin-top: 26px; }
-#setup { background: #eef6f9; }
+#setup { background: var(--shore, #eef6f9); }
 .pair { display: grid; grid-template-columns: 2fr 3fr; gap: clamp(42px, 7vw, 120px); align-items: center; }
 .pair p { color: var(--muted); }
 .pair .button { margin-top: 10px; font-size: 1rem; }
@@ -185,7 +276,7 @@ h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
 .close a:focus-visible { outline-color: var(--paper); }
 
 @media (max-width: 1100px) {
-  .hero { padding-bottom: 27vw; }
+  .hero { padding-bottom: 30vw; }
   .hero::before { height: 58vw; background-size: auto 100%; background-position: 43% bottom; }
   .pair { grid-template-columns: 1fr 1.25fr; }
 }
@@ -202,17 +293,23 @@ h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
   .hero { padding-bottom: clamp(227px, 58vw, 330px); }
   .hero::before {
     height: clamp(300px, 78vw, 458px);
-    background-image: url("images/strait-small.webp");
+    background-image: var(--mobile-landscape, url("images/strait-small.webp"));
     background-position: 23% bottom;
   }
   .bar { column-gap: 12px; }
-  .bar nav { column-gap: 16px; }
+  .evening { --mobile-landscape: url("images/dusk-small.webp"); }
+  .bar nav { column-gap: 14px; }
+  .pitch-actions { flex-direction: column; gap: 6px; }
+  .preview { font-size: 1rem; border: 0; padding: 12px; }
+  #download-details { margin-top: 5px; }
+  .bar a[href="#setup"] { display: none; }
   .bar a[href="#features"], .bar a[href="#limits"] { display: none; }
   .pitch { margin-top: 38px; }
   .pitch h1 { font-size: min(16vw, clamp(3rem, 10vw + 1.1rem, 4.4rem)); max-width: 7em; margin: auto; }
   .pitch p { max-width: 21em; font-size: 1.115rem; }
   .share h2 { max-width: 8em; margin: auto; }
-  .viewer label { padding-inline: 8px; }
+  .viewer label { padding-inline: 10px; font-size: 0.93rem; }
+  .viewer input { margin: 0; }
   .viewer figure { max-width: 490px; }
   .close nav { gap: 6px 18px; }
 }
@@ -294,7 +391,10 @@ h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
 
 /* Forced colours drop backgrounds: keep the buttons, the media choice and its selection visible. */
 @media (forced-colors: active) {
-  .button, .media-choice label { border: 2px solid ButtonText; }
+  .button, .media-choice label, .viewer label, .preview, .lighting, #gallery button, .original { border: 2px solid ButtonText; }
+  .viewer input:checked + label { text-decoration: underline 3px; text-underline-offset: 4px; }
+  .hero::before, .lighting { display: none; }
+  .hero { min-height: 0; padding-bottom: 36px; }
   .media-choice input:checked + label { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
   .manual-check { border: 1px solid CanvasText; }
 }
