@@ -62,9 +62,14 @@ struct HvfWindowsInstallStatusCard: View {
             if let installerForNewVM {
                 Text("This VM was created without setup drivers. Create a new VM with this ISO, then choose Download Drivers or select your signed Arm64 driver folder and SHA-256 manifest.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
-                Button("New VM…") { presentation?.wrappedValue.sheet = .create(installer: installerForNewVM) }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-                    .accessibilityIdentifier("bridgevm.windows.install.new-vm")
+                newVM(installer: installerForNewVM)
+            } else if case .failed = session.stage, let replacement = session.replacement {
+                HStack(spacing: 16) {
+                    newVM(installer: replacement == .drivers ? URL(fileURLWithPath: session.plan.request.isoPath) : nil)
+                    if replacement == .installer {
+                        Link("Download from Microsoft", destination: CreateWindowsInstallFields.windowsISODownload)
+                    }
+                }
             } else {
                 HvfWindowsInstallControls(session: session)
                     .controlSize(.large)
@@ -73,5 +78,11 @@ struct HvfWindowsInstallStatusCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .modifier(LibraryCardSurface())
+    }
+
+    private func newVM(installer: URL?) -> some View {
+        Button("New VM…") { presentation?.wrappedValue.sheet = .create(installer: installer) }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .accessibilityIdentifier("bridgevm.windows.install.new-vm")
     }
 }
