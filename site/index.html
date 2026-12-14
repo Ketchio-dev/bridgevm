@@ -4,113 +4,102 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <meta name="theme-color" content="#b42121">
-    <meta name="description" content="BridgeVM runs Windows 11 Arm on Apple silicon with its own open-source engine on Hypervisor.framework, not QEMU. Download General Preview v0.1.2.">
-    <meta property="og:title" content="BridgeVM: Windows 11 Arm on a new open-source engine">
-    <meta property="og:description" content="A free Mac app for Apple silicon. Built on Hypervisor.framework, not QEMU. Download General Preview v0.1.2.">
-    <title>BridgeVM: Windows 11 Arm on a new open-source engine</title>
+    <meta name="theme-color" content="#d4ebf6">
+    <title>BridgeVM — Run Windows 11 Arm on Apple silicon</title>
+    <meta name="description" content="Run Windows 11 Arm alongside macOS with BridgeVM, a free, open-source virtual machine for Apple silicon. Get the v0.1.2 preview and setup guide.">
+    <meta property="og:title" content="BridgeVM — Run Windows 11 Arm on Apple silicon">
+    <meta property="og:description" content="A free, open-source virtual machine for Mac. Share a folder and copy text between Windows and macOS. Download General Preview v0.1.2.">
+    <meta property="og:type" content="website">
     <link rel="icon" href="mark.svg" type="image/svg+xml">
-    <link rel="preload" href="fonts/Overpass-latin.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="styles.css?v=20261207r2c">
+    <link rel="preload" href="fonts/DM-Sans.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="styles.css?v=20261214">
     <script src="send-to-mac.js" defer></script>
   </head>
-  <body class="landing">
-    <a class="skip-link" href="#main">Skip to the details</a>
+  <body>
+    <a class="skip-link" href="#main">Skip to features</a>
     <header class="hero" id="top">
-      <div class="wrap">
-        <div class="bar">
-          <a class="brand" href="#top" aria-label="BridgeVM home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 50L6 18Q6 14 10 14L17 14Q21 14 21 18L21 27C27 19 37 19 43 27L43 18Q43 14 47 14L54 14Q58 14 58 18L58 50Q58 54 54 54L47 54Q43 54 43 50L43 43C37 35 27 35 21 43L21 50Q21 54 17 54L10 54Q6 54 6 50Z"/></svg>BridgeVM</a>
-          <nav aria-label="On this page">
-            <a href="#setup">Setup</a>
-            <a href="#limits">Limits</a>
-            <a href="https://github.com/Ketchio-dev/bridgevm">GitHub</a>
-          </nav>
-        </div>
-        <h1><span class="nowrap">Windows 11 Arm</span> on a new <span class="nowrap">open-source</span> engine.</h1>
-        <p class="sub">A free Mac app for Apple silicon. Built on Hypervisor.framework, not QEMU.</p>
-        <div class="get">
-          <a class="button download" aria-describedby="download-details" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg">Download v0.1.2</a>
-          <a class="button send" href="mailto:?subject=BridgeVM%20v0.1.2%20for%20Mac&amp;body=Download%20BridgeVM%20v0.1.2%20on%20your%20Mac%20%28Apple%20silicon%2C%20macOS%2015%20or%20later%29%3A%20https%3A%2F%2Fgithub.com%2FKetchio-dev%2Fbridgevm%2Freleases%2Ftag%2Fv0.1.2">Send the download to your Mac</a>
-          <p id="download-details"><code>BridgeVM-v0.1.2.dmg</code>, 17.5 MiB, macOS 15+, ad-hoc signed, not notarized. <a href="install-v0.1.2.html">Check the download</a></p>
-        </div>
+      <div class="bar">
+        <a class="brand" href="#top" aria-label="BridgeVM home"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 50L6 18Q6 14 10 14L17 14Q21 14 21 18L21 27C27 19 37 19 43 27L43 18Q43 14 47 14L54 14Q58 14 58 18L58 50Q58 54 54 54L47 54Q43 54 43 50L43 43C37 35 27 35 21 43L21 50Q21 54 17 54L10 54Q6 54 6 50Z"/></svg>BridgeVM</a>
+        <nav aria-label="Overview">
+          <a href="#features">Features</a>
+          <a href="#setup">Setup</a>
+          <a href="#limits">FAQ</a>
+          <a class="source" href="https://github.com/Ketchio-dev/bridgevm">GitHub <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><polyline points="4,12 12,4 4,4"/><line x1="12" y1="4" x2="12" y2="12"/></svg></a>
+        </nav>
+      </div>
+      <div class="pitch">
+        <h1>Windows, meet Mac.</h1>
+        <p>Run Windows 11 Arm alongside macOS with a free, open-source virtual machine for Apple silicon.</p>
+        <a class="button download" aria-describedby="download-details" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="3" x2="12" y2="15"/><polyline points="6.5,10 12,15.5 17.5,10"/><polyline points="3,15 3,20.5 21,20.5 21,15"/></svg>Download for Mac</a>
+        <a class="button send" href="mailto:?subject=BridgeVM%20v0.1.2%20for%20Mac&amp;body=Download%20BridgeVM%20v0.1.2%20on%20your%20Mac%20%28Apple%20silicon%2C%20macOS%2015%20or%20later%29%3A%20https%3A%2F%2Fgithub.com%2FKetchio-dev%2Fbridgevm%2Freleases%2Ftag%2Fv0.1.2">Send link to your Mac</a>
+        <div id="download-details"><a href="https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2">General Preview v0.1.2</a> for macOS 15+</div>
       </div>
     </header>
 
     <main id="main">
-      <figure class="hero-shot">
-        <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/media/windows-share-20261206.webp?raw=true" aria-label="Open the full-resolution capture"><img src="images/windows-share-20261206.webp" width="1280" height="800" fetchpriority="high" alt="Windows 11 Arm in BridgeVM. File Explorer is open at C:\bridgevm-share and lists four files saved on the Mac. Beside it, Notepad shows one of them: Saved on the Mac in ~/BridgeVM Shared Folders/Windows 11. Opened in Windows from C:\bridgevm-share."></a>
-        <figcaption>December 6, 2026: v0.1.1 on an M4 Max, lab Windows 11 Home disk, 3D off. <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/media/windows-share-20261206.webp">Original capture</a></figcaption>
-      </figure>
-
-      <section class="screen share" aria-labelledby="share-title">
-        <div class="wrap">
-          <h2 id="share-title">Save on the Mac. Open in Windows.</h2>
-          <p class="lead">Every new VM shares one Mac folder with Windows.</p>
-          <p class="path"><code>~/<wbr>BridgeVM&nbsp;Shared&nbsp;Folders/<wbr>Windows&nbsp;11</code> <span>is</span> <code>C:\<wbr>bridgevm-share</code></p>
-        </div>
-        <div class="band">
-          <figure class="strip">
-            <picture>
-              <source media="(max-width: 600px)" srcset="images/share-note-20261206.webp" width="360" height="196">
-              <img src="images/share-strip-20261206.webp" width="1000" height="290" loading="lazy" alt="Explorer at bridgevm-share listing the four files from the Mac, and Notepad showing the note saved on the Mac.">
-            </picture>
+      <section class="wrap share" id="features" aria-labelledby="share-title">
+        <h2 id="share-title">One folder, two desktops.</h2>
+        <p class="lead">Save a note on your Mac and open it in Windows. With Guest Tools running, you can also copy and paste text in either direction.</p>
+        <fieldset class="viewer">
+          <legend class="visually-hidden">Windows screenshot view</legend>
+          <input class="visually-hidden" type="radio" name="view" id="detail" checked><label for="detail">Shared folder</label>
+          <input class="visually-hidden" type="radio" name="view" id="full"><label for="full">Full desktop</label>
+          <figure>
+            <a href="images/windows-share-20261206.webp" aria-label="Open the full-resolution Windows capture">
+              <img class="desktop" src="images/windows-share-20261206.webp" width="1280" height="800" alt="Windows 11 Arm running in BridgeVM. File Explorer lists four files at C:\bridgevm-share and Notepad shows Notes from the Mac.txt.">
+              <picture>
+                <source media="(max-width: 600px)" srcset="images/share-note-20261206.webp" width="360" height="196">
+                <img src="images/share-strip-20261206.webp" width="1000" height="290" alt="Notes from the Mac.txt, selected in Explorer at C:\bridgevm-share, is open in Notepad. The Mac folder is ~/BridgeVM Shared Folders/Windows 11.">
+              </picture>
+            </a>
+            <figcaption><a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/media/windows-share-20261206.webp">Original capture</a> from December 6, 2026: v0.1.1 on an M4 Max, lab Windows 11 Home disk, 3D off.<br>The v0.1.2 download updates the Mac interface and keeps the same shared folder.</figcaption>
           </figure>
-        </div>
+        </fieldset>
       </section>
 
-      <section class="screen" id="setup" aria-labelledby="setup-title">
+      <section id="setup" aria-labelledby="setup-title">
         <div class="wrap pair">
-          <figure class="framed">
-            <img src="images/mac-setup-20261126.webp" width="810" height="385" loading="lazy" alt="BridgeVM’s Welcome window offers two choices: install Windows from an ISO or import an installed disk.">
-            <figcaption>BridgeVM’s Welcome window on macOS, November 26, 2026 development build.</figcaption>
-          </figure>
           <div>
-            <h2 id="setup-title">Install from an ISO, or bring a disk.</h2>
-            <ul class="facts">
-              <li>RAW, QCOW2, VHDX or fixed VHD</li>
-              <li>Drivers download from Red Hat during setup</li>
-              <li>Allow about 64 GiB</li>
-            </ul>
-            <p class="more"><a href="setup-v0.1.2.html">Setup steps</a></p>
+            <h2 id="setup-title">Bring your own Windows.</h2>
+            <p>Start with a licensed Windows 11 Arm ISO and allow 64 GiB for the virtual disk. BridgeVM can fetch the drivers during setup.</p>
+            <p>Already have Windows installed? Import a RAW, QCOW2, VHDX or fixed-size VHD disk. BridgeVM keeps the original intact.</p>
+            <a class="button" href="setup-v0.1.2.html">Set up Windows</a>
           </div>
+          <figure>
+            <img src="images/mac-setup-20261126.webp" width="810" height="385" loading="lazy" alt="BridgeVM offers Install Windows from an ISO or Import an existing disk.">
+            <figcaption>BridgeVM on macOS, November 26, 2026 development build.</figcaption>
+          </figure>
         </div>
       </section>
 
-      <section class="screen" aria-labelledby="works-title">
-        <div class="wrap">
-          <h2 id="works-title">What works in v0.1.2.</h2>
-          <ul class="works">
-            <li>Shared folder</li>
-            <li>Clipboard text, both ways</li>
-            <li>Keyboard, mouse and resize</li>
-            <li>Network and audio</li>
-            <li>Snapshots while powered off</li>
-            <li>Shut down and restart</li>
-          </ul>
-          <p class="note">More is in this build but not yet release-verified. <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md">Status</a></p>
-        </div>
-      </section>
-
-      <section class="screen limits" id="limits" aria-labelledby="limits-title">
-        <div class="wrap">
+      <section class="wrap pair faq" id="limits" aria-labelledby="limits-title">
+        <div>
           <h2 id="limits-title">Before you install.</h2>
-          <ul>
-            <li>3D acceleration is excluded from General Preview and v1.</li>
-            <li>Ad-hoc signed and not notarized: choose Open Anyway the first time.</li>
-            <li>Tested on M4 and M5 Macs. M1 to M3 are not covered yet.</li>
-            <li>Display updates and audio can stutter.</li>
-          </ul>
+          <p>BridgeVM is an Engineering Preview. It’s ad-hoc signed and not notarized by Apple. <a href="install-v0.1.2.html">Check the download</a> before opening it.</p>
+        </div>
+        <div>
+          <details open>
+            <summary>Will it work on my Mac?</summary>
+            <p>You need Apple silicon and macOS 15 or later. Testing covers M4 and M5 Macs, not M1–M3. We’re still validating installation and disk import on a clean Mac.</p>
+          </details>
           <details>
-            <summary>Engineering details</summary>
-            <p>State: Engineering Preview, released as General Preview v0.1.2 on December 7, 2026.</p>
-            <p id="engine-summary" lang="en">Runs an installed Windows 11 Arm desktop on BridgeVM&#x27;s own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1; release-blocking evidence remains open and known defects are disclosed below.</p>
-            <ul>
-              <li>Hardware tests saw uneven display updates and audio stutter, and neither has been measured as fixed.</li>
-              <li>ISO setup and disk import on a clean Mac are still being validated.</li>
-              <li>During ISO setup BridgeVM can fetch the signed ARM64 Red Hat virtio-win drivers and checks their pinned SHA-256. BridgeVM does not redistribute these drivers.</li>
-              <li>Also in this build, not yet release-verified: clipboard images and Finder files, file drop, Print to Mac, Windows links on the Mac, port forwards, the microphone, pause and resume, Duplicate, Expand Disk and Move.</li>
-            </ul>
-            <p class="more"><a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md#known-limitations">Known limitations</a> <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/LICENSE">Apache 2.0 licence</a></p>
+            <summary>What can I do in this preview?</summary>
+            <p>Use the Windows desktop with your keyboard and mouse, connect to the network, play audio and share files. Shut down Windows to take or restore a snapshot.</p>
+            <p>To make Windows follow the window size, install the display driver in VM settings, then shut down the VM and start it again.</p>
+          </details>
+          <details>
+            <summary>Can I run 3D apps or games?</summary>
+            <p>3D acceleration is excluded from General Preview and v1. Display updates and audio can stutter. See the <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md#known-limitations">known limitations</a>.</p>
+          </details>
+          <details>
+            <summary>Is Windows included?</summary>
+            <p>No. BridgeVM is free and open source under the <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/LICENSE">Apache 2.0 license</a>. You supply the Windows license and installation media.</p>
+          </details>
+          <details>
+            <summary>What runs Windows under the hood?</summary>
+            <p>BridgeVM uses its own virtualization engine built on Apple’s Hypervisor.framework, without QEMU.</p>
+            <p id="engine-summary">Runs an installed Windows 11 Arm desktop on BridgeVM&#x27;s own Hypervisor.framework VMM with persistent storage, display/input, network, audio, clipboard and folder integration, TPM/Secure Boot workflows and snapshots. 3D acceleration is excluded from General Preview and v1; release-blocking evidence remains open and known defects are disclosed below.</p>
+            <p>Display and audio can stutter. During ISO setup, BridgeVM can download signed ARM64 Red Hat virtio-win drivers and check their SHA-256. BridgeVM does not redistribute these drivers. <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/STATUS.md">Engineering status</a></p>
           </details>
         </div>
       </section>
@@ -118,12 +107,15 @@
 
     <footer class="close">
       <div class="wrap">
-        <h2>Try it on your Mac.</h2>
-        <div class="get">
-          <a class="button" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg">Download v0.1.2</a>
-          <p><code>BridgeVM-v0.1.2.dmg</code>, 17.5 MiB, macOS 15+</p>
-        </div>
-        <p class="foot"><span>Free and open source, Apache 2.0.</span> <a href="https://github.com/Ketchio-dev/bridgevm">Source on GitHub</a> <a href="install-v0.1.2.html">Install guide</a> <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#build-the-current-source">Build from source</a></p>
+        <h2>Get BridgeVM for Mac.</h2>
+        <a class="button" href="https://github.com/Ketchio-dev/bridgevm/releases/download/v0.1.2/BridgeVM-v0.1.2.dmg">Download v0.1.2</a>
+        <p>17.5 MiB DMG for macOS 15+ on Apple silicon. No 3D acceleration.</p>
+        <nav aria-label="Resources">
+          <a href="#top">Back to top</a>
+          <a href="install-v0.1.2.html">Install guide</a>
+          <a href="https://github.com/Ketchio-dev/bridgevm/blob/main/docs/install.md#build-the-current-source">Build from source</a>
+          <a href="https://github.com/Ketchio-dev/bridgevm">GitHub</a>
+        </nav>
       </div>
     </footer>
   </body>

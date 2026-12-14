@@ -1,11 +1,7 @@
-/* BridgeVM site. The user's red on the sign, macOS window grey around the proof,
-   Overpass (Highway Gothic lineage) for words, Overpass Mono for paths and file facts.
-   Round 2 (2026-12-07): one idea per screen, each carried by a real capture. */
-
 @font-face {
-  font-family: "Overpass";
-  src: url("fonts/Overpass-latin.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "DM Sans";
+  src: url("fonts/DM-Sans.woff2") format("woff2");
+  font-weight: 100 1000;
   font-display: swap;
 }
 @font-face {
@@ -16,16 +12,16 @@
 }
 
 :root {
-  --red: #b42121;
-  --ink: #1a1b1e;
-  --paper: #ffffff;
-  --grey: #ececee;
-  --muted: #5b5e64;
-  --mist: #f5d2cf;
-  --rule: #d4d4d8;
+  --red: #b82e23;
+  --ink: #102333;
+  --paper: #fff;
+  --grey: #eef3f6;
+  --muted: #425769;
+  --mist: #d4ebf6;
+  --rule: #cbd9e1;
   --ok: #17633c;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --sans: "Overpass", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --sans: "DM Sans", -apple-system, "Helvetica Neue", Arial, sans-serif;
   --mono: "Overpass Mono", ui-monospace, "SF Mono", Menlo, monospace;
   color-scheme: light;
 }
@@ -34,14 +30,16 @@
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: 24px; }
 body {
   margin: 0;
-  font: 400 18px/1.55 var(--sans);
+  font: 440 1.08rem/1.55 var(--sans);
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
   color: var(--ink);
   background: var(--paper);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 img, svg { display: block; }
-h1, h2, h3 { font-weight: 800; letter-spacing: -0.02em; text-wrap: balance; }
+h1, h2, h3 { font-weight: 730; letter-spacing: -0.04em; text-wrap: balance; }
 p, li, dd { text-wrap: pretty; }
 code { font-family: var(--mono); font-size: 0.86em; letter-spacing: 0; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
@@ -54,14 +52,15 @@ a:focus-visible, label:focus-visible, summary:focus-visible, input:focus-visible
 .skip-link {
   position: absolute;
   left: 16px;
-  top: -60px;
+  top: 0;
+  transform: translateY(-110%);
   z-index: 10;
   padding: 10px 14px;
   background: var(--ink);
   color: var(--paper);
   border-radius: 6px;
 }
-.skip-link:focus { top: 16px; }
+.skip-link:focus { transform: translateY(16px); }
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -75,19 +74,24 @@ a:focus-visible, label:focus-visible, summary:focus-visible, input:focus-visible
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: -0.01em;
+  gap: 7px;
+  font-weight: 760;
+  font-size: 1.6rem;
+  letter-spacing: -0.04em;
   text-decoration: none;
 }
 
 .button {
-  display: inline-block;
-  padding: 15px 26px 12px;
-  border-radius: 8px;
-  font-weight: 800;
-  font-size: 19px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 17px 28px;
+  border-radius: 3em;
+  font-weight: 670;
+  font-size: 1.125rem;
   line-height: 1.2;
   text-decoration: none;
   background: var(--red);
@@ -103,120 +107,134 @@ a:focus-visible, label:focus-visible, summary:focus-visible, input:focus-visible
   a:hover { text-decoration-thickness: 2px; }
 }
 
-/* Landing: a red sign over a working window, then one idea per screen. */
+.wrap { width: min(1120px, 89%); margin-inline: auto; }
+figure { margin: 0; }
+figcaption { margin-top: 16px; font-size: 0.875rem; line-height: 1.5; color: var(--muted); }
+figure img { width: 100%; height: auto; border-radius: 10px; box-shadow: 0 1px 3px #10233321, 0 16px 44px -14px #10233336; }
+.more, .bar, nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 24px; }
+.more { font-size: 1rem; }
+nav { font-size: 1rem; font-weight: 580; }
+nav a { text-decoration: none; padding-block: 9px; }
+nav a:hover { text-decoration: underline; }
 
-.wrap { width: min(1104px, 100% - 96px); margin-inline: auto; }
-.nowrap { white-space: nowrap; }
-
+/* Keep the central copy clear of the cables, even with enlarged text. */
 .hero {
-  background: var(--red);
-  color: var(--paper);
-  padding-bottom: clamp(130px, 22vw, 320px);
+  isolation: isolate;
+  position: relative;
+  overflow: clip;
+  background: #d4ebf6;
+  min-height: min(52vw, 970px);
+  padding-bottom: min(21vw, 390px);
 }
-.hero a:focus-visible, .close a:focus-visible { outline-color: var(--paper); }
-.bar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 24px 0; }
-.bar nav { display: flex; gap: 28px; font-size: 16px; }
-.bar nav a { color: var(--mist); text-decoration: none; }
-@media (hover: hover) and (pointer: fine) {
-  .bar nav a:hover { color: var(--paper); text-decoration: underline; }
+.hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 0;
+  height: min(50vw, 960px);
+  background: url("images/strait.webp") center bottom / 100% 100% no-repeat;
+  mask-image: linear-gradient(transparent, #102333 15%);
 }
-.hero h1 {
-  margin: clamp(28px, 4.4vw, 64px) 0 16px;
-  font-size: clamp(40px, 5.3vw, 78px);
-  line-height: 1;
-  letter-spacing: -0.03em;
-  max-width: 13em;
+@media (prefers-reduced-motion: no-preference) {
+  .hero::before { animation: arrive 650ms var(--ease-out); }
+  @keyframes arrive { from { transform: translateY(12px); } }
 }
-.sub { margin: 0; font-size: 21px; color: var(--mist); max-width: 34em; }
-.get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 30px; }
-.hero .button, .close .button { background: var(--paper); color: var(--red); }
-@media (hover: hover) and (pointer: fine) {
-  .hero .button:hover, .close .button:hover { background: var(--mist); }
-}
-#download-details, .close .get p { margin: 0; max-width: 36em; font-size: 15px; line-height: 1.5; color: var(--mist); }
-#download-details code, .close code { color: var(--paper); font-weight: 600; }
-#download-details a { margin-left: 0.3em; color: var(--paper); }
-.hero .send { display: none; }
-/* A phone cannot install a Mac app: there the filled action sends the download to the Mac. */
+.bar { width: min(87%, 1300px); margin: auto; justify-content: space-between; padding: 24px 0; }
+.bar .mark { fill: var(--red); width: 1.56em; height: 1.56em; }
+.bar nav { column-gap: clamp(20px, 2.6vw, 44px); }
+.source { display: inline-flex; align-items: center; gap: 4px; }
+.source svg, .button svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pitch { width: 90%; text-align: center; margin: clamp(42px, 4.3vw, 90px) auto 0; }
+.pitch h1 { margin: 0; font-size: clamp(3.25rem, 6.5vw, 7.75rem); line-height: 1.02; letter-spacing: -0.035em; }
+.pitch p { font-size: clamp(1.15rem, 1.48vw, 1.55rem); max-width: 25em; margin: 1em auto 1.35em; line-height: 1.42; text-wrap: balance; }
+#download-details { font-size: 0.9rem; margin: 14px 0 0; }
+#download-details a { text-decoration-color: transparent; }
+#download-details a:hover { text-decoration-color: currentColor; }
+.send { display: none; }
 @media (hover: none) and (pointer: coarse) {
-  .hero .get { flex-direction: column; align-items: stretch; }
-  .hero .send { display: block; order: -1; text-align: center; }
-  .hero .download { text-align: center; background: transparent; color: var(--paper); box-shadow: inset 0 0 0 2px var(--mist); }
+  .send { display: inline-flex; }
+  .download { display: none; }
 }
 
-.hero-shot { width: min(1104px, 100% - 48px); margin: calc(-1 * clamp(100px, 19.5vw, 280px)) auto 0; }
-.hero-shot a { display: block; border-radius: 10px; }
-.hero-shot img {
-  width: 100%;
-  height: auto;
-  border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 30px 60px -30px rgba(40, 8, 8, 0.5);
+main section, .close { padding-block: clamp(64px, 7vw, 118px); }
+h2 { font-size: clamp(2.25rem, 3.85vw, 4rem); line-height: 1.06; margin: 0; }
+.share, .close { text-align: center; }
+.lead { font-size: 1.175rem; color: var(--muted); max-width: 35em; margin: 20px auto 28px; }
+.viewer { margin: 0; border: 0; padding: 0; min-inline-size: 0; }
+.viewer label { display: inline-block; padding: 9px 12px; font-weight: 610; font-size: 1rem; cursor: pointer; }
+.viewer input:checked + label { color: var(--red); text-decoration: underline 2px; text-underline-offset: 8px; }
+.viewer figure { width: min(100%, 1000px); margin: 30px auto 0; }
+.viewer figure > a { display: block; cursor: zoom-in; }
+#detail:checked ~ figure .desktop, #full:checked ~ figure picture { display: none; }
+.viewer figcaption { margin-top: 26px; }
+#setup { background: #eef6f9; }
+.pair { display: grid; grid-template-columns: 2fr 3fr; gap: clamp(42px, 7vw, 120px); align-items: center; }
+.pair p { color: var(--muted); }
+.pair .button { margin-top: 10px; font-size: 1rem; }
+.faq { align-items: start; }
+.faq p a, .guide-main p a { color: var(--red); }
+.faq details { border-bottom: 1px solid var(--rule); }
+.faq summary { padding: 20px 0; font-size: 1.25rem; font-weight: 645; cursor: pointer; }
+.faq details:first-child summary { padding-top: 6px; }
+.faq summary::marker { color: var(--red); }
+.faq details p { margin: 0 0 20px; font-size: 1rem; }
+.close { background: var(--ink); color: var(--paper); padding-bottom: 34px; }
+.close .button { margin-top: 32px; }
+.close p { font-size: 0.93rem; color: var(--mist); }
+.close nav { margin-top: 58px; padding-top: 24px; border-top: 1px solid #395161; justify-content: center; }
+.close a:focus-visible { outline-color: var(--paper); }
+
+@media (max-width: 1100px) {
+  .hero { padding-bottom: 27vw; }
+  .hero::before { height: 58vw; background-size: auto 100%; background-position: 43% bottom; }
+  .pair { grid-template-columns: 1fr 1.25fr; }
 }
-figcaption { margin-top: 12px; font-size: 14px; line-height: 1.5; color: var(--muted); }
-
-.screen { padding-top: clamp(88px, 10vw, 140px); }
-.screen h2 { margin: 0 0 12px; font-size: clamp(32px, 3.4vw, 48px); line-height: 1.04; letter-spacing: -0.025em; max-width: 16em; }
-.lead { margin: 0; font-size: 20px; color: var(--muted); max-width: 30em; }
-
-.path { margin: 30px 0 0; font-size: clamp(17px, 2vw, 28px); line-height: 1.35; }
-.path code { font-size: 1em; font-weight: 600; }
-.path span { padding: 0 0.3em; color: var(--muted); }
-/* The 1:1 crop sits flush on a full-width window-grey band, not in a card. */
-.band { margin-top: 30px; padding: 40px 0; background: var(--grey); }
-.strip { margin: 0 auto; width: min(1000px, 100% - 48px); }
-.strip img { width: 100%; height: auto; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 18px 40px -24px rgba(0, 0, 0, 0.35); }
-
-.pair { display: grid; grid-template-columns: 7fr 5fr; gap: 56px; align-items: center; }
-.framed { margin: 0; }
-.framed img { width: 100%; height: auto; border-radius: 10px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 22px 44px -26px rgba(0, 0, 0, 0.45); }
-.facts { margin: 18px 0 0; padding: 0; list-style: none; font-size: 18px; color: var(--muted); }
-.facts li { margin: 0 0 6px; }
-.more { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0 0; font-size: 16px; }
-
-.works { margin: 26px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 32px; }
-.works li { padding: 14px 0 12px; border-top: 2px solid var(--ink); font-weight: 700; font-size: 19px; }
-.note { margin: 16px 0 0; font-size: 16px; color: var(--muted); }
-
-.limits ul { margin: 20px 0 0; padding-left: 1.1em; max-width: 44em; font-size: 18px; }
-.limits li { margin-bottom: 8px; }
-.limits details { margin-top: 22px; max-width: 760px; padding: 16px 20px; background: var(--grey); border-radius: 8px; font-size: 16px; }
-.limits summary { font-weight: 700; cursor: pointer; }
-.limits details ul { font-size: 16px; }
-#engine-summary { color: var(--muted); }
-
-.close { margin-top: clamp(96px, 11vw, 150px); padding: 80px 0 56px; background: var(--red); color: var(--paper); }
-.close h2 { margin: 0 0 4px; font-size: clamp(36px, 4vw, 56px); letter-spacing: -0.025em; }
-.close .foot { margin: 56px 0 0; max-width: 44em; display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 15px; color: var(--mist); }
-.close .foot a { color: var(--paper); }
-
-@media (max-width: 760px) {
-  body { font-size: 17px; }
-  .wrap { width: calc(100% - 40px); }
-  .bar { padding: 18px 0; }
-  .bar nav { gap: 18px; font-size: 15px; }
-  .sub { font-size: 18px; }
-  .hero .get { flex-direction: column; align-items: stretch; gap: 12px; }
-  .hero .button { text-align: center; }
-  .hero-shot { width: calc(100% - 24px); }
-  .pair { grid-template-columns: 1fr; gap: 28px; }
-  .pair > div { order: -1; }
-  .band { padding: 20px 0; }
-  .strip { width: calc(100% - 24px); }
-  .works { grid-template-columns: 1fr; }
-  .path span { display: block; padding: 2px 0; }
-  .close { padding-top: 56px; }
+@media (max-width: 850px) {
+  .bar { width: 90%; padding: 16px 0; }
+  .brand { font-size: 1.35rem; }
+  .bar nav { font-size: 0.93rem; }
+  .hero { padding-bottom: 39vw; }
+  .hero::before { height: 65vw; background-position: 35% bottom; }
+  .pair { grid-template-columns: 1fr; max-width: 670px; gap: 28px; }
+  .lead { font-size: 1.06rem; }
 }
-@media (max-width: 400px) {
-  .bar nav { display: none; }
+@media (max-width: 680px) {
+  .hero { padding-bottom: clamp(227px, 58vw, 330px); }
+  .hero::before {
+    height: clamp(300px, 78vw, 458px);
+    background-image: url("images/strait-small.webp");
+    background-position: 23% bottom;
+  }
+  .bar { column-gap: 12px; }
+  .bar nav { column-gap: 16px; }
+  .bar a[href="#features"], .bar a[href="#limits"] { display: none; }
+  .pitch { margin-top: 38px; }
+  .pitch h1 { font-size: min(16vw, clamp(3rem, 10vw + 1.1rem, 4.4rem)); max-width: 7em; margin: auto; }
+  .pitch p { max-width: 21em; font-size: 1.115rem; }
+  .share h2 { max-width: 8em; margin: auto; }
+  .viewer label { padding-inline: 8px; }
+  .viewer figure { max-width: 490px; }
+  .close nav { gap: 6px 18px; }
 }
 
-/* Install and setup guides: one reading column under the red sign. */
+@media (max-width: 360px) {
+  .bar { width: 92%; }
+  .bar .brand { font-size: 1.18rem; }
+  .bar nav { column-gap: 12px; font-size: 0.88rem; }
+}
+/* Narrow viewports in text ems include enlarged mobile type. */
+@media (max-width: 22em) {
+  .pitch { margin-top: 20px; }
+  .pitch p { margin-block: 0.8em; }
+}
+
+/* Install and setup guides */
 
 .guide { background: var(--paper); }
-.guide-top { background: var(--red); color: var(--paper); }
+.guide-top { background: var(--ink); color: var(--paper); }
 .guide-top .inner, .guide-main { width: min(760px, 100% - 40px); margin-inline: auto; }
 .guide-top .inner { padding: 22px 0 44px; }
-.guide-top nav { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.guide-top nav { justify-content: space-between; gap: 12px; }
 .guide-top nav a:not(.brand) { color: var(--mist); font-size: 16px; }
 .guide-top a:focus-visible { outline-color: var(--paper); }
 .guide-top h1 { margin: 44px 0 12px; font-size: clamp(34px, 6vw, 54px); line-height: 1.05; }
@@ -228,6 +246,7 @@ figcaption { margin-top: 12px; font-size: 14px; line-height: 1.5; color: var(--m
 }
 .guide-main { padding: 8px 0 72px; }
 .guide-main h2 { margin: 56px 0 12px; font-size: 30px; line-height: 1.12; }
+.guide-main section { padding: 0; }
 .guide-main ol { padding-left: 1.3em; }
 .guide-main li { margin-bottom: 12px; }
 .guide-main .more { margin-top: 18px; }
