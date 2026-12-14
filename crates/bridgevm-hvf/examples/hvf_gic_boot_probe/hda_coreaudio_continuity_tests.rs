@@ -11,15 +11,15 @@ fn drained(pcm_bytes: usize) -> CallbackFill {
     CallbackFill::Drained {
         pcm_bytes,
         capacity_bytes: FULL,
-        stream_idle: false,
+        stream_ended: false,
     }
 }
 
-fn idle(pcm_bytes: usize) -> CallbackFill {
+fn last(pcm_bytes: usize) -> CallbackFill {
     CallbackFill::Drained {
         pcm_bytes,
         capacity_bytes: FULL,
-        stream_idle: true,
+        stream_ended: true,
     }
 }
 
@@ -58,7 +58,7 @@ fn snapshot(
 #[test]
 fn warm_up_silence_and_contention_before_the_first_pcm_are_not_counted() {
     assert_eq!(
-        run(&[idle(0), idle(0), drained(0), CONTENDED]),
+        run(&[last(0), last(0), drained(0), CONTENDED]),
         snapshot(0, 0, 0, 0, 0, 0)
     );
 }
@@ -66,7 +66,7 @@ fn warm_up_silence_and_contention_before_the_first_pcm_are_not_counted() {
 #[test]
 fn full_buffers_count_as_active_without_underruns() {
     assert_eq!(
-        run(&[idle(0), drained(FULL), drained(FULL), drained(FULL)]),
+        run(&[last(0), drained(FULL), drained(FULL), drained(FULL)]),
         snapshot(3, 0, 0, 0, 0, 0)
     );
 }
@@ -136,7 +136,7 @@ fn a_guest_stream_stop_closes_the_span_and_its_idle_silence_is_not_a_gap() {
     counters.note_stream_stopped();
     assert!(counters.stream_idle());
     // The ring drains the last pre-stop PCM, then idles until the guest restarts.
-    for fill in [idle(HALF), idle(0), CONTENDED, idle(0)] {
+    for fill in [last(HALF), last(0), CONTENDED, last(0)] {
         counters.record(fill);
     }
     counters.note_pcm_written();
@@ -153,16 +153,18 @@ fn a_guest_stream_stop_closes_the_span_and_its_idle_silence_is_not_a_gap() {
 }
 
 #[test]
-fn a_stop_with_pcm_still_buffered_keeps_counting_until_the_ring_runs_short() {
-    // Idle but full buffers are still the pre-stop stream playing out.
-    let fills = [
-        drained(FULL),
-        idle(FULL),
-        idle(FULL),
-        idle(HALF),
-        drained(FULL),
-    ];
-    assert_eq!(run(&fills), snapshot(5, 0, 0, 0, 0, 0));
+fn a_stop_with_pcm_still_buffered_keeps_counting_until_the_ring_drains() {
+    // A gap before the last buffer is real. The next sound's startup silence isn't.
+    for tail in [HALF, FULL] {
+        let fills = [
+            drained(FULL),
+            drained(0),
+            last(tail),
+            drained(0),
+            drained(FULL),
+        ];
+        assert_eq!(run(&fills), snapshot(4, 1, 480, 0, 1, 480));
+    }
 }
 
 #[test]

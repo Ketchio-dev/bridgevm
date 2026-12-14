@@ -9,7 +9,7 @@
 //!
 //! A stopped stream flushes whatever the ring still holds, so a sound shorter
 //! than the threshold still plays. Playback re-primes only after the guest
-//! stopped its stream and the ring ran short, which is where a span closes;
+//! stopped its stream and the ring drained, even on an exact buffer boundary;
 //! an underrun inside a running stream keeps playing whatever arrives.
 //!
 //! The guest's PCM arrives on the Mac's clock and plays on the output device's,
@@ -60,7 +60,7 @@ impl Prefill {
         }
         let pcm_bytes = ring.drain_into(destination);
         self.primed
-            .store(!(stream_idle && pcm_bytes < destination.len()), Relaxed);
+            .store(!(stream_idle && ring.is_empty()), Relaxed);
         pcm_bytes
     }
 }
@@ -152,6 +152,27 @@ mod tests {
             0,
             "the next stream waits for the threshold again"
         );
+    }
+
+    #[test]
+    fn a_stop_exactly_on_a_buffer_boundary_still_primes_the_next_sound() {
+        let shared = Shared::new(16 * FULL, PREFILL_BYTES);
+        fed(&shared, 2 * FULL);
+        shared.continuity.note_stream_stopped();
+        assert_eq!(fill(&shared), FULL);
+        assert_eq!(fill(&shared), FULL, "flush the complete last buffer");
+
+        // The next sound starts before another callback observes an empty ring.
+        fed(&shared, FULL / 2);
+        assert_eq!(fill(&shared), 0, "keep the first fragment until primed");
+        fed(&shared, PREFILL_BYTES - FULL / 2);
+        for _ in 0..PREFILL_BYTES / FULL {
+            assert_eq!(fill(&shared), FULL, "play the entire new sound");
+        }
+        assert!(shared.ring.is_empty());
+        let counters = shared.continuity.snapshot();
+        assert_eq!(counters.active_callbacks, 6);
+        assert_eq!(counters.gaps, 0);
     }
 
     /// A delay that crept past the high water while the stream ran (underruns, the two clocks) is
