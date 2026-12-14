@@ -37,6 +37,27 @@ final class CreateVMPrerequisitePresentationTests: XCTestCase {
         }
     }
 
+    func testManualDriverHintsFollowTheMissingFileInsteadOfSendingUsersBackToDownload() throws {
+        try withLibrary { library in
+            var drivers = CreateVMDriverSelection()
+            @MainActor func currentFooter() throws -> CreateVMCreationFooter {
+                try footer(of: CreateVMSheet(library: library, isoPath: "Windows.iso", drivers: drivers))
+            }
+            drivers.choosePayload("drivers")
+            XCTAssertEqual(try currentFooter().hint, "Choose the SHA-256 manifest to continue.")
+            XCTAssertTrue(drivers.beginFetch())
+            XCTAssertNil(try currentFooter().hint, "Progress replaces the hint during a download")
+            drivers.finishFetch(.failure(HvfWindowsDriverPayloadFetch.Failure(message: "Offline")))
+            XCTAssertEqual(try currentFooter().hint, "Choose the SHA-256 manifest to continue.")
+            drivers = CreateVMDriverSelection()
+            drivers.chooseManifest("manifest.tsv")
+            XCTAssertEqual(try currentFooter().hint, "Choose the driver folder to continue.")
+            drivers.choosePayload("drivers")
+            XCTAssertNil(try currentFooter().hint)
+            XCTAssertTrue(try currentFooter().canCreate)
+        }
+    }
+
     /// The sheet asked for a Windows 11 Arm ISO and never said where to get one.
     func testInstallFieldsLinkToMicrosoftsWindowsISODownload() throws {
         try withLibrary { library in
