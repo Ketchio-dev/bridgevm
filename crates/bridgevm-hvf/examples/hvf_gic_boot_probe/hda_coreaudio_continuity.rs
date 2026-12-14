@@ -14,7 +14,7 @@
 //! - a span opens at the first callback that delivers guest PCM, so warm-up
 //!   silence before the guest streams, and the start-threshold silence before
 //!   playback is primed (`hda_coreaudio_prefill.rs`), is never counted;
-//! - a span closes when a callback leaves the ring short after the guest
+//! - a span closes when a callback empties the ring after the guest
 //!   stopped its stream (`HdaPcmSink::stream_stopped`) and wrote no PCM since,
 //!   and at teardown; silence after a span's last PCM is never counted.
 //!
@@ -53,11 +53,11 @@ const CALLBACK_FRAMES: u64 = (AUDIO_QUEUE_BUFFER_BYTES / BYTES_PER_FRAME) as u64
 pub(super) enum CallbackFill {
     /// Another consumer owns the ring; the buffer stays silent.
     Contended { capacity_bytes: usize },
-    /// The ring supplied `pcm_bytes`; `stream_idle` was read under the ring lock.
+    /// `stream_ended` means this callback drained the stopped stream’s last frame.
     Drained {
         pcm_bytes: usize,
         capacity_bytes: usize,
-        stream_idle: bool,
+        stream_ended: bool,
     },
 }
 
@@ -168,13 +168,13 @@ impl ContinuityCounters {
         if self.stopping.load(Relaxed) {
             return;
         }
-        let (pcm_bytes, capacity_bytes, stream_idle, contended) = match fill {
+        let (pcm_bytes, capacity_bytes, stream_ended, contended) = match fill {
             CallbackFill::Contended { capacity_bytes } => (0, capacity_bytes, false, true),
             CallbackFill::Drained {
                 pcm_bytes,
                 capacity_bytes,
-                stream_idle,
-            } => (pcm_bytes, capacity_bytes, stream_idle, false),
+                stream_ended,
+            } => (pcm_bytes, capacity_bytes, stream_ended, false),
         };
         if pcm_bytes > 0 {
             // Guest PCM follows the pending silence, so that silence was a gap.
@@ -195,13 +195,13 @@ impl ContinuityCounters {
         let silent_frames = capacity_bytes
             .saturating_sub(pcm_bytes)
             .div_ceil(FRAME_BYTES) as u64;
-        if silent_frames == 0 {
-            return;
-        }
-        if stream_idle {
-            // The guest stopped its stream and the ring ran short: the span ends.
+        if stream_ended {
+            // The next sound’s prefill silence is not a gap in this one.
             self.pending.take();
             self.in_span.store(false, Relaxed);
+            return;
+        }
+        if silent_frames == 0 {
             return;
         }
         self.pending.add(Counts {
@@ -279,12 +279,12 @@ pub(super) fn fill_and_record(destination: &mut [u8], shared: &Shared) {
     };
     let stream_idle = shared.continuity.stream_idle();
     let pcm_bytes = timed_drain(shared, &mut ring, destination, stream_idle);
-    drop(ring);
     let fill = CallbackFill::Drained {
         pcm_bytes,
         capacity_bytes,
-        stream_idle,
+        stream_ended: stream_idle && ring.is_empty(),
     };
+    drop(ring);
     shared.continuity.record_callback(fill);
 }
 
