@@ -77,6 +77,23 @@ final class HvfScrollAccumulatorTests: XCTestCase {
                      "the HID wheel has no horizontal axis")
     }
 
+    func testSwitchingFromNotchesToPreciseInputDoesNotReplayTheOldScroll() {
+        var accumulator = HvfScrollAccumulator()
+        let half = Delta(x: 0, y: 0.5, precise: false)
+        XCTAssertNil(accumulator.add(half, guestPixelsPerPoint: 1, wholeNotches: true))
+        XCTAssertEqual(accumulator.add(half, guestPixelsPerPoint: 1), .init(vertical: 60, horizontal: 0))
+    }
+
+    func testNewGuestInputGenerationStartsWithNoWheelDebt() {
+        var accumulator = HvfScrollAccumulator()
+        let half = Delta(x: 0, y: 0.5, precise: false)
+        let next = UUID()
+        XCTAssertNil(accumulator.add(half, guestPixelsPerPoint: 1, wholeNotches: true, inputGeneration: UUID()))
+        XCTAssertNil(accumulator.add(half, guestPixelsPerPoint: 1, wholeNotches: true, inputGeneration: next))
+        XCTAssertEqual(accumulator.add(half, guestPixelsPerPoint: 1, wholeNotches: true, inputGeneration: next),
+                       .init(vertical: 120, horizontal: 0))
+    }
+
     func testEachEventIsBoundedAndNothingInvalidIsEmitted() {
         var accumulator = HvfScrollAccumulator()
         XCTAssertEqual(accumulator.add(Delta(x: -50, y: 50, precise: false), guestPixelsPerPoint: 2),

@@ -113,9 +113,11 @@ extension HvfEngineSession {
         let units = inputDriver.router.scrollUnits
         // Windows scrolls in its scaled pixels: at the 200 % a Retina request asks for, a notch moves twice the pixels.
         let windowsScale = Double(displayResize.sent?.scale ?? 100) / 100
+        let held = heldModifiers(modifiers)
         guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale / windowsScale,
-                                                 wholeNotches: !units) else { return false }
-        let at = "@\(point.x)x\(point.y)", held = heldModifiers(modifiers)
+                                                 wholeNotches: !units, held: held,
+                                                 inputGeneration: inputDriver.textInputGeneration) else { return false }
+        let at = "@\(point.x)x\(point.y)"
         if units {
             _ = inputDriver.route(.pointer("scrollunits:\(scroll.vertical),\(scroll.horizontal)" + at + held), binding: inputBinding)
             return true

@@ -56,6 +56,17 @@ final class HvfFramebufferScrollOrderingTests: XCTestCase {
         }
     }
 
+    func testWheelRemainderDoesNotCrossWindowFocus() throws {
+        try withView(guestPixels: 200) { view, root in
+            view.scrollWheel(with: ScrollEvent(deltaY: 0.5))
+            view.windowResignedKey()
+            view.scrollWheel(with: ScrollEvent(deltaY: 0.5))
+            XCTAssertEqual(try Self.commands(root), [], "The old window's remainder must not scroll the new target")
+            view.scrollWheel(with: ScrollEvent(deltaY: 0.5))
+            XCTAssertEqual(try Self.commands(root).count, 1)
+        }
+    }
+
     private func withView(guestPixels side: UInt32, _ body: (FBLayerView, URL) throws -> Void) throws {
         let root = LibraryDeletionTestDirectory.temporary.resolvingSymlinksInPath()
             .appendingPathComponent("scroll-order-" + UUID().uuidString)

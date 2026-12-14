@@ -11,8 +11,10 @@ final class HvfPointerModifierInputTests: XCTestCase {
     /// A synthetic AppKit button or scroll event; the view reads only these fields.
     private final class PointerEvent: NSEvent {
         private let flags: NSEvent.ModifierFlags, button: Int, location: NSPoint
-        init(_ flags: NSEvent.ModifierFlags = [], button: Int = 0, at location: NSPoint = NSPoint(x: 160, y: 100)) {
-            self.flags = flags; self.button = button; self.location = location
+        private let wheel: CGFloat
+        init(_ flags: NSEvent.ModifierFlags = [], button: Int = 0, at location: NSPoint = NSPoint(x: 160, y: 100),
+             wheel: CGFloat = 1) {
+            self.flags = flags; self.button = button; self.location = location; self.wheel = wheel
             super.init()
         }
         required init?(coder: NSCoder) { nil }
@@ -20,7 +22,7 @@ final class HvfPointerModifierInputTests: XCTestCase {
         override var buttonNumber: Int { button }
         override var locationInWindow: NSPoint { location }
         override var scrollingDeltaX: CGFloat { 0 }
-        override var scrollingDeltaY: CGFloat { 1 }
+        override var scrollingDeltaY: CGFloat { wheel }
         override var hasPreciseScrollingDeltas: Bool { false }
         override var phase: NSEvent.Phase { [] }
         override var momentumPhase: NSEvent.Phase { [] }
@@ -120,6 +122,16 @@ final class HvfPointerModifierInputTests: XCTestCase {
             XCTAssertEqual(sent.dropFirst().first?.hasPrefix("move:"), true, "\(sent)")
             XCTAssertEqual(sent.dropFirst().first?.contains(":a"), false, "\(sent)")
             XCTAssertEqual(sent.last, "release:16384x16384:a")
+        }
+    }
+
+    func testHalfAScrollDoesNotTurnIntoZoomWhenCommandGoesDown() throws {
+        try withOrderedDisplay(pointer: ["MODIFIERS"]) { view, session, fixture in
+            view.scrollWheel(with: PointerEvent(wheel: 0.5))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 0.5))
+            XCTAssertEqual(try deliver(fixture, session), [], "A plain scroll must not count toward Ctrl+wheel")
+            view.scrollWheel(with: PointerEvent(.command, wheel: 0.5))
+            XCTAssertEqual(try deliver(fixture, session), ["scroll:1@16384x16384:c"])
         }
     }
 
