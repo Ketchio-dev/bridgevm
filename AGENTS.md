@@ -73,6 +73,14 @@ operator's own data, images or VMs.
 - Never boot or modify canonical images or the operator's VMs directly. Test
   runs use `cp -c` APFS clones with their own vars file and delete the
   clones (and any vTPM key they created) afterwards.
+- Clean up after yourself; disks filled up once (2026-12-15: 58 GiB left on
+  the internal SSD, 160 GiB of it forgotten test runs). The internal SSD keeps
+  only `~/.bvm-perf-internal/canonical.raw` and its vars; everything else goes
+  under `../../scratch/` on the external SSD. A run deletes its disk clones
+  when it ends, pass or fail, and keeps only text results. Before you stop,
+  delete the disk images, seeds and `target/` dirs your work left behind, and
+  check `df -h` for both disks. If you keep an image on purpose, say why in
+  the wiki.
 - Guest flushes are ordered by default: acknowledged after `F_BARRIERFSYNC`
   and made durable with `F_FULLFSYNC` within about a second, so a host power
   loss can drop the last second of writes but never leaves the guest disk
