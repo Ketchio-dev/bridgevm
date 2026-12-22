@@ -1,0 +1,86 @@
+import XCTest
+@testable import BridgeVMControl
+
+@MainActor
+final class HvfDataDisksTests: XCTestCase {
+    private func diskArguments(_ config: HvfEngineConfig) -> [String] {
+        let args = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        return args.indices.filter { args[$0] == "--helper-data-disk" }.map { args[$0 + 1] }
+    }
+
+    func testAnAddedDiskIsSavedLaunchedAndRemovedToTheTrash() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let disks = URL(fileURLWithPath: saved.bundlePath).appendingPathComponent("disks")
+        try FileManager.default.createDirectory(at: disks, withIntermediateDirectories: true)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        XCTAssertEqual(diskArguments(session.config), [])
+
+        // A stray file is never replaced.
+        try Data("keep".utf8).write(to: disks.appendingPathComponent("data-1.raw"))
+        XCTAssertNil(session.addDataDisk(gib: 2))
+        let disk = disks.appendingPathComponent("data-2.raw")
+        XCTAssertEqual(HvfDataDisks.bytes(disk), 2 << 30)
+        XCTAssertTrue(HvfDataDisks.isUnwritten(disk))
+        XCTAssertEqual(try Data(contentsOf: disks.appendingPathComponent("data-1.raw")), Data("keep".utf8))
+        let latest = library.latestConfiguration(for: saved)
+        XCTAssertEqual(latest.dataDisks, ["data-2.raw"])
+        XCTAssertEqual(diskArguments(session.config), [disk.path])
+        XCTAssertEqual(diskArguments(try XCTUnwrap(HvfEngineConfig.libraryVM(latest, rootURL: library.rootURL))), [disk.path])
+
+        // A copy of the VM has its own copy of the disk.
+        let copy = latest.windowsCloneRegistration(slug: "copy", name: "Copy", bundle: URL(fileURLWithPath: "/lib/copy/bundle"))
+        XCTAssertEqual(diskArguments(try XCTUnwrap(HvfEngineConfig.libraryVM(copy, rootURL: library.rootURL))), ["/lib/copy/bundle/disks/data-2.raw"])
+
+        // A save that fails leaves no file behind; a running VM keeps its disks.
+        XCTAssertNotNil(session.addDataDisk(gib: 1, publish: { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: disks.appendingPathComponent("data-3.raw").path))
+        session.connectionState = .booting
+        XCTAssertNotNil(session.addDataDisk(gib: 1))
+        XCTAssertNotNil(session.removeDataDisk("data-2.raw"))
+        XCTAssertEqual(library.latestConfiguration(for: saved).dataDisks, ["data-2.raw"])
+        session.connectionState = .stopped
+
+        var trashed: [URL] = []
+        XCTAssertNil(session.removeDataDisk("data-2.raw", trash: { trashed.append($0) }))
+        XCTAssertEqual(trashed.map(\.path), [disk.path])
+        XCTAssertNil(library.latestConfiguration(for: saved).dataDisks)
+        XCTAssertEqual(diskArguments(session.config), [])
+    }
+
+    func testAHandEditedNameOutsideTheVMsFolderIsLeftOut() {
+        XCTAssertEqual(HvfDataDisks.names(["../../other/disk.raw", "/etc/hosts", "data-1.raw", "data-1.raw", "hvf-target.raw"]), ["data-1.raw"])
+    }
+
+    /// Only a disk nothing was ever written to is offered to Windows for formatting.
+    func testOnlyAnUnwrittenDiskIsFormattedAndItsDriveIsShown() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let session = try XCTUnwrap(fixture.library(probe: probe).hvfRuntimeDetailSession(for: saved))
+        let blank = fixture.root.appendingPathComponent("a (1) blank.raw"), used = fixture.root.appendingPathComponent("used.raw")
+        try HvfDataDisks.create(at: blank, gib: 1)
+        try HvfDataDisks.create(at: used, gib: 1)
+        let file = try FileHandle(forWritingTo: used)
+        try file.write(contentsOf: Data(repeating: 1, count: 1 << 20)); try file.synchronize(); try file.close()
+        session.handle(.unknown("BVDATADISK attached: \(used.path) (NSID 3)"))
+        XCTAssertNil(session.formatNewDataDisks(runner: { _, _ in XCTFail("formatted a used disk"); return ("", 0) }))
+        session.handle(.unknown("BVDATADISK attached: \(blank.path) (NSID 4)"))
+
+        var script = ""
+        await session.formatNewDataDisks(runner: { command, _ in
+            let encoded = command.split(separator: " ").last.map(String.init) ?? ""
+            script = Data(base64Encoded: encoded).flatMap { String(data: $0, encoding: .utf16LittleEndian) } ?? ""
+            return ("BVDATAFORMAT ok E\r\n", 0)
+        })?.value
+        // The ID Windows showed for NSID 3 ends in 33 (live run); this is NSID 4, and only it.
+        XCTAssertTrue(script.contains("@('eui.427269646765564D2D4E564D654E5334')"), script)
+        XCTAssertTrue(script.contains("-eq 'RAW'"))
+        XCTAssertEqual(session.dataDiskNotice, "The new disk is ready in Windows as drive E:")
+
+        session.handle(.unknown("BVDATADISK off: /vm/disks/data-2.raw: No such file or directory (os error 2)"))
+        XCTAssertEqual(session.dataDiskNotice?.hasPrefix("Windows started without data disk 2"), true)
+    }
+}

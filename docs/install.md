@@ -210,6 +210,20 @@ Encrypted disks and disks that keep data outside their own folder are refused.
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
 installation from Parallels has been started in BridgeVM yet.
 
+### Data disks
+
+Shut down Windows, open the VM's **Settings**, enter a size beside **New data
+disk** under **Hardware** and click **Add Disk**. The next time Windows starts,
+Guest Tools formats the new disk and BridgeVM shows its drive letter. Without
+Guest Tools, set the disk up in Windows' Disk Management.
+
+A VM can have up to eight data disks. Each is a file in the VM's folder that
+uses Mac storage only as Windows writes to it, so duplicating, moving or
+deleting the VM includes them. Snapshots contain only the Windows disk:
+restoring one leaves data disks as they are. **Remove…** moves a disk's file to
+the Trash. If a data disk's file is missing or in use, Windows starts without
+it and BridgeVM says so.
+
 ### Shared folder and dropped files
 
 Every new VM, installed or imported, shares the Mac folder

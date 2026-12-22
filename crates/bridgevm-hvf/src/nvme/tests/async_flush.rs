@@ -287,3 +287,36 @@ fn a_fua_write_lands_at_once_and_completes_after_the_sync() {
     );
     let _ = fs::remove_file(path);
 }
+
+#[test]
+fn a_data_disk_is_its_own_namespace_with_its_own_flush() {
+    let (mut ctrl, mut mem, path) = async_controller("data-disk-ns1");
+    let data = temp_path("data-disk-ns3");
+    fs::write(&data, vec![0u8; LBA_SIZE * 16]).unwrap();
+    assert_eq!(ctrl.attach_data_disk(&data).unwrap(), 3);
+
+    // Without guest tools NSID 2 is inactive below the data disk.
+    let list = ctrl.identify_active_namespace_list(0);
+    let id = |at: usize| u32::from_le_bytes(list[at..at + 4].try_into().unwrap());
+    assert_eq!([id(0), id(4), id(8)], [NSID, 3, 0]);
+    assert_eq!(ctrl.identify_controller()[516..520], 3u32.to_le_bytes());
+    assert_eq!(ctrl.identify_namespace(3)[0..8], 16u64.to_le_bytes());
+    assert_ne!(
+        ctrl.identify_namespace(3)[104..128],
+        ctrl.identify_namespace(1)[104..128]
+    );
+
+    // FLUSH of NSID 3 syncs that file only; a broadcast FLUSH syncs both.
+    let count = |path: &PathBuf| flush_mode::recorded_syncs(path).len();
+    let (main, extra) = (count(&path), count(&data));
+    flush_and_complete(&mut ctrl, &mut mem, 0, 3);
+    assert_eq!((count(&path), count(&data)), (main, extra + 1));
+    flush_and_complete(&mut ctrl, &mut mem, 1, u32::MAX);
+    assert_eq!((count(&path), count(&data)), (main + 1, extra + 2));
+
+    // A guest reboot keeps the disk.
+    ctrl.reset_registers_keep_disks();
+    assert_eq!(ctrl.namespace_count(), 3);
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(data);
+}

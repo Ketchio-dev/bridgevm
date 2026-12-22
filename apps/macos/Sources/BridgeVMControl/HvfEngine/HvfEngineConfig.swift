@@ -38,6 +38,8 @@ struct HvfEngineConfig: Equatable {
     var microphoneEnabled: Bool = false
     /// The user's TCP port forwards (HvfPortForwards.swift); only with `virtioNet`.
     var portForwards: [HvfPortForward] = []
+    /// The user's data disks, as paths (HvfDataDisks.swift).
+    var dataDisks: [String] = []
     /// The user's Windows display resolution ("WxH"); nil lets the VMM keep the
     /// firmware's resolution or add its 1280x800 default.
     var guestResolution: String? = nil
@@ -107,6 +109,7 @@ struct HvfEngineConfig: Equatable {
         if let tools = HvfGuestTools.attachment(self) {
             args.append(contentsOf: ["--helper-guest-tools", tools])
         }
+        for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
         if let watchdogMs {
             args.append(contentsOf: ["--watchdog-ms", String(watchdogMs)])
         }

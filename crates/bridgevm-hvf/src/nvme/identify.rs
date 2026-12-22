@@ -80,7 +80,7 @@ impl NvmeController {
         d[512] = 0x66;
         // CQES (513): min/max completion-queue entry size = 2^4 = 16 bytes.
         d[513] = 0x44;
-        // NN (516..520): maximum/number of namespaces (1 or 2).
+        // NN (516..520): the highest valid namespace ID.
         d[516..520].copy_from_slice(&self.namespace_count().to_le_bytes());
         // ONCS (520..522): optional NVM commands; DLFEAT stays 0.
         d[520..522].copy_from_slice(&ONCS_DATASET_MANAGEMENT.to_le_bytes());
@@ -130,7 +130,7 @@ impl NvmeController {
     pub(crate) fn identify_active_namespace_list(&self, after_nsid: u32) -> NvmePage {
         let mut d = [0u8; PAGE_SIZE];
         let mut off = 0usize;
-        for nsid in [NSID, NSID2] {
+        for nsid in NSID..=self.namespace_count() {
             if nsid > after_nsid && self.backend_for_nsid(nsid).is_some() {
                 d[off..off + 4].copy_from_slice(&nsid.to_le_bytes());
                 off += 4;

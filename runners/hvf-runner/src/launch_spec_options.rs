@@ -89,6 +89,7 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
                 _ => None,
             },
             guest_tools: args.typed.helper_guest_tools.clone(),
+            data_disks: args.typed.helper_data_disks.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
         swtpm_sockets: None,

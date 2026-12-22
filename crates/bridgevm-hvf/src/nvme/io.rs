@@ -38,13 +38,16 @@ impl NvmeController {
         }
     }
 
-    /// Both namespaces are flushed; the first failure is the result.
+    /// Every namespace is flushed; the first failure is the result.
     fn flush_all_namespaces_with(
         &mut self,
         flush: fn(&mut DiskBackend) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        let first = flush(&mut self.disk);
-        first.and(self.disk2.as_mut().map_or(Ok(()), flush))
+        let mut result = flush(&mut self.disk);
+        for disk in self.disk2.iter_mut().chain(&mut self.data_disks) {
+            result = result.and(flush(disk));
+        }
+        result
     }
 
     /// NVM FLUSH (0x00). Accept an allocated NSID or the broadcast NSID.

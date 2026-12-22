@@ -92,6 +92,7 @@ struct HvfVMSettingsSheet: View {
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
                 HvfDiskSizeSetting(session: session, config: session.config)
+                HvfDataDiskSettings(session: session)
             }
             Section("Display") {
                 if session.config.offersRetinaResolution && !session.config.virtioGpu3d {

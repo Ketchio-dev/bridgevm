@@ -47,6 +47,9 @@ pub(crate) fn persist_stop_media(
             }
         }
     }
+    if let Err(error) = platform.flush_nvme_data_disks() {
+        errors.push(format!("flush data disks: {error}"));
+    }
     bridgevm_hvf::host_log::assert_final_save(&errors);
     records
 }

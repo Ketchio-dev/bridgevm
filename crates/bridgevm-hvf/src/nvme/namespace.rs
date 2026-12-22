@@ -11,6 +11,12 @@ pub const NSID: u32 = 1;
 /// alongside the NSID-1 installer source.
 pub const NSID2: u32 = 2;
 
+/// The user's data disks follow, from NSID 3 on, whether or not NSID 2 is there.
+pub(crate) const FIRST_DATA_NSID: u32 = 3;
+
+/// Data disks one VM can have.
+pub const MAX_DATA_DISKS: usize = 8;
+
 pub(crate) const NS_EUI64: [u8; 8] = *b"BVMNVME1";
 
 pub(crate) const NS_NGUID: [u8; 16] = *b"BridgeVM-NVMeNS1";
@@ -27,13 +33,26 @@ pub(crate) const NS2_UUID: [u8; 16] = [
     0x42, 0x56, 0x4d, 0x00, 0x20, 0x26, 0x06, 0x20, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
 ];
 
-/// Per-namespace stable identifiers (NGUID, EUI64, UUID) for NSID 1 and 2.
+/// Per-namespace stable identifiers (NGUID, EUI64, UUID): the last byte tells
+/// them apart, as a digit from "1" on for the first two.
 pub(crate) fn namespace_identifiers(nsid: u32) -> ([u8; 16], [u8; 8], [u8; 16]) {
-    if nsid == NSID2 {
-        (NS2_NGUID, NS2_EUI64, NS2_UUID)
-    } else {
-        (NS_NGUID, NS_EUI64, NS_UUID)
+    match nsid {
+        NSID2 => (NS2_NGUID, NS2_EUI64, NS2_UUID),
+        FIRST_DATA_NSID.. => {
+            let (mut nguid, mut eui64, mut uuid) = (NS_NGUID, NS_EUI64, NS_UUID);
+            nguid[15] = b'0'.wrapping_add(nsid as u8);
+            eui64[7] = b'0'.wrapping_add(nsid as u8);
+            uuid[15] = nsid as u8;
+            (nguid, eui64, uuid)
+        }
+        _ => (NS_NGUID, NS_EUI64, NS_UUID),
     }
+}
+
+/// The data-disk index of `nsid`.
+fn data_index(nsid: u32) -> Option<usize> {
+    nsid.checked_sub(FIRST_DATA_NSID)
+        .map(|index| index as usize)
 }
 
 pub(crate) fn second_namespace_missing() -> io::Error {
@@ -65,9 +84,35 @@ impl NvmeController {
         self.disk2.is_some()
     }
 
-    /// The number of active namespaces (1 or 2).
+    /// Attach a data disk backed by a host raw file as the next namespace from
+    /// NSID 3 on, and return its NSID. Guest writes go to the file.
+    pub fn attach_data_disk(&mut self, path: impl AsRef<Path>) -> io::Result<u32> {
+        if self.data_disks.len() >= MAX_DATA_DISKS {
+            return Err(io::Error::other("too many data disks"));
+        }
+        let disk = DiskBackend::raw_file(path, true)?;
+        self.restart_flush_worker();
+        self.data_disks.push(disk);
+        Ok(FIRST_DATA_NSID + self.data_disks.len() as u32 - 1)
+    }
+
+    /// Make every data disk durable (VM exit), after the writes in flight. All
+    /// are tried; the first failure is the result.
+    pub fn flush_data_disks(&mut self) -> io::Result<()> {
+        self.wait_for_flushes();
+        let mut result = Ok(());
+        for disk in &mut self.data_disks {
+            result = result.and(disk.flush_durable());
+        }
+        result
+    }
+
+    /// The highest valid NSID (Identify Controller NN). NSID 2 can be inactive
+    /// below it.
     pub(crate) fn namespace_count(&self) -> u32 {
-        if self.disk2.is_some() {
+        if !self.data_disks.is_empty() {
+            FIRST_DATA_NSID + self.data_disks.len() as u32 - 1
+        } else if self.disk2.is_some() {
             2
         } else {
             1
@@ -79,7 +124,7 @@ impl NvmeController {
         match nsid {
             NSID => Some(&self.disk),
             NSID2 => self.disk2.as_ref(),
-            _ => None,
+            _ => self.data_disks.get(data_index(nsid)?),
         }
     }
 
@@ -88,7 +133,7 @@ impl NvmeController {
         match nsid {
             NSID => Some(&mut self.disk),
             NSID2 => self.disk2.as_mut(),
-            _ => None,
+            _ => self.data_disks.get_mut(data_index(nsid)?),
         }
     }
 

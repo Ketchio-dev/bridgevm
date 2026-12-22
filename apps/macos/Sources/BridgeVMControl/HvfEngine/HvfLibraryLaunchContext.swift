@@ -43,6 +43,7 @@ extension HvfEngineConfig {
             durableDiskWrites: config.durableDiskWritesEnabled ?? false,
             microphoneEnabled: config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),
+            dataDisks: HvfDataDisks.names(config.dataDisks).map { HvfDataDisks.url($0, bundlePath: config.bundlePath).path },
             guestResolution: config.guestResolution,
             retinaResolution: config.retinaResolution,
             commandKeyMode: HvfCommandKeyMode(saved: config.commandKeyMode),

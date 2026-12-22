@@ -84,6 +84,8 @@ pub struct DeviceSurfaces {
     pub agent_update: Option<AgentUpdateSurface>,
     /// App-owned tools image, never opened writable by the helper.
     pub guest_tools: Option<PathBuf>,
+    /// The user's raw data disks, in the order Windows numbers them.
+    pub data_disks: Vec<PathBuf>,
     /// Only a validated typed E2E launch may enable a fixed host stop request.
     pub host_diagnostic_stop: bool,
 }

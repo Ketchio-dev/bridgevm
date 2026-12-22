@@ -34,6 +34,8 @@ pub struct NvmeController {
     pub(crate) disk: DiskBackend,
     /// Optional NSID-2 backing store (blank Windows install target).
     pub(crate) disk2: Option<DiskBackend>,
+    /// The user's data disks, NSID 3 on (namespace.rs).
+    pub(crate) data_disks: Vec<DiskBackend>,
     /// Negotiated maximum number of I/O queue pairs (SET FEATURES 0x07).
     pub(crate) max_io_queues: u16,
     /// Command-specific result for the *next* completion's DW0 (e.g. the queue
@@ -122,6 +124,7 @@ impl NvmeController {
             pending_sq_bits: vec![0],
             disk,
             disk2: None,
+            data_disks: Vec::new(),
             // Capacity for SET FEATURES (NUMBER OF QUEUES) to negotiate against.
             // The model only ever drives one I/O queue, but advertises a small
             // pool so a guest requesting several is granted a sane non-zero count.
@@ -167,8 +170,10 @@ impl NvmeController {
         let keep = self.discard_keeping_config();
         let disk = std::mem::replace(&mut self.disk, DiskBackend::memory(Vec::new()));
         let disk2 = self.disk2.take();
+        let data_disks = std::mem::take(&mut self.data_disks);
         *self = Self::with_disk_backend(disk);
         self.disk2 = disk2;
+        self.data_disks = data_disks;
         self.restore_config(keep);
     }
 
