@@ -15,7 +15,7 @@ namespace BridgeVM {
         private static Input[] BuildPointer(string command, List<string> actions) {
             if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
             // `2/` in front of the place (press:2/<x>x<y>, scroll:1@2/<x>x<y>): on the second display.
-            Match second = Regex.Match(command, @"\A[a-z]+:([-0-9,]+@)?(2/)[0-9]");
+            Match second = Regex.Match(command, @"\A[a-z]+:([-0-9,]+@)?(2/)[0-9]+x");
             if (second.Success) {
                 int[] at = SecondPlace();
                 if (at == null) throw new ArgumentException("pointer-input-display");
