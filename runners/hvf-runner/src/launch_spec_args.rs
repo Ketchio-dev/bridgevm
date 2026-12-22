@@ -54,6 +54,9 @@ pub(crate) struct LaunchSpecArgs {
     /// A raw data disk Windows gets besides its own; repeatable, in order.
     #[arg(long = "helper-data-disk", value_name = "PATH", requires = "helper")]
     pub(crate) helper_data_disks: Vec<PathBuf>,
+    /// Where a suspend saves the running VM, and the next start continues it from.
+    #[arg(long, value_name = "PATH", requires = "helper")]
+    pub(crate) helper_suspend_state: Option<PathBuf>,
     /// The VM bundle's record of the last update, which allows one attempt per app session.
     #[arg(long, value_name = "PATH", requires = "helper_agent_update")]
     pub(crate) helper_agent_update_marker: Option<PathBuf>,

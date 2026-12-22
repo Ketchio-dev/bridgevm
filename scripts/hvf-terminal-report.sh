@@ -4,11 +4,11 @@
 # and hvf_host_media.py with grep byte offsets: only hvf_host_tail.py's host records follow the last
 # `--- end ---`, one `serial raw bytes: R output bytes: M` count owns the M-byte tail ending there, the
 # stop record follows the last banner before it, and `host media: ` records follow the stop. Exits 0
-# only when the whole RUN_LOG, read after the helper exited, binds SYSTEM_OFF or one NVMe disk
+# only when the whole RUN_LOG, read after the helper exited, binds SYSTEM_OFF, a suspend or one NVMe disk
 # write-back after an ASCII stop. No pipefail: a reader that stops early must not turn a mismatch into success.
 set -u; export LC_ALL=C
-[[ $# -eq 2 && "$1" =~ ^--require-(system-off|nvme-write-back)$ ]] \
-  || { echo 'usage: hvf-terminal-report.sh --require-system-off|--require-nvme-write-back RUN_LOG' >&2; exit 2; }
+[[ $# -eq 2 && "$1" =~ ^--require-(system-off|suspended|nvme-write-back)$ ]] \
+  || { echo 'usage: hvf-terminal-report.sh --require-system-off|--require-suspended|--require-nvme-write-back RUN_LOG' >&2; exit 2; }
 log=$2 banner='=== EDK2 boot probe (with Apple hv_gic) ===' serial='--- serial (tail) ---' ms='(0|[1-9][0-9]{0,19})\.[0-9]{3}' n='(0|[1-9][0-9]{0,19})'
 [[ -f "$log" && ! -L "$log" ]] || exit 1
 size=$(wc -c < "$log") && size=$((size)) && (( size < 100000000 )) || exit 1
@@ -36,6 +36,7 @@ done < <(grep -a -b -x -E 'serial raw bytes: [0-9]{1,8} output bytes: [0-9]{1,8}
 (( counts == 1 )) && found=$(head -c "$count" "$log" | grep -a -b -x -F -- "$banner" | tail -n 1) && found=${found%%:*} || exit 1
 stop=$((found + ${#banner} + 1)) && [[ -n "$found" ]] && (( found >= 1 && stop < count )) || exit 1
 [[ "$1" == --require-system-off ]] && { line_at "$stop" 'stop: PSCI 0x84000008 (system off)'; exit; }
+[[ "$1" == --require-suspended ]] && { line_at "$stop" 'stop: suspended to disk'; exit; }
 line_at "$stop" 'stop: [ -~]*' -E && (( $(tail -c "+$((stop + 1))" "$log" | head -c "$((count - stop))" | sed -n -E \
   '1d;/^host media: (UEFI vars|NVMe disk|NVMe target namespace \(NSID 2\)) (written back|snapshot written): [ -~]+ \([0-9]+ bytes\)$/!q;p' \
   | grep -a -c -x -E 'host media: NVMe disk written back: [ -~]+ \([0-9]+ bytes\)') == 1 ))

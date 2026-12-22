@@ -33,7 +33,7 @@ extension HvfEngineSession {
     }
     func reserveRuntimeMutation(kind: HvfRuntimeMutationKind,
                                 configuration: HvfEngineConfig? = nil) -> HvfRuntimeMutationReservation? {
-        guard !hasActiveRuntimeWork, !workAdmissionGate.isChecking,
+        guard !hasActiveRuntimeWork, !workAdmissionGate.isChecking, !isSuspended,
               configuration == nil || configuration == config else { return nil }
         let reservation = HvfRuntimeMutationReservation(kind: kind, configuration: config)
         mutationReservation = reservation

@@ -30,6 +30,11 @@ struct LibraryVMContextMenu: View {
             .help("Hold Option while opening BridgeVM to skip automatic startup.")
         if config.engineKind == .hvfEngine, let session = library.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session {
             HvfPauseMenuItem(session: session)
+            HvfSuspendMenuItem(session: session)
+        }
+        if library.canDiscardSuspendedState(config) {
+            Button("Discard Suspended State…", systemImage: "trash") { library.confirmDiscardSuspendedState(config) }
+                .accessibilityIdentifier("bridgevm.library.vm.discard-suspended")
         }
         if config.engineKind == .hvfEngine, config.installPending != true {
             Button { presentation?.wrappedValue.cloneSource = library.requestWindowsClone(config) } label: {

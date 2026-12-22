@@ -18,7 +18,7 @@ import uuid
 from vmctl_frame import capture
 
 
-NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "resume", "stop")
+NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "resume", "suspend", "stop")
 
 
 class ControlError(Exception):
@@ -307,7 +307,7 @@ def parser():
     commands = result.add_subparsers(dest="command", required=True)
     for name in NATIVE_COMMANDS:
         description = None
-        if name in ("pause", "resume"):
+        if name in ("pause", "resume", "suspend"):
             description = f"Request {name.capitalize()} for a VM this app started."
         command = commands.add_parser(name, help=description or "Delegate to bridgevm app " + name,
                                       description=description)

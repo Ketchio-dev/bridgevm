@@ -52,10 +52,8 @@ fn a_missing_tools_image_does_not_prevent_the_ordinary_boot() {
 
 #[test]
 fn nvme_reads_and_writes_run_without_the_platform_lock_unless_opted_out() {
-    assert!(nvme_unlocked_io(None, false), "on by default");
-    assert!(nvme_unlocked_io(Some("1"), false));
-    assert!(nvme_unlocked_io(Some(""), false));
-    assert!(!nvme_unlocked_io(Some("0"), false), "=0 opts out");
-    assert!(!nvme_unlocked_io(None, true), "checkpoints keep I/O inline");
-    assert!(!nvme_unlocked_io(Some("1"), true));
+    assert!(nvme_unlocked_io(None), "on by default");
+    assert!(nvme_unlocked_io(Some("1")));
+    assert!(nvme_unlocked_io(Some("")));
+    assert!(!nvme_unlocked_io(Some("0")), "=0 opts out");
 }

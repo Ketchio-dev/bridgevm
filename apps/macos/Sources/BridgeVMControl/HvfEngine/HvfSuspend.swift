@@ -1,0 +1,112 @@
+import AppKit
+import SwiftUI
+
+/// Suspend for one VM: input.ctl `SUSPEND` saves the running Windows to `metadata/suspend.state` in the VM's
+/// folder and ends the VM process (the probe's suspend.rs); the next start continues it and removes the file.
+/// The saved state fits only the disks, firmware settings and devices it was saved with, so a start after a
+/// change is refused (`BVSUSPEND refused: …`) and work on the disk waits while it exists.
+enum HvfSuspend {
+    static let command = "SUSPEND"
+    static let resumeFirst = "Windows is suspended. Start it and shut it down, or choose Discard Suspended State in the VM’s menu, then try again."
+
+    static func stateURL(bundlePath: String) -> URL {
+        URL(fileURLWithPath: bundlePath).appendingPathComponent("metadata/suspend.state")
+    }
+
+    static func isSuspended(bundlePath: String) -> Bool {
+        FileManager.default.fileExists(atPath: stateURL(bundlePath: bundlePath).path)
+    }
+
+    /// `BVSUSPEND failed: <reason>`: Windows runs on.
+    static func failedNotice(_ reason: String) -> String {
+        if reason.contains("3D graphics") { return "Windows can’t be suspended with 3D graphics on. It is still running." }
+        if reason.contains("Guest Tools drive") {
+            return "Windows can’t be suspended while the Guest Tools drive is attached. Restart Windows, then try again."
+        }
+        if reason.contains("No space left") { return "Windows couldn’t be suspended because the drive with this VM is full. It is still running." }
+        return "Windows couldn’t be suspended and is still running."
+    }
+
+    /// `BVSUSPEND refused: <reason>`: nothing ran, and the saved state is still there.
+    static func refusedText(_ reason: String) -> String {
+        let cause = if reason.contains("settings changed") { "because the VM’s settings changed. Change them back" }
+            else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
+            else { "from its saved state. Try again" }
+        return "Windows couldn’t continue \(cause), or choose Discard Suspended State in the VM’s menu to start Windows as after a power loss."
+    }
+}
+
+extension HvfEngineSession {
+    var isSuspended: Bool {
+        libraryBundlePath.map(HvfSuspend.isSuspended(bundlePath:)) ?? false
+    }
+
+    private var libraryBundlePath: String? { config.libraryContext?.config.bundlePath }
+
+    var suspendAvailable: Bool {
+        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
+    }
+
+    func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
+        if config.virtioGpu3d { return .refused(HvfSuspend.failedNotice("3D graphics")) }
+        guard suspendAvailable else { return .refused("Only a running VM can be suspended.") }
+        guard sendHoldingInput(HvfSuspend.command, admit: admit) else {
+            return .refused("Couldn’t send the suspend request to the VM.")
+        }
+        pause = .suspending
+        pauseNotice = nil
+        append(.unknown("suspend requested"))
+        return .requested
+    }
+
+    /// A `BVSUSPEND` line from run.log.
+    func suspendReported(_ line: String) {
+        if line.hasPrefix("BVSUSPEND failed: ") {
+            pause = .running
+            pauseNotice = HvfSuspend.failedNotice(line)
+        } else if line.hasPrefix("BVSUSPEND refused: ") {
+            suspendRefusal = HvfSuspend.refusedText(line)
+        } else if line.hasPrefix("BVSUSPEND saving") {
+            pause = .suspending // also for a request this app didn't send
+        }
+    }
+}
+
+/// The library's Suspend item for a running VM, and Discard Suspended State for a suspended one.
+@MainActor
+struct HvfSuspendMenuItem: View {
+    @ObservedObject var session: HvfEngineSession
+
+    var body: some View {
+        if session.suspendAvailable {
+            Button("Suspend", systemImage: "moon.zzz") { HvfPauseControl<EmptyView>.tell(session.requestSuspend().message) }
+                .accessibilityIdentifier("bridgevm.library.vm.suspend")
+        }
+    }
+}
+
+extension LibraryModel {
+    func canDiscardSuspendedState(_ config: VMConfig) -> Bool {
+        config.engineKind == .hvfEngine && HvfSuspend.isSuspended(bundlePath: config.bundlePath) && busyReason(slug: config.slug) == nil
+    }
+
+    /// Why the saved state could not be discarded, or nil.
+    func discardSuspendedState(_ config: VMConfig) -> String? {
+        if let refusal = libraryActionRefusal(for: config) { return refusal }
+        do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
+        catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
+        hvfRuntimeSessions.existingRecord(slug: config.slug)?.session.suspendRefusal = nil
+        objectWillChange.send()
+        return nil
+    }
+
+    func confirmDiscardSuspendedState(_ config: VMConfig) {
+        let alert = NSAlert()
+        alert.messageText = "Discard the suspended state of “\(config.name)”?"
+        alert.informativeText = "Work that wasn’t saved in Windows is lost. The next start is like one after a power loss."
+        alert.addButton(withTitle: "Discard").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        HvfPauseControl<EmptyView>.tell(discardSuspendedState(config))
+    }
+}

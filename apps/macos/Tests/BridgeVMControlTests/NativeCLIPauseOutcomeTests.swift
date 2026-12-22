@@ -56,7 +56,7 @@ final class NativeCLIPauseOutcomeTests: XCTestCase {
 
     func testNoOwnerMeansNoRequestWasSent() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let result = NativeCLIRuntimePause.run(rootURL: root, id: "vm", paused: true)
+        let result = NativeCLIRuntimePause.run(rootURL: root, id: "vm", operation: .pause)
         XCTAssertEqual(try json(result)["requested"] as? Bool, false)
         XCTAssertNil(result.target)
         XCTAssertEqual(result.unavailableReason, "ownerUnavailable")
@@ -83,7 +83,7 @@ final class NativeCLIPauseOutcomeTests: XCTestCase {
                 observedAt: NativeRuntimeTransport.now, scope: NativeRuntimeCodec.scope, sessions: [session])
         }
         return await Task.detached {
-            NativeCLIRuntimePause.run(rootURL: root, id: "vm", paused: paused)
+            NativeCLIRuntimePause.run(rootURL: root, id: "vm", operation: paused ? .pause : .resume)
         }.value
     }
 }

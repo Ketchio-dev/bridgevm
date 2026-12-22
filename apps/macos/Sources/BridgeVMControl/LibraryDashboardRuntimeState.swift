@@ -14,13 +14,14 @@ struct LibraryDashboardObservedRuntime: View {
 }
 
 enum LibraryDashboardRuntimeState: Equatable {
-    case stopped, starting, booting, running, paused, stopping, working, failed
+    case stopped, starting, booting, running, paused, suspending, suspended, stopping, working, failed
 
     @MainActor init(session: HvfEngineSession, observedRunning: Bool) {
         if session.hasPendingRuntimeStart { self = .starting; return }
         if session.connectionState == .stopping { self = .stopping; return }
         if session.hasPendingRuntimeMutation { self = .working; return }
         if session.runtimeFailureText != nil { self = .failed; return }
+        if session.pause == .suspending { self = .suspending; return }
         if session.pause.holdsInput { self = .paused; return }
         switch session.connectionState {
         case .connected: self = .running
@@ -31,7 +32,7 @@ enum LibraryDashboardRuntimeState: Equatable {
         case .stopped:
             if session.process?.isRunning == true || session.ownedProcessIdentity != nil { self = .booting }
             else if session.guiStartOperation == nil && session.lastOwnedExit == nil && observedRunning { self = .running }
-            else { self = .stopped }
+            else { self = session.isSuspended ? .suspended : .stopped }
         }
     }
 
@@ -42,6 +43,8 @@ enum LibraryDashboardRuntimeState: Equatable {
         case .booting: "Booting Windows"
         case .running: "Running"
         case .paused: "Paused"
+        case .suspending: "Suspending"
+        case .suspended: "Suspended"
         case .stopping: "Shutting down"
         case .working: "Working"
         case .failed: "Needs attention"
@@ -50,7 +53,7 @@ enum LibraryDashboardRuntimeState: Equatable {
 
     var color: Color {
         switch self {
-        case .stopped: .secondary
+        case .stopped, .suspended: .secondary
         case .running: .green
         case .paused: .yellow
         case .failed: .red

@@ -71,19 +71,12 @@ impl BootGeneration {
         let times = crate::boot_clocks::tick_times(&crate::boot_clocks::Live);
         let mut platform_guard = lock_platform(probe.platform, smp_trace, 0, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
-        let mut checkpoint_committed = false;
         if automation
             .agent_console
             .as_ref()
             .is_some_and(ServiceThread::desktop_ready)
         {
             automation.boot_timer.observe_agent_ready(times.telemetry, exits);
-            checkpoint_committed = checkpoint_glue::checkpoint_if_requested(
-                &[vcpu],
-                std::slice::from_raw_parts(probe.ram, probe.config.ram_size),
-                locked_platform,
-            )
-            .unwrap_or_else(|error| panic!("capture VM checkpoint: {error}"));
         }
         for trigger in &mut automation.triggers.xhci_setup_input {
             let now = std::time::Instant::now();
@@ -140,7 +133,6 @@ impl BootGeneration {
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
         let stop = AutomationStop::check(
-            checkpoint_committed,
             probe.config.stop_on_linux,
             locked_platform.uart_output(),
             &mut automation.serial_stop_scans,

@@ -19,7 +19,7 @@ final class NativeRuntimeAppControlRouter {
     func handle(_ request: NativeRuntimeControlRequest, context: NativeRuntimeRequestContext) throws -> NativeRuntimeControlResponse {
         guard NativeLibraryReader.isCanonicalID(request.vmID) else { throw NativeRuntimeError.invalidMessage }
         switch request.operation {
-        case .pause, .resume:
+        case .pause, .resume, .suspend:
             return try changePause(request, context: context)
         case .stop, .stopStatus:
             return try ledger.process(request, retainsTarget: { retainedModel()?.retainsOwnedStopTarget(request) ?? true }) {
@@ -62,7 +62,11 @@ final class NativeRuntimeAppControlRouter {
             }
         }
         try admit()
-        let outcome = request.operation == .pause ? session.requestPause(admit: admit) : session.requestResume(admit: admit)
+        let outcome = switch request.operation {
+        case .pause: session.requestPause(admit: admit)
+        case .suspend: session.requestSuspend(admit: admit)
+        default: session.requestResume(admit: admit)
+        }
         return reply(outcome.message)
     }
 }

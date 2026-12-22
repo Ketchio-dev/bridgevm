@@ -29,15 +29,16 @@ fn every_lock_site_beside_the_tick_holds_through_the_record() {
         // writes: around the doorbell, and after the unlocked transfer when
         // the vCPU's worker finished it within the wait. A virtio-gpu kick
         // that queued a 2D copy holds again after the unlocked copy. A pause
-        // for a full Mac disk holds for its report and for the retry on RESUME.
+        // for a full Mac disk holds for its report and for the retry on RESUME; a
+        // suspend holds while it saves.
         let sites = match site {
-            "HoldSite::Automation" => 5,
+            "HoldSite::Automation" => 6,
             "HoldSite::Mmio(ipa)" => 3,
             _ => 1,
         };
         assert_eq!(count(run, site), sites, "{site}");
     }
-    assert_eq!(count(run, "lock_platform("), 9);
+    assert_eq!(count(run, "lock_platform("), 10);
     assert_eq!(count(run, "nvme_io_worker.run(io, &"), 1);
     assert_eq!(count(run, "drain_stats.run_gpu_copies("), 1);
     let secondary = include_str!("secondary_vcpu.rs");
@@ -95,7 +96,8 @@ fn every_lock_site_beside_the_tick_holds_through_the_record() {
     // tick's own start), across a reset the tick is quiesced for, and in the
     // final report after the tick is joined.
     for (text, needle, sites) in [
-        (run, ".lock()", 1),
+        // The reset, and whether each secondary is off before a suspend.
+        (run, ".lock()", 2),
         (display, "platform.lock()", 1),
         (
             include_str!("ramfb_display_timing.rs"),

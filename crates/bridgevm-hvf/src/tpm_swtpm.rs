@@ -25,6 +25,14 @@ mod boot;
 /// `init_flags`; the response is a 4-byte big-endian result code (`0` = success).
 /// The connection survives reset while TIS-local state returns to its defaults.
 const SWTPM_CMD_INIT: u32 = 0x0000_0002;
+/// `init_flags` bit: delete the saved volatile state file after loading it.
+/// swtpm loads that file on every CMD_INIT that finds one, with or without
+/// this flag, so without it each later guest reset would load it again.
+const SWTPM_INIT_DELETE_VOLATILE: u32 = 1;
+/// Control-channel command that writes the volatile state into the state
+/// directory, encrypted with the state key when swtpm has one. The request is
+/// the bare command number; the response is a result code like CMD_INIT's.
+const SWTPM_CMD_STORE_VOLATILE: u32 = 0x0000_000a;
 
 /// Raw swtpm command-channel backend.
 ///
@@ -32,7 +40,7 @@ const SWTPM_CMD_INIT: u32 = 0x0000_0002;
 /// a `--ctrl type=unixio,path=...` control socket, plus
 /// `--flags not-need-init,startup-clear`. The data channel carries complete TPM
 /// commands and responses without an extra frame header; the optional control
-/// channel is used only to power-cycle the TPM on guest reset.
+/// channel power-cycles the TPM on guest reset and saves its volatile state.
 #[derive(Debug)]
 pub struct SwtpmUnixBackend {
     stream: UnixStream,
@@ -66,6 +74,19 @@ impl SwtpmUnixBackend {
             None => None,
         };
         Ok(Self::from_streams(stream, control))
+    }
+
+    /// Connect for a guest that continues from a suspend, to a swtpm started on
+    /// the state directory that `save_volatile` wrote to. PCRs, sessions and
+    /// transient objects are back when this returns. The saved file stays until
+    /// `drop_saved_volatile`, so a resume that is given up can be tried again.
+    pub fn connect_for_resume(
+        data_path: impl AsRef<Path>,
+        control_path: Option<impl AsRef<Path>>,
+    ) -> Result<Self, TpmBackendError> {
+        let mut backend = Self::connect_with_control(data_path, control_path)?;
+        backend.init(0)?;
+        Ok(backend)
     }
 
     /// Wrap connected data and optional control streams. The caller owns the
@@ -118,21 +139,38 @@ impl SwtpmUnixBackend {
     /// randomized platform authorization from the prior boot generation
     /// persists and rejects the firmware's empty-auth physical-presence
     /// `TPM2_ClearControl` with `TPM_RC_BAD_AUTH`.
-    fn power_cycle(control: &mut UnixStream) -> Result<(), TpmBackendError> {
+    ///
+    /// If the state directory holds a saved volatile state, swtpm loads it
+    /// instead of resetting; see `SWTPM_INIT_DELETE_VOLATILE`.
+    fn init(&mut self, init_flags: u32) -> Result<(), TpmBackendError> {
+        self.refuse_if_failed()?;
+        let Some(control) = self.control.as_mut() else {
+            return Ok(());
+        };
         let mut request = [0u8; 8];
         request[..4].copy_from_slice(&SWTPM_CMD_INIT.to_be_bytes());
-        // init_flags = 0: reset volatile state without resuming a saved-volatile blob.
-        control.write_all(&request)?;
-        let mut result = [0u8; 4];
-        control.read_exact(&mut result)?;
-        let code = u32::from_be_bytes(result);
-        if code != 0 {
-            return Err(TpmBackendError::Protocol(format!(
-                "swtpm CMD_INIT returned control result {code:#010x}"
-            )));
-        }
-        Ok(())
+        request[4..].copy_from_slice(&init_flags.to_be_bytes());
+        let result =
+            control_exchange(control, &request).and_then(|code| control_result("CMD_INIT", code));
+        self.latch("control socket", result)
     }
+}
+
+/// One control-channel request; returns swtpm's result code.
+fn control_exchange(control: &mut UnixStream, request: &[u8]) -> Result<u32, TpmBackendError> {
+    control.write_all(request)?;
+    let mut result = [0u8; 4];
+    control.read_exact(&mut result)?;
+    Ok(u32::from_be_bytes(result))
+}
+
+fn control_result(command: &str, code: u32) -> Result<(), TpmBackendError> {
+    if code != 0 {
+        return Err(TpmBackendError::Protocol(format!(
+            "swtpm {command} returned control result {code:#010x}"
+        )));
+    }
+    Ok(())
 }
 
 /// One command/response exchange. Every error leaves the stream unpaired.
@@ -167,13 +205,29 @@ impl Tpm2Backend for SwtpmUnixBackend {
         self.latch("data socket", result)
     }
 
+    /// The first CMD_INIT consumes a saved volatile state that no resume used
+    /// (a suspend that failed late or was thrown away); the second starts clean.
     fn reset(&mut self) -> Result<(), TpmBackendError> {
+        self.init(SWTPM_INIT_DELETE_VOLATILE)?;
+        self.init(0)
+    }
+
+    fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
+        self.init(SWTPM_INIT_DELETE_VOLATILE)
+    }
+
+    fn save_volatile(&mut self) -> Result<(), TpmBackendError> {
         self.refuse_if_failed()?;
         let Some(control) = self.control.as_mut() else {
-            return Ok(());
+            return Err(TpmBackendError::Protocol(
+                "saving the TPM's volatile state needs swtpm's control socket".into(),
+            ));
         };
-        let result = Self::power_cycle(control);
-        self.latch("control socket", result)
+        let result = control_exchange(control, &SWTPM_CMD_STORE_VOLATILE.to_be_bytes());
+        let code = self.latch("control socket", result)?;
+        // A refusal leaves the running TPM and both sockets usable, so the
+        // guest can carry on without the suspend.
+        control_result("CMD_STORE_VOLATILE", code)
     }
 }
 

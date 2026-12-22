@@ -28,6 +28,14 @@ struct HvfPauseControl<Content: View>: View {
         .onChange(of: session.pause) { _, _ in resultMessage = nil }
     }
 
+    /// A menu item has nowhere to show why its request was refused.
+    static func tell(_ message: String?) {
+        guard let message else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
+    }
+
     static func title(paused: Bool) -> String { paused ? "Resume" : "Pause" }
     static func symbol(paused: Bool) -> String { paused ? "play.fill" : "pause.fill" }
 }
@@ -58,7 +66,7 @@ struct LibraryVMRunState: View {
 
         var body: some View {
             if session.pause == .running { LibraryVMRunState.row(text, color, dot) }
-            else { LibraryVMRunState.row("Paused", .yellow, dot) }
+            else { LibraryVMRunState.row(session.pause == .suspending ? "Suspending" : "Paused", .yellow, dot) }
         }
     }
 }
@@ -121,6 +129,7 @@ struct HvfPausedDisplayOverlay: View {
         switch session.pause {
         case .pausing: return "Pausing…"
         case .resuming: return "Resuming…"
+        case .suspending: return "Suspending…"
         case .paused, .running: return "Paused"
         }
     }

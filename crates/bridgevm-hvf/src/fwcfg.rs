@@ -311,6 +311,32 @@ impl FwCfg {
         self.offset = 0;
     }
 
+    /// The selected entry and its read cursor. The DMA register latches
+    /// nothing: a write runs the whole transfer. Entry contents are not saved,
+    /// including what the guest wrote to a writable file.
+    pub fn snapshot_state(&self) -> Vec<u8> {
+        let Self {
+            entries: _,
+            files: _,
+            selector,
+            offset,
+            next_file_selector: _,
+        } = self;
+        let mut out = crate::checkpoint::StateWriter::new();
+        out.write_u32(1);
+        out.write_u16(*selector);
+        out.write_u64(*offset as u64);
+        out.into_inner()
+    }
+
+    pub fn restore_state(&mut self, data: &[u8]) {
+        let mut input = crate::checkpoint::StateReader::new(data);
+        assert_eq!(input.read_u32(), 1, "unsupported fw_cfg snapshot version");
+        self.selector = input.read_u16();
+        self.offset = input.read_u64() as usize;
+        input.finish();
+    }
+
     pub fn reset_file_bytes(&mut self, name: &str, fill: u8) -> bool {
         let Some(select) = self
             .files
@@ -521,3 +547,42 @@ fn copy_guest_prefix_into_entry(
 #[cfg(test)]
 #[path = "fwcfg_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use crate::platform_virt::FlatGuestRam;
+
+    #[test]
+    fn a_half_read_file_continues_after_restore() {
+        const RAM: u64 = 0x4000_0000;
+        let mut mem = FlatGuestRam::new(RAM, 0x1000);
+        let new_device = || {
+            let mut fw = FwCfg::new();
+            let key = fw.add_file("etc/test", b"abcdefgh".to_vec());
+            (fw, key)
+        };
+        let (mut saved, key) = new_device();
+        saved.mmio_write(REG_SELECTOR, 2, u64::from(key.swap_bytes()), &mut mem);
+        assert_eq!(
+            saved.mmio_read(REG_DATA, 2),
+            u64::from(u16::from_le_bytes(*b"ab"))
+        );
+
+        let (mut fw, _) = new_device();
+        fw.restore_state(&saved.snapshot_state());
+
+        assert_eq!(
+            fw.mmio_read(REG_DATA, 2),
+            u64::from(u16::from_le_bytes(*b"cd"))
+        );
+        // A DMA read without SELECT goes on from the same cursor.
+        let mut access = [0u8; 16];
+        access[..4].copy_from_slice(&DMA_CTL_READ.to_be_bytes());
+        access[4..8].copy_from_slice(&4u32.to_be_bytes());
+        access[8..].copy_from_slice(&(RAM + 0x100).to_be_bytes());
+        assert!(mem.write_bytes(RAM, &access));
+        fw.mmio_write(REG_DMA, 8, RAM.swap_bytes(), &mut mem);
+        assert_eq!(mem.read_bytes(RAM + 0x100, 4).unwrap(), b"efgh");
+    }
+}

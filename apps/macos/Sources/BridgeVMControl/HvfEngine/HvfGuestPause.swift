@@ -13,6 +13,8 @@ enum HvfPauseState: Equatable {
     case paused
     /// `RESUME` sent at `sentAt`; the probe has not answered yet.
     case resuming(sentAt: TimeInterval)
+    /// `SUSPEND` sent: the VM process ends once Windows is saved, or says why it runs on (HvfSuspend).
+    case suspending
 
     /// Guest input is ignored from the press of Pause until the guest runs again.
     var holdsInput: Bool { self != .running }
@@ -20,7 +22,7 @@ enum HvfPauseState: Equatable {
     var showsResume: Bool {
         switch self {
         case .pausing, .paused: return true
-        case .running, .resuming: return false
+        case .running, .resuming, .suspending: return false
         }
     }
 }
@@ -83,30 +85,37 @@ extension HvfEngineSession {
     func requestPause(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
         guard pause == .running else { return .refused("The VM is already pausing or paused.") }
         guard pauseAvailable else { return .refused("Only a running VM can be paused.") }
-        // Write HID key-ups and PAUSE together. A busy or replaced channel must not forget
-        // a physical key that still needs its release. Do not run a full log poll here.
-        let releases = inputDriver.router.legacyHeldKeys.map { "KEY " + HvfModifierChord.up + $0 }
-        let batch = (releases + [Self.pauseCommand]).joined(separator: "\n")
-        guard appendRunControl(batch, admit: { [self] in
-            try admit?()
-            cancelPendingPaste("input target changed")
-            inputDriver.cancelTarget(beforePause: { [self] line in sendCtl(line) })
-            try admit?()
-        }) else {
+        guard sendHoldingInput(Self.pauseCommand, admit: admit) else {
             return .refused("Couldn’t send the pause request to the VM.")
         }
-        for line in releases { _ = inputDriver.allowLegacyWrite(line, binding: inputBinding) }
-        heldKeys = HvfHeldKeys()
         pause = .pausing(sentAt: ownedStartNow())
         pauseNotice = nil
         append(.unknown("pause requested"))
         return .requested
     }
 
+    /// Sends a command that stops the guest, with every held key and button released first.
+    func sendHoldingInput(_ command: String, admit: (() throws -> Void)?) -> Bool {
+        // Write HID key-ups and the command together. A busy or replaced channel must not forget
+        // a physical key that still needs its release. Do not run a full log poll here.
+        let releases = inputDriver.router.legacyHeldKeys.map { "KEY " + HvfModifierChord.up + $0 }
+        let batch = (releases + [command]).joined(separator: "\n")
+        guard appendRunControl(batch, admit: { [self] in
+            try admit?()
+            cancelPendingPaste("input target changed")
+            inputDriver.cancelTarget(beforePause: { [self] line in sendCtl(line) })
+            try admit?()
+        }) else { return false }
+        for line in releases { _ = inputDriver.allowLegacyWrite(line, binding: inputBinding) }
+        heldKeys = HvfHeldKeys()
+        return true
+    }
+
     func requestResume(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
         switch pause {
         case .running: return .refused("The VM is already running.")
         case .resuming: return .requested
+        case .suspending: return .refused("Windows is being suspended. Start it again when that finishes.")
         case .pausing, .paused:
             guard appendRunControl(Self.resumeCommand, admit: admit) else {
                 return .refused("Couldn’t send the resume request to the VM.")

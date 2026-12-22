@@ -1,0 +1,259 @@
+//! Suspend to disk (`SUSPEND` on input.ctl) and the resume at the next start.
+//!
+//! `BRIDGEVM_SUSPEND_STATE` names the VM's suspend file. SUSPEND stops every
+//! vCPU as a pause does, finishes the disk work in flight, makes the disks
+//! durable and writes guest RAM and the machine's state (checkpoint/
+//! saved_vm.rs); then the process ends without running the guest again. When
+//! any of that fails, the VM runs on.
+//!
+//! A start that finds the file rebuilds the same VM and continues it. The
+//! file goes before the first guest instruction: from then on the disks move
+//! ahead of it, and replaying it would corrupt them. A file that cannot be
+//! used (other disk contents, settings or BridgeVM version) is kept, and the
+//! start is refused with a `BVSUSPEND refused` line before any vCPU runs.
+
+use crate::probe_config::ProbeConfig;
+use crate::*;
+use bridgevm_hvf::checkpoint::{self, DiskStamp, SavedVm, SavedVmFile, VcpuRegisterBundle};
+use bridgevm_hvf::snapshot_pair::managed::runtime::{RuntimeLease, RuntimeMediaSlot};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+
+const CPU_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) fn state_path() -> Option<PathBuf> {
+    std::env::var_os("BRIDGEVM_SUSPEND_STATE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Whether this start continues a suspended VM.
+pub(crate) fn resuming() -> bool {
+    state_path().is_some_and(|path| path.exists())
+}
+
+/// Gives back the space of a save that was killed; this process owns the VM.
+pub(crate) fn remove_unfinished() {
+    if let Some(path) = state_path() {
+        let _ = std::fs::remove_file(checkpoint::staged_path(&path));
+    }
+}
+
+/// What a resume needs to be the same VM: CPUs, RAM and devices.
+fn shape(config: &ProbeConfig) -> String {
+    let mut devices = config.platform_cfg.devices;
+    // The battery's reading changes; only having one is part of the machine.
+    let battery = devices.host_power.take().is_some();
+    format!(
+        "cpus={} ram={} battery={battery} data_disks={} {devices:?}",
+        config.smp_cpus,
+        config.ram_size,
+        config.media.data_disks.len()
+    )
+}
+
+/// Every disk the guest writes to.
+fn disk_stamps(media: &VirtBootMediaConfig) -> io::Result<Vec<DiskStamp>> {
+    let disks = media.nvme_disk.iter().chain(&media.nvme_target);
+    disks
+        .map(|disk| disk.path.as_path())
+        .chain(media.data_disks.iter().map(PathBuf::as_path))
+        .map(DiskStamp::of)
+        .collect()
+}
+
+/// Why this VM can't be suspended at all.
+fn unsupported(platform: &VirtPlatform, media: &VirtBootMediaConfig) -> Option<&'static str> {
+    if env_flag("BRIDGEVM_VIRTIO_GPU_3D") {
+        return Some("a VM with 3D graphics can't be suspended");
+    }
+    let overlay = |disk: &WritableMedia| !disk.write_back;
+    if platform.nvme_second_namespace_disk_len().is_some() && media.nvme_target.is_none()
+        || media.nvme_disk.iter().chain(&media.nvme_target).any(overlay)
+    {
+        // Its writes live in this process only.
+        return Some("the Guest Tools drive is attached; restart Windows first");
+    }
+    None
+}
+
+/// Every vCPU is stopped: the registers the secondaries' own threads read
+/// (`None` for one that is off), and the guest's counter.
+pub(crate) struct StoppedCpus {
+    pub(crate) secondaries: Vec<Option<VcpuRegisterBundle>>,
+    pub(crate) guest_count: u64,
+}
+
+/// Save the VM, whose vCPUs are all stopped, to `path`.
+///
+/// # Safety
+/// The calling thread owns `vcpu`, outside `hv_vcpu_run`, and `ram` is the
+/// whole mapped guest RAM.
+pub(crate) unsafe fn save(
+    path: &Path,
+    config: &ProbeConfig,
+    vcpu: HvVcpuT,
+    cpus: StoppedCpus,
+    owner: &Mutex<RuntimeLease>,
+    platform: &mut VirtPlatform,
+    ram: &mut MappedRam,
+) -> io::Result<()> {
+    let started = Instant::now();
+    if let Some(reason) = unsupported(platform, &config.media) {
+        return Err(io::Error::other(reason));
+    }
+    platform.finish_nvme_io(ram)?;
+    let vcpus = std::iter::once(Some(VcpuRegisterBundle::capture(vcpu)?))
+        .chain(cpus.secondaries)
+        .collect();
+    let gic = checkpoint::capture_gic_state()?;
+    // The stop writes the same bytes again; a kill before it changes nothing.
+    owner
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .persist(RuntimeMediaSlot::Vars, platform.flash_vars_image())?;
+    // Last: the TPM process keeps running, so nothing may fail after this
+    // but the file write, and a guest that runs on keeps using it.
+    platform.save_tpm_volatile()?;
+    let saved = SavedVm {
+        shape: shape(config),
+        // After the flush: nothing writes to the disks from here on.
+        disks: disk_stamps(&config.media)?,
+        vars: checkpoint::file_digest(&config.media.flash_vars.path)?,
+        guest_count: cpus.guest_count,
+        vcpus,
+        gic,
+        devices: platform.snapshot_state(),
+    };
+    // SAFETY: the vCPUs are stopped and the caller holds the platform, whose
+    // lock every device thread takes to touch guest RAM.
+    let bytes = std::slice::from_raw_parts(ram.ptr, ram.len);
+    saved.save(path, bytes)?;
+    println!(
+        "BVSUSPEND saved ms={} path={}",
+        started.elapsed().as_millis(),
+        path.display()
+    );
+    Ok(())
+}
+
+/// A loaded suspend file whose vCPUs still have to be set.
+pub(crate) struct Resume {
+    path: PathBuf,
+    state: SavedVm,
+    started: Instant,
+}
+
+/// Load the suspend file into zeroed guest RAM and the fresh devices, when
+/// there is one. An error means this start must not run the guest.
+pub(crate) fn load(
+    config: &ProbeConfig,
+    platform: &mut VirtPlatform,
+    ram: &mut [u8],
+) -> io::Result<Option<Resume>> {
+    let Some(path) = state_path().filter(|path| path.exists()) else {
+        return Ok(None);
+    };
+    let started = Instant::now();
+    let file = SavedVmFile::open(&path)?;
+    if file.state.shape != shape(config) {
+        println!("BVSUSPEND shape saved: {}", file.state.shape);
+        println!("BVSUSPEND shape now:   {}", shape(config));
+        return Err(io::Error::other("the VM's settings changed since it was suspended"));
+    }
+    if file.state.disks != disk_stamps(&config.media)? {
+        return Err(io::Error::other("the VM's disk changed since it was suspended"));
+    }
+    if file.state.vars != checkpoint::file_digest(&config.media.flash_vars.path)? {
+        return Err(io::Error::other(
+            "the VM's UEFI variables changed since it was suspended",
+        ));
+    }
+    file.read_ram(ram)?;
+    platform.restore_state(&file.state.devices);
+    Ok(Some(Resume {
+        path,
+        state: file.state,
+        started,
+    }))
+}
+
+/// One secondary's part of a resume. Its thread creates the vCPU and says so
+/// on `ready`, waits for `go` (Apple restores the GIC only once every vCPU
+/// exists), sets its registers and reports on `ready` again.
+pub(crate) struct SecondaryResume {
+    registers: VcpuRegisterBundle,
+    ready: Sender<io::Result<()>>,
+    go: Receiver<()>,
+}
+
+impl SecondaryResume {
+    /// On the vCPU's own thread. False when the resume was given up.
+    pub(crate) fn run(self, vcpu: HvVcpuT) -> bool {
+        if self.ready.send(Ok(())).is_err() || self.go.recv().is_err() {
+            return false;
+        }
+        let set = self.registers.restore(vcpu);
+        let ok = set.is_ok();
+        self.ready.send(set).is_ok() && ok
+    }
+}
+
+impl Resume {
+    /// Create the secondaries that were on, restore the GIC and every vCPU,
+    /// then drop the suspend file and continue the guest's counter.
+    ///
+    /// # Safety
+    /// The calling thread owns `vcpu`; no vCPU has run.
+    pub(crate) unsafe fn finish(
+        self,
+        vcpu: HvVcpuT,
+        secondaries: Option<&SecondaryVcpuSet>,
+        platform: &Arc<Mutex<VirtPlatform>>,
+    ) -> io::Result<()> {
+        let controls = secondaries.map_or(&[][..], |set| set.controls.as_slice());
+        let mut states = self.state.vcpus.into_iter();
+        let primary = states
+            .next()
+            .flatten()
+            .ok_or_else(|| io::Error::other("the suspend file has no vCPU0"))?;
+        let mut waiting = Vec::new();
+        for (control, registers) in controls.iter().zip(states) {
+            let Some(registers) = registers else { continue };
+            let (ready, reports) = channel();
+            let (start, go) = channel();
+            control.resume_with(SecondaryResume { registers, ready, go });
+            waiting.push((control.index, reports, start));
+        }
+        let report = |index: u64, reports: &Receiver<io::Result<()>>| {
+            reports
+                .recv_timeout(CPU_TIMEOUT)
+                .unwrap_or_else(|_| Err(io::Error::other(format!("vCPU{index} did not start"))))
+        };
+        for (index, reports, _) in &waiting {
+            report(*index, reports)?;
+        }
+        checkpoint::restore_gic_state(&self.state.gic)?;
+        primary.restore(vcpu)?;
+        crate::pause_gate::GATE.hold_secondaries();
+        for (_, _, start) in &waiting {
+            let _ = start.send(());
+        }
+        for (index, reports, _) in &waiting {
+            report(*index, reports)?;
+        }
+        checkpoint::discard(&self.path)?;
+        lock_platform(platform, None, 0, HoldSite::Automation).drop_saved_tpm_volatile()?;
+        // Every vCPU takes the offset at the gate, before its first run.
+        crate::pause_gate::GATE.continue_from(self.state.guest_count, crate::host_time_ticks());
+        crate::pause_gate::GATE.release_secondaries();
+        println!(
+            "BVSUSPEND resumed ms={} cpus={}",
+            self.started.elapsed().as_millis(),
+            waiting.len() + 1
+        );
+        Ok(())
+    }
+}

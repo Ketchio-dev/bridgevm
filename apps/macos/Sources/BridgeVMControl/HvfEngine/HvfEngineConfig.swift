@@ -110,6 +110,9 @@ struct HvfEngineConfig: Equatable {
             args.append(contentsOf: ["--helper-guest-tools", tools])
         }
         for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
+        if let libraryContext {
+            args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
+        }
         if let watchdogMs {
             args.append(contentsOf: ["--watchdog-ms", String(watchdogMs)])
         }

@@ -74,6 +74,29 @@ impl AcpiGed {
         self.lower_line(spi_levels);
     }
 
+    /// The unread events and the line level. The level itself reached the GIC
+    /// (or the platform's pending SPI list) before the save, so restore queues
+    /// no edge; the guest's selector read lowers the line as usual.
+    pub fn snapshot_state(&self) -> Vec<u8> {
+        let Self {
+            selector,
+            line_high,
+        } = self;
+        let mut out = crate::checkpoint::StateWriter::new();
+        out.write_u32(1);
+        out.write_u32(*selector);
+        out.write_bool(*line_high);
+        out.into_inner()
+    }
+
+    pub fn restore_state(&mut self, data: &[u8]) {
+        let mut input = crate::checkpoint::StateReader::new(data);
+        assert_eq!(input.read_u32(), 1, "unsupported ACPI GED snapshot version");
+        self.selector = input.read_u32();
+        self.line_high = input.read_bool();
+        input.finish();
+    }
+
     fn lower_line(&mut self, spi_levels: &mut Vec<(u32, bool)>) {
         if std::mem::take(&mut self.line_high) {
             spi_levels.push((GED_INTID, false));
@@ -134,6 +157,27 @@ mod tests {
             ged.mmio_read(0, 4, &mut Vec::new()),
             u64::from(GED_EVENT_BATTERY_STATUS | GED_EVENT_POWER_BUTTON)
         );
+    }
+
+    #[test]
+    fn a_pending_event_is_still_pending_after_restore() {
+        let mut saved = AcpiGed::new();
+        saved.press_power_button(&mut Vec::new());
+        let mut ged = AcpiGed::new();
+        ged.restore_state(&saved.snapshot_state());
+
+        // The line is still high, so another event is a fresh edge.
+        let mut levels = Vec::new();
+        ged.raise(GED_EVENT_AC_ADAPTER, &mut levels);
+        assert_eq!(levels, [(41, false), (41, true)]);
+
+        levels.clear();
+        assert_eq!(
+            ged.mmio_read(0, 4, &mut levels),
+            u64::from(GED_EVENT_POWER_BUTTON | GED_EVENT_AC_ADAPTER)
+        );
+        assert_eq!(levels, [(41, false)]);
+        assert_eq!(ged.mmio_read(0, 4, &mut levels), 0);
     }
 
     #[test]

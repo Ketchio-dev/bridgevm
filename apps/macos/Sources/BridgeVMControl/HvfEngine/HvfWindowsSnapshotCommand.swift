@@ -14,6 +14,8 @@ enum HvfWindowsSnapshotCommand {
         case notStopped, settingsUnsaved, notLibraryVM, helperMissing, unsafeFolder, noSnapshot
         /// The chosen snapshot was deleted since the list was shown (by the CLI, or in Finder).
         case snapshotGone
+        /// The disk belongs to a suspended Windows.
+        case suspended
     }
 
     static func notStopped() -> NSError {
@@ -69,6 +71,9 @@ enum HvfWindowsSnapshotCommand {
         guard canonical(executable), regularFile(executable),
               fileManager.isExecutableFile(atPath: executable.path) else {
             throw failure("the bundled snapshot helper is missing or unsafe", .helperMissing)
+        }
+        if operation != .delete, HvfSuspend.isSuspended(bundlePath: bundle.path) {
+            throw failure("Windows is suspended", .suspended)
         }
         let directory = HvfWindowsSnapshotStore.directory(bundle: bundle)
         let snapshot: URL

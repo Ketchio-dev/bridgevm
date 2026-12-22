@@ -2,11 +2,12 @@
 import AppKit
 
 enum ControlDisplayCloseChoice: String, CaseIterable {
-    case background, pause, shutdown, cancel
+    case background, pause, suspend, shutdown, cancel
     var title: String {
         switch self {
         case .background: return "Keep Running in the Background"
         case .pause: return "Pause Windows"
+        case .suspend: return "Suspend Windows"
         case .shutdown: return "Shut Down Windows"
         case .cancel: return "Cancel"
         }
@@ -22,11 +23,13 @@ enum ControlDisplayClosePlan: Equatable {
     /// without a question. Shut down is offered only when the Shut Down button would work.
     @MainActor
     static func make(session: HvfEngineSession, quitting: Bool, remembered: ControlDisplayCloseChoice?) -> Self {
-        guard session.hasActiveRuntimeWork, !quitting, !session.pause.showsResume,
+        guard session.hasActiveRuntimeWork, !quitting, !session.pause.showsResume, session.pause != .suspending,
               session.connectionState != .stopping else { return .close }
         let canPause = session.pauseAvailable && session.pause == .running
         let canStop = session.ownedProcessIdentity != nil && !session.runtimeStartupWorkerPending
-        let choices = ControlDisplayCloseChoice.allCases.filter { ($0 != .pause || canPause) && ($0 != .shutdown || canStop) }
+        let choices = ControlDisplayCloseChoice.allCases.filter {
+            ($0 != .pause || canPause) && ($0 != .suspend || session.suspendAvailable) && ($0 != .shutdown || canStop)
+        }
         if let remembered, remembered != .cancel, choices.contains(remembered) { return .apply(remembered) }
         return .ask(choices)
     }
@@ -66,6 +69,9 @@ enum ControlDisplayClose {
         case .background: return true
         case .pause:
             if let message = session.requestPause().message { report(message); return false }
+            return true
+        case .suspend:
+            if let message = session.requestSuspend().message { report(message); return false }
             return true
         case .shutdown:
             var message = ""

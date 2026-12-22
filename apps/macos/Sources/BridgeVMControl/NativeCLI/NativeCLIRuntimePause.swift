@@ -11,8 +11,7 @@ struct NativeCLIRuntimePause: Encodable {
     let requested: Bool?
     let unavailableReason: String?
 
-    static func run(rootURL: URL, id: String, paused: Bool) -> Self {
-        let operation: NativeRuntimeControlRequest.Operation = paused ? .pause : .resume
+    static func run(rootURL: URL, id: String, operation: NativeRuntimeControlRequest.Operation) -> Self {
         var target: NativeRuntimeStopTarget?
         func result(requested: Bool?, reason: String? = nil) -> Self {
             Self(vmID: id, operation: operation.rawValue, target: target,
@@ -32,7 +31,7 @@ struct NativeCLIRuntimePause: Encodable {
                 if owned.count > 1 {
                     return result(requested: false, reason: "More than one run has this ID. Use the VM window in BridgeVM.")
                 }
-                return result(requested: false, reason: "Only a running VM started by this app can be paused or resumed.")
+                return result(requested: false, reason: "Only a running VM started by this app can be paused, resumed or suspended.")
             }
             let run = NativeRuntimeStopTarget(appInstanceID: status.appInstanceID, runToken: process.token, processID: process.processID)
             target = run
@@ -59,6 +58,6 @@ struct NativeCLIRuntimePause: Encodable {
             }
             return NativeCLIReason.sentence(unavailableReason, vmID: vmID, action: operation) + "\n"
         }
-        return "\(operation == "pause" ? "Pause" : "Resume") requested for \(NativeCLITextValue.escaped(vmID)).\n"
+        return "\(operation.capitalized) requested for \(NativeCLITextValue.escaped(vmID)).\n"
     }
 }

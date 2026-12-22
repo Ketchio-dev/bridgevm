@@ -1,0 +1,64 @@
+import XCTest
+@testable import BridgeVMControl
+
+/// Suspend as the app drives it: input.ctl `SUSPEND`, the probe's `BVSUSPEND` lines and the saved state's file.
+@MainActor
+final class HvfSuspendTests: XCTestCase {
+    private func suspendedVM() throws -> (HvfRuntimeSessionStoreFixture, LibraryModel, VMConfig, HvfEngineSession, URL) {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
+        try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertFalse(session.isSuspended)
+        try Data("state".utf8).write(to: state)
+        return (fixture, library, saved, session, state)
+    }
+
+    func testARunningVMTakesSuspendWithHeldKeysReleasedAndRunsOnWhenItFails() throws {
+        let (fixture, _, _, session, state) = try suspendedVM(); defer { fixture.clean() }
+        try FileManager.default.removeItem(at: state)
+        XCTAssertFalse(session.suspendAvailable)
+        XCTAssertNotNil(session.requestSuspend().message)
+        let evidence = URL(fileURLWithPath: session.config.evidenceDir)
+        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        let input = evidence.appendingPathComponent("input.ctl")
+        try Data().write(to: input)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        XCTAssertTrue(session.suspendAvailable)
+
+        XCTAssertEqual(session.requestSuspend(), .requested)
+        XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).hasSuffix("SUSPEND\n"))
+        XCTAssertTrue(session.pause.holdsInput)
+        XCTAssertFalse(session.suspendAvailable, "one request is enough")
+        XCTAssertNotNil(session.requestResume().message)
+        XCTAssertEqual(LibraryDashboardRuntimeState(session: session, observedRunning: true), .suspending)
+
+        session.suspendReported("BVSUSPEND failed: the Guest Tools drive is attached; restart Windows first")
+        XCTAssertEqual(session.pause, .running)
+        XCTAssertEqual(session.pauseNotice, "Windows can’t be suspended while the Guest Tools drive is attached. Restart Windows, then try again.")
+    }
+
+    func testASuspendedVMContinuesFromItsFileAndItsDiskWaits() throws {
+        let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
+        let args = session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        let option = try XCTUnwrap(args.firstIndex(of: "--helper-suspend-state"))
+        XCTAssertEqual(args[option + 1], state.path)
+        XCTAssertEqual(LibraryDashboardRuntimeState(session: session, observedRunning: false), .suspended)
+        XCTAssertNil(library.requestWindowsClone(saved))
+        XCTAssertEqual(library.cloneError, HvfSuspend.resumeFirst)
+        XCTAssertNil(session.reserveRuntimeMutation(kind: .snapshot))
+
+        // A start that was refused says why, and discarding the saved state lets Windows start fresh.
+        session.suspendReported("BVSUSPEND refused: the VM's settings changed since it was suspended")
+        XCTAssertTrue(try XCTUnwrap(session.runtimeFailureText).contains("settings changed. Change them back, or choose Discard Suspended State"))
+        XCTAssertTrue(library.canDiscardSuspendedState(saved))
+        XCTAssertNil(library.discardSuspendedState(saved))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertNil(session.runtimeFailureText)
+        XCTAssertFalse(library.canDiscardSuspendedState(saved))
+        XCTAssertNotNil(library.requestWindowsClone(saved))
+    }
+}

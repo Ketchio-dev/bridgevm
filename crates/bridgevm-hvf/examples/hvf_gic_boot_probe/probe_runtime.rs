@@ -57,12 +57,6 @@ mod media_lease {
     /// The run's media and this generation's TPM, both owned before the VM exists.
     pub(super) fn prepare() -> Option<Prepared> {
         let mut config = ProbeConfig::from_env();
-        if let Err(error) =
-            checkpoint_glue::CheckpointEnv::from_env().validate_cpu_count(config.smp_cpus)
-        {
-            eprintln!("{error}");
-            return None;
-        }
         let lease = match acquire(&mut config.media) {
             Ok(lease) => lease,
             Err(error) => {
@@ -70,7 +64,7 @@ mod media_lease {
                 return None;
             }
         };
-        let restoring = checkpoint_glue::CheckpointEnv::from_env().restore.is_some();
+        let restoring = crate::suspend::resuming();
         let data = config.swtpm_data_socket.as_deref();
         let tpm = generation_tpm(data, config.swtpm_control_socket.as_deref(), restoring)
             .map_err(|stop| println!("{stop}"))
@@ -164,12 +158,22 @@ unsafe fn run_vm(
     let supervision = BootSupervision::start(vcpu, config.watchdog_enabled);
     reset_vcpu_for_boot(vcpu);
     arm_watchpoint_for_boot(vcpu, watch_addr);
-    checkpoint_glue::restore_if_requested(
-        &[vcpu],
-        std::slice::from_raw_parts_mut(ram, ram_size),
-        &mut platform,
-    )
-    .unwrap_or_else(|error| panic!("restore VM checkpoint: {error}"));
+    crate::suspend::remove_unfinished();
+    let resume = if crate::suspend::resuming() {
+        // The boot DTB goes too: the saved RAM image leaves out zero pages.
+        crate::guest_ram_backing::zero_mapped_memory(ram, ram_size);
+        let ram = std::slice::from_raw_parts_mut(ram, ram_size);
+        match crate::suspend::load(&config, &mut platform, ram) {
+            Ok(resume) => resume,
+            Err(error) => {
+                println!("BVSUSPEND refused: {error}");
+                probe_exit.fatal_vcpu_run_error = true;
+                return;
+            }
+        }
+    } else {
+        None
+    };
     install_gpu_shm_port(&mut platform, shm_page_size);
     configure_gpu_unlocked_copy(&mut platform);
     #[cfg(feature = "venus")]
@@ -188,6 +192,7 @@ unsafe fn run_vm(
         boot_dtb,
         watch_addr,
         watch_target,
+        resume,
     };
     run_boots(
         vm,
@@ -212,6 +217,9 @@ struct Vm {
     boot_dtb: Vec<u8>,
     watch_addr: Option<u64>,
     watch_target: u64,
+    /// A suspended VM loaded into RAM and the devices; the first boot's vCPUs
+    /// continue it.
+    resume: Option<crate::suspend::Resume>,
 }
 
 /// The run's boot-progress watchdog and host stop watchers (reboot_watchdog).
@@ -363,6 +371,8 @@ struct Probe<'a> {
     supervision: &'a BootSupervision,
     services: &'a mut ProbeServices,
     hda_service_tick: &'a HdaServiceTick,
+    gpu_queue: &'a GpuQueueThread,
+    media_lease: &'a Mutex<RuntimeLease>,
     fatal_vcpu_run_error: &'a mut bool,
 }
 
@@ -423,6 +433,7 @@ struct BootGeneration {
     stop_reason_code: Option<u32>,
     requested_system_reset: bool,
     pause_requested: bool,
+    suspend_requested: bool,
     cpu0_offset_version: u64,
 }
 
@@ -510,6 +521,7 @@ unsafe fn run_boots(
         boot_dtb,
         watch_addr,
         watch_target,
+        mut resume,
     } = vm;
     let (media, ram_size) = (&config.media, config.ram_size);
     let mut services = ProbeServices::start(config, &platform, vcpu);
@@ -548,10 +560,28 @@ unsafe fn run_boots(
             supervision,
             services: &mut services,
             hda_service_tick: &hda_service_tick,
+            gpu_queue: &gpu_queue,
+            media_lease,
             fatal_vcpu_run_error: &mut probe_exit.fatal_vcpu_run_error,
         };
         let mut generation = BootGeneration::start(&mut probe, diagnostic_generation);
-        let mut stop_reason = generation.run_cpu0(&mut probe);
+        let resumed = match resume.take() {
+            Some(resume) => {
+                // No HDA tick or GPU queue pass before the GIC is back.
+                let _hda_quiesced = hda_service_tick.quiesce();
+                let _gpu_quiesced = gpu_queue.quiesce();
+                resume.finish(vcpu, generation.secondary_vcpus.as_ref(), &platform)
+            }
+            None => Ok(()),
+        };
+        let mut stop_reason = match resumed {
+            Ok(()) => generation.run_cpu0(&mut probe),
+            Err(error) => {
+                println!("BVSUSPEND refused: {error}");
+                *probe.fatal_vcpu_run_error = true;
+                "the suspended VM could not be continued".into()
+            }
+        };
         let (boot_timer_elapsed, secondary_stop) = generation.stop_vcpus(
             supervision,
             &mut stop_reason,

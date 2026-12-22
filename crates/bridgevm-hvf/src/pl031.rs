@@ -8,7 +8,7 @@
 //! `-rtc clock=host` does. `Instant` (mach_absolute_time) stops while the Mac
 //! sleeps, which left the RTC behind by every host sleep.
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod epoch;
 use epoch::host_epoch_seconds;
@@ -103,6 +103,50 @@ impl Pl031 {
         }
     }
 
+    /// The counter is a base plus the host wall time since `host_start`, and
+    /// the wall clock runs on between processes. Saving that start as Unix time
+    /// makes the restored counter read the current time, with whatever offset
+    /// the guest loaded; an alarm that came due meanwhile fires on the next
+    /// access.
+    pub fn snapshot_state(&self) -> Vec<u8> {
+        let Self {
+            base_epoch_seconds,
+            last_load_value,
+            host_start,
+            match_value,
+            fired_match_value,
+            interrupt_mask,
+            raw_interrupt,
+        } = self;
+        let host_start = host_start.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let mut out = crate::checkpoint::StateWriter::new();
+        out.write_u32(1);
+        out.write_u32(*base_epoch_seconds);
+        out.write_u32(*last_load_value);
+        out.write_u64(host_start.as_nanos() as u64);
+        out.write_u32(*match_value);
+        out.write_bool(fired_match_value.is_some());
+        out.write_u32(fired_match_value.unwrap_or(0));
+        out.write_u32(*interrupt_mask);
+        out.write_u32(*raw_interrupt);
+        out.into_inner()
+    }
+
+    pub fn restore_state(&mut self, data: &[u8]) {
+        let mut input = crate::checkpoint::StateReader::new(data);
+        assert_eq!(input.read_u32(), 1, "unsupported PL031 snapshot version");
+        self.base_epoch_seconds = input.read_u32();
+        self.last_load_value = input.read_u32();
+        self.host_start = UNIX_EPOCH + Duration::from_nanos(input.read_u64());
+        self.match_value = input.read_u32();
+        let fired = input.read_bool();
+        let fired_match_value = input.read_u32();
+        self.fired_match_value = fired.then_some(fired_match_value);
+        self.interrupt_mask = input.read_u32();
+        self.raw_interrupt = input.read_u32();
+        input.finish();
+    }
+
     fn current_seconds(&self) -> u32 {
         // A host clock set back moves the counter back with it.
         let elapsed = match SystemTime::now().duration_since(self.host_start) {
@@ -128,3 +172,36 @@ mod tests;
 
 #[cfg(test)]
 mod load_register_tests;
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    #[test]
+    fn the_restored_clock_kept_running_with_the_guests_offset_and_alarm() {
+        const LOADED: u64 = 1_000_000;
+        let mut saved = Pl031::new_at_epoch(5);
+        saved.mmio_write(RTCLR, 4, LOADED);
+        saved.mmio_write(RTCIMSC, 4, 1);
+        saved.mmio_write(RTCMR, 4, LOADED + 1);
+        let blob = saved.snapshot_state();
+
+        std::thread::sleep(Duration::from_millis(1_100));
+        let mut rtc = Pl031::new_at_epoch(77);
+        rtc.restore_state(&blob);
+
+        // Suspended time counts: the clock moved on and the alarm came due.
+        let now = rtc.mmio_read(RTCDR, 4);
+        assert!((LOADED + 1..LOADED + 60).contains(&now), "{now}");
+        assert_eq!(rtc.mmio_read(RTCLR, 4), LOADED);
+        assert_eq!(rtc.mmio_read(RTCMIS, 4), 1);
+
+        // An acknowledged alarm stays acknowledged across another restore.
+        rtc.mmio_write(RTCICR, 4, 1);
+        let mut again = Pl031::new_at_epoch(77);
+        again.restore_state(&rtc.snapshot_state());
+        assert_eq!(again.mmio_read(RTCRIS, 4), 0);
+        assert_eq!(again.mmio_read(RTCMR, 4), LOADED + 1);
+        assert_eq!(again.mmio_read(RTCIMSC, 4), 1);
+    }
+}

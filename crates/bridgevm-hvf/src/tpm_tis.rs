@@ -89,7 +89,24 @@ pub trait Tpm2Backend: fmt::Debug + Send {
     fn reset(&mut self) -> Result<(), TpmBackendError> {
         Ok(())
     }
+
+    /// Persist the state a power cycle would lose (PCRs, sessions, transient
+    /// objects) so that a new process can continue the guest with it.
+    fn save_volatile(&mut self) -> Result<(), TpmBackendError> {
+        Err(TpmBackendError::Protocol(
+            "this TPM backend cannot save its volatile state".into(),
+        ))
+    }
+
+    /// The resume is final: load the saved state once more, as nothing ran on
+    /// it yet, and remove it.
+    fn drop_saved_volatile(&mut self) -> Result<(), TpmBackendError> {
+        Ok(())
+    }
 }
+
+#[path = "tpm_tis_snapshot.rs"]
+mod snapshot;
 
 #[cfg(unix)]
 #[path = "tpm_swtpm.rs"]

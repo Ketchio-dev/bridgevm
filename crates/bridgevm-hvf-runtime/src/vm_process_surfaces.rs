@@ -53,6 +53,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         let paths = surfaces.data_disks.iter().map(|p| p.display().to_string());
         env.push(("BRIDGEVM_DATA_DISKS", paths.collect::<Vec<_>>().join("\n")));
     }
+    if let Some(state) = &surfaces.suspend_state {
+        env.push(("BRIDGEVM_SUSPEND_STATE", state.display().to_string()));
+    }
     if let Some(update) = &surfaces.agent_update {
         let marker = update.marker.display().to_string();
         env.push((

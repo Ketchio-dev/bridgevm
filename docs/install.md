@@ -210,6 +210,21 @@ Encrypted disks and disks that keep data outside their own folder are refused.
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
 installation from Parallels has been started in BridgeVM yet.
 
+### Suspend
+
+**Suspend**, in the VM's menu in the library or the **Virtual Machine** menu,
+saves Windows with its open apps to a file in the VM's folder and frees the
+VM's memory. The next start continues it. The file can be as large as the VM's
+memory and holds whatever Windows had in memory, so it is readable only by your
+Mac account; it is removed when Windows continues.
+
+While Windows is suspended, don't change the VM's CPU, memory or devices:
+BridgeVM refuses to continue it until you change them back. Snapshots,
+duplicating, moving and expanding the disk wait until Windows has continued and
+shut down. To give up the suspended session, choose **Discard Suspended
+State…** in the VM's menu; Windows then starts as after a power loss. Suspend
+isn't available with 3D graphics, or while the Guest Tools drive is attached.
+
 ### Data disks
 
 Shut down Windows, open the VM's **Settings**, enter a size beside **New data

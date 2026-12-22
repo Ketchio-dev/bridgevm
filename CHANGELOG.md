@@ -6,6 +6,14 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- **Suspend** saves a running Windows to the Mac's disk and ends the VM
+  process; the next start continues Windows where it was, with its apps open.
+  It is in the VM's menu, the **Virtual Machine** menu, the question a closing
+  VM window asks, and `bridgevm app suspend`. While Windows is suspended its
+  disk is left alone: snapshots, duplicating, moving and expanding the disk
+  wait, and a start after its settings changed is refused until you change them
+  back or choose **Discard Suspended State…**. Not available with 3D graphics
+  or while the Guest Tools drive is attached. Not yet release-verified.
 - A VM can have up to eight data disks, which Windows shows as extra drives:
   while Windows is shut down, choose a size under **Settings › Hardware** and
   click **Add Disk**. Guest Tools formats the new disk the next time Windows

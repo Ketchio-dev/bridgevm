@@ -61,6 +61,7 @@ extension NativeCLI {
     Pause and resume (BridgeVM must already be open):
       pause ID      Ask BridgeVM to pause a VM it started, keeping it in memory.
       resume ID     Ask BridgeVM to resume a paused VM it started.
+      suspend ID    Ask BridgeVM to save a VM it started to disk; start continues it.
       Exit 0 means the app accepted the request, not that the VM has finished
       pausing or resuming. Check status or the VM window. JSON: bridgevm.app-pause.v1.
 

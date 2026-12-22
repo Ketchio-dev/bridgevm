@@ -32,7 +32,7 @@ fn pause_parks_every_vcpu_and_resume_shifts_one_offset_for_all() {
                     gate.before_run(&mut version, |offset| {
                         applied.lock().unwrap().push(offset);
                         offset
-                    });
+                    }, || unreachable!("no suspend"));
                     runs.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -84,7 +84,7 @@ fn offsets_accumulate_and_later_vcpus_take_the_same_value() {
     gate.before_run(&mut created_later, |offset| {
         set.push(offset);
         offset
-    });
+    }, || unreachable!("no suspend"));
     assert_eq!(set, vec![750, 750], "once per vCPU, the same value");
 }
 
@@ -99,7 +99,7 @@ fn a_vcpu_that_never_parks_abandons_the_pause() {
     assert!(kicked.load(Ordering::SeqCst));
     assert!(!gate.is_paused());
     let mut version = 0;
-    gate.before_run(&mut version, |_| panic!("no offset change"));
+    gate.before_run(&mut version, |_| panic!("no offset change"), || unreachable!("no suspend"));
 }
 
 /// The paused wait wakes on an input.ctl append, not only on its timeout.
@@ -164,16 +164,54 @@ fn a_pause_across_a_mac_sleep_shifts_the_offset_by_mach_time_only() {
     assert_eq!(counters.mach.get() - gate.offset(), guest_at_pause, "the guest counter continues");
 }
 
-/// The emulated CNTPCT_EL0 follows the pause offset, and a restored
-/// checkpoint's offset is the base a later pause adds to.
+/// A resumed VM's counter goes on from the count it was suspended at, also on
+/// a Mac that restarted since (a smaller mach time), and later pauses add to it.
 #[test]
-fn the_physical_count_and_a_restored_offset_follow_the_pause_offset() {
+fn a_resumed_vm_continues_its_counter() {
+    for mach in [9_000_000, 700] {
+        let gate = PauseGate::new();
+        gate.continue_from(50_000, mach);
+        assert_eq!(gate.guest_count(mach + 10), 50_010);
+        let mut set = None;
+        gate.take_offset(&mut 0, |offset| *set.insert(offset));
+        assert_eq!(set, Some(mach.wrapping_sub(50_000)));
+        assert!(matches!(gate.pause(|| {}, &Ticks(mach + 100)), PauseOutcome::Paused));
+        assert_eq!(gate.paused_count(), Some(50_100));
+        gate.resume(&Ticks(mach + 5_100)).unwrap();
+        assert_eq!(gate.guest_count(mach + 5_101), 50_101, "the pause is left out");
+    }
+}
+
+/// A suspend gets each parked secondary's registers from its own thread, waits
+/// for one that is still entering its run loop, and gives up on one that never comes.
+#[test]
+fn a_suspend_collects_registers_on_each_vcpus_own_thread() {
     let gate = PauseGate::new();
-    gate.seed_offset(1_000);
-    assert_eq!(gate.guest_count(50_000), 49_000);
-    assert!(matches!(gate.pause(|| {}, &Ticks(60_000)), PauseOutcome::Paused));
-    assert_eq!(gate.resume(&Ticks(84_000)).unwrap().offset, 25_000, "added to the restored offset");
-    assert_eq!(gate.guest_count(100_000), 75_000);
+    let refused = |index| (index, Err(std::io::Error::other(format!("{:?}", std::thread::current().name()))));
+    assert!(matches!(gate.pause(|| {}, &Ticks(0)), PauseOutcome::Paused));
+    std::thread::scope(|scope| {
+        for (index, delay) in [(1u64, 0), (2, 60)] {
+            let gate = &gate;
+            std::thread::Builder::new()
+                .name(format!("cpu{index}"))
+                .spawn_scoped(scope, move || {
+                    std::thread::sleep(Duration::from_millis(delay));
+                    let _in_loop = gate.enter_run_loop();
+                    gate.before_run(&mut 0, |offset| offset, || refused(index));
+                })
+                .unwrap();
+        }
+        let mut all: Vec<_> = gate
+            .collect(|captured| captured.len() == 2)
+            .unwrap()
+            .into_iter()
+            .map(|(index, registers)| (index, registers.unwrap_err().to_string()))
+            .collect();
+        all.sort();
+        assert_eq!(all, [(1, "Some(\"cpu1\")".to_string()), (2, "Some(\"cpu2\")".to_string())]);
+        assert!(gate.collect(|captured| captured.len() == 3).is_err(), "a third never comes");
+        gate.resume(&Ticks(1)).unwrap();
+    });
 }
 
 /// Every PAUSE and RESUME gets an answer, also when the VM already is what it asks.

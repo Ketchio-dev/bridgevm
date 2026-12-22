@@ -63,6 +63,9 @@ impl BootGeneration {
         hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
         self.last_pre_run_pc = drain_pc;
         self.pause_if_requested(probe)?;
+        if std::mem::take(&mut self.suspend_requested) {
+            self.suspend(probe)?;
+        }
         crate::vcpu_latency::before_run();
         // After a resume vCPU0 takes the shifted vTimer offset on its
         // own thread, outside hv_vcpu_run (pause_gate.rs).
@@ -130,6 +133,10 @@ impl BootGeneration {
         drop(hda_quiesced);
         match paused {
             crate::pause_gate::PausedExit::Reset => Err(self.host_reset()),
+            crate::pause_gate::PausedExit::Suspend => {
+                self.suspend_requested = true;
+                Ok(())
+            }
             // Windows' wall clock fell behind by the pause, as after
             // a host sleep: the agent puts it back on host time.
             crate::pause_gate::PausedExit::Resumed(paused) => {
@@ -139,6 +146,83 @@ impl BootGeneration {
                 Ok(())
             }
         }
+    }
+
+    /// An input.ctl SUSPEND: save the VM and end the run (`Err`), or say why
+    /// not and run on.
+    unsafe fn suspend(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
+        let started = Instant::now();
+        // No device thread moves the guest's state while it is saved.
+        let hda_quiesced = probe.hda_service_tick.quiesce();
+        let gpu_quiesced = probe.gpu_queue.quiesce();
+        let secondaries = self.secondary_vcpus.as_ref();
+        if !crate::pause_gate::stop_vcpus(secondaries) {
+            println!("BVSUSPEND failed: a vCPU did not stop");
+            return Ok(());
+        }
+        println!("BVSUSPEND saving");
+        let saved = self.save_suspended(probe);
+        match saved {
+            Ok(()) => {
+                // The secondaries leave the gate only to end.
+                if let Some(set) = self.secondary_vcpus.as_ref() {
+                    set.shutdown.store(true, Ordering::SeqCst);
+                }
+                crate::pause_gate::GATE.release_secondaries();
+                Err("suspended to disk".into())
+            }
+            Err(error) => {
+                println!("BVSUSPEND failed: {error}");
+                drop((hda_quiesced, gpu_quiesced));
+                let paused = crate::pause_gate::run_vcpus(started);
+                if let Some(agent) = self.automation.agent_console.as_mut() {
+                    agent.note_vm_pause(paused);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    unsafe fn save_suspended(&self, probe: &mut Probe<'_>) -> std::io::Result<()> {
+        let path = crate::suspend::state_path()
+            .ok_or_else(|| std::io::Error::other("this VM has no suspend file"))?;
+        let controls = self
+            .secondary_vcpus
+            .as_ref()
+            .map_or(&[][..], |set| set.controls.as_slice());
+        let off = |control: &VcpuControl| {
+            *control.state.lock().expect("secondary vCPU state mutex") == PsciState::Off
+        };
+        let captured = crate::pause_gate::GATE.collect(|captured| {
+            controls
+                .iter()
+                .all(|control| off(control) || captured.iter().any(|(index, _)| *index == control.index))
+        })?;
+        let mut secondaries: Vec<_> = controls.iter().map(|_| None).collect();
+        for (index, registers) in captured {
+            secondaries[index as usize - 1] = Some(registers?);
+        }
+        let guest_count = crate::pause_gate::GATE
+            .paused_count()
+            .ok_or_else(|| std::io::Error::other("the VM is not stopped"))?;
+        let mut platform = lock_platform(
+            probe.platform,
+            self.smp_trace.as_deref(),
+            0,
+            HoldSite::Automation,
+        );
+        crate::suspend::save(
+            &path,
+            probe.config,
+            probe.vcpu,
+            crate::suspend::StoppedCpus {
+                secondaries,
+                guest_count,
+            },
+            probe.media_lease,
+            &mut platform,
+            probe.guest_ram,
+        )
     }
 
     /// The app's Reset: end this boot exactly as the guest's PSCI
@@ -392,6 +476,7 @@ impl BootGeneration {
             let reason = self.automation_tick(probe, input_wake);
             host_reset = probe.services.live_input.take_host_reset();
             host_pause = probe.services.live_input.take_host_pause();
+            self.suspend_requested |= probe.services.live_input.take_host_suspend();
             reason
         } else {
             None

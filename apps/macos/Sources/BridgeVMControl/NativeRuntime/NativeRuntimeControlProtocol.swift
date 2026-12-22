@@ -7,7 +7,7 @@ struct NativeRuntimeStopTarget: Codable, Equatable, Sendable {
 }
 
 struct NativeRuntimeControlRequest: Codable, Equatable, Sendable {
-    enum Operation: String, Codable, Sendable { case stop, stopStatus, pause, resume }
+    enum Operation: String, Codable, Sendable { case stop, stopStatus, pause, resume, suspend }
     let schema: String
     let operation: Operation
     let requestID: String

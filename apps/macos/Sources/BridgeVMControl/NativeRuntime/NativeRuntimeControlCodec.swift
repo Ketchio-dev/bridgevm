@@ -31,7 +31,7 @@ enum NativeRuntimeControlCodec {
         guard response.refusal == nil, response.appInstanceID == request.target.appInstanceID else {
             throw NativeRuntimeError.invalidMessage
         }
-        if request.operation == .pause || request.operation == .resume {
+        if [.pause, .resume, .suspend].contains(request.operation) {
             guard response.disposition == .requested, response.observation == nil else {
                 throw NativeRuntimeError.invalidMessage
             }

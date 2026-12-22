@@ -15,7 +15,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         let menu = NSHostingMenu(rootView: HvfVirtualMachineMenuContent())
         menu.update()
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), [
-            "Settings…", "Send Ctrl+Alt+Delete", "Open Snipping Tool", "Pause", "Restart", "Shut Down",
+            "Settings…", "Send Ctrl+Alt+Delete", "Open Snipping Tool", "Pause", "Suspend", "Restart", "Shut Down",
             "Windows Apps", "Show Open Windows", "Enter App Windows"
         ])
         let settings = try XCTUnwrap(menu.items.first)

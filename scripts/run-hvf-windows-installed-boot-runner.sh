@@ -339,7 +339,7 @@ build_installed_boot_env_args() {
   local forwarded
   for forwarded in BRIDGEVM_DATA_DISKS BRIDGEVM_TEST_SUSPEND_GAP_MS BRIDGEVM_TEST_CLIP_PASTEBOARD \
     BRIDGEVM_VIRTIO_CONSOLE_AGENT_UPDATE BRIDGEVM_VIRTIO_CONSOLE_AGENT_UPDATE_MARKER BRIDGEVM_VIRTIO_CONSOLE_AGENT_UPDATE_SESSION \
-    BRIDGEVM_CHECKPOINT_STATE BRIDGEVM_RESTORE_STATE BRIDGEVM_GUEST_RTC_EPOCH BRIDGEVM_DISABLE_VIRTIO_ISO BRIDGEVM_NVME_FLUSH BRIDGEVM_NVME_ASYNC_FLUSH BRIDGEVM_NVME_UNLOCKED_IO BRIDGEVM_VIRTIO_GPU BRIDGEVM_VIRTIO_GPU_TRACE_JSONL BRIDGEVM_BOOT_MENU_WAIT_MS BRIDGEVM_GUEST_RESOLUTION BRIDGEVM_DISPLAY_REFRESH_HZ BRIDGEVM_RAMFB_DIRTY_WATCH \
+    BRIDGEVM_SUSPEND_STATE BRIDGEVM_GUEST_RTC_EPOCH BRIDGEVM_DISABLE_VIRTIO_ISO BRIDGEVM_NVME_FLUSH BRIDGEVM_NVME_ASYNC_FLUSH BRIDGEVM_NVME_UNLOCKED_IO BRIDGEVM_VIRTIO_GPU BRIDGEVM_VIRTIO_GPU_TRACE_JSONL BRIDGEVM_BOOT_MENU_WAIT_MS BRIDGEVM_GUEST_RESOLUTION BRIDGEVM_DISPLAY_REFRESH_HZ BRIDGEVM_RAMFB_DIRTY_WATCH \
     BRIDGEVM_TRACE_XHCI_MMIO BRIDGEVM_TRACE_XHCI_BRINGUP; do
     [[ -z "${!forwarded:-}" ]] || ENV_ARGS+=("$forwarded=${!forwarded}")
   done
@@ -874,6 +874,7 @@ write_agent_service_gate() {
   local initial_command_complete="false"
   local service_started="false"
   local guest_system_off="false"
+  local guest_suspended="false"
   local nvme_writeback="false"
   local probe_status="$RUN_STATUS"
   local status="0"
@@ -882,11 +883,12 @@ write_agent_service_gate() {
   grep -Fq "BVAGENT END $AGENT_SERVICE_COMMAND" "$EVIDENCE_DIR/run.log" && initial_command_complete="true"
   grep -Eq '^BVAGENT SERVICE start' "$EVIDENCE_DIR/run.log" && service_started="true"
   /bin/bash "$ROOT/scripts/hvf-terminal-report.sh" --require-system-off "$EVIDENCE_DIR/run.log" && guest_system_off="true"
+  /bin/bash "$ROOT/scripts/hvf-terminal-report.sh" --require-suspended "$EVIDENCE_DIR/run.log" && guest_suspended="true"
   /bin/bash "$ROOT/scripts/hvf-terminal-report.sh" --require-nvme-write-back "$EVIDENCE_DIR/run.log" && nvme_writeback="true"
 
   if [[ "$probe_status" != "0" || "$ready" != "true" || \
         "$initial_command_exit_zero" != "true" || "$initial_command_complete" != "true" || \
-        "$service_started" != "true" || "$guest_system_off" != "true" || \
+        "$service_started" != "true" || "$guest_system_off$guest_suspended" != *true* || \
         "$nvme_writeback" != "true" ]]; then
     status="1"
   fi
@@ -899,6 +901,7 @@ write_agent_service_gate() {
     printf 'initial_command_complete=%s\n' "$initial_command_complete"
     printf 'service_started=%s\n' "$service_started"
     printf 'guest_system_off=%s\n' "$guest_system_off"
+    printf 'guest_suspended=%s\n' "$guest_suspended"
     printf 'nvme_writeback=%s\n' "$nvme_writeback"
     printf 'probe_status=%s\n' "$probe_status"
     printf 'status=%s\n' "$status"

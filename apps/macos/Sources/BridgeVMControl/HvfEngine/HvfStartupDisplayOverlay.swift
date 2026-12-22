@@ -17,7 +17,7 @@ struct HvfStartupDisplayOverlay: View {
                 } else {
                     Image(systemName: session.runtimeFailureText == nil ? "power" : "exclamationmark.triangle")
                         .font(.largeTitle).accessibilityHidden(true)
-                    Text(session.runtimeFailureText ?? "Windows has shut down.")
+                    Text(session.runtimeFailureText ?? (session.isSuspended ? "Windows is suspended." : "Windows has shut down."))
                         .multilineTextAlignment(.center).textSelection(.enabled)
                     if let startRefusal {
                         Text(startRefusal).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center)
@@ -31,7 +31,7 @@ struct HvfStartupDisplayOverlay: View {
                                     .accessibilityIdentifier("bridgevm.display.stopped.open-library")
                             }
                             // A shutdown from Windows, or a failed start, leaves this window open: start again here.
-                            Button("Start Windows") { startRefusal = session.startFromStoppedWindow(vm, in: library) }
+                            Button(session.isSuspended ? "Resume Windows" : "Start Windows") { startRefusal = session.startFromStoppedWindow(vm, in: library) }
                                 .buttonStyle(.borderedProminent)
                                 .keyboardShortcut(.defaultAction)
                                 .accessibilityIdentifier("bridgevm.display.stopped.start")
@@ -52,7 +52,7 @@ extension HvfEngineSession {
     var startupDisplaySpinnerText: String? {
         if hasPendingRuntimeStart { return runtimePendingWorkText ?? "Preparing to start Windows…" }
         guard connectionState == .booting, !displayShowedFrame, guiStartFailureText == nil else { return nil }
-        return "Starting Windows…"
+        return isSuspended ? "Resuming Windows…" : "Starting Windows…"
     }
 
     /// The stopped VM window's Start: the saved settings, as the library's Start uses them. Returns why it
