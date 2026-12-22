@@ -37,13 +37,15 @@ extension VMLibrary {
         let fm = FileManager.default
         let targetURL = URL(fileURLWithPath: targetDiskPath).resolvingSymlinksInPath().standardizedFileURL
         let varsURL = URL(fileURLWithPath: varsPath).resolvingSymlinksInPath().standardizedFileURL
-        guard isReadableRegularFile(targetURL.path) else {
+        if HvfParallelsDisk.hasSeveralDisks(targetURL.path) { return HvfParallelsDisk.severalDisks }
+        let parallels = HvfParallelsDisk.folder(at: targetURL.path)
+        guard parallels != nil || isReadableRegularFile(targetURL.path) else {
             return "Choose a readable disk file with Windows installed."
         }
         let targetBytes = ((try? fm.attributesOfItem(atPath: targetURL.path)[.size] as? NSNumber)?.uint64Value) ?? 0
-        guard targetBytes > 0 else { return "The Windows disk is empty." }
+        guard parallels != nil || targetBytes > 0 else { return "The Windows disk is empty." }
         if let error = HvfImportedDiskFormat.detect(path: targetURL.path)?.importError { return error.description }
-        if isInstallerISO(targetURL.path) { return installerISORefusal }
+        if parallels == nil, isInstallerISO(targetURL.path) { return installerISORefusal }
         if varsPath.isEmpty { return nil }
         guard isReadableRegularFile(varsURL.path) else {
             return "Choose the matching UEFI variables file or leave it empty."

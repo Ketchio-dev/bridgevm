@@ -1,4 +1,4 @@
-//! Import QCOW2, fixed Hyper-V VHD and VHDX disks as the sparse raw image
+//! Import QCOW2, fixed Hyper-V VHD, VHDX and Parallels disks as the sparse raw image
 //! the runtime boots: `snapshot_pair_cli convert-to-raw <src> <dst>`.
 //!
 //! The source file is untrusted. Its metadata is walked completely before
@@ -18,6 +18,8 @@ use std::process::ExitCode;
 
 #[path = "disk_import_output.rs"]
 mod output;
+#[path = "disk_import_parallels.rs"]
+mod parallels;
 #[path = "disk_import_qcow2.rs"]
 mod qcow2;
 #[path = "disk_import_vhd.rs"]
@@ -37,6 +39,7 @@ const ZERO_BLOCK: usize = 4096;
 pub enum Format {
     Qcow2,
     Vhdx,
+    Parallels,
 }
 
 impl Format {
@@ -46,6 +49,8 @@ impl Format {
             Some(Self::Qcow2)
         } else if head.starts_with(b"vhdxfile") {
             Some(Self::Vhdx)
+        } else if head.starts_with(parallels::MAGIC) || head.starts_with(parallels::MAGIC_EXT) {
+            Some(Self::Parallels)
         } else {
             None
         }
@@ -69,6 +74,10 @@ pub enum Refusal {
     Differencing,
     /// The runtime's disks have 512-byte logical sectors; a 4 KiB-sector GPT would not be found.
     Sector4K,
+    ParallelsInUse,
+    ParallelsEncrypted,
+    /// The descriptor names a file outside the disk's own folder.
+    ParallelsOutside,
     TooLarge,
     /// A version or a required feature this reader does not know.
     Unsupported(String),
@@ -80,7 +89,7 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Refusal::NotAnImage => write!(f, "Choose a QCOW2, fixed-size VHD, or VHDX disk to convert."),
+            Refusal::NotAnImage => write!(f, "Choose a QCOW2, fixed-size VHD, VHDX, or Parallels disk to convert."),
             Refusal::Compressed => write!(f, "This QCOW2 uses unsupported compression. Export it as RAW from the original VM app and import the copy."),
             Refusal::Encrypted => write!(f, "This QCOW2 disk is encrypted. Export a decrypted disk with qemu-img and import the result."),
             Refusal::BackingFile => write!(f, "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy."),
@@ -91,7 +100,10 @@ impl fmt::Display for Refusal {
             Refusal::VhdxLog => write!(f, "This VHDX has pending changes. Attach it in Windows, detach it cleanly, then try again."),
             Refusal::DynamicVhd => write!(f, "BridgeVM can’t read a dynamic VHD yet. Convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk."),
             Refusal::Differencing => write!(f, "This disk depends on a parent disk. Keep the parent next to it and convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk."),
-            Refusal::Sector4K => write!(f, "Windows on this VHDX expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk."),
+            Refusal::Sector4K => write!(f, "Windows on this disk expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk."),
+            Refusal::ParallelsInUse => write!(f, "This Parallels disk is still in use or was closed unexpectedly. Shut down Windows in Parallels Desktop and try again."),
+            Refusal::ParallelsEncrypted => write!(f, "This Parallels disk is encrypted. Turn off encryption for the VM in Parallels Desktop and import it again."),
+            Refusal::ParallelsOutside => write!(f, "This Parallels disk keeps part of its data in another folder. Make a full clone of the VM in Parallels Desktop and import the clone."),
             Refusal::TooLarge => write!(f, "Choose a disk with a virtual size of 16 TiB or less."),
             Refusal::Unsupported(what) => write!(f, "This disk uses an unsupported feature ({what}). Export it as RAW from the original VM app and import the copy."),
             Refusal::Damaged(what) => write!(f, "The disk image is damaged ({what}). Check it in the original VM app and try again."),
@@ -138,6 +150,8 @@ type Result<T> = std::result::Result<T, ConvertError>;
 enum RunSource {
     Hole,
     Data(u64),
+    /// An offset in one of the several files of a Parallels disk.
+    Part(usize, u64),
     Deflate(qcow2::CompressedCluster),
 }
 
@@ -154,12 +168,13 @@ enum Image {
     Qcow2(qcow2::Qcow2),
     Vhdx(vhdx::Vhdx),
     FixedVhd(u64),
+    Parallels(parallels::Parallels),
 }
 
 impl Image {
     fn open(file: &File) -> Result<Self> {
         let file_len = file.metadata()?.len();
-        let mut head = [0u8; 8];
+        let mut head = [0u8; 16];
         if file_len < head.len() as u64 {
             return Err(Refusal::NotAnImage.into());
         }
@@ -167,6 +182,7 @@ impl Image {
         match Format::detect(&head) {
             Some(Format::Qcow2) => Ok(Image::Qcow2(qcow2::Qcow2::open(file, file_len)?)),
             Some(Format::Vhdx) => Ok(Image::Vhdx(vhdx::Vhdx::open(file, file_len)?)),
+            Some(Format::Parallels) => Ok(Image::Parallels(parallels::Parallels::open_file(file)?)),
             None => Ok(Image::FixedVhd(vhd::fixed_size(file, file_len)?)),
         }
     }
@@ -176,6 +192,15 @@ impl Image {
             Image::Qcow2(image) => image.size,
             Image::Vhdx(image) => image.size,
             Image::FixedVhd(size) => *size,
+            Image::Parallels(image) => image.size,
+        }
+    }
+
+    /// The files runs read from; `RunSource::Data` is in the first.
+    fn files<'a>(&'a self, file: &'a File) -> Vec<&'a File> {
+        match self {
+            Image::Parallels(image) => image.files.iter().collect(),
+            _ => vec![file],
         }
     }
 
@@ -183,6 +208,7 @@ impl Image {
         match self {
             Image::Qcow2(image) => image.walk(file, sink),
             Image::Vhdx(image) => image.walk(file, sink),
+            Image::Parallels(image) => image.walk(sink),
             Image::FixedVhd(size) => sink(Run {
                 virt: 0,
                 len: *size,
@@ -196,11 +222,18 @@ impl Image {
 /// `progress` sees whole percents of the data copied, rising, ending at 100.
 /// Returns the raw image's length (the virtual disk size).
 pub fn convert_to_raw(src: &Path, dst: &Path, mut progress: impl FnMut(u8)) -> Result<u64> {
-    let file = File::open(src)?;
+    let bundle = parallels::bundle(src);
+    let file = match &bundle {
+        Some(folder) => File::open(folder.join(parallels::DESCRIPTOR))?,
+        None => File::open(src)?,
+    };
     if !file.metadata()?.is_file() {
         return Err(Refusal::NotAnImage.into());
     }
-    let image = Image::open(&file)?;
+    let image = match &bundle {
+        Some(folder) => Image::Parallels(parallels::Parallels::open_bundle(folder, &file)?),
+        None => Image::open(&file)?,
+    };
     let size = image.virtual_size();
 
     // Pass 1: every L2 table or BAT entry is read and checked, and the data
@@ -217,7 +250,7 @@ pub fn convert_to_raw(src: &Path, dst: &Path, mut progress: impl FnMut(u8)) -> R
     // Pass 2: copy.
     let out = output::RawOutput::create(dst, size)?;
     let mut copier = Copier {
-        src: &file,
+        files: image.files(&file),
         out: &out,
         buf: vec![0; CHUNK_BYTES],
         pending: None,
@@ -235,11 +268,11 @@ pub fn convert_to_raw(src: &Path, dst: &Path, mut progress: impl FnMut(u8)) -> R
 
 /// Coalesces data runs into large reads and writes their non-zero blocks.
 struct Copier<'a> {
-    src: &'a File,
+    files: Vec<&'a File>,
     out: &'a output::RawOutput,
     buf: Vec<u8>,
-    /// (virtual offset, file offset, length) waiting to be read.
-    pending: Option<(u64, u64, u64)>,
+    /// (virtual offset, file, file offset, length) waiting to be read.
+    pending: Option<(u64, usize, u64, u64)>,
     done: u64,
     total: u64,
     percent: u8,
@@ -250,12 +283,13 @@ impl Copier<'_> {
     fn add(&mut self, run: Run) -> Result<()> {
         // Cancel's SIGTERM: the error drops `out`, which removes the partial image.
         crate::snapshot_pair::files::stop_requested()?;
-        let mut host = match run.source {
+        let (file, mut host) = match run.source {
             RunSource::Hole => return self.flush(),
-            RunSource::Data(offset) => offset,
+            RunSource::Data(offset) => (0, offset),
+            RunSource::Part(file, offset) => (file, offset),
             RunSource::Deflate(cluster) => {
                 self.flush()?;
-                let data = cluster.decode(self.src, &mut self.buf)?;
+                let data = cluster.decode(self.files[0], &mut self.buf)?;
                 write_nonzero(self.out, &data[..run.len as usize], run.virt)?;
                 self.advance(run.len);
                 return Ok(());
@@ -263,30 +297,30 @@ impl Copier<'_> {
         };
         let (mut virt, mut len) = (run.virt, run.len);
         while len > 0 {
-            if let Some((pv, ph, pl)) = self.pending {
-                if pv + pl == virt && ph + pl == host && pl < CHUNK_BYTES as u64 {
+            if let Some((pv, pf, ph, pl)) = self.pending {
+                if pv + pl == virt && pf == file && ph + pl == host && pl < CHUNK_BYTES as u64 {
                     let take = len.min(CHUNK_BYTES as u64 - pl);
-                    self.pending = Some((pv, ph, pl + take));
+                    self.pending = Some((pv, pf, ph, pl + take));
                     (virt, host, len) = (virt + take, host + take, len - take);
                     continue;
                 }
                 self.flush()?;
             }
             let take = len.min(CHUNK_BYTES as u64);
-            self.pending = Some((virt, host, take));
+            self.pending = Some((virt, file, host, take));
             (virt, host, len) = (virt + take, host + take, len - take);
         }
         Ok(())
     }
 
     fn flush(&mut self) -> Result<()> {
-        let Some((virt, host, len)) = self.pending.take() else {
+        let Some((virt, file, host, len)) = self.pending.take() else {
             return Ok(());
         };
         // Also between the chunks of one long run: a fixed VHD is a single run of the whole disk.
         crate::snapshot_pair::files::stop_requested()?;
         let buf = &mut self.buf[..len as usize];
-        read_padded(self.src, buf, host)?;
+        read_padded(self.files[file], buf, host)?;
         write_nonzero(self.out, buf, virt)?;
         self.advance(len);
         Ok(())
@@ -396,6 +430,9 @@ fn within(offset: u64, len: u64, file_len: u64) -> bool {
 #[cfg(test)]
 #[path = "disk_import_fixtures.rs"]
 mod fixtures;
+#[cfg(test)]
+#[path = "disk_import_parallels_tests.rs"]
+mod parallels_tests;
 #[cfg(test)]
 #[path = "disk_import_qemu_tests.rs"]
 mod qemu_tests;

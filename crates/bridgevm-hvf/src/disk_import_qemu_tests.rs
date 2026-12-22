@@ -123,6 +123,30 @@ fn qemu_made_disks_convert_byte_identical_to_qemu_img() {
         );
     }
 
+    // A Parallels disk made here is rounded up to whole clusters, so it is longer than the source.
+    for (name, options) in [
+        ("expanding.hds", "cluster_size=1M"),
+        ("small.hds", "cluster_size=64k"),
+    ] {
+        let image = s.path(name);
+        let arg = image.display().to_string();
+        run(
+            &qemu_img,
+            &[
+                "convert",
+                "-f",
+                "raw",
+                "-O",
+                "parallels",
+                "-o",
+                options,
+                &raw_arg,
+                &arg,
+            ],
+        );
+        assert_converts_like_qemu(&s, &qemu_img, &image, "parallels");
+    }
+
     let compressed = s.path("compressed.qcow2");
     run(
         &qemu_img,

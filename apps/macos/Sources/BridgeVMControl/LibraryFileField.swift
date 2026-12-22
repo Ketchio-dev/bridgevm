@@ -5,6 +5,8 @@ struct LibraryFileField: View {
     let title: String; let detail: String; let accessibilityIdentifier: String
     @Binding var path: String
     var chooseDirectory = false
+    /// A Parallels disk is a folder, dropped where other disks are files.
+    var acceptsParallelsDisk = false
     @State private var isDropTarget = false
     @State private var dropRejected = false
 
@@ -46,7 +48,7 @@ struct LibraryFileField: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
-            let accepted = Self.selectDrop(urls, directory: chooseDirectory, path: $path)
+            let accepted = Self.selectDrop(urls, directory: chooseDirectory, parallelsDisk: acceptsParallelsDisk, path: $path)
             dropRejected = !accepted
             return accepted
         } isTargeted: { isDropTarget = $0 }
@@ -62,11 +64,11 @@ struct LibraryFileField: View {
         "\(chooseTitle(directory: directory).dropLast()): \(title)"
     }
 
-    static func selectDrop(_ urls: [URL], directory: Bool, path: Binding<String>) -> Bool {
+    static func selectDrop(_ urls: [URL], directory: Bool, parallelsDisk: Bool = false, path: Binding<String>) -> Bool {
         guard let url = FileSelection.singleLocalURL(urls) else { return false }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              isDirectory.boolValue == directory else { return false }
+              isDirectory.boolValue == directory || (parallelsDisk && HvfParallelsDisk.isNamed(by: url.path)) else { return false }
         path.wrappedValue = url.path
         return true
     }

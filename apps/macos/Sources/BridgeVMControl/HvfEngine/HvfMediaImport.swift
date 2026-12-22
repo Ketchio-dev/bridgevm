@@ -10,7 +10,10 @@ enum HvfMediaImport {
         available: (URL) -> Int64? = HvfImportSpace.available,
         converting: @escaping (HvfImportedDiskFormat, Int) -> Void = { _, _ in }
     ) throws {
-        if HvfMediaSourceHolder.othersHaveOpen(disk) { throw HvfMediaSourceHolder.InUse() }
+        let parallels = HvfParallelsDisk.folder(at: disk)
+        let disk = parallels?.path ?? disk
+        let sources = parallels.map { HvfParallelsDisk.files(in: $0).map(\.path) } ?? [disk]
+        if sources.contains(where: HvfMediaSourceHolder.othersHaveOpen) { throw HvfMediaSourceHolder.InUse() }
         if HvfImportSpace.tooLittle(disk: URL(fileURLWithPath: disk), into: toDisk.deletingLastPathComponent(),
                                     available: available) {
             throw CocoaError(.fileWriteOutOfSpace)
@@ -91,6 +94,12 @@ enum HvfImportSpace {
     }
 
     static func tooLittle(disk: URL, into directory: URL, available: (URL) -> Int64?) -> Bool {
+        if let folder = HvfParallelsDisk.folder(at: disk.path) {
+            let held = HvfParallelsDisk.files(in: folder).reduce(0) {
+                $0 + ((try? $1.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0)
+            }
+            return tooLittle(Int64(held), into: directory, available: available)
+        }
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .volumeIdentifierKey]
         guard let source = try? disk.resolvingSymlinksInPath().resourceValues(forKeys: keys),
               let held = source.totalFileAllocatedSize else { return false }

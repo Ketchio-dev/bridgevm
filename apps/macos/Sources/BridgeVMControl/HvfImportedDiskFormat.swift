@@ -12,8 +12,8 @@ enum HvfImportedDiskFormat: String {
 
     var importError: FirstRunImport.ValidationError? {
         switch self {
-        case .vdi, .vmdk, .parallels: return .unsupportedDiskFormat(rawValue)
-        case .qcow2, .vhdx, .vhd, .nonFixedVHD: return nil
+        case .vdi, .vmdk: return .unsupportedDiskFormat(rawValue)
+        case .qcow2, .vhdx, .vhd, .nonFixedVHD, .parallels: return nil
         }
     }
 
@@ -22,6 +22,7 @@ enum HvfImportedDiskFormat: String {
     }
 
     static func detect(path: String) -> Self? {
+        if HvfParallelsDisk.folder(at: path) != nil { return .parallels }
         guard let handle = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return nil }
         defer { try? handle.close() }
         let header = (try? handle.read(upToCount: 72)) ?? Data()
@@ -32,7 +33,7 @@ enum HvfImportedDiskFormat: String {
         // the others were taken for RAW disks, giving a tiny VM and "no boot partition".
         // VDI 1.1 carries its signature and version after a 64-byte comment.
         if header.starts(with: "KDMV".utf8) || header.starts(with: "# Disk DescriptorFile".utf8) { return .vmdk }
-        // A Parallels expanding disk (the .hds file inside a .hdd folder).
+        // A Parallels expanding disk outside its .hdd folder.
         if header.starts(with: "WithoutFreeSpace".utf8) || header.starts(with: "WithouFreSpacExt".utf8) { return .parallels }
         if header.dropFirst(64).starts(with: [0x7f, 0x10, 0xda, 0xbe, 1, 0, 1, 0]) { return .vdi }
         // Fixed VHD has no leading signature. The version-1 footer identifies it

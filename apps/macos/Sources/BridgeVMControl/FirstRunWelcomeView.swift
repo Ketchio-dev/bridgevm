@@ -67,7 +67,7 @@ private struct FirstRunChoiceCard: View {
     @State private var targeted = false
     @State private var rejected = false
     private var prominent: Bool { choice == .installer }
-    private var formats: String { prominent ? "Windows 11 Arm ISO" : "RAW, QCOW2, VHDX or fixed-size VHD" }
+    private var formats: String { prominent ? "Windows 11 Arm ISO" : "RAW, QCOW2, VHDX, fixed-size VHD or Parallels" }
 
     var body: some View {
         let accent = LibraryAppearance.accent
