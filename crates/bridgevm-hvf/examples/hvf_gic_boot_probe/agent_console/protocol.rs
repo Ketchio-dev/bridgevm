@@ -102,7 +102,7 @@ pub(super) fn is_raw_verb(token: &str) -> bool {
             | "DEL"
             | "PING" | "WINLIST" | "WINBOUNDS" | "WINFOCUS" | "WINCLOSE"
             | "WINMIN" | "WINRESTORE" | "SHELLBAR" | "WINWATCH"
-            | "DISPLAYMODE" | "DISPLAYSCALE"
+            | "DISPLAYMODE" | "DISPLAYSCALE" | "DISPLAY2"
             | "LINKWATCH"
             | "PRINTWATCH"
             | "CARET"

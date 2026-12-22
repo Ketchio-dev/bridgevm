@@ -65,7 +65,11 @@ impl VirtioGpu {
 
     pub(crate) fn response_edid_into(&self, hdr: Option<CtrlHdr>, out: &mut Vec<u8>) {
         response_hdr_into(out, VIRTIO_GPU_RESP_OK_EDID, hdr);
-        let edid = build_edid(self.requested_width, self.requested_height, self.refresh_hz);
+        let mut edid = build_edid(self.requested_width, self.requested_height, self.refresh_hz);
+        if self.second_display {
+            edid[10] = 2; // product BVM0002; the base block's sum stays 0
+            edid[127] = edid[127].wrapping_sub(1);
+        }
         out.extend_from_slice(&(edid.len() as u32).to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
         out.extend_from_slice(&edid);

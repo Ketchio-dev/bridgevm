@@ -58,6 +58,9 @@ impl VirtPlatform {
             self.hda.as_ref().map(|device| device.snapshot_state()),
             self.tpm_tis.as_ref().map(|device| device.snapshot_state()),
             self.tpm_ppi.as_ref().map(|device| device.snapshot_state()),
+            self.second_display
+                .as_mut()
+                .map(|device| device.snapshot_state()),
         ] {
             out.write_bool(device.is_some());
             if let Some(state) = device {
@@ -131,7 +134,8 @@ impl VirtPlatform {
             virtio_console,
             hda,
             tpm_tis,
-            tpm_ppi
+            tpm_ppi,
+            second_display
         );
 
         self.pending_msix.clear();

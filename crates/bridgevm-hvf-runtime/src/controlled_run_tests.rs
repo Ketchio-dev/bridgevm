@@ -27,6 +27,7 @@ fn logged_surfaces(evidence_dir: std::path::PathBuf) -> DeviceSurfaces {
         data_disks: Vec::new(),
         suspend_state: None,
         rollback_dir: None,
+        second_display: false,
         host_diagnostic_stop: false,
     }
 }

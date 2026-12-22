@@ -61,6 +61,13 @@ impl PcieEcam {
             .unwrap_or_default()
     }
 
+    /// Function-level MSI-X control for the second display's virtio-gpu.
+    pub fn second_display_msix_control(&self) -> MsixFunctionControl {
+        self.function_at(SECOND_DISPLAY_BDF)
+            .and_then(Function::msix_control)
+            .unwrap_or_default()
+    }
+
     /// Function-level MSI-X control for the virtio-console endpoint.
     pub fn virtio_console_msix_control(&self) -> MsixFunctionControl {
         self.function_at(VIRTIO_CONSOLE_BDF)

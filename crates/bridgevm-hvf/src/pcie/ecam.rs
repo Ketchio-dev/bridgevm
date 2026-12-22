@@ -20,6 +20,7 @@ pub struct PcieEcamConfig {
     pub virtio_blk_present: bool,
     pub virtio_net_present: bool,
     pub virtio_gpu_present: bool,
+    pub second_display_present: bool,
     pub virtio_console_present: bool,
     pub virtio_gpu_pci_device_id: u16,
     pub virtio_gpu_3d_enabled: bool,
@@ -55,6 +56,7 @@ impl Default for PcieEcamConfig {
             virtio_blk_present: true,
             virtio_net_present: false,
             virtio_gpu_present: false,
+            second_display_present: false,
             virtio_console_present: false,
             virtio_gpu_pci_device_id: VIRTIO_GPU_DEVICE_ID,
             virtio_gpu_3d_enabled: false,
@@ -98,6 +100,12 @@ impl PcieEcam {
                 host_visible_bar_size,
                 config.virtio_gpu_pci_device_id,
             ));
+        }
+        if config.second_display_present {
+            functions.push(Function {
+                bdf: SECOND_DISPLAY_BDF,
+                ..Function::virtio_gpu(None, VIRTIO_GPU_DEVICE_ID)
+            });
         }
         if config.virtio_console_present {
             functions.push(Function::virtio_console());

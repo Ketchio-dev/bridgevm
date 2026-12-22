@@ -23,6 +23,7 @@ fn surfaces() -> DeviceSurfaces {
         data_disks: Vec::new(),
         suspend_state: None,
         rollback_dir: None,
+        second_display: false,
         host_diagnostic_stop: false,
     }
 }
@@ -36,6 +37,9 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
         values(&surfaces, "BRIDGEVM_DATA_DISKS"),
         ["/a b.raw\n/c.raw"]
     );
+    assert!(values(&surfaces, "BRIDGEVM_SECOND_DISPLAY").is_empty());
+    surfaces.second_display = true;
+    assert_eq!(values(&surfaces, "BRIDGEVM_SECOND_DISPLAY"), ["1"]);
     assert!(values(&surfaces, "BRIDGEVM_SUSPEND_STATE").is_empty());
     surfaces.suspend_state = Some("/vm/suspend.state".into());
     surfaces.rollback_dir = Some("/vm/rollback".into());

@@ -92,6 +92,11 @@ impl LiveInputController {
                 }
                 Ok(false)
             }
+            LiveInputCommand::ResizeSecond(width, height) => {
+                let changed = platform.request_second_display_resolution(*width, *height);
+                println!("live input accepted: resize2={width}x{height} changed={changed}");
+                Ok(false)
+            }
             LiveInputCommand::Snapshot(label) => {
                 crate::ramfb_dump::print_checkpoint_for_platform(label, platform, mem);
                 println!("live input accepted: snapshot={label:?}");

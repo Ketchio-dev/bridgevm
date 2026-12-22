@@ -17,6 +17,18 @@ foreach ($verb in $cases.Keys) {
         }
     }
 }
+# `2.`: the second display's part of the whole desktop, here 1600x1000 right of (and 100 below) a 1280x800 primary.
+[BridgeVM.BvUnicodeInput]::SecondPlace = [Func[int[]]] { , [int[]](1280, 100, 1600, 1000, 0, 0, 2880, 1100) }
+foreach ($case in @(@('0x0', 1281, 101), @('32767x32767', 2879, 1099), @('16384x0', 2079, 101))) {
+    $event = [BridgeVM.BvUnicodeInput]::BuildPointer('2.move:' + $case[0])[0]
+    $x = [Math]::Floor($event.Data.Mouse.X * 2880 / 65536); $y = [Math]::Floor($event.Data.Mouse.Y * 1100 / 65536)
+    if ($event.Data.Mouse.Flags -ne 0xC001 -or $x -ne $case[1] -or $y -ne $case[2]) { throw "second display $($case[0]): $x,$y" }
+}
+$events = [BridgeVM.BvUnicodeInput]::BuildPointer('2.scroll:-3@0x0')
+if ($events[0].Data.Mouse.Flags -ne 0xC001 -or $events[1].Data.Mouse.Flags -ne 0x0800) { throw 'second display scroll' }
+[BridgeVM.BvUnicodeInput]::SecondPlace = [Func[int[]]] { $null }
+$blocked = $false; try { [void][BridgeVM.BvUnicodeInput]::BuildPointer('2.move:0x0') } catch { $blocked = $true }
+if (-not $blocked) { throw 'a pointer for a display that is not there was accepted' }
 $previous = -1
 foreach ($coordinate in 0..32767) {
     $event = [BridgeVM.BvUnicodeInput]::BuildPointer(('move:{0}x{0}' -f $coordinate))[0]

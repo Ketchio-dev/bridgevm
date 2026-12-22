@@ -64,6 +64,7 @@ pub struct VirtPlatform {
     pub(crate) pci_boot_media: Option<VirtioPciBlock>,
     pub(crate) virtio_net: Option<VirtioPciNet<PlatformNetBackend>>,
     pub(crate) virtio_gpu: Option<VirtioPciGpu>,
+    pub(crate) second_display: Option<VirtioPciGpu>,
     pub(crate) virtio_console: Option<VirtioPciConsole>,
     pub(crate) tpm_tis: Option<TpmTis>,
     pub(crate) tpm_ppi: Option<TpmPpi>,
@@ -205,6 +206,10 @@ impl VirtPlatform {
                 VirtioPciNet::new(make_virtio_net_backend(config.devices.virtio_net_backend))
             }),
             virtio_gpu,
+            second_display: config
+                .devices
+                .second_display_present
+                .then(make_second_display),
             virtio_console: config
                 .devices
                 .virtio_console_present
@@ -290,6 +295,9 @@ impl VirtPlatform {
         if let Some(dev) = self.virtio_gpu.as_mut() {
             dev.reset_runtime_state();
         }
+        if let Some(dev) = self.second_display.as_mut() {
+            dev.reset_runtime_state();
+        }
         if let Some(dev) = self.virtio_console.as_mut() {
             dev.reset_runtime_state();
         }
@@ -335,6 +343,7 @@ pub(crate) fn pcie_config(
         virtio_blk_present: devices.virtio_boot_media_present,
         virtio_net_present: devices.virtio_net_present,
         virtio_gpu_present: devices.virtio_gpu_present,
+        second_display_present: devices.second_display_present,
         virtio_console_present: devices.virtio_console_present,
         virtio_gpu_pci_device_id: devices.virtio_gpu_pci_device_id,
         virtio_gpu_3d_enabled: virtio_gpu.is_some_and(VirtioPciGpu::has_3d_backend),

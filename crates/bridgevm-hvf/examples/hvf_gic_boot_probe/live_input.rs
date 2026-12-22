@@ -51,6 +51,8 @@ enum LiveInputCommand {
         height: u32,
         scale: Option<u32>,
     },
+    /// The second display's size; the app asks the agent for the mode (DISPLAY2).
+    ResizeSecond(u32, u32),
     Snapshot(String),
     /// A disc image for the drive, or none to take the disc out.
     Disc(Option<PathBuf>),
@@ -85,6 +87,7 @@ impl std::fmt::Debug for LiveInputCommand {
                 .field("height", height)
                 .field("scale", scale)
                 .finish(),
+            Self::ResizeSecond(width, height) => f.debug_tuple("ResizeSecond").field(width).field(height).finish(),
             Self::Snapshot(label) => f.debug_tuple("Snapshot").field(label).finish(),
             Self::Disc(path) => f.debug_tuple("Disc").field(path).finish(),
             Self::PowerButton => f.write_str("PowerButton"),
@@ -220,6 +223,12 @@ impl LiveInputController {
                     return;
                 }
             }
+        } else if let Some(value) = line.strip_prefix("RESIZE2 ") {
+            let Some((width, height, None)) = parse_resize(value) else {
+                eprintln!("live input rejected: kind=resize2 parse_error");
+                return;
+            };
+            LiveInputCommand::ResizeSecond(width, height)
         } else if let Some(value) = line.strip_prefix("SNAPSHOT ") {
             let label = value.trim();
             if label.is_empty() {

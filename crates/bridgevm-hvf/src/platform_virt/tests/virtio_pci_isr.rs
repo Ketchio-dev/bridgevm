@@ -14,6 +14,7 @@ fn platform_with_bar4(bdf: (u8, u8, u8)) -> (VirtPlatform, FlatGuestRam) {
     let mut platform = platform_with_devices(VirtPlatformDeviceConfig {
         virtio_net_present: true,
         virtio_gpu_present: true,
+        second_display_present: true,
         virtio_console_present: true,
         ..VirtPlatformDeviceConfig::default()
     });
@@ -68,4 +69,37 @@ fn gpu_isr_reports_and_acknowledges_a_config_change() {
     let ack = MmioOp::Write { size: 1, value: 2 };
     assert_eq!(isr(&mut platform, &mut mem, ack), MmioOutcome::WriteAck);
     assert_eq!(platform.virtio_gpu_stats().unwrap().interrupt_status, 0);
+}
+
+#[test]
+fn the_second_display_has_its_own_size_interrupt_and_monitor() {
+    let (mut platform, mut mem) = platform_with_bar4(pcie::SECOND_DISPLAY_BDF);
+    assert!(platform.request_second_display_resolution(1600, 1000));
+    assert_eq!(
+        isr(&mut platform, &mut mem, MmioOp::Read { size: 1 }),
+        MmioOutcome::ReadValue(2)
+    );
+    assert_ne!(platform.virtio_gpu_resolution(), Some((1600, 1000)));
+    // Windows and the agent tell the monitors apart by the EDID's product, BVM0001 and BVM0002.
+    let edid = |gpu: &Option<crate::virtio_gpu::VirtioPciGpu>| {
+        let mut out = Vec::new();
+        gpu.as_ref().unwrap().gpu.response_edid_into(None, &mut out);
+        out[32..160].to_vec()
+    };
+    for (gpu, product) in [(&platform.virtio_gpu, 1), (&platform.second_display, 2)] {
+        let edid = edid(gpu);
+        assert_eq!(edid[10..12], [product, 0]);
+        assert_eq!(
+            edid.iter().fold(0u8, |sum, byte| sum.wrapping_add(*byte)),
+            0
+        );
+    }
+    // A resume gets its size back.
+    let state = platform.snapshot_state();
+    let (mut again, _) = platform_with_bar4(pcie::SECOND_DISPLAY_BDF);
+    again.restore_state(&state);
+    assert_eq!(
+        again.second_display.unwrap().display_resolution(),
+        (1600, 1000)
+    );
 }

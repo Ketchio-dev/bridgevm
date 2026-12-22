@@ -59,6 +59,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     if let Some(directory) = &surfaces.rollback_dir {
         env.push(("BRIDGEVM_ROLLBACK_DIR", directory.display().to_string()));
     }
+    if surfaces.second_display {
+        env.push(("BRIDGEVM_SECOND_DISPLAY", "1".to_string()));
+    }
     if let Some(update) = &surfaces.agent_update {
         let marker = update.marker.display().to_string();
         env.push((

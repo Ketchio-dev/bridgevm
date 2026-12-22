@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 namespace BridgeVM {
     public static partial class BvUnicodeInput {
@@ -13,6 +14,12 @@ namespace BridgeVM {
         // a held Ctrl+Left's Ctrl down and the action keeps its event count.
         private static Input[] BuildPointer(string command, List<string> actions) {
             if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
+            // `2.` in front: the place is on the second display.
+            if (command.StartsWith("2.", StringComparison.Ordinal)) {
+                int[] at = SecondPlace();
+                if (at == null) throw new ArgumentException("pointer-input-display");
+                return OnDisplay(BuildPointer(command.Substring(2), actions), at);
+            }
             string[] fields = command.Split(':');
             if (fields.Length == 3) {
                 // Modifiers held for this one action: w Win, c Ctrl, a Alt, s Shift, each at most once and in the
@@ -87,6 +94,25 @@ namespace BridgeVM {
             }
             return new Input[] { MouseEvent(x, y, down), MouseEvent(x, y, up) };
         }
+        // The second display's x, y, width, height and the whole desktop's, in pixels; a test puts its own here.
+        public static Func<int[]> SecondPlace = SecondDisplay.Place;
+        // MOUSEEVENTF_VIRTUALDESK 0x4000: 0-65535 spans every display instead of the primary one.
+        private static Input[] OnDisplay(Input[] inputs, int[] at) {
+            for (int i = 0; i < inputs.Length; i++) {
+                if (inputs[i].Type != 0 || (inputs[i].Data.Mouse.Flags & 0x8000) == 0) continue;
+                inputs[i].Data.Mouse.X = Spanned(inputs[i].Data.Mouse.X, at[0] - at[4], at[2], at[6]);
+                inputs[i].Data.Mouse.Y = Spanned(inputs[i].Data.Mouse.Y, at[1] - at[5], at[3], at[7]);
+                inputs[i].Data.Mouse.Flags |= 0x4000;
+            }
+            return inputs;
+        }
+        // The middle of that pixel: at its edge Windows lands one short.
+        private static int Spanned(int value, int start, int size, int desktop) {
+            long pixel = start + (long)value * (size - 1) / 65535;
+            // Windows puts the first column beside the primary display on that display.
+            if (pixel == start && start > 0) pixel++;
+            return (int)((2 * pixel + 1) * 32768 / desktop);
+        }
         private static bool Coordinate(string value, out int normalized) {
             normalized = 0;
             int coordinate;
@@ -120,6 +146,119 @@ namespace BridgeVM {
             input.Data.Mouse.X = x; input.Data.Mouse.Y = y;
             input.Data.Mouse.Flags = flags;
             return input;
+        }
+    }
+
+    // The second virtio-gpu's monitor, by its EDID (BVM0002, virtio_gpu/display/edid.rs). DISPLAY_DEVICEW is 840
+    // bytes (name at 4, StateFlags 324, DeviceID 328), DEVMODEW 220 (position 76/80, width/height 172/176).
+    public static class SecondDisplay {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string device, int index, byte[] found, int flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int index, byte[] mode);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string device, byte[] mode, IntPtr window, int flags, IntPtr param);
+        [DllImport("user32.dll")] static extern int QueryDisplayConfig(int flags, ref int paths, byte[] path, ref int modes, byte[] mode, IntPtr topology);
+        [DllImport("user32.dll")] static extern int SetDisplayConfig(int paths, byte[] path, int modes, byte[] mode, int flags);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        static string name;
+        static int found;
+
+        static byte[] Device(string device, int index) {
+            byte[] result = new byte[840];
+            result[0] = 0x48; result[1] = 0x03;
+            return EnumDisplayDevicesW(device, index, result, 0) ? result : null;
+        }
+        static string Text(byte[] bytes, int offset, int length) {
+            return System.Text.Encoding.Unicode.GetString(bytes, offset, length).Split((char)0)[0];
+        }
+        static byte[] Mode(string device, int index) {
+            byte[] mode = new byte[220];
+            mode[68] = 220;
+            return EnumDisplaySettingsW(device, index, mode) ? mode : null;
+        }
+        // \\.\DISPLAYn, looked up again after a second: a pointer move should not walk the devices each time.
+        static string Name() {
+            if (name != null && unchecked(Environment.TickCount - found) < 1000) return name;
+            name = null;
+            byte[] adapter;
+            for (int i = 0; name == null && (adapter = Device(null, i)) != null; i++) {
+                byte[] monitor = Device(Text(adapter, 4, 64), 0);
+                if (monitor != null && Text(monitor, 328, 256).Contains("BVM0002")) name = Text(adapter, 4, 64);
+            }
+            found = Environment.TickCount;
+            return name;
+        }
+        public static int[] Place() {
+            string device = Name();
+            byte[] mode = device == null ? null : Mode(device, -1);
+            if (mode == null || BitConverter.ToInt32(mode, 172) == 0) return null;
+            // SM_XVIRTUALSCREEN 76, Y 77, CX 78, CY 79.
+            return new int[] { BitConverter.ToInt32(mode, 76), BitConverter.ToInt32(mode, 80), BitConverter.ToInt32(mode, 172), BitConverter.ToInt32(mode, 176),
+                GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79) };
+        }
+        static int Side(byte[] mode, int offset) { return mode == null ? 0 : BitConverter.ToInt32(mode, offset); }
+        static string Size(string device) {
+            byte[] mode = Mode(device, -1);
+            return Side(mode, 172) + "x" + Side(mode, 176);
+        }
+        static void Put(byte[] mode, int offset, int value) { BitConverter.GetBytes(value).CopyTo(mode, offset); }
+
+        // DISPLAYMODE while there is a second display. The first one becomes the primary at 0,0 with the second on
+        // its right, and any other (Windows' basic display) leaves the desktop; once so, only the size changes and
+        // the second stays where the user puts it.
+        public static string SetFirstMode(int width, int height) {
+            string second = Name(), first = null, primary = "none";
+            List<string> others = new List<string>();
+            byte[] adapter;
+            for (int i = 0; (adapter = Device(null, i)) != null; i++) {
+                string device = Text(adapter, 4, 64);
+                int flags = BitConverter.ToInt32(adapter, 324);
+                if ((flags & 4) != 0) primary = device;
+                if (device == second) continue;
+                if (first == null && Text(adapter, 328, 256).Contains("VEN_1AF4&DEV_1050")) first = device;
+                else if ((flags & 1) != 0) others.Add(device);
+            }
+            if (first == null) return "BVDISPLAY target=" + width + "x" + height + " virtio=none result=none";
+            string before = Size(first), layout = "none";
+            byte[] mode = Mode(first, -1), place = Mode(second, -1);
+            if (mode != null && place != null && (others.Count > 0 || primary != first)) {
+                Put(mode, 72, 0x20); Put(mode, 76, 0); Put(mode, 80, 0);
+                Put(place, 72, 0x20); Put(place, 76, Side(mode, 172)); Put(place, 80, 0);
+                // UPDATEREGISTRY | NORESET, with SET_PRIMARY for the first; the last call applies them together.
+                layout = "" + ChangeDisplaySettingsExW(first, mode, IntPtr.Zero, 0x10000011, IntPtr.Zero);
+                layout += "/" + ChangeDisplaySettingsExW(second, place, IntPtr.Zero, 0x10000001, IntPtr.Zero);
+                foreach (string other in others) {
+                    byte[] none = new byte[220];
+                    none[68] = 220; Put(none, 72, 0x180020);
+                    ChangeDisplaySettingsExW(other, none, IntPtr.Zero, 0x10000001, IntPtr.Zero);
+                }
+                layout += "/" + ChangeDisplaySettingsExW(null, null, IntPtr.Zero, 0, IntPtr.Zero);
+            }
+            string result = SetSize(first, width, height);
+            return "BVDISPLAY target=" + width + "x" + height + " virtio=found before=" + before + " after=" + Size(first) +
+                " primary=" + first + " layout=" + layout + " second=" + second + " result=" + result;
+        }
+        public static string SetMode(int width, int height) {
+            string result = SetSize(Name(), width, height);
+            int[] at = Place();
+            return "BVDISPLAY2 target=" + width + "x" + height + " result=" + result + " at=" +
+                (at == null ? "none" : at[0] + "," + at[1] + "," + at[2] + "x" + at[3]);
+        }
+        // Until Windows lists the size, have it read the modes again, for up to 10 s.
+        static string SetSize(string device, int width, int height) {
+            string result = "none";
+            DateTime end = DateTime.Now.AddSeconds(10);
+            while (device != null) {
+                byte[] mode, wanted = null;
+                for (int i = 0; wanted == null && (mode = Mode(device, i)) != null; i++)
+                    if (Side(mode, 172) == width && Side(mode, 176) == height) wanted = mode;
+                if (wanted != null) Put(wanted, 72, 0x180000); // width and height; the position stays
+                result = wanted == null ? "not_listed" : "" + ChangeDisplaySettingsExW(device, wanted, IntPtr.Zero, 1, IntPtr.Zero);
+                if (result == "0" || DateTime.Now > end) break;
+                int paths = 16, modes = 32;
+                byte[] path = new byte[paths * 72], all = new byte[modes * 64];
+                if (QueryDisplayConfig(2, ref paths, path, ref modes, all, IntPtr.Zero) == 0) SetDisplayConfig(paths, path, modes, all, 0x80 | 0x20 | 0x400 | 0x1000);
+                System.Threading.Thread.Sleep(400);
+            }
+            return result;
         }
     }
 }
