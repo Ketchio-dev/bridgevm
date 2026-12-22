@@ -11,13 +11,14 @@ final class HvfWindowsSnapshotModel: ObservableObject {
     struct Confirmation {
         let operation: Operation
         let label: String
+        var live = false
         let run: Run
 
         var title: String {
             operation == .restore ? "Restore “\(label)”?" : "Delete “\(label)”?"
         }
         var message: String {
-            operation == .restore ? "Restoring “\(label)” discards all disk changes made since this snapshot." : "This permanently deletes the snapshot “\(label)” and preserves the current VM disk."
+            operation == .restore ? "Restoring “\(label)” discards all disk changes made since this snapshot." + (live ? " The next start continues Windows as it was then." : "") : "This permanently deletes the snapshot “\(label)” and preserves the current VM disk."
         }
         var action: String { operation == .restore ? "Restore" : "Delete" }
     }
@@ -34,13 +35,13 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         start(.create, run)
     }
 
-    func confirmation(for operation: Operation, snapshotDate: Date?, label: String? = nil, run: @escaping Run) -> Confirmation? {
+    func confirmation(for operation: Operation, snapshotDate: Date?, label: String? = nil, live: Bool = false, run: @escaping Run) -> Confirmation? {
         guard !busy else { return nil }
         guard let snapshotDate else {
             status = Self.noSnapshot; failed = true
             return nil
         }
-        return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), run: run)
+        return Confirmation(operation: operation, label: label ?? Self.dateText(snapshotDate), live: live, run: run)
     }
 
     func clearResult() {
@@ -103,6 +104,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         switch failure {
         case .notStopped?:
             return "Shut down the VM and wait for other operations to finish before \(action)."
+        case .live?:
+            return text
         case .suspended?:
             return HvfSuspend.resumeFirst
         case .settingsUnsaved?:

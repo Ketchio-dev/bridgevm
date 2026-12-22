@@ -137,6 +137,8 @@ pub(super) fn stream_and_sync(
     }
     // A seek alone does not extend the file: a trailing hole needs the length set.
     output.set_len(total)?;
+    // Like a clone: a saved VM state names its disk by length and this time.
+    output.set_modified(input.metadata()?.modified()?)?;
     output.sync_all()?;
     Ok(total)
 }
@@ -149,7 +151,7 @@ pub(super) fn stream_and_sync(
 /// write. None means "fall back to copying" -- a non-APFS volume, a
 /// cross-volume destination, or any other refusal from the kernel.
 #[cfg(target_os = "macos")]
-pub(super) fn clone_file(src: &Path, dst: &Path) -> Option<()> {
+pub fn clone_file(src: &Path, dst: &Path) -> Option<()> {
     use std::os::unix::ffi::OsStrExt;
     let c_src = std::ffi::CString::new(src.as_os_str().as_bytes()).ok()?;
     let c_dst = std::ffi::CString::new(dst.as_os_str().as_bytes()).ok()?;
@@ -161,7 +163,7 @@ pub(super) fn clone_file(src: &Path, dst: &Path) -> Option<()> {
 
 /// No copy-on-write clone off macOS; callers fall back to copying.
 #[cfg(not(target_os = "macos"))]
-pub(super) fn clone_file(_src: &Path, _dst: &Path) -> Option<()> {
+pub fn clone_file(_src: &Path, _dst: &Path) -> Option<()> {
     None
 }
 

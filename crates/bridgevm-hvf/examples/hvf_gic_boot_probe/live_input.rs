@@ -64,6 +64,9 @@ enum LiveInputCommand {
     Pause(bool),
     /// Save the VM to its suspend file and end (`take_host_suspend`, suspend.rs).
     Suspend,
+    /// Save the running VM and copies of its disk and UEFI variables into this
+    /// directory, then run on (`take_host_save`, suspend.rs).
+    Save(PathBuf),
 }
 
 impl std::fmt::Debug for LiveInputCommand {
@@ -88,6 +91,7 @@ impl std::fmt::Debug for LiveInputCommand {
             Self::Reset => f.write_str("Reset"),
             Self::Pause(paused) => f.debug_tuple("Pause").field(paused).finish(),
             Self::Suspend => f.write_str("Suspend"),
+            Self::Save(path) => f.debug_tuple("Save").field(path).finish(),
         }
     }
 }
@@ -107,7 +111,7 @@ impl LiveInputCommand {
 
     /// Taken by the run loop, never applied to a device.
     fn is_run_control(&self) -> bool {
-        matches!(self, Self::Reset | Self::Pause(_) | Self::Suspend)
+        matches!(self, Self::Reset | Self::Pause(_) | Self::Suspend | Self::Save(_))
     }
 
     /// Lines for the VMM itself that must not wait behind guest input.
@@ -223,6 +227,8 @@ impl LiveInputController {
                 return;
             }
             LiveInputCommand::Snapshot(label.to_string())
+        } else if let Some(directory) = line.strip_prefix("SAVE ") {
+            LiveInputCommand::Save(directory.into())
         } else if let Some(path) = line.strip_prefix("DISC insert ") {
             LiveInputCommand::Disc(Some(path.into()))
         } else if let Some(command) = LiveInputCommand::host_control(line.as_bytes()) {

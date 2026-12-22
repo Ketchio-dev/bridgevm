@@ -96,10 +96,17 @@ fn create_stopped(
 /// The app reserves a destination in this exact store before calling the
 /// helper. Native export destinations are outside the source VM's bundle.
 fn store_reservation(destination: &Path, disk: &Path, vars: &Path) -> Option<(u64, u64)> {
-    let bundle = disk.parent()?.parent()?;
-    if disk == bundle.join("disks/hvf-target.raw")
-        && vars == bundle.join("metadata/hvf-vars.fd")
-        && destination.parent() == Some(bundle.join("metadata/snapshots").as_path())
+    let bundle = destination.parent()?.parent()?.parent()?;
+    let own = ["disks/hvf-target.raw", "metadata/hvf-vars.fd"];
+    // The copies a running VM left for its snapshot (the app's HvfLiveSnapshot).
+    let live = [
+        "metadata/live-snapshot/disk.raw",
+        "metadata/live-snapshot/vars.fd",
+    ];
+    if [own, live].contains(&[
+        disk.strip_prefix(bundle).ok()?.to_str()?,
+        vars.strip_prefix(bundle).ok()?.to_str()?,
+    ]) && destination.parent() == Some(bundle.join("metadata/snapshots").as_path())
         && present_directory(destination).ok() == Some(true)
         && empty(destination)
     {

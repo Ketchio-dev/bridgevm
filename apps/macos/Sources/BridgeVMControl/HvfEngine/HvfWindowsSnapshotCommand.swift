@@ -16,6 +16,8 @@ enum HvfWindowsSnapshotCommand {
         case snapshotGone
         /// The disk belongs to a suspended Windows.
         case suspended
+        /// A snapshot of the running Windows failed; the description is the sentence to show.
+        case live
     }
 
     static func notStopped() -> NSError {
@@ -118,8 +120,7 @@ enum HvfWindowsSnapshotCommand {
                 try await checkAdmission()
                 return nameCreated(created)
             }
-            try restore(plan: plan, arguments: arguments)
-            return nil
+            return try restore(plan: plan, arguments: arguments)
         }.value
     }
 
@@ -128,15 +129,18 @@ enum HvfWindowsSnapshotCommand {
     /// per session: forgetting that attempt updates them at the next start. It may have none at all (taken
     /// before they were installed): forgetting that the replaced one had them attaches their drive at the
     /// next start and says they are missing if no agent comes; one that has them notes it again at its start.
-    static func restore(plan: Plan, arguments: [String]) throws {
+    /// Returns what to tell the user about a restore that worked.
+    static func restore(plan: Plan, arguments: [String]) throws -> String? {
         _ = try invoke(plan.executable, arguments)
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("metadata/agent-update.json"))
         try? FileManager.default.removeItem(at: plan.bundle.appendingPathComponent("logs/hvf/" + VMLibrary.agentSeenMarkerName))
+        return HvfLiveSnapshot.restoreMemory(snapshot: plan.snapshot, bundle: plan.bundle)
     }
 
     /// Shared by the session and native CLI: mkdir claims an empty destination exclusively.
     /// The helper accepts it and publishes with rename; a competing creator must choose a sibling.
-    static func create(plan: Plan, arguments: [String]) throws -> Plan {
+    /// `bundle` is the VM's folder when the plan's media are copies elsewhere (HvfLiveSnapshot).
+    static func create(plan: Plan, bundle: URL? = nil, arguments: [String]) throws -> Plan {
         let parent = plan.snapshot.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         guard canonical(parent), regularDirectory(parent) else {
@@ -147,7 +151,7 @@ enum HvfWindowsSnapshotCommand {
             guard errno == EEXIST else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             var occupied = Set(try FileManager.default.contentsOfDirectory(atPath: parent.path))
             occupied.insert(claimed.snapshot.lastPathComponent)
-            claimed.snapshot = HvfWindowsSnapshotStore.nextURL(bundle: plan.bundle,
+            claimed.snapshot = HvfWindowsSnapshotStore.nextURL(bundle: bundle ?? plan.bundle,
                 now: HvfWindowsSnapshotStore.timestamp(plan.snapshot.lastPathComponent) ?? Date(), occupied: occupied)
         }
         // Remove only an empty failed reservation, never a published snapshot or unexpected data.

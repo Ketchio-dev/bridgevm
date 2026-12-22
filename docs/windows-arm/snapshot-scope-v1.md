@@ -23,6 +23,25 @@ This is the owner decision for V1 criterion B5. The product promise must call
 this “Snapshot” or “Powered-off snapshot”, not “Save state” or “Suspend”, which
 would imply live execution state.
 
+## Snapshots of a running Windows (December 22, 2026)
+
+The operator asked for every Parallels feature after this decision, so the app
+can now also create a snapshot while Windows runs. The V1 criterion above and
+its evidence are about powered-off snapshots and have not changed; this is not
+yet release-verified.
+
+- `SAVE <folder>` on `input.ctl` stops every vCPU, finishes and flushes disk
+  writes, saves the VM as Suspend does, clones the disk and UEFI variables, and
+  lets Windows run on. All of it is one moment.
+- The clones become a normal snapshot with the same manifest and hashes. The
+  memory (`.state`) and the TPM's volatile state (`.tpm`) are files beside it.
+- Restore puts back the disk and variables first and the memory last. The next
+  start continues Windows. If the memory can't be put back or used, the disk
+  is still one that starts as after a power loss.
+- Not available with 3D graphics, with data disks, while the Guest Tools drive
+  is attached, or on a drive that can't clone files. Restore still needs
+  Windows shut down.
+
 ## Why this boundary
 
 The repository has two different mechanisms that must not be conflated.

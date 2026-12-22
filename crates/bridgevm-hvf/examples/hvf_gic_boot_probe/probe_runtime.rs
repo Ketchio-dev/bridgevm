@@ -434,6 +434,7 @@ struct BootGeneration {
     requested_system_reset: bool,
     pause_requested: bool,
     suspend_requested: bool,
+    save_requested: Option<PathBuf>,
     cpu0_offset_version: u64,
 }
 

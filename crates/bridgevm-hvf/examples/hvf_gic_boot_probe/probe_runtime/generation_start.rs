@@ -82,6 +82,7 @@ impl BootGeneration {
             requested_system_reset: false,
             pause_requested: false,
             suspend_requested: false,
+            save_requested: None,
             cpu0_offset_version: 0,
         }
     }

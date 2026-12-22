@@ -6,6 +6,8 @@ enum HvfWindowsSnapshotStore {
         let url: URL
         let date: Date
         let name: String?
+        /// Taken while Windows ran, so a restore continues it.
+        var live = false
         var id: String { url.lastPathComponent }
         var label: String {
             let dateText = HvfWindowsSnapshotModel.dateText(date)
@@ -33,7 +35,8 @@ enum HvfWindowsSnapshotStore {
             let sidecar = nameFile(url)
             let name = (HvfWindowsSnapshotCommand.regularFile(sidecar)
                 ? try? String(contentsOf: sidecar, encoding: .utf8) : nil)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return Entry(url: url, date: date, name: name?.isEmpty == false ? name : nil)
+            return Entry(url: url, date: date, name: name?.isEmpty == false ? name : nil,
+                         live: HvfWindowsSnapshotCommand.regularFile(HvfLiveSnapshot.stateFile(url)))
         }.sorted { $0.date == $1.date ? $0.id > $1.id : $0.date > $1.date }
     }
 
@@ -57,7 +60,8 @@ enum HvfWindowsSnapshotStore {
         var date = now
         while true {
             let name = formatter.string(from: date) + ".snapshot"
-            if !occupied.contains(name), !occupied.contains(name + ".name"), !occupied.contains(".\(name).staging") {
+            if !occupied.contains(name), !occupied.contains(name + ".name"), !occupied.contains(name + ".state"),
+               !occupied.contains(name + ".tpm"), !occupied.contains(".\(name).staging") {
                 return directory(bundle: bundle).appendingPathComponent(name)
             }
             date = date.addingTimeInterval(1)
@@ -84,7 +88,7 @@ enum HvfWindowsSnapshotStore {
     static func delete(_ target: URL, bundle: URL) throws {
         let target = try validatedTarget(target, bundle: bundle)
         try FileManager.default.removeItem(at: target)
-        let sidecar = nameFile(target)
-        if HvfWindowsSnapshotCommand.regularFile(sidecar) { try? FileManager.default.removeItem(at: sidecar) }
+        for sidecar in [nameFile(target), HvfLiveSnapshot.stateFile(target), HvfLiveSnapshot.tpmFile(target)]
+        where HvfWindowsSnapshotCommand.regularFile(sidecar) { try? FileManager.default.removeItem(at: sidecar) }
     }
 }

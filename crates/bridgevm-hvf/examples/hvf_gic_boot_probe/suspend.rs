@@ -101,7 +101,6 @@ pub(crate) unsafe fn save(
     platform: &mut VirtPlatform,
     ram: &mut MappedRam,
 ) -> io::Result<()> {
-    let started = Instant::now();
     if let Some(reason) = unsupported(platform, &config.media) {
         return Err(io::Error::other(reason));
     }
@@ -132,13 +131,46 @@ pub(crate) unsafe fn save(
     // SAFETY: the vCPUs are stopped and the caller holds the platform, whose
     // lock every device thread takes to touch guest RAM.
     let bytes = std::slice::from_raw_parts(ram.ptr, ram.len);
-    saved.save(path, bytes)?;
-    println!(
-        "BVSUSPEND saved ms={} path={}",
-        started.elapsed().as_millis(),
-        path.display()
-    );
-    Ok(())
+    saved.save(path, bytes)
+}
+
+/// For a snapshot of the running VM, whose vCPUs are all stopped: `save` its
+/// state (which makes the disks durable), then clone the disk and the UEFI
+/// variables beside it. The clones keep the length and modification time the
+/// state names, so restored they are the disks it continues on. On an error
+/// nothing is left behind.
+pub(crate) fn copy_disks(
+    media: &VirtBootMediaConfig,
+    directory: &Path,
+    save: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    if !media.data_disks.is_empty() || media.nvme_target.is_some() {
+        // A snapshot holds one disk; Windows' memory would not fit the others.
+        return Err(io::Error::other("the VM has data disks"));
+    }
+    let disk = media
+        .nvme_disk
+        .as_ref()
+        .ok_or_else(|| io::Error::other("the VM has no disk"))?;
+    std::fs::create_dir_all(directory)?;
+    let copies = [
+        (disk.path.as_path(), directory.join("disk.raw")),
+        (media.flash_vars.path.as_path(), directory.join("vars.fd")),
+    ];
+    let result = save().and_then(|()| {
+        copies.iter().try_for_each(|(from, to)| {
+            // Only a clone is quick enough to wait for with the VM stopped.
+            bridgevm_hvf::snapshot_pair::clone_file(from, to)
+                .ok_or_else(|| io::Error::other("the VM's drive can't clone files"))
+        })
+    });
+    if result.is_err() {
+        for (_, copy) in &copies {
+            let _ = std::fs::remove_file(copy);
+        }
+        let _ = std::fs::remove_file(directory.join("suspend.state"));
+    }
+    result
 }
 
 /// A loaded suspend file whose vCPUs still have to be set.
@@ -182,7 +214,11 @@ pub(crate) fn load(
         ));
     }
     file.read_ram(ram)?;
-    platform.restore_state(&file.state.devices);
+    // The devices assert that they know their part. A snapshot of a running VM
+    // can be older than this BridgeVM: refuse it instead of dying.
+    let devices = std::panic::AssertUnwindSafe(|| platform.restore_state(&file.state.devices));
+    std::panic::catch_unwind(devices)
+        .map_err(|_| io::Error::other("another version of BridgeVM saved the VM"))?;
     Ok(Some(Resume {
         path,
         state: file.state,
@@ -267,3 +303,7 @@ impl Resume {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "suspend_tests.rs"]
+mod tests;
