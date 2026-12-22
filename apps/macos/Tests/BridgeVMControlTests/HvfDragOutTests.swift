@@ -36,13 +36,14 @@ final class HvfDragOutTests: XCTestCase {
         XCTAssertEqual(offer.items.map(\.name), ["Photos", "é.txt"])
         XCTAssertEqual(offer.items.map(\.type), [.folder, .plainText])
         let out = fixture.root.appendingPathComponent("é.txt"), folder = fixture.root.appendingPathComponent("Photos")
-        let landed = expectation(description: "both items"); landed.expectedFulfillmentCount = 2
-        offer.deliver(offer.items[1], to: out) { XCTAssertNil($0); landed.fulfill() }
+        var landed = 0
+        offer.deliver(offer.items[1], to: out) { XCTAssertNil($0); landed += 1 }
         XCTAssertFalse(files.fileExists(atPath: out.path), "its bytes are still coming")
         try Data("hello".utf8).write(to: first.folder.appendingPathComponent("1/é.txt"))
         session.dragOutReported("BVAGENT DRAGOUT done \(first.id) files=2 bytes=5 t=1")
-        offer.deliver(offer.items[0], to: folder) { XCTAssertNil($0); landed.fulfill() }
-        await fulfillment(of: [landed], timeout: 5)
+        offer.deliver(offer.items[0], to: folder) { XCTAssertNil($0); landed += 1 }
+        for _ in 0..<500 where landed < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(landed, 2)
         XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "hello")
         XCTAssertTrue(files.fileExists(atPath: folder.path))
         XCTAssertFalse(files.fileExists(atPath: first.folder.path))
@@ -57,10 +58,12 @@ final class HvfDragOutTests: XCTestCase {
         // A copy that fails after the drop tells Finder and the user; a drag without files says nothing.
         let third = try ask(session)
         session.dragOutReported("BVAGENT DRAGOUT offered \(third.id) items=2 files=2 bytes=5")
-        let refused = expectation(description: "refused"), failing = try XCTUnwrap(third.offer())
-        failing.deliver(failing.items[1], to: out) { XCTAssertNotNil($0); refused.fulfill() }
+        var refused = false
+        let failing = try XCTUnwrap(third.offer())
+        failing.deliver(failing.items[1], to: out) { XCTAssertNotNil($0); refused = true }
         session.dragOutReported("BVAGENT DRAGOUT failed \(third.id) low-space")
-        await fulfillment(of: [refused], timeout: 5)
+        for _ in 0..<500 where !refused { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(refused)
         XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"))
         session.dragOutNotice = nil
         let fourth = try ask(session)
