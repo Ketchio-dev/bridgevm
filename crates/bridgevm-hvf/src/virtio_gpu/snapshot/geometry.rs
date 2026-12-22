@@ -18,11 +18,7 @@ pub(super) fn restore_geometry(input: &mut StateReader<'_>, gpu: &mut VirtioGpu,
     } else {
         (width, height)
     };
-    assert_eq!(
-        (requested_width, requested_height),
-        (gpu.requested_width, gpu.requested_height),
-        "virtio-gpu resolution mismatch on restore"
-    );
+    // The size the window had then, whatever size this process started with.
     gpu.width = width;
     gpu.height = height;
     gpu.requested_width = requested_width;

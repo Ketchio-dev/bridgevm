@@ -145,8 +145,8 @@ fn snapshot_v2_round_trips_active_and_pending_geometry() {
     assert!(source.request_display_resolution(6, 5));
     let state = source.snapshot_state();
 
+    // A new process starts at the VM's own size, not the window's.
     let mut restored = VirtioPciGpu::new(4, 3);
-    assert!(restored.request_display_resolution(6, 5));
     restored.restore_state(&state);
 
     assert_eq!(restored.display_resolution(), (6, 5));
