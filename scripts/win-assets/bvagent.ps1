@@ -1596,9 +1596,9 @@ function Invoke-BvDragOut {
         $failed = [BridgeVM.BvDragOut]::Run('"' + $script:BvDragOutPath + '" "' + $list + '"', 3000)
         if ($failed) { throw $failed }
         $text = [System.IO.File]::ReadAllText($list)
-        $files = @(if ($text) { $text.Split("`n") })
-        Log ('DRAGOUT items=' + $files.Length)
-        return 'OK DRAGOUT ' + (Get-FilesPart $files 4096)
+        $dragged = @(if ($text) { $text.Split("`n") })
+        Log ('DRAGOUT items=' + $dragged.Length)
+        return 'OK DRAGOUT ' + (Get-FilesPart $dragged 4096)
     } catch {
         Log ('DRAGOUT failed: ' + $_.Exception.Message)
         return 'ERR DRAGOUT failed'
