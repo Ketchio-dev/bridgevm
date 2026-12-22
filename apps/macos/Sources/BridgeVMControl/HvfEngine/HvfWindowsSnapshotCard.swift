@@ -23,6 +23,9 @@ struct HvfWindowsSnapshotCard: View {
 
     var statusText: String {
         if let status = model.status { return status }
+        if session.liveSnapshotAvailable {
+            return "A snapshot of the running Windows also saves what is open. Windows stops for a few seconds. To restore one, shut Windows down."
+        }
         return session.hasActiveRuntimeWork
             ? "To create or restore a snapshot, shut down Windows and wait for other VM operations to finish."
             : "Create a snapshot to save the Windows disk and boot settings."
@@ -51,7 +54,7 @@ struct HvfWindowsSnapshotCard: View {
                 // The status line below says what is under way.
                 if model.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
-            .disabled(session.hasActiveRuntimeWork || model.busy)
+            .disabled((session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
             Text(statusText)
                 .font(.caption)
                 .foregroundColor(model.failed ? .red : .secondary)
@@ -72,7 +75,7 @@ struct HvfWindowsSnapshotCard: View {
                                 .lineLimit(2)
                                 .help(name)
                         }
-                        Text(HvfWindowsSnapshotModel.dateText(entry.date))
+                        Text(HvfWindowsSnapshotModel.dateText(entry.date) + (entry.live ? " · Windows running" : ""))
                             .font(entry.name == nil ? .body : .caption)
                             .foregroundStyle(entry.name == nil ? .primary : .secondary)
                             .monospacedDigit()
@@ -119,7 +122,7 @@ struct HvfWindowsSnapshotCard: View {
     }
 
     private func request(_ operation: HvfWindowsSnapshotCommand.Operation, _ entry: HvfWindowsSnapshotStore.Entry) {
-        confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: entry.label) { [session, config] operation in
+        confirmation = model.confirmation(for: operation, snapshotDate: entry.date, label: entry.label, live: entry.live) { [session, config] operation in
             try await session.runSnapshot(operation, configuration: config, target: entry.url)
         }
     }

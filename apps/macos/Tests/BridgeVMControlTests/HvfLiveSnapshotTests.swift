@@ -1,0 +1,82 @@
+import XCTest
+@testable import BridgeVMControl
+
+/// A snapshot of a running Windows: `SAVE` on input.ctl, the probe's `BVSAVE` line, and the memory that a restore
+/// hands to the next start. The files are what the probe writes; the snapshot helper is the real one.
+@MainActor
+final class HvfLiveSnapshotTests: XCTestCase {
+    func testARunningVMIsSavedAndARestoreContinuesIt() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("live-" + UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let library = root.appendingPathComponent("library"), repo = root.appendingPathComponent("repo")
+        let bundle = library.appendingPathComponent("live-vm/bundle.vmbridge")
+        let disk = bundle.appendingPathComponent("disks/hvf-target.raw"), vars = bundle.appendingPathComponent("metadata/hvf-vars.fd")
+        let helper = repo.appendingPathComponent("target/release/examples/snapshot_pair_cli")
+        let tpm = HvfLiveSnapshot.savedTPM(bundle: bundle)
+        for file in [disk, vars, helper, tpm] {
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try Data(repeating: 7, count: 128).write(to: disk)
+        try Data(repeating: 9, count: 16).write(to: vars)
+        try files.copyItem(at: HvfMediaImportTestSupport.helper, to: helper)
+        let config = try XCTUnwrap(HvfEngineConfig.libraryVM(VMConfig(
+            id: "live-vm", name: "Live VM", displayName: "Live VM", backendKind: "hvf-engine",
+            bootMode: "windows-hvf", bundlePath: bundle.path, runnerPath: "", launchSpecPath: "",
+            handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "", guestName: "Windows",
+            displayWidth: 1280, displayHeight: 800, installPending: false, memMiB: 6144,
+            cpuCount: 4, experimental3DAllowed: false), rootURL: library))
+        let session = HvfEngineSession(config: config, repoRoot: repo) { _ in false }
+        let evidence = URL(fileURLWithPath: config.evidenceDir), input = evidence.appendingPathComponent("input.ctl")
+        try files.createDirectory(at: evidence, withIntermediateDirectories: true)
+        try Data().write(to: input)
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        XCTAssertTrue(session.liveSnapshotAvailable)
+
+        let staging = HvfLiveSnapshot.stagingURL(bundle: bundle)
+        let model = session.snapshotModel
+        func create(_ reply: String) async throws {
+            let work = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
+            for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).hasSuffix("SAVE \(staging.path)\n"))
+            XCTAssertTrue(session.preparingSnapshot, "a Quit waits")
+            session.liveSaveReported(reply)
+            await work?.value
+            XCTAssertFalse(files.fileExists(atPath: staging.path))
+            XCTAssertFalse(session.preparingSnapshot)
+        }
+        try await create("BVSAVE failed: a VM with 3D graphics can't be suspended")
+        XCTAssertEqual(model.status, "With 3D graphics on, shut down Windows before creating a snapshot.")
+
+        try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        let work = model.create { try await session.runSnapshot($0, configuration: config, name: "Open work") }
+        for _ in 0..<200 where session.liveSaveReply == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try files.createDirectory(at: staging, withIntermediateDirectories: true)
+        try files.copyItem(at: disk, to: staging.appendingPathComponent("disk.raw"))
+        try files.copyItem(at: vars, to: staging.appendingPathComponent("vars.fd"))
+        try Data("memory".utf8).write(to: staging.appendingPathComponent("suspend.state"))
+        try Data("pcrs".utf8).write(to: tpm)
+        session.liveSaveReported("BVSAVE saved ms=1 path=\(staging.path)")
+        await work?.value
+        XCTAssertEqual(model.status, "Snapshot created", session.events.last?.displayText ?? "")
+        XCTAssertFalse(files.fileExists(atPath: tpm.path), "Windows runs on with its own TPM state")
+        let snapshot = try XCTUnwrap(HvfWindowsSnapshotStore.list(bundle: bundle).first)
+        XCTAssertTrue(snapshot.live)
+        XCTAssertEqual(snapshot.name, "Open work")
+
+        session.connectionState = .stopped
+        try Data(repeating: 8, count: 128).write(to: disk)
+        await model.confirm(try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: snapshot.date, live: true) {
+            try await session.runSnapshot($0, configuration: config, target: snapshot.url)
+        }))?.value
+        XCTAssertEqual(model.status, "Snapshot restored", session.events.last?.displayText ?? "")
+        XCTAssertTrue(session.isSuspended)
+        XCTAssertEqual(try String(contentsOf: HvfSuspend.stateURL(bundlePath: bundle.path), encoding: .utf8), "memory")
+        XCTAssertEqual(try String(contentsOf: tpm, encoding: .utf8), "pcrs")
+
+        try HvfWindowsSnapshotStore.delete(snapshot.url, bundle: bundle)
+        let left = try files.contentsOfDirectory(atPath: HvfWindowsSnapshotStore.directory(bundle: bundle).path)
+        XCTAssertFalse(left.contains { $0.hasPrefix(snapshot.id) }, "\(left)")
+    }
+}

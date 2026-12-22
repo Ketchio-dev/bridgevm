@@ -102,7 +102,7 @@ impl LiveInputController {
                 crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));
                 Ok(false)
             }
-            LiveInputCommand::PowerButton | LiveInputCommand::Reset | LiveInputCommand::Pause(_) | LiveInputCommand::Suspend => {
+            LiveInputCommand::PowerButton | LiveInputCommand::Reset | LiveInputCommand::Pause(_) | LiveInputCommand::Suspend | LiveInputCommand::Save(_) => {
                 unreachable!("host control lines are handled above")
             }
         };
@@ -153,6 +153,20 @@ impl LiveInputController {
         self.pending
             .retain(|command| !matches!(command, LiveInputCommand::Suspend));
         self.pending.len() != before
+    }
+
+    /// The directory of a SAVE line read since the last call. One read while
+    /// the VM is paused waits here until it runs again.
+    pub fn take_host_save(&mut self) -> Option<std::path::PathBuf> {
+        let mut directory = None;
+        self.pending.retain(|command| match command {
+            LiveInputCommand::Save(path) => {
+                directory = Some(path.clone());
+                false
+            }
+            _ => true,
+        });
+        directory
     }
 
     /// The last PAUSE (`Some(true)`) or RESUME (`Some(false)`) read since the

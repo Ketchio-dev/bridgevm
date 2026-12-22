@@ -16,6 +16,9 @@ extension HvfEngineSession {
                      target: URL? = nil, name: String? = nil) async throws -> String? {
         do {
             if operation == .delete { return try await deleteSnapshot(configuration: configuration, target: target) }
+            if operation == .create, liveSnapshotAvailable, configuration == config {
+                return try await createLiveSnapshot(name: name)
+            }
             return try await snapshotUnderReservation(operation, configuration: configuration, target: target, name: name)
         } catch {
             let detail = error as NSError

@@ -31,6 +31,7 @@ enum HvfSuspend {
     static func refusedText(_ reason: String) -> String {
         let cause = if reason.contains("settings changed") { "because the VM’s settings changed. Change them back" }
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
+            else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
             else { "from its saved state. Try again" }
         return "Windows couldn’t continue \(cause), or choose Discard Suspended State in the VM’s menu to start Windows as after a power loss."
     }

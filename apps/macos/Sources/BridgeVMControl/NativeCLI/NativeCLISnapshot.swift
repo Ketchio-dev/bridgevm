@@ -83,7 +83,7 @@ enum NativeCLISnapshot {
             } else if operation == .delete {
                 try HvfWindowsSnapshotStore.delete(plan.snapshot, bundle: plan.bundle)
             } else {
-                try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: operation))
+                _ = try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: operation))
             }
             return NativeCLISnapshotResult(
                 command: command,

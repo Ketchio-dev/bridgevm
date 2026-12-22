@@ -66,6 +66,9 @@ impl BootGeneration {
         if std::mem::take(&mut self.suspend_requested) {
             self.suspend(probe)?;
         }
+        if let Some(directory) = self.save_requested.take() {
+            self.save_running(probe, &directory);
+        }
         crate::vcpu_latency::before_run();
         // After a resume vCPU0 takes the shifted vTimer offset on its
         // own thread, outside hv_vcpu_run (pause_gate.rs).
@@ -161,9 +164,16 @@ impl BootGeneration {
             return Ok(());
         }
         println!("BVSUSPEND saving");
-        let saved = self.save_suspended(probe);
+        let saved = crate::suspend::state_path()
+            .ok_or_else(|| std::io::Error::other("this VM has no suspend file"))
+            .and_then(|path| self.save_stopped(probe, &path).map(|()| path));
         match saved {
-            Ok(()) => {
+            Ok(path) => {
+                println!(
+                    "BVSUSPEND saved ms={} path={}",
+                    started.elapsed().as_millis(),
+                    path.display()
+                );
                 // The secondaries leave the gate only to end.
                 if let Some(set) = self.secondary_vcpus.as_ref() {
                     set.shutdown.store(true, Ordering::SeqCst);
@@ -183,9 +193,36 @@ impl BootGeneration {
         }
     }
 
-    unsafe fn save_suspended(&self, probe: &mut Probe<'_>) -> std::io::Result<()> {
-        let path = crate::suspend::state_path()
-            .ok_or_else(|| std::io::Error::other("this VM has no suspend file"))?;
+    /// An input.ctl SAVE: the state of the running VM, with copies of its
+    /// disk and UEFI variables, into `directory`; then the VM runs on.
+    unsafe fn save_running(&mut self, probe: &mut Probe<'_>, directory: &Path) {
+        let started = Instant::now();
+        let hda_quiesced = probe.hda_service_tick.quiesce();
+        let gpu_quiesced = probe.gpu_queue.quiesce();
+        if !crate::pause_gate::stop_vcpus(self.secondary_vcpus.as_ref()) {
+            println!("BVSAVE failed: a vCPU did not stop");
+            return;
+        }
+        let saved = crate::suspend::copy_disks(&probe.config.media, directory, || {
+            self.save_stopped(probe, &directory.join("suspend.state"))
+        });
+        drop((hda_quiesced, gpu_quiesced));
+        let paused = crate::pause_gate::run_vcpus(started);
+        if let Some(agent) = self.automation.agent_console.as_mut() {
+            agent.note_vm_pause(paused);
+        }
+        match saved {
+            Ok(()) => println!(
+                "BVSAVE saved ms={} path={}",
+                started.elapsed().as_millis(),
+                directory.display()
+            ),
+            Err(error) => println!("BVSAVE failed: {error}"),
+        }
+    }
+
+    /// Every vCPU is stopped: write the VM's state to `path`.
+    unsafe fn save_stopped(&self, probe: &mut Probe<'_>, path: &Path) -> std::io::Result<()> {
         let controls = self
             .secondary_vcpus
             .as_ref()
@@ -212,7 +249,7 @@ impl BootGeneration {
             HoldSite::Automation,
         );
         crate::suspend::save(
-            &path,
+            path,
             probe.config,
             probe.vcpu,
             crate::suspend::StoppedCpus {
@@ -477,6 +514,9 @@ impl BootGeneration {
             host_reset = probe.services.live_input.take_host_reset();
             host_pause = probe.services.live_input.take_host_pause();
             self.suspend_requested |= probe.services.live_input.take_host_suspend();
+            if let Some(directory) = probe.services.live_input.take_host_save() {
+                self.save_requested = Some(directory);
+            }
             reason
         } else {
             None

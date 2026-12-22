@@ -6,6 +6,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- **Create Snapshot** also works while Windows runs. Windows stops for a few
+  seconds, and restoring the snapshot continues it from that moment with its
+  apps open. Not available with 3D graphics or data disks, or on a drive that
+  isn't APFS; restoring still needs Windows shut down. Not yet release-verified.
+- A suspended Windows saved by another BridgeVM version is refused with a
+  message instead of a failed start.
 - **Insert Disc Image…**, in the VM's menu in the library and the **Virtual
   Machine** menu, puts an ISO in a disc drive while Windows runs, and **Eject
   Disc Image** takes it out. Guest Tools mounts it as a DVD drive; without them,

@@ -220,6 +220,22 @@ out. The image is read in place and never changed; keep its drive connected
 while it is in. It stays in through a Windows restart and a suspend, and the
 drive is empty after Windows shuts down.
 
+### Snapshots
+
+In the VM's **Settings** under **Snapshots**, enter a name if you want one and
+click **Create Snapshot**. With Windows shut down, it saves the Windows disk and
+boot settings. While Windows runs, it also saves the open apps: Windows stops
+for a few seconds, then runs on while BridgeVM finishes the snapshot, and
+restoring it later continues Windows from that moment. Such a snapshot can take
+as much extra space as the VM's memory and holds whatever was in it.
+
+To restore a snapshot, shut down Windows first. One taken while Windows ran
+needs the VM's CPU, memory and devices as they were then, and the BridgeVM
+version that made it may be needed too; otherwise choose **Discard Suspended
+State…** to start Windows from its disk as after a power loss. With 3D graphics
+or data disks, or on a drive that isn't APFS, shut down Windows before creating
+a snapshot.
+
 ### Suspend
 
 **Suspend**, in the VM's menu in the library or the **Virtual Machine** menu,

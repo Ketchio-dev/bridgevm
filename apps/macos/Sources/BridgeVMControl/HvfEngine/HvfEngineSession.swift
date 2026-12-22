@@ -65,7 +65,10 @@ final class HvfEngineSession: ObservableObject {
     /// Windows reads the rate once, when its display driver starts.
     var screenRefreshRate: @MainActor () -> Int? = { NSScreen.main?.maximumFramesPerSecond }
     var mutationReservation: HvfRuntimeMutationReservation?
-    var snapshotDeletions = 0 // HvfWindowsSnapshotExecution.deleteSnapshot, which needs no reservation
+    /// Snapshot work that needs no reservation: a delete, and a create while Windows runs (HvfLiveSnapshot).
+    var snapshotDeletions = 0
+    var liveSaveReply: CheckedContinuation<String, Never>?
+    var liveSaveTimeout: Task<Void, Never>?
     var ownedStartNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     let workAdmissionGate = HvfRuntimeWorkAdmissionGate()
     /// Keyboard and mouse are basic (input.ctl only) until an agent restart or guest reset (HvfSessionInputDriver);
