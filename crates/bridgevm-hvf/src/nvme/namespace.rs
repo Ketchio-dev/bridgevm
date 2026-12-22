@@ -107,10 +107,11 @@ impl NvmeController {
         result
     }
 
-    /// The highest valid NSID (Identify Controller NN). NSID 2 can be inactive
-    /// below it.
+    /// The highest active NSID. Others below it can be inactive.
     pub(crate) fn namespace_count(&self) -> u32 {
-        if !self.data_disks.is_empty() {
+        if let Some(nsid) = self.disc.nsid() {
+            nsid
+        } else if !self.data_disks.is_empty() {
             FIRST_DATA_NSID + self.data_disks.len() as u32 - 1
         } else if self.disk2.is_some() {
             2
@@ -124,7 +125,10 @@ impl NvmeController {
         match nsid {
             NSID => Some(&self.disk),
             NSID2 => self.disk2.as_ref(),
-            _ => self.data_disks.get(data_index(nsid)?),
+            _ => self
+                .data_disks
+                .get(data_index(nsid)?)
+                .or_else(|| self.disc.disk(nsid)),
         }
     }
 
@@ -133,7 +137,10 @@ impl NvmeController {
         match nsid {
             NSID => Some(&mut self.disk),
             NSID2 => self.disk2.as_mut(),
-            _ => self.data_disks.get_mut(data_index(nsid)?),
+            _ => self
+                .data_disks
+                .get_mut(data_index(nsid)?)
+                .or_else(|| self.disc.disk_mut(nsid)),
         }
     }
 

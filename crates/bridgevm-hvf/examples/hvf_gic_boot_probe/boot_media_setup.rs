@@ -1,5 +1,14 @@
 use super::*;
 
+/// What the app reads about the disc drive.
+pub(crate) fn report_disc(path: Option<&Path>, changed: std::io::Result<()>) {
+    match (path, changed) {
+        (Some(path), Ok(())) => println!("BVDISC inserted: {}", path.display()),
+        (Some(path), Err(error)) => println!("BVDISC failed: {}: {error}", path.display()),
+        (None, _) => println!("BVDISC ejected"),
+    }
+}
+
 pub(crate) fn attach_boot_media(
     platform: &mut VirtPlatform,
     media: &VirtBootMediaConfig,
@@ -76,6 +85,9 @@ pub(crate) fn attach_boot_media(
             Ok(nsid) => println!("BVDATADISK attached: {} (NSID {nsid})", path.display()),
             Err(error) => println!("BVDATADISK off: {}: {error}", path.display()),
         }
+    }
+    if let Some(path) = &media.disc {
+        report_disc(Some(path), platform.insert_disc(path));
     }
     let mut pci_installer_iso_attached = false;
     let mut legacy_mmio_installer_iso_attached = false;

@@ -28,7 +28,7 @@ impl NvmeController {
             ADMIN_OP_CREATE_IO_SQ => self.admin_create_io_sq(cmd),
             ADMIN_OP_SET_FEATURES => self.admin_set_features(cmd),
             ADMIN_OP_GET_FEATURES => self.admin_get_features(cmd, mem),
-            ADMIN_OP_ASYNC_EVENT_REQUEST => return self.admin_async_event_request(),
+            ADMIN_OP_ASYNC_EVENT_REQUEST => return self.admin_async_event_request(cmd),
             ADMIN_OP_SECURITY_SEND => self.admin_security_send(cmd),
             ADMIN_OP_SECURITY_RECV => self.admin_security_receive(cmd, mem),
             ADMIN_OP_DELETE_IO_SQ | ADMIN_OP_DELETE_IO_CQ => self.admin_delete_io_queue(cmd),
@@ -37,11 +37,11 @@ impl NvmeController {
         CommandResult::complete(status)
     }
 
-    pub(crate) fn admin_async_event_request(&mut self) -> CommandResult {
-        if self.pending_async_event_requests >= MAX_ASYNC_EVENT_REQUESTS {
+    pub(crate) fn admin_async_event_request(&mut self, cmd: &SubmissionEntry) -> CommandResult {
+        if self.async_event_requests.len() >= usize::from(MAX_ASYNC_EVENT_REQUESTS) {
             return CommandResult::complete(SC_INVALID_FIELD);
         }
-        self.pending_async_event_requests += 1;
+        self.async_event_requests.push(cmd.command_id);
         CommandResult::pending()
     }
 

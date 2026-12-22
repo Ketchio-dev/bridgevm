@@ -10,7 +10,7 @@ impl NvmeController {
             "NVMe job in flight at a checkpoint"
         );
         let mut out = crate::checkpoint::StateWriter::new();
-        out.write_u32(1);
+        out.write_u32(2);
         out.write_u32(self.cc);
         out.write_u32(self.csts);
         out.write_u32(self.aqa);
@@ -22,8 +22,12 @@ impl NvmeController {
         out.write_u32(self.last_feature_result);
         out.write_bool(self.volatile_write_cache_enabled);
         out.write_bool(self.direct_dma_enabled);
-        out.write_u8(self.pending_async_event_requests);
-        out.write_u8(0);
+        out.write_u32(self.async_event_config);
+        out.write_u32(self.async_event_requests.len() as u32);
+        for command_id in &self.async_event_requests {
+            out.write_u16(*command_id);
+        }
+        self.disc.snapshot_state(&mut out);
 
         out.write_u32(self.sqs.len() as u32);
         for queue in &self.sqs {
@@ -63,7 +67,7 @@ impl NvmeController {
     pub fn restore_state(&mut self, data: &[u8]) {
         self.discard_flushes();
         let mut input = crate::checkpoint::StateReader::new(data);
-        assert_eq!(input.read_u32(), 1, "unsupported NVMe snapshot version");
+        assert_eq!(input.read_u32(), 2, "unsupported NVMe snapshot version");
 
         self.cc = input.read_u32();
         self.csts = input.read_u32();
@@ -76,8 +80,9 @@ impl NvmeController {
         self.last_feature_result = input.read_u32();
         self.volatile_write_cache_enabled = input.read_bool();
         self.direct_dma_enabled = input.read_bool();
-        self.pending_async_event_requests = input.read_u8();
-        assert_eq!(input.read_u8(), 0, "invalid NVMe snapshot");
+        self.async_event_config = input.read_u32();
+        self.async_event_requests = (0..input.read_u32()).map(|_| input.read_u16()).collect();
+        self.disc.restore_state(&mut input);
 
         let sq_count = input.read_u32() as usize;
         assert!(

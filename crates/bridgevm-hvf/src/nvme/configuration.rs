@@ -52,7 +52,9 @@ impl NvmeController {
             self.pending_sq_bits.clear();
             self.pending_sq_bits.push(0);
             self.csts &= !(CSTS_RDY_BIT | CSTS_SHST_MASK | CSTS_CFS_BIT);
-            self.pending_async_event_requests = 0;
+            self.async_event_requests.clear();
+            self.async_event_config = 0;
+            self.disc.forget_changes();
         }
         self.process_shutdown_notification(value);
     }

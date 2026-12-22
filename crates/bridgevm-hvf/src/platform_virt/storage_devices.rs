@@ -286,6 +286,36 @@ impl VirtPlatform {
         self.flush_nvme_pending_msix();
     }
 
+    /// Put a disc image in the drive, or take it out with `None`, and tell the
+    /// guest. Returns the path taken out.
+    pub fn change_disc(
+        &mut self,
+        path: Option<&Path>,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> io::Result<Option<std::path::PathBuf>> {
+        let before = self.nvme.disc_path().map(Path::to_owned);
+        match path {
+            Some(path) => self.nvme.insert_disc(path)?,
+            None => drop(self.nvme.eject_disc()),
+        }
+        self.nvme_completion_scratch.clear();
+        self.nvme
+            .raise_disc_event(mem, &mut self.nvme_completion_scratch);
+        self.queue_nvme_completion_msix();
+        self.flush_nvme_pending_msix();
+        Ok(before)
+    }
+
+    /// The disc image in the drive.
+    pub fn disc_path(&self) -> Option<&Path> {
+        self.nvme.disc_path()
+    }
+
+    /// Put a disc in before the VM runs.
+    pub fn insert_disc(&mut self, path: &Path) -> io::Result<()> {
+        self.nvme.insert_disc(path)
+    }
+
     /// Raised while NVMe commands wait for host space (nvme disk_full.rs):
     /// vCPU0 polls it before each run and pauses the VM.
     pub fn nvme_storage_full_flag(&self) -> Arc<AtomicBool> {

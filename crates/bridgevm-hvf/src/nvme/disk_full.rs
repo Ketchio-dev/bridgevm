@@ -97,7 +97,7 @@ impl NvmeController {
         let backend = self.backend_for_nsid(held.cmd.nsid).unwrap_or(&self.disk);
         let (free_bytes, volume) = match backend {
             DiskBackend::RawFile(disk) => volume_of(&disk.file).unwrap_or_default(),
-            DiskBackend::Memory(_) => Default::default(),
+            DiskBackend::Memory(_) | DiskBackend::Iso(_) => Default::default(),
         };
         Some(DiskFull {
             errno: held.errno,

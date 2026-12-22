@@ -64,7 +64,7 @@ pub(super) fn reference(kind: (u32, u32)) -> Vec<u8> {
     );
     let data = mem.read_bytes(DATA_BASE, PAGE_SIZE).unwrap();
     match kind {
-        (IDENTIFY_CNS_CONTROLLER, _) => assert_eq!(&data[516..520], &2u32.to_le_bytes()),
+        (IDENTIFY_CNS_CONTROLLER, _) => assert_eq!(&data[516..520], &MAX_NSID.to_le_bytes()),
         (IDENTIFY_CNS_NAMESPACE, NSID) => assert_eq!(&data[..8], &2048u64.to_le_bytes()),
         (IDENTIFY_CNS_NAMESPACE, NSID2) => assert_eq!(&data[..8], &3u64.to_le_bytes()),
         (IDENTIFY_CNS_ACTIVE_NAMESPACE_LIST, 0) => {

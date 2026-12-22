@@ -70,6 +70,8 @@ impl NvmeController {
         d[72] = 0;
         // VER (80..84): identify data agrees with VS.
         d[80..84].copy_from_slice(&NVME_VERSION_1_4_0.to_le_bytes());
+        // OAES (92..96): tells the guest when a disc comes or goes (disc.rs).
+        d[92..96].copy_from_slice(&NAMESPACE_ATTRIBUTE_NOTICES.to_le_bytes());
         // AERL (259): maximum concurrently outstanding async event requests,
         // zero-based. Windows submits AERs during setup; they should remain
         // pending rather than completing as invalid opcodes.
@@ -80,8 +82,8 @@ impl NvmeController {
         d[512] = 0x66;
         // CQES (513): min/max completion-queue entry size = 2^4 = 16 bytes.
         d[513] = 0x44;
-        // NN (516..520): the highest valid namespace ID.
-        d[516..520].copy_from_slice(&self.namespace_count().to_le_bytes());
+        // NN (516..520): the highest namespace ID a disc can get.
+        d[516..520].copy_from_slice(&MAX_NSID.to_le_bytes());
         // ONCS (520..522): optional NVM commands; DLFEAT stays 0.
         d[520..522].copy_from_slice(&ONCS_DATASET_MANAGEMENT.to_le_bytes());
         // VWC (525): cache present with broadcast-NSID flush support.
@@ -114,6 +116,11 @@ impl NvmeController {
         d[25] = 0;
         // FLBAS (26): formatted LBA size ⇒ format index 0.
         d[26] = 0;
+        // NSATTR (99): write protected.
+        d[99] = u8::from(matches!(
+            self.backend_for_nsid(nsid),
+            Some(DiskBackend::Iso(_))
+        ));
         // NGUID (104..120) / EUI64 (120..128): stable non-zero namespace IDs.
         let (nguid, eui64, _uuid) = namespace_identifiers(nsid);
         d[104..120].copy_from_slice(&nguid);

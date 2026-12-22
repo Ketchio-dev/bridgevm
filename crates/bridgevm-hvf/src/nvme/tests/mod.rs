@@ -14,6 +14,7 @@ mod completion_backpressure;
 mod completion_order;
 mod create_queue_identity;
 mod dataset_management;
+mod disc;
 mod disk_full;
 mod export_case;
 mod export_collision;
@@ -389,7 +390,7 @@ fn identify_controller_produces_completion_and_valid_struct() {
         "OACS advertises the implemented Security Send/Receive surface"
     );
     let nn = u32::from_le_bytes([id[516], id[517], id[518], id[519]]);
-    assert_eq!(nn, 1, "one namespace");
+    assert_eq!(nn, MAX_NSID);
     assert_eq!(
         id[259],
         MAX_ASYNC_EVENT_REQUESTS - 1,
@@ -672,7 +673,7 @@ fn async_event_request_is_accepted_and_left_pending() {
     let admin_sq = ctrl.sqs[0].as_ref().expect("admin SQ installed");
     assert_eq!(admin_sq.head, 1, "AER consumes an SQ entry");
     assert_eq!(read_completion(&mem, ACQ_BASE, 0), [0u8; 16]);
-    assert_eq!(ctrl.pending_async_event_requests, 1);
+    assert_eq!(ctrl.async_event_requests.len(), 1);
 
     let trace = ctrl.recent_command_trace();
     assert_eq!(trace.len(), 1);
@@ -712,7 +713,7 @@ fn nvme_reset_preserving_media_clears_controller_state() {
     assert!(mem.write_bytes(ASQ_BASE + 2 * SQ_ENTRY_SIZE, &aer));
     ctrl.mmio_write(REG_DOORBELL_BASE, 4, 3);
     ctrl.process(&mut mem);
-    assert_eq!(ctrl.pending_async_event_requests, 1);
+    assert_eq!(ctrl.async_event_requests.len(), 1);
     ctrl.mmio_write(NVME_MSIX_TABLE_OFFSET.into(), 8, 0x0808_0000);
     ctrl.mmio_write(u64::from(NVME_MSIX_TABLE_OFFSET) + 8, 4, 35);
     assert_eq!(ctrl.raise_msix(0, true, false), None);
@@ -745,7 +746,7 @@ fn nvme_reset_preserving_media_clears_controller_state() {
     assert!(ctrl.sqs[0].is_none());
     assert_eq!(ctrl.cqs.len(), 1);
     assert!(ctrl.cqs[0].is_none());
-    assert_eq!(ctrl.pending_async_event_requests, 0);
+    assert_eq!(ctrl.async_event_requests.len(), 0);
     assert!(ctrl.recent_command_trace().is_empty());
     assert_eq!(
         ctrl.drain_pending_msix(true, false),

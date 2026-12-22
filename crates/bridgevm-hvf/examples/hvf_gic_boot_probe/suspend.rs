@@ -42,24 +42,26 @@ pub(crate) fn remove_unfinished() {
 }
 
 /// What a resume needs to be the same VM: CPUs, RAM and devices.
-fn shape(config: &ProbeConfig) -> String {
+fn shape(config: &ProbeConfig, platform: &VirtPlatform) -> String {
     let mut devices = config.platform_cfg.devices;
     // The battery's reading changes; only having one is part of the machine.
     let battery = devices.host_power.take().is_some();
     format!(
-        "cpus={} ram={} battery={battery} data_disks={} {devices:?}",
+        "cpus={} ram={} battery={battery} data_disks={} disc={} {devices:?}",
         config.smp_cpus,
         config.ram_size,
-        config.media.data_disks.len()
+        config.media.data_disks.len(),
+        platform.disc_path().is_some()
     )
 }
 
-/// Every disk the guest writes to.
-fn disk_stamps(media: &VirtBootMediaConfig) -> io::Result<Vec<DiskStamp>> {
+/// Every disk the guest writes to, and the disc it reads.
+fn disk_stamps(media: &VirtBootMediaConfig, platform: &VirtPlatform) -> io::Result<Vec<DiskStamp>> {
     let disks = media.nvme_disk.iter().chain(&media.nvme_target);
     disks
         .map(|disk| disk.path.as_path())
         .chain(media.data_disks.iter().map(PathBuf::as_path))
+        .chain(platform.disc_path())
         .map(DiskStamp::of)
         .collect()
 }
@@ -118,9 +120,9 @@ pub(crate) unsafe fn save(
     // but the file write, and a guest that runs on keeps using it.
     platform.save_tpm_volatile()?;
     let saved = SavedVm {
-        shape: shape(config),
+        shape: shape(config, platform),
         // After the flush: nothing writes to the disks from here on.
-        disks: disk_stamps(&config.media)?,
+        disks: disk_stamps(&config.media, platform)?,
         vars: checkpoint::file_digest(&config.media.flash_vars.path)?,
         guest_count: cpus.guest_count,
         vcpus,
@@ -158,12 +160,12 @@ pub(crate) fn load(
     };
     let started = Instant::now();
     let file = SavedVmFile::open(&path)?;
-    if file.state.shape != shape(config) {
+    if file.state.shape != shape(config, platform) {
         println!("BVSUSPEND shape saved: {}", file.state.shape);
-        println!("BVSUSPEND shape now:   {}", shape(config));
+        println!("BVSUSPEND shape now:   {}", shape(config, platform));
         return Err(io::Error::other("the VM's settings changed since it was suspended"));
     }
-    if file.state.disks != disk_stamps(&config.media)? {
+    if file.state.disks != disk_stamps(&config.media, platform)? {
         return Err(io::Error::other("the VM's disk changed since it was suspended"));
     }
     if file.state.vars != checkpoint::file_digest(&config.media.flash_vars.path)? {

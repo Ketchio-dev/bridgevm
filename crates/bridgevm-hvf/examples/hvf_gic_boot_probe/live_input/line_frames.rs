@@ -1,4 +1,4 @@
-pub(super) const MAX_COMMAND_BYTES: usize = 256;
+pub(super) const MAX_COMMAND_BYTES: usize = 1100; // `DISC insert` and a PATH_MAX path
 
 #[derive(Default)]
 pub(super) struct InputLines {
