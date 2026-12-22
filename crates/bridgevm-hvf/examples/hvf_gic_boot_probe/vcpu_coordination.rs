@@ -21,6 +21,8 @@ pub(crate) struct VcpuControl {
     pub(crate) condvar: Condvar,
     pub(crate) entry: AtomicU64,
     pub(crate) context: AtomicU64,
+    /// Set for a CPU that was on when the VM was suspended (suspend.rs).
+    pub(crate) resume: Mutex<Option<crate::suspend::SecondaryResume>>,
     /// Live HVF handle published by the secondary thread. The mutex is also
     /// the handle-lifetime barrier: shutdown holds it while requesting an
     /// exit, and the owner clears it before dropping `HvVcpuGuard`.
@@ -42,6 +44,7 @@ impl VcpuControl {
             condvar: Condvar::new(),
             entry: AtomicU64::new(0),
             context: AtomicU64::new(0),
+            resume: Mutex::new(None),
             vcpu: Mutex::new(None),
             created: AtomicBool::new(false),
             final_state: Mutex::new(None),
@@ -50,6 +53,12 @@ impl VcpuControl {
             mpidr: 0x8000_0000 | machine::cpu_mpidr(index),
             index,
         }
+    }
+    /// Turn this CPU on with a suspended CPU's registers.
+    pub(crate) fn resume_with(&self, resume: crate::suspend::SecondaryResume) {
+        *self.resume.lock().expect("secondary resume mutex") = Some(resume);
+        *self.state.lock().expect("secondary vCPU state mutex") = PsciState::OnPending;
+        self.condvar.notify_all();
     }
     pub(crate) fn publish_vcpu(&self, vcpu: HvVcpuT) {
         let mut published = self.vcpu.lock().expect("secondary vCPU handle mutex");

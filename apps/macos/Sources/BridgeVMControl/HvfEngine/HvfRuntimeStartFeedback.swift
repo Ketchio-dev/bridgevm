@@ -23,6 +23,7 @@ extension HvfEngineSession {
     /// failed, or the disk was still in use. It used to read "Windows has shut down.", like a
     /// shutdown from Windows' own Start menu.
     private var runEndedText: String? {
+        if !hasPendingRuntimeStart, connectionState == .stopped, let suspendRefusal { return suspendRefusal }
         guard !hasPendingRuntimeStart, let controller = ownedController, controller.operation == nil,
               controller.teardownConfirmed else { return nil }
         switch controller.ledger.complete?.failureCode {

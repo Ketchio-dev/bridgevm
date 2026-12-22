@@ -40,7 +40,7 @@ struct HvfAllVMsSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
             Picker("When the VM window closes", selection: $closeChoice) {
                 Text("Ask Each Time").tag("")
-                ForEach([ControlDisplayCloseChoice.background, .pause, .shutdown], id: \.rawValue) {
+                ForEach([ControlDisplayCloseChoice.background, .pause, .suspend, .shutdown], id: \.rawValue) {
                     Text($0.title).tag($0.rawValue)
                 }
             }

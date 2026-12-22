@@ -16,7 +16,8 @@ The approved V1 scope is **cold snapshots only**:
   store;
 - restore replaces both files as one versioned pair;
 - creating/restoring a snapshot while the VM is running is rejected;
-- live RAM/vCPU/device resume is deferred to V2.
+- a snapshot holds no RAM, vCPU or device state. Suspend (one saved session, used once by the next start) is
+  separate: [decision](../decisions/hvf-windows-v1-suspend-decision.md).
 
 This is the owner decision for V1 criterion B5. The product promise must call
 this “Snapshot” or “Powered-off snapshot”, not “Save state” or “Suspend”, which

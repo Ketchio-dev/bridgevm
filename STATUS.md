@@ -121,8 +121,8 @@ compatibility:
   generations this project can run on; M1, M2 and M3 are uncovered, not
   implied to work;
 - update/rollback UX is not yet a stable public contract;
-- running-state suspend is intentionally outside the current v1 persistence
-  scope;
+- suspend to disk is new and not yet release-verified; it doesn't work with 3D
+  graphics, and snapshots are still powered-off only;
 - some historical tools and evidence paths are still more lab-oriented than
   product-oriented.
 

@@ -92,6 +92,22 @@ impl TpmPpi {
         self.stats = TpmPpiStats::default();
     }
 
+    /// The mailbox and policy bytes; the access counters start over.
+    pub fn snapshot_state(&self) -> Vec<u8> {
+        let Self { bytes, stats: _ } = self;
+        let mut out = crate::checkpoint::StateWriter::new();
+        out.write_u32(1);
+        out.write_blob(bytes);
+        out.into_inner()
+    }
+
+    pub fn restore_state(&mut self, data: &[u8]) {
+        let mut input = crate::checkpoint::StateReader::new(data);
+        assert_eq!(input.read_u32(), 1, "unsupported TPM PPI snapshot version");
+        self.bytes.copy_from_slice(&input.read_blob());
+        input.finish();
+    }
+
     pub fn memory_overwrite_requested(&self) -> bool {
         self.bytes[MOVV_OFFSET] & 1 != 0
     }
@@ -181,6 +197,21 @@ mod tests {
         assert_eq!(ppi.mmio_read(PPRQ_OFFSET as u64, 4), 23);
         assert_eq!(ppi.stats().reads, 1);
         assert_eq!(ppi.stats().writes, 0);
+    }
+
+    #[test]
+    fn a_pending_request_survives_snapshot_and_restore() {
+        let mut saved = TpmPpi::new();
+        saved.mmio_write(23, 1, u64::from(FUNC_ALLOWED_USER_REQUIRED));
+        saved.mmio_write(PPRQ_OFFSET as u64, 4, 23);
+        saved.mmio_write(MOVV_OFFSET as u64, 1, 1);
+
+        let mut ppi = TpmPpi::new();
+        ppi.restore_state(&saved.snapshot_state());
+
+        assert_eq!(ppi.mmio_read(23, 1), u64::from(FUNC_ALLOWED_USER_REQUIRED));
+        assert_eq!(ppi.mmio_read(PPRQ_OFFSET as u64, 4), 23);
+        assert!(ppi.memory_overwrite_requested());
     }
 
     #[test]

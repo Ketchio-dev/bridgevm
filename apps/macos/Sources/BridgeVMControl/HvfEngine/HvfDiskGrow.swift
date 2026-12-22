@@ -233,6 +233,7 @@ extension HvfEngineSession {
     /// `diskGrowNotice`, which the guest's extend report replaces once it arrives.
     @discardableResult
     func growDisk(_ plan: HvfDiskGrow.Plan, toGiB gib: Int) -> Task<Void, Never>? {
+        if isSuspended { diskGrowNotice = HvfSuspend.resumeFirst; return nil }
         guard let reservation = reserveRuntimeMutation(kind: .diskGrow, configuration: config) else {
             diskGrowNotice = HvfDiskGrow.stopFirst
             return nil

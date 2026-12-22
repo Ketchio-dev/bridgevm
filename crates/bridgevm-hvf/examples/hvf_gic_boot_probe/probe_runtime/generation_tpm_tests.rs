@@ -79,7 +79,7 @@ fn serve(path: &Path, log: &Log, len: usize, event: &'static str, reply: &[u8]) 
 }
 
 #[test]
-fn a_booting_generation_power_cycles_once_before_its_first_tpm_command() {
+fn a_booting_generation_power_cycles_before_its_first_tpm_command() {
     let swtpm = ScriptedSwtpm::start(Some(0));
     let mut backend = generation_tpm(Some(&swtpm.data()), Some(&swtpm.control()), false)
         .expect("setup succeeds")
@@ -87,7 +87,7 @@ fn a_booting_generation_power_cycles_once_before_its_first_tpm_command() {
 
     assert_eq!(backend.execute(0, &READ_CLOCK).unwrap(), SUCCESS);
     drop(backend);
-    assert_eq!(swtpm.finish(), ["CMD_INIT", "command"]);
+    assert_eq!(swtpm.finish(), ["CMD_INIT", "CMD_INIT", "command"]);
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn without_a_control_socket_no_power_cycle_is_sent() {
 }
 
 #[test]
-fn a_checkpoint_restore_connects_without_a_power_cycle() {
+fn a_resumed_generation_loads_the_saved_state() {
     let swtpm = ScriptedSwtpm::start(Some(0));
     let mut backend = generation_tpm(Some(&swtpm.data()), Some(&swtpm.control()), true)
         .expect("setup succeeds")
@@ -111,7 +111,7 @@ fn a_checkpoint_restore_connects_without_a_power_cycle() {
 
     assert_eq!(backend.execute(0, &READ_CLOCK).unwrap(), SUCCESS);
     drop(backend);
-    assert_eq!(swtpm.finish(), ["command"]);
+    assert_eq!(swtpm.finish(), ["CMD_INIT", "command"]);
 }
 
 #[test]

@@ -1,24 +1,10 @@
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use std::ffi::c_void;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fs::File;
+use std::io;
+use std::path::Path;
 
 pub type HvVcpu = u64;
-
-pub const CHECKPOINT_MAGIC: [u8; 8] = *b"BVMCKP03";
-pub const CHECKPOINT_VERSION: u32 = 3;
-pub const SPARSE_RAM_CHUNK_SIZE: usize = 16 * 1024;
-
-pub(crate) const SECTION_META: [u8; 4] = *b"META";
-pub(crate) const SECTION_RAM: [u8; 4] = *b"RAM0";
-pub(crate) const SECTION_VCPU: [u8; 4] = *b"VCPU";
-pub(crate) const SECTION_GIC: [u8; 4] = *b"GIC0";
-pub(crate) const SECTION_DEVICE: [u8; 4] = *b"DEV0";
-pub(crate) const SECTION_COUNT: u32 = 5;
-pub(crate) const MAX_SECTION_BYTES: u64 = 128 * 1024 * 1024 * 1024;
-pub(crate) static CHECKPOINT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) const HV_SUCCESS: i32 = 0;
 pub(crate) const HV_REG_X0: u32 = 0;
@@ -29,6 +15,7 @@ pub(crate) const HV_REG_CPSR: u32 = 34;
 pub(crate) const HV_SIMD_FP_REG_Q0: u32 = 0;
 
 pub(crate) const SYS_REGS: &[u16] = &[
+    0x8012, // MDSCR_EL1
     0xc005, // MPIDR_EL1
     0xc080, // SCTLR_EL1
     0xc082, // CPACR_EL1
@@ -74,7 +61,6 @@ pub(crate) const GIC_ICC_REGS: &[u16] = &[
     0xc643, // ICC_BPR0_EL1
     0xc644, // ICC_AP0R0_EL1
     0xc648, // ICC_AP1R0_EL1
-    0xc65b, // ICC_RPR_EL1
     0xc663, // ICC_BPR1_EL1
     0xc664, // ICC_CTLR_EL1
     0xc665, // ICC_SRE_EL1
@@ -96,8 +82,6 @@ pub(crate) struct HvSimdValue {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[link(name = "Hypervisor", kind = "framework")]
 extern "C" {
-    fn hv_vcpus_exit(vcpus: *mut HvVcpu, vcpu_count: u32) -> i32;
-
     pub(super) fn hv_vcpu_get_reg(vcpu: HvVcpu, reg: u32, value: *mut u64) -> i32;
     pub(super) fn hv_vcpu_set_reg(vcpu: HvVcpu, reg: u32, value: u64) -> i32;
     fn hv_vcpu_get_sys_reg(vcpu: HvVcpu, reg: u16, value: *mut u64) -> i32;
@@ -154,12 +138,6 @@ extern "C" {
 }
 
 #[derive(Debug, Clone)]
-pub struct SparseRamChunk {
-    pub offset: u64,
-    pub bytes: Vec<u8>,
-}
-
-#[derive(Debug, Clone)]
 pub struct VcpuRegisterBundle {
     pub x: [u64; 31],
     pub pc: u64,
@@ -171,15 +149,6 @@ pub struct VcpuRegisterBundle {
     pub gic_icc_regs: Vec<(u16, u64)>,
     pub vtimer_offset: u64,
     pub vtimer_masked: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct VmCheckpoint {
-    pub ram_len: u64,
-    pub ram_chunks: Vec<SparseRamChunk>,
-    pub vcpus: Vec<VcpuRegisterBundle>,
-    pub gic_state: Vec<u8>,
-    pub device_state: Vec<u8>,
 }
 
 #[derive(Debug, Default)]
@@ -270,184 +239,10 @@ impl<'a> StateReader<'a> {
     }
 }
 
-impl VmCheckpoint {
-    pub fn capture(vcpus: &[HvVcpu], ram: &[u8], device_state: Vec<u8>) -> io::Result<Self> {
-        if vcpus.is_empty() {
-            return Err(invalid("checkpoint requires at least one vCPU"));
-        }
-
-        let mut vcpu_states = Vec::with_capacity(vcpus.len());
-        for &vcpu in vcpus {
-            vcpu_states.push(VcpuRegisterBundle::capture(vcpu)?);
-        }
-
-        Ok(Self {
-            ram_len: ram.len() as u64,
-            ram_chunks: sparse_ram_chunks(ram),
-            vcpus: vcpu_states,
-            gic_state: capture_gic_state()?,
-            device_state,
-        })
-    }
-
-    pub fn restore_hvf(&self, vcpus: &[HvVcpu], ram: &mut [u8]) -> io::Result<()> {
-        if self.vcpus.len() != vcpus.len() {
-            return Err(invalid(format!(
-                "checkpoint has {} vCPUs but VM has {}",
-                self.vcpus.len(),
-                vcpus.len()
-            )));
-        }
-        if self.ram_len != ram.len() as u64 {
-            return Err(invalid(format!(
-                "checkpoint RAM is {} bytes but VM RAM is {} bytes",
-                self.ram_len,
-                ram.len()
-            )));
-        }
-
-        restore_sparse_ram(ram, &self.ram_chunks)?;
-        restore_gic_state(&self.gic_state)?;
-
-        for (&vcpu, state) in vcpus.iter().zip(&self.vcpus) {
-            state.restore(vcpu)?;
-        }
-        Ok(())
-    }
-
-    pub fn write_to_path(&self, path: impl AsRef<Path>) -> io::Result<()> {
-        let path = path.as_ref();
-        let parent = nonempty_parent(path);
-        let (temporary_path, mut file) = create_checkpoint_temp(parent, path)?;
-        let result = self
-            .write_to(&mut file)
-            .and_then(|()| file.sync_all())
-            .and_then(|()| fs::rename(&temporary_path, path))
-            .and_then(|()| sync_directory(parent));
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary_path);
-        }
-        result
-    }
-
-    pub(crate) fn write_to(&self, file: &mut File) -> io::Result<()> {
-        file.write_all(&CHECKPOINT_MAGIC)?;
-        file.write_all(&CHECKPOINT_VERSION.to_le_bytes())?;
-        file.write_all(&SECTION_COUNT.to_le_bytes())?;
-
-        let mut meta = StateWriter::new();
-        meta.write_u64(self.ram_len);
-        meta.write_u32(SPARSE_RAM_CHUNK_SIZE as u32);
-        meta.write_u32(0);
-
-        write_section(file, SECTION_META, &meta.into_inner())?;
-        write_section(file, SECTION_RAM, &encode_ram_chunks(&self.ram_chunks))?;
-        write_section(file, SECTION_VCPU, &encode_vcpus(&self.vcpus))?;
-        write_section(file, SECTION_GIC, &self.gic_state)?;
-        write_section(file, SECTION_DEVICE, &self.device_state)?;
-        file.flush()
-    }
-
-    pub fn read_from_path(path: impl AsRef<Path>) -> io::Result<Self> {
-        let mut file = File::open(path)?;
-        let mut header = [0u8; 16];
-        file.read_exact(&mut header)?;
-
-        if header[..8] != CHECKPOINT_MAGIC {
-            return Err(invalid("checkpoint magic mismatch"));
-        }
-        let version = u32::from_le_bytes(header[8..12].try_into().unwrap());
-        if version != CHECKPOINT_VERSION {
-            return Err(invalid(format!("unsupported checkpoint version {version}")));
-        }
-        let section_count = u32::from_le_bytes(header[12..16].try_into().unwrap());
-        if section_count != SECTION_COUNT {
-            return Err(invalid(format!(
-                "checkpoint has {section_count} sections, expected {SECTION_COUNT}"
-            )));
-        }
-
-        let mut meta = None;
-        let mut ram = None;
-        let mut vcpu = None;
-        let mut gic = None;
-        let mut device = None;
-
-        for _ in 0..section_count {
-            let (tag, payload) = read_section(&mut file)?;
-            let slot = match tag {
-                SECTION_META => &mut meta,
-                SECTION_RAM => &mut ram,
-                SECTION_VCPU => &mut vcpu,
-                SECTION_GIC => &mut gic,
-                SECTION_DEVICE => &mut device,
-                _ => return Err(invalid("unknown checkpoint section")),
-            };
-            if slot.replace(payload).is_some() {
-                return Err(invalid("duplicate checkpoint section"));
-            }
-        }
-
-        let mut tail = [0u8; 1];
-        if file.read(&mut tail)? != 0 {
-            return Err(invalid("trailing bytes after checkpoint sections"));
-        }
-
-        let mut meta = Cursor::new(meta.as_deref().ok_or_else(|| invalid("missing META"))?);
-        let ram_len = meta.u64()?;
-        let chunk_size = meta.u32()?;
-        let reserved = meta.u32()?;
-        if chunk_size as usize != SPARSE_RAM_CHUNK_SIZE || reserved != 0 || !meta.is_finished() {
-            return Err(invalid("invalid META section"));
-        }
-
-        Ok(Self {
-            ram_len,
-            ram_chunks: decode_ram_chunks(
-                ram.as_deref().ok_or_else(|| invalid("missing RAM0"))?,
-                ram_len,
-            )?,
-            vcpus: decode_vcpus(vcpu.as_deref().ok_or_else(|| invalid("missing VCPU"))?)?,
-            gic_state: gic.ok_or_else(|| invalid("missing GIC0"))?,
-            device_state: device.ok_or_else(|| invalid("missing DEV0"))?,
-        })
-    }
-}
-
 pub(crate) fn nonempty_parent(path: &Path) -> &Path {
     path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
-}
-
-pub(crate) fn create_checkpoint_temp(
-    parent: &Path,
-    destination: &Path,
-) -> io::Result<(PathBuf, File)> {
-    let file_name = destination
-        .file_name()
-        .ok_or_else(|| invalid("checkpoint destination must name a file"))?
-        .to_string_lossy();
-    for _ in 0..64 {
-        let sequence = CHECKPOINT_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let temporary_path = parent.join(format!(
-            ".{file_name}.bridgevm-{}-{sequence}.tmp",
-            std::process::id()
-        ));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary_path)
-        {
-            Ok(file) => return Ok((temporary_path, file)),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "could not allocate a unique checkpoint temporary file",
-    ))
 }
 
 pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
@@ -588,22 +383,7 @@ impl VcpuRegisterBundle {
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub fn request_vcpu_exit(vcpus: &[HvVcpu]) -> io::Result<()> {
-    let count = u32::try_from(vcpus.len())
-        .map_err(|_| invalid("vCPU count does not fit Hypervisor API"))?;
-    hv(
-        unsafe { hv_vcpus_exit(vcpus.as_ptr().cast_mut(), count) },
-        "hv_vcpus_exit",
-    )
-}
-
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-pub fn request_vcpu_exit(_vcpus: &[HvVcpu]) -> io::Result<()> {
-    Err(unsupported())
-}
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub(crate) fn capture_gic_state() -> io::Result<Vec<u8>> {
+pub fn capture_gic_state() -> io::Result<Vec<u8>> {
     struct GicState(*mut c_void);
 
     impl Drop for GicState {
@@ -633,12 +413,12 @@ pub(crate) fn capture_gic_state() -> io::Result<Vec<u8>> {
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) fn capture_gic_state() -> io::Result<Vec<u8>> {
+pub fn capture_gic_state() -> io::Result<Vec<u8>> {
     Err(unsupported())
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-pub(crate) fn restore_gic_state(data: &[u8]) -> io::Result<()> {
+pub fn restore_gic_state(data: &[u8]) -> io::Result<()> {
     if data.is_empty() {
         return Err(invalid("empty GIC state"));
     }
@@ -649,78 +429,8 @@ pub(crate) fn restore_gic_state(data: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) fn restore_gic_state(_data: &[u8]) -> io::Result<()> {
+pub fn restore_gic_state(_data: &[u8]) -> io::Result<()> {
     Err(unsupported())
-}
-
-pub(crate) fn sparse_ram_chunks(ram: &[u8]) -> Vec<SparseRamChunk> {
-    ram.chunks(SPARSE_RAM_CHUNK_SIZE)
-        .enumerate()
-        .filter(|(_, chunk)| chunk.iter().any(|byte| *byte != 0))
-        .map(|(index, chunk)| SparseRamChunk {
-            offset: (index * SPARSE_RAM_CHUNK_SIZE) as u64,
-            bytes: chunk.to_vec(),
-        })
-        .collect()
-}
-
-pub(crate) fn restore_sparse_ram(ram: &mut [u8], chunks: &[SparseRamChunk]) -> io::Result<()> {
-    ram.fill(0);
-    for chunk in chunks {
-        let start = usize::try_from(chunk.offset)
-            .map_err(|_| invalid("RAM chunk offset does not fit usize"))?;
-        let end = start
-            .checked_add(chunk.bytes.len())
-            .ok_or_else(|| invalid("RAM chunk range overflow"))?;
-        if end > ram.len() || chunk.bytes.len() > SPARSE_RAM_CHUNK_SIZE {
-            return Err(invalid("RAM chunk is outside guest RAM"));
-        }
-        ram[start..end].copy_from_slice(&chunk.bytes);
-    }
-    Ok(())
-}
-
-pub(crate) fn encode_ram_chunks(chunks: &[SparseRamChunk]) -> Vec<u8> {
-    let mut out = StateWriter::new();
-    out.write_u32(chunks.len() as u32);
-    out.write_u32(0);
-    for chunk in chunks {
-        out.write_u64(chunk.offset);
-        out.write_blob(&chunk.bytes);
-    }
-    out.into_inner()
-}
-
-pub(crate) fn decode_ram_chunks(data: &[u8], ram_len: u64) -> io::Result<Vec<SparseRamChunk>> {
-    let mut cursor = Cursor::new(data);
-    let count = cursor.u32()? as usize;
-    if cursor.u32()? != 0 {
-        return Err(invalid("invalid RAM0 reserved field"));
-    }
-
-    let mut chunks = Vec::with_capacity(count);
-    let mut previous_end = 0u64;
-    for _ in 0..count {
-        let offset = cursor.u64()?;
-        let bytes = cursor.blob()?;
-        let end = offset
-            .checked_add(bytes.len() as u64)
-            .ok_or_else(|| invalid("RAM chunk range overflow"))?;
-        if offset < previous_end
-            || end > ram_len
-            || bytes.is_empty()
-            || bytes.len() > SPARSE_RAM_CHUNK_SIZE
-            || offset % SPARSE_RAM_CHUNK_SIZE as u64 != 0
-        {
-            return Err(invalid("invalid or overlapping sparse RAM chunk"));
-        }
-        previous_end = end;
-        chunks.push(SparseRamChunk { offset, bytes });
-    }
-    if !cursor.is_finished() {
-        return Err(invalid("trailing bytes in RAM0"));
-    }
-    Ok(chunks)
 }
 
 pub(crate) fn encode_vcpus(vcpus: &[VcpuRegisterBundle]) -> Vec<u8> {
@@ -830,28 +540,6 @@ pub(crate) fn decode_vcpus(data: &[u8]) -> io::Result<Vec<VcpuRegisterBundle>> {
         return Err(invalid("trailing bytes in VCPU section"));
     }
     Ok(vcpus)
-}
-
-pub(crate) fn write_section(file: &mut File, tag: [u8; 4], payload: &[u8]) -> io::Result<()> {
-    file.write_all(&tag)?;
-    file.write_all(&0u32.to_le_bytes())?;
-    file.write_all(&(payload.len() as u64).to_le_bytes())?;
-    file.write_all(payload)
-}
-
-pub(crate) fn read_section(file: &mut File) -> io::Result<([u8; 4], Vec<u8>)> {
-    let mut header = [0u8; 16];
-    file.read_exact(&mut header)?;
-    let tag = header[..4].try_into().unwrap();
-    let flags = u32::from_le_bytes(header[4..8].try_into().unwrap());
-    let len = u64::from_le_bytes(header[8..16].try_into().unwrap());
-    if flags != 0 || len > MAX_SECTION_BYTES {
-        return Err(invalid("invalid checkpoint section header"));
-    }
-    let len = usize::try_from(len).map_err(|_| invalid("section length does not fit usize"))?;
-    let mut payload = vec![0u8; len];
-    file.read_exact(&mut payload)?;
-    Ok((tag, payload))
 }
 
 #[derive(Debug)]

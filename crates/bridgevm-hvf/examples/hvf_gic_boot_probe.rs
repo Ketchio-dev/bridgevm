@@ -84,7 +84,7 @@ macro_rules! probe_modules {
 probe_modules!(
     "hvf_gic_boot_probe/agent_console.rs" => agent_console,
     "hvf_gic_boot_probe/arm64_trace.rs" => arm64_trace,
-    "hvf_gic_boot_probe/checkpoint_glue.rs" => checkpoint_glue,
+    "hvf_gic_boot_probe/suspend.rs" => suspend,
     "hvf_gic_boot_probe/device_shape.rs" => device_shape,
     "hvf_gic_boot_probe/mmio_trace.rs" => mmio_trace,
     "hvf_gic_boot_probe/nvme_trace.rs" => nvme_trace,

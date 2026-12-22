@@ -59,6 +59,8 @@ enum LiveInputCommand {
     /// Stop (`Pause(true)`) or continue every vCPU; the run loop takes it
     /// (`take_host_pause`, pause_gate.rs).
     Pause(bool),
+    /// Save the VM to its suspend file and end (`take_host_suspend`, suspend.rs).
+    Suspend,
 }
 
 impl std::fmt::Debug for LiveInputCommand {
@@ -81,6 +83,7 @@ impl std::fmt::Debug for LiveInputCommand {
             Self::PowerButton => f.write_str("PowerButton"),
             Self::Reset => f.write_str("Reset"),
             Self::Pause(paused) => f.debug_tuple("Pause").field(paused).finish(),
+            Self::Suspend => f.write_str("Suspend"),
         }
     }
 }
@@ -100,7 +103,7 @@ impl LiveInputCommand {
 
     /// Taken by the run loop, never applied to a device.
     fn is_run_control(&self) -> bool {
-        matches!(self, Self::Reset | Self::Pause(_))
+        matches!(self, Self::Reset | Self::Pause(_) | Self::Suspend)
     }
 
     /// Lines for the VMM itself that must not wait behind guest input.
@@ -110,6 +113,7 @@ impl LiveInputCommand {
             b"RESET" => Some(Self::Reset),
             b"PAUSE" => Some(Self::Pause(true)),
             b"RESUME" => Some(Self::Pause(false)),
+            b"SUSPEND" => Some(Self::Suspend),
             _ => None,
         }
     }
@@ -139,7 +143,7 @@ pub struct LiveInputController {
     accepted_pointer_moves: u64,
     next_poll: Instant,
     /// File offset up to which a full-queue read-ahead already queued every
-    /// host control line (POWERBUTTON, RESET, PAUSE, RESUME).
+    /// host control line (POWERBUTTON, RESET, PAUSE, RESUME, SUSPEND).
     power_scanned_to: u64,
 }
 

@@ -75,13 +75,15 @@ fn serve_data(mut peer: UnixStream, responses: Vec<Vec<u8>>) -> JoinHandle<usize
 }
 
 /// Play swtpm's control socket: answer every CMD_INIT with `result` until the
-/// backend closes it; return how many requests came.
+/// backend closes it; return how many requests came. A reset first drops a
+/// saved volatile state (flag 1), then starts clean.
 fn serve_control(mut peer: UnixStream, result: u32) -> JoinHandle<usize> {
     std::thread::spawn(move || {
         let mut request = [0u8; 8];
         let mut received = 0;
         while peer.read_exact(&mut request).is_ok() {
-            assert_eq!(request, [0, 0, 0, 2, 0, 0, 0, 0], "CMD_INIT, init_flags 0");
+            let flag = u8::from(received % 2 == 0);
+            assert_eq!(request, [0, 0, 0, 2, 0, 0, 0, flag], "CMD_INIT");
             peer.write_all(&result.to_be_bytes()).unwrap();
             received += 1;
         }
@@ -216,7 +218,7 @@ fn swtpm_backend_reset_reports_control_result() {
             assert!(matches!(reset, Err(TpmBackendError::Protocol(_))));
         }
         drop(backend);
-        assert_eq!(server.join().unwrap(), 1);
+        assert_eq!(server.join().unwrap(), if result == 0 { 2 } else { 1 });
         assert_eq!(
             data.read(&mut [0]).unwrap(),
             0,

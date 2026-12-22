@@ -46,11 +46,7 @@ pub(crate) fn attach_boot_media(
     }
     if media.nvme_disk.is_some() || media.nvme_target.is_some() {
         // FLUSH syncs on a worker thread instead of under the platform lock.
-        // Checkpoints capture no flush in flight, so they keep the inline sync,
-        // which is durable: no worker timer follows an inline barrier.
-        let var = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-        let checkpoint = var("BRIDGEVM_CHECKPOINT_STATE") || var("BRIDGEVM_RESTORE_STATE");
-        let inline = std::env::var("BRIDGEVM_NVME_ASYNC_FLUSH").as_deref() == Ok("0") || checkpoint;
+        let inline = std::env::var("BRIDGEVM_NVME_ASYNC_FLUSH").as_deref() == Ok("0");
         platform.set_nvme_async_flush(!inline);
         println!(
             "NVMe flush: {}, host sync {}",
@@ -59,15 +55,12 @@ pub(crate) fn attach_boot_media(
         );
         let unlocked = nvme_unlocked_io(
             std::env::var("BRIDGEVM_NVME_UNLOCKED_IO").ok().as_deref(),
-            checkpoint,
         );
         platform.set_nvme_unlocked_io(unlocked);
         println!(
             "NVMe I/O: {}",
             if unlocked {
                 "unlocked (reads, writes and TRIM run on per-vCPU workers without the platform lock; a vCPU waits at most 1 ms; BRIDGEVM_NVME_UNLOCKED_IO=0 opts out)"
-            } else if checkpoint {
-                "under the platform lock (checkpoints keep reads, writes and TRIM inline)"
             } else {
                 "under the platform lock (BRIDGEVM_NVME_UNLOCKED_IO=0)"
             }
@@ -216,9 +209,8 @@ fn guest_resolution(
 /// `BRIDGEVM_NVME_UNLOCKED_IO=0`.
 /// Under host disk pressure this avoids the VM-freeze tail without delaying
 /// the audio service the way vCPU-run transfers do.
-/// Checkpoints keep the I/O inline: they capture none in flight.
-fn nvme_unlocked_io(setting: Option<&str>, checkpoint: bool) -> bool {
-    setting != Some("0") && !checkpoint
+fn nvme_unlocked_io(setting: Option<&str>) -> bool {
+    setting != Some("0")
 }
 
 #[cfg(test)]

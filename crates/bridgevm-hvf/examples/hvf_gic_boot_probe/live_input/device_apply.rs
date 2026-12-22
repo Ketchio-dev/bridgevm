@@ -97,7 +97,7 @@ impl LiveInputController {
                 println!("live input accepted: snapshot={label:?}");
                 Ok(false)
             }
-            LiveInputCommand::PowerButton | LiveInputCommand::Reset | LiveInputCommand::Pause(_) => {
+            LiveInputCommand::PowerButton | LiveInputCommand::Reset | LiveInputCommand::Pause(_) | LiveInputCommand::Suspend => {
                 unreachable!("host control lines are handled above")
             }
         };
@@ -140,6 +140,14 @@ impl LiveInputController {
         let t = super::STARTED.get().map_or(0, |at| at.elapsed().as_millis());
         println!("BVPOWER host reset t={t}");
         true
+    }
+
+    /// True when a SUSPEND line was read since the last call.
+    pub fn take_host_suspend(&mut self) -> bool {
+        let before = self.pending.len();
+        self.pending
+            .retain(|command| !matches!(command, LiveInputCommand::Suspend));
+        self.pending.len() != before
     }
 
     /// The last PAUSE (`Some(true)`) or RESUME (`Some(false)`) read since the

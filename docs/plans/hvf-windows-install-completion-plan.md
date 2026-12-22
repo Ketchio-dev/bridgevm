@@ -101,9 +101,8 @@ This still does **not** close the security gates: validated firmware-populated
 measured-boot events, clean-second-Mac migration,
 `Confirm-SecureBootUEFI`/PCR 7 proof, and BitLocker recovery remain.
 
-Windows HVF suspend/resume is explicitly not a v1 product capability; the
-experimental single-vCPU checkpoint path must not be advertised as durable
-suspend. See `docs/decisions/hvf-windows-v1-suspend-decision.md`.
+Suspend to disk was outside v1 and has since been added; see
+`docs/decisions/hvf-windows-v1-suspend-decision.md`.
 
 Assistant memory with the full history: `bridgevm-hvf-engine-status.md`.
 

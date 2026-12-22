@@ -1,3 +1,5 @@
+use crate::checkpoint::{StateReader, StateWriter};
+
 pub(super) const XHCI_PORT_COUNT: usize = 8;
 
 const PORTSC_CCS: u32 = 1 << 0;
@@ -53,6 +55,31 @@ impl PortState {
             connect_change: self.connected,
             reset_change: false,
             speed: self.speed,
+        }
+    }
+
+    pub(super) fn snapshot(self, out: &mut StateWriter) {
+        let Self {
+            connected,
+            enabled,
+            connect_change,
+            reset_change,
+            speed,
+        } = self;
+        out.write_bool(connected);
+        out.write_bool(enabled);
+        out.write_bool(connect_change);
+        out.write_bool(reset_change);
+        out.write_u32(speed);
+    }
+
+    pub(super) fn restored(input: &mut StateReader) -> Self {
+        Self {
+            connected: input.read_bool(),
+            enabled: input.read_bool(),
+            connect_change: input.read_bool(),
+            reset_change: input.read_bool(),
+            speed: input.read_u32(),
         }
     }
 

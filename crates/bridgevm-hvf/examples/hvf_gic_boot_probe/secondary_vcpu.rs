@@ -1,6 +1,7 @@
 //! Secondary vCPU creation, PSCI handling, and run-loop execution.
 
 use crate::*;
+use bridgevm_hvf::checkpoint::VcpuRegisterBundle;
 use bridgevm_hvf::nvme::{NvmeIo, NvmeIoWorker};
 use bridgevm_hvf::virtio_gpu::GpuCopy;
 
@@ -80,6 +81,11 @@ pub(crate) fn secondary_vcpu_thread(
                     }
                 }
                 apply_secondary_cpu_on_reset(vcpu, control.mpidr, entry, context);
+                let resume = control.resume.lock().expect("secondary resume mutex").take();
+                if resume.is_some_and(|resume| !resume.run(vcpu)) {
+                    state = lock_secondary_state!();
+                    break;
+                }
                 if let Some(trace) = smp_trace.as_deref() {
                     trace.state_transition(control.index, PsciState::OnPending, PsciState::On);
                 }
@@ -269,9 +275,11 @@ impl SecondaryRunLoopContext<'_> {
             return Err(true);
         }
         // SAFETY: this thread owns `vcpu` and is outside hv_vcpu_run.
-        crate::pause_gate::GATE.before_run(offset_version, |offset| unsafe {
-            crate::pause_gate::set_vtimer_offset(vcpu, offset)
-        });
+        crate::pause_gate::GATE.before_run(
+            offset_version,
+            |offset| unsafe { crate::pause_gate::set_vtimer_offset(vcpu, offset) },
+            || (index, VcpuRegisterBundle::capture(vcpu)),
+        );
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(true);
         }

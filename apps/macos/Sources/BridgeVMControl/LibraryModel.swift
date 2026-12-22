@@ -284,7 +284,9 @@ extension LibraryModel {
     func admitLibraryAction(_ cfg: VMConfig, action: LibraryFileAction) -> Bool {
         let source = cloneSourceRefusal(for: cfg, action: action)
         let pending = action == .deletion ? pendingDeletionReferenceRefusal(for: cfg) : transactionResidueRefusal(for: cfg, action: action)
-        guard let refusal = libraryActionRefusal(for: cfg) ?? source ?? pending else { return true }
+        // A copy, or a disk whose dates a move changed, no longer fits the saved state.
+        let suspended = action != .deletion && HvfSuspend.isSuspended(bundlePath: cfg.bundlePath) ? HvfSuspend.resumeFirst : nil
+        guard let refusal = libraryActionRefusal(for: cfg) ?? suspended ?? source ?? pending else { return true }
         switch action {
         case .deletion: deletionError = refusal
         case .clone: cloneError = refusal

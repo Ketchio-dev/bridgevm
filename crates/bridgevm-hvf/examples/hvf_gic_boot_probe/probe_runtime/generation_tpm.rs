@@ -8,10 +8,9 @@ use std::path::Path;
 /// A guest that boots from reset gets a power-cycled TPM (CMD_INIT) whenever
 /// a control socket is configured, because swtpm keeps the previous
 /// generation's PCRs and platform authorization across reconnects. A
-/// checkpoint restore resumes a running guest, so it connects without
-/// CMD_INIT. Checkpoints carry no TPM state, so the resumed guest sees
-/// whatever swtpm holds. On failure this returns the stop line; the caller
-/// exits before creating the VM, so no vCPU runs.
+/// suspended guest continues with the TPM state saved at the suspend. On
+/// failure this returns the stop line; the caller exits before creating the
+/// VM, so no vCPU runs.
 pub(crate) fn generation_tpm(
     data: Option<&Path>,
     control: Option<&Path>,
@@ -29,8 +28,8 @@ pub(crate) fn generation_tpm(
         None => println!("TPM2 TIS backend: swtpm data socket {}", data.display()),
     }
     let backend = if restoring {
-        println!("TPM2 TIS backend: checkpoint restore, no power cycle");
-        SwtpmUnixBackend::connect_with_control(data, control)
+        println!("TPM2 TIS backend: continuing with the state saved at the suspend");
+        SwtpmUnixBackend::connect_for_resume(data, control)
     } else {
         SwtpmUnixBackend::connect_for_boot(data, control)
     };

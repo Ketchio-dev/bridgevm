@@ -2,39 +2,67 @@
 
 use super::*;
 use crate::msix::MsixMessage;
+use crate::ramfb::RAMFB_FW_CFG_FILE;
 
 impl VirtPlatform {
+    /// Have the TPM keep its volatile state (PCRs, sessions) for the process
+    /// that continues this VM. Nothing to do without a TPM.
+    pub fn save_tpm_volatile(&mut self) -> std::io::Result<()> {
+        match self.tpm_tis.as_mut() {
+            Some(tpm) => tpm
+                .save_volatile()
+                .map_err(|error| std::io::Error::other(format!("the TPM's state: {error}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// The resume is final: no later guest reset may load the TPM's saved state.
+    pub fn drop_saved_tpm_volatile(&mut self) -> std::io::Result<()> {
+        match self.tpm_tis.as_mut() {
+            Some(tpm) => tpm
+                .drop_saved_volatile()
+                .map_err(|error| std::io::Error::other(format!("the TPM's state: {error}"))),
+            None => Ok(()),
+        }
+    }
+
     pub fn snapshot_state(&mut self) -> Vec<u8> {
         let mut out = crate::checkpoint::StateWriter::new();
-        out.write_u32(1);
-
+        out.write_u32(2);
         out.write_blob(&self.pcie.snapshot_state());
         out.write_blob(&self.nvme.snapshot_state());
         out.write_blob(&self.flash_vars.snapshot_state());
-
-        out.write_bool(self.virtio_iso.is_some());
-        if let Some(device) = &self.virtio_iso {
-            out.write_blob(&device.snapshot_state());
-        }
-
-        out.write_bool(self.pci_boot_media.is_some());
-        if let Some(device) = &self.pci_boot_media {
-            out.write_blob(&device.snapshot_state());
-        }
-
-        out.write_bool(self.virtio_net.is_some());
-        if let Some(device) = &self.virtio_net {
-            out.write_blob(&device.snapshot_state());
-        }
-
-        out.write_bool(self.virtio_gpu.is_some());
-        if let Some(device) = &mut self.virtio_gpu {
-            out.write_blob(&device.snapshot_state());
-        }
-
-        out.write_bool(self.virtio_console.is_some());
-        if let Some(device) = &self.virtio_console {
-            out.write_blob(&device.snapshot_state());
+        out.write_blob(&self.fw_cfg.snapshot_state());
+        out.write_blob(&self.uart.snapshot_state());
+        out.write_blob(&self.rtc.snapshot_state());
+        out.write_blob(&self.xhci.snapshot_state());
+        out.write_blob(&self.ramfb.snapshot_state());
+        out.write_blob(&self.acpi_ged.snapshot_state());
+        // One presence flag and blob per optional device.
+        for device in [
+            self.virtio_iso
+                .as_ref()
+                .map(|device| device.snapshot_state()),
+            self.pci_boot_media
+                .as_ref()
+                .map(|device| device.snapshot_state()),
+            self.virtio_net
+                .as_ref()
+                .map(|device| device.snapshot_state()),
+            self.virtio_gpu
+                .as_mut()
+                .map(|device| device.snapshot_state()),
+            self.virtio_console
+                .as_ref()
+                .map(|device| device.snapshot_state()),
+            self.hda.as_ref().map(|device| device.snapshot_state()),
+            self.tpm_tis.as_ref().map(|device| device.snapshot_state()),
+            self.tpm_ppi.as_ref().map(|device| device.snapshot_state()),
+        ] {
+            out.write_bool(device.is_some());
+            if let Some(state) = device {
+                out.write_blob(&state);
+            }
         }
 
         out.write_u32(self.pending_msix.len() as u32);
@@ -64,7 +92,7 @@ impl VirtPlatform {
         let mut input = crate::checkpoint::StateReader::new(data);
         assert_eq!(
             input.read_u32(),
-            1,
+            2,
             "unsupported VirtPlatform snapshot version"
         );
 
@@ -72,56 +100,39 @@ impl VirtPlatform {
         self.publish_virtio_gpu_control_notify();
         self.nvme.restore_state(&input.read_blob());
         self.flash_vars.restore_state(&input.read_blob());
-
-        let has_virtio_iso = input.read_bool();
-        assert_eq!(
-            has_virtio_iso,
-            self.virtio_iso.is_some(),
-            "legacy virtio ISO attachment mismatch on restore"
-        );
-        if let Some(device) = self.virtio_iso.as_mut() {
-            device.restore_state(&input.read_blob());
+        self.fw_cfg.restore_state(&input.read_blob());
+        self.uart.restore_state(&input.read_blob());
+        self.rtc.restore_state(&input.read_blob());
+        self.xhci.restore_state(&input.read_blob());
+        self.ramfb.restore_state(&input.read_blob());
+        // The guest wrote this file; the next fw_cfg write reads it again.
+        if let Some(config) = self.ramfb.config() {
+            self.fw_cfg
+                .add_writable_file(RAMFB_FW_CFG_FILE, config.to_be_bytes().to_vec());
         }
-
-        let has_pci_boot_media = input.read_bool();
-        assert_eq!(
-            has_pci_boot_media,
-            self.pci_boot_media.is_some(),
-            "PCI boot-media attachment mismatch on restore"
-        );
-        if let Some(device) = self.pci_boot_media.as_mut() {
-            device.restore_state(&input.read_blob());
+        self.acpi_ged.restore_state(&input.read_blob());
+        macro_rules! restore_optional {
+            ($($device:ident),*) => {$(
+                assert_eq!(
+                    input.read_bool(),
+                    self.$device.is_some(),
+                    concat!(stringify!($device), " presence mismatch on restore")
+                );
+                if let Some(device) = self.$device.as_mut() {
+                    device.restore_state(&input.read_blob());
+                }
+            )*};
         }
-
-        let has_net = input.read_bool();
-        assert_eq!(
-            has_net,
-            self.virtio_net.is_some(),
-            "virtio-net presence mismatch on restore"
+        restore_optional!(
+            virtio_iso,
+            pci_boot_media,
+            virtio_net,
+            virtio_gpu,
+            virtio_console,
+            hda,
+            tpm_tis,
+            tpm_ppi
         );
-        if let Some(device) = self.virtio_net.as_mut() {
-            device.restore_state(&input.read_blob());
-        }
-
-        let has_gpu = input.read_bool();
-        assert_eq!(
-            has_gpu,
-            self.virtio_gpu.is_some(),
-            "virtio-gpu presence mismatch on restore"
-        );
-        if let Some(device) = self.virtio_gpu.as_mut() {
-            device.restore_state(&input.read_blob());
-        }
-
-        let has_console = input.read_bool();
-        assert_eq!(
-            has_console,
-            self.virtio_console.is_some(),
-            "virtio-console presence mismatch on restore"
-        );
-        if let Some(device) = self.virtio_console.as_mut() {
-            device.restore_state(&input.read_blob());
-        }
 
         self.pending_msix.clear();
         let pending_msix = input.read_u32() as usize;

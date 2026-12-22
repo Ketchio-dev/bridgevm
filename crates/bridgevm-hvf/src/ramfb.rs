@@ -37,6 +37,27 @@ impl RamfbConfig {
         })
     }
 
+    /// The wire form the guest writes to `etc/ramfb`.
+    pub fn to_be_bytes(self) -> [u8; RAMFB_CONFIG_SIZE] {
+        let Self {
+            addr,
+            fourcc,
+            flags,
+            width,
+            height,
+            stride,
+        } = self;
+        let mut bytes = [0; RAMFB_CONFIG_SIZE];
+        bytes[..8].copy_from_slice(&addr.to_be_bytes());
+        for (field, value) in bytes[8..]
+            .chunks_exact_mut(4)
+            .zip([fourcc, flags, width, height, stride])
+        {
+            field.copy_from_slice(&value.to_be_bytes());
+        }
+        bytes
+    }
+
     pub const fn is_active(self) -> bool {
         self.addr != 0
             && self.fourcc != 0
@@ -79,6 +100,31 @@ impl Ramfb {
     pub const fn config(self) -> Option<RamfbConfig> {
         self.config
     }
+
+    /// The scanout the guest configured; its pixels are in guest RAM.
+    pub fn snapshot_state(&self) -> Vec<u8> {
+        let Self { config } = self;
+        let mut out = crate::checkpoint::StateWriter::new();
+        out.write_u32(1);
+        out.write_bool(config.is_some());
+        if let Some(config) = config {
+            out.write_blob(&config.to_be_bytes());
+        }
+        out.into_inner()
+    }
+
+    /// The platform re-parses the fw_cfg file `etc/ramfb` on every fw_cfg
+    /// write, so the caller must also put this configuration
+    /// ([`RamfbConfig::to_be_bytes`]) back into that file; a new process starts
+    /// it zeroed, and the next fw_cfg write would switch the display off.
+    pub fn restore_state(&mut self, data: &[u8]) {
+        let mut input = crate::checkpoint::StateReader::new(data);
+        assert_eq!(input.read_u32(), 1, "unsupported ramfb snapshot version");
+        self.config = input.read_bool().then(|| {
+            RamfbConfig::from_be_bytes(&input.read_blob()).expect("invalid ramfb snapshot")
+        });
+        input.finish();
+    }
 }
 
 #[cfg(test)]
@@ -116,6 +162,22 @@ mod tests {
 
         ramfb.update_from_fw_cfg(&[0u8; RAMFB_CONFIG_SIZE]);
 
+        assert_eq!(ramfb.config(), None);
+    }
+
+    #[test]
+    fn the_configured_scanout_survives_snapshot_and_restore() {
+        let mut saved = Ramfb::new();
+        saved.update_from_fw_cfg(&xrgb_config_bytes());
+        let mut ramfb = Ramfb::new();
+        ramfb.restore_state(&saved.snapshot_state());
+
+        let config = ramfb.config().unwrap();
+        assert_eq!(Some(config), saved.config());
+        assert_eq!(config.framebuffer_len(), Ok(800 * 4 * 600));
+        assert_eq!(config.to_be_bytes(), xrgb_config_bytes());
+
+        ramfb.restore_state(&Ramfb::new().snapshot_state());
         assert_eq!(ramfb.config(), None);
     }
 

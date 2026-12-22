@@ -61,6 +61,7 @@ struct HvfVirtualMachineMenuState: Equatable {
     var sendsKeys = false
     var pauses = false
     var paused = false
+    var suspends = false
     var restarts = false
     var stops = false
     var listsWindows = false
@@ -79,6 +80,7 @@ extension HvfVirtualMachineMenuState {
         sendsKeys = running && !session.pause.holdsInput
         paused = session.pause.showsResume
         pauses = paused || session.pauseAvailable // HvfPauseControl
+        suspends = session.suspendAvailable
         restarts = running // HvfRestartControl
         // The dashboard's Shut Down, as a quit asks it: this app's own run, with no stop under way.
         stops = session.mayHaveOwnedWork && session.terminationStopAvailable && !session.runtimeStartupWorkerPending
@@ -106,7 +108,7 @@ extension EnvironmentValues {
 }
 
 enum HvfVirtualMachineMenuAction {
-    case ctrlAltDelete, screenCapture, pause, restart, stop, windows, appWindows, taskbar
+    case ctrlAltDelete, screenCapture, pause, suspend, restart, stop, windows, appWindows, taskbar
     case startApp(HvfGuestStartApp), allApps, refreshApps
 }
 
@@ -120,6 +122,8 @@ extension HvfDisplayWindowState {
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
         case .pause:
             tell(session.togglePause().message)
+        case .suspend:
+            tell(session.requestSuspend().message)
         case .restart:
             switch session.requestRestart() {
             case .requested: break
@@ -284,6 +288,7 @@ struct HvfVirtualMachineMenuItems: View {
         Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys)
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
+        Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
         Divider()

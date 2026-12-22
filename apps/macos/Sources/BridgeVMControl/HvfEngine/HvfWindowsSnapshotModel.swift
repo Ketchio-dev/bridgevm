@@ -103,6 +103,8 @@ final class HvfWindowsSnapshotModel: ObservableObject {
         switch failure {
         case .notStopped?:
             return "Shut down the VM and wait for other operations to finish before \(action)."
+        case .suspended?:
+            return HvfSuspend.resumeFirst
         case .settingsUnsaved?:
             return "Undo the pending settings changes or start the VM once to apply them before \(action)."
         case .notLibraryVM?:

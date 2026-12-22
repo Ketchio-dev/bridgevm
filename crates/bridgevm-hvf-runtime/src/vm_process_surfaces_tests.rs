@@ -21,6 +21,7 @@ fn surfaces() -> DeviceSurfaces {
         agent_update: None,
         guest_tools: None,
         data_disks: Vec::new(),
+        suspend_state: None,
         host_diagnostic_stop: false,
     }
 }
@@ -33,6 +34,12 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
     assert_eq!(
         values(&surfaces, "BRIDGEVM_DATA_DISKS"),
         ["/a b.raw\n/c.raw"]
+    );
+    assert!(values(&surfaces, "BRIDGEVM_SUSPEND_STATE").is_empty());
+    surfaces.suspend_state = Some("/vm/suspend.state".into());
+    assert_eq!(
+        values(&surfaces, "BRIDGEVM_SUSPEND_STATE"),
+        ["/vm/suspend.state"]
     );
     surfaces.guest_tools = Some("/tools.raw".into());
     assert_eq!(values(&surfaces, "BRIDGEVM_GUEST_TOOLS"), ["/tools.raw"]);

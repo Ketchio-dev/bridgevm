@@ -23,6 +23,7 @@ mod registers;
 mod reset;
 mod reset_input;
 mod setup_input_report;
+mod snapshot;
 pub(crate) mod trace;
 mod trace_dci3_drain;
 mod trace_dci3_input_capture;
@@ -292,6 +293,8 @@ mod set_configuration_msix_tests;
 mod set_configuration_tests;
 #[cfg(test)]
 mod set_protocol_tests;
+#[cfg(test)]
+mod snapshot_tests;
 #[cfg(test)]
 mod stop_endpoint_tests;
 #[cfg(test)]

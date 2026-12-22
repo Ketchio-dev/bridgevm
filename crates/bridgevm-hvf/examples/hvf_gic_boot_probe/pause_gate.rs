@@ -16,6 +16,7 @@
 //! the disk is still full the VM stays paused and says so again. The lines
 //! here never panic (`host_log`): run.log may sit on the volume that filled.
 
+use bridgevm_hvf::checkpoint::VcpuRegisterBundle;
 use bridgevm_hvf::host_log;
 use bridgevm_hvf::nvme::DiskFull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -46,7 +47,12 @@ struct GateState {
     paused_at: Option<(u64, u64)>,
     /// The input watcher saw an append since the paused wait last looked.
     input: bool,
+    /// While vCPU0 collects for a suspend: the parked secondaries' registers.
+    captured: Option<Vec<Captured>>,
 }
+
+/// A secondary's CPU index and its registers, read on its own thread.
+type Captured = (u64, std::io::Result<VcpuRegisterBundle>);
 
 pub(crate) enum PauseOutcome {
     Paused,
@@ -65,6 +71,7 @@ impl PauseGate {
                 parked: 0,
                 paused_at: None,
                 input: false,
+                captured: None,
             }),
             changed: Condvar::new(),
         }
@@ -82,13 +89,25 @@ impl PauseGate {
 
     /// Before every `hv_vcpu_run`, on the vCPU's own thread: park while a
     /// pause is requested, then take a changed offset. `set` sets this
-    /// vCPU's offset and returns it read back.
-    pub(crate) fn before_run(&self, applied: &mut u64, set: impl FnOnce(u64) -> u64) {
+    /// vCPU's offset and returns it read back; `capture` reads its registers
+    /// when a suspend collects them.
+    pub(crate) fn before_run(
+        &self,
+        applied: &mut u64,
+        set: impl FnOnce(u64) -> u64,
+        capture: impl Fn() -> Captured,
+    ) {
         if self.requested.load(Ordering::Acquire) {
             let mut state = self.lock();
             state.parked += 1;
             self.changed.notify_all();
+            let mut captured = false;
             while self.requested.load(Ordering::Acquire) {
+                if let Some(all) = state.captured.as_mut().filter(|_| !captured) {
+                    captured = true;
+                    all.push(capture());
+                    self.changed.notify_all();
+                }
                 state = self
                     .changed
                     .wait(state)
@@ -157,6 +176,55 @@ impl PauseGate {
         Some(Resumed { paused, offset, slept })
     }
 
+    /// vCPU0, paused: every parked secondary reads its registers. `complete`
+    /// says whether all CPUs that are on have; one still on its way into its
+    /// run loop parks there first.
+    pub(crate) fn collect(
+        &self,
+        complete: impl Fn(&[Captured]) -> bool,
+    ) -> std::io::Result<Vec<Captured>> {
+        let deadline = std::time::Instant::now() + PARK_TIMEOUT;
+        let mut state = self.lock();
+        state.captured = Some(Vec::new());
+        self.changed.notify_all();
+        while !state.captured.as_deref().is_some_and(&complete) {
+            if std::time::Instant::now() >= deadline {
+                state.captured = None;
+                return Err(std::io::Error::other("a vCPU did not stop"));
+            }
+            state = self
+                .changed
+                .wait_timeout(state, Duration::from_millis(20))
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+        Ok(state.captured.take().unwrap_or_default())
+    }
+
+    /// The guest's count when it was paused.
+    pub(crate) fn paused_count(&self) -> Option<u64> {
+        let (mach, _) = self.lock().paused_at?;
+        Some(self.guest_count(mach))
+    }
+
+    /// A resumed VM: the guest's counter goes on from `count` at host mach
+    /// time `mach`, on every vCPU before its first run.
+    pub(crate) fn continue_from(&self, count: u64, mach: u64) {
+        self.offset.store(mach.wrapping_sub(count), Ordering::Release);
+        self.version.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Keep resumed secondaries at the gate until vCPU0 is ready too.
+    pub(crate) fn hold_secondaries(&self) {
+        self.requested.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn release_secondaries(&self) {
+        let _state = self.lock();
+        self.requested.store(false, Ordering::Release);
+        self.changed.notify_all();
+    }
+
     /// The VM-wide offset now in effect.
     pub(crate) fn offset(&self) -> u64 {
         self.offset.load(Ordering::Acquire)
@@ -166,12 +234,6 @@ impl PauseGate {
     /// CNTPCT_EL0 returns, so it stays with CNTVCT_EL0 across a pause.
     pub(crate) fn guest_count(&self, mach: u64) -> u64 {
         mach.wrapping_sub(self.offset())
-    }
-
-    /// A restored checkpoint set every vCPU's offset to the snapshot's; the
-    /// next pause adds to that, not to zero. The vCPUs already have it.
-    pub(crate) fn seed_offset(&self, offset: u64) {
-        self.offset.store(offset, Ordering::Release);
     }
 
     /// True from a pause request until resume; device threads idle on it.
@@ -229,6 +291,8 @@ pub(crate) enum PausedExit {
     Resumed(Duration),
     /// RESET arrived while paused: resumed, and the boot ends as for a reset.
     Reset,
+    /// SUSPEND arrived while paused: still paused, for the caller to save.
+    Suspend,
 }
 
 /// The host's two counters. HVF defines the guest counter as
@@ -349,25 +413,19 @@ pub(crate) fn pause_and_wait(
     host_stop: impl Fn() -> bool,
     mut retry_held: impl FnMut() -> Option<DiskFull>,
 ) -> PausedExit {
-    let kick = || {
-        for control in secondaries.map_or(&[][..], |set| set.controls.as_slice()) {
-            control.request_exit_if_published();
-        }
-    };
     let started = std::time::Instant::now();
-    if let PauseOutcome::Abandoned = GATE.pause(kick, &Host) {
-        host_log::out(format_args!(
-            "BVPAUSE refused: a vCPU did not stop within {PARK_TIMEOUT:?}; the VM runs on"
-        ));
+    if !stop_vcpus(secondaries) {
         return PausedExit::Resumed(Duration::ZERO);
     }
-    bridgevm_hvf::vm_clock::pause();
     host_log::out("BVPAUSE paused");
     let exit = loop {
         GATE.wait_for_input(Duration::from_millis(250));
         live_input.prepare_tick(std::time::Instant::now(), true);
         if live_input.take_host_reset() {
             break PausedExit::Reset;
+        }
+        if live_input.take_host_suspend() {
+            return PausedExit::Suspend;
         }
         match request(live_input.take_host_pause(), true) {
             Request::Resume => match retry_held() {
@@ -388,6 +446,33 @@ pub(crate) fn pause_and_wait(
             break PausedExit::Resumed(Duration::ZERO);
         }
     };
+    let paused = run_vcpus(started);
+    match exit {
+        PausedExit::Resumed(_) => PausedExit::Resumed(paused),
+        other => other,
+    }
+}
+
+/// vCPU0: stop every other vCPU and the device clock. False, said in a line,
+/// when one did not stop: all run on.
+pub(crate) fn stop_vcpus(secondaries: Option<&crate::SecondaryVcpuSet>) -> bool {
+    let kick = || {
+        for control in secondaries.map_or(&[][..], |set| set.controls.as_slice()) {
+            control.request_exit_if_published();
+        }
+    };
+    if let PauseOutcome::Abandoned = GATE.pause(kick, &Host) {
+        host_log::out(format_args!(
+            "BVPAUSE refused: a vCPU did not stop within {PARK_TIMEOUT:?}; the VM runs on"
+        ));
+        return false;
+    }
+    bridgevm_hvf::vm_clock::pause();
+    true
+}
+
+/// vCPU0: let every vCPU run again; returns how long the VM stood still.
+pub(crate) fn run_vcpus(started: std::time::Instant) -> Duration {
     // Device time first, so nothing a vCPU starts sees the pause as elapsed.
     let paused = bridgevm_hvf::vm_clock::resume();
     let resumed = GATE.resume(&Host).unwrap_or_default();
@@ -396,10 +481,7 @@ pub(crate) fn pause_and_wait(
         resumed_line(started.elapsed().as_millis(), resumed.offset),
         resumed.slept
     ));
-    match exit {
-        PausedExit::Resumed(_) => PausedExit::Resumed(paused),
-        PausedExit::Reset => PausedExit::Reset,
-    }
+    paused
 }
 
 pub(crate) struct InRunLoop<'a>(&'a PauseGate);

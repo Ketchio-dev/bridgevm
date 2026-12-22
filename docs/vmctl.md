@@ -1,7 +1,7 @@
 # Control a development VM from the terminal
 
 Use the native [`bridgevm app` CLI](app-cli.md) for saved VM inventory,
-start, pause, resume, status, normal shutdown and powered-off snapshots. It asks the running
+start, pause, resume, suspend, status, normal shutdown and powered-off snapshots. It asks the running
 app to manage its own process; it does not click the app or open a VM window.
 Start the installed app once first:
 

@@ -308,6 +308,28 @@ impl VirtPlatform {
         self.nvme.disk_full()
     }
 
+    /// For a suspend, with every vCPU stopped: finish the reads, writes and
+    /// flushes in flight, queue their completions' MSI-X, and make every
+    /// written disk durable. Fails while writes wait for host space.
+    pub fn finish_nvme_io(&mut self, mem: &mut dyn GuestMemoryMut) -> io::Result<()> {
+        self.nvme_completion_scratch.clear();
+        self.nvme
+            .complete_flushes(mem, &mut self.nvme_completion_scratch, true);
+        self.queue_nvme_completion_msix();
+        self.flush_nvme_pending_msix();
+        if let Some(full) = self.nvme.disk_full() {
+            return Err(io::Error::other(format!(
+                "the drive {} is full",
+                full.volume.display()
+            )));
+        }
+        self.nvme.flush_disk()?;
+        if self.nvme.has_second_namespace() {
+            self.nvme.flush_second_namespace_disk()?;
+        }
+        self.nvme.flush_data_disks()
+    }
+
     pub(crate) fn nvme_access(
         &mut self,
         offset: u64,

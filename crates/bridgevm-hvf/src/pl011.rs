@@ -169,6 +169,56 @@ impl Pl011 {
         }
     }
 
+    /// The registers and the input the guest has not read yet. Undrained TX is
+    /// host-side serial log the guest cannot observe, so it is not saved.
+    pub fn snapshot_state(&self) -> Vec<u8> {
+        let Self {
+            tx: _,
+            rx,
+            registers,
+            trace: _,
+        } = self;
+        let WritableRegisters {
+            ilpr,
+            ibrd,
+            fbrd,
+            lcr_h,
+            cr,
+            ifls,
+            imsc,
+            dmacr,
+        } = registers;
+        let mut out = crate::checkpoint::StateWriter::new();
+        out.write_u32(1);
+        out.write_blob(&rx.iter().copied().collect::<Vec<_>>());
+        out.write_u8(*ilpr);
+        out.write_u16(*ibrd);
+        out.write_u8(*fbrd);
+        out.write_u8(*lcr_h);
+        out.write_u16(*cr);
+        out.write_u8(*ifls);
+        out.write_u16(*imsc);
+        out.write_u8(*dmacr);
+        out.into_inner()
+    }
+
+    pub fn restore_state(&mut self, data: &[u8]) {
+        let mut input = crate::checkpoint::StateReader::new(data);
+        assert_eq!(input.read_u32(), 1, "unsupported PL011 snapshot version");
+        self.rx = input.read_blob().into();
+        self.registers = WritableRegisters {
+            ilpr: input.read_u8(),
+            ibrd: input.read_u16(),
+            fbrd: input.read_u8(),
+            lcr_h: input.read_u8(),
+            cr: input.read_u16(),
+            ifls: input.read_u8(),
+            imsc: input.read_u16(),
+            dmacr: input.read_u8(),
+        };
+        input.finish();
+    }
+
     pub fn output(&self) -> &[u8] {
         &self.tx
     }
@@ -242,6 +292,34 @@ mod tests {
             uart.mmio_write(offset, 4, value);
             assert_eq!(uart.mmio_read(offset, 4), expected);
         }
+    }
+
+    #[test]
+    fn registers_and_unread_input_survive_snapshot_and_restore() {
+        const REGISTERS: [u64; 8] = [
+            UARTILPR, UARTIBRD, UARTFBRD, UARTLCR_H, UARTCR, UARTIFLS, UARTIMSC, UARTDMACR,
+        ];
+        let mut saved = Pl011::new();
+        for (index, offset) in REGISTERS.into_iter().enumerate() {
+            saved.mmio_write(offset, 4, 8 - index as u64);
+        }
+        saved.mmio_write(UARTDR, 1, u64::from(b'T'));
+        saved.push_input(b"abc");
+        assert_eq!(saved.mmio_read(UARTDR, 1), u64::from(b'a'));
+
+        let mut uart = Pl011::new();
+        uart.restore_state(&saved.snapshot_state());
+
+        for (index, offset) in REGISTERS.into_iter().enumerate() {
+            assert_eq!(uart.mmio_read(offset, 4), 8 - index as u64);
+        }
+        assert!(uart.output().is_empty());
+        uart.push_input(b"d");
+        for expected in *b"bcd" {
+            assert_eq!(uart.mmio_read(UARTFR, 4), UARTFR_TXFE);
+            assert_eq!(uart.mmio_read(UARTDR, 1), u64::from(expected));
+        }
+        assert_eq!(uart.mmio_read(UARTFR, 4), UARTFR_TXFE | UARTFR_RXFE);
     }
 
     #[test]

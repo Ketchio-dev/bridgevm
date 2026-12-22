@@ -8,12 +8,11 @@ use crate::*;
 use bridgevm_hvf::virtio_gpu::GpuCopy;
 
 /// On for the 2D device unless `BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY=0`.
-/// Checkpoints keep the copies inline: they capture none in flight.
 pub(crate) fn configure_gpu_unlocked_copy(platform: &mut VirtPlatform) {
     if platform.virtio_gpu_stats().is_none() {
         return;
     }
-    let (wanted, checkpoint) = unlocked_copy_setting();
+    let wanted = unlocked_copy_setting();
     let on = platform.set_virtio_gpu_unlocked_copy(wanted);
     println!(
         "virtio-gpu 2D copies: {}",
@@ -21,33 +20,20 @@ pub(crate) fn configure_gpu_unlocked_copy(platform: &mut VirtPlatform) {
             "unlocked (the kicking vCPU copies without the platform lock; BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY=0 opts out)"
         } else if wanted {
             "under the platform lock (3D device)"
-        } else if checkpoint {
-            "under the platform lock (checkpoints keep copies inline)"
         } else {
             "under the platform lock (BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY=0)"
         }
     );
 }
 
-/// Whether copies may run unlocked, and whether checkpoints are configured.
-fn unlocked_copy_setting() -> (bool, bool) {
-    let var = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
-    let checkpoint = var("BRIDGEVM_CHECKPOINT_STATE") || var("BRIDGEVM_RESTORE_STATE");
-    let setting = std::env::var("BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY").ok();
-    (
-        gpu_unlocked_copy(setting.as_deref(), checkpoint),
-        checkpoint,
-    )
+fn unlocked_copy_setting() -> bool {
+    std::env::var("BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY").as_deref() != Ok("0")
 }
 
 /// The 3D device's blob flush copies, on its queue thread: whether they run
 /// without the platform lock.
 pub(crate) fn configure_gpu_blob_copy(platform: &mut VirtPlatform) -> bool {
-    platform.set_virtio_gpu_unlocked_copy(unlocked_copy_setting().0)
-}
-
-fn gpu_unlocked_copy(setting: Option<&str>, checkpoint: bool) -> bool {
-    setting != Some("0") && !checkpoint
+    platform.set_virtio_gpu_unlocked_copy(unlocked_copy_setting())
 }
 
 impl RunLoopDrainStats {
@@ -74,18 +60,5 @@ impl RunLoopDrainStats {
             self.finish_prepared_interrupt_delivery(pending, trace)?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::gpu_unlocked_copy;
-
-    #[test]
-    fn unlocked_copies_are_the_default_except_opted_out_or_checkpointing() {
-        assert!(gpu_unlocked_copy(None, false));
-        assert!(gpu_unlocked_copy(Some("1"), false));
-        assert!(!gpu_unlocked_copy(Some("0"), false));
-        assert!(!gpu_unlocked_copy(None, true));
     }
 }
