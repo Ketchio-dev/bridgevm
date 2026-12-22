@@ -94,7 +94,7 @@ struct LibraryDashboardDetail: View {
 
     private var hero: some View {
         HStack(alignment: .top, spacing: 20) {
-            LibraryVMEmblem(engine: config.engineKind)
+            LibraryVMScreen(config: config)
             VStack(alignment: .leading, spacing: 8) {
                 Text(config.name).font(.system(size: 27, weight: .bold)).lineLimit(2)
                 HStack(spacing: 7) {

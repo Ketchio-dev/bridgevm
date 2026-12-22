@@ -6,6 +6,10 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- The library shows each VM's newest screen in place of the BridgeVM emblem: the
+  current one while Windows runs, the last one after it stops or is suspended.
+  A VM with **Discard changes at shutdown** on keeps no picture. Not with 3D
+  graphics.
 - **Second display**, in the VM's Settings under **Display**, gives Windows
   another monitor in a window of its own, which can go on another Mac screen.
   Each window sets its own display's size, and windows can be dragged from one to
