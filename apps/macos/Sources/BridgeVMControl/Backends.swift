@@ -51,6 +51,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var virtioDisplayDriverInstalled: Bool? = nil  // nil == false; true: the Microsoft-signed virtio-win display driver is installed or staged in this guest, so a 3D-off launch attaches the 2D virtio-gpu (HVF only)
     var hardwareCursor: Bool? = nil  // nil == true: with that driver, Windows' pointer shows as the Mac cursor (the app sets viogpudo's HWCursor=1); false: the app writes HWCursor=0 instead (HVF only)
     var clipboardSyncEnabled: Bool? = nil  // nil == default on; false keeps two-way clipboard sync off (HVF only)
+    var rollbackEnabled: Bool? = nil  // nil == off; true: changes to the disk are discarded when Windows shuts down (HVF only, HvfRollback.swift)
     var durableDiskWritesEnabled: Bool? = nil  // nil == off: guest flushes are ordered, durable within ~1 s; true: every flush waits for F_FULLFSYNC (HVF only)
     var retinaResolution: Bool? = nil  // nil == never set: plain window-size requests; true: on a HiDPI screen the 2D virtio display asks for the window's backing pixels at the screen's scale, up to a size the display driver takes; false == off again. Once set, every request names the Windows scale (100 % unless drawing at Retina) (HVF only)
     var microphoneEnabled: Bool? = nil  // nil == off: the guest microphone records silence; true: the Mac's default input while Windows records, with macOS's permission (HVF only)

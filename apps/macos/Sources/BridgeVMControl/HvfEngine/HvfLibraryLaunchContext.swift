@@ -41,6 +41,7 @@ extension HvfEngineConfig {
             virtioGpu2d: Self.virtioGpu2d(for: config),
             nvmeBufferedIO: false,
             durableDiskWrites: config.durableDiskWritesEnabled ?? false,
+            rollback: config.rollbackEnabled ?? false,
             microphoneEnabled: config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),
             dataDisks: HvfDataDisks.names(config.dataDisks).map { HvfDataDisks.url($0, bundlePath: config.bundlePath).path },

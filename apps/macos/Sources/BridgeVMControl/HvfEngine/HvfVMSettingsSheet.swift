@@ -132,6 +132,7 @@ struct HvfVMSettingsSheet: View {
             }
             Section("Disk") {
                 HvfDurableDiskWritesToggle(session: session, isOn: binding(\.durableDiskWrites))
+                HvfRollbackToggle(session: session, isOn: binding(\.rollback))
             }
             Section("Snapshots") {
                 HvfWindowsSnapshotCard(config: session.config, session: session)

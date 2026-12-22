@@ -52,6 +52,8 @@ enum HvfLiveSnapshot {
         let files = FileManager.default, state = stateFile(snapshot)
         guard files.fileExists(atPath: state.path) else { return nil }
         let destination = HvfSuspend.stateURL(bundlePath: bundle.path)
+        // A killed rollback session's copies are not the disk this memory belongs to.
+        HvfRollback.discardCopies(bundlePath: bundle.path)
         // The name the VMM clears away at a start (saved_vm.rs staged_path).
         let staged = destination.deletingPathExtension().appendingPathExtension("saving")
         do {

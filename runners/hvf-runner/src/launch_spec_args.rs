@@ -57,6 +57,10 @@ pub(crate) struct LaunchSpecArgs {
     /// Where a suspend saves the running VM, and the next start continues it from.
     #[arg(long, value_name = "PATH", requires = "helper")]
     pub(crate) helper_suspend_state: Option<PathBuf>,
+    /// Rollback mode: run on copies of the disk and UEFI variables in this
+    /// directory and remove them when Windows shuts down.
+    #[arg(long, value_name = "DIR", requires = "helper")]
+    pub(crate) helper_rollback_dir: Option<PathBuf>,
     /// The VM bundle's record of the last update, which allows one attempt per app session.
     #[arg(long, value_name = "PATH", requires = "helper_agent_update")]
     pub(crate) helper_agent_update_marker: Option<PathBuf>,

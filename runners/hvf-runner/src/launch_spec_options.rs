@@ -91,6 +91,7 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             guest_tools: args.typed.helper_guest_tools.clone(),
             data_disks: args.typed.helper_data_disks.clone(),
             suspend_state: args.typed.helper_suspend_state.clone(),
+            rollback_dir: args.typed.helper_rollback_dir.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
         swtpm_sockets: None,

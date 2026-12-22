@@ -56,6 +56,9 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     if let Some(state) = &surfaces.suspend_state {
         env.push(("BRIDGEVM_SUSPEND_STATE", state.display().to_string()));
     }
+    if let Some(directory) = &surfaces.rollback_dir {
+        env.push(("BRIDGEVM_ROLLBACK_DIR", directory.display().to_string()));
+    }
     if let Some(update) = &surfaces.agent_update {
         let marker = update.marker.display().to_string();
         env.push((

@@ -15,6 +15,11 @@ pub(crate) fn execute(
     Result<Option<std::process::ExitStatus>, bridgevm_hvf_runtime::RuntimeError>,
 ) {
     let mut launch = super::options::build(args, helper);
+    // What a killed session left; a suspended one continues on its copies.
+    discard_rollback(
+        args.typed.helper_rollback_dir.as_deref(),
+        args.typed.helper_suspend_state.as_deref(),
+    );
     let mut swtpm = None;
     let result = (|| -> Result<_> {
         if let Some(state_dir) = &args.typed.helper_vtpm_state {
@@ -68,5 +73,46 @@ pub(crate) fn execute(
         .transpose();
     // Both exact Child handles have now been reaped, on success and failure.
     drop(swtpm);
+    discard_rollback(
+        args.typed.helper_rollback_dir.as_deref(),
+        args.typed.helper_suspend_state.as_deref(),
+    );
     (result, cleanup)
+}
+
+/// Rollback mode: drop the session's copies of the disk and UEFI variables,
+/// unless Windows is suspended on them. Only the two files go, then the
+/// directory if nothing else is in it.
+fn discard_rollback(directory: Option<&Path>, suspend_state: Option<&Path>) {
+    let Some(directory) = directory else {
+        return;
+    };
+    if suspend_state.is_some_and(Path::exists) {
+        return;
+    }
+    for name in ["disk.raw", "vars.fd"] {
+        let _ = std::fs::remove_file(directory.join(name));
+    }
+    let _ = std::fs::remove_dir(directory);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rollback_sessions_copies_go_unless_windows_is_suspended_on_them() {
+        let root = std::env::temp_dir().join(format!("bridgevm-rollback-{}", std::process::id()));
+        let (directory, state) = (root.join("rollback"), root.join("suspend.state"));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("disk.raw"), b"disk").unwrap();
+        std::fs::write(&state, b"state").unwrap();
+        discard_rollback(None, Some(&state));
+        discard_rollback(Some(&directory), Some(&state));
+        assert!(directory.join("disk.raw").exists());
+        std::fs::remove_file(&state).unwrap();
+        discard_rollback(Some(&directory), Some(&state));
+        assert!(!directory.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

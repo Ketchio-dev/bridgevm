@@ -88,6 +88,8 @@ pub struct DeviceSurfaces {
     pub data_disks: Vec<PathBuf>,
     /// The VM's suspend file: written by a suspend, continued and removed by the next start.
     pub suspend_state: Option<PathBuf>,
+    /// Rollback mode: where this session's copies of the disk and UEFI variables live.
+    pub rollback_dir: Option<PathBuf>,
     /// Only a validated typed E2E launch may enable a fixed host stop request.
     pub host_diagnostic_stop: bool,
 }

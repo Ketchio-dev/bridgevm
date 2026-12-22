@@ -251,6 +251,16 @@ shut down. To give up the suspended session, choose **Discard Suspended
 State…** in the VM's menu; Windows then starts as after a power loss. Suspend
 isn't available with 3D graphics, or while the Guest Tools drive is attached.
 
+### Discard changes at shutdown
+
+With Windows shut down, turn on **Discard changes at shutdown** in the VM's
+**Settings** under **Disk**. Windows then runs on a copy of its disk, which
+BridgeVM deletes when Windows shuts down, so the next start is like the last one
+before you turned it on. That includes files saved in Windows and Windows
+updates. Restarting or suspending Windows keeps the changes. Shared folders,
+data disks and the TPM aren't rolled back. The VM must be on an APFS drive, and
+the copy uses Mac storage only for what Windows changes.
+
 ### Data disks
 
 Shut down Windows, open the VM's **Settings**, enter a size beside **New data
