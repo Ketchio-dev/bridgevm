@@ -114,6 +114,7 @@ extension HvfEngineSession {
         // not send commands to the previous guest. PONG can start a service without a fresh READY.
         serviceStarted = false
         guestStartApps = false
+        abandonDragOuts()
         lastHeartbeatDate = nil
         lastHeartbeatAge = nil
         guestBoot += 1

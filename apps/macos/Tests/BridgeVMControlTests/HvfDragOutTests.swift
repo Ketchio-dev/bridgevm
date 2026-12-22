@@ -1,0 +1,74 @@
+import XCTest
+@testable import BridgeVMControl
+
+/// A drag out of Windows as the app drives it: the control line, the runtime's `BVAGENT DRAGOUT` lines, and the
+/// promised files. The runtime's folder is written here.
+@MainActor
+final class HvfDragOutTests: XCTestCase {
+    private func ask(_ session: HvfEngineSession) throws -> (id: String, folder: URL, offer: () -> HvfDragOutOffer?) {
+        var offer: HvfDragOutOffer?
+        session.askDragOut { offer = $0 }
+        let asked = try XCTUnwrap(session.dragOutAsked)
+        let line = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).split(separator: "\n").last
+        XCTAssertEqual(line.map(String.init), "BVDRAGOUT \(asked.id) \(Data(asked.folder.path.utf8).base64EncodedString())")
+        try FileManager.default.createDirectory(at: asked.folder.appendingPathComponent("0/Photos"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: asked.folder.appendingPathComponent("1"), withIntermediateDirectories: true)
+        try "d 0/Photos\nf 1/é.txt\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+        return (asked.id, asked.folder, { offer })
+    }
+
+    func testDraggedItemsArePromisedAndLandOnceTheyHaveCome() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), files = FileManager.default; defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        try files.createDirectory(at: URL(fileURLWithPath: session.config.ctlFilePath).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: URL(fileURLWithPath: session.config.ctlFilePath))
+        session.connectionState = .connected(host: "WIN")
+        session.serviceStarted = true
+        session.askDragOut { XCTAssertNil($0) } // an agent without DRAGOUT is never asked
+        XCTAssertNil(session.dragOutAsked)
+        session.guestDragOut = HvfDragOut.advertised("WIN v3-share2 appwindows dragout agent=1")
+
+        let first = try ask(session)
+        session.dragOutReported("BVAGENT DRAGOUT offered \(first.id) items=2 files=2 bytes=5")
+        let offer = try XCTUnwrap(first.offer())
+        XCTAssertEqual(offer.items.map(\.name), ["Photos", "é.txt"])
+        XCTAssertEqual(offer.items.map(\.type), [.folder, .plainText])
+        let out = fixture.root.appendingPathComponent("é.txt"), folder = fixture.root.appendingPathComponent("Photos")
+        var landed = 0
+        offer.deliver(offer.items[1], to: out) { XCTAssertNil($0); landed += 1 }
+        XCTAssertFalse(files.fileExists(atPath: out.path), "its bytes are still coming")
+        try Data("hello".utf8).write(to: first.folder.appendingPathComponent("1/é.txt"))
+        session.dragOutReported("BVAGENT DRAGOUT done \(first.id) files=2 bytes=5 t=1")
+        offer.deliver(offer.items[0], to: folder) { XCTAssertNil($0); landed += 1 }
+        for _ in 0..<500 where landed < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(landed, 2)
+        XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "hello")
+        XCTAssertTrue(files.fileExists(atPath: folder.path))
+        XCTAssertFalse(files.fileExists(atPath: first.folder.path))
+
+        // Dropped nowhere: the runtime stops copying and nothing stays.
+        let second = try ask(session)
+        session.dragOutReported("BVAGENT DRAGOUT offered \(second.id) items=2 files=2 bytes=5")
+        session.cancelDragOut(try XCTUnwrap(second.offer()))
+        XCTAssertTrue(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).hasSuffix("BVDRAGOUT cancel \(second.id)\n"))
+        XCTAssertFalse(files.fileExists(atPath: second.folder.path))
+
+        // A copy that fails after the drop tells Finder and the user; a drag without files says nothing.
+        let third = try ask(session)
+        session.dragOutReported("BVAGENT DRAGOUT offered \(third.id) items=2 files=2 bytes=5")
+        var refused = false
+        let failing = try XCTUnwrap(third.offer())
+        failing.deliver(failing.items[1], to: out) { XCTAssertNotNil($0); refused = true }
+        session.dragOutReported("BVAGENT DRAGOUT failed \(third.id) low-space")
+        for _ in 0..<500 where !refused { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(refused)
+        XCTAssertEqual(session.dragOutNotice, HvfDragOut.failedText("low-space"))
+        session.dragOutNotice = nil
+        let fourth = try ask(session)
+        session.dragOutReported("BVAGENT DRAGOUT none \(fourth.id)")
+        XCTAssertNil(fourth.offer())
+        XCTAssertNil(session.dragOutNotice)
+    }
+}

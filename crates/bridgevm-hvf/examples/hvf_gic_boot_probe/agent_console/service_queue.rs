@@ -16,6 +16,7 @@ pub(super) fn pop_next_request(
             !held(request)
                 && !is_share_req(request)
                 && !is_drop_req(request)
+                && !is_file_out_range(request)
                 && !is_large_clip_files_req(request)
                 && !is_print_req(request)
         })

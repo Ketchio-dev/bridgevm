@@ -458,6 +458,7 @@ impl AgentConsoleHarness {
         self.share_big = ready_has_big_files(rest);
         self.delete_if_unchanged = rest.split(' ').any(|token| token == "delcheck");
         self.drops.agent_opens = rest.split(' ').any(|token| token == "openfile");
+        self.file_out.agent = rest.split(' ').any(|token| token == "dragout");
         self.print.agent = ready_has_print(rest);
         // A new agent process may have the display verbs (an update brings them).
         self.display_verbs_refused = false;
@@ -548,6 +549,9 @@ impl AgentConsoleHarness {
         }
         if self.drops.is_running() || self.any_pending(is_drop_req) {
             return Some("drop");
+        }
+        if self.file_out_running() {
+            return Some("drag-out");
         }
         if self.any_pending(is_clip_image_req) {
             return Some("clipboard-image");

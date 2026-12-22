@@ -73,6 +73,8 @@ mod display_verbs;
 mod dns_flush;
 #[path = "agent_console/file_drop.rs"]
 mod file_drop;
+#[path = "agent_console/file_out.rs"]
+mod file_out;
 #[path = "agent_console/guest_link.rs"]
 mod guest_link;
 #[cfg(test)]
@@ -122,6 +124,7 @@ use config::*;
 use control_file::*;
 use dns_flush::*;
 use file_drop::*;
+use file_out::*;
 use print_jobs::*;
 use protocol::*;
 pub use desktop_scale::{request_desktop_scale, DESKTOP_SCALES};

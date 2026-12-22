@@ -6,6 +6,9 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- Files dragged out of a Windows window go to the Mac: hold them outside the VM
+  window until their icons appear, then drop them in Finder. The originals stay
+  in Windows. Needs the Guest Tools of this version. Not yet release-verified.
 - **Discard changes at shutdown**, in the VM's Settings under **Disk**, runs
   Windows on a copy of its disk and deletes the copy when Windows shuts down.
   Restarting or suspending Windows keeps the changes; data disks, shared folders

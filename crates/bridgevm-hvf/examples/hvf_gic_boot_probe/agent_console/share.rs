@@ -29,6 +29,7 @@ pub(super) fn req_kind(req: &ServiceReq) -> &'static str {
         ServiceReq::ShareDel { .. } => "share-del",
         ServiceReq::TimeSync => "time-sync",
         ServiceReq::Drop(_) => "drop",
+        ServiceReq::FileOut(_) => "drag-out",
         ServiceReq::AgentUpdate(_) => "agent-update",
         ServiceReq::PrintRange => "print-range",
         ServiceReq::PrintDel { .. } => "print-del",

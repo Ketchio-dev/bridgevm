@@ -23,6 +23,7 @@ struct HvfDisplayNoticeStrips: View {
             HvfDiskExtendNoticeView(session: session)
             HvfDataDiskNoticeView(session: session)
             HvfDiscNoticeView(session: session)
+            HvfDragOutNoticeView(session: session)
         }
     }
 }

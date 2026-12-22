@@ -1430,6 +1430,184 @@ function Invoke-BvDropAt([string]$Arg, [scriptblock]$Call = $null) {
     }
 }
 
+# >>> drag out of Windows (DRAGOUT)
+# DRAGOUT: the files of the drag under way in Windows, for the Mac, whose pointer left the display with the button
+# held. A small program below the pointer takes the drag as its drop target, then ends it there without a drop, so
+# the files stay where they are. 'OK DRAGOUT <count> <b64(list)|->' as CLIPXF lists a copy, 0 when no files are
+# being dragged; 'ERR DRAGOUT <why>'. The program is compiled once and kept, named by its source.
+$script:BvDragOutProgram = @'
+// The drag under way in Windows, taken as its drop target. Its own program because the agent runs elevated, and
+// Windows gives no elevated window a drag from an ordinary app: the agent starts it with Explorer's token.
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+static class DragOut {
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int w, int h, uint flags);
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+    // INPUT with its MOUSEINPUT: the union starts after 8 bytes on 64-bit Windows.
+    [StructLayout(LayoutKind.Sequential)] struct Input {
+        public uint Type; public int Pad; public int Dx, Dy; public uint Data, Flags, Time; public IntPtr Extra;
+    }
+    const uint Move = 0x1, LeftUp = 0x4;
+    const int Size = 48;
+    class Target : Form {
+        protected override bool ShowWithoutActivation { get { return true; } }
+        // WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE
+        protected override CreateParams CreateParams {
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000088; return p; }
+        }
+    }
+    static void Mouse(int dx, uint flags) {
+        Input[] input = new Input[1];
+        input[0].Dx = dx;
+        input[0].Flags = flags;
+        SendInput(1, input, Marshal.SizeOf(typeof(Input)));
+    }
+    // Writes the dragged files' paths, one per line, to args[0]; an empty file when the drag has none.
+    [STAThread]
+    static void Main(string[] args) {
+        try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { }
+        Point at;
+        GetCursorPos(out at);
+        string[] files = null;
+        bool entered = false, left = false, released = false;
+        int tick = 0;
+        DateTime started = DateTime.UtcNow;
+        Target form = new Target();
+        form.FormBorderStyle = FormBorderStyle.None;
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new System.Drawing.Point(at.X - Size / 2, at.Y - Size / 2);
+        form.Opacity = 0.01;
+        form.AllowDrop = true;
+        form.DragEnter += delegate(object sender, DragEventArgs e) {
+            entered = true;
+            e.Effect = DragDropEffects.None;
+            if (e.Data.GetDataPresent(DataFormats.FileDrop)) files = e.Data.GetData(DataFormats.FileDrop) as string[];
+        };
+        form.DragLeave += delegate { left = true; };
+        Timer timer = new Timer();
+        timer.Interval = 15;
+        timer.Tick += delegate {
+            // Released over a target that takes nothing, the drag ends as if cancelled. A drag without files goes on.
+            if (files != null && !released) { released = true; Mouse(0, LeftUp); }
+            // The drag loop asks its target again on a move.
+            Mouse(tick++ % 2 == 0 ? 1 : -1, Move);
+            if (left || (entered && files == null) || (DateTime.UtcNow - started).TotalMilliseconds > 700) form.Close();
+        };
+        form.Shown += delegate {
+            // HWND_TOPMOST, SWP_NOACTIVATE; the size is below a form's smallest.
+            SetWindowPos(form.Handle, new IntPtr(-1), at.X - Size / 2, at.Y - Size / 2, Size, Size, 0x10);
+            timer.Start();
+        };
+        Application.Run(form);
+        File.WriteAllText(args[0], files == null ? "" : string.Join("\n", files), new UTF8Encoding(false));
+    }
+}
+'@
+$script:BvDragOutSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace BridgeVM {
+    public static class BvDragOut {
+        [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+        [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hWnd, StringBuilder name, int size);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
+        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint code);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool DuplicateTokenEx(IntPtr token, uint access, IntPtr attributes, int level, int type, out IntPtr copy);
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool CreateProcessWithTokenW(IntPtr token, uint logon, string app, StringBuilder command, uint flags,
+            IntPtr environment, string directory, ref Startup startup, out Started started);
+        [StructLayout(LayoutKind.Sequential)] struct GuiThread {
+            public int Size; public uint Flags; public IntPtr Active, Focus, Capture, Menu, MoveSize, Caret; public int L, T, R, B;
+        }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Startup {
+            public int Size; public string R1, Desktop, Title; public int X, Y, W, H, Cx, Cy, Fill, Flags;
+            public short Show, R2; public IntPtr R3, In, Out, Err;
+        }
+        [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int Pid, Tid; }
+
+        // OLE's drag loop holds the mouse with a hidden window of this class; moving a window or selecting text does not.
+        public static bool Dragging() {
+            GuiThread info = new GuiThread();
+            info.Size = Marshal.SizeOf(typeof(GuiThread));
+            StringBuilder name = new StringBuilder(64);
+            return GetGUIThreadInfo(0, ref info) && GetClassName(info.Capture, name, name.Capacity) > 0 && name.ToString() == "CLIPBRDWNDCLASS";
+        }
+
+        // Runs `command` with Explorer's token and waits for it; null, or what failed.
+        public static string Run(string command, uint ms) {
+            uint pid;
+            IntPtr token = IntPtr.Zero, copy = IntPtr.Zero;
+            Started started = new Started();
+            GetWindowThreadProcessId(GetShellWindow(), out pid);
+            IntPtr shell = OpenProcess(0x1000, false, pid);
+            try {
+                if (!OpenProcessToken(shell, 0x2, out token)) return "token " + Marshal.GetLastWin32Error();
+                if (!DuplicateTokenEx(token, 0x18B, IntPtr.Zero, 2, 1, out copy)) return "copy " + Marshal.GetLastWin32Error();
+                Startup startup = new Startup();
+                startup.Size = Marshal.SizeOf(typeof(Startup));
+                if (!CreateProcessWithTokenW(copy, 0, null, new StringBuilder(command), 0x08000000, IntPtr.Zero, null, ref startup, out started))
+                    return "start " + Marshal.GetLastWin32Error();
+                if (WaitForSingleObject(started.Process, ms) == 0) return null;
+                TerminateProcess(started.Process, 1);
+                return "timeout";
+            } finally {
+                foreach (IntPtr handle in new IntPtr[] { started.Process, started.Thread, copy, token, shell })
+                    if (handle != IntPtr.Zero) CloseHandle(handle);
+            }
+        }
+    }
+}
+'@
+$script:BvDragOutPath = $null
+function Initialize-BvDragOut {
+    if ($script:BvDragOutPath) { return }
+    if (-not ('BridgeVM.BvDragOut' -as [type])) { Add-Type -TypeDefinition $script:BvDragOutSource -ErrorAction Stop }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $hash = [System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($script:BvDragOutProgram))).Replace('-', '').Substring(0, 16)
+    $dir = [System.IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'BridgeVM')
+    $path = [System.IO.Path]::Combine($dir, 'bvdragout-' + $hash + '.exe')
+    if (-not [System.IO.File]::Exists($path)) {
+        [void][System.IO.Directory]::CreateDirectory($dir)
+        $made = $path + '.' + $PID + '.exe'
+        Add-Type -TypeDefinition $script:BvDragOutProgram -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputType WindowsApplication -OutputAssembly $made -ErrorAction Stop
+        [System.IO.File]::Move($made, $path)
+    }
+    $script:BvDragOutPath = $path
+}
+function Invoke-BvDragOut {
+    $list = $null
+    try {
+        Initialize-BvDragOut
+        if (-not [BridgeVM.BvDragOut]::Dragging()) { return 'OK DRAGOUT 0 -' }
+        $list = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + [guid]::NewGuid().ToString('N') + '.txt')
+        $failed = [BridgeVM.BvDragOut]::Run('"' + $script:BvDragOutPath + '" "' + $list + '"', 3000)
+        if ($failed) { throw $failed }
+        $text = [System.IO.File]::ReadAllText($list)
+        $dragged = @(if ($text) { $text.Split("`n") })
+        Log ('DRAGOUT items=' + $dragged.Length)
+        return 'OK DRAGOUT ' + (Get-FilesPart $dragged 4096)
+    } catch {
+        Log ('DRAGOUT failed: ' + $_.Exception.Message)
+        return 'ERR DRAGOUT failed'
+    } finally {
+        if ($list) { try { [System.IO.File]::Delete($list) } catch { } }
+    }
+}
+# <<< drag out of Windows
+
 # >>> clipboard watch
 # CLIPCAPS PUSH: a background thread checks the clipboard sequence number every
 # 100 ms. On a change it cancels the main thread's ReadFile on the port, and
@@ -3159,6 +3337,33 @@ function Get-ClipHtmlPart {
 
 $script:BvClipFilesSeq = [uint32]4294967295
 $script:BvClipFilesPart = '0 -'
+# <count> <b64(list)|-> of these paths and all below them: the files part of CLIPXF, and DRAGOUT's.
+function Get-FilesPart([string[]]$files, [int]$max) {
+    $sb = New-Object System.Text.StringBuilder
+    $count = 0
+    $pending = New-Object System.Collections.Generic.Stack[object]
+    for ($i = $files.Length - 1; $i -ge 0; $i--) { $pending.Push(@($files[$i], 1)) }
+    while ($pending.Count -gt 0 -and $count -le $max) {
+        $entry = $pending.Pop()
+        $path = [string]$entry[0]
+        $io = Get-IoPath $path
+        if ([System.IO.Directory]::Exists($io)) {
+            [void]$sb.Append('1|').Append($entry[1]).Append('|0|0|').Append($path).Append("`n")
+            $children = @([System.IO.Directory]::GetFileSystemEntries($io))
+            [System.Array]::Sort($children, [System.StringComparer]::OrdinalIgnoreCase)
+            for ($j = $children.Length - 1; $j -ge 0; $j--) {
+                $pending.Push(@([System.IO.Path]::Combine($path, [System.IO.Path]::GetFileName($children[$j])), 0))
+            }
+        } elseif ([System.IO.File]::Exists($io)) {
+            $info = New-Object System.IO.FileInfo $io
+            [void]$sb.Append('0|').Append($entry[1]).Append('|').Append($info.Length).Append('|').Append($info.LastWriteTimeUtc.Ticks).Append('|').Append($path).Append("`n")
+        } else { continue }
+        $count++
+    }
+    if ($count -gt $max) { return '{0} -' -f $count }
+    if ($count -gt 0) { return '{0} {1}' -f $count, [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($sb.ToString())) }
+    return '0 -'
+}
 # The files part of CLIPXF: <count> <b64(list)|->, read again only after a change. The list has one
 # line per entry, <isDir>|<top>|<bytes>|<mtime>|<full path>: each copied item that still exists (top
 # 1), and below a copied folder every file and folder in it (top 0, after their folder). A folder has
@@ -3172,32 +3377,7 @@ function Get-ClipFilesPart {
     if ($script:BvClipImageReady) {
         try {
             $files = [BridgeVM.BvClipImage]::GetFiles()
-            if ($null -ne $files) {
-                $max = [BridgeVM.BvClipImage]::FilesMax
-                $sb = New-Object System.Text.StringBuilder
-                $count = 0
-                $pending = New-Object System.Collections.Generic.Stack[object]
-                for ($i = $files.Length - 1; $i -ge 0; $i--) { $pending.Push(@($files[$i], 1)) }
-                while ($pending.Count -gt 0 -and $count -le $max) {
-                    $entry = $pending.Pop()
-                    $path = [string]$entry[0]
-                    $io = Get-IoPath $path
-                    if ([System.IO.Directory]::Exists($io)) {
-                        [void]$sb.Append('1|').Append($entry[1]).Append('|0|0|').Append($path).Append("`n")
-                        $children = @([System.IO.Directory]::GetFileSystemEntries($io))
-                        [System.Array]::Sort($children, [System.StringComparer]::OrdinalIgnoreCase)
-                        for ($j = $children.Length - 1; $j -ge 0; $j--) {
-                            $pending.Push(@([System.IO.Path]::Combine($path, [System.IO.Path]::GetFileName($children[$j])), 0))
-                        }
-                    } elseif ([System.IO.File]::Exists($io)) {
-                        $info = New-Object System.IO.FileInfo $io
-                        [void]$sb.Append('0|').Append($entry[1]).Append('|').Append($info.Length).Append('|').Append($info.LastWriteTimeUtc.Ticks).Append('|').Append($path).Append("`n")
-                    } else { continue }
-                    $count++
-                }
-                if ($count -gt $max) { $part = '{0} -' -f $count }
-                elseif ($count -gt 0) { $part = '{0} {1}' -f $count, [System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($sb.ToString())) }
-            }
+            if ($null -ne $files) { $part = Get-FilesPart $files ([BridgeVM.BvClipImage]::FilesMax) }
         } catch {
             Log ('CLIPXF files read failed: ' + $_.Exception.Message)
             if (Test-ClipRetry 'files' $seq) { return $part }
@@ -3276,7 +3456,7 @@ function Get-BvAgentId([string]$Dir) {
 # Until an agent says so, the host shows Windows the Mac on AC power, since
 # Task Scheduler would not start an older agent's task on battery.
 function Get-BvReady([string]$Dir, [string]$Id) {
-    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck appwindows'
+    $ready = 'READY ' + $env:COMPUTERNAME + ' v3-share2 putdata bigfile lssame startapps openfile onbattery print putmtime delcheck dragout appwindows'
     if (-not $Id) { return $ready }
     $ready += ' agent=' + $Id
     $root = Split-Path -Parent $Dir
@@ -3970,6 +4150,7 @@ while ($true) {
                 'DROPABORT' { Close-DropStream $false; Write-Line $h 'OK DROPABORT' 'OK' }
                 'OPENFILE' { Write-Line $h (Open-BvDropItem $arg) 'OPEN' }
                 'DROPAT' { Write-Line $h (Invoke-BvDropAt $arg) 'DROPAT' }
+                'DRAGOUT' { Write-Line $h (Invoke-BvDragOut) 'DRAGOUT' }
                 'DEL' {
                     # DEL <b64(path)> deletes files only. Directories are never
                     # removed recursively by the shared-folder protocol.

@@ -77,6 +77,12 @@ final class FBLayerView: HvfFramebufferTextInput {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { crop != nil }
     override var keepsWindowCycling: Bool { crop != nil }
     private var pointerPresses = 0
+    // A drag out of Windows (HvfDragOut.swift): asked once per press, with the press's latest event.
+    var dragOutTried = false
+    var dragOutEvent: NSEvent?
+    var draggedOut: HvfDragOutOffer?
+    var mouseButtonHeld: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
+    func releaseForDragOut() { pointerCapture.cancel() }
 
     func updateSession(_ next: HvfEngineSession) {
         synchronizeTextInputTarget()
@@ -301,6 +307,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         if let release = pointerRelease(at: location, button: event.buttonNumber) {
             pointerCapture.updateRelease(release, button: event.buttonNumber)
         }
+        dragOutIfOutside(event)
     }
 
     override func rightMouseDragged(with event: NSEvent) { mouseDragged(with: event) }
@@ -317,6 +324,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         settleCompositionForClick()
         window?.makeFirstResponder(self)
         pointerMoves.reset()
+        dragOutTried = false
 
         guard let session, hasGuestSize else {
             return notePress(session == nil ? "no-session" : "no-guest-size")
