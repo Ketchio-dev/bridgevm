@@ -288,6 +288,12 @@ on the Windows desktop. If the copy succeeds but Guest Tools can’t deliver the
 items to a window, BridgeVM tells you. Drag the copies from the Windows desktop
 instead of copying them again from Finder.
 
+To copy files the other way, drag them from a Windows window or the Windows
+desktop out of the VM window, hold them outside it for a moment until their
+icons appear, and drop them in Finder or on an app that accepts files from Mail
+or Photos. The originals stay in Windows. The first drag can take a second or
+two longer. One drag carries up to 16 GB and 4,096 files and folders.
+
 ### Open Windows links on Mac
 
 With Guest Tools running, turn on **Open Windows links on Mac** in the VM’s

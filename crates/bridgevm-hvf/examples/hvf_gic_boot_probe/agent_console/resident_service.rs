@@ -57,6 +57,7 @@ impl AgentConsoleHarness {
         //    an active drop queues its next step.
         self.drain_ctl(now);
         self.enqueue_file_drop(now);
+        self.enqueue_file_out();
 
         // 3. Periodic guest clipboard poll. With clipsync on this doubles as the
         //    keepalive, so step 4 stays quiet. An agent that sends CLIPCHANGED
@@ -221,6 +222,9 @@ impl AgentConsoleHarness {
                             self.stalled_large_clip_files(req, now);
                         } else if is_drop_req(&req) {
                             self.fail_drop("stalled", now);
+                        } else if let ServiceReq::FileOut(out) = req {
+                            // The button may be up by now, and a range continues one written.
+                            self.abort_file_out(Some(out), "stalled");
                         } else if matches!(req, ServiceReq::PrintRange) {
                             // A range continues one already written: the job ends.
                             println!("BVAGENT SERVICE dropped {} t={}", req_kind(&req), self.t_ms(now));
@@ -464,6 +468,7 @@ impl AgentConsoleHarness {
                 write_drop_wire_line(req, &mut self.service_line_scratch);
                 true
             }
+            ServiceReq::FileOut(req) => self.write_file_out_line(req),
             ServiceReq::AgentUpdate(step) => self.write_agent_update_line(step),
             ServiceReq::PrintRange => self.write_print_range_line(),
             ServiceReq::PrintDel { path } => self.write_print_del_line(path),
@@ -548,10 +553,13 @@ impl AgentConsoleHarness {
         self.ctl_read_scratch.clear();
         let mut stopping = false;
         let mut clip_switch = None;
+        let mut file_outs = Vec::new();
         for line in self.ctl_line_scratch.drain(..) {
             let command = line.trim();
             if let Some(request) = command.strip_prefix("BVDROP ") {
                 self.drops.submit(request);
+            } else if let Some(request) = command.strip_prefix("BVDRAGOUT ") {
+                file_outs.push(request.to_owned());
             } else if let Some(on) = super::clip_switch::clip_switch(command) {
                 // The app's "Share clipboard" while Windows runs; the last one read counts.
                 clip_switch = Some(on);
@@ -569,6 +577,9 @@ impl AgentConsoleHarness {
             } else if !command.is_empty() {
                 eprintln!("BVAGENT CTL rejected reason=queue_full");
             }
+        }
+        for request in file_outs {
+            self.submit_file_out(&request);
         }
         if let Some(on) = clip_switch {
             self.switch_clipsync(on);
@@ -617,7 +628,7 @@ impl AgentConsoleHarness {
         }
         // A large shared-folder copy takes its own GETBEG/GETCHUNK/GETEND (share_big.rs), as
         // does a large clipboard file copy (clip_files.rs).
-        if self.handle_big_get_line(line, now) || self.handle_clip_files_range_line(line, now) {
+        if self.handle_file_out_line(line, now) || self.handle_big_get_line(line, now) || self.handle_clip_files_range_line(line, now) {
             return;
         }
         if matches!(
@@ -670,7 +681,7 @@ impl AgentConsoleHarness {
             InFlightSnapshot::TimeSync => self.handle_time_resync_reply(line),
             InFlightSnapshot::Drop => self.handle_drop_reply(line, now),
             InFlightSnapshot::AgentUpdate => self.handle_agent_update_reply_with_sender(line, now, send),
-            InFlightSnapshot::PrintRange => {}
+            InFlightSnapshot::PrintRange | InFlightSnapshot::FileOut => {}
             InFlightSnapshot::PrintDel => self.handle_print_del_reply(line),
             InFlightSnapshot::ShareDel { name, direction } => {
                 if line == "OK DEL changed" {

@@ -1,0 +1,226 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Files dragged out of Windows. When a drag leaves the display, the session asks the runtime for it
+/// (`BVDRAGOUT`, agent_console/file_out.rs); Windows' drag ends there and its files start coming to
+/// `metadata/drag-out/<id>`. The Mac drag that takes over promises them, and Finder, or the app they are dropped
+/// on, gets each item once all have come. The originals stay in Windows.
+enum HvfDragOut {
+    static let readyMarker = "dragout"
+
+    static func advertised(_ ready: String) -> Bool { ready.split(separator: " ").contains { $0 == readyMarker } }
+
+    static func root(ctlFilePath: String) -> URL {
+        URL(fileURLWithPath: ctlFilePath).deletingLastPathComponent().appendingPathComponent("drag-out", isDirectory: true)
+    }
+
+    static func failedText(_ reason: String) -> String {
+        if reason.hasPrefix("too-large") { return "Those files are too large to drag to the Mac together. Drag fewer files, or put them in the shared folder." }
+        if reason.hasPrefix("low-space") { return "The files couldn’t be copied from Windows because the drive that holds this VM is full." }
+        if reason.hasPrefix("changed") { return "A file changed in Windows while it was being copied. Drag it again." }
+        return "The files couldn’t be copied from Windows. Drag them again, or put them in the shared folder."
+    }
+
+    struct Failed: LocalizedError {
+        let errorDescription: String?
+    }
+}
+
+/// One drag's items, promised to the Mac while their bytes are still coming.
+@MainActor
+final class HvfDragOutOffer {
+    struct Item: Equatable {
+        let isFolder: Bool
+        let staged: URL
+        var name: String { staged.lastPathComponent }
+        var type: UTType { isFolder ? .folder : UTType(filenameExtension: staged.pathExtension) ?? .data }
+    }
+
+    let id: String
+    let folder: URL
+    let items: [Item]
+    private var result: Result<Void, HvfDragOut.Failed>?
+    private var waiting: [(Result<Void, HvfDragOut.Failed>) -> Void] = []
+    private var undelivered: Set<String>
+
+    /// Reads `<folder>/items`, one `d <path>` or `f <path>` a line; nil without any.
+    init?(id: String, folder: URL) {
+        guard let list = try? String(contentsOf: folder.appendingPathComponent("items"), encoding: .utf8) else { return nil }
+        items = list.split(separator: "\n").map {
+            Item(isFolder: $0.hasPrefix("d "), staged: folder.appendingPathComponent(String($0.dropFirst(2))))
+        }
+        guard !items.isEmpty else { return nil }
+        self.id = id
+        self.folder = folder
+        undelivered = Set(items.map(\.staged.path))
+    }
+
+    func finish(_ result: Result<Void, HvfDragOut.Failed>) {
+        guard self.result == nil else { return }
+        self.result = result
+        let calls = waiting
+        waiting = []
+        calls.forEach { $0(result) }
+    }
+
+    /// Moves the item to the place its drop chose, once every file has come.
+    func deliver(_ item: Item, to destination: URL, completion: @escaping (Error?) -> Void) {
+        let move = { [self] (result: Result<Void, HvfDragOut.Failed>) in
+            if case let .failure(error) = result { return completion(error) }
+            Task {
+                // Another volume means a copy, which can take a while.
+                let failure = await Task.detached { () -> Error? in
+                    do { try FileManager.default.moveItem(at: item.staged, to: destination); return nil } catch { return error }
+                }.value
+                undelivered.remove(item.staged.path)
+                if undelivered.isEmpty { discard() }
+                completion(failure)
+            }
+        }
+        if let result { move(result) } else { waiting.append(move) }
+    }
+
+    func discard() { try? FileManager.default.removeItem(at: folder) }
+}
+
+/// Answers for one promised item. AppKit asks on the queue it is given.
+final class HvfDragOutPromise: NSObject, NSFilePromiseProviderDelegate {
+    private let offer: HvfDragOutOffer
+    private let item: HvfDragOutOffer.Item
+    private static let queue = OperationQueue()
+
+    init(offer: HvfDragOutOffer, item: HvfDragOutOffer.Item) {
+        self.offer = offer
+        self.item = item
+    }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String { item.staged.lastPathComponent }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
+        let (offer, item) = (offer, item)
+        Task { @MainActor in offer.deliver(item, to: url, completion: completionHandler) }
+    }
+
+    func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { Self.queue }
+
+    /// The drag's items, their icons a little apart. The provider does not keep its delegate, so it holds it here too.
+    @MainActor static func draggingItems(_ offer: HvfDragOutOffer, at point: CGPoint) -> [NSDraggingItem] {
+        offer.items.enumerated().map { index, item in
+            let promise = HvfDragOutPromise(offer: offer, item: item)
+            let provider = NSFilePromiseProvider(fileType: item.type.identifier, delegate: promise)
+            provider.userInfo = promise
+            let dragged = NSDraggingItem(pasteboardWriter: provider)
+            let shift = CGFloat(min(index, 4)) * 4
+            dragged.setDraggingFrame(CGRect(x: point.x - 16 + shift, y: point.y - 16 + shift, width: 32, height: 32),
+                                     contents: NSWorkspace.shared.icon(for: item.type))
+            return dragged
+        }
+    }
+}
+
+extension HvfEngineSession {
+    /// Asks Windows for the files of the drag under way there; `answer` gets nil when there are none.
+    func askDragOut(_ answer: @escaping (HvfDragOutOffer?) -> Void) {
+        guard guestDragOut, serviceStarted, !pause.holdsInput, dragOutAsked == nil else { return answer(nil) }
+        let root = HvfDragOut.root(ctlFilePath: config.ctlFilePath)
+        // Drops that nothing came to fetch.
+        for left in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        where dragOuts[left.lastPathComponent] == nil { try? FileManager.default.removeItem(at: left) }
+        let id = UUID().uuidString, folder = root.appendingPathComponent(id, isDirectory: true)
+        dragOutAsked = (id, folder, answer)
+        guard sendCtl("BVDRAGOUT \(id) \(Data(folder.path.utf8).base64EncodedString())") else { return answerDragOut(nil) }
+    }
+
+    private func answerDragOut(_ offer: HvfDragOutOffer?) {
+        let asked = dragOutAsked
+        dragOutAsked = nil
+        asked?.answer(offer)
+    }
+
+    /// `BVAGENT DRAGOUT none|offered|done|failed <id> …`; a line of an earlier run matches no id.
+    func dragOutReported(_ line: String) {
+        let words = line.split(separator: " ", maxSplits: 4).map(String.init)
+        guard words.count >= 4 else { return }
+        let (what, id, rest) = (words[2], words[3], words.count > 4 ? words[4] : "")
+        if let asked = dragOutAsked, asked.id == id {
+            if what == "offered", let offer = HvfDragOutOffer(id: id, folder: asked.folder) {
+                dragOuts[id] = offer
+                answerDragOut(offer)
+            } else {
+                if what == "failed" { dragOutNotice = HvfDragOut.failedText(rest) }
+                answerDragOut(nil)
+            }
+            return
+        }
+        guard what == "done" || what == "failed", let offer = dragOuts.removeValue(forKey: id) else { return }
+        if what == "failed" { dragOutNotice = HvfDragOut.failedText(rest) }
+        offer.finish(what == "done" ? .success(()) : .failure(.init(errorDescription: HvfDragOut.failedText(rest))))
+    }
+
+    /// The Mac drag ended without a drop, or never began.
+    func cancelDragOut(_ offer: HvfDragOutOffer) {
+        if dragOuts.removeValue(forKey: offer.id) != nil { _ = sendCtl("BVDRAGOUT cancel \(offer.id)") }
+        offer.finish(.failure(.init(errorDescription: nil)))
+        offer.discard()
+    }
+
+    /// Windows restarted or stopped: nothing more comes.
+    func abandonDragOuts() {
+        guestDragOut = false
+        answerDragOut(nil)
+        let offers = dragOuts.values
+        dragOuts = [:]
+        for offer in offers {
+            offer.finish(.failure(.init(errorDescription: HvfDragOut.failedText(""))))
+            offer.discard()
+        }
+    }
+}
+
+/// Why files dragged out of Windows did not come, over the VM display.
+struct HvfDragOutNoticeView: View {
+    @ObservedObject var session: HvfEngineSession
+
+    var body: some View {
+        if let text = session.dragOutNotice {
+            HvfNoticeStrip(identifier: "bridgevm.runtime.drag-out", title: "dragged files notice",
+                           announcement: text, dismiss: { session.dragOutNotice = nil }) {
+                Text(text)
+            }
+        }
+    }
+}
+
+extension FBLayerView: NSDraggingSource {
+    /// The pointer left the display with the left button held: a drag of Windows files goes on as a Mac drag. Over
+    /// another window of BridgeVM (an app window beside this one) Windows keeps its drag.
+    func dragOutIfOutside(_ event: NSEvent) {
+        guard event.buttonNumber == 0 else { return }
+        dragOutEvent = event
+        guard !dragOutTried, let session, session.guestDragOut,
+              !bounds.insetBy(dx: -8, dy: -8).contains(convert(event.locationInWindow, from: nil)),
+              NSApp.window(withWindowNumber: NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)) == nil
+        else { return }
+        dragOutTried = true
+        session.askDragOut { [weak self, weak session] offer in
+            guard let offer else { return }
+            guard let self, let session, self.window != nil, let event = self.dragOutEvent,
+                  self.mouseButtonHeld() else { session?.cancelDragOut(offer); return }
+            // Windows already has its release (the agent ended its drag); the Mac drag gets this one's mouse-up.
+            self.releaseForDragOut()
+            self.draggedOut = offer
+            let items = HvfDragOutPromise.draggingItems(offer, at: self.convert(event.locationInWindow, from: nil))
+            self.beginDraggingSession(with: items, event: event, source: self)
+        }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? .copy : []
+    }
+
+    func draggingSession(_ dragging: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        if let draggedOut, operation.isEmpty { session?.cancelDragOut(draggedOut) }
+        draggedOut = nil
+    }
+}

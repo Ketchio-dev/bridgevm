@@ -186,6 +186,8 @@ pub struct AgentConsoleHarness {
     pub(super) dns_flush: DnsFlush,
     /// Finder drops copied into the guest Desktop (file_drop.rs).
     pub(super) drops: FileDrops,
+    /// Files dragged out of Windows (file_out.rs).
+    pub(super) file_out: FileOut,
     /// Installs the app's copy of the guest agent over an older one.
     pub(super) agent_update: Option<AgentUpdate>,
     /// The last READY said `onbattery`: that agent's task survives battery.
@@ -365,6 +367,8 @@ pub(super) enum ServiceReq {
     TimeSync,
     /// One step of a Finder drop (file_drop.rs).
     Drop(DropReq),
+    /// One step of a drag out of Windows (file_out.rs).
+    FileOut(FileOutReq),
     /// One step of a guest tools update (agent_update.rs).
     AgentUpdate(UpdateStep),
     /// The next range of the print job under way (print_jobs.rs).
@@ -408,6 +412,7 @@ pub(super) enum InFlightSnapshot {
     },
     TimeSync,
     Drop,
+    FileOut,
     AgentUpdate,
     PrintRange,
     PrintDel,
@@ -440,6 +445,7 @@ impl InFlightSnapshot {
             },
             ServiceReq::TimeSync => Self::TimeSync,
             ServiceReq::Drop(_) => Self::Drop,
+            ServiceReq::FileOut(_) => Self::FileOut,
             ServiceReq::AgentUpdate(_) => Self::AgentUpdate,
             ServiceReq::PrintRange => Self::PrintRange,
             ServiceReq::PrintDel { .. } => Self::PrintDel,

@@ -155,6 +155,11 @@ final class HvfEngineSession: ObservableObject {
     var dataDiskFormatInFlight = false
     @Published var disc: String? // the disc image in the drive (HvfDisc)
     @Published var discNotice: String?
+    @Published var dragOutNotice: String?
+    /// The agent's last READY carried `dragout`; the drag asked for, and those whose files are coming (HvfDragOut).
+    var guestDragOut = false
+    var dragOutAsked: (id: String, folder: URL, answer: (HvfDragOutOffer?) -> Void)?
+    var dragOuts: [String: HvfDragOutOffer] = [:]
     var chosenDisc: String? // the one the user inserted here, for the next Windows restart
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
@@ -375,6 +380,7 @@ final class HvfEngineSession: ObservableObject {
         startRefusal = nil
         disc = nil
         discNotice = nil
+        dragOutNotice = nil
         chosenDisc = nil
         attachedDataDisks = [:]
         bootFailureNotice.reset()

@@ -111,9 +111,9 @@ pub(super) struct StagedFile {
 
 /// A listed copy laid out below its staging directory.
 pub(super) struct FilesPlan {
-    dirs: Vec<PathBuf>,
-    files: VecDeque<StagedFile>,
-    tops: Vec<PathBuf>,
+    pub(super) dirs: Vec<PathBuf>,
+    pub(super) files: VecDeque<StagedFile>,
+    pub(super) tops: Vec<PathBuf>,
 }
 
 /// Where each entry goes: a copied item by its name in its own numbered folder,
@@ -217,9 +217,7 @@ fn pid_alive(pid: libc::pid_t) -> bool {
 pub(super) struct FilesPull {
     digest: [u8; 32],
     copy: u64,
-    staging: PathBuf,
-    /// The files still to fetch, the first one next.
-    pending: VecDeque<StagedFile>,
+    files: RangePull,
     tops: Vec<PathBuf>,
     entries: usize,
     bytes: u64,
@@ -227,6 +225,14 @@ pub(super) struct FilesPull {
     owner: Option<PasteboardOwner>,
     /// GETRANGE, its chunks written as they come; else one GET per file.
     ranged: bool,
+}
+
+/// Listed files coming over with GETRANGE: a large copy's, and those dragged out of Windows
+/// (file_out.rs).
+pub(super) struct RangePull {
+    pub(super) staging: PathBuf,
+    /// The files still to fetch, the first one next.
+    pub(super) pending: VecDeque<StagedFile>,
     /// The file coming in ranges, once its first range began.
     current: Option<FileIn>,
 }
@@ -242,15 +248,98 @@ struct FileIn {
     range: Option<(u64, u64, u64)>,
 }
 
-/// A fresh, empty 0700 `<dir>/<copy>`, below directories that are no links.
-fn create_staging(dir: &Path, copy: u64) -> std::io::Result<PathBuf> {
+impl RangePull {
+    pub(super) fn new(staging: PathBuf, pending: VecDeque<StagedFile>) -> Self {
+        Self { staging, pending, current: None }
+    }
+
+    /// The GETRANGE for the next file's next range; false when every file is in.
+    pub(super) fn write_line(&self, out: &mut String) -> bool {
+        let Some(file) = self.pending.front() else {
+            return false;
+        };
+        let next = self.current.as_ref().map_or(0, |current| current.next);
+        out.push_str("GETRANGE ");
+        base64_encode_into(file.guest.as_bytes(), out);
+        let _ = writeln!(out, " {next} {}", (file.bytes - next).min(SHARE_RANGE_BYTES));
+        true
+    }
+
+    /// GETBEG `<b64(path)> <bytes> <nchunks> <offset> <size> <mtime>`: the range asked for, of the
+    /// listed file, unchanged since its first range. The file is made at its first range.
+    pub(super) fn range_begin(&mut self, rest: &str) -> Result<(), &'static str> {
+        let file = self.pending.front().ok_or("mismatch")?;
+        let (path, len, range) = parse_range_beg(rest).ok_or("mismatch")?;
+        if self.current.is_none() {
+            let created = create_new_file(&self.staging.join(&file.rel))?;
+            self.current = Some(FileIn { file: created, next: 0, mtime: None, range: None });
+        }
+        let current = self.current.as_mut().expect("made above");
+        let expected = (file.bytes - current.next).min(SHARE_RANGE_BYTES);
+        let same = path == file.guest
+            && range.offset == current.next
+            && range.size == file.bytes
+            && current.mtime.as_ref().is_none_or(|mtime| *mtime == range.mtime)
+            && len == expected
+            && current.range.is_none();
+        if !same {
+            return Err("changed");
+        }
+        current.mtime = Some(range.mtime);
+        current.range = Some((len, 0, 0));
+        Ok(())
+    }
+
+    /// GETCHUNK `<seq> <b64>`: the range's next bytes, written to the file at once.
+    pub(super) fn range_chunk(&mut self, rest: &str) -> Result<(), &'static str> {
+        let Some(FileIn { file, range: Some((len, seen, seq)), .. }) = self.current.as_mut() else {
+            return Err("mismatch");
+        };
+        let bytes = rest
+            .split_once(' ')
+            .filter(|(number, _)| number.parse() == Ok(*seq))
+            .and_then(|(_, b64)| base64_decode(b64).ok())
+            .filter(|bytes| *seen + bytes.len() as u64 <= *len)
+            .ok_or("mismatch")?;
+        file.write_all(&bytes).map_err(|error| write_refusal(&error))?;
+        *seen += bytes.len() as u64;
+        *seq += 1;
+        Ok(())
+    }
+
+    /// GETEND: the range is whole. True when its file is too.
+    pub(super) fn range_end(&mut self) -> Result<bool, &'static str> {
+        let bytes = self.pending.front().ok_or("mismatch")?.bytes;
+        let current = self.current.as_mut().ok_or("mismatch")?;
+        let (len, seen, _) = current.range.take().ok_or("mismatch")?;
+        if seen != len {
+            return Err("short");
+        }
+        current.next += len;
+        if current.next < bytes {
+            return Ok(false);
+        }
+        self.current = None;
+        self.pending.pop_front();
+        Ok(true)
+    }
+
+    /// End the transfer: the file being written closes first; nothing of it stays.
+    pub(super) fn discard(self) {
+        drop(self.current);
+        let _ = std::fs::remove_dir_all(self.staging);
+    }
+}
+
+/// A fresh, empty 0700 `<dir>/<name>`, below directories that are no links.
+pub(super) fn create_staging(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     for path in [dir.parent(), Some(dir)].into_iter().flatten() {
         if !std::fs::symlink_metadata(path)?.is_dir() {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
     }
-    let staging = dir.join(copy.to_string());
+    let staging = dir.join(name);
     match std::fs::remove_dir_all(&staging) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
         _ => {}
@@ -260,7 +349,7 @@ fn create_staging(dir: &Path, copy: u64) -> std::io::Result<PathBuf> {
 }
 
 /// `dir` below `staging`, each level it adds owner-only and quarantined.
-fn create_staged_dir(staging: &Path, dir: &Path) -> Result<(), &'static str> {
+pub(super) fn create_staged_dir(staging: &Path, dir: &Path) -> Result<(), &'static str> {
     let mut path = staging.to_path_buf();
     for part in dir.components() {
         path.push(part);
@@ -428,7 +517,7 @@ impl AgentConsoleHarness {
     /// Stage the copy's folders, then fetch its files, next on the wire.
     fn start_files_pull(&mut self, plan: FilesPlan, entries: usize, bytes: u64, digest: [u8; 32], now: Instant) {
         let copy = self.last_synced.guest_copy;
-        let Ok(staging) = create_staging(&self.clip_files_stage.dir, copy) else {
+        let Ok(staging) = create_staging(&self.clip_files_stage.dir, &copy.to_string()) else {
             let t_ms = self.t_ms(now);
             return clip_line(guest_files_refusal_line("staging-error", entries, bytes, copy, t_ms));
         };
@@ -440,14 +529,12 @@ impl AgentConsoleHarness {
         self.clip_files_stage.pull = Some(FilesPull {
             digest,
             copy,
-            staging,
-            pending: plan.files,
+            files: RangePull::new(staging, plan.files),
             tops: plan.tops,
             entries,
             bytes,
             owner: self.pasteboard.as_ref().map(HostPasteboard::owner),
             ranged,
-            current: None,
         });
         if let Err(reason) = made {
             return self.fail_files_pull(reason, now);
@@ -460,7 +547,7 @@ impl AgentConsoleHarness {
 
     /// Queue the next fetch, or publish the copy when every file is in.
     fn next_files_pull(&mut self, now: Instant, first: bool) {
-        let Some(pull) = self.clip_files_stage.pull.take_if(|pull| pull.pending.is_empty()) else {
+        let Some(pull) = self.clip_files_stage.pull.take_if(|pull| pull.files.pending.is_empty()) else {
             // Later fetches take turns with the polls that may bring a newer copy.
             let ranged = self.clip_files_stage.pull.as_ref().is_some_and(|pull| pull.ranged);
             if first {
@@ -470,15 +557,15 @@ impl AgentConsoleHarness {
             }
             return;
         };
-        let tops = pull.tops.iter().map(|top| pull.staging.join(top)).collect();
+        let tops = pull.tops.iter().map(|top| pull.files.staging.join(top)).collect();
         if let (Some(pasteboard), Some(owner)) = (self.pasteboard.as_ref(), pull.owner) {
             pasteboard.set_files(tops, owner);
         }
         // Earlier copies stay a while: a paste into Finder (onto a slow disk, say) may still be
         // reading one. Kept: the newest few, each for some minutes.
         let published = &mut self.clip_files_stage.published;
-        published.retain(|(dir, _)| *dir != pull.staging);
-        published.push_back((pull.staging.clone(), now));
+        published.retain(|(dir, _)| *dir != pull.files.staging);
+        published.push_back((pull.files.staging.clone(), now));
         self.clip_files_stage.trim_published(now);
         clip_line(format!(
             "BVAGENT CLIPSYNC guest->host files={} bytes={} copy={} t={}",
@@ -505,9 +592,7 @@ impl AgentConsoleHarness {
     pub(super) fn abandon_files_pull(&mut self) {
         self.queue.retain(|req| !matches!(req, ServiceReq::ClipFilesPull { .. }));
         if let Some(pull) = self.clip_files_stage.pull.take() {
-            // The file being written closes first; nothing of the copy stays.
-            drop(pull.current);
-            let _ = std::fs::remove_dir_all(pull.staging);
+            pull.files.discard();
         }
     }
 
@@ -527,7 +612,7 @@ impl AgentConsoleHarness {
             self.abandon_files_pull();
             return false;
         }
-        let Some(file) = self.clip_files_stage.pull.as_ref().and_then(|pull| pull.pending.front()) else {
+        let Some(file) = self.clip_files_stage.pull.as_ref().and_then(|pull| pull.files.pending.front()) else {
             return false;
         };
         // A new GET cannot inherit an earlier request's fragments.
@@ -535,10 +620,7 @@ impl AgentConsoleHarness {
         let pull = self.clip_files_stage.pull.as_ref().expect("checked");
         let out = &mut self.service_line_scratch;
         if pull.ranged {
-            let next = pull.current.as_ref().map_or(0, |current| current.next);
-            out.push_str("GETRANGE ");
-            base64_encode_into(file.guest.as_bytes(), out);
-            let _ = writeln!(out, " {next} {}", (file.bytes - next).min(SHARE_RANGE_BYTES));
+            pull.files.write_line(out);
         } else {
             out.push_str("GET ");
             base64_encode_into(file.guest.as_bytes(), out);
@@ -564,13 +646,13 @@ impl AgentConsoleHarness {
         let Some(pull) = self.clip_files_stage.pull.as_mut() else {
             return;
         };
-        let Some(file) = pull.pending.pop_front() else {
+        let Some(file) = pull.files.pending.pop_front() else {
             return;
         };
         let written = match finished {
             _ if error => Err("get-error"),
             Some(get) if get.path == file.guest && get.total as u64 == file.bytes && get.bytes.len() as u64 == file.bytes => {
-                write_new_file(&pull.staging.join(&file.rel), &get.bytes)
+                write_new_file(&pull.files.staging.join(&file.rel), &get.bytes)
             }
             _ => Err("mismatch"),
         };
@@ -599,93 +681,30 @@ impl AgentConsoleHarness {
             self.abandon_files_pull();
             return true;
         }
-        let failed = match (beg, chunk) {
-            (Some(rest), _) => self.clip_range_begin(rest),
-            (_, Some(rest)) => self.clip_range_chunk(rest),
+        let pull = self.clip_files_stage.pull.as_mut().map(|pull| &mut pull.files);
+        let done = match (beg, chunk, pull) {
+            (_, _, None) => Ok(()),
+            (Some(rest), _, Some(pull)) => pull.range_begin(rest),
+            (_, Some(rest), Some(pull)) => pull.range_chunk(rest),
             _ if end => self.clip_range_end(now),
-            _ => Some("get-error"),
+            _ => Err("get-error"),
         };
-        if let Some(reason) = failed {
+        if let Err(reason) = done {
             self.fail_files_pull(reason, now);
         }
         true
     }
 
-    /// GETBEG `<b64(path)> <bytes> <nchunks> <offset> <size> <mtime>`: the range asked for, of the
-    /// listed file, unchanged since its first range. The file is made at its first range.
-    fn clip_range_begin(&mut self, rest: &str) -> Option<&'static str> {
-        let pull = self.clip_files_stage.pull.as_mut()?;
-        let file = pull.pending.front()?;
-        let Some((path, len, range)) = parse_range_beg(rest) else {
-            return Some("mismatch");
-        };
-        if pull.current.is_none() {
-            match create_new_file(&pull.staging.join(&file.rel)) {
-                Ok(created) => {
-                    pull.current = Some(FileIn { file: created, next: 0, mtime: None, range: None });
-                }
-                Err(reason) => return Some(reason),
-            }
-        }
-        let current = pull.current.as_mut()?;
-        let expected = (file.bytes - current.next).min(SHARE_RANGE_BYTES);
-        let same = path == file.guest
-            && range.offset == current.next
-            && range.size == file.bytes
-            && current.mtime.as_ref().is_none_or(|mtime| *mtime == range.mtime)
-            && len == expected
-            && current.range.is_none();
-        if !same {
-            return Some("changed");
-        }
-        current.mtime = Some(range.mtime);
-        current.range = Some((len, 0, 0));
-        None
-    }
-
-    /// GETCHUNK `<seq> <b64>`: the range's next bytes, written to the file at once.
-    fn clip_range_chunk(&mut self, rest: &str) -> Option<&'static str> {
-        let pull = self.clip_files_stage.pull.as_mut()?;
-        let Some(FileIn { file, range: Some((len, seen, seq)), .. }) = pull.current.as_mut() else {
-            return Some("mismatch");
-        };
-        let bytes = rest
-            .split_once(' ')
-            .filter(|(number, _)| number.parse() == Ok(*seq))
-            .and_then(|(_, b64)| base64_decode(b64).ok())
-            .filter(|bytes| *seen + bytes.len() as u64 <= *len);
-        let Some(bytes) = bytes else {
-            return Some("mismatch");
-        };
-        if let Err(error) = file.write_all(&bytes) {
-            return Some(write_refusal(&error));
-        }
-        *seen += bytes.len() as u64;
-        *seq += 1;
-        None
-    }
-
     /// GETEND: the range is whole; the file's next range, or the next file.
-    fn clip_range_end(&mut self, now: Instant) -> Option<&'static str> {
-        let pull = self.clip_files_stage.pull.as_mut()?;
-        let bytes = pull.pending.front()?.bytes;
-        let Some(current) = pull.current.as_mut() else {
-            return Some("mismatch");
+    fn clip_range_end(&mut self, now: Instant) -> Result<(), &'static str> {
+        let Some(pull) = self.clip_files_stage.pull.as_mut() else {
+            return Ok(());
         };
-        let Some((len, seen, _)) = current.range.take() else {
-            return Some("mismatch");
-        };
-        if seen != len {
-            return Some("short");
-        }
-        current.next += len;
-        if current.next < bytes {
+        if pull.files.range_end()? {
+            self.next_files_pull(now, false);
+        } else {
             self.queue.push_back(ServiceReq::ClipFilesPull { ranged: true });
-            return None;
         }
-        pull.current = None;
-        pull.pending.pop_front();
-        self.next_files_pull(now, false);
-        None
+        Ok(())
     }
 }

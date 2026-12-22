@@ -104,6 +104,7 @@ pub(super) mod tests {
             clock: HostClock::default(),
             dns_flush: DnsFlush::default(),
             drops: FileDrops::default(),
+            file_out: FileOut::default(),
             agent_update: None,
             ready_survives_battery: false,
             agent_survives_battery: Arc::default(),

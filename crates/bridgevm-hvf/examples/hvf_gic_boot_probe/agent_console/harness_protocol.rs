@@ -156,6 +156,7 @@ impl AgentConsoleHarness {
             clock: HostClock::from_env(),
             dns_flush: DnsFlush::default(),
             drops: FileDrops::default(),
+            file_out: FileOut::default(),
             agent_update: service.then(AgentUpdate::from_env).flatten(),
             ready_survives_battery: false,
             agent_survives_battery: Arc::default(),

@@ -53,6 +53,7 @@ extension HvfEngineSession {
         switch event {
         case let .ready(host, _):
             guestStartApps = HvfGuestStartApps.advertised(host)
+            guestDragOut = HvfDragOut.advertised(host)
             if connectionState != .stopping, ownedController?.failure == nil {
                 connectionState = .connected(host: host)
             }
@@ -92,6 +93,8 @@ extension HvfEngineSession {
             portForwardNotice.consume(line)
         case let .unknown(line) where line.hasPrefix("BVDATADISK "):
             dataDiskReported(line)
+        case let .unknown(line) where line.hasPrefix("BVAGENT DRAGOUT "):
+            dragOutReported(line)
         case let .unknown(line) where line.hasPrefix("BVDISC "):
             discReported(line)
         case let .unknown(line) where line.hasPrefix("HDA "):
@@ -113,6 +116,7 @@ extension HvfEngineSession {
         case let .unknown(line) where line.hasPrefix("BVAGENT re-READY "):
             // The agent restarted (a guest tools update): the new one says what it takes.
             guestStartApps = HvfGuestStartApps.advertised(line)
+            guestDragOut = HvfDragOut.advertised(line)
         case .aliveHeartbeat:
             lastHeartbeatDate = hostNow()
             lastHeartbeatAge = 0
