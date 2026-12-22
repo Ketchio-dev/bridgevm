@@ -60,6 +60,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var commandKeyMode: String? = nil  // nil == Mac-like: Command chords are Ctrl chords, a bare Command tap is the Windows key; "windows": Command is the Windows key (HVF only)
     var sharedFolderHostPath: String? = nil, sharedFolderGuestPath: String? = nil  // nil == no sharing (HVF only)
     var createSharedFolderOnStart: Bool? = nil  // only new Windows VMs; never inferred for existing registrations
+    var dataDisks: [String]? = nil  // file names in the bundle's disks folder, "data-1.raw", in the order Windows gets them; nil == none (HVF only, HvfDataDisks.swift)
     var portForwards: String? = nil  // "8080:80, 3390:3389": the Mac's 127.0.0.1:8080 reaches the guest's TCP port 80; nil == none (HVF only)
     /// A config can be imported or hand-edited, so never trust its persisted ID
     /// as a filesystem component. Normalizing here keeps every caller inside the

@@ -102,6 +102,8 @@ pub struct RuntimeLease {
     policies: Policies,
     retained: BTreeSet<PathBuf>,
     raw_source_pinned: [bool; 2],
+    /// Held for their Drop: one VM at a time writes a data disk.
+    _data_disks: Vec<MediaLease>,
 }
 
 impl RuntimeLease {
@@ -112,12 +114,38 @@ impl RuntimeLease {
             policies: Policies::capture(media),
             retained: BTreeSet::new(),
             raw_source_pinned: [false; 2],
+            _data_disks: Vec::new(),
         })
     }
 }
 
 /// Select and capture the media policies protected by one runtime owner.
+///
+/// A data disk that is missing or in use leaves `media.data_disks`, with a
+/// `BVDATADISK off` line the app shows: Windows starts without it.
 pub fn acquire(media: &mut VirtBootMediaConfig) -> io::Result<RuntimeLease> {
+    let mut lease = acquire_boot_media(media)?;
+    media.data_disks.retain(|path| match lease_data_disk(path) {
+        Ok(held) => {
+            lease._data_disks.push(held);
+            true
+        }
+        Err(error) => {
+            println!("BVDATADISK off: {}: {error}", path.display());
+            false
+        }
+    });
+    Ok(lease)
+}
+
+fn lease_data_disk(path: &Path) -> io::Result<MediaLease> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("not a disk image file"));
+    }
+    MediaLease::acquire([path])
+}
+
+fn acquire_boot_media(media: &mut VirtBootMediaConfig) -> io::Result<RuntimeLease> {
     let mut lease = RuntimeLease::new(media)?;
     let disks: Vec<_> = [&media.nvme_disk, &media.nvme_target]
         .into_iter()

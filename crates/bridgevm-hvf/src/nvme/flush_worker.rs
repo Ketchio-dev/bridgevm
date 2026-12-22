@@ -41,8 +41,8 @@ pub(super) struct FlushJob {
     pub(super) sqid: u16,
     pub(super) cqid: u16,
     pub(super) cmd: SubmissionEntry,
-    disk: bool,
-    disk2: bool,
+    /// The namespaces to sync: bit NSID - 1.
+    syncs: u32,
 }
 
 impl FlushJob {
@@ -52,8 +52,7 @@ impl FlushJob {
             sqid,
             cqid,
             cmd,
-            disk: false,
-            disk2: false,
+            syncs: 0,
         }
     }
 }
@@ -110,16 +109,19 @@ impl std::fmt::Debug for FlushWorker {
 }
 
 impl FlushWorker {
-    /// Start a thread that syncs `disk` and `disk2` and queues its
+    /// Start a thread that syncs `disks`, by NSID - 1, and queues its
     /// completions here.
-    fn start(&mut self, disk: Option<File>, disk2: Option<File>) -> io::Result<()> {
+    fn start(&mut self, disks: Vec<Option<File>>) -> io::Result<()> {
         let (jobs, inbox) = channel::<FlushJob>();
         let worker = Arc::clone(&self.shared);
         std::thread::Builder::new()
             .name("nvme-flush".into())
             .spawn(move || {
                 let clock = &worker.clock;
-                let mut disks = [disk.map(DiskSync::new), disk2.map(DiskSync::new)];
+                let mut disks: Vec<_> = disks
+                    .into_iter()
+                    .map(|disk| disk.map(DiskSync::new))
+                    .collect();
                 // When a disk owes the full sync after an ordered flush: run it then.
                 let mut due: Option<Instant> = None;
                 loop {
@@ -133,24 +135,30 @@ impl FlushWorker {
                         let mut batch = vec![first];
                         batch.extend(inbox.try_iter());
                         // A full disk holds every flush of the batch (disk_full.rs).
-                        let sync = |disk: &mut Option<DiskSync>, needed: bool| match disk {
-                            _ if !needed => SC_SUCCESS,
-                            Some(disk) => disk.sync(clock).map_or_else(
-                                |error| host_failure(&error, SC_INTERNAL_DEVICE_ERROR),
-                                |()| SC_SUCCESS,
-                            ),
-                            None => SC_INTERNAL_DEVICE_ERROR,
-                        };
-                        let status = sync(&mut disks[0], batch.iter().any(|job| job.disk));
-                        let status2 = sync(&mut disks[1], batch.iter().any(|job| job.disk2));
-                        worker.publish(batch.into_iter().map(|job| Finished {
-                            status: match (job.disk, job.disk2) {
-                                (true, _) if status != SC_SUCCESS => status,
-                                (_, true) => status2,
-                                _ => SC_SUCCESS,
-                            },
-                            sync_next: false,
-                            job,
+                        let needed = batch.iter().fold(0, |all, job| all | job.syncs);
+                        let mut statuses = [SC_SUCCESS; u32::BITS as usize];
+                        for (index, disk) in disks.iter_mut().enumerate() {
+                            if needed & 1 << index != 0 {
+                                statuses[index] = match disk {
+                                    Some(disk) => disk.sync(clock).map_or_else(
+                                        |error| host_failure(&error, SC_INTERNAL_DEVICE_ERROR),
+                                        |()| SC_SUCCESS,
+                                    ),
+                                    None => SC_INTERNAL_DEVICE_ERROR,
+                                };
+                            }
+                        }
+                        worker.publish(batch.into_iter().map(|job| {
+                            Finished {
+                                // The first failure among the disks it covers.
+                                status: (0..disks.len())
+                                    .filter(|index| job.syncs & 1 << index != 0)
+                                    .map(|index| statuses[index])
+                                    .find(|&status| status != SC_SUCCESS)
+                                    .unwrap_or(SC_SUCCESS),
+                                sync_next: false,
+                                job,
+                            }
                         }));
                         if let Some(hook) = FLUSH_DONE_HOOK.get() {
                             hook();
@@ -214,18 +222,18 @@ impl NvmeController {
         if !self.async_flush || sqid == 0 {
             return false;
         }
-        let (wants, wants2) = match cmd.nsid {
-            u32::MAX => (true, true),
-            NSID => (true, false),
-            NSID2 if self.disk2.is_some() => (false, true),
-            _ => return false,
-        };
+        if cmd.nsid != u32::MAX && self.backend_for_nsid(cmd.nsid).is_none() {
+            return false;
+        }
         // Only a write-back raw file has anything to sync; the others flush
         // inline as a no-op.
-        let syncs = |backend: Option<&DiskBackend>| matches!(backend, Some(DiskBackend::RawFile(d)) if d.write_back);
-        let disk = wants && syncs(Some(&self.disk));
-        let disk2 = wants2 && syncs(self.disk2.as_ref());
-        if !disk && !disk2 {
+        let syncs = (NSID..=self.namespace_count())
+            .filter(|&nsid| cmd.nsid == u32::MAX || cmd.nsid == nsid)
+            .filter(|&nsid| {
+                matches!(self.backend_for_nsid(nsid), Some(DiskBackend::RawFile(d)) if d.write_back)
+            })
+            .fold(0u32, |bits, nsid| bits | 1 << (nsid - 1));
+        if syncs == 0 {
             return false;
         }
         if self
@@ -233,12 +241,11 @@ impl NvmeController {
             .as_ref()
             .is_none_or(|worker| worker.jobs.is_none())
         {
-            let (disk, disk2) = (
-                sync_handle(Some(&self.disk)),
-                sync_handle(self.disk2.as_ref()),
-            );
+            let disks = (NSID..=self.namespace_count())
+                .map(|nsid| sync_handle(self.backend_for_nsid(nsid)))
+                .collect();
             let worker = self.flush_worker.get_or_insert_with(FlushWorker::default);
-            if let Err(error) = worker.start(disk, disk2) {
+            if let Err(error) = worker.start(disks) {
                 eprintln!("nvme: flush worker not started, flushing inline: {error}");
                 self.async_flush = false;
                 return false;
@@ -248,8 +255,7 @@ impl NvmeController {
             sqid,
             cqid,
             cmd: *cmd,
-            disk,
-            disk2,
+            syncs,
         };
         let Some(worker) = self.flush_worker.as_mut() else {
             return false;

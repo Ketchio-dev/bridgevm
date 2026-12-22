@@ -24,6 +24,7 @@ fn logged_surfaces(evidence_dir: std::path::PathBuf) -> DeviceSurfaces {
         hda_microphone: false,
         agent_update: None,
         guest_tools: None,
+        data_disks: Vec::new(),
         host_diagnostic_stop: false,
     }
 }

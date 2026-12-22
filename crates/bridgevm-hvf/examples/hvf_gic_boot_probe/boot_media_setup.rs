@@ -78,6 +78,12 @@ pub(crate) fn attach_boot_media(
             attach_guest_tools(platform, std::path::Path::new(&path));
         }
     }
+    for path in &media.data_disks {
+        match platform.attach_nvme_data_disk(path) {
+            Ok(nsid) => println!("BVDATADISK attached: {} (NSID {nsid})", path.display()),
+            Err(error) => println!("BVDATADISK off: {}: {error}", path.display()),
+        }
+    }
     let mut pci_installer_iso_attached = false;
     let mut legacy_mmio_installer_iso_attached = false;
     if let Some(path) = media.installer_iso_path.as_ref() {

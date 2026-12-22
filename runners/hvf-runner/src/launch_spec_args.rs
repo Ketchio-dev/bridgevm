@@ -51,6 +51,9 @@ pub(crate) struct LaunchSpecArgs {
     /// Disposable tools image; writes remain in memory for this run only.
     #[arg(long, value_name = "PATH", requires_all = ["helper", "helper_evidence_dir"])]
     pub(crate) helper_guest_tools: Option<PathBuf>,
+    /// A raw data disk Windows gets besides its own; repeatable, in order.
+    #[arg(long = "helper-data-disk", value_name = "PATH", requires = "helper")]
+    pub(crate) helper_data_disks: Vec<PathBuf>,
     /// The VM bundle's record of the last update, which allows one attempt per app session.
     #[arg(long, value_name = "PATH", requires = "helper_agent_update")]
     pub(crate) helper_agent_update_marker: Option<PathBuf>,

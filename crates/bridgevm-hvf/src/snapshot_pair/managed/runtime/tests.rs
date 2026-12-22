@@ -824,3 +824,17 @@ mod export {
         MediaLease::acquire([original.as_path(), input.as_path()]).unwrap();
     }
 }
+
+#[test]
+fn a_data_disk_that_cannot_be_used_is_left_out_and_a_leased_one_is_held() {
+    let (s, mut media, _snapshot) = fixture("runtime-data-disks");
+    let data = s.write("data", b"data");
+    let main = media.nvme_disk.as_ref().unwrap().path.clone();
+    // Missing, and the VM's own disk again: neither may stop the start.
+    media.data_disks = vec![s.path("absent"), data.clone(), main];
+    let owner = acquire(&mut media).unwrap();
+    assert_eq!(media.data_disks, std::slice::from_ref(&data));
+    assert!(MediaLease::acquire([data.as_path()]).is_err(), "not held");
+    drop(owner);
+    MediaLease::acquire([data.as_path()]).unwrap();
+}

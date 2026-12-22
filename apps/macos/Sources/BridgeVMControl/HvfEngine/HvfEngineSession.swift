@@ -146,6 +146,9 @@ final class HvfEngineSession: ObservableObject {
     @Published var diskGrowNotice: String? // the guest's report on extending C: after a disk grow (HvfDiskGrow)
     @Published var diskExtendProblem: String? // that report when it needs the user: blocked, or failed for good
     var diskExtendInFlight = false
+    @Published var dataDiskNotice: String? // a new data disk's drive letter, or one Windows started without (HvfDataDisks)
+    var attachedDataDisks: [String: Int] = [:] // this run's data disks: path to NVMe namespace ID
+    var dataDiskFormatInFlight = false
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
@@ -360,6 +363,8 @@ final class HvfEngineSession: ObservableObject {
         graphics3DFellBack = false
         diskSyncNotice.reset()
         lowSpaceNotice.reset()
+        dataDiskNotice = nil
+        attachedDataDisks = [:]
         bootFailureNotice.reset()
         agentUpdateNotice.reset()
         fileDrops.reset()

@@ -20,6 +20,7 @@ fn surfaces() -> DeviceSurfaces {
         hda_microphone: false,
         agent_update: None,
         guest_tools: None,
+        data_disks: Vec::new(),
         host_diagnostic_stop: false,
     }
 }
@@ -27,6 +28,12 @@ fn surfaces() -> DeviceSurfaces {
 #[test]
 fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
     let mut surfaces = surfaces();
+    assert!(values(&surfaces, "BRIDGEVM_DATA_DISKS").is_empty());
+    surfaces.data_disks = vec!["/a b.raw".into(), "/c.raw".into()];
+    assert_eq!(
+        values(&surfaces, "BRIDGEVM_DATA_DISKS"),
+        ["/a b.raw\n/c.raw"]
+    );
     surfaces.guest_tools = Some("/tools.raw".into());
     assert_eq!(values(&surfaces, "BRIDGEVM_GUEST_TOOLS"), ["/tools.raw"]);
     assert!(values(&surfaces, "BRIDGEVM_NVME_DISK").is_empty());

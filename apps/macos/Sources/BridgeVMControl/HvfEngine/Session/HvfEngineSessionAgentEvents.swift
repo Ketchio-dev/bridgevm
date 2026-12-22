@@ -37,6 +37,7 @@ extension HvfEngineSession {
         if liveControlLines["BVNETFORWARD"] != nil { portForwardNotice.forwardsChanged() }
         for verb in liveControlLines.keys.sorted() { sendCtl(liveControlLines[verb]!) }
         extendGrownDisk()
+        formatNewDataDisks()
         sendDropsWaitingForWindows()
         if let ownedController { ownedController.guestServiceReady() }
         else { sendGracefulStopIfReady() }
@@ -81,6 +82,8 @@ extension HvfEngineSession {
             pauseReported(line)
         case let .unknown(line) where line.hasPrefix("BVNET "):
             portForwardNotice.consume(line)
+        case let .unknown(line) where line.hasPrefix("BVDATADISK "):
+            dataDiskReported(line)
         case let .unknown(line) where line.hasPrefix("HDA "):
             audioNotice.consume(line)
         case let .unknown(line) where line.hasPrefix(HvfGraphics3DStack.fallbackPrefix):

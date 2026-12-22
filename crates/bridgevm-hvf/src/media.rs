@@ -180,6 +180,8 @@ pub struct VirtBootMediaConfig {
     /// Optional blank NSID-2 target namespace (Windows install destination),
     /// backed by a host raw file so a large sparse target avoids resident RAM.
     pub nvme_target: Option<WritableMedia>,
+    /// The user's raw data disks, written in place (NSID 3 on).
+    pub data_disks: Vec<PathBuf>,
     pub linux_boot: Option<LinuxBootMedia>,
     pub platform_devices: VirtPlatformDeviceConfig,
 }
@@ -194,6 +196,7 @@ impl VirtBootMediaConfig {
             installer_iso_transport: InstallerIsoTransport::Pci,
             nvme_disk: None,
             nvme_target: None,
+            data_disks: Vec::new(),
             linux_boot: None,
             platform_devices: VirtPlatformDeviceConfig::default(),
         }
@@ -235,6 +238,14 @@ impl VirtBootMediaConfig {
                 .with_snapshot_path(env::var("BRIDGEVM_NVME_DISK2_OUT").ok())
                 .with_write_back(env_flag("BRIDGEVM_NVME_DISK2_WRITABLE"))
         });
+
+        // One path per line.
+        cfg.data_disks = env::var("BRIDGEVM_DATA_DISKS")
+            .unwrap_or_default()
+            .lines()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .collect();
 
         cfg.linux_boot = env::var("BRIDGEVM_LINUX_KERNEL").ok().map(|path| {
             let cmdline =

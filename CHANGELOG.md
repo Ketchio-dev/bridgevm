@@ -6,6 +6,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- A VM can have up to eight data disks, which Windows shows as extra drives:
+  while Windows is shut down, choose a size under **Settings › Hardware** and
+  click **Add Disk**. Guest Tools formats the new disk the next time Windows
+  starts. Duplicating, moving or deleting the VM takes its data disks along;
+  snapshots don't include them. A data disk whose file is missing or in use is
+  left out and Windows starts without it. Not yet release-verified.
 - Import accepts Parallels disks: drop a `.pvm` or the `.hdd` inside it on the
   disk field, or choose an `.hds` file inside the `.hdd`. Split disks work, and a
   VM with snapshots imports its current state; the original stays unchanged.

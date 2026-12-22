@@ -69,6 +69,15 @@ impl VirtPlatform {
         self.nvme.attach_second_namespace_raw_file(path, write_back)
     }
 
+    /// Attach a host raw file as the next data disk; returns its NSID.
+    pub fn attach_nvme_data_disk(&mut self, path: impl AsRef<Path>) -> io::Result<u32> {
+        self.nvme.attach_data_disk(path)
+    }
+
+    pub fn flush_nvme_data_disks(&mut self) -> io::Result<()> {
+        self.nvme.flush_data_disks()
+    }
+
     /// Attach a read-only installer ISO to the final legacy virtio-mmio
     /// transport slot (`0x0a003e00`).
     pub fn attach_virtio_iso(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
