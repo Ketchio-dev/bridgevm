@@ -21,8 +21,9 @@ mod tests {
 
     #[test]
     fn one_free_slot_reads_at_most_one_maximum_frame() {
-        assert_eq!(byte_budget(63, u64::MAX), 257);
-        assert_eq!(byte_budget(1, u64::MAX), 63 * 257);
+        let frame = MAX_COMMAND_BYTES as u64 + 1;
+        assert_eq!(byte_budget(63, u64::MAX), frame);
+        assert_eq!(byte_budget(1, u64::MAX), 63 * frame);
     }
 
     #[test]
