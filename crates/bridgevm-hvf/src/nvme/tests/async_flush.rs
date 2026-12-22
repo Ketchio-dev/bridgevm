@@ -299,7 +299,6 @@ fn a_data_disk_is_its_own_namespace_with_its_own_flush() {
     let list = ctrl.identify_active_namespace_list(0);
     let id = |at: usize| u32::from_le_bytes(list[at..at + 4].try_into().unwrap());
     assert_eq!([id(0), id(4), id(8)], [NSID, 3, 0]);
-    assert_eq!(ctrl.identify_controller()[516..520], 3u32.to_le_bytes());
     assert_eq!(ctrl.identify_namespace(3)[0..8], 16u64.to_le_bytes());
     assert_ne!(
         ctrl.identify_namespace(3)[104..128],

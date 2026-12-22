@@ -29,6 +29,8 @@ pub(crate) const EXPORT_CHUNK_SIZE: usize = 1024 * 1024;
 pub(crate) enum DiskBackend {
     Memory(Vec<u8>),
     RawFile(RawFileDisk),
+    /// A disc image, read-only (disc.rs).
+    Iso(super::iso_volume::IsoDisk),
 }
 
 #[derive(Debug)]
@@ -90,13 +92,14 @@ impl DiskBackend {
         match self {
             Self::Memory(disk) => disk.len() as u64,
             Self::RawFile(disk) => disk.len,
+            Self::Iso(disk) => disk.byte_len(),
         }
     }
 
     pub(crate) fn memory_image(&self) -> Option<&[u8]> {
         match self {
             Self::Memory(disk) => Some(disk),
-            Self::RawFile(_) => None,
+            Self::RawFile(_) | Self::Iso(_) => None,
         }
     }
 
@@ -121,6 +124,7 @@ impl DiskBackend {
                 Ok(())
             }
             Self::RawFile(disk) => disk.read_at_into(offset, dst),
+            Self::Iso(disk) => disk.read_at_into(offset, dst),
         }
     }
 
@@ -133,6 +137,7 @@ impl DiskBackend {
                 Ok(())
             }
             Self::RawFile(disk) => disk.write_at(offset, data),
+            Self::Iso(_) => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
         }
     }
 
@@ -149,7 +154,7 @@ impl DiskBackend {
 
     fn flush_with(&mut self, durable: bool) -> io::Result<()> {
         match self {
-            Self::Memory(_) => Ok(()),
+            Self::Memory(_) | Self::Iso(_) => Ok(()),
             Self::RawFile(disk) => disk.flush(durable),
         }
     }

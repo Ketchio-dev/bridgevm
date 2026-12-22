@@ -6,6 +6,11 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- **Insert Disc Image…**, in the VM's menu in the library and the **Virtual
+  Machine** menu, puts an ISO in a disc drive while Windows runs, and **Eject
+  Disc Image** takes it out. Guest Tools mounts it as a DVD drive; without them,
+  open `disc.iso` on the BVDISC drive. Windows can't write to it, and the drive
+  is empty again after Windows shuts down. Not yet release-verified.
 - **Suspend** saves a running Windows to the Mac's disk and ends the VM
   process; the next start continues Windows where it was, with its apps open.
   It is in the VM's menu, the **Virtual Machine** menu, the question a closing

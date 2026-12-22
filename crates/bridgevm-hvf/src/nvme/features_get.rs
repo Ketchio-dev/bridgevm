@@ -47,7 +47,8 @@ impl NvmeController {
             FEATURE_INTERRUPT_COALESCING => 0,
             FEATURE_INTERRUPT_VECTOR_CONFIGURATION => cmd.cdw11 & 0xffff,
             FEATURE_WRITE_ATOMICITY_NORMAL => 0,
-            FEATURE_ASYNC_EVENT_CONFIGURATION => 0,
+            FEATURE_ASYNC_EVENT_CONFIGURATION if wants_default => 0,
+            FEATURE_ASYNC_EVENT_CONFIGURATION => self.async_event_config,
             FEATURE_AUTONOMOUS_POWER_STATE_TRANSITION => match self.write_apst_table(cmd, mem) {
                 SC_SUCCESS => 0,
                 status => return status,

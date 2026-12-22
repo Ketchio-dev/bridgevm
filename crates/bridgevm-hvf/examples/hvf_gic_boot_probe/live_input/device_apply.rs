@@ -97,6 +97,11 @@ impl LiveInputController {
                 println!("live input accepted: snapshot={label:?}");
                 Ok(false)
             }
+            LiveInputCommand::Disc(path) => {
+                let changed = platform.change_disc(path.as_deref(), mem);
+                crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));
+                Ok(false)
+            }
             LiveInputCommand::PowerButton | LiveInputCommand::Reset | LiveInputCommand::Pause(_) | LiveInputCommand::Suspend => {
                 unreachable!("host control lines are handled above")
             }

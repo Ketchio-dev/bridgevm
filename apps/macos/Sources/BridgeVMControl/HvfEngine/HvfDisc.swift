@@ -1,0 +1,131 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The disc drive of a running VM: input.ctl `DISC insert <path>` and `DISC eject` (the probe's nvme/disc.rs).
+/// Windows sees a read-only volume "BVDISC" with the image in it as `disc.iso`, and Guest Tools mounts that as a
+/// DVD drive; without them the user opens the file. The drive is empty again after Windows shuts down.
+enum HvfDisc {
+    static let mountTimeout: TimeInterval = 60
+    static let unmounted = "The disc image is in Windows’ BVDISC drive. Open disc.iso there to use it."
+
+    /// Mounts the disc once Windows has found its volume, hides that volume's drive letter, and prints
+    /// `BVDISC mounted <letter>`. A disc a resumed Windows still has mounted is only reported.
+    static let mountCommand: String = {
+        let script = """
+            $ErrorActionPreference = 'Stop'
+            for ($i = 0; $i -lt 40 -and -not $v; $i++) {
+              if ($i) { Start-Sleep -Milliseconds 500 }
+              $v = Get-Volume | Where-Object FileSystemLabel -eq 'BVDISC' | Select-Object -First 1
+            }
+            $path = $v.Path + 'disc.iso'
+            $image = Get-DiskImage -ImagePath $path
+            if (-not $image.Attached) { $image = Mount-DiskImage -ImagePath $path -PassThru }
+            for ($i = 0; $i -lt 20 -and -not $letter; $i++) { $letter = ($image | Get-Volume).DriveLetter; Start-Sleep -Milliseconds 250 }
+            if ($v.DriveLetter) { mountvol.exe ($v.DriveLetter + ':') /D | Out-Null }
+            'BVDISC mounted ' + $letter
+            """
+        let encoded = Data(script.utf16.flatMap { [UInt8($0 & 0xff), UInt8($0 >> 8)] }).base64EncodedString()
+        return "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)"
+    }()
+
+    static func mountNotice(reply: String, name: String) -> String {
+        guard let letter = reply.firstMatch(of: #/BVDISC mounted ([A-Z])/#) else { return unmounted }
+        return "“\(name)” is in Windows as drive \(letter.1):"
+    }
+
+    @MainActor static func choose() -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = ["iso", "cdr", "udf"].compactMap { UTType(filenameExtension: $0) }
+        panel.message = "Choose a disc image (ISO) for Windows."
+        panel.prompt = "Insert"
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+}
+
+extension HvfEngineSession {
+    var discAvailable: Bool { vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running }
+
+    /// Returns why the request could not be sent, or nil. The probe's `BVDISC` line says how it went.
+    func insertDisc(_ url: URL) -> String? {
+        guard !url.path.contains(where: \.isNewline) else { return "Rename the disc image so its path has no line break, then try again." }
+        guard discAvailable, appendVMMControl("DISC insert \(url.path)") else { return "Start Windows before you insert a disc image." }
+        chosenDisc = url.path
+        return nil
+    }
+
+    func ejectDisc() -> String? {
+        guard discAvailable, appendVMMControl("DISC eject") else { return "Windows isn’t running, so the drive is already empty." }
+        chosenDisc = nil
+        return nil
+    }
+
+    /// A `BVDISC` line from run.log, which a reattached app reads from its start.
+    func discReported(_ line: String) {
+        if line.hasPrefix("BVDISC inserted: ") {
+            disc = String(line.dropFirst("BVDISC inserted: ".count))
+            mountDisc()
+        } else if line.hasPrefix("BVDISC failed: ") {
+            if disc == nil { chosenDisc = nil }
+            discNotice = "BridgeVM couldn’t read that disc image. Check that the file is an ISO and its drive is connected."
+        } else if line.hasPrefix("BVDISC ejected") {
+            disc = nil
+            discNotice = nil
+        }
+    }
+
+    /// Has Windows mount an inserted disc; before Guest Tools start, `agentServiceStarted` asks again.
+    @discardableResult
+    func mountDisc(runner: HvfDisplayDriverInstall.Runner? = nil) -> Task<Void, Never>? {
+        guard let disc, serviceStarted, !readingRunLogBacklog else { return nil }
+        let run = runner ?? { [weak self] command, timeout in
+            guard let self else { return ("", -1) }
+            return await HvfDisplayDriverInstall.runInGuest(command, session: self, timeout: timeout)
+        }
+        return Task { @MainActor in
+            let reply = await run(HvfDisc.mountCommand, HvfDisc.mountTimeout)
+            guard self.disc == disc else { return }
+            discNotice = HvfDisc.mountNotice(reply: reply.output, name: URL(fileURLWithPath: disc).lastPathComponent)
+        }
+    }
+
+    /// At a Guest Tools start. A Windows restart starts a new VM process with an empty drive, so the disc the
+    /// user chose here goes back in; a path is never taken from the log for that.
+    func restoreDisc() {
+        if disc != nil { mountDisc() }
+        else if let chosenDisc { _ = appendVMMControl("DISC insert \(chosenDisc)") }
+    }
+}
+
+/// Insert or eject, for the VM's menu in the library.
+@MainActor
+struct HvfDiscMenuItem: View {
+    @ObservedObject var session: HvfEngineSession
+
+    var body: some View {
+        if session.discAvailable {
+            Button("Insert Disc Image…", systemImage: "opticaldisc") {
+                if let url = HvfDisc.choose() { HvfPauseControl<EmptyView>.tell(session.insertDisc(url)) }
+            }
+            .accessibilityIdentifier("bridgevm.library.vm.insert-disc")
+            if session.disc != nil {
+                Button("Eject Disc Image", systemImage: "eject") { HvfPauseControl<EmptyView>.tell(session.ejectDisc()) }
+                    .accessibilityIdentifier("bridgevm.library.vm.eject-disc")
+            }
+        }
+    }
+}
+
+/// The disc's drive letter, or why there is no disc, over the VM display.
+struct HvfDiscNoticeView: View {
+    @ObservedObject var session: HvfEngineSession
+
+    var body: some View {
+        if let text = session.discNotice {
+            HvfNoticeStrip(identifier: "bridgevm.storage.disc", title: "disc notice",
+                           announcement: text, dismiss: { session.discNotice = nil }) {
+                Text(text)
+            }
+        }
+    }
+}

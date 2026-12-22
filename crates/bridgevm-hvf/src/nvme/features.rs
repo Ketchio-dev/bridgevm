@@ -41,6 +41,7 @@ impl NvmeController {
                     }
                 }
             }
+            FEATURE_ASYNC_EVENT_CONFIGURATION => self.async_event_config = cmd.cdw11,
             _ => {}
         }
         SC_SUCCESS

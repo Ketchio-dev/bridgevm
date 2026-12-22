@@ -150,6 +150,9 @@ final class HvfEngineSession: ObservableObject {
     @Published var dataDiskNotice: String? // a new data disk's drive letter, or one Windows started without (HvfDataDisks)
     var attachedDataDisks: [String: Int] = [:] // this run's data disks: path to NVMe namespace ID
     var dataDiskFormatInFlight = false
+    @Published var disc: String? // the disc image in the drive (HvfDisc)
+    @Published var discNotice: String?
+    var chosenDisc: String? // the one the user inserted here, for the next Windows restart
     var legacyPaste = HvfLegacyPasteState() // a pending clipboard paste and display input held behind it
     weak var submittedKeyboardDraft: HvfTextDraftDelivery?
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
@@ -334,6 +337,7 @@ final class HvfEngineSession: ObservableObject {
         clipboardImageNotice.reset()
         stopCommandSent = false
         stopDeadline = nil
+        if disc != nil { disc = nil }
         if forceStopTarget != nil { forceStopTarget = nil }
         if stopWait != nil { stopWait = nil }
         guestBootChanged()
@@ -366,6 +370,9 @@ final class HvfEngineSession: ObservableObject {
         lowSpaceNotice.reset()
         dataDiskNotice = nil
         suspendRefusal = nil
+        disc = nil
+        discNotice = nil
+        chosenDisc = nil
         attachedDataDisks = [:]
         bootFailureNotice.reset()
         agentUpdateNotice.reset()

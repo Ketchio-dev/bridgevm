@@ -65,12 +65,15 @@ pub(crate) const SC_INVALID_FIELD_DNR: u16 = SC_INVALID_FIELD | SC_DNR;
 /// Invalid Opcode.
 pub(crate) const SC_INVALID_OPCODE: u16 = 0x0001;
 
+/// Namespace is Write Protected.
+pub(crate) const SC_WRITE_PROTECTED: u16 = 0x0020;
+
 /// LBA Out of Range (NVM command set generic status 0x80).
 pub(crate) const SC_LBA_OUT_OF_RANGE: u16 = 0x0080;
 
 /// A decoded 64-byte NVMe submission-queue entry. Only the fields this minimal
 /// model consumes are surfaced; everything is read from guest RAM little-endian.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SubmissionEntry {
     /// Command Dword 0: opcode in bits 7:0, command identifier in bits 31:16.
     pub opcode: u8,

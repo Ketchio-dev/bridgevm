@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -51,6 +52,8 @@ enum LiveInputCommand {
         scale: Option<u32>,
     },
     Snapshot(String),
+    /// A disc image for the drive, or none to take the disc out.
+    Disc(Option<PathBuf>),
     /// One press of the ACPI power button; needs no guest agent.
     PowerButton,
     /// A hard reset of the VM, the way a guest PSCI SYSTEM_RESET ends a boot;
@@ -80,6 +83,7 @@ impl std::fmt::Debug for LiveInputCommand {
                 .field("scale", scale)
                 .finish(),
             Self::Snapshot(label) => f.debug_tuple("Snapshot").field(label).finish(),
+            Self::Disc(path) => f.debug_tuple("Disc").field(path).finish(),
             Self::PowerButton => f.write_str("PowerButton"),
             Self::Reset => f.write_str("Reset"),
             Self::Pause(paused) => f.debug_tuple("Pause").field(paused).finish(),
@@ -114,6 +118,7 @@ impl LiveInputCommand {
             b"PAUSE" => Some(Self::Pause(true)),
             b"RESUME" => Some(Self::Pause(false)),
             b"SUSPEND" => Some(Self::Suspend),
+            b"DISC eject" => Some(Self::Disc(None)),
             _ => None,
         }
     }
@@ -218,6 +223,8 @@ impl LiveInputController {
                 return;
             }
             LiveInputCommand::Snapshot(label.to_string())
+        } else if let Some(path) = line.strip_prefix("DISC insert ") {
+            LiveInputCommand::Disc(Some(path.into()))
         } else if let Some(command) = LiveInputCommand::host_control(line.as_bytes()) {
             command
         } else {

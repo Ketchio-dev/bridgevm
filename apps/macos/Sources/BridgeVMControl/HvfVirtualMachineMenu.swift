@@ -62,6 +62,8 @@ struct HvfVirtualMachineMenuState: Equatable {
     var pauses = false
     var paused = false
     var suspends = false
+    var takesDisc = false
+    var hasDisc = false
     var restarts = false
     var stops = false
     var listsWindows = false
@@ -81,6 +83,8 @@ extension HvfVirtualMachineMenuState {
         paused = session.pause.showsResume
         pauses = paused || session.pauseAvailable // HvfPauseControl
         suspends = session.suspendAvailable
+        takesDisc = session.discAvailable
+        hasDisc = takesDisc && session.disc != nil
         restarts = running // HvfRestartControl
         // The dashboard's Shut Down, as a quit asks it: this app's own run, with no stop under way.
         stops = session.mayHaveOwnedWork && session.terminationStopAvailable && !session.runtimeStartupWorkerPending
@@ -108,7 +112,7 @@ extension EnvironmentValues {
 }
 
 enum HvfVirtualMachineMenuAction {
-    case ctrlAltDelete, screenCapture, pause, suspend, restart, stop, windows, appWindows, taskbar
+    case ctrlAltDelete, screenCapture, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar
     case startApp(HvfGuestStartApp), allApps, refreshApps
 }
 
@@ -124,6 +128,10 @@ extension HvfDisplayWindowState {
             tell(session.togglePause().message)
         case .suspend:
             tell(session.requestSuspend().message)
+        case .insertDisc:
+            if let url = HvfDisc.choose() { tell(session.insertDisc(url)) }
+        case .ejectDisc:
+            tell(session.ejectDisc())
         case .restart:
             switch session.requestRestart() {
             case .requested: break
@@ -291,6 +299,9 @@ struct HvfVirtualMachineMenuItems: View {
         Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
+        Divider()
+        Button("Insert Disc Image…") { perform(.insertDisc) }.disabled(!state.takesDisc)
+        Button("Eject Disc Image") { perform(.ejectDisc) }.disabled(!state.hasDisc)
         Divider()
         Menu("Windows Apps") {
             if let reason = state.windowsAppsUnavailable {

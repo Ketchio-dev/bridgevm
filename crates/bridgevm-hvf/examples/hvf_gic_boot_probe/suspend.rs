@@ -54,12 +54,13 @@ fn shape(config: &ProbeConfig) -> String {
     )
 }
 
-/// Every disk the guest writes to.
-fn disk_stamps(media: &VirtBootMediaConfig) -> io::Result<Vec<DiskStamp>> {
+/// Every disk the guest writes to, and the disc it reads.
+fn disk_stamps(media: &VirtBootMediaConfig, platform: &VirtPlatform) -> io::Result<Vec<DiskStamp>> {
     let disks = media.nvme_disk.iter().chain(&media.nvme_target);
     disks
         .map(|disk| disk.path.as_path())
         .chain(media.data_disks.iter().map(PathBuf::as_path))
+        .chain(platform.disc_path())
         .map(DiskStamp::of)
         .collect()
 }
@@ -120,7 +121,8 @@ pub(crate) unsafe fn save(
     let saved = SavedVm {
         shape: shape(config),
         // After the flush: nothing writes to the disks from here on.
-        disks: disk_stamps(&config.media)?,
+        disks: disk_stamps(&config.media, platform)?,
+        disc: platform.disc_path().map(Path::to_owned),
         vars: checkpoint::file_digest(&config.media.flash_vars.path)?,
         guest_count: cpus.guest_count,
         vcpus,
@@ -163,7 +165,15 @@ pub(crate) fn load(
         println!("BVSUSPEND shape now:   {}", shape(config));
         return Err(io::Error::other("the VM's settings changed since it was suspended"));
     }
-    if file.state.disks != disk_stamps(&config.media)? {
+    if let Some(disc) = &file.state.disc {
+        let inserted = platform.insert_disc(disc);
+        let missing = inserted.is_err();
+        crate::boot_media_setup::report_disc(Some(disc), inserted);
+        if missing {
+            return Err(io::Error::other("the disc image in the drive is missing"));
+        }
+    }
+    if file.state.disks != disk_stamps(&config.media, platform)? {
         return Err(io::Error::other("the VM's disk changed since it was suspended"));
     }
     if file.state.vars != checkpoint::file_digest(&config.media.flash_vars.path)? {

@@ -11,8 +11,10 @@
 //! whole at every stop, so its contents are compared instead.
 
 use super::vm_checkpoint::*;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -60,6 +62,8 @@ pub struct SavedVm {
     /// The VM's CPUs, RAM size and devices, as text: a restore needs the same.
     pub shape: String,
     pub disks: Vec<DiskStamp>,
+    /// The disc image in the drive; its stamp is among `disks`.
+    pub disc: Option<PathBuf>,
     /// `file_digest` of the UEFI variables file.
     pub vars: [u8; 32],
     /// The guest's counter when it stopped.
@@ -80,6 +84,11 @@ impl SavedVm {
             out.write_u64(disk.modified_s as u64);
             out.write_u64(disk.modified_ns as u64);
         }
+        out.write_blob(
+            self.disc
+                .as_deref()
+                .map_or(&[], |path| path.as_os_str().as_bytes()),
+        );
         out.write_blob(&self.vars);
         out.write_u64(self.guest_count);
         out.write_u32(self.vcpus.len() as u32);
@@ -105,6 +114,9 @@ impl SavedVm {
                 modified_ns: input.u64()? as i64,
             });
         }
+        let disc = Some(input.blob()?)
+            .filter(|path| !path.is_empty())
+            .map(|path| PathBuf::from(OsString::from_vec(path)));
         let vars = input
             .blob()?
             .try_into()
@@ -130,6 +142,7 @@ impl SavedVm {
         let saved = Self {
             shape,
             disks,
+            disc,
             vars,
             guest_count,
             vcpus,

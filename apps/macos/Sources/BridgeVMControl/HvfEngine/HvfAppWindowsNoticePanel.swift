@@ -22,6 +22,7 @@ struct HvfDisplayNoticeStrips: View {
             HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
             HvfDiskExtendNoticeView(session: session)
             HvfDataDiskNoticeView(session: session)
+            HvfDiscNoticeView(session: session)
         }
     }
 }

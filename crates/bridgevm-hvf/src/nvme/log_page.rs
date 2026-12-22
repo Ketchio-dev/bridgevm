@@ -26,6 +26,10 @@ impl NvmeController {
             LOG_PAGE_SMART_HEALTH => self.smart_health_log(),
             LOG_PAGE_FIRMWARE_SLOT_INFO => self.firmware_slot_info_log(),
             LOG_PAGE_COMMAND_EFFECTS => self.command_effects_log(),
+            LOG_PAGE_CHANGED_NAMESPACES => {
+                let retain_event = cmd.cdw10 & (1 << 15) != 0;
+                self.disc.take_changed_log(retain_event)
+            }
             _ => return SC_INVALID_FIELD_DNR,
         };
         let start = offset as usize;

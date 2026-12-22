@@ -36,6 +36,8 @@ pub struct NvmeController {
     pub(crate) disk2: Option<DiskBackend>,
     /// The user's data disks, NSID 3 on (namespace.rs).
     pub(crate) data_disks: Vec<DiskBackend>,
+    /// The disc drive, empty or not (disc.rs).
+    pub(crate) disc: DiscDrive,
     /// Negotiated maximum number of I/O queue pairs (SET FEATURES 0x07).
     pub(crate) max_io_queues: u16,
     /// Command-specific result for the *next* completion's DW0 (e.g. the queue
@@ -63,10 +65,11 @@ pub struct NvmeController {
     pub(crate) prp_spans_scratch: Vec<(u64, usize)>,
     /// Reusable physically-contiguous guest segments derived from PRP spans.
     pub(crate) io_segments_scratch: Vec<(u64, usize)>,
-    /// Outstanding AER commands that should complete only when an async event is
-    /// raised. This minimal controller does not raise events yet, so it only
-    /// tracks the advertised limit and leaves accepted requests pending.
-    pub(crate) pending_async_event_requests: u8,
+    /// The command IDs of waiting Asynchronous Event Requests; a disc change
+    /// completes one (disc.rs).
+    pub(crate) async_event_requests: Vec<u16>,
+    /// The events the guest asked for (SET FEATURES 0x0B).
+    pub(crate) async_event_config: u32,
     /// FLUSH on a worker thread (flush_worker.rs); off until the VMM opts in.
     pub(crate) async_flush: bool,
     pub(crate) flush_worker: Option<FlushWorker>,
@@ -125,6 +128,7 @@ impl NvmeController {
             disk,
             disk2: None,
             data_disks: Vec::new(),
+            disc: DiscDrive::default(),
             // Capacity for SET FEATURES (NUMBER OF QUEUES) to negotiate against.
             // The model only ever drives one I/O queue, but advertises a small
             // pool so a guest requesting several is granted a sane non-zero count.
@@ -137,7 +141,8 @@ impl NvmeController {
             direct_dma_enabled: true,
             prp_spans_scratch: Vec::new(),
             io_segments_scratch: Vec::new(),
-            pending_async_event_requests: 0,
+            async_event_requests: Vec::new(),
+            async_event_config: 0,
             async_flush: false,
             flush_worker: None,
             flush_reserved: Vec::new(),
@@ -171,9 +176,12 @@ impl NvmeController {
         let disk = std::mem::replace(&mut self.disk, DiskBackend::memory(Vec::new()));
         let disk2 = self.disk2.take();
         let data_disks = std::mem::take(&mut self.data_disks);
+        let mut disc = std::mem::take(&mut self.disc);
+        disc.forget_changes();
         *self = Self::with_disk_backend(disk);
         self.disk2 = disk2;
         self.data_disks = data_disks;
+        self.disc = disc;
         self.restore_config(keep);
     }
 

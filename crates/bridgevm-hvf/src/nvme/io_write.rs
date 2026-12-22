@@ -33,6 +33,9 @@ impl NvmeController {
         let Some(byte_len) = self.backend_for_nsid(cmd.nsid).map(DiskBackend::byte_len) else {
             return SC_INVALID_FIELD;
         };
+        if let Some(DiskBackend::Iso(_)) = self.backend_for_nsid(cmd.nsid) {
+            return SC_WRITE_PROTECTED | SC_DNR;
+        }
         let Some((start, len)) = transfer_range(cmd, byte_len) else {
             return SC_INVALID_FIELD;
         };

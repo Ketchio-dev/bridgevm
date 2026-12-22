@@ -154,14 +154,14 @@ pub(super) const QDEPTH: u16 = 8;
 pub(super) fn raw_file_sync_attempts(backend: &DiskBackend) -> usize {
     match backend {
         DiskBackend::RawFile(disk) => disk.sync_attempts,
-        DiskBackend::Memory(_) => panic!("expected raw-file disk backend"),
+        DiskBackend::Memory(_) | DiskBackend::Iso(_) => panic!("expected raw-file disk backend"),
     }
 }
 
 pub(super) fn set_raw_file_sync_failure(backend: &mut DiskBackend, failure: Option<io::ErrorKind>) {
     match backend {
         DiskBackend::RawFile(disk) => disk.sync_failure = failure,
-        DiskBackend::Memory(_) => panic!("expected raw-file disk backend"),
+        DiskBackend::Memory(_) | DiskBackend::Iso(_) => panic!("expected raw-file disk backend"),
     }
 }
 

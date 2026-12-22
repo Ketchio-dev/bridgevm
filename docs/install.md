@@ -210,6 +210,16 @@ Encrypted disks and disks that keep data outside their own folder are refused.
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
 installation from Parallels has been started in BridgeVM yet.
 
+### Disc images
+
+While Windows runs, choose **Insert Disc Image…** in the VM's menu in the
+library or in the **Virtual Machine** menu and pick an ISO file. Guest Tools
+mounts it as a DVD drive and BridgeVM shows its letter. Without Guest Tools,
+open `disc.iso` on the BVDISC drive that appears. **Eject Disc Image** takes it
+out. The image is read in place and never changed; keep its drive connected
+while it is in. It stays in through a Windows restart and a suspend, and the
+drive is empty after Windows shuts down.
+
 ### Suspend
 
 **Suspend**, in the VM's menu in the library or the **Virtual Machine** menu,

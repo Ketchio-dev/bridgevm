@@ -44,6 +44,7 @@ fn saved() -> SavedVm {
             modified_s: -1,
             modified_ns: 999,
         }],
+        disc: Some("/discs/é.iso".into()),
         vars: [4; 32],
         guest_count: 0x1234_5678_9abc,
         vcpus: vec![Some(vcpu(0x4000_1000)), None, Some(vcpu(0x4000_2000))],
@@ -86,7 +87,7 @@ fn a_saved_vm_reads_back_the_same_and_its_zero_pages_take_no_space() {
     let (state, expected) = (&file.state, saved());
     assert_eq!(state.shape, expected.shape);
     assert_eq!(state.disks, expected.disks);
-    assert_eq!(state.vars, expected.vars);
+    assert_eq!((state.vars, &state.disc), (expected.vars, &expected.disc));
     assert_eq!(state.guest_count, expected.guest_count);
     assert_eq!(
         (&state.gic, &state.devices),

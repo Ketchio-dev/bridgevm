@@ -112,6 +112,7 @@ impl NvmeController {
             }
             word_idx += 1;
         }
+        self.raise_disc_event(mem, completions);
     }
 
     pub(crate) fn mark_sq_pending(&mut self, qid: usize) {

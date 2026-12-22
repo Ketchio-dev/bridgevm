@@ -31,6 +31,7 @@ struct LibraryVMContextMenu: View {
         if config.engineKind == .hvfEngine, let session = library.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session {
             HvfPauseMenuItem(session: session)
             HvfSuspendMenuItem(session: session)
+            HvfDiscMenuItem(session: session)
         }
         if library.canDiscardSuspendedState(config) {
             Button("Discard Suspended State…", systemImage: "trash") { library.confirmDiscardSuspendedState(config) }
