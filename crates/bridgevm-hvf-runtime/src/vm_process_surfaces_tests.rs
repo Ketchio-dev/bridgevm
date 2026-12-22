@@ -22,6 +22,7 @@ fn surfaces() -> DeviceSurfaces {
         guest_tools: None,
         data_disks: Vec::new(),
         suspend_state: None,
+        rollback_dir: None,
         host_diagnostic_stop: false,
     }
 }
@@ -37,6 +38,8 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
     );
     assert!(values(&surfaces, "BRIDGEVM_SUSPEND_STATE").is_empty());
     surfaces.suspend_state = Some("/vm/suspend.state".into());
+    surfaces.rollback_dir = Some("/vm/rollback".into());
+    assert_eq!(values(&surfaces, "BRIDGEVM_ROLLBACK_DIR"), ["/vm/rollback"]);
     assert_eq!(
         values(&surfaces, "BRIDGEVM_SUSPEND_STATE"),
         ["/vm/suspend.state"]

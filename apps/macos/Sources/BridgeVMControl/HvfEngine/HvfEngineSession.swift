@@ -108,7 +108,7 @@ final class HvfEngineSession: ObservableObject {
     lazy var hostNow: () -> Date = { [unowned self] in Date(timeIntervalSinceReferenceDate: self.ownedStartNow()) }
     var guestRunClock = HvfGuestRunClock()
     @Published var pauseNotice: String? // a Pause or Resume that did not happen, or a full drive's pause
-    @Published var suspendRefusal: String? // why the last start could not continue the suspended Windows (HvfSuspend)
+    @Published var startRefusal: String? // why the last start was refused (HvfSuspend, HvfRollback)
     var diskFullPath: String? { // `BVSTORAGE full … path=` arrives before `BVPAUSE paused`
         didSet { if diskFullPath != nil && oldValue == nil { displayPauseGeneration &+= 1 } }
     }
@@ -372,7 +372,7 @@ final class HvfEngineSession: ObservableObject {
         diskSyncNotice.reset()
         lowSpaceNotice.reset()
         dataDiskNotice = nil
-        suspendRefusal = nil
+        startRefusal = nil
         disc = nil
         discNotice = nil
         chosenDisc = nil

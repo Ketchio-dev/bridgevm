@@ -1,0 +1,35 @@
+import SwiftUI
+import XCTest
+@testable import BridgeVMControl
+
+@MainActor
+final class HvfRollbackTests: XCTestCase {
+    func testTheSavedChoiceStartsWindowsOnCopiesAndWaitsForASuspendedWindows() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let copies = HvfRollback.directory(bundlePath: saved.bundlePath)
+        func arguments() -> [String] {
+            session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        }
+        XCTAssertFalse(arguments().contains("--helper-rollback-dir"))
+        XCTAssertTrue(session.applyRollbackToggle(true) == (true, nil))
+        XCTAssertEqual(library.latestConfiguration(for: saved).rollbackEnabled, true)
+        let option = try XCTUnwrap(arguments().firstIndex(of: "--helper-rollback-dir"))
+        XCTAssertEqual(arguments()[option + 1], copies.path)
+
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
+        try Data("state".utf8).write(to: state)
+        XCTAssertTrue(HvfRollbackToggle(session: session, isOn: .constant(true)).isDisabled)
+        XCTAssertTrue(session.applyRollbackToggle(false) == (true, HvfSuspend.resumeFirst))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copies.path), "the suspended Windows continues on them")
+        try FileManager.default.removeItem(at: state)
+
+        XCTAssertTrue(session.applyRollbackToggle(false) == (false, nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copies.path), "a killed session's copies go")
+        XCTAssertNil(library.latestConfiguration(for: saved).rollbackEnabled)
+    }
+}

@@ -8,6 +8,7 @@
 use super::{resolve_root, LockedPair};
 use crate::media::{MediaWrite, MediaWriteKind, VirtBootMediaConfig, WritableMedia};
 use crate::media_lease::MediaLease;
+use crate::snapshot_pair::files::clone_file;
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -73,6 +74,21 @@ impl Policies {
         }
         Ok(())
     }
+}
+
+/// Point `[disk, vars]` at their clones in `directory`. Clones that are there
+/// belong to this session: Windows restarted, or continues from a suspend.
+fn run_on_clones(directory: &Path, paths: [&mut PathBuf; 2]) -> io::Result<()> {
+    fs::create_dir_all(directory)?;
+    for (path, name) in paths.into_iter().zip(["disk.raw", "vars.fd"]) {
+        let clone = directory.join(name);
+        if !clone.try_exists()? {
+            clone_file(path, &clone)
+                .ok_or_else(|| io::Error::other("the VM's drive can't clone files"))?;
+        }
+        *path = clone;
+    }
+    Ok(())
 }
 
 fn capture_slots(mut lease: RuntimeLease, media: &VirtBootMediaConfig) -> io::Result<RuntimeLease> {
@@ -186,6 +202,12 @@ fn acquire_boot_media(media: &mut VirtBootMediaConfig) -> io::Result<RuntimeLeas
         .unwrap();
     slot.path = disk;
     media.flash_vars.path = vars;
+    if let Some(directory) = &media.rollback_dir {
+        // Refused rather than run on the real disk, which would keep what the
+        // user asked to discard.
+        run_on_clones(directory, [&mut slot.path, &mut media.flash_vars.path])
+            .inspect_err(|error| println!("BVROLLBACK failed: {error}"))?;
+    }
     lease._pair = Some(pair);
     capture_slots(lease, media)
 }

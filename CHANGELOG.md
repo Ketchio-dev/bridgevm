@@ -6,6 +6,10 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- **Discard changes at shutdown**, in the VM's Settings under **Disk**, runs
+  Windows on a copy of its disk and deletes the copy when Windows shuts down.
+  Restarting or suspending Windows keeps the changes; data disks, shared folders
+  and the TPM aren't rolled back. Needs an APFS drive. Not yet release-verified.
 - **Create Snapshot** also works while Windows runs. Windows stops for a few
   seconds, and restoring the snapshot continues it from that moment with its
   apps open. Not available with 3D graphics or data disks, or on a drive that

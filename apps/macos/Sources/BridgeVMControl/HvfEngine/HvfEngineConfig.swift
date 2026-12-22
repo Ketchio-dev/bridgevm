@@ -33,6 +33,8 @@ struct HvfEngineConfig: Equatable {
     /// The user's opt-in: every guest flush waits for F_FULLFSYNC instead of
     /// the ordered default (F_BARRIERFSYNC, durable within about a second).
     var durableDiskWrites: Bool = false
+    /// Windows runs on a copy of its disk that goes when it shuts down (HvfRollback.swift).
+    var rollback: Bool = false
     /// The user's microphone setting. It reaches the VM only with macOS's permission
     /// (HvfMicrophoneSetting.swift); otherwise the guest has no microphone.
     var microphoneEnabled: Bool = false
@@ -112,6 +114,9 @@ struct HvfEngineConfig: Equatable {
         for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
         if let libraryContext {
             args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
+            if rollback {
+                args.append(contentsOf: ["--helper-rollback-dir", HvfRollback.directory(bundlePath: libraryContext.config.bundlePath).path])
+            }
         }
         if let watchdogMs {
             args.append(contentsOf: ["--watchdog-ms", String(watchdogMs)])

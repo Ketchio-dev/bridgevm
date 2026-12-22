@@ -66,7 +66,7 @@ extension HvfEngineSession {
             pause = .running
             pauseNotice = HvfSuspend.failedNotice(line)
         } else if line.hasPrefix("BVSUSPEND refused: ") {
-            suspendRefusal = HvfSuspend.refusedText(line)
+            startRefusal = HvfSuspend.refusedText(line)
         } else if line.hasPrefix("BVSUSPEND saving") {
             pause = .suspending // also for a request this app didn't send
         }
@@ -96,7 +96,7 @@ extension LibraryModel {
         if let refusal = libraryActionRefusal(for: config) { return refusal }
         do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
         catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
-        hvfRuntimeSessions.existingRecord(slug: config.slug)?.session.suspendRefusal = nil
+        hvfRuntimeSessions.existingRecord(slug: config.slug)?.session.startRefusal = nil
         objectWillChange.send()
         return nil
     }

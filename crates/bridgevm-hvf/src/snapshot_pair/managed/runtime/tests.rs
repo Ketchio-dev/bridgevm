@@ -344,6 +344,40 @@ fn runtime_selects_restored_pair_and_persists_vars_there() {
     );
 }
 
+/// Rollback mode: the VM's own disk and variables, here a restored pair, stay
+/// as they were; a Windows restart finds the session's copies again.
+#[test]
+fn a_rollback_session_writes_only_its_clones() {
+    let (s, mut media, snapshot) = fixture("managed-runtime-rollback");
+    let mut restarted = media.clone();
+    let disk = media.nvme_disk.as_ref().unwrap().path.clone();
+    let vars = media.flash_vars.path.clone();
+    LockedPair::open(&disk, &vars)
+        .unwrap()
+        .restore(&snapshot)
+        .unwrap();
+    media.rollback_dir = Some(s.path("rollback"));
+    restarted.rollback_dir = media.rollback_dir.clone();
+
+    let mut guard = acquire(&mut media).unwrap();
+    let session_disk = &media.nvme_disk.as_ref().unwrap().path;
+    assert_eq!(fs::read(session_disk).unwrap(), b"new-disk");
+    fs::write(session_disk, b"changed!").unwrap();
+    guard.persist(RuntimeMediaSlot::Vars, b"changed!").unwrap();
+    assert!(LockedPair::open(&disk, &vars).is_err(), "the VM is in use");
+    drop(guard);
+
+    let guard = acquire(&mut restarted).unwrap();
+    let session_disk = &restarted.nvme_disk.as_ref().unwrap().path;
+    assert_eq!(fs::read(session_disk).unwrap(), b"changed!");
+    assert_eq!(restarted.flash_vars.read_bounded(128).unwrap(), b"changed!");
+    drop(guard);
+
+    let (disk, vars) = LockedPair::open(&disk, &vars).unwrap().paths().unwrap();
+    assert_eq!(fs::read(disk).unwrap(), b"new-disk");
+    assert_eq!(fs::read(vars).unwrap(), b"new-vars");
+}
+
 #[test]
 fn public_api_and_native_runtime_share_the_selected_pair() {
     let s = Scratch::new("managed-api-runtime");
