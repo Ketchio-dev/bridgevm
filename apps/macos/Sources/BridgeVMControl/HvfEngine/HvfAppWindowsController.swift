@@ -103,7 +103,8 @@ final class HvfAppWindowsController {
     /// Windows runs and Guest Tools takes control lines.
     static func canEnter(_ session: HvfEngineSession) -> Bool {
         guard case .connected = session.connectionState else { return false }
-        return session.serviceStarted && !session.pause.holdsInput
+        // It shows the parts of one desktop; windows on a second display would be missing.
+        return session.serviceStarted && !session.pause.holdsInput && !session.config.usesSecondDisplay
     }
 
     /// False when the mode could not start; a list that fails at once ends it with a notice.
@@ -418,7 +419,7 @@ extension HvfDisplayWindowState {
     /// and until then the menu offers Leave, which keeps the VM window. A window reopening in full screen stays so.
     func resumeRememberedAppWindows() {
         let placement = HvfDisplayWindowPlacement(config: session.config)
-        guard placement.appWindows, !placement.fullScreen, session.appWindows == nil,
+        guard placement.appWindows, !placement.fullScreen, session.appWindows == nil, !session.config.usesSecondDisplay,
               session.appWindowsPending == nil, let controller = makeAppWindows() else { return }
         session.appWindowsPending = controller
     }

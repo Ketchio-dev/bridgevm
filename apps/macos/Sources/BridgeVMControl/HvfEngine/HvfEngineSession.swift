@@ -47,6 +47,8 @@ final class HvfEngineSession: ObservableObject {
     #if canImport(AppKit)
     /// The guest frames every display view of this session shows: the VM window's and the app windows'.
     lazy var frameSource = HvfFramebufferFrameSource(session: self)
+    lazy var secondDisplay = HvfSecondDisplay(session: self)
+    var guestSecondDisplay = false // the agent takes DISPLAY2 (HvfSecondDisplay)
     #endif
     /// Why Restart Now didn't restart: refused before the shutdown, or the start after it refused.
     @Published var displayDriverRestartNote: String?
@@ -281,6 +283,7 @@ final class HvfEngineSession: ObservableObject {
             lookUpAttachedLiveness()
         }
         flushDisplayResize()
+        if config.usesSecondDisplay { secondDisplay.poll() }
         pollOrderedInput(lines: lines)
         sendDueGuestCaret()
         pollLegacyStop()
@@ -353,6 +356,7 @@ final class HvfEngineSession: ObservableObject {
         if forceStopTarget != nil { forceStopTarget = nil }
         if stopWait != nil { stopWait = nil }
         guestBootChanged()
+        if config.usesSecondDisplay { secondDisplay.windowsStopped() }
         guiStartCleanupOnly = false
         connectionState = .stopped
         runtimeTransitionInProgress = false

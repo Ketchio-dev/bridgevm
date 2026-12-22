@@ -11,6 +11,8 @@ import AppKit
 @MainActor
 final class HvfDisplayWindowPlacement {
     let frameName: String
+    /// The second display's window (HvfSecondDisplay).
+    var secondFrameName: String { frameName + " second" }
     var fullScreenKey: String { frameName + " full screen" }
     var appWindowsKey: String { frameName + " app windows" }
     var taskbarKey: String { frameName + " taskbar" }
@@ -29,6 +31,7 @@ final class HvfDisplayWindowPlacement {
     nonisolated static func forget(slug: String) {
         let name = frameName(slug: slug)
         NSWindow.removeFrame(usingName: name)
+        NSWindow.removeFrame(usingName: name + " second")
         UserDefaults.standard.removeObject(forKey: name + " full screen")
         UserDefaults.standard.removeObject(forKey: name + " app windows")
         UserDefaults.standard.removeObject(forKey: name + " taskbar")

@@ -29,6 +29,7 @@ extension HvfEngineSession {
         // A guest reboot recreates the helper, whose display device starts at its default size
         // and reads input.ctl from its end: poll() sends the window size again.
         displayResize.deviceRestarted()
+        if config.usesSecondDisplay { secondDisplay.windowsStarted() }
         applyGuestHardwareCursorSetting()
         applyGuestLinksSetting()
         applyGuestFilesSetting()
@@ -55,6 +56,7 @@ extension HvfEngineSession {
         case let .ready(host, _):
             guestStartApps = HvfGuestStartApps.advertised(host)
             guestDragOut = HvfDragOut.advertised(host)
+            guestSecondDisplay = HvfSecondDisplay.advertised(host)
             if connectionState != .stopping, ownedController?.failure == nil {
                 connectionState = .connected(host: host)
             }
@@ -62,7 +64,10 @@ extension HvfEngineSession {
             if !deferServiceUntilCaughtUp() { agentServiceStarted() }
         case let .unknown(line) where HvfGuestResetRecord.matches(line):
             let recreated = line.trimmingCharacters(in: .newlines) == HvfGuestResetRecord.processRecreation
-            if recreated { frameSource.discardPointerInput() }
+            if recreated {
+                frameSource.discardPointerInput()
+                if config.usesSecondDisplay { secondDisplay.frameSource.discardPointerInput() }
+            }
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale
             if case .connected = connectionState { connectionState = .booting }
             ownedController?.guestServiceLost()
@@ -121,6 +126,7 @@ extension HvfEngineSession {
             // The agent restarted (a guest tools update): the new one says what it takes.
             guestStartApps = HvfGuestStartApps.advertised(line)
             guestDragOut = HvfDragOut.advertised(line)
+            guestSecondDisplay = HvfSecondDisplay.advertised(line)
         case .aliveHeartbeat:
             lastHeartbeatDate = hostNow()
             lastHeartbeatAge = 0
