@@ -14,11 +14,12 @@ namespace BridgeVM {
         // a held Ctrl+Left's Ctrl down and the action keeps its event count.
         private static Input[] BuildPointer(string command, List<string> actions) {
             if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
-            // `2.` in front: the place is on the second display.
-            if (command.StartsWith("2.", StringComparison.Ordinal)) {
+            // `2/` in front of the place (press:2/<x>x<y>, scroll:1@2/<x>x<y>): on the second display.
+            Match second = Regex.Match(command, @"\A[a-z]+:([-0-9,]+@)?(2/)[0-9]");
+            if (second.Success) {
                 int[] at = SecondPlace();
                 if (at == null) throw new ArgumentException("pointer-input-display");
-                return OnDisplay(BuildPointer(command.Substring(2), actions), at);
+                return OnDisplay(BuildPointer(command.Remove(second.Groups[2].Index, 2), actions), at);
             }
             string[] fields = command.Split(':');
             if (fields.Length == 3) {
