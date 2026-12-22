@@ -159,6 +159,27 @@ try {
     $quoteNote = if ($onWindows) { 'quote split refused' } else { 'quote split checked on Windows only' }
     Write-Output "PASS: handler queues 7 links as base64 data, refuses 16 forms, opens 5 loopback links in Edge, starts its file again past 64 KB, real -File invocation ($quoteNote)"
 
+    # The file handler ("Open on Mac", HvfGuestFiles.swift) queues one existing file as file:<path>, never a folder.
+    $swiftFiles = [IO.File]::ReadAllText((Join-Path $root 'apps/macos/Sources/BridgeVMControl/HvfEngine/HvfGuestFiles.swift')) -split '\r?\n'
+    $first = [array]::FindIndex($swiftFiles, [Predicate[string]] { param($l) $l.Trim() -ceq 'static let handlerScript = #"""' })
+    $last = [array]::FindIndex($swiftFiles, [int]($first + 1), [Predicate[string]] { param($l) $l -ceq '"""#' })
+    if ($first -lt 0 -or $last -lt 0) { throw 'missing file handler script' }
+    $fileHandlerText = ($swiftFiles[($first + 1)..($last - 1)] -join "`n") + "`n"
+    if ($fileHandlerText -match '(?i)invoke-expression|\biex\b|start-process|\bparam\s*\(|[^\x00-\x7f]') { throw 'the file handler only queues its argument' }
+    if ($onWindows) {
+        $urlHandler = $handler; $handler = Join-Path $work 'bv-open-file.ps1'
+        [IO.File]::WriteAllText($handler, $fileHandlerText)
+        [IO.File]::WriteAllText($links, '')
+        $document = Join-Path $work ("a & b $([char]0xBCF4) `$(calc).txt")
+        [IO.File]::WriteAllText($document, 'x')
+        if ((Invoke-Real ('"' + $document + '"')) -ne 0 -or (@(Get-Links) -join ',') -cne (B64 ('file:' + $document))) { throw 'the file was not queued' }
+        foreach ($tail in @(('"' + $work + '"'), ('"' + $document + '.gone"'), '"notes.txt"', ('"' + $document + '" "b"'), '')) {
+            if ((Invoke-Real $tail) -ne 2 -or @(Get-Links).Count -ne 1) { throw "the file handler accepted: $tail" }
+        }
+        $handler = $urlHandler
+        Write-Output 'PASS: file handler queues one existing file and refuses folders, missing, relative and extra arguments'
+    }
+
     # 2. The agent's reader, as compiled in bvagent.ps1, on a file the user owns.
     $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:BvClipWatchSource' }, $true)
     Add-Type -TypeDefinition $assign.Right.Expression.Value
@@ -187,6 +208,9 @@ try {
     Expect-Take @($a) 'the line completed'
     Add-Text ((@('not base64!', (B64 'javascript:alert(1)'), (B64 ('https://x/' + 'a' * 2040)), (B64 'https://x/a b'), (B64 "https://x/$([char]1)"), $b) -join "`r`n") + "`r`n")
     Expect-Take @($b) 'only links pass'
+    $f = B64 ('file:C:\Users\b\' + [char]0xBCF4 + ' 1.docx')
+    Add-Text ((@((B64 'file:\\server\x'), (B64 'file:C:\'), (B64 "file:C:\a`nb"), (B64 'file:C:\a:b'), $f) -join "`r`n") + "`r`n")
+    Expect-Take @($f) 'a file by its path'
     Add-Text ('A' * 20000)
     Expect-Take @() 'an endless line, first wake'
     Expect-Take @() 'an endless line, second wake'

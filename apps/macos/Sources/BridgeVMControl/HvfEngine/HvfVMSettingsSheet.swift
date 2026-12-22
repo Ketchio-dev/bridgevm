@@ -113,6 +113,7 @@ struct HvfVMSettingsSheet: View {
                 HvfClipboardSyncToggle(session: session, isOn: binding(\.clipboardSync))
                 HvfGuestPrintToggle(session: session)
                 HvfGuestLinksToggle(session: session)
+                HvfGuestFilesToggle(session: session)
             }
             .id(Destination.sharing)
             Section("Network") {

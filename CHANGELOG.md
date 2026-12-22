@@ -6,6 +6,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- **Open Windows files on Mac**, off by default in the VM's settings, adds
+  **Open on Mac** to the menu Windows shows for a file (under **Show more
+  options** in Windows 11). Documents, pictures, sound and video open in the
+  Mac's default app; anything else is shown in Finder. A file outside the shared
+  folder opens as a copy in Downloads. Needs the Guest Tools of this version.
+  Not yet release-verified.
 - Files dragged out of a Windows window go to the Mac: hold them outside the VM
   window until their icons appear, then drop them in Finder. The originals stay
   in Windows. Needs the Guest Tools of this version. Not yet release-verified.

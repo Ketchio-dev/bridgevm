@@ -302,6 +302,16 @@ settings. In Windows, go to **Settings > Apps > Default apps** and choose
 To stop forwarding, turn the setting off. If Windows still lists BridgeVM as
 its default, choose your Windows browser again under **Default apps**.
 
+### Open Windows files on Mac
+
+With Guest Tools running, turn on **Open Windows files on Mac** in the VM’s
+settings. Then right-click a file in Windows, choose **Show more options** and
+**Open on Mac**. A file in the shared folder opens in place. Any other file is
+copied to your Mac’s Downloads folder and the copy opens there, so changes you
+make to it don’t go back to Windows. Documents, pictures, sound and video open
+in the Mac’s default app; anything else, such as a script or an installer, is
+only shown in Finder. Folders have no **Open on Mac**.
+
 ### Display drivers after setup
 
 The General Preview bundles no Windows driver and accepts no graphics-driver

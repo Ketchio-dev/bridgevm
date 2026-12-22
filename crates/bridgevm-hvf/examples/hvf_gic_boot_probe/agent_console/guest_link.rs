@@ -6,6 +6,9 @@
 //! guest's bytes and prints one line the app reads from run.log:
 //! `BVAGENT OPENURL at=<unix_ms> <b64>`, or `BVAGENT OPENURL refused reason=<r>`
 //! without the guest's text. The app checks the URL again before it opens it.
+//! A file sent with Windows' "Open on Mac" comes the same way as `file:<path>`
+//! and is printed as `BVAGENT OPENFILE at=<unix_ms> <b64(path)>`; the app then
+//! asks for the file (file_out.rs).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,10 +21,27 @@ const MAX_URL_BASE64: usize = MAX_URL_BYTES.div_ceil(3) * 4;
 
 /// The run.log line for the base64 after `OPENURL `, stamped `unix_ms`.
 pub(super) fn open_url_line(b64: &str, unix_ms: u128) -> String {
+    if let Some(path) = file_path(b64) {
+        let mut out = format!("BVAGENT OPENFILE at={unix_ms} ");
+        base64_encode_into(path.as_bytes(), &mut out);
+        return out;
+    }
     match check(b64) {
         Ok(()) => format!("BVAGENT OPENURL at={unix_ms} {b64}"),
         Err(reason) => format!("BVAGENT OPENURL refused reason={reason}"),
     }
+}
+
+/// The path of a `file:` line: a drive, a backslash and no character a Windows name can't have.
+fn file_path(b64: &str) -> Option<String> {
+    if b64.len() > MAX_URL_BASE64 {
+        return None;
+    }
+    let text = String::from_utf8(base64_decode(b64).ok()?).ok()?;
+    let path = text.strip_prefix("file:")?;
+    let name = path.strip_prefix(|c: char| c.is_ascii_alphabetic())?.strip_prefix(":\\")?;
+    let ok = !name.is_empty() && !name.contains(|c: char| c.is_control() || "\"<>|?*:/".contains(c));
+    ok.then(|| path.to_owned())
 }
 
 fn check(b64: &str) -> Result<(), &'static str> {

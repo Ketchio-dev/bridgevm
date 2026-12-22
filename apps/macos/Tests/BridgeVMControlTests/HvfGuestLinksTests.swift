@@ -184,7 +184,7 @@ final class HvfGuestLinksTests: XCTestCase {
         let handlerB64 = Data(Links.handlerScript.utf8).base64EncodedString()
         let encoded = "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
         XCTAssertEqual(Links.registerCommands.count, 2)
-        XCTAssertTrue(Links.registerCommands[0].hasPrefix("set BVLINK_HANDLER=\(handlerB64)&& " + encoded))
+        XCTAssertTrue(Links.registerCommands[0].hasPrefix("set BVLINK_HANDLER=\(handlerB64)&& set BVLINK_NAME=bv-open-url.ps1&& " + encoded))
         for command in Links.registerCommands + [Links.removeCommand] {
             XCTAssertTrue(command.contains(encoded))
             // bvagent.ps1 runs a RUN line as `& cmd.exe /c $cmd`, and cmd.exe refuses a line over 8,191.

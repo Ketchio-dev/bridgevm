@@ -128,6 +128,10 @@ final class HvfEngineSession: ObservableObject {
     // Windows links (HvfGuestLinks.swift): the registration's removal went to the guest after the setting was
     // turned off, the last link opened, and what opens it.
     var guestLinksOffSent = false
+    var guestFilesOffSent = false
+    var guestFilesWaiting: [String] = [] // paths Windows asked the Mac to open (HvfGuestFiles)
+    var guestFilesFolder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    var revealInFinder: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     var lastGuestLinkOpen: Date?
     /// Links the probe logged before this session existed are never opened: a reattached session reads run.log
     /// from its start, and a link younger than the freshness window would open a second time.

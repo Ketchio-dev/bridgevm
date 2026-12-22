@@ -120,8 +120,9 @@ final class HvfDragOutPromise: NSObject, NSFilePromiseProviderDelegate {
 }
 
 extension HvfEngineSession {
-    /// Asks Windows for the files of the drag under way there; `answer` gets nil when there are none.
-    func askDragOut(_ answer: @escaping (HvfDragOutOffer?) -> Void) {
+    /// Asks Windows for the files of the drag under way there, or for the file at `path`; `answer` gets nil when
+    /// there are none.
+    func askDragOut(path: String? = nil, _ answer: @escaping (HvfDragOutOffer?) -> Void) {
         guard guestDragOut, serviceStarted, !pause.holdsInput, dragOutAsked == nil else { return answer(nil) }
         let root = HvfDragOut.root(ctlFilePath: config.ctlFilePath)
         // Drops that nothing came to fetch.
@@ -129,13 +130,15 @@ extension HvfEngineSession {
         where dragOuts[left.lastPathComponent] == nil { try? FileManager.default.removeItem(at: left) }
         let id = UUID().uuidString, folder = root.appendingPathComponent(id, isDirectory: true)
         dragOutAsked = (id, folder, answer)
-        guard sendCtl("BVDRAGOUT \(id) \(Data(folder.path.utf8).base64EncodedString())") else { return answerDragOut(nil) }
+        let file = path.map { " " + Data($0.utf8).base64EncodedString() } ?? ""
+        guard sendCtl("BVDRAGOUT \(id) \(Data(folder.path.utf8).base64EncodedString())" + file) else { return answerDragOut(nil) }
     }
 
     private func answerDragOut(_ offer: HvfDragOutOffer?) {
         let asked = dragOutAsked
         dragOutAsked = nil
         asked?.answer(offer)
+        fetchNextGuestFile()
     }
 
     /// `BVAGENT DRAGOUT none|offered|done|failed <id> …`; a line of an earlier run matches no id.
@@ -168,6 +171,7 @@ extension HvfEngineSession {
     /// Windows restarted or stopped: nothing more comes.
     func abandonDragOuts() {
         guestDragOut = false
+        guestFilesWaiting = []
         answerDragOut(nil)
         let offers = dragOuts.values
         dragOuts = [:]

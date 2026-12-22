@@ -1434,7 +1434,7 @@ function Invoke-BvDropAt([string]$Arg, [scriptblock]$Call = $null) {
 # DRAGOUT: the files of the drag under way in Windows, for the Mac, whose pointer left the display with the button
 # held. A small program below the pointer takes the drag as its drop target, then ends it there without a drop, so
 # the files stay where they are. 'OK DRAGOUT <count> <b64(list)|->' as CLIPXF lists a copy, 0 when no files are
-# being dragged; 'ERR DRAGOUT <why>'. The program is compiled once and kept, named by its source.
+# being dragged; 'ERR DRAGOUT <why>'. DRAGOUT <b64(path)> lists that file instead ("Open on Mac"). The program is compiled once and kept, named by its source.
 $script:BvDragOutProgram = @'
 // The drag under way in Windows, taken as its drop target. Its own program because the agent runs elevated, and
 // Windows gives no elevated window a drag from an ordinary app: the agent starts it with Explorer's token.
@@ -1587,9 +1587,14 @@ function Initialize-BvDragOut {
     }
     $script:BvDragOutPath = $path
 }
-function Invoke-BvDragOut {
+function Invoke-BvDragOut([string]$Arg = '') {
     $list = $null
     try {
+        if ($Arg) {
+            $path = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($Arg))
+            if ($path -cnotmatch '\A[A-Za-z]:\\[^\x00-\x1f\x7f"<>|?*:]+\z' -or -not [System.IO.File]::Exists((Get-IoPath $path))) { return 'OK DRAGOUT 0 -' }
+            return 'OK DRAGOUT ' + (Get-FilesPart @($path) 1)
+        }
         Initialize-BvDragOut
         if (-not [BridgeVM.BvDragOut]::Dragging()) { return 'OK DRAGOUT 0 -' }
         $list = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + [guid]::NewGuid().ToString('N') + '.txt')
@@ -1948,7 +1953,7 @@ namespace BridgeVM {
         }
 
         // Up to MaxLinksPerWake new links (base64 of an http(s) URL, as bv-open-url.ps1 appends
-        // them). The file and its folder are user-writable and this agent is elevated: it opens
+        // them, or of file:<path>, bv-open-file.ps1's). The file and its folder are user-writable and this agent is elevated: it opens
         // the file for reading only, never through a reparse point, never deletes or renames it,
         // and passes on only lines that are links, so another file's lines cannot leave the guest.
         public static string[] TakeLinks() {
@@ -1998,7 +2003,8 @@ namespace BridgeVM {
             try {
                 byte[] bytes = Convert.FromBase64String(line);
                 string url = new UTF8Encoding(false, true).GetString(bytes);
-                return bytes.Length <= 2048 && Regex.IsMatch(url, @"\A(?i:https?)://[^\s\x00-\x1f\x7f]+\z");
+                return bytes.Length <= 2048 && (Regex.IsMatch(url, @"\A(?i:https?)://[^\s\x00-\x1f\x7f]+\z") ||
+                    Regex.IsMatch(url, @"\Afile:[A-Za-z]:\\[^\x00-\x1f\x7f""<>|?*:]+\z"));
             } catch (Exception) { return false; }
         }
 
@@ -4150,7 +4156,7 @@ while ($true) {
                 'DROPABORT' { Close-DropStream $false; Write-Line $h 'OK DROPABORT' 'OK' }
                 'OPENFILE' { Write-Line $h (Open-BvDropItem $arg) 'OPEN' }
                 'DROPAT' { Write-Line $h (Invoke-BvDropAt $arg) 'DROPAT' }
-                'DRAGOUT' { Write-Line $h (Invoke-BvDragOut) 'DRAGOUT' }
+                'DRAGOUT' { Write-Line $h (Invoke-BvDragOut $arg) 'DRAGOUT' }
                 'DEL' {
                     # DEL <b64(path)> deletes files only. Directories are never
                     # removed recursively by the shared-folder protocol.

@@ -54,21 +54,7 @@ exit 1
     /// per-user browser registration Windows' Default apps lists. Each prints `BVLINKS result=failed detail=...`
     /// when it fails; the second prints `BVLINKS result=registered`.
     static let registerCommands = [
-        "set BVLINK_HANDLER=\(Data(handlerScript.utf8).base64EncodedString())&& " + command(#"""
-$ErrorActionPreference = 'Stop'
-try {
-  $dir = Join-Path $env:LOCALAPPDATA 'BridgeVM'
-  $handler = Join-Path $dir 'bv-open-url.ps1'
-  $bytes = [Convert]::FromBase64String($env:BVLINK_HANDLER)
-  [void][IO.Directory]::CreateDirectory($dir)
-  foreach ($path in $dir, $handler) {
-    if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "reparse point: $path" }
-  }
-  $same = (Test-Path -LiteralPath $handler) -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($handler)) -ceq [Convert]::ToBase64String($bytes))
-  if (-not $same) { [IO.File]::WriteAllBytes($handler, $bytes) }
-  'BVLINKS handler=ready'
-} catch { 'BVLINKS result=failed detail=' + (($_.Exception.Message -replace '\s+', ' ').Trim()) }
-"""#),
+        installCommand(handlerScript, name: "bv-open-url.ps1"),
         command(#"""
 $ErrorActionPreference = 'Stop'
 try {
@@ -94,6 +80,25 @@ try {
 """#),
     ]
 
+    /// The first of those lines, for either handler (HvfGuestFiles has its own).
+    static func installCommand(_ script: String, name: String) -> String {
+        "set BVLINK_HANDLER=\(Data(script.utf8).base64EncodedString())&& set BVLINK_NAME=\(name)&& " + command(#"""
+$ErrorActionPreference = 'Stop'
+try {
+  $dir = Join-Path $env:LOCALAPPDATA 'BridgeVM'
+  $handler = Join-Path $dir $env:BVLINK_NAME
+  $bytes = [Convert]::FromBase64String($env:BVLINK_HANDLER)
+  [void][IO.Directory]::CreateDirectory($dir)
+  foreach ($path in $dir, $handler) {
+    if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "reparse point: $path" }
+  }
+  $same = (Test-Path -LiteralPath $handler) -and ([Convert]::ToBase64String([IO.File]::ReadAllBytes($handler)) -ceq [Convert]::ToBase64String($bytes))
+  if (-not $same) { [IO.File]::WriteAllBytes($handler, $bytes) }
+  'BVLINKS handler=ready'
+} catch { 'BVLINKS result=failed detail=' + (($_.Exception.Message -replace '\s+', ' ').Trim()) }
+"""#)
+    }
+
     /// One agent line printing `BVLINKS result=removed`, `result=absent` or `result=failed detail=...`. Only
     /// the registration goes: the handler and its link file stay, inert, so nothing elevated deletes in the
     /// user's folder.
@@ -114,7 +119,7 @@ try {
 } catch { 'BVLINKS result=failed detail=' + (($_.Exception.Message -replace '\s+', ' ').Trim()) }
 """#)
 
-    private static func command(_ script: String) -> String {
+    static func command(_ script: String) -> String {
         let encoded = Data(script.utf16.flatMap { [UInt8($0 & 0xff), UInt8($0 >> 8)] }).base64EncodedString()
         return "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)"
     }
@@ -188,6 +193,8 @@ try {
 
     /// The event feed shows a link by its host only: a URL can carry a token.
     static func feedEvent(_ event: BvAgentEvent) -> BvAgentEvent {
+        // A file by nothing at all: its path names the user's things.
+        if case let .unknown(line) = event, line.hasPrefix(HvfGuestFiles.linePrefix) { return .unknown("BVAGENT OPENFILE") }
         guard case let .unknown(line) = event, line.hasPrefix(linePrefix + "at="),
               let b64 = line.split(separator: " ").last, let data = Data(base64Encoded: String(b64)),
               let text = String(data: data, encoding: .utf8) else { return event }

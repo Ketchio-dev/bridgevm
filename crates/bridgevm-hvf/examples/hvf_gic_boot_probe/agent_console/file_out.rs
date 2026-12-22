@@ -5,13 +5,15 @@
 //! the dragged items, one `d <path>` or `f <path>` a line, so the app can start the Mac drag while
 //! the bytes are still coming. The answers are log lines without a name:
 //! `BVAGENT DRAGOUT none|offered|done|failed <id>`. `BVDRAGOUT cancel <id>` drops what came.
+//! `BVDRAGOUT <id> <b64(folder)> <b64(path)>` brings that one file the same way ("Open on Mac").
 
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FileOutReq {
     /// `DRAGOUT` -> `OK DRAGOUT <count> <b64(list)|->`: takes the drag under way in Windows.
-    Take { id: String, folder: PathBuf },
+    /// With a path (base64), that file instead.
+    Take { id: String, folder: PathBuf, path: Option<String> },
     /// The next GETRANGE of this drag's files.
     Range { id: String },
 }
@@ -40,7 +42,7 @@ fn say(what: &str, id: &str, rest: &str) {
 }
 
 impl AgentConsoleHarness {
-    /// `<id> <b64(folder)>` or `cancel <id>` from a `BVDRAGOUT` control line.
+    /// `<id> <b64(folder)> [<b64(path)>]` or `cancel <id>` from a `BVDRAGOUT` control line.
     pub(super) fn submit_file_out(&mut self, request: &str) {
         let Some((first, second)) = request.split_once(' ') else {
             return;
@@ -48,13 +50,18 @@ impl AgentConsoleHarness {
         if first == "cancel" {
             return self.end_file_out(second, None);
         }
+        let (second, path) = match second.split_once(' ') {
+            Some((folder, path)) => (folder, Some(path.to_owned())),
+            None => (second, None),
+        };
+        let path_ok = path.as_deref().is_none_or(|path| base64_decode(path).is_ok_and(|path| !path.is_empty()));
         let folder = base64_decode(second).ok().and_then(|path| String::from_utf8(path).ok());
         let id_ok = first.len() <= 64 && first.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
         match folder {
-            Some(folder) if id_ok && folder.starts_with('/') && self.file_out.agent => {
+            Some(folder) if id_ok && path_ok && folder.starts_with('/') && self.file_out.agent => {
                 // Next on the wire: the user holds the button meanwhile.
                 let (id, folder) = (first.to_owned(), folder.into());
-                self.queue.push_front(ServiceReq::FileOut(FileOutReq::Take { id, folder }));
+                self.queue.push_front(ServiceReq::FileOut(FileOutReq::Take { id, folder, path }));
             }
             _ if id_ok => say("none", first, ""),
             _ => {}
@@ -78,7 +85,10 @@ impl AgentConsoleHarness {
     /// False drops the request: its drag has ended.
     pub(super) fn write_file_out_line(&mut self, req: &FileOutReq) -> bool {
         match req {
-            FileOutReq::Take { .. } => self.service_line_scratch.push_str("DRAGOUT\n"),
+            FileOutReq::Take { path, .. } => {
+                let path = path.as_deref().map_or(String::new(), |path| format!(" {path}"));
+                let _ = writeln!(self.service_line_scratch, "DRAGOUT{path}");
+            }
             FileOutReq::Range { id } => {
                 let active = self.file_out.active.iter().find(|active| active.id == *id);
                 return active.is_some_and(|active| active.files.write_line(&mut self.service_line_scratch));
@@ -93,7 +103,7 @@ impl AgentConsoleHarness {
             return false;
         };
         match req.clone() {
-            FileOutReq::Take { id, folder } => {
+            FileOutReq::Take { id, folder, .. } => {
                 let listed = line.strip_prefix("OK DRAGOUT ");
                 let refused = line.starts_with("ERR DRAGOUT") || parse_out_line(line).is_some();
                 if listed.is_none() && !refused {
