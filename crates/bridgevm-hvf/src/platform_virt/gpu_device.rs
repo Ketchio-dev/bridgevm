@@ -277,6 +277,38 @@ impl VirtPlatform {
         }
     }
 
+    pub(crate) fn second_display_access(
+        &mut self,
+        bar: usize,
+        offset: u64,
+        op: MmioOp,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> MmioOutcome {
+        let Some(dev) = self.second_display.as_mut() else {
+            return MmioOutcome::KnownUnimplemented("second-display-pci");
+        };
+        let op = match op {
+            MmioOp::Read { size } => VirtioPciGpuOp::Read { size },
+            MmioOp::Write { size, value } => VirtioPciGpuOp::Write { size, value },
+        };
+        let result = match bar {
+            1 => dev.msix_bar_access(offset, op),
+            _ => dev.access(offset, op, mem),
+        };
+        self.flush_second_display_pending_msix();
+        match result {
+            VirtioGpuResult::ReadValue(v) => MmioOutcome::ReadValue(v),
+            VirtioGpuResult::WriteAck => MmioOutcome::WriteAck,
+        }
+    }
+
+    /// [`Self::request_virtio_gpu_resolution`] for the second display.
+    pub fn request_second_display_resolution(&mut self, width: u32, height: u32) -> bool {
+        self.second_display
+            .as_mut()
+            .is_some_and(|gpu| gpu.request_display_resolution(width, height))
+    }
+
     /// Retire host-paced vblank NOPs and venus fences, then flush their
     /// interrupts without guest MMIO. Completion must not depend on the guest
     /// touching the device: a guest blocked in vkWaitForFences sits in WFI
@@ -288,6 +320,10 @@ impl VirtPlatform {
             dev.drain_host_vblank(mem);
             dev.drain_completed_fences(mem);
             self.flush_virtio_gpu_pending_msix();
+        }
+        if let Some(dev) = self.second_display.as_mut() {
+            dev.drain_host_vblank(mem);
+            self.flush_second_display_pending_msix();
         }
     }
 }

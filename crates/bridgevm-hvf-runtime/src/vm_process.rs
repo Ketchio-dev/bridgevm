@@ -90,6 +90,8 @@ pub struct DeviceSurfaces {
     pub suspend_state: Option<PathBuf>,
     /// Rollback mode: where this session's copies of the disk and UEFI variables live.
     pub rollback_dir: Option<PathBuf>,
+    /// A second 2D virtio-gpu, drawing to `display2.fb` in the evidence directory.
+    pub second_display: bool,
     /// Only a validated typed E2E launch may enable a fixed host stop request.
     pub host_diagnostic_stop: bool,
 }

@@ -172,6 +172,7 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             data_disks: Vec::new(),
             suspend_state: None,
             rollback_dir: None,
+            second_display: false,
             host_diagnostic_stop: false,
         }),
         swtpm_sockets: None,
@@ -258,6 +259,7 @@ fn surfaced_spawns_append_to_the_run_log_across_generations() {
             data_disks: Vec::new(),
             suspend_state: None,
             rollback_dir: None,
+            second_display: false,
         }),
         swtpm_sockets: None,
     };
@@ -336,6 +338,7 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
         data_disks: Vec::new(),
         suspend_state: None,
         rollback_dir: None,
+        second_display: false,
     };
     let launch = |surfaces| HelperLaunch {
         helper: "/bin/true".into(),

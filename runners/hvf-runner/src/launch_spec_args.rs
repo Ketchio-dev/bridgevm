@@ -61,6 +61,9 @@ pub(crate) struct LaunchSpecArgs {
     /// directory and remove them when Windows shuts down.
     #[arg(long, value_name = "DIR", requires = "helper")]
     pub(crate) helper_rollback_dir: Option<PathBuf>,
+    /// A second Windows display, drawn to display2.fb beside display.fb.
+    #[arg(long, requires_all = ["helper", "virtio_gpu"])]
+    pub(crate) helper_second_display: bool,
     /// The VM bundle's record of the last update, which allows one attempt per app session.
     #[arg(long, value_name = "PATH", requires = "helper_agent_update")]
     pub(crate) helper_agent_update_marker: Option<PathBuf>,

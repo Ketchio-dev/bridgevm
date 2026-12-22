@@ -37,6 +37,18 @@ fn standard_virtio_gpu(width: u32, height: u32) -> VirtioPciGpu {
     gpu
 }
 
+/// The second display's own 2D device; its files are `display2.*` beside the first one's.
+pub(crate) fn make_second_display() -> VirtioPciGpu {
+    let (width, height) = virtio_gpu_resolution_from_env();
+    let mut gpu = standard_virtio_gpu(width, height);
+    gpu.gpu.become_second_display(
+        std::env::var_os("BRIDGEVM_DISPLAY_EXPORT_FB")
+            .filter(|path| !path.is_empty())
+            .map(|path| std::path::PathBuf::from(path).with_file_name("display2.fb")),
+    );
+    gpu
+}
+
 #[cfg(feature = "venus")]
 fn make_virtio_gpu_3d(width: u32, height: u32) -> Result<VirtioPciGpu, String> {
     let direct = env_flag("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER");

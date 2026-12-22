@@ -274,6 +274,10 @@ impl VirtBootMediaConfig {
             && cfg.installer_iso_transport == InstallerIsoTransport::Pci;
         cfg.platform_devices.virtio_net_present = env_flag("BRIDGEVM_VIRTIO_NET");
         cfg.platform_devices.virtio_gpu_present = env_flag("BRIDGEVM_VIRTIO_GPU");
+        // Beside the 3D device it would get the 3D driver too, without a renderer.
+        cfg.platform_devices.second_display_present = cfg.platform_devices.virtio_gpu_present
+            && !env_flag("BRIDGEVM_VIRTIO_GPU_3D")
+            && env_flag("BRIDGEVM_SECOND_DISPLAY");
         // The BOOT_TIMER desktop probe communicates exclusively over the
         // virtio-console agent port. Make the probe self-contained even for
         // direct probe invocations that do not use the installed-boot wrapper.

@@ -10,6 +10,7 @@ use crate::pcie::PcieMmioTarget;
 use crate::pcie::PciePioTarget;
 use crate::pcie::HDA_BDF;
 use crate::pcie::NVME_BDF;
+use crate::pcie::SECOND_DISPLAY_BDF;
 use crate::pcie::VIRTIO_BLK_BDF;
 use crate::pcie::VIRTIO_CONSOLE_BDF;
 use crate::pcie::VIRTIO_GPU_BDF;
@@ -195,6 +196,7 @@ impl VirtPlatform {
                 self.flush_hda_pending_msi();
                 self.flush_virtio_net_pending_msix();
                 self.flush_virtio_gpu_pending_msix();
+                self.flush_second_display_pending_msix();
                 self.flush_virtio_console_pending_msix();
                 MmioOutcome::WriteAck
             }
@@ -277,6 +279,9 @@ impl VirtPlatform {
                 }
             }
             (VIRTIO_GPU_BDF, 4) => self.virtio_gpu_access(target.offset, op, mem),
+            (SECOND_DISPLAY_BDF, bar @ (1 | 4)) => {
+                self.second_display_access(bar, target.offset, op, mem)
+            }
             (VIRTIO_CONSOLE_BDF, 1) => self.virtio_console_msix_access(target.offset, op),
             (VIRTIO_CONSOLE_BDF, 4) => self.virtio_console_access(target.offset, op, mem),
             _ => MmioOutcome::KnownUnimplemented(aperture),

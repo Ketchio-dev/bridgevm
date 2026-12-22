@@ -17,6 +17,22 @@ foreach ($verb in $cases.Keys) {
         }
     }
 }
+# `2/`: the second display's part of the whole desktop, here 1600x1000 right of (and 100 below) a 1280x800 primary.
+[BridgeVM.BvUnicodeInput]::SecondPlace = [Func[int[]]] { , [int[]](1280, 100, 1600, 1000, 0, 0, 2880, 1100) }
+foreach ($case in @(@('0x0', 1281, 101), @('32767x32767', 2879, 1099), @('16384x0', 2079, 101))) {
+    $event = [BridgeVM.BvUnicodeInput]::BuildPointer('move:2/' + $case[0])[0]
+    $x = [Math]::Floor($event.Data.Mouse.X * 2880 / 65536); $y = [Math]::Floor($event.Data.Mouse.Y * 1100 / 65536)
+    if ($event.Data.Mouse.Flags -ne 0xC001 -or $x -ne $case[1] -or $y -ne $case[2]) { throw "second display $($case[0]): $x,$y" }
+}
+$events = [BridgeVM.BvUnicodeInput]::BuildPointer('scroll:-3@2/0x0')
+if ($events[0].Data.Mouse.Flags -ne 0xC001 -or $events[1].Data.Mouse.Flags -ne 0x0800) { throw 'second display scroll' }
+foreach ($bad in 'move:2/2/0x0', 'move:3/0x0', 'move:2/', 'wheel:2/1', '2/move:0x0') {
+    $blocked = $false; try { [void][BridgeVM.BvUnicodeInput]::BuildPointer($bad) } catch { $blocked = $true }
+    if (-not $blocked) { throw "second display accepted: $bad" }
+}
+[BridgeVM.BvUnicodeInput]::SecondPlace = [Func[int[]]] { $null }
+$blocked = $false; try { [void][BridgeVM.BvUnicodeInput]::BuildPointer('move:2/0x0') } catch { $blocked = $true }
+if (-not $blocked) { throw 'a pointer for a display that is not there was accepted' }
 $previous = -1
 foreach ($coordinate in 0..32767) {
     $event = [BridgeVM.BvUnicodeInput]::BuildPointer(('move:{0}x{0}' -f $coordinate))[0]
@@ -32,7 +48,7 @@ foreach ($ticks in @(-127, -1, 1, 127)) {
 }
 foreach ($bad in @('', 'move', 'MOVE:0x0', 'move:0x0:1', 'move:-1x0', 'move:32768x0', 'move:0x32768',
     'move:01x0', 'move:+1x0', 'move:0x 1', 'move:1.0x0', "move:0x0`n", 'move:0x0x0',
-    'doubleclick:0x0', 'wheel:0', 'wheel:128', 'wheel:-128', 'wheel:+1', 'wheel:01', "wheel:1`n",
+    'doubleclick:0x0',  'wheel:0', 'wheel:128', 'wheel:-128', 'wheel:+1', 'wheel:01', "wheel:1`n",
     'wheel:1x0', 'wheel:9999999999999999999999', ('move:' + ('1' * 65)))) {
     $blocked = $false
     try { [BridgeVM.BvUnicodeInput]::BuildPointer($bad) | Out-Null } catch { $blocked = $true }

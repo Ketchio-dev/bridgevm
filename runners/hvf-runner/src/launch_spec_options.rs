@@ -92,6 +92,7 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             data_disks: args.typed.helper_data_disks.clone(),
             suspend_state: args.typed.helper_suspend_state.clone(),
             rollback_dir: args.typed.helper_rollback_dir.clone(),
+            second_display: args.typed.helper_second_display,
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
         swtpm_sockets: None,
@@ -170,7 +171,8 @@ mod tests {
         assert!(!surfaces(&[]).virtio_gpu_2d);
         let two_d = surfaces(&["--virtio-gpu"]);
         assert!(two_d.virtio_gpu_2d);
-        assert!(two_d.virtio_gpu_3d.is_none());
+        assert!(two_d.virtio_gpu_3d.is_none() && !two_d.second_display);
+        assert!(surfaces(&["--virtio-gpu", "--helper-second-display"]).second_display);
     }
 
     /// 3D takes the stack beside the runner, and the trace only when asked for;

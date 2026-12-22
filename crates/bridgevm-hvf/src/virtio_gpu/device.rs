@@ -129,6 +129,8 @@ pub struct VirtioGpu {
     /// display file without copying here; filled when something reads `scanout`.
     pub(crate) scanout_lag: Option<Rect>,
     pub(crate) fb_sink: Option<FbSink>,
+    /// The second display: its EDID says so, and it has files of its own.
+    pub(crate) second_display: bool,
     /// The guest's hardware cursor, published next to the display file (cursor.rs).
     pub(crate) cursor: GuestCursor,
     pub(crate) three_d: VirtioGpu3d,
@@ -241,6 +243,7 @@ impl VirtioGpu {
             scanout: vec![0; len],
             scanout_lag: None,
             fb_sink: FbSink::from_env(),
+            second_display: false,
             cursor: GuestCursor::from_env(),
             three_d: VirtioGpu3d::new(),
             pending_fenced: VecDeque::new(),
@@ -310,6 +313,17 @@ impl VirtioGpu {
         gpu.trace
             .record("backend_attached", ",\"backend\":\"virtio-gpu-3d\"");
         gpu
+    }
+
+    /// Make this the second display, publishing to `path` (and the cursor beside it).
+    pub(crate) fn become_second_display(&mut self, path: Option<std::path::PathBuf>) {
+        self.second_display = true;
+        self.cursor = path
+            .as_deref()
+            .map(|path| GuestCursor::at_path(&path.with_extension("cursor")))
+            .unwrap_or_default();
+        self.fb_sink = path.map(FbSink::at_path);
+        self.published_iosurface = None;
     }
 
     pub fn set_shm_map_port(&mut self, port: Box<dyn GpuShmMapPort>, window_size: u64) {

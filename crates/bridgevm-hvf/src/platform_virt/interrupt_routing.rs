@@ -123,6 +123,17 @@ impl VirtPlatform {
         );
     }
 
+    pub(crate) fn flush_second_display_pending_msix(&mut self) {
+        if let Some(dev) = self.second_display.as_mut() {
+            let control = self.pcie.second_display_msix_control();
+            dev.drain_pending_msix_into(
+                control.enabled,
+                control.function_masked,
+                &mut self.pending_msix,
+            );
+        }
+    }
+
     pub(crate) fn flush_virtio_console_pending_msix(&mut self) {
         if !self.devices.virtio_console_present {
             return;

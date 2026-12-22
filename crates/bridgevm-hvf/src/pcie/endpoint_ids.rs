@@ -199,6 +199,9 @@ pub const VIRTIO_NET_MSIX_PBA_OFFSET: u32 = 0x0800;
 /// Bus/device/function for the opt-in modern-only `virtio-gpu-pci` endpoint.
 pub const VIRTIO_GPU_BDF: (u8, u8, u8) = (0, 5, 0);
 
+/// The second display: another 2D virtio-gpu, since Windows' driver drives one display per device.
+pub const SECOND_DISPLAY_BDF: (u8, u8, u8) = (0, 8, 0);
+
 /// Red Hat virtio vendor id.
 pub const VIRTIO_GPU_VENDOR_ID: u16 = 0x1af4;
 

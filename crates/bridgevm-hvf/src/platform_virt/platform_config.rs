@@ -11,6 +11,8 @@ pub struct VirtPlatformDeviceConfig {
     pub virtio_boot_media_present: bool,
     pub virtio_net_present: bool,
     pub virtio_gpu_present: bool,
+    /// A second 2D virtio-gpu, exporting to `display2.fb` beside the first one's file.
+    pub second_display_present: bool,
     pub virtio_console_present: bool,
     pub virtio_gpu_pci_device_id: u16,
     pub virtio_net_backend: VirtioNetBackendKind,
@@ -43,6 +45,7 @@ impl Default for VirtPlatformDeviceConfig {
             virtio_boot_media_present: true,
             virtio_net_present: false,
             virtio_gpu_present: false,
+            second_display_present: false,
             virtio_console_present: false,
             virtio_gpu_pci_device_id: VIRTIO_GPU_DEVICE_ID,
             virtio_net_backend: VirtioNetBackendKind::Nat,
