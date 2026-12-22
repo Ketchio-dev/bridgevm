@@ -80,6 +80,7 @@ extension VMConfig {
         copy.experimental3DAllowed = other.experimental3DAllowed
         copy.hardwareCursor = other.hardwareCursor
         copy.openGuestLinksOnMac = other.openGuestLinksOnMac
+        copy.openGuestFilesOnMac = other.openGuestFilesOnMac
         copy.printToMac = other.printToMac
         copy.sharedFolderHostPath = other.sharedFolderHostPath
         copy.sharedFolderGuestPath = other.sharedFolderGuestPath

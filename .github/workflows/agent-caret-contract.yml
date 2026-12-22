@@ -22,6 +22,7 @@ on:
       - .github/workflows/agent-folder-acl-contract.yml
       - scripts/test-bvagent-guest-links.ps1
       - apps/macos/Sources/BridgeVMControl/HvfEngine/HvfGuestLinks.swift
+      - apps/macos/Sources/BridgeVMControl/HvfEngine/HvfGuestFiles.swift
       - .github/workflows/agent-guest-links-contract.yml
       - tests/integration/agent-print-contract.ps1
       - .github/workflows/agent-print-contract.yml

@@ -1,0 +1,131 @@
+#if canImport(AppKit)
+import UniformTypeIdentifiers
+import XCTest
+@testable import BridgeVMControl
+
+/// "Open Windows files on Mac" (HvfGuestFiles.swift): the menu registration, the probe's `BVAGENT OPENFILE`
+/// lines, and what is opened, shown in Finder or ignored. The runtime's copy is written here.
+@MainActor
+final class HvfGuestFilesTests: XCTestCase {
+    private typealias Files = HvfGuestFiles
+
+    @MainActor
+    private final class Opener: HvfURLOpener {
+        var opened: [URL] = []
+        func open(_ url: URL) -> Bool { opened.append(url); return true }
+    }
+
+    private func line(_ path: String, at date: Date) -> String {
+        "BVAGENT OPENFILE at=\(Int64(date.timeIntervalSince1970 * 1000)) \(Data(path.utf8).base64EncodedString())"
+    }
+
+    func testOnlyAFreshLineWithAPlainWindowsPathCounts() {
+        let now = Date(timeIntervalSince1970: 1_789_000_000), path = #"C:\Users\b\보고 1.docx"#
+        XCTAssertEqual(Files.path(in: line(path, at: now), now: now), path)
+        XCTAssertNil(Files.path(in: line(path, at: now.addingTimeInterval(-6)), now: now), "run.log read again")
+        XCTAssertNil(Files.path(in: line(path, at: now), now: now, notBefore: now.addingTimeInterval(1)))
+        for bad in [#"\\server\x"#, #"C:\"#, "C:\\a\nb", #"C:\a.txt:stream"#, "C:/a", "/etc/passwd"] {
+            XCTAssertNil(Files.path(in: line(bad, at: now), now: now), bad)
+        }
+    }
+
+    func testDocumentsAndMediaOpenAndAnythingThatCanRunDoesNot() throws {
+        for ext in ["pdf", "txt", "png", "jpg", "docx", "xlsx", "pptx", "rtf", "mp4", "mp3"] {
+            XCTAssertTrue(Files.opensByItself(try XCTUnwrap(UTType(filenameExtension: ext))), ext)
+        }
+        for ext in ["command", "sh", "py", "app", "pkg", "dmg", "html", "exe", "webloc", "zip", "terminal", "unknown-x"] {
+            XCTAssertFalse(Files.opensByItself(UTType(filenameExtension: ext) ?? .data), ext)
+        }
+    }
+
+    func testAPathInTheSharedFolderIsTheMacsOwnFileAndNeverLeadsOut() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("bv-files-\(UUID().uuidString)").resolvingSymlinksInPath()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = root.appendingPathComponent("share")
+        try FileManager.default.createDirectory(at: host.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: host.appendingPathComponent("sub/a.txt"))
+        try Data("s".utf8).write(to: root.appendingPathComponent("secret.txt"))
+        try FileManager.default.createSymbolicLink(at: host.appendingPathComponent("link.txt"), withDestinationURL: root.appendingPathComponent("secret.txt"))
+        func shared(_ path: String) -> URL? { Files.shared(path, guestDir: #"C:\Share"#, hostDir: host.path) }
+        XCTAssertEqual(shared(#"c:\share\sub\a.txt"#)?.path, host.appendingPathComponent("sub/a.txt").path)
+        for path in [#"C:\Share\..\secret.txt"#, #"C:\Share\link.txt"#, #"C:\Share2\sub\a.txt"#, #"C:\Share\sub"#, #"C:\Share\none.txt"#] {
+            XCTAssertNil(shared(path), path)
+        }
+        XCTAssertNil(Files.shared(#"C:\Share\sub\a.txt"#, guestDir: nil, hostDir: nil))
+    }
+
+    func testAFileWindowsSendsLandsInDownloadsAndOpens() async throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), files = FileManager.default; defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try files.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: control)
+        let opener = Opener(), downloads = fixture.root.appendingPathComponent("Downloads")
+        try files.createDirectory(at: downloads, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: downloads.appendingPathComponent("a.txt"))
+        var revealed: [URL] = []
+        session.guestLinkOpener = opener
+        session.guestFilesFolder = downloads
+        session.revealInFinder = { revealed.append($0) }
+        session.connectionState = .connected(host: "WIN")
+        session.serviceStarted = true
+        session.guestDragOut = true
+
+        session.handle(.unknown(line(#"C:\d\a.txt"#, at: Date())))
+        XCTAssertNil(session.dragOutAsked, "off: nothing is asked")
+        XCTAssertTrue(session.applyGuestFilesToggle(true) == (true, nil))
+        // Two at once: the second is asked for when the first has been answered.
+        session.handle(.unknown(line(#"C:\d\a.txt"#, at: Date())))
+        session.handle(.unknown(line(#"C:\d\run.command"#, at: Date())))
+        for name in ["a.txt", "run.command"] {
+            let asked = try XCTUnwrap(session.dragOutAsked, name)
+            let sent = try String(contentsOf: control, encoding: .utf8).split(separator: "\n").last { $0.hasPrefix("BVDRAGOUT ") }
+            XCTAssertTrue(sent?.hasSuffix(" " + Data("C:\\d\\\(name)".utf8).base64EncodedString()) == true, name)
+            try files.createDirectory(at: asked.folder.appendingPathComponent("0"), withIntermediateDirectories: true)
+            try Data("new".utf8).write(to: asked.folder.appendingPathComponent("0/\(name)"))
+            try "f 0/\(name)\n".write(to: asked.folder.appendingPathComponent("items"), atomically: true, encoding: .utf8)
+            session.dragOutReported("BVAGENT DRAGOUT offered \(asked.id) items=1 files=1 bytes=3")
+            session.dragOutReported("BVAGENT DRAGOUT done \(asked.id) files=1 bytes=3 t=1")
+        }
+        for _ in 0..<200 where opener.opened.isEmpty || revealed.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(opener.opened.map(\.lastPathComponent), ["a 2.txt"], "the file already there stays")
+        XCTAssertEqual(revealed.map(\.lastPathComponent), ["run.command"], "a script is only shown")
+        XCTAssertEqual(try String(contentsOf: downloads.appendingPathComponent("a.txt"), encoding: .utf8), "old")
+
+        session.handle(.unknown(line(#"C:\d\gone.txt"#, at: Date())))
+        session.dragOutNotice = nil
+        session.dragOutReported("BVAGENT DRAGOUT none \(try XCTUnwrap(session.dragOutAsked).id)")
+        XCTAssertEqual(session.dragOutNotice, Files.failed("gone.txt"))
+        session.markStopped()
+        XCTAssertEqual(library.latestConfiguration(for: saved).openGuestFilesOnMac, true)
+    }
+
+    func testTheMenuIsAddedForThisUserAtAgentStartAndRemovedOnceWhenTurnedOff() throws {
+        for command in Files.registerCommands + [Files.removeCommand] {
+            let cmdLine = #""C:\Windows\system32\cmd.exe" /c ""# + command + "\""
+            XCTAssertTrue(cmdLine.count <= 8_191, "\(cmdLine.count) characters")
+        }
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        let control = URL(fileURLWithPath: session.config.ctlFilePath)
+        try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let ours = Files.registerCommands + [Files.removeCommand, HvfGuestLinks.watchCommand]
+        func sent() throws -> [String] {
+            try String(contentsOf: control, encoding: .utf8).split(separator: "\n").map(String.init).filter(ours.contains)
+        }
+        session.connectionState = .booting
+        session.handle(.serviceStart(tMs: 1))
+        XCTAssertEqual(try sent(), [], "never set: nothing")
+        XCTAssertTrue(session.applyGuestFilesToggle(true) == (true, nil))
+        XCTAssertEqual(try sent(), Files.registerCommands + [HvfGuestLinks.watchCommand])
+        XCTAssertTrue(session.applyGuestFilesToggle(false) == (false, nil))
+        session.handle(.serviceStart(tMs: 2))
+        XCTAssertEqual(try sent().last, Files.removeCommand)
+        XCTAssertEqual(try sent().filter { $0 == Files.removeCommand }.count, 1)
+    }
+}
+#endif

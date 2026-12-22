@@ -31,6 +31,7 @@ extension HvfEngineSession {
         displayResize.deviceRestarted()
         applyGuestHardwareCursorSetting()
         applyGuestLinksSetting()
+        applyGuestFilesSetting()
         applyPrintSetting()
         // Port forwards changed while Windows ran go again; a helper recreated since opened the start's
         // rules, so what it said of a rule no longer set is stale (the VMM reports a kept rule's failure again).
@@ -93,6 +94,8 @@ extension HvfEngineSession {
             portForwardNotice.consume(line)
         case let .unknown(line) where line.hasPrefix("BVDATADISK "):
             dataDiskReported(line)
+        case let .unknown(line) where line.hasPrefix(HvfGuestFiles.linePrefix):
+            guestFileReported(line)
         case let .unknown(line) where line.hasPrefix("BVAGENT DRAGOUT "):
             dragOutReported(line)
         case let .unknown(line) where line.hasPrefix("BVDISC "):
@@ -110,6 +113,7 @@ extension HvfEngineSession {
         case let .commandOutput(label, body):
             displayDriverReported(body)
             guestLinksSetupReported(body, label: label)
+            guestFilesSetupReported(body, label: label)
             if label == HvfGuestPrint.watchCommand || label == HvfGuestPrint.offCommand { printWatchReported(body) }
         case let .unknown(line) where line.hasPrefix("BVDISPLAY "):
             displayDriverReported(line)

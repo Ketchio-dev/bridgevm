@@ -26,6 +26,16 @@ fn a_link_is_logged_with_its_time_and_base64() {
 }
 
 #[test]
+fn a_file_is_logged_by_its_path_and_only_a_plain_windows_path_counts() {
+    let path = "C:\\Users\\b\\\u{bcf4}\u{ace0} 1.docx";
+    let line = line_for(format!("file:{path}").as_bytes());
+    assert_eq!(line, format!("BVAGENT OPENFILE at={AT} {}", base64_encode(path.as_bytes())));
+    for bad in ["file:\\\\server\\x", "file:C:\\", "file:C:\\a\nb", "file:C:\\a:stream", "file:C:/a", "file:a.txt"] {
+        assert!(line_for(bad.as_bytes()).starts_with("BVAGENT OPENURL refused"), "{bad}");
+    }
+}
+
+#[test]
 fn anything_else_is_refused_without_the_guests_text() {
     let too_long = format!("https://example.com/{}", "a".repeat(2049 - 20));
     for (url, reason) in [

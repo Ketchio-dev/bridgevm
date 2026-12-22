@@ -61,6 +61,11 @@ fn a_dragged_folder_and_file_come_over_and_a_cancel_removes_them() {
     assert_eq!(std::fs::read(folder.join("0/d/in.txt")).unwrap(), b"abc");
     assert_eq!(std::fs::read(folder.join("1/é.txt")).unwrap(), b"hello");
 
+    // One named file ("Open on Mac") comes the same way.
+    let path = base64_encode(r"C:\é.txt".as_bytes());
+    h.submit_file_out(&format!("{request} {path}"));
+    assert_eq!(step(&mut h, &["OK DRAGOUT 0 -".into()]), format!("DRAGOUT {path}\n"));
+
     // The next drag into the same folder, cancelled with a range on the wire: its replies change nothing.
     h.submit_file_out(&request);
     step(&mut h, &[format!("OK DRAGOUT {offered}")]);
