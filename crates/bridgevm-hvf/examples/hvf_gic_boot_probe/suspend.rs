@@ -42,16 +42,15 @@ pub(crate) fn remove_unfinished() {
 }
 
 /// What a resume needs to be the same VM: CPUs, RAM and devices.
-fn shape(config: &ProbeConfig, platform: &VirtPlatform) -> String {
+fn shape(config: &ProbeConfig) -> String {
     let mut devices = config.platform_cfg.devices;
     // The battery's reading changes; only having one is part of the machine.
     let battery = devices.host_power.take().is_some();
     format!(
-        "cpus={} ram={} battery={battery} data_disks={} disc={} {devices:?}",
+        "cpus={} ram={} battery={battery} data_disks={} {devices:?}",
         config.smp_cpus,
         config.ram_size,
-        config.media.data_disks.len(),
-        platform.disc_path().is_some()
+        config.media.data_disks.len()
     )
 }
 
@@ -120,9 +119,10 @@ pub(crate) unsafe fn save(
     // but the file write, and a guest that runs on keeps using it.
     platform.save_tpm_volatile()?;
     let saved = SavedVm {
-        shape: shape(config, platform),
+        shape: shape(config),
         // After the flush: nothing writes to the disks from here on.
         disks: disk_stamps(&config.media, platform)?,
+        disc: platform.disc_path().map(Path::to_owned),
         vars: checkpoint::file_digest(&config.media.flash_vars.path)?,
         guest_count: cpus.guest_count,
         vcpus,
@@ -160,10 +160,18 @@ pub(crate) fn load(
     };
     let started = Instant::now();
     let file = SavedVmFile::open(&path)?;
-    if file.state.shape != shape(config, platform) {
+    if file.state.shape != shape(config) {
         println!("BVSUSPEND shape saved: {}", file.state.shape);
-        println!("BVSUSPEND shape now:   {}", shape(config, platform));
+        println!("BVSUSPEND shape now:   {}", shape(config));
         return Err(io::Error::other("the VM's settings changed since it was suspended"));
+    }
+    if let Some(disc) = &file.state.disc {
+        let inserted = platform.insert_disc(disc);
+        let missing = inserted.is_err();
+        crate::boot_media_setup::report_disc(Some(disc), inserted);
+        if missing {
+            return Err(io::Error::other("the disc image in the drive is missing"));
+        }
     }
     if file.state.disks != disk_stamps(&config.media, platform)? {
         return Err(io::Error::other("the VM's disk changed since it was suspended"));

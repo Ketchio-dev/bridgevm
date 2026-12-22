@@ -38,6 +38,7 @@ extension HvfEngineSession {
         for verb in liveControlLines.keys.sorted() { sendCtl(liveControlLines[verb]!) }
         extendGrownDisk()
         formatNewDataDisks()
+        restoreDisc()
         sendDropsWaitingForWindows()
         if let ownedController { ownedController.guestServiceReady() }
         else { sendGracefulStopIfReady() }
@@ -65,6 +66,7 @@ extension HvfEngineSession {
             ownedController?.guestServiceLost()
             // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again and says only what fails.
             if recreated {
+                disc = nil
                 audioNotice.reset()
                 portForwardNotice.reset()
                 graphics3DFellBack = false
@@ -86,6 +88,8 @@ extension HvfEngineSession {
             portForwardNotice.consume(line)
         case let .unknown(line) where line.hasPrefix("BVDATADISK "):
             dataDiskReported(line)
+        case let .unknown(line) where line.hasPrefix("BVDISC "):
+            discReported(line)
         case let .unknown(line) where line.hasPrefix("HDA "):
             audioNotice.consume(line)
         case let .unknown(line) where line.hasPrefix(HvfGraphics3DStack.fallbackPrefix):

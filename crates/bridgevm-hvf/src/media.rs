@@ -182,8 +182,6 @@ pub struct VirtBootMediaConfig {
     pub nvme_target: Option<WritableMedia>,
     /// The user's raw data disks, written in place (NSID 3 on).
     pub data_disks: Vec<PathBuf>,
-    /// The disc image in the drive at the start.
-    pub disc: Option<PathBuf>,
     pub linux_boot: Option<LinuxBootMedia>,
     pub platform_devices: VirtPlatformDeviceConfig,
 }
@@ -199,7 +197,6 @@ impl VirtBootMediaConfig {
             nvme_disk: None,
             nvme_target: None,
             data_disks: Vec::new(),
-            disc: None,
             linux_boot: None,
             platform_devices: VirtPlatformDeviceConfig::default(),
         }
@@ -249,10 +246,6 @@ impl VirtBootMediaConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .collect();
-
-        cfg.disc = env::var_os("BRIDGEVM_DISC")
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from);
 
         cfg.linux_boot = env::var("BRIDGEVM_LINUX_KERNEL").ok().map(|path| {
             let cmdline =

@@ -86,9 +86,6 @@ pub(crate) fn attach_boot_media(
             Err(error) => println!("BVDATADISK off: {}: {error}", path.display()),
         }
     }
-    if let Some(path) = &media.disc {
-        report_disc(Some(path), platform.insert_disc(path));
-    }
     let mut pci_installer_iso_attached = false;
     let mut legacy_mmio_installer_iso_attached = false;
     if let Some(path) = media.installer_iso_path.as_ref() {
