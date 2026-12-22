@@ -15,7 +15,7 @@ struct FirstRunImportFields: View {
             FirstRunImportNameField(displayName: $displayName)
             LibraryCard {
                 VStack(alignment: .leading, spacing: 20) {
-                    LibraryFileField(title: "Windows disk", detail: "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed.", accessibilityIdentifier: "bridgevm.first-run.disk", path: $diskPath)
+                    LibraryFileField(title: "Windows disk", detail: "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed. For a Parallels VM, drop its .pvm or .hdd here.", accessibilityIdentifier: "bridgevm.first-run.disk", path: $diskPath, acceptsParallelsDisk: true)
                     // SwiftUI leaves collapsed rows out of the accessibility tree; automation opens the
                     // group through its labelled button first (A9ImportFormEntry), as in the Create sheet.
                     DisclosureGroup(isExpanded: $showsOriginalVMFiles) {

@@ -58,7 +58,7 @@ enum WindowsFileFailureFeedback {
         case helperOutOfSpace: return importingOutOfSpace
         // These converter sentences contain fixed guidance. Match the entire sentence
         // before using it in the app, since other helper output can contain file paths.
-        case "Choose a QCOW2, fixed-size VHD, or VHDX disk to convert.",
+        case "Choose a QCOW2, fixed-size VHD, VHDX, or Parallels disk to convert.",
              "This QCOW2 uses unsupported compression. Export it as RAW from the original VM app and import the copy.",
              "This QCOW2 disk is encrypted. Export a decrypted disk with qemu-img and import the result.",
              "This disk depends on a backing file. Export a standalone disk from the original VM app and import the copy.",
@@ -69,7 +69,10 @@ enum WindowsFileFailureFeedback {
              "This VHDX has pending changes. Attach it in Windows, detach it cleanly, then try again.",
              "BridgeVM can’t read a dynamic VHD yet. Convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk.",
              "This disk depends on a parent disk. Keep the parent next to it and convert it with qemu-img convert -O qcow2 in Terminal, then import the converted disk.",
-             "Windows on this VHDX expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk.",
+             "Windows on this disk expects 4 KB disk sectors, which BridgeVM can’t provide yet, so choose a different disk.",
+             "This Parallels disk is still in use or was closed unexpectedly. Shut down Windows in Parallels Desktop and try again.",
+             "This Parallels disk is encrypted. Turn off encryption for the VM in Parallels Desktop and import it again.",
+             "This Parallels disk keeps part of its data in another folder. Make a full clone of the VM in Parallels Desktop and import the clone.",
              "Choose a disk with a virtual size of 16 TiB or less.":
             return detail
         case _ where detail.hasPrefix("This disk uses an unsupported feature ("):

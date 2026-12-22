@@ -181,7 +181,8 @@ key ready before the first start.
 See the [Windows desktop after an installed-disk import](media/windows-hvf-import-20261126.webp)
 from a development build running with 3D off.
 
-Import accepts RAW, QCOW2, Hyper-V VHDX and fixed-size Hyper-V VHD. BridgeVM
+Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size Hyper-V VHD and Parallels
+`.hdd` disks. BridgeVM
 copies or converts the disk into the library and leaves the source unchanged.
 Import needs no driver payload. Convert a dynamic VHD with
 `qemu-img convert -O qcow2` before importing. Encrypted QCOW2 disks and disks
@@ -197,6 +198,17 @@ qemu-img convert -O raw "Windows.qcow2" "Windows.raw"
 ```
 
 Choose `Windows.raw` in the import wizard.
+
+#### Parallels disks
+
+Shut down Windows in Parallels Desktop first; do not suspend it. Then drop the
+VM's `.pvm`, or the `.hdd` inside it, on the disk field. In the file chooser, open
+the `.pvm` and the `.hdd` and choose any `.hds` file: BridgeVM reads the whole
+disk, including split disks, and imports its current state if the VM has snapshots.
+Encrypted disks and disks that keep data outside their own folder are refused.
+
+BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
+installation from Parallels has been started in BridgeVM yet.
 
 ### Shared folder and dropped files
 

@@ -6,6 +6,12 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- Import accepts Parallels disks: drop a `.pvm` or the `.hdd` inside it on the
+  disk field, or choose an `.hds` file inside the `.hdd`. Split disks work, and a
+  VM with snapshots imports its current state; the original stays unchanged.
+  Checked against disks made by Parallels Desktop; no Windows installation from
+  Parallels has been started in BridgeVM yet
+  ([#1495](https://github.com/Ketchio-dev/bridgevm/issues/1495)).
 - Files dropped from Finder on the VM window or on an app window land where
   you drop them, as a drag between Windows windows would: on a File Explorer
   folder window they move into that folder, and on an app such as Notepad it

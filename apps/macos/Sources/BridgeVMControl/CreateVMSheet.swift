@@ -88,7 +88,7 @@ struct CreateVMSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Windows 11 Arm disk").font(.headline)
                     CreateVMFileRow(title: "Choose Disk…", path: hvfTargetPath, id: "disk", action: pickHVFTarget)
-                    Text("Choose a RAW, QCOW2, VHDX or fixed-size VHD disk. BridgeVM makes a RAW copy and keeps the original intact.")
+                    Text("Choose a RAW, QCOW2, VHDX or fixed-size VHD disk, or an .hds file inside a Parallels .hdd. BridgeVM makes a RAW copy and keeps the original intact.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Divider()
@@ -186,7 +186,7 @@ struct CreateVMSheet: View {
     }
 
     private func pickHVFTarget() {
-        FileSelection.choose(directories: false, extensions: ["raw", "img", "qcow2", "vhd", "vhdx"]) { hvfTargetPath = $0.path }
+        FileSelection.choose(directories: false, extensions: ["raw", "img", "qcow2", "vhd", "vhdx", "hds"]) { hvfTargetPath = $0.path }
     }
 
     private func pickHVFVars() {
