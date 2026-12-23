@@ -121,8 +121,10 @@ compatibility:
   generations this project can run on; M1, M2 and M3 are uncovered, not
   implied to work;
 - update/rollback UX is not yet a stable public contract;
-- suspend to disk is new and not yet release-verified; it doesn't work with 3D
-  graphics, and snapshots are still powered-off only;
+- suspend to disk and [snapshots of running Windows](docs/install.md#snapshots)
+  are not yet release-verified. Neither works with 3D graphics. The app can take
+  a running snapshot on APFS without extra data disks; CLI creation and all
+  restores require Windows to be shut down;
 - some historical tools and evidence paths are still more lab-oriented than
   product-oriented.
 
