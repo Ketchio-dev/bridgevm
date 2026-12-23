@@ -60,13 +60,16 @@ impl PcieEcam {
         None
     }
 
-    /// True when a memory-enabled endpoint decodes any byte from first through last.
-    pub(crate) fn any_mmio_bar_decodes(&self, first: u64, last: u64) -> bool {
+    /// Check every enabled BAR, not just the first MMIO route: an overlapping
+    /// endpoint or even another BAR of the GPU can own part of the store.
+    pub(crate) fn overlaps_bar_other_than_gpu_shm(&self, first: u64, last: u64) -> bool {
         self.functions.iter().any(|func| {
             func.command & CMD_MEMORY_SPACE != 0
                 && (0..func.bars.len()).any(|idx| {
-                    func.mmio_bar_range(idx)
-                        .is_some_and(|range| first < range.end && range.start <= last)
+                    (func.bdf, idx) != (VIRTIO_GPU_BDF, 2)
+                        && func
+                            .mmio_bar_range(idx)
+                            .is_some_and(|range| first < range.end && range.start <= last)
                 })
         })
     }
