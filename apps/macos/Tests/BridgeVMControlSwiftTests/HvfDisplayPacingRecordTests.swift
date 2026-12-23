@@ -70,6 +70,25 @@ struct HvfDisplayPacingRecordTests {
         #expect(record.ages == [0, 0, 4, 0, 0, 0] && record.maxAge == 19_531)
     }
 
+    @Test("a rate change neither misses a contiguous tick nor re-times earlier holds")
+    func changingPeriod() {
+        var record = HvfDisplayPacingRecord()
+        // Each tick starts exactly at the previous target, even as the period changes.
+        record.note(.presented(sequence: 2, previous: .max, published: 0), timestamp: Self.vsync(0),
+                    target: Self.vsync(2), link: link, work: 0)
+        tick(&record, 2, .presented(sequence: 4, previous: 2, published: 0))
+        #expect(record.missedVsyncs == 0)
+        #expect(record.holds == [1, 0, 0, 0, 0, 0, 0])
+        // Sequence 4 spans three intervals (1 + 1 + 2 units), not four fast or two slow ones.
+        tick(&record, 3, .repeated)
+        record.note(.busy, timestamp: Self.vsync(4), target: Self.vsync(6), link: link, work: 0)
+        tick(&record, 6, .presented(sequence: 8, previous: 4, published: 0))
+        #expect(record.missedVsyncs == 0)
+        #expect(record.maxTickGap == 31_250)
+        #expect(record.holds == [1, 0, 1, 0, 0, 0, 0])
+        #expect(record.firstFrames == 1 && record.skipped == 1 && record.ageUnknown == 2)
+    }
+
     @Test("a new display link or mapping starts a new run without a gap, hold, skip or age")
     func restarts() {
         var record = HvfDisplayPacingRecord()
@@ -115,6 +134,16 @@ struct HvfDisplayPacingRecordTests {
         #expect([record.ticks, record.iosurface, record.unmapped, record.presented, record.firstFrames] == [6, 1, 1, 3, 3])
         #expect([record.periodMin, record.periodMax, record.missedVsyncs, record.ageUnknown] == [15_625, 15_625, 0, 0])
         #expect(record.line(stalls: HvfMainThreadSpans()).contains(" max_work_us=2500 "))
+    }
+
+    @Test("an untimed repeat leaves the hold estimable from the two timed frames, not a missed tick")
+    func untimedRepeat() {
+        var record = HvfDisplayPacingRecord()
+        tick(&record, 0, .presented(sequence: 2, previous: .max, published: 0))
+        record.note(.repeated, timestamp: Self.vsync(1), target: Self.vsync(1), link: link, work: 0)
+        tick(&record, 2, .presented(sequence: 4, previous: 2, published: 0))
+        #expect(record.holds == [0, 1, 0, 0, 0, 0, 0])
+        #expect(record.missedVsyncs == 0 && record.maxTickGap == 0)
     }
 
     @Test("main-thread stretches leave out sleep, and only those over 50 ms are stalls")
