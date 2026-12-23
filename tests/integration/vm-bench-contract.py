@@ -203,6 +203,27 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(scores, {"display-fps": 2.0, "display-frame-ms-p50": 500.0,
                                   "display-frame-ms-p95": 500.0, "display-age-ms-p95": 250.0})
 
+    def test_animation_accepts_dpi_blur_only_at_bar_edges(self):
+        width, height, stride = 80, 8, 80 * 4
+        frame = bytearray(64 + height * stride)
+        struct.pack_into("<6IQ", frame, 0, 0x42564642, 1, width, height, stride, 0x34325258, 2)
+
+        def read(pixels):
+            row = b"".join(bytes([v]) * 4 for v in [0] * 10 + pixels)
+            start = 64 + height // 4 * stride
+            frame[start:start + stride] = row.ljust(stride, b"\0")
+            return vm_bench.animation_bar(frame, 2)
+
+        # 125% Windows scale: a 30px bar has 28 or 29 pure white pixels.
+        core = [255] * 28
+        self.assertEqual(read([27, 230] + core + [230, 27]), (width, height, 12))
+        self.assertEqual(read([77] + [255] * 29 + [178]), (width, height, 11))
+        frame[64 + height // 4 * stride + 10 * 4] = 12  # colored edge, not grayscale
+        self.assertIsNone(vm_bench.animation_bar(frame, 2))
+        self.assertIsNone(read([27, 0] + core))  # unrelated gray pixel
+        self.assertIsNone(read([27, 100, 230] + core))  # too much blur
+        self.assertIsNone(read(core + [230, 255]))  # broken white core
+
     def test_animation_distinguishes_bar_motion_from_publications_and_missing_samples(self):
         clock = Clock()
         width, height, stride = 320, 200, 320 * 4 + 16
@@ -216,6 +237,9 @@ class VmBenchContract(unittest.TestCase):
                 if x is not None:
                     end = min(x + 24, width)
                     row[4 * x:4 * end] = b"\xff\xff\xff\0" * (end - x)
+                os.pwrite(fb.fileno(), row, 64 + height // 4 * stride)
+                # The stationary software cursor adds two colored pixels at screen center.
+                row[width * 2:width * 2 + 8] = b"\x0c\0\0\xff" * 2
                 os.pwrite(fb.fileno(), row, 64 + height // 2 * stride)
                 os.pwrite(fb.fileno(), struct.pack("<Q", int(clock.now * 1e9)), 48)
                 os.pwrite(fb.fileno(), struct.pack("<Q", seq), 24)

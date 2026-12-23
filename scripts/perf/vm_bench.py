@@ -499,14 +499,16 @@ def animation_bar(view, seq: int) -> tuple[int, int, int] | None:
     if (fourcc != 0x34325258 or not width or not height or stride < width * 4
             or 64 + height * stride > len(view)):
         return None
-    start = 64 + (height // 2) * stride
+    # The bar spans the window; the software cursor can cover the center row.
+    start = 64 + (height // 4) * stride
     row = view[start:start + width * 4]
     if struct.unpack_from("<Q", view, 24)[0] != seq:
         return None  # the pixels changed after the publication sample
     blue = row[0::4]
     if blue != row[1::4] or blue != row[2::4]:
         return None
-    bar = re.fullmatch(rb"\x00*(\xff+)\x00*", blue)
+    # At 125% scale Windows blends up to two pixels at each edge. Track only the white core.
+    bar = re.fullmatch(rb"\x00*[\x01-\xfe]{0,2}(\xff+)[\x01-\xfe]{0,2}\x00*", blue)
     if not bar:
         return None
     left, right = bar.span(1)
