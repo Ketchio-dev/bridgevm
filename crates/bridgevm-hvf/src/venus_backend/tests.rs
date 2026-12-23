@@ -70,6 +70,48 @@ fn neptune_capset_is_last_and_only_when_initialized_with_it() {
 }
 
 #[test]
+fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
+    let venus = VirtioGpuRendererProtocol::Venus;
+    let flags = venus.init_flags_for(8);
+    let status = |neptune| {
+        windows_renderer_status(
+            false,
+            true,
+            &advertised_capsets(neptune, renderer(NEPTUNE_RENDERER)),
+        )
+    };
+    let started = init_with_retry(venus, flags, |_| 0).unwrap();
+    assert_eq!(
+        status(started).unwrap(),
+        Some("virtio-gpu: D3D11 forwarding available")
+    );
+
+    let mut attempts = Vec::new();
+    let retried = init_with_retry(venus, flags, |attempt| {
+        attempts.push(attempt);
+        if attempt == flags {
+            -1
+        } else {
+            0
+        }
+    })
+    .unwrap();
+    assert_eq!(attempts, [flags, venus.init_flags()]);
+    let vulkan_only = Some("virtio-gpu: D3D11 forwarding unavailable; Vulkan only");
+    assert_eq!(status(retried).unwrap(), vulkan_only);
+    assert!(init_with_retry(venus, flags, |_| -1).is_err());
+
+    let plain = advertised_capsets(false, renderer(OLD_RENDERER));
+    assert_eq!(
+        windows_renderer_status(false, true, &plain).unwrap(),
+        vulkan_only
+    );
+    assert_eq!(windows_renderer_status(false, false, &plain).unwrap(), None);
+    assert_eq!(windows_renderer_status(true, true, &plain).unwrap(), None);
+    assert!(windows_renderer_status(false, true, &[]).is_err());
+}
+
+#[test]
 fn old_renderer_keeps_todays_flags_and_capsets() {
     let venus = VirtioGpuRendererProtocol::Venus;
     // THREAD_SYNC | ASYNC_FENCE_CB: proxy fences retire on the renderer's

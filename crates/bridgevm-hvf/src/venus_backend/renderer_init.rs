@@ -157,15 +157,25 @@ pub(crate) fn init_renderer(
     if linux_venus() {
         flags &= !VIRGL_RENDERER_USE_GUEST_VRAM;
     }
-    let mut ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
+    init_with_retry(protocol, flags, |flags| unsafe {
+        virgl_renderer_init(cookie, flags, callbacks)
+    })
+}
+
+pub(super) fn init_with_retry(
+    protocol: VirtioGpuRendererProtocol,
+    mut flags: c_int,
+    mut init: impl FnMut(c_int) -> c_int,
+) -> Result<bool, String> {
+    let mut ret = init(flags);
     if ret != 0 && flags & VIRGL_RENDERER_NEPTUNE != 0 {
         // A failed init cleans up, so the renderer can start again without
         // Neptune and keep Vulkan.
         eprintln!(
-            "virtio-gpu: Direct3D forwarding is off because the renderer failed to start it (ret={ret}); continuing with Vulkan only."
+            "virtio-gpu: Neptune initialization failed (ret={ret}); retrying without Neptune"
         );
         flags &= !VIRGL_RENDERER_NEPTUNE;
-        ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
+        ret = init(flags);
     }
     if ret == 0 {
         Ok(flags & VIRGL_RENDERER_NEPTUNE != 0)

@@ -2,6 +2,9 @@ import Foundation
 
 extension NativeRuntimeCodec {
     static func validateGraphicsMode(_ session: NativeRuntimeSessionObservation) throws {
+        if session.d3d11ForwardingAvailable != nil && session.graphicsMode != .experimental3D {
+            throw NativeRuntimeError.invalidMessage
+        }
         guard let mode = session.graphicsMode else { return }
         let valid: Bool
         switch session.ownership {

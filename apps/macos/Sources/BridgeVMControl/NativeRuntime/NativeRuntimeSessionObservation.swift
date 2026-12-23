@@ -26,6 +26,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     let ownedProcess: NativeRuntimeProcessObservation?
     let lastOwnedExit: NativeRuntimeExitObservation?
     let graphicsMode: GraphicsMode?
+    /// For experimental 3D, false means Vulkan only. Absent until the renderer reports its capsets.
+    var d3d11ForwardingAvailable: Bool? = nil
     /// True while the app prepares a start (e.g. waits on a keychain prompt); omitted otherwise and by older apps.
     var pendingStart: Bool? = nil
     /// True while the session holds guest input for pause or resume; omitted otherwise and by older apps.

@@ -97,13 +97,17 @@ extension HvfEngineSession {
         return (config.virtioGpu3d, message)
     }
 
-    /// This run has no 3D although the VM has it on: this copy of BridgeVM lacks the 3D stack
-    /// (HvfEngineConfig.runnable3D), or the VMM could not start 3D on this Mac.
+    /// A missing stack, failed renderer, or Vulkan-only run despite requesting Direct3D.
     var graphics3DNotice: String? {
         guard config.virtioGpu3d, let controller = ownedController,
               graphics3DNoticeDismissedRun != controller.identity.token else { return nil }
         if !controller.config.virtioGpu3d { return HvfGraphics3DStack.unavailableNotice }
-        return graphics3DFellBack ? HvfGraphics3DStack.fallbackNotice : nil
+        switch graphics3DStatus {
+        case .requested, .d3d11Available: return nil
+        case .vulkanOnly:
+            return "Only Vulkan is available for 3D graphics; shut down Windows and start the VM again to retry Direct3D 11 acceleration."
+        case .standard: return HvfGraphics3DStack.fallbackNotice
+        }
     }
 }
 
