@@ -3,20 +3,25 @@ import AppKit
 
 // Exercise the view's normal event and refresh paths without ordering a window or posting events.
 private final class OffscreenWindow: NSWindow {
-    override var isKeyWindow: Bool { true }
+    var key = true
+    var pointer = CGPoint(x: 50, y: 125)
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
+    override var isKeyWindow: Bool { key }
     override var occlusionState: NSWindow.OcclusionState { [.visible] }
 }
 
 @main
 struct ViewerTests {
     @MainActor static func main() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: file) }
-        func publish(_ sequence: UInt64, width: UInt32, pixel: UInt32, replace: Bool = false) throws {
+        let run = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: run) }
+        let file = run.appendingPathComponent("display.fb")
+        func publish(_ sequence: UInt64, width: UInt32, height: UInt32 = 1, pixel: UInt32, replace: Bool = false) throws {
             let stride = width * 4 + 4
-            var data = Data(count: 64 + Int(stride))
+            var data = Data(count: 64 + Int(stride * height))
             data.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) in
-                for (i, word) in [0x42564642, 1, width, 1, stride, 0x34325258].enumerated() {
+                for (i, word) in [0x42564642, 1, width, height, stride, 0x34325258].enumerated() {
                     p.storeBytes(of: word, toByteOffset: i * 4, as: UInt32.self)
                 }
                 p.storeBytes(of: sequence, toByteOffset: 24, as: UInt64.self)
@@ -44,8 +49,7 @@ struct ViewerTests {
         try publish(4, width: 1, pixel: 0, replace: true)
         precondition(display.next()?.width == 1) // new inode with the same sequence
 
-        let ctl = file.appendingPathExtension("ctl")
-        defer { try? FileManager.default.removeItem(at: ctl) }
+        let ctl = run.appendingPathComponent("input.ctl")
         try Data("KEY enter\n".utf8).write(to: ctl)
         let control = ViewerControl(ctl.path)!
         try control.append("KEY down:ctrl")
@@ -59,9 +63,8 @@ struct ViewerTests {
         precondition(after == "KEY up:ctrl\n")
         try Data().write(to: ctl, options: .atomic)
         precondition((try? control.append("KEY tab")) == nil) // never follow a replacement
-        try publish(6, width: 2, pixel: 0)
-        try checkPointerEvents(file, ctl)
-        try FileManager.default.removeItem(at: file)
+        try publish(6, width: 400, height: 200, pixel: 0)
+        try checkViewer(file, ctl)
         precondition(display.next() == nil && !display.ready)
 
         var lines = [String]()
@@ -89,16 +92,22 @@ struct ViewerTests {
         precondition(lines == ["KEY down:ctrl", "KEY down:shift", "KEY text-hex:63", "KEY text-hex:2c",
                                "KEY down:left", "POINTER press:16384x16384", "POINTER release:16384x16384",
                                "KEY up:left", "KEY up:shift", "KEY up:ctrl"])
-        print("Linux viewer: framebuffer, mapping and controls PASS")
+        print("Linux viewer: framebuffer, mapping, controls, focus and guest cursor PASS")
     }
 
-    @MainActor static func checkPointerEvents(_ file: URL, _ ctl: URL) throws {
+    @MainActor static func checkViewer(_ file: URL, _ ctl: URL) throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let rect = NSRect(x: 0, y: 0, width: 200, height: 200)
         let window = OffscreenWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: true)
         let viewer = Viewer(frame: rect)
+        var shown: [NSCursor] = []
+        viewer.guestCursor.setCursor = { shown.append($0) }
+        viewer.guestCursor.currentCursor = { shown.last ?? .arrow }
+        var now: TimeInterval = 1
+        viewer.guestCursor.uptime = { now }
         window.contentView = viewer
         viewer.attach(displayPath: file.path, control: ViewerControl(ctl.path)!)
+        precondition(window.makeFirstResponder(viewer))
         viewer.refresh()
         func mouse(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: NSPoint(x: 50, y: 125), modifierFlags: flags,
@@ -114,6 +123,81 @@ struct ViewerTests {
         let lines = try String(contentsOf: ctl, encoding: .utf8)
         precondition(lines == "KEY down:shift\nPOINTER press:8192x8192\nPOINTER release:8192x8192\nKEY up:shift\n",
                      "unexpected guest input: \(lines)")
+        // A sidecar can arrive and change without a framebuffer publish. Keep its inode
+        // and write BVCR as the device does, including straight-alpha BGRA and hot spot.
+        let cursor = file.deletingLastPathComponent().appendingPathComponent("display.cursor")
+        func publishCursor(_ sequence: UInt32, flags: UInt32, hotX: UInt32 = 2) throws {
+            var data = Data(count: 64 + 64 * 64 * 4)
+            data.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) in
+                let words: [UInt32] = [0x42564352, 1, 64, 64, 256, 0x34325241, sequence, 0,
+                                       sequence / 2, flags, 100, 50, 0, 0, hotX, 4, 0xff123456]
+                for (i, word) in words.enumerated() { p.storeBytes(of: word, toByteOffset: i * 4, as: UInt32.self) }
+            }
+            let handle = try FileHandle(forWritingTo: cursor)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            viewer.refresh()
+        }
+        precondition(shown.isEmpty)
+        try Data().write(to: cursor)
+        now += 1
+        try publishCursor(2, flags: 1) // No shape this boot.
+        precondition(shown.isEmpty)
+        try publishCursor(4, flags: 3)
+        precondition(shown.count == 1 && shown.last?.image.size == CGSize(width: 32, height: 32))
+        precondition(shown.last?.hotSpot == CGPoint(x: 1, y: 2))
+        try publishCursor(6, flags: 2) // Hidden.
+        precondition(shown.last === NSCursor.arrow)
+        try publishCursor(8, flags: 3, hotX: 6)
+        precondition(shown.last?.hotSpot == CGPoint(x: 3, y: 2))
+        window.pointer.y = 10 // Black bar.
+        viewer.refresh()
+        precondition(shown.last === NSCursor.arrow)
+        window.pointer.y = 125
+        viewer.refresh()
+        precondition(shown.last !== NSCursor.arrow)
+
+        // Send real AppKit key events to the offscreen responder; no event posting or capture.
+        let left = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                    windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                    isARepeat: false, keyCode: 0x7b)!
+        window.firstResponder?.keyDown(with: left)
+        precondition(window.makeFirstResponder(nil))
+        viewer.keyDown(with: left) // A late event after losing focus must not re-press the key.
+        let afterFocus = try String(contentsOf: ctl, encoding: .utf8)
+        precondition(afterFocus == lines + "KEY down:left\nKEY up:left\n", "focus: \(afterFocus)")
+        precondition(shown.last === NSCursor.arrow)
+        viewer.mouseDown(with: mouse(.leftMouseDown))
+        viewer.mouseUp(with: mouse(.leftMouseUp))
+        precondition(window.firstResponder === viewer)
+        now += 1
+        viewer.refresh()
+        precondition(shown.last !== NSCursor.arrow)
+        window.key = false
+        viewer.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+        viewer.refresh()
+        precondition(shown.last === NSCursor.arrow)
+        window.key = true
+        now += 1
+        viewer.refresh()
+        precondition(shown.last !== NSCursor.arrow)
+        try FileManager.default.removeItem(at: cursor)
+        viewer.refresh()
+        precondition(shown.last === NSCursor.arrow)
+        try Data().write(to: cursor)
+        now += 1
+        try publishCursor(8, flags: 3)
+        precondition(shown.last?.hotSpot == CGPoint(x: 1, y: 2)) // Replaced inode, same sequence.
+        window.contentView = nil
+        precondition(shown.last === NSCursor.arrow && viewer.guestCursor.state == nil)
+        window.contentView = viewer
+        precondition(window.makeFirstResponder(viewer))
+        now += 1
+        viewer.refresh()
+        precondition(shown.last !== NSCursor.arrow)
+        try FileManager.default.removeItem(at: file) // The cursor sidecar still exists.
+        viewer.refresh()
+        precondition(shown.last === NSCursor.arrow && viewer.guestCursor.state == nil)
         precondition(!window.isVisible && !NSApp.isActive)
     }
 }

@@ -6,6 +6,7 @@ import AppKit
 
 final class ViewerDisplay {
     private let path: String
+    let cursorPath: String
     private var mapping: HvfFramebufferMapping?
     // A growing mapping may still be mid-write. Keep the last image and held inputs until it settles.
     var ready: Bool { mapping != nil }
@@ -14,6 +15,7 @@ final class ViewerDisplay {
 
     init(_ path: String) {
         self.path = path
+        cursorPath = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("cursor").path
         reader.pause = { _, _ in } // Never spin on the UI thread; another tick will come.
     }
 
@@ -146,26 +148,44 @@ final class ViewerInput {
     }
 }
 
+// The app's presentation policy also depends on its Windows session. Give the shared
+// presenter only the native pointer decision here; never draw a second, detached sprite.
+struct HvfGuestCursorPresentation {
+    let macCursor: Bool
+    let sprite: CGRect? = nil
+}
+
 @MainActor
 final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
+    let guestCursor = HvfGuestCursorPresenter()
     private var display: ViewerDisplay!
     private var input: ViewerInput!
     private var image: CGImage?
     private var imageSize: CGSize { CGSize(width: image?.width ?? 0, height: image?.height ?? 0) }
     override var acceptsFirstResponder: Bool { true }
+    private var focused: Bool { window?.isKeyWindow == true && window?.firstResponder === self }
 
     @objc func refresh() {
-        guard window?.occlusionState.contains(.visible) == true else { return }
+        guard let window, window.occlusionState.contains(.visible) else { return guestCursor.reset() }
         if let frame = display.next() {
-            if image == nil { window?.title = "BridgeVM Linux" }
+            if image == nil { window.title = "BridgeVM Linux" }
             image = frame
             needsDisplay = true
         } else if !display.ready, image != nil {
             input.releaseAll()
             image = nil
-            window?.title = "BridgeVM Linux — waiting for display"
+            window.title = "BridgeVM Linux — waiting for display"
             needsDisplay = true
         }
+        // Cursor changes need not publish a framebuffer. Both the view and its centred
+        // image use the same letterbox margins, even though NSView is bottom-up.
+        guard focused, let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: imageSize)
+        else { return guestCursor.reset() }
+        guestCursor.refresh(path: display.cursorPath)
+        let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let state = guestCursor.state
+        let show = state?.visible == true && state?.shapeThisBoot == true && fit.shows(pointer)
+        guestCursor.apply(HvfGuestCursorPresentation(macCursor: show), fit: fit, in: nil)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -187,22 +207,39 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
 
     override func flagsChanged(with event: NSEvent) {
         // The Mac may swallow key-up events during a Command shortcut.
-        if image == nil || event.modifierFlags.contains(.command) { input.releaseAll() }
+        if !focused || image == nil || event.modifierFlags.contains(.command) { input.releaseAll() }
         else { input.modifiers(event.modifierFlags) }
     }
     override func keyDown(with event: NSEvent) {
-        guard image != nil, !event.modifierFlags.contains(.command) else { return }
+        guard focused, image != nil, !event.modifierFlags.contains(.command) else { return }
         input.modifiers(event.modifierFlags)
         input.key(event.keyCode, down: true)
     }
     override func keyUp(with event: NSEvent) { input.key(event.keyCode, down: false) }
-    func windowDidResignKey(_ notification: Notification) { input.releaseAll() }
-    func applicationWillResignActive(_ notification: Notification) { input.releaseAll() }
-    func applicationWillTerminate(_ notification: Notification) { input.releaseAll() }
-    func windowWillClose(_ notification: Notification) { input.releaseAll(); NSApp.terminate(nil) }
+
+    private func releaseFocus() {
+        input?.releaseAll()
+        guestCursor.reset()
+    }
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        releaseFocus()
+        return true
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        releaseFocus()
+        super.viewWillMove(toWindow: newWindow)
+    }
+    func windowDidResignKey(_ notification: Notification) { releaseFocus() }
+    func applicationWillResignActive(_ notification: Notification) { releaseFocus() }
+    func applicationWillTerminate(_ notification: Notification) { releaseFocus() }
+    func windowWillClose(_ notification: Notification) { releaseFocus(); NSApp.terminate(nil) }
 
     private func pointer(_ event: NSEvent, _ action: ViewerInput.Pointer) {
-        guard window?.isKeyWindow == true else { return }
+        guard let window, window.isKeyWindow else { return }
+        if case .press = action, !event.modifierFlags.contains(.command), !focused {
+            window.makeFirstResponder(self)
+        }
         input.pointer(action, at: convert(event.locationInWindow, from: nil), view: bounds.size,
                       image: imageSize, flags: event.modifierFlags)
     }

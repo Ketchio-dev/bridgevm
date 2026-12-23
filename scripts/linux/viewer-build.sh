@@ -14,6 +14,7 @@ case ${2:-} in
 esac
 xcrun swiftc -O -o "$out" "${args[@]}" \
     "$engine"/HvfFramebuffer{Mapping,MappedRegion,FileIdentity,FrameReader,HeaderFields,Damage,ImageFactory}.swift \
+    "$engine"/HvfGuestCursor{File,Presenter}.swift \
     "$engine"/Hvf{DisplayCoordinates,ControlChordKeys,ModifierChord}.swift
 if [[ ${2:-} == --test ]]; then
     [[ $out == */* ]] || out=./$out
