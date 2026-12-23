@@ -48,6 +48,50 @@ final class HvfInputCancellationDiagnosticTests: XCTestCase {
         }
     }
 
+    /// The session processes the whole log batch before polling input. The next boot's service can already be
+    /// accepting commands, but a window handle from the previous Windows desktop no longer identifies that window.
+    func testDeferredFocusDoesNotCrossAWindowsRestartOrBindingChange() throws {
+        for next in [binding, ["other"]] {
+            try withDriver { driver, _ in
+                var sent: [String] = []
+                func send(_ line: String) -> Bool { sent.append(line); return true }
+                XCTAssertEqual(driver.route(.text("a"), binding: binding), .queued)
+                driver.poll(binding: binding, serviceReady: true, lines: [], send: send)
+                let text = try XCTUnwrap(sent.last)
+                driver.sendAfterInput("WINFOCUS 43", send: send)
+
+                let boot = [HvfGuestResetRecord.processRecreation, "BVAGENT SERVICE start t=2"]
+                let lines = next == binding ? receipt(text) + boot : []
+                driver.poll(binding: next, serviceReady: true, lines: lines, send: send)
+                driver.poll(binding: next, serviceReady: true, lines: [], send: send)
+                let verbs = sent.dropFirst().map { $0.prefix(while: { $0 != " " }) }
+                XCTAssertEqual(verbs, next == binding ? ["INPUTCAPS"] : [], "no old window command to the new service")
+            }
+        }
+    }
+
+    /// Pause cancels the text without polling the session inside its write. A Mac window that becomes key
+    /// before the next poll must not lose focus to the older request.
+    func testNewFocusSupersedesFocusBehindInputCancelledForPause() throws {
+        try withDriver { driver, _ in
+            var sent: [String] = []
+            func send(_ line: String) -> Bool { sent.append(line); return true }
+            XCTAssertEqual(driver.route(.text("a"), binding: binding), .queued)
+            driver.poll(binding: binding, serviceReady: true, lines: [], send: send)
+            driver.sendAfterInput("WINFOCUS 43", send: send)
+            driver.cancelTarget(beforePause: send)
+            XCTAssertEqual(sent.count, 1, "no window verb inside the Pause write")
+            driver.sendAfterInput("WINFOCUS 44", replaces: { $0.hasPrefix("WINFOCUS ") }, send: send)
+            // If the Pause write failed, fresh input can trigger that next poll itself.
+            XCTAssertEqual(driver.route(.text("b"), binding: binding), .queued)
+            driver.poll(binding: binding, serviceReady: true, lines: [], send: send)
+            let fresh = try XCTUnwrap(sent.last)
+            XCTAssertTrue(fresh.hasPrefix("TEXTINPUT ") && fresh.hasSuffix(Data("b".utf8).base64EncodedString()))
+            driver.poll(binding: binding, serviceReady: true, lines: receipt(fresh), send: send)
+            XCTAssertEqual(Array(sent.dropFirst()), ["WINFOCUS 44", fresh])
+        }
+    }
+
     func testTargetChangeReportsCancelledEntriesOnceAndAdmitsFreshInput() throws {
         for sent in [false, true] {
             try withDriver { driver, diagnostics in

@@ -69,13 +69,13 @@ final class HvfSessionInputDriver {
 
     /// A control line that must not overtake ordered input routed before it (App Windows' window verbs: Windows types
     /// into the foreground window). It goes through the poll's `send` once every event ahead of it has gone in or left
-    /// the ordered route, before the next event routed after it is sent; through `send` at once when none is ahead
-    /// (an idle, failed or fallback route, or input on input.ctl). A held line at the same place, nothing routed
-    /// between them, that `replaces` matches is dropped: a newer focus makes an older one moot.
+    /// the ordered route, before the next event routed after it is sent; through `send` at once when neither input
+    /// nor a held line is ahead. A held line at the same place that `replaces` matches is dropped: a newer focus
+    /// makes an older one moot when there is no input between them.
     @discardableResult
     func sendAfterInput(_ line: String, replaces: (String) -> Bool = { _ in false }, send: (String) -> Bool) -> Bool {
         let ahead = router.count
-        guard ahead > 0 else { return send(line) }
+        guard ahead > 0 || !afterInput.isEmpty else { return send(line) }
         if let last = afterInput.last, last.ahead == ahead, replaces(last.line) { afterInput.removeLast() }
         afterInput.append((line, ahead))
         router.sealTail() // input routed after the line stays behind it, typed text included
@@ -109,6 +109,9 @@ final class HvfSessionInputDriver {
     func cancelTarget(beforePause send: ((String) -> Bool)? = nil) {
         textInputGeneration = UUID()
         let cancelled = router.cancelTarget(now: now())
+        // Only cleanup releases remain. Every window verb now waits behind all of them, or at zero until
+        // the next poll: Pause sends only releases, and a newer focus can arrive before that poll.
+        for index in afterInput.indices { afterInput[index].ahead = router.count }
         onUpdate?(cancelled); reportPollUpdate(cancelled)
         startPumpIfNeeded()
         if let send {
@@ -119,6 +122,16 @@ final class HvfSessionInputDriver {
     /// `legacyPending`: a legacy clipboard paste still has its `KEY ctrl+v` to write (HvfSessionInputRouter.poll).
     func poll(binding: [String], serviceReady: Bool, legacyPending: Bool = false, lines: [String], send: (String) -> Bool) {
         let previous = router.state, held = router.count; defer { observeBindingDiscard(held: held) }
+        if let first = afterInput.first {
+            // A reset can share a batch with the next SERVICE start. Window handles belong to one Windows
+            // boot, not one Guest Tools process. Don't release old commands into a new desktop's empty queue.
+            if binding != router.binding || router.failure == .bindingChanged
+                || lines.contains(where: HvfGuestResetRecord.matches) {
+                afterInput.removeAll()
+            } else if first.ahead == 0 {
+                sendDueAfterInput(gone: 0, send: send) // before fresh input if the Pause write failed
+            }
+        }
         var update = router.pollBatch(binding: binding, serviceReady: serviceReady, lines: lines, now: now(),
                                       legacyPending: legacyPending, send: send)
         if case let .inserted(_, draft) = update {
