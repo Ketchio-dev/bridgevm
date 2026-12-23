@@ -197,6 +197,12 @@ impl VirtPlatform {
         self.xhci_hid_boot_key_report_stats
     }
 
+    /// The actual DCI3 backlog. Controller reset discards reports without
+    /// clearing the cumulative diagnostic counters.
+    pub fn pending_keyboard_reports(&self) -> usize {
+        self.xhci.pending_keyboard_reports()
+    }
+
     pub fn xhci_setup_input_report_stats(&self) -> XhciSetupInputReportStats {
         self.xhci.setup_input_report_stats()
     }

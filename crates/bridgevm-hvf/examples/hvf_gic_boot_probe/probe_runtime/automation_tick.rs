@@ -132,6 +132,7 @@ impl BootGeneration {
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
+        let followup = input_prepared.then(|| live_input.followup(locked_platform));
         let stop = AutomationStop::check(
             probe.config.stop_on_linux,
             locked_platform.uart_output(),
@@ -143,6 +144,9 @@ impl BootGeneration {
             &*probe.guest_ram,
             ramfb_dump::print_checkpoint_with_virtio_gpu,
         );
+        if let Some(work) = followup {
+            probe.services.input_control_wake.schedule_followup(work);
+        }
         stop.reason(&mut automation.ramfb_sample_loop, vcpu)
     }
 }
