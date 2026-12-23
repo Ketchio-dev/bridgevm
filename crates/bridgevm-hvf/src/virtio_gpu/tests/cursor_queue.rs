@@ -100,11 +100,11 @@ fn transfer_cursor(
 }
 
 #[test]
-fn linux_dumb_buffer_preserves_cursor_alpha_through_transfer_and_update() {
+fn linux_dumb_buffer_converts_only_the_exported_cursor_to_straight_alpha() {
     let path = temp_cursor_path("linux");
     let mut pixels = vec![0u8; 64 * 64 * 4];
     pixels[0..4].copy_from_slice(&[11, 22, 33, 255]);
-    pixels[16380..].copy_from_slice(&[5, 10, 16, 128]);
+    pixels[16380..].copy_from_slice(&[20, 60, 128, 128]);
     let (mut dev, mut mem) = transfer_cursor(&path, FORMAT_B8G8R8X8_UNORM, 64, &pixels);
     assert!(
         dev.gpu.resources[&9].host_pixels == pixels,
@@ -116,10 +116,9 @@ fn linux_dumb_buffer_preserves_cursor_alpha_through_transfer_and_update() {
     std::fs::remove_file(path).unwrap();
     assert!(state.visible && state.shape_this_boot);
     assert_eq!((state.serial, state.hot_x, state.hot_y), (1, 2, 4));
-    assert!(
-        image == pixels,
-        "BVCR must preserve the transferred BGRA bytes"
-    );
+    assert_eq!(&image[16380..], &[40, 120, 255, 128]);
+    assert_eq!(&image[..16380], &pixels[..16380]);
+    assert!(dev.gpu.resources[&9].host_pixels == pixels);
 }
 
 #[test]
