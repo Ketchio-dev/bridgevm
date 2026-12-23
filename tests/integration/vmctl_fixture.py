@@ -1,0 +1,166 @@
+"""Synthetic native CLI and Guest Tools for vmctl subprocess tests. Use only test inputs."""
+import base64
+from contextlib import contextmanager, ExitStack
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import threading
+import uuid
+
+
+VM = "개발-vm"
+IDS = (VM, "other-vm")
+EXEC_OUTPUT = "synthetic guest output"
+
+
+def native(root, args):
+    """Run as the temporary bridgevm executable. Never use a caller-supplied path."""
+    folder = root / "library"
+    argv = args.copy()
+    if "--json" in argv:
+        argv.remove("--json")
+    if "--library" not in argv:
+        sys.exit("Expected the fixture library")
+    i = argv.index("--library")
+    if argv[i:i + 2] != ["--library", str(folder)]:
+        sys.exit("Expected the fixture library")
+    del argv[i:i + 2]
+    if argv == ["app", "list"]:
+        command, selected = "list", IDS
+    elif len(argv) == 3 and argv[0] == "app" and argv[2] in IDS:
+        _, command, vm = argv
+        selected = [vm]
+    else:
+        sys.exit("Unknown fixture VM or command")
+    if command not in ("list", "inspect", "readiness", "status", "pause", "resume", "start", "stop"):
+        sys.exit("Unknown fixture command")
+    with (root / "calls").open("a") as calls:
+        print(json.dumps(args), file=calls)
+
+    if command in ("list", "inspect"):
+        records = [dict(id=name, displayName=name, backendKind="hvf-engine", cpuCount=4, memoryMiB=6144,
+                        installPending=False, bundlePath=str(folder / name), configPath=str(folder / name / "vm.json"),
+                        runtimeState="unobserved", recoveryObservations=[]) for name in selected]
+        return dict(schema="bridgevm.app-library.v1", libraryPath=str(folder), complete=True, records=records, issues=[])
+    if command == "readiness":
+        return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
+                    runtimeState="unobserved", engineChecksPerformed=True, launchReady=True, launchBlockers=[],
+                    releaseBlockers=[], productLimitations=[], recoveryObservations=[])
+
+    state = folder / vm / "state"
+    run = json.loads(state.read_text())
+    pid = int((root / "pid").read_text())
+    app = "fixture-app"
+    target = dict(appInstanceID=app, processID=pid, runToken=run.get("token"))
+    if command == "status":
+        sessions = []
+        if run:
+            sessions.append(dict(ownership="owned", configurationMatch="same", connectionState="connected",
+                                 guestServiceStarted=True, ownedProcess=dict(processID=pid, token=run["token"])))
+            if run.get("paused"):
+                sessions[0]["paused"] = True
+        return dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=vm, libraryPath=str(folder),
+                    savedConfiguration={"state": "present"}, complete=True, appInstanceID=app, sessions=sessions,
+                    runtimeState="observed" if sessions else "unobserved")
+    if command == "start":
+        if not run:
+            state.write_text(json.dumps(dict(token=str(uuid.uuid4()))))
+        return dict(schema="bridgevm.app-start.v2", scope="app-owned-runtime-start", vmID=vm,
+                    libraryPath=str(folder), appInstanceID=app, started=True, observation={"phase": "started"})
+    if not run:
+        sys.exit("Fixture VM is stopped")
+    control = dict(vmID=vm, scope="app-owned-runtime-control", target=target)
+    if command == "stop":
+        state.write_text("{}")
+        return dict(control, schema="bridgevm.app-stop.v2", libraryPath=str(folder),
+                    complete=True, observation={"phase": "completed"})
+    state.write_text(json.dumps(dict(run, paused=command == "pause")))
+    return dict(control, schema="bridgevm.app-pause.v1", operation=command, requested=True)
+
+
+def reply(command):
+    if command.startswith("powershell.exe -NoProfile -NonInteractive -EncodedCommand "):
+        return command, EXEC_OUTPUT  # Never interpret or execute the payload.
+    if command.startswith("INPUTCAPS "):
+        return command, ""  # Older Guest Tools: one text receipt per scalar.
+    verb, request, payload = command.split()
+    value = base64.b64decode(payload).decode()
+    if verb == "TEXTINPUT":
+        count = len(value.encode("utf-16-le"))
+    elif verb == "KEYINPUT":
+        count = (1 + value.count("+")) * (1 if value.startswith(("down:", "up:")) else 2)
+    elif verb == "POINTERINPUT":
+        action, _, rest = value.partition(":")
+        payload, _, modifiers = rest.partition(":")
+        count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
+        if action == "scrollunits":
+            count += sum(axis != "0" for axis in payload.partition("@")[0].split(","))
+        count += 2 * len(modifiers)
+    else:
+        raise ValueError(f"Unsupported fixture verb: {verb}")
+    return f"{verb} {request}", f"BVINPUT_INSERTED {request} {count}"
+
+
+class Fixture:
+    vm = VM
+
+    def __init__(self, root):
+        self.bridgevm = root / "bridgevm"
+        self.library = root / "library"
+        self.commands = []
+        (root / "pid").write_text(str(os.getpid()))
+        (root / "calls").touch()
+        self.bridgevm.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
+        self.bridgevm.chmod(0o700)
+        for name in IDS:
+            bundle = self.library / name
+            logs = bundle / "logs/hvf"
+            logs.mkdir(parents=True)
+            (bundle / "state").write_text(json.dumps({"token": "fixture-run"} if name == VM else {}))
+            (bundle / "metadata").mkdir()
+            (bundle / "metadata/hvf.ctl").touch()
+            (logs / "run.log").write_text("BVAGENT SERVICE start\n")
+            header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
+            (logs / "display.fb").write_bytes(header + bytes.fromhex("0000ff00 ff000000"))
+
+    @property
+    def calls(self):
+        return [json.loads(line) for line in (self.bridgevm.parent / "calls").read_text().splitlines()]
+
+    def serve(self, stop):
+        with ExitStack() as files:
+            channels = []
+            for name in IDS:
+                bundle = self.library / name
+                ctl = files.enter_context((bundle / "metadata/hvf.ctl").open())
+                log = files.enter_context((bundle / "logs/hvf/run.log").open("a"))
+                channels.append((ctl, log))
+            while not stop.wait(0.01):
+                for ctl, log in channels:
+                    for line in ctl:
+                        command = line.rstrip("\n")
+                        self.commands.append(command)
+                        label, output = reply(command)
+                        print(f"BVAGENT CMD {label} exit=0\n| {output}\nBVAGENT END {label}", file=log, flush=True)
+
+
+@contextmanager
+def library(temp):
+    """The caller owns temp. The first VM starts connected and the second stopped."""
+    root = temp.resolve() / "vmctl-fixture"
+    root.mkdir()
+    fixture = Fixture(root)
+    stop = threading.Event()
+    thread = threading.Thread(target=fixture.serve, args=(stop,))
+    thread.start()
+    try:
+        yield fixture
+    finally:
+        stop.set()
+        thread.join()
+
+
+if __name__ == "__main__" and Path(__file__).name == "bridgevm":
+    print(json.dumps(native(Path(__file__).resolve().parent, sys.argv[1:])))
