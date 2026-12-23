@@ -120,6 +120,27 @@ final class NativeCLISnapshotTests: XCTestCase {
         XCTAssertTrue(restored.text.contains("does not prove a Windows boot"))
     }
 
+    func testRestoreReportsWhenTheDiskWasRestoredButMemoryWasNot() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let created = NativeCLISnapshot.run(rootURL: fixture.library, id: fixture.id,
+                                            operation: .create, repoRoot: fixture.repo)
+        XCTAssertTrue(created.complete, created.unavailableReason ?? "")
+        let snapshot = URL(fileURLWithPath: try XCTUnwrap(created.snapshotPath))
+        try Data([1]).write(to: HvfLiveSnapshot.stateFile(snapshot))
+        // A synthetic sidecar, but no destination TPM directory in this bundle.
+        try Data([2]).write(to: HvfLiveSnapshot.tpmFile(snapshot))
+        let result = NativeCLISnapshot.run(rootURL: fixture.library, id: fixture.id,
+                                          operation: .restore, repoRoot: fixture.repo)
+        XCTAssertTrue(result.complete, "The disk change is committed; don't suggest retrying it.")
+        XCTAssertEqual(result.exitStatus, 0)
+        XCTAssertTrue(result.text.contains(HvfLiveSnapshot.memoryLost))
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? NSDictionary
+        XCTAssertEqual(json?["warning"] as? String, HvfLiveSnapshot.memoryLost)
+        XCTAssertNil(json?["unavailableReason"])
+        XCTAssertEqual(try fixture.invocations().map { $0.first }, ["create", "restore"])
+    }
+
     func testPendingAndUnsupportedVMsRefuseBeforeHelperDispatch() throws {
         for (backend, pending) in [("hvf-engine", true), ("fast-vz", false)] {
             let fixture = try Fixture(backend: backend, pending: pending)

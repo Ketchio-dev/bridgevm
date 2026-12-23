@@ -7,7 +7,7 @@ Each entry includes its ID, UTC date, whether it has live state, and an optional
 user label. Check `complete` before treating an empty list as no snapshots.
 Listing does not verify the snapshot files or prove the VM can resume.
 
-To create, restore or export a powered-off snapshot:
+Shut down Windows to create, restore or export from the CLI:
 
 ```sh
 bridgevm app snapshot-create dev-vm
@@ -17,9 +17,9 @@ bridgevm app snapshot-export dev-vm /Volumes/Backup/dev-vm.snapshot --json
 
 Use the exact ID from `bridgevm app list`. These commands operate only on a
 saved, installed own-HVF Windows VM. Installation-pending and unsupported VM
-entries are refused. The snapshot contains the VM's current NVMe disk and
-matching UEFI variable store as one managed pair; the VM's TPM state is not part
-of it, and a restore leaves it unchanged. Create and export both resolve
+entries are refused. CLI creation saves the VM's current NVMe disk and
+matching UEFI variable store as one managed pair, not the VM's TPM state.
+Create and export both resolve
 the selected managed generation, so an export after restore cannot silently copy
 stale logical originals. Export atomically publishes `disk.raw`, `vars.fd`, and
 `manifest.json`, whose hashes are computed from the copied files.
@@ -28,6 +28,13 @@ empty directory or a prior snapshot of exactly those files; anything else, even
 Finder metadata, is refused and left intact. Restore uses the newest snapshot
 (the app's snapshot list can restore an older one) and verifies it before
 selecting the pair. The media lease refuses an active runtime rather than waiting.
+
+If the newest snapshot was [taken in the app while Windows was running](install.md#snapshots),
+restore also tries to stage its saved memory and any accompanying volatile TPM
+state for the next start. Check the text output or the optional JSON `warning`
+field even on exit 0. If that step failed, the disk and boot settings have
+already been restored (`complete: true`), but Windows will start as after a
+power loss. Do not automatically repeat the restore.
 
 The export destination is the only media path accepted on the command line. It
 must be absolute and outside the managed VM bundle. Disk and vars paths come
