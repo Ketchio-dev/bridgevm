@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,11 @@ def clone_disk(source, disk):
         sys.exit("Expected a regular Linux raw disk file.")
     if ctypes.CDLL(None, use_errno=True).clonefile(os.fsencode(source), os.fsencode(disk), 0):
         raise OSError(ctypes.get_errno(), "Cannot clone disk; use scratch on the same APFS volume")
-    disk.chmod(0o600)  # The original can be read-only.
+    # Finder's Locked flag is inherited too. Only change the private clone.
+    flags = disk.stat().st_flags
+    if flags & stat.UF_IMMUTABLE:
+        os.chflags(disk, flags & ~stat.UF_IMMUTABLE)
+    disk.chmod(0o600)
 
 
 def venus(prefix):
@@ -43,7 +48,7 @@ def venus(prefix):
     return dict(
         BRIDGEVM_LINUX_VENUS="1", BRIDGEVM_VIRTIO_GPU_3D="1",
         BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL="venus", BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB="512",
-        DYLD_LIBRARY_PATH=lib, DYLD_FALLBACK_LIBRARY_PATH=lib,
+        DYLD_FALLBACK_LIBRARY_PATH=lib,
         VK_ICD_FILENAMES=icd, RENDER_SERVER_EXEC_PATH=server,
     )
 
@@ -104,6 +109,8 @@ def main():
     finally:
         for path in (control, display, run / "display.cursor", run / "display.fb.iosurface"):
             path.unlink(missing_ok=True)
+        if not any(run.iterdir()):
+            run.rmdir()
     if status or subprocess.run([SCRIPTS / "hvf-terminal-report.sh", "--require-system-off", log]).returncode:
         print(f"No clean Linux power-off confirmed. Check {log}.", file=sys.stderr)
         return status or 1

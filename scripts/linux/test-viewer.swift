@@ -31,11 +31,15 @@ struct ViewerTests {
         precondition(display.next() == nil) // odd sequence; the old CGImage owns its pixels
         let pixels = first.dataProvider!.data! as Data
         precondition(pixels.prefix(4) == Data([0x56, 0x34, 0x12, 0]))
+        try publish(3, width: 4, pixel: 0)
+        precondition(display.next() == nil && display.ready) // in-progress resize keeps the old image
         try publish(4, width: 4, pixel: 0)
         precondition(display.next()?.width == 4) // same inode, larger mapping
         try publish(4, width: 1, pixel: 0, replace: true)
         precondition(display.next()?.width == 1) // new inode with the same sequence
 
+        try FileManager.default.removeItem(at: file)
+        precondition(display.next() == nil && !display.ready)
         let ctl = file.appendingPathExtension("ctl")
         defer { try? FileManager.default.removeItem(at: ctl) }
         try Data("KEY enter\n".utf8).write(to: ctl)

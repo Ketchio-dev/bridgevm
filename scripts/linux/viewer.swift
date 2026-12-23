@@ -1,5 +1,5 @@
 // Build with viewer-build.sh; run: viewer <display.fb> <input.ctl>
-// Trusted HVF session files only. The probe logs input; do not type secrets.
+// Trusted HVF session files only. input.ctl holds keystrokes in plain text; do not type secrets.
 // ANSI positions, Shift/Control/Option, left/right drag and vertical wheel. Command stays on the Mac.
 // The window fits the current guest mode; resizing it does not request a guest mode change.
 import AppKit
@@ -7,7 +7,8 @@ import AppKit
 final class ViewerDisplay {
     private let path: String
     private var mapping: HvfFramebufferMapping?
-    var ready: Bool { shown != .max }
+    // A growing mapping may still be mid-write. Keep the last image and held inputs until it settles.
+    var ready: Bool { mapping != nil }
     private var shown = UInt64.max
     private var reader = HvfFramebufferFrameReader()
 

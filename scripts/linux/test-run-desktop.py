@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,13 @@ class Desktop(unittest.TestCase):
             path.touch()
         server.chmod(0o700)
         self.assertIn(f"{server} {icd}\n", self.launch(REPORT, "--venus-prefix", "."))
+
+    def test_finder_locked_source_stays_locked(self):
+        disk = self.root / "disk"
+        os.chflags(disk, stat.UF_IMMUTABLE)
+        self.addCleanup(os.chflags, disk, 0)
+        self.launch(REPORT)
+        self.assertTrue(disk.stat().st_flags & stat.UF_IMMUTABLE)
 
     def test_only_clean_guest_poweroff_succeeds(self):
         self.launch(REPORT.replace("PSCI 0x84000008 (system off)", "watchdog"), status=1)
