@@ -79,6 +79,36 @@ fn a_held_key_stays_in_the_report_until_its_up_line() {
 }
 
 #[test]
+fn linux_iso_keys_and_right_alt_reach_the_boot_keyboard() {
+    // Exercise both launcher modes without changing the environment of parallel tests.
+    const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
+    if !crate::env_flag(FLAG) {
+        for name in ["isobackslash", "isograve", "rightalt"] {
+            assert!(key_actions::parse_command(&format!("down:{name}")).is_err());
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "live_input::key_hold_tests::linux_iso_keys_and_right_alt_reach_the_boot_keyboard"])
+            .env(FLAG, "1").output().unwrap();
+        assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"), "{child:?}");
+        return;
+    }
+    let (mut platform, mut mem) = keyboard(8);
+    let mut input = controller();
+    for command in [
+        "KEY down:rightalt", "KEY down:shift", "KEY down:isobackslash", "KEY up:isobackslash",
+        "KEY up:rightalt", "KEY up:shift", "KEY down:isograve", "KEY up:isograve",
+    ] {
+        apply(&mut input, &mut platform, &mut mem, command);
+    }
+    for (i, (modifier, usage)) in [
+        (0x40, 0), (0x42, 0), (0x42, 0x64), (0x42, 0),
+        (0x02, 0), (0, 0), (0, 0x35), (0, 0),
+    ].into_iter().enumerate() {
+        assert_eq!(read_bytes(&mem, buffer(i as u64), 8), [modifier, 0, usage, 0, 0, 0, 0, 0]);
+    }
+}
+
+#[test]
 fn at_most_six_keys_are_held_and_a_seventh_is_rejected() {
     let (mut platform, mut mem) = keyboard(8);
     let mut input = controller();

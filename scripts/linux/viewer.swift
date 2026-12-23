@@ -1,8 +1,9 @@
 // Build with viewer-build.sh; run: viewer <display.fb> <input.ctl>
 // Trusted HVF session files only. input.ctl holds keystrokes in plain text; do not type secrets.
-// ANSI positions, Shift/Control/Option, left/right drag and vertical wheel. Command stays on the Mac.
+// ANSI and ISO positions, Shift/Control/Option, left/right drag and vertical wheel. Command stays on the Mac.
 // The window fits the current guest mode; resizing it does not request a guest mode change.
 import AppKit
+import Carbon.HIToolbox
 
 final class ViewerDisplay {
     private let path: String
@@ -83,8 +84,25 @@ final class ViewerInput {
 
     func modifiers(_ flags: NSEvent.ModifierFlags) {
         hold("ctrl", down: flags.contains(.control))
-        hold("alt", down: flags.contains(.option))
+        // NX_DEVICELALTKEYMASK / NX_DEVICERALTKEYMASK. Preserve left Alt
+        // when an event has only the generic Option bit; Linux decides AltGr.
+        let right = flags.contains(.option) && flags.rawValue & 0x40 != 0
+        hold("alt", down: flags.contains(.option) && (!right || flags.rawValue & 0x20 != 0))
+        hold("rightalt", down: right)
         hold("shift", down: flags.contains(.shift))
+    }
+
+    func key(_ event: NSEvent, down: Bool) {
+        let code = event.keyCode
+        // Apple's ISO USB mapping swaps the keys below Escape and beside
+        // left Shift. Use this event's keyboard, never the selected language.
+        if code == 0x0a || code == 0x32,
+           let type = event.cgEvent?.getIntegerValueField(.keyboardEventKeyboardType),
+           let id = Int16(exactly: type), KBGetLayoutType(id) == kKeyboardISO {
+            hold(code == 0x0a ? "isograve" : "isobackslash", down: down)
+        } else {
+            key(code, down: down)
+        }
     }
 
     func key(_ code: UInt16, down: Bool) {
@@ -213,9 +231,9 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
     override func keyDown(with event: NSEvent) {
         guard focused, image != nil, !event.modifierFlags.contains(.command) else { return }
         input.modifiers(event.modifierFlags)
-        input.key(event.keyCode, down: true)
+        input.key(event, down: true)
     }
-    override func keyUp(with event: NSEvent) { input.key(event.keyCode, down: false) }
+    override func keyUp(with event: NSEvent) { input.key(event, down: false) }
 
     private func releaseFocus() {
         input?.releaseAll()

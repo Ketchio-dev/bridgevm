@@ -73,6 +73,7 @@ PowerShell, keyboard input or shutdown.
 
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
+| `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
 | `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume a pause; start a suspended VM. |
 | `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
@@ -80,6 +81,7 @@ PowerShell, keyboard input or shutdown.
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
+| `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
 | `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
@@ -104,6 +106,22 @@ Requires current Guest Tools and one active primary display. After an
 unconfirmed input, a size or VM process change, or a detected guest restart,
 take a new screenshot. Content can change even within one VM run. Check the
 result before taking another action.
+
+For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
+a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed
+app ID. Check that its window is in the foreground and fully inside the
+primary display. Capture just its bounds. Before each click, check the
+window ID, process, focus and bounds again. Use the latest crop to find
+the button, then verify each result in a new crop. Stop if anything is
+ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
+including anything covering that rectangle, not a private view of an app.
+
+With `--vm dev-vm --allow network`, request `bridgevm_set_network` with
+`{"vm":"dev-vm","networkEnabled":false}`. Only `complete: true` confirms the saved
+choice. After an uncertain reply read `bridgevm_settings`; an omitted network
+preference defaults to on. Giving a client this permission lets it **enable** network
+access too, including previously saved loopback port forwards. Turning networking
+off does not disable clipboard or folder sharing.
 
 For example, with `--vm dev-vm --allow resources`, call `bridgevm_set_resources`
 with `{"vm":"dev-vm","cpuCount":4,"memoryMiB":6144}`. Only `complete: true` confirms the
@@ -134,7 +152,7 @@ and replies may remain in guest or host logs. Keep client confirmations enabled.
 An error, cancellation or lost reply does not undo guest work. Check status or the
 app's snapshot list before trying again; never automatically replay a write.
 `requested: true` is acceptance, not completion. Status and other host observations
-can run while a command is in progress. `bridgevm_apps` and `bridgevm_windows`
+can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows` and `bridgevm_input_capabilities`
 use the guest command channel and are refused while it is busy. For long operations, allow up to 225 seconds
 for shutdown or 30 minutes for a snapshot, plus cleanup. For installation, disk
 import or restoring the newest snapshot, use the native CLI or app directly.
