@@ -32,6 +32,12 @@ extension NativeCLI {
       JSON schema: bridgevm.app-set-resources.v1. Exit 0 confirms the requested
       values, 1 means refused or unconfirmed, 2 means invalid input.
 
+    set-network ID --network on|off
+      Ask the open app to turn networking on or off for a shut-down Windows VM.
+      The setting applies at the next start. An unset network option means on.
+      JSON schema: bridgevm.app-set-network.v1. Exit 0 confirms the requested
+      setting, 1 means refused or unconfirmed, 2 means invalid input.
+
     Readiness runs the app's start checks without opening Keychain or starting
     Windows. Unexamined recovery records are reported without changing them.
     Readiness JSON schema: bridgevm.app-readiness.v1.

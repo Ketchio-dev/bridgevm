@@ -36,9 +36,9 @@ final class NativeCLISetResourcesTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: expected).write(to: file)
         let before = try Data(contentsOf: file)
         let root = f.root, id = saved.slug
-        func command(_ memory: Int = 2048) async -> NativeCLISetResources {
+        func command(_ memory: Int = 2048) async -> NativeCLISetPreference {
             await Task.detached {
-                NativeCLISetResources.run(rootURL: root, id: id, cpuCount: 1, memoryMiB: memory)
+                NativeCLISetPreference.run(rootURL: root, id: id, cpuCount: 1, memoryMiB: memory)
             }.value
         }
         let unavailable = await command()
@@ -58,20 +58,20 @@ final class NativeCLISetResourcesTests: XCTestCase {
         }
         // Bypass the CLI parser, not the owner's checks. No mutation on a stale request or host limit.
         let digest = try NativeRuntimeConfigurationIdentity.digest(config: saved)
-        func send(cpu: Int, expectedDigest: String) async throws -> NativeRuntimeResourcesResponse.Outcome {
-            let request = NativeRuntimeResourcesRequest(schema: NativeRuntimeResourcesRequest.schemaID,
+        func send(cpu: Int, expectedDigest: String) async throws -> NativeRuntimeSettingsResponse.Outcome {
+            let request = NativeRuntimeSettingsRequest(schema: .resources,
                 requestID: UUID().uuidString, library: library.identity, appInstanceID: instance, vmID: id,
-                savedDigest: expectedDigest, cpuCount: cpu, memoryMiB: 4096)
+                savedDigest: expectedDigest, cpuCount: cpu, memoryMiB: 4096, networkEnabled: nil)
             return try await Task.detached {
                 try NativeRuntimeClientExchange.perform(rootURL: root, identity: request.library,
                     bytes: NativeRuntimeCodec.encode(request)) {
-                    try JSONDecoder().decode(NativeRuntimeResourcesResponse.self, from: $0).outcome
+                    try JSONDecoder().decode(NativeRuntimeSettingsResponse.self, from: $0).outcome
                 }
             }.value
         }
         // On a three-core runner activeProcessorCount + 1 is the existing default (4),
         // which is allowed to remain unchanged even when above the host's Create limit.
-        let tooMany = max(saved.hvfCPUs, NativeRuntimeResourcesRequest.cpuLimit) + 1
+        let tooMany = max(saved.hvfCPUs, NativeRuntimeSettingsRequest.cpuLimit) + 1
         let excessive = try await send(cpu: tooMany, expectedDigest: digest)
         XCTAssertEqual(excessive, .hostResourceLimit)
         XCTAssertEqual(try Data(contentsOf: file), before)
