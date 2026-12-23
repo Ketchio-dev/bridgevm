@@ -530,6 +530,12 @@ pub(crate) fn fence_ring_allowed(ring_idx: u8, capset: u32) -> bool {
         || (capset == VIRTIO_GPU_CAPSET_VENUS && ring_idx == 1)
 }
 
+/// Contexts that vrend draws in its own host GL contexts, on the renderer
+/// thread. Venus and Neptune run in the render server.
+pub(crate) fn is_virgl_capset(capset: u32) -> bool {
+    matches!(capset, VIRTIO_GPU_CAPSET_VIRGL | VIRTIO_GPU_CAPSET_VIRGL2)
+}
+
 #[repr(C)]
 pub struct virgl_renderer_resource_create_blob_args {
     pub res_handle: u32,
@@ -727,6 +733,9 @@ pub struct VenusBackend {
     /// Fixed after renderer init; both capset_count and capset_info read it.
     pub(crate) capsets: Vec<CapsetInfo>,
     pub(crate) contexts: Vec<u32>,
+    /// Capsets of the contexts whose fences need more than ring 0's default:
+    /// VirGL, Neptune and Linux Venus. A context missing here gets no special
+    /// treatment.
     pub(crate) fence_capsets: BTreeMap<u32, u32>,
     pub(crate) outstanding_fences: BTreeMap<u32, usize>,
     pub(crate) mapped_resources: BTreeMap<u32, VenusMappedResource>,

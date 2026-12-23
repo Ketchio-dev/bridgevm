@@ -1,5 +1,6 @@
 use super::*;
-use crate::virtio_gpu_3d::CapsetInfo;
+use crate::virtio_gpu_3d::{CapsetInfo, Create3dArgs, VirtioGpu3dBackend};
+use std::time::{Duration, Instant};
 
 /// Capset (max_version, max_size) as a renderer reports it.
 fn renderer(table: &[(u32, u32, u32)]) -> impl FnMut(u32) -> (u32, u32) + '_ {
@@ -158,6 +159,91 @@ fn only_neptune_contexts_fence_on_event_rings() {
             !fence_ring_allowed(ring, VIRTIO_GPU_CAPSET_NEPTUNE),
             "ring {ring}"
         );
+    }
+}
+
+#[test]
+fn only_virgl_contexts_are_made_current_for_their_fence() {
+    for capset in [VIRTIO_GPU_CAPSET_VIRGL, VIRTIO_GPU_CAPSET_VIRGL2] {
+        assert!(is_virgl_capset(capset));
+        // Recording the capset leaves the ring policy as it was without one.
+        for ring in 0..=u8::MAX {
+            assert_eq!(
+                fence_ring_allowed(ring, capset),
+                fence_ring_allowed(ring, 0),
+                "capset {capset} ring {ring}"
+            );
+        }
+    }
+    for capset in [0, VIRTIO_GPU_CAPSET_VENUS, VIRTIO_GPU_CAPSET_NEPTUNE, 3, 5] {
+        assert!(!is_virgl_capset(capset), "capset {capset}");
+    }
+}
+
+/// Draws in a real VirGL context and reads it back the way scanout does. A
+/// renderer poll between the submit and its fence used to leave the drawing
+/// unflushed, so the read returned the old pixels.
+#[test]
+#[ignore = "needs a Mac GPU and the pinned 3D host stack; run with --ignored"]
+fn a_virgl_fence_after_a_poll_covers_the_submitted_drawing() {
+    const SIZE: u32 = 64;
+    const SURFACE: u32 = 100;
+    // virgl_protocol.h: command | object << 8 | dwords << 16.
+    let create_surface = |resource| [1 | 8 << 8 | 5 << 16, SURFACE, resource, 2, 0, 0];
+    let set_framebuffer = [5 | 3 << 16, 1, 0, SURFACE];
+    let clear = |green: bool| {
+        let (r, g) = if green { (0.0, 1.0) } else { (1.0, 0.0) };
+        let [r, g, a] = [r, g, 1.0f32].map(f32::to_bits);
+        [7 | 8 << 16, 1 << 2, r, g, 0, a, 0, 0, 0]
+    };
+    let bytes = |words: &[u32]| -> Vec<u8> { words.iter().flat_map(|w| w.to_le_bytes()).collect() };
+
+    let mut backend = VenusBackend::new().unwrap();
+    for (ctx, capset) in [(2, VIRTIO_GPU_CAPSET_VIRGL), (3, VIRTIO_GPU_CAPSET_VIRGL2)] {
+        let resource = 10 + ctx;
+        assert!(backend.ctx_create(ctx, capset, b"test"));
+        // A 2D B8G8R8X8 render target that can be a scanout, as Mesa makes it.
+        assert!(backend.create_3d(Create3dArgs {
+            resource_id: resource,
+            target: 2,
+            format: 2,
+            bind: 0x14000a,
+            width: SIZE,
+            height: SIZE,
+            depth: 1,
+            array_size: 1,
+            last_level: 0,
+            nr_samples: 0,
+            flags: 1,
+        }));
+        backend.ctx_attach_resource(ctx, resource);
+        let setup = [&create_surface(resource)[..], &set_framebuffer].concat();
+        assert!(backend.submit_3d(ctx, &bytes(&setup)).accepted);
+
+        let mut frame = vec![0; (SIZE * SIZE * 4) as usize];
+        for fence in 1..=20 {
+            let green = fence % 2 == 0;
+            assert!(backend.submit_3d(ctx, &bytes(&clear(green))).accepted);
+            backend.poll_fences();
+            assert!(backend.create_fence(ctx, 0, fence));
+            assert!(backend.scanout_read(resource, SIZE, SIZE, &mut frame));
+            let want: [u8; 3] = if green { [0, 255, 0] } else { [0, 0, 255] };
+            assert!(
+                frame.chunks_exact(4).all(|bgrx| bgrx[..3] == want),
+                "capset {capset} frame {fence}: {:?}, not {want:?}",
+                &frame[..3]
+            );
+        }
+        // The fences still retire.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while backend.outstanding_fences[&ctx] != 0 {
+            assert!(Instant::now() < deadline, "a VirGL fence never retired");
+            backend.poll_fences();
+            backend.drain_completed_fences();
+        }
+        backend.destroy_resource(resource);
+        backend.ctx_destroy(ctx);
+        assert!(!backend.fence_capsets.contains_key(&ctx));
     }
 }
 
