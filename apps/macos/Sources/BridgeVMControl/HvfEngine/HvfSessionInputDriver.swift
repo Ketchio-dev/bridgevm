@@ -106,12 +106,16 @@ final class HvfSessionInputDriver {
         return true
     }
 
+    /// Only cleanup remains after a target change or failed request. One cancelled event can leave several
+    /// releases, so replace the old count instead of just lowering it. Pause leaves even a zero for the next poll.
+    private func waitForCleanup() {
+        for index in afterInput.indices { afterInput[index].ahead = router.count }
+    }
+
     func cancelTarget(beforePause send: ((String) -> Bool)? = nil) {
         textInputGeneration = UUID()
         let cancelled = router.cancelTarget(now: now())
-        // Only cleanup releases remain. Every window verb now waits behind all of them, or at zero until
-        // the next poll: Pause sends only releases, and a newer focus can arrive before that poll.
-        for index in afterInput.indices { afterInput[index].ahead = router.count }
+        waitForCleanup()
         onUpdate?(cancelled); reportPollUpdate(cancelled)
         startPumpIfNeeded()
         if let send {
@@ -143,6 +147,7 @@ final class HvfSessionInputDriver {
             update = router.poll(binding: binding, serviceReady: serviceReady, lines: [], now: now(),
                                  legacyPending: legacyPending, send: send)
         }
+        if case .cancelled = update, router.failure == .requestFailed { waitForCleanup() }
         onUpdate?(update)
         if invalidatesTextInputTarget(previous: previous, lines: lines) { textInputGeneration = UUID() }
         reportPollUpdate(update, previous: previous)
