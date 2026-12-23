@@ -41,8 +41,10 @@ For a different installation or library, append `--bridgevm` and the absolute
 path to the paired CLI, or `--library` and the absolute library path to `args`.
 They are startup options, never arguments chosen by the model. Without `--vm`,
 read-only tools can see **all** VM names and IDs in that library. Repeat `--vm`
-for multiple IDs. The selection follows the ID, not a permanent disk identity;
-review it if you replace a VM or move the library.
+for multiple IDs. The server normalizes configured IDs to Unicode NFC. Tool
+calls must use the exact spelling returned by `bridgevm_list`. The selection
+follows the ID, not a permanent disk identity; review it if you replace a VM
+or move the library.
 
 Try: **“List the permitted VMs, check whether dev-vm can start and tell me whether
 Guest Tools is ready. Don't change anything.”**

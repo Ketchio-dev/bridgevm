@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -201,6 +202,22 @@ else:
             async with asyncio.timeout(5):
                 while not (root / "cancelled").is_file():
                     await asyncio.sleep(.02)
+
+    async def test_configured_ids_use_the_native_list_spelling_but_calls_must_be_exact(self):
+        decomposed = unicodedata.normalize("NFD", self.vm)
+        fullwidth = self.vm.replace("vm", "ｖｍ")
+        async with self.client("--vm", decomposed, "--vm", self.vm, "--vm", fullwidth) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(tools["bridgevm_settings"].input_schema["properties"]["vm"]["enum"], [self.vm, fullwidth])
+        async with self.client("--vm", decomposed) as client:
+            for wrong in (decomposed, self.vm.upper(), fullwidth):
+                refused = await self.call(client, "settings", vm=wrong, error=True)
+                self.assertIn("Invalid arguments or VM ID", refused["error"])
+            self.assertEqual(self.fixture.calls, [])
+            records = (await self.call(client, "list"))["records"]
+            self.assertEqual([r["id"] for r in records], [self.vm])
+            saved = await self.call(client, "settings", vm=records[0]["id"])
+            self.assertEqual(saved["vmID"], self.vm)
 
     async def test_scoped_runtime_and_guest_round_trip(self):
         async with self.client("--vm", self.vm, "--allow", "lifecycle", "--allow", "input",
