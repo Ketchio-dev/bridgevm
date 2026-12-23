@@ -88,6 +88,10 @@ In **Settings**, press **⌘F** and type a setting such as **RAM**, **clipboard*
 or **port forwarding**. The form scrolls to the first matching section. Choose
 another match above the form, or clear the search to see the usual shortcuts.
 
+With Windows shut down, **Settings › Hardware** shows this Mac’s memory and CPU count.
+Choose **Use Defaults** to reset just the VM’s memory and CPUs to the values for a
+new VM on this Mac. The change applies at the next start.
+
 To rename a saved Windows VM, shut down Windows, open **Settings**, edit
 **VM name** under **General**, and click **Done**. The VM keeps its disk,
 snapshots and TPM identity.

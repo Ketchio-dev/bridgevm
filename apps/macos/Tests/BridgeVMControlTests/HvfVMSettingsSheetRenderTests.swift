@@ -8,6 +8,7 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
     func testSearchFindsSectionsBySettingAndKeepsShortcutsAvailable() async throws {
         typealias Destination = HvfVMSettingsSheet.Destination
         XCTAssertEqual(Destination.matches(" RAM "), [.hardware])
+        XCTAssertEqual(Destination.matches("Use Defaults"), [.hardware])
         XCTAssertTrue(Destination.matches("3D").isEmpty)
         XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics"), [.display])
         XCTAssertEqual(Destination.matches("Install Display Driver"), [.display])

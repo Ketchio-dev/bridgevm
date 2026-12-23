@@ -36,6 +36,38 @@ final class HvfResourcePreferenceSaveTests: XCTestCase {
         XCTAssertEqual(session.config.libraryContext?.config.memMiB, 8192)
     }
 
+    func testUseDefaultsSavesOnlyMemoryAndCPUsForTheNextStart() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.memMiB = 2048
+        saved.cpuCount = 2
+        saved.networkEnabled = false
+        fixture.save(saved)
+        let original = try Data(contentsOf: fixture.registration(saved))
+        let library = fixture.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        var ram = saved.hvfRAMMiB, cpus = saved.hvfCPUs
+        let setting = HvfResourceSetting(session: session,
+            ramMiB: Binding(get: { ram }, set: { ram = $0 }), cpus: Binding(get: { cpus }, set: { cpus = $0 }))
+        let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
+        try FileManager.default.createDirectory(at: state.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("state".utf8).write(to: state)
+        XCTAssertFalse(setting.canUseDefaults)
+        setting.useDefaults()
+        XCTAssertEqual(try Data(contentsOf: fixture.registration(saved)), original)
+        try FileManager.default.removeItem(at: state)
+        XCTAssertTrue(setting.canUseDefaults)
+        setting.useDefaults()
+        XCTAssertFalse(setting.canUseDefaults)
+        XCTAssertEqual(ram, CreateVMMemoryOptions.current.recommendedMiB)
+        XCTAssertEqual(cpus, 4)
+        let launch = try dashboardLaunch(library, saved)
+        XCTAssertEqual(launch.ramMiB, CreateVMMemoryOptions.current.recommendedMiB)
+        XCTAssertEqual(launch.smpCpus, 4)
+        XCTAssertEqual(lines(try Data(contentsOf: fixture.registration(saved))), lines(original))
+    }
+
     func testAStepperChangeIsSavedAndTheDashboardStartUsesIt() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

@@ -21,7 +21,7 @@ struct CreateVMSheet: View {
     /// Cancelled when the sheet closes, which stops the download.
     @State private var driverFetch: Task<Void, Never>?
     @State var ramMiB = CreateVMMemoryOptions.current.recommendedMiB
-    @State var cpuCount = 4
+    @State var cpuCount = VMResourceLimits.defaultCPU
     var working: Bool { library.preparingNewVM }
     @State var error = ""
     @State var creationFailureCode = ""
