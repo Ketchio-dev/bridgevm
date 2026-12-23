@@ -68,9 +68,13 @@ jobs:
           rust_build=false
           printf '%s\n' "$files" | grep -qE '\.rs$|^(crates|runners|tools)/|(^|/)(Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.?clippy\.toml)$|(^|/)\.cargo/|^\.github/workflows/ci\.yml$' && rust_build=true
           printf '%s\n' "$files" | grep -qxE 'apps/macos/Sources/BridgeVMControl/HvfEngine/(BvAgentEvent|HvfClipboardPaste|HvfLegacyInputActivity)\.swift|apps/macos/Sources/BridgeVMControl/WindowsTimeZones\.swift|capabilities/windows-hvf\.json|scripts/win-assets/bvagent\.ps1' && rust_build=true
-          # The macOS host contracts run with `rust`: every file the suites
-          # read is a `rust` input.
-          host_contracts=$rust
+          # The standalone VM automation scripts and their fixtures are exercised by
+          # host-python-contracts.yml, not the Swift or macOS host suites. Keep the
+          # Rust test decision above intact. Any other native input still counts.
+          automation='^(scripts/(vmctl|vmctl_frame|vmctl_windows|bridgevm_mcp)|tests/integration/(vmctl_fixture|vmctl-test|vmctl-windows-test|vmctl-fixture-test|bridgevm-mcp-test))\.py$'
+          files=$(printf '%s\n' "$files" | grep -vE "$automation" || true)
+          native=$(printf '%s\n' "$other" | grep -vE "$automation" || true)
+          host_contracts=false; [ -n "$native$ci" ] && host_contracts=true
           swift=false
           printf '%s\n' "$files" | grep -qE '^(apps/|packaging/|tests/integration/|tests/fixtures/owned-runtime-v1/|install\.sh$|\.github/workflows/ci\.yml$)|^scripts/[^p]|^scripts/p[^e]' && swift=true
           # The app job also builds and runs Rust: the test helpers (hvf-runner,

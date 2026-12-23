@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), setNetwork(String, enabled: Bool), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -15,6 +15,7 @@ struct NativeCLIOptions: Equatable {
         var json = false
         var help = false
         var resources: [String: Int] = [:]
+        var network: Bool?
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
@@ -35,6 +36,12 @@ struct NativeCLIOptions: Equatable {
                 }
                 resources[argument] = value
                 index += 1
+            case "--network":
+                guard network == nil, index + 1 < arguments.count, ["on", "off"].contains(arguments[index + 1]) else {
+                    throw NativeCLIError.invalid("--network requires on or off and may appear only once.")
+                }
+                index += 1
+                network = arguments[index] == "on"
             case "--json":
                 guard !json else { throw NativeCLIError.invalid("--json may appear only once.") }
                 json = true
@@ -47,10 +54,16 @@ struct NativeCLIOptions: Equatable {
             }
             index += 1
         }
+        if help, positionals.first == "set-resources" || positionals.first == "set-network" {
+            return Self(command: .list, libraryRoot: library ?? defaultLibrary, json: json, showHelp: true)
+        }
+        if positionals.first == "set-network" || network != nil {
+            guard positionals.count == 2, positionals[0] == "set-network", NativeLibraryReader.isCanonicalID(positionals[1]),
+                  resources.isEmpty, let network else { throw NativeCLIError.invalid("Expected set-network ID --network on|off.") }
+            return Self(command: .setNetwork(positionals[1], enabled: network),
+                        libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
+        }
         if positionals.first == "set-resources" || !resources.isEmpty {
-            if positionals.first == "set-resources", help {
-                return Self(command: .list, libraryRoot: library ?? defaultLibrary, json: json, showHelp: true)
-            }
             guard positionals.count == 2, positionals[0] == "set-resources", NativeLibraryReader.isCanonicalID(positionals[1]),
                   let cpus = resources["--cpus"], let memory = resources["--memory-mib"] else {
                 throw NativeCLIError.invalid("Expected set-resources ID --cpus N --memory-mib N.")

@@ -1,29 +1,47 @@
 import Foundation
 
-extension NativeRuntimeResourcesRequest {
+extension NativeRuntimeSettingsRequest {
     static var cpuLimit: Int {
         min(HvfEngineConfig.supportedCPURange.upperBound, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
     }
 
     /// Only new values must match Create. Settings can save intermediate memory steps,
     /// and a VM moved from another Mac may already exceed this host's CPU limit.
-    func supported(keeping saved: VMConfig) -> Bool {
-        (cpuCount == saved.hvfCPUs || (1...Self.cpuLimit).contains(cpuCount))
+    static func supported(cpuCount: Int, memoryMiB: Int, keeping saved: VMConfig) -> Bool {
+        (cpuCount == saved.hvfCPUs || (1...cpuLimit).contains(cpuCount))
             && (memoryMiB == saved.hvfRAMMiB || CreateVMMemoryOptions.current.choicesMiB.contains(memoryMiB))
     }
 }
 
 extension LibraryModel {
-    /// On the owner's main actor, with the same session, save and UI rebind as the Settings steppers.
-    func setResources(_ request: NativeRuntimeResourcesRequest, context: NativeRuntimeRequestContext,
-                      validateOwner: () throws -> Void) -> NativeRuntimeResourcesResponse.Outcome {
+    /// On the owner's main actor, with the same session, save and UI rebind as Settings.
+    func setPreference(_ request: NativeRuntimeSettingsRequest, context: NativeRuntimeRequestContext,
+                       validateOwner: () throws -> Void) throws -> NativeRuntimeSettingsResponse.Outcome {
         let matches = vms.filter { $0.slug == request.vmID }
         guard matches.count == 1, let saved = matches.first,
               (try? NativeRuntimeConfigurationIdentity.digest(config: saved)) == request.savedDigest,
               VMLibrary.isCurrentRegistration(saved, rootURL: rootURL),
               !VMRelocationJournal.isPending(saved, rootURL: rootURL) else { return .configurationChanged }
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
-        guard request.supported(keeping: saved) else { return .hostResourceLimit }
+        let unchanged: Bool
+        let apply: (HvfEngineSession, HvfEngineSession.RegistrationPublish) -> Bool
+        switch (request.schema, request.cpuCount, request.memoryMiB, request.networkEnabled) {
+        case let (.resources, cpus?, memory?, nil):
+            guard NativeRuntimeSettingsRequest.supported(cpuCount: cpus, memoryMiB: memory, keeping: saved)
+            else { return .hostResourceLimit }
+            unchanged = saved.hvfCPUs == cpus && saved.hvfRAMMiB == memory
+            apply = { session, publish in
+                let result = session.applyResources(memMiB: memory, cpus: cpus, publish: publish)
+                return result.message == nil && result.memMiB == memory && result.cpus == cpus
+            }
+        case let (.network, nil, nil, enabled?):
+            unchanged = (saved.networkEnabled ?? true) == enabled
+            apply = { session, publish in
+                let result = session.applyNetworkToggle(enabled, publish: publish)
+                return result.message == nil && result.isOn == enabled && session.config.virtioNet == enabled
+            }
+        default: throw NativeRuntimeError.invalidMessage
+        }
         guard libraryActionRefusal(for: saved) == nil,
               !HvfWindowsInstallTransactionResidue.isPresent(saved, rootURL: rootURL),
               let session = hvfRuntimeDetailSession(for: saved), session.libraryPreferencesEditable,
@@ -34,14 +52,14 @@ extension LibraryModel {
             path.hasPrefix("/") && HvfWindowsSnapshotCommand.regularFile(URL(fileURLWithPath: path))
         }) else { return .mediaUnavailable }
         guard !Shell.isDiskHelperRunning(matching: media.disk) else { return .busy }
-        // applyResources skips the disk-process check on an effective no-op. Never report success
+        // Settings skips the disk-process check on an effective no-op. Never report success
         // for a VM another process is running, even when the request would not write anything.
-        if saved.hvfCPUs == request.cpuCount && saved.hvfRAMMiB == request.memoryMiB {
+        if unchanged {
             guard !session.processIsRunning(media.disk) else { return .busy }
             return VMLibrary.isCurrentRegistration(saved, rootURL: rootURL) ? .unchanged : .configurationChanged
         }
         var published = false
-        let result = session.applyResources(memMiB: request.memoryMiB, cpus: request.cpuCount) { data, url in
+        let confirmed = apply(session) { data, url in
             do {
                 guard !session.isSuspended, VMLibrary.isCurrentRegistration(saved, rootURL: rootURL) else {
                     return .notPublished(NativeRuntimeError.snapshotUnavailable)
@@ -55,8 +73,7 @@ extension LibraryModel {
             } catch { return .notPublished(error) }
         }
         guard published else { return .saveRefused }
-        guard result.message == nil, result.memMiB == request.memoryMiB, result.cpus == request.cpuCount,
-              session.config.libraryContext?.config == vms.first(where: { $0.slug == request.vmID }) else {
+        guard confirmed, session.config.libraryContext?.config == vms.first(where: { $0.slug == request.vmID }) else {
             return .unconfirmed
         }
         return .saved
