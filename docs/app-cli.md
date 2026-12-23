@@ -90,6 +90,20 @@ clipboard, microphone and disk-write preferences before starting a run. A missin
 optional value is not a saved `false`. These preferences do not say which settings
 a running VM applied or whether the guest supports them.
 
+To change both values, shut down Windows and keep the app open on the same library:
+
+```sh
+bridgevm app set-resources dev-vm --cpus 4 --memory-mib 6144 --json
+```
+
+For each value, keep its current setting or choose a value offered in Create
+on this Mac. This uses the same save path as Settings and does not start, stop or resume the VM. Suspended VMs
+must be resumed and shut down first. The `bridgevm.app-set-resources.v1`
+report identifies the VM and the **requested** `cpuCount` and `memoryMiB`, not
+running resources. On success `complete` is true; `changed: false` means the
+values already applied (implicit defaults can remain absent). If the result
+is uncertain, `changed` can be absent. Read `settings` before trying again.
+
 `readiness` uses `bridgevm.app-readiness.v1` and checks launch inputs without
 starting a VM. Release capability limitations remain separate from these launch
 prerequisites. A ready result does not prove a guest boot or close a release gate.

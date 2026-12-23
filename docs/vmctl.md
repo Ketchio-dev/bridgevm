@@ -23,6 +23,9 @@ python3 scripts/vmctl.py list --json
 python3 scripts/vmctl.py settings MY_VM --json  # Saved preferences, not live state
 python3 scripts/vmctl.py snapshot-list MY_VM --json  # Inventory, not a restore check
 
+# Optional: with the app open and Windows shut down (not suspended), save both settings.
+python3 scripts/vmctl.py set-resources MY_VM --cpus 4 --memory-mib 6144 --json
+
 # Send PowerShell only if start and wait-guest both succeed.
 python3 scripts/vmctl.py start MY_VM --json &&
   python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM &&
@@ -116,10 +119,12 @@ The two requests share the reply deadline. A successful result includes
 `requested: true`: Guest Tools accepted the request, **not** proof that the
 app opened or became active. `requested: false` means no request was sent or
 Windows reported a refusal or failure. `requested: null` means the result is
-unknown and the app could still open. Only the list request has a unique request ID.
-Avoid overlapping launches of the same app: their replies use the same
-label. A missing confirmation does not rule out a launch. Check Windows
-before retrying; `vmctl` never repeats the launch automatically.
+unknown and the app could still open. Check Windows before retrying.
+
+Each list and launch has its own request ID, even for overlapping launches
+of the same app. Older BridgeVM relays pass the launch ID through to
+Guest Tools, which refuses the request. Use a matching BridgeVM build;
+`vmctl` never retries the launch without its ID.
 
 To check which windows Guest Tools reports, run
 

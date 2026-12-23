@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -14,6 +14,7 @@ struct NativeCLIOptions: Equatable {
         var library: URL?
         var json = false
         var help = false
+        var resources: [String: Int] = [:]
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
@@ -28,6 +29,12 @@ struct NativeCLIOptions: Equatable {
                     throw NativeCLIError.invalid("--library requires an absolute path without '..'.")
                 }
                 library = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            case "--cpus", "--memory-mib":
+                guard resources[argument] == nil, index + 1 < arguments.count, let value = Int(arguments[index + 1]) else {
+                    throw NativeCLIError.invalid("\(argument) requires one integer and may appear only once.")
+                }
+                resources[argument] = value
+                index += 1
             case "--json":
                 guard !json else { throw NativeCLIError.invalid("--json may appear only once.") }
                 json = true
@@ -39,6 +46,17 @@ struct NativeCLIOptions: Equatable {
                 positionals.append(argument)
             }
             index += 1
+        }
+        if positionals.first == "set-resources" || !resources.isEmpty {
+            if positionals.first == "set-resources", help {
+                return Self(command: .list, libraryRoot: library ?? defaultLibrary, json: json, showHelp: true)
+            }
+            guard positionals.count == 2, positionals[0] == "set-resources", NativeLibraryReader.isCanonicalID(positionals[1]),
+                  let cpus = resources["--cpus"], let memory = resources["--memory-mib"] else {
+                throw NativeCLIError.invalid("Expected set-resources ID --cpus N --memory-mib N.")
+            }
+            return Self(command: .setResources(positionals[1], cpuCount: cpus, memoryMiB: memory),
+                        libraryRoot: library ?? defaultLibrary, json: json, showHelp: help)
         }
         return Self(command: try Command.parse(positionals: positionals, help: help), libraryRoot: library ?? defaultLibrary, json: json, showHelp: help || arguments.isEmpty)
     }
