@@ -30,7 +30,7 @@ const SLOT_DWORD2: u32 = 0x99aa_bbcc;
 const EP0_DWORD1: u32 = (3 << 1) | (4 << 3) | (64 << 16);
 
 #[test]
-fn address_device_command_with_bsr_keeps_slot_default_and_ep0_not_running() {
+fn address_device_command_with_bsr_keeps_slot_default_and_runs_ep0() {
     // Given: Address Device BSR names a slot-1 input context and output context.
     let mut xhci = XhciController::new();
     let mut mem = TestRam::new(0x9000);
@@ -56,7 +56,7 @@ fn address_device_command_with_bsr_keeps_slot_default_and_ep0_not_running() {
     // When: the guest rings host-controller doorbell 0 for Address Device with BSR set.
     assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
 
-    // Then: BSR copies context data without publishing an addressed/running EP0 slot.
+    // Then: BSR copies context data, leaves the slot unaddressed and starts EP0.
     assert_eq!(
         mem.read_u32(OUTPUT_CONTEXT + SLOT_CONTEXT_DWORD0),
         SLOT_DWORD0
@@ -73,7 +73,7 @@ fn address_device_command_with_bsr_keeps_slot_default_and_ep0_not_running() {
         mem.read_u32(OUTPUT_CONTEXT + SLOT_CONTEXT_DWORD3) & SLOT_STATE_MASK,
         SLOT_STATE_DEFAULT
     );
-    assert_ne!(
+    assert_eq!(
         mem.read_u32(OUTPUT_CONTEXT + EP0_OUTPUT_CONTEXT_OFFSET + EP_CONTEXT_DWORD0_OFFSET)
             & EP_STATE_MASK,
         EP_STATE_RUNNING

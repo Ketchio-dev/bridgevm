@@ -1,8 +1,10 @@
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
+    interrupt_in::MAX_LINK_TRBS_PER_DOORBELL,
     interrupt_trb::{
-        read_transfer_trb, trb_type, TRB_CYCLE, TRB_SIZE_BYTES, TRB_TYPE_LINK, TRB_TYPE_NORMAL,
+        is_plain_ioc_normal, read_transfer_trb, trb_type, LINK_TRB_POINTER_MASK, TRB_CYCLE,
+        TRB_SIZE_BYTES, TRB_TYPE_LINK, TRB_TYPE_NORMAL,
     },
     trace, XhciController,
 };
@@ -41,6 +43,21 @@ pub(super) enum Dci3RearmResult {
     Refused(&'static str),
 }
 
+/// Whether the first TRB of the ring at `gpa` that is not a Link TRB is a plain
+/// IOC Normal one.
+pub(super) fn starts_with_plain_ioc_normal(mem: &dyn GuestMemoryMut, mut gpa: u64) -> bool {
+    for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
+        let Some(trb) = read_transfer_trb(mem, gpa) else {
+            return false;
+        };
+        if trb_type(trb.control) != TRB_TYPE_LINK {
+            return is_plain_ioc_normal(&trb);
+        }
+        gpa = trb.parameter & LINK_TRB_POINTER_MASK;
+    }
+    false
+}
+
 impl XhciController {
     pub(super) fn rearm_slot1_dci3_to_ring_base_if_queued(
         &mut self,
@@ -52,6 +69,9 @@ impl XhciController {
         }
         if self.slot1_dci3_ring_base == 0 {
             return Dci3RearmResult::Refused("rearm_refused_no_dci3_endpoint");
+        }
+        if starts_with_plain_ioc_normal(mem, self.slot1_dci3_ring_base) {
+            return Dci3RearmResult::Refused("rearm_refused_forward_only_ring");
         }
         let wrapped_base_rearm = matches!(rearm_policy, Dci3RearmPolicy::ReusableQueueDrain)
             && self.slot1_dci3_dequeue == self.slot1_dci3_ring_base

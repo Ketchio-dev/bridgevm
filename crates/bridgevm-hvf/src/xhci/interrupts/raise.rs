@@ -19,7 +19,7 @@ impl XhciController {
         while pending != 0 {
             let vector = pending.trailing_zeros() as u16;
             if let Some(message) = self.msix.raise(vector, function_enabled, function_masked) {
-                self.clear_interrupter_pending(usize::from(vector));
+                self.interrupter_message_sent(usize::from(vector));
                 out.push(message);
             }
             pending &= !(1u32 << vector);

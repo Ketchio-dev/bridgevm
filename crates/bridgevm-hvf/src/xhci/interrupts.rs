@@ -42,7 +42,7 @@ impl XhciController {
         // A message deferred while masked also clears IP once it is finally
         // sent (xHCI 4.17.5), matching the auto-clear on the direct raise path.
         for message in &out[start..] {
-            self.clear_interrupter_pending(usize::from(message.vector));
+            self.interrupter_message_sent(usize::from(message.vector));
         }
         self.raise_pending_interrupter_msix_into(function_enabled, function_masked, out);
     }

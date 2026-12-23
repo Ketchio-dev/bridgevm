@@ -173,3 +173,23 @@ fn an_event_trb_cycle_dword_is_stored_after_the_rest_of_the_trb() {
         mem.writes
     );
 }
+
+#[test]
+fn only_a_one_written_to_eint_itself_acknowledges_it() {
+    let mut xhci = XhciController::new();
+    let eint = u64::from(USB_STS_EINT);
+    xhci.interrupter_message_sent(0);
+
+    // Zeros, and bytes beside the one holding EINT, leave it set.
+    for (offset, size, value) in [(0x44, 4, 0), (0x44, 1, 0), (0x45, 1, 0), (0x46, 2, 0xffff)] {
+        xhci.mmio_write(offset, size, value);
+        assert_eq!(
+            xhci.mmio_read(0x44, 4) & eint,
+            eint,
+            "{size}-byte write of {value:#x} at {offset:#x}"
+        );
+    }
+
+    xhci.mmio_write(0x44, 1, eint);
+    assert_eq!(xhci.mmio_read(0x44, 4) & eint, 0);
+}

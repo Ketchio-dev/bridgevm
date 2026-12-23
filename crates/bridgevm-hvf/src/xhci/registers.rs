@@ -1,5 +1,5 @@
 use super::{
-    event::XHCI_INTERRUPTER_COUNT,
+    event::{USB_STS_EINT, XHCI_INTERRUPTER_COUNT},
     ports::{port_reg, post_hcrst_ports},
     trace, XhciController, USB_CMD_HCRST,
 };
@@ -125,6 +125,8 @@ impl XhciController {
                 }
                 self.usb_command = value & !USB_CMD_HCRST;
             }
+            // USBSTS: EINT is write-1-to-clear.
+            0x44 if value & USB_STS_EINT != 0 => self.event_interrupt = false,
             0x54 => self.dnctrl = value,
             0x58 => self.write_crcr_low(value),
             0x5c => self.write_crcr_high(value),

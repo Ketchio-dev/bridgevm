@@ -216,7 +216,7 @@ fn port_status_change_event_posts_once_when_event_ring_is_programmed_after_hcrst
     // Then: exactly one xHCI Port Status Change Event for port id 1 is posted.
     assert!(posted);
     assert_eq!((mem.read_u64(EVENT_RING) >> 24) & 0xff, 1);
-    assert_eq!(mem.read_u32(EVENT_RING + 8), 0);
+    assert_eq!(mem.read_u32(EVENT_RING + 8), 1 << 24);
     let control = mem.read_u32(EVENT_RING + 12);
     assert_eq!((control >> 10) & 0x3f, TRB_TYPE_PORT_STATUS_CHANGE_EVENT);
     assert_eq!(control & 1, 1);

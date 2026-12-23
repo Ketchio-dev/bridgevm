@@ -44,6 +44,7 @@ impl XhciController {
             interrupters,
             pending_interrupter_bits,
             pending_enabled_interrupter_bits,
+            event_interrupt,
             port_status_change_pending,
             hid_endpoints,
             slot1_ep0_dequeue,
@@ -71,7 +72,7 @@ impl XhciController {
         } = self;
 
         let mut out = StateWriter::new();
-        out.write_u32(1);
+        out.write_u32(2);
         out.write_blob(&msix.snapshot_state());
         for port in ports {
             port.snapshot(&mut out);
@@ -125,6 +126,7 @@ impl XhciController {
         }
         write_reports(&mut out, &reports);
         out.write_blob(&pointer_input_report_queue.idle_report());
+        out.write_bool(*event_interrupt); // since version 2
         out.into_inner()
     }
 
@@ -132,7 +134,11 @@ impl XhciController {
     /// input drain, not here.
     pub fn restore_state(&mut self, data: &[u8]) {
         let mut input = StateReader::new(data);
-        assert_eq!(input.read_u32(), 1, "unsupported xHCI snapshot version");
+        let version = input.read_u32();
+        assert!(
+            matches!(version, 1 | 2),
+            "unsupported xHCI snapshot version"
+        );
         self.msix.restore_state(&input.read_blob());
         // Fields are read in the order they are written here, which is the snapshot's order.
         *self = Self {
@@ -150,6 +156,7 @@ impl XhciController {
             }),
             pending_interrupter_bits: input.read_u32(),
             pending_enabled_interrupter_bits: input.read_u32(),
+            event_interrupt: false, // read last
             port_status_change_pending: input.read_bool(),
             hid_endpoints: std::array::from_fn(|_| read_hid_endpoint(&mut input)),
             slot1_ep0_dequeue: input.read_u64(),
@@ -186,6 +193,9 @@ impl XhciController {
         let reports = read_reports(&mut input);
         let current = read_report(&mut input);
         self.requeue_pointer_reports(&reports, current);
+        // Version 1 does not say. A message sent just before it may not have reached the guest's
+        // handler, which needs EINT; the bit set without one is harmless.
+        self.event_interrupt = version == 1 || input.read_bool();
         input.finish();
     }
 

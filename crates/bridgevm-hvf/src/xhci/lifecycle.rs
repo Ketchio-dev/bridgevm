@@ -28,6 +28,7 @@ impl XhciController {
             interrupters: [Interrupter::new(); XHCI_INTERRUPTER_COUNT],
             pending_interrupter_bits: 0,
             pending_enabled_interrupter_bits: 0,
+            event_interrupt: false,
             port_status_change_pending: false,
             hid_endpoints: Default::default(),
             slot1_ep0_dequeue: 0,

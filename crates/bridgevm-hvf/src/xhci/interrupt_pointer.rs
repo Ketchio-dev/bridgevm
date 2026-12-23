@@ -1,4 +1,5 @@
 use super::{
+    dci3_rearm::starts_with_plain_ioc_normal,
     interrupt_trb::{
         read_chained_event_data, read_transfer_trb, trb_transfer_length, trb_type,
         InterruptTransferTrb, LINK_TRB_POINTER_MASK, TRB_CYCLE, TRB_LINK_TOGGLE_CYCLE,
@@ -198,6 +199,7 @@ impl XhciController {
             || !self.has_queued_pointer_input_report()
             || self.slot1_dci5_ring_base == 0
             || self.slot1_dci5_dequeue != self.slot1_dci5_ring_base
+            || starts_with_plain_ioc_normal(mem, self.slot1_dci5_ring_base)
         {
             return false;
         }

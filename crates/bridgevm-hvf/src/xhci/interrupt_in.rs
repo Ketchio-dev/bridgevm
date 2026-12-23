@@ -12,7 +12,7 @@ use super::{
 };
 
 const ENDPOINT_ID_DCI3: u32 = 3;
-const MAX_LINK_TRBS_PER_DOORBELL: usize = 8;
+pub(super) const MAX_LINK_TRBS_PER_DOORBELL: usize = 8;
 
 impl XhciController {
     pub(crate) fn process_dci3_interrupt_in_transfer(

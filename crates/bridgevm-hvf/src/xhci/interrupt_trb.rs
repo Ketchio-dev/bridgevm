@@ -54,6 +54,14 @@ pub(super) const fn trb_type(control: u32) -> u32 {
     (control >> TRB_TYPE_SHIFT) & TRB_TYPE_MASK
 }
 
+/// A Normal TRB that asks for its own completion event, as Linux and EDK2 queue
+/// them, one new TRB per report. Windows chains to an Event Data TRB instead.
+/// Such a ring is only ever consumed forwards: its base TRB is an old, completed
+/// one until the ring wraps, never a re-armed one.
+pub(super) const fn is_plain_ioc_normal(trb: &InterruptTransferTrb) -> bool {
+    trb_type(trb.control) == TRB_TYPE_NORMAL && trb.control & (TRB_IOC | TRB_CHAIN) == TRB_IOC
+}
+
 pub(super) const fn trb_transfer_length(status: u32) -> u32 {
     status & TRB_TRANSFER_LENGTH_MASK
 }
