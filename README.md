@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 **[Install guide](docs/install.md)** ·
 **[Build from source](docs/install.md#build-the-current-source)** ·
 **[Set up Windows](docs/install.md#what-you-need-after-installing)** ·
-**[Current status](STATUS.md)** · **[Contribute](CONTRIBUTING.md)**
+**[Current status](STATUS.md)** · **[CLI and MCP](#automate-a-windows-test-vm)** · **[Contribute](CONTRIBUTING.md)**
 
 <p align="center">
   <a href="docs/media/windows-hvf-import-20261126.webp">
@@ -178,17 +178,33 @@ State reviewed 2026-12-07 at commit `70d424f3b0c0a6a72ff4fa5b8c0e508db3bb6fe2`. 
 
 </details>
 
+## Automate a Windows test VM
+
+Use a [current source build](docs/install.md#build-the-current-source) and its
+matching checkout for these developer tools. Open the built app, then run
+these read-only commands from the repository root. Replace `dev-vm` with an ID
+from the list.
+
+```sh
+cli="$PWD/target/BridgeVM.app/Contents/Resources/target/release/bridgevm"
+python3 scripts/vmctl.py --bridgevm "$cli" list --json
+python3 scripts/vmctl.py --bridgevm "$cli" settings dev-vm --json
+python3 scripts/vmctl.py --bridgevm "$cli" status dev-vm --json
+```
+
+The [native app CLI](docs/app-cli.md) manages the VM and its saved settings.
+The [guest CLI](docs/vmctl.md) also lists Windows apps and windows, sends input,
+runs PowerShell and captures the guest’s published 2D screen.
+
+For an AI client, [connect the local MCP server](docs/agent-control.md) over
+stdio. Point it to the same CLI with `--bridgevm`, set `--vm dev-vm` and start
+without extra permissions. Ask **“Is Windows
+running, and are Guest Tools ready?”** Then enable only the actions you need.
+For example, a client can open Calculator, inspect its window and click buttons
+using a cropped screenshot without a PowerShell tool. Input can still run
+commands, so use a disposable VM and keep confirmations on.
+
 ## Develop the VMM
-
-Control test VMs from the terminal with the [native app CLI](docs/app-cli.md)
-and [guest development CLI](docs/vmctl.md): start/pause/resume/stop/status, PowerShell,
-keyboard/mouse input, display-mode requests and 2D PNG captures. The native
-`app status` command distinguishes a paused VM from a running one even when
-the guest agent stays connected.
-
-For an AI client, connect the [local MCP server](docs/agent-control.md).
-It starts with read-only diagnostics. Enable controls, guest screenshots or
-PowerShell separately for specific test VMs. No network listener is needed.
 
 For a disposable ARM64 Linux desktop on Apple silicon, see the experimental
 [Linux launcher and Mac viewer](scripts/linux/README.md). This developer path

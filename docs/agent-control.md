@@ -11,8 +11,10 @@ not standalone Linux runs or macOS restore images.
 1. Use a current BridgeVM app and a trusted checkout. Open the app for runtime
    requests. Install Python 3.11 or later and `uv`, or use the virtual environment
    below. The first `uv` run downloads the Python MCP SDK and dependencies.
-2. From the checkout, run `python3 scripts/vmctl.py list --json`. Copy the exact
-   `id`, not the display name. IDs can include non-English characters.
+2. From the checkout, run `python3 scripts/vmctl.py list --json` for an app in
+   `/Applications`. For a [source build](install.md#build-the-current-source),
+   use the [README commands](../README.md#automate-a-windows-test-vm) instead.
+   Copy the exact `id`, not the display name. IDs can include non-English characters.
 3. Add a server to your client's MCP configuration. Replace the executable and
    script paths with absolute paths, and `dev-vm` with your ID. Restart the client.
 
@@ -39,6 +41,8 @@ python3 -m venv "$HOME/.venvs/bridgevm-mcp"
 The default executable is `/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm`.
 For a different installation or library, append `--bridgevm` and the absolute
 path to the paired CLI, or `--library` and the absolute library path to `args`.
+For the source build, use the value printed by `printf '%s\n' "$cli"` in the
+README shell session, not the literal string `$cli`.
 They are startup options, never arguments chosen by the model. Without `--vm`,
 read-only tools can see **all** VM names and IDs in that library. Repeat `--vm`
 for multiple IDs. The server normalizes configured IDs to Unicode NFC. Tool
