@@ -94,7 +94,10 @@ impl VirtioGpu3dBackend for VenusBackend {
         };
         if ret == 0 {
             self.contexts.push(ctx_id);
-            if neptune || (flags == VIRTIO_GPU_CAPSET_VENUS && linux_venus()) {
+            if neptune
+                || is_virgl_capset(flags)
+                || (flags == VIRTIO_GPU_CAPSET_VENUS && linux_venus())
+            {
                 self.fence_capsets.insert(ctx_id, flags);
             }
             self.outstanding_fences.entry(ctx_id).or_default();
@@ -485,6 +488,14 @@ impl VirtioGpu3dBackend for VenusBackend {
                 "{}: rejecting unbound fence ring ctx={ctx_id} ring={ring_idx} fence={fence_id}",
                 self.protocol.label()
             );
+            return false;
+        }
+        // vrend puts the GL fence and its flush in whichever context is
+        // current. A renderer poll since the context's last submit leaves ctx0
+        // current: the fence then retires with the drawing still unflushed, and
+        // scanout reads the old frame. An empty submit only makes the fence's
+        // own context current.
+        if is_virgl_capset(capset) && !self.submit_renderer_command(ctx_id, &[]).accepted {
             return false;
         }
         let ret =
