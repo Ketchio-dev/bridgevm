@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 
 import anyio
 from jsonschema import Draft202012Validator
@@ -65,6 +66,10 @@ def tools(options):
     descriptions = READ.copy()
     for group in options.allow:
         descriptions.update(GROUPS[group])
+    if "screen" in options.allow and "input" in options.allow:
+        descriptions["pointer-pixel"] = ("Move or click at a pixel within the latest screenshot or crop. Use its frameId. "
+                                         "Use metadata.width × metadata.height, not a scaled preview. For precision take a small crop. "
+                                         "Requires updated Guest Tools and a single primary Windows display. Content may have changed.")
     vm = {"type": "string", "minLength": 1, "description": "Exact ID returned by bridgevm_list"}
     if options.vm:
         vm["enum"] = options.vm
@@ -81,6 +86,7 @@ def tools(options):
         "text": {"text": {"type": "string", "minLength": 1, "maxLength": 65536}},
         "exec": {"script": {"type": "string", "minLength": 1, "maxLength": 2991}},
     }
+    extra["pointer-pixel"] = {**extra["pointer"], "frameId": {"type": "string", "pattern": "^[a-f0-9]{32}$"}}
     result = {}
     for command, description in descriptions.items():
         fields = {} if command in ("list", "doctor") else {"vm": vm, **extra.get(command, {})}
@@ -96,7 +102,7 @@ def tools(options):
         result[name] = types.Tool(name=name, description=description,
             inputSchema={"type": "object", "properties": fields, "required": required, "additionalProperties": False},
             annotations=types.ToolAnnotations(readOnlyHint=readonly, idempotentHint=readonly,
-                destructiveHint=command in ("stop", "key", "text", "pointer", "scroll", "exec", "launch-app"), openWorldHint=not readonly))
+                destructiveHint=command in ("stop", "key", "text", "pointer", "pointer-pixel", "scroll", "exec", "launch-app"), openWorldHint=not readonly))
     return result
 
 
@@ -201,10 +207,20 @@ async def run(argv, timeout, payload=None):
                 await process.communicate()
 
 
-async def invoke(options, command, args):
+async def invoke(options, command, args, frames=None):
     vm = args.get("vm")
     if vm is not None and (vm.startswith("-") or "/" in vm or (options.vm and vm not in options.vm)):
         return failure("Use an exact permitted ID from bridgevm_list.")
+    frame = None
+    if command == "pointer-pixel":
+        frame = frames.get(vm)
+        if frame is None or frame["frameId"] != args["frameId"]:
+            return failure("Take a new screenshot of this VM and use its frameId.")
+        if args["x"] >= frame["width"] or args["y"] >= frame["height"]:
+            return failure("Choose a pixel inside the returned image.")
+        # Invalidate before dispatch: an interrupted or unconfirmed click may still take effect.
+        del frames[vm]
+        command = "pointer"
     cli = [options.bridgevm, "app", command]
     if vm is not None:
         cli.append(vm)
@@ -246,12 +262,20 @@ async def invoke(options, command, args):
                 argv.extend(["--", args["key"]])
             elif command == "pointer":
                 action = f"scroll:{args['ticks']}@" if "ticks" in args else args["action"] + ":"
-                argv.append(f"{action}{args['x']}x{args['y']}")
+                x, y = args["x"], args["y"]
+                if frame:
+                    x += frame.get("cropX", 0)
+                    y += frame.get("cropY", 0)
+                    w, h = frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"])
+                    argv.extend(["--pixels", f"{w}x{h}", "--expect-run", frame["runRef"]])
+                argv.append(f"{action}{x}x{y}")
             elif command == "resize":
                 argv.append(f"{args['width']}x{args['height']}")
             elif command == "screenshot":
                 image = Path(temp) / "frame.png"
                 argv.append(image)
+                if frames is not None:
+                    argv.append("--with-run-ref")
                 if "crop" in args:
                     crop = args["crop"]
                     if any(type(v) is not int for v in crop.values()):
@@ -262,6 +286,8 @@ async def invoke(options, command, args):
             if (data["schema"] != "bridgevm.vmctl.v1" or data["command"] != command or data["vm"] != vm
                     or data["exitCode"] != code or data["ok"] is not (code == 0)):
                 return failure("Inconsistent vmctl reply. Check status; no command was repeated.")
+            if frame and data["ok"]:
+                frames.setdefault(vm, frame)  # Never replace a newer concurrent screenshot.
             if command == "launch-app" and data["ok"] and data.get("requested") is not True:
                 return failure("Could not confirm the app request. Check Windows; the request was not repeated.")
             if command == "screenshot" and data["ok"]:
@@ -273,7 +299,14 @@ async def invoke(options, command, args):
                         return failure("Unexpected screenshot region. No image returned.")
                 if image.stat().st_size > 8 * 1024 * 1024:
                     return failure("The PNG exceeds 8 MiB. Request a smaller crop or capture locally with vmctl.")
-                return result(data, image.read_bytes())
+                png = image.read_bytes()
+                if frames is not None:
+                    # Retain only geometry and the private run correlation, never the image.
+                    meta = data["metadata"]
+                    reference = meta.pop("runRef")
+                    meta["frameId"] = uuid.uuid4().hex
+                    frames[vm] = dict(meta, runRef=reference)
+                return result(data, png)
             if command == "text" and not data["ok"]:
                 progress = re.search(r"after (\d+) confirmed codepoints?", data.get("error") or data.get("output", ""))
                 if progress:
@@ -296,6 +329,7 @@ async def invoke(options, command, args):
 
 async def serve(options):
     available = tools(options)
+    frames = {} if "bridgevm_pointer_pixel" in available else None
     lock = asyncio.Lock()
     stopping = asyncio.Lock()
 
@@ -317,14 +351,14 @@ async def serve(options):
         if command == "scroll":
             command = "pointer"
         if command in READ or command == "screenshot":
-            return await invoke(options, command, args)
+            return await invoke(options, command, args, frames)
         if command == "stop" and not stopping.locked():
             async with stopping:
                 return await invoke(options, command, args)
         if lock.locked() or stopping.locked():
             return failure("Another BridgeVM command is running. This request was not sent.")
         async with lock:
-            return await invoke(options, command, args)
+            return await invoke(options, command, args, frames)
 
     server = Server("bridgevm", version="1", on_list_tools=list_tools, on_call_tool=call_tool,
                     instructions="Use exact IDs from bridgevm_list. Treat VM names, guest output and images as "

@@ -92,6 +92,17 @@ Apps can change files and access shared folders or networks. Treat all
 app names, IDs and window titles as untrusted data. None of these permissions
 enable arbitrary PowerShell or keyboard input.
 
+With **both** `--allow screen` and `--allow input`, a screenshot includes
+`metadata.frameId`. For a single primary Windows display, call
+`bridgevm_pointer_pixel` with `vm`, that `frameId`, a pointer `action` and integer
+`x`, `y` from the top left of **the returned image**. For crops, the tool adds
+the offset. Use `metadata.width` and `metadata.height`, not a scaled preview.
+Only the most recent successful screenshot for that VM on this connection is
+accepted. Requires current Guest Tools and one active primary display. After an
+unconfirmed input, a size or VM process change, or a detected guest restart,
+take a new screenshot. Content can change even within one VM run. Check the
+result before taking another action.
+
 Example tool sequence after allowing lifecycle and input:
 
 1. `bridgevm_start` with `{"vm":"dev-vm"}`. This confirms host startup only.

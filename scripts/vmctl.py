@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -123,6 +124,25 @@ class Guest:
         self.evidence = self.bundle / "logs/hvf"
         self.check()
 
+    def run_reference(self, log, offset):
+        # Bind the capture to this VM process and log without disclosing ownership tokens.
+        info = os.fstat(log.fileno())
+        fields = [self.options.vm, *self.identity, info.st_dev, info.st_ino, offset]
+        return f"{offset:x}." + hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+    def check_reference(self, log, reference):
+        # A guest reset or Tools restart can occur without replacing the host process.
+        match = re.fullmatch(r"([0-9a-f]{1,16})[.][0-9a-f]{64}", reference)
+        offset = int(match[1], 16) if match else -1
+        if offset < 0 or self.run_reference(log, offset) != reference or offset > log.tell():
+            raise ControlError("VM run changed. Take a new screenshot before sending input.")
+        if log.tell() - offset > 8 * 1024 * 1024:
+            raise ControlError("Too much activity since capture. Take a new screenshot before sending input.")
+        log.seek(offset)
+        lines = log.read(8 * 1024 * 1024 + 1)
+        if len(lines) > 8 * 1024 * 1024 or any(guest_restarted(line) for line in lines.splitlines()):
+            raise ControlError("Windows or Guest Tools may have restarted. Take a new screenshot before sending input.")
+
     def current(self, *, after_reply=False):
         identity, session = owned_session(self.options)
         # A queued command could run much later on Resume. Keep accepting already completed replies.
@@ -134,7 +154,7 @@ class Guest:
         if self.current(after_reply=after_reply) != self.identity:
             raise ControlError("VM run changed; command was not retried.")
 
-    def run(self, command, timeout=None, vmm=False, expected=None, frame_size=None):
+    def run(self, command, timeout=None, vmm=False, expected=None, frame_size=None, expect_run=None):
         # Each call has its own write boundary: a completed list is not a submitted launch.
         self.command_written = False
         encoded = (command + "\n").encode()
@@ -150,6 +170,9 @@ class Guest:
                 with regular(self.evidence / "display.fb", os.O_RDONLY) as source:
                     if dimensions(source, min(self.options.timeout, 5)) != frame_size:
                         raise ControlError("Framebuffer size changed. Take a new screenshot before sending input.")
+            if expect_run is not None:
+                log.seek(0, os.SEEK_END)
+                self.check_reference(log, expect_run)
             control = self.evidence / "input.ctl" if vmm else self.bundle / "metadata/hvf.ctl"
             with regular(control, os.O_WRONLY | os.O_APPEND) as ctl:
                 if vmm:
@@ -305,7 +328,8 @@ def pixel_pointer(value, size):
     if max(width, height) > 16384 or x >= width or y >= height:
         raise ControlError("Invalid frame size or pixel outside the uncropped framebuffer.")
     # Aim at the center of each pixel before Guest Tools expands 0..32767 to SendInput units.
-    return f"{action}:{(2 * x + 1) * 16384 // width}x{(2 * y + 1) * 16384 // height}", (width, height)
+    point = f"{(2 * x + 1) * 16384 // width}x{(2 * y + 1) * 16384 // height}"
+    return f"{action}:{size}/{point}", (width, height)
 
 
 def input_event_count(verb, value):
@@ -456,12 +480,14 @@ def parser():
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
     pointer = guest_command("pointer")
     pointer.add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; default coordinates 0..32767")
+    pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
     pointer.add_argument("--pixels", metavar="WIDTHxHEIGHT",
                          help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
                               "Checks size, not freshness. Use only with a single primary display.")
     guest_command("resize").add_argument("value", help="WidthxHeight, e.g. 2560x1600")
     screenshot = guest_command("screenshot")
     screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
+    screenshot.add_argument("--with-run-ref", action="store_true", help="Include an opaque runRef for pointer --expect-run")
     screenshot.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT",
                             help="Exact rectangle in framebuffer pixels from the top left (no clipping)")
     return result
@@ -516,9 +542,14 @@ def main(argv=None):
             code, output = send_text(guest, stdin_text() if options.stdin else options.value)
             return report(options, code, output=output)
         if options.command == "screenshot":
+            if options.with_run_ref:
+                with regular(guest.evidence / "run.log", os.O_RDONLY) as log:
+                    reference = guest.run_reference(log, log.seek(0, os.SEEK_END))
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
                 png, metadata = capture(source, min(options.timeout, 5), crop=crop)
             guest.check()
+            if options.with_run_ref:
+                metadata["runRef"] = reference
             with options.output.open("xb") as output:
                 output.write(png)
             return report(options, 0, output=str(options.output), metadata=metadata)
@@ -542,10 +573,12 @@ def main(argv=None):
             command = input_command(verb, value)
         if options.command == "resize":
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))
-        elif frame_size is not None:
-            code, output = guest.run(command, frame_size=frame_size)
+        elif options.command == "pointer" and (frame_size or options.expect_run is not None):
+            code, output = guest.run(command, frame_size=frame_size, expect_run=options.expect_run)
         else:
             code, output = guest.run(command)
+        if code and frame_size:
+            return report(options, code, error="Pixel input not confirmed. Check Guest Tools and the single primary display before trying again.")
         if not code and options.command in ("key", "pointer"):
             request_id = command.split()[1]
             count = input_event_count(options.command, options.value)

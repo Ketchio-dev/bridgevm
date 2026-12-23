@@ -476,6 +476,8 @@ class GuestJSONTests(unittest.TestCase):
                 self.assertEqual((verb, request), ("POINTERINPUT", "req"))
                 name, point = base64.b64decode(payload).decode().split(":")
                 self.assertEqual(name, action)
+                geometry, point = point.split("/")
+                self.assertEqual(geometry, "1280x800")
                 # Guest Tools expands to SendInput units. Check where Windows lands, not the inverse formula.
                 dx, dy = [(int(n) * 65535 + 16383) // 32767 for n in point.split("x")]
                 self.assertEqual((dx * 1280 // 65536, dy * 800 // 65536), (x, y))
