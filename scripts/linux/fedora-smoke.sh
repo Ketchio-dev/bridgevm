@@ -9,6 +9,8 @@
 # downloads). Check second.serial and desktop.log. The GTK pattern proves
 # scanout, not acceleration. With a prefix, also verify offscreen Zink shader
 # pixels and look for the moving Venus cube in the exported desktop.
+# Set BRIDGEVM_LINUX_ZINK_DEPTH=1 with --desktop and a prefix to also test
+# overlapping GL draws with depth testing off and on.
 # Add --devices after --desktop to also check xHCI key/button events, a live
 # host resize and HDA playback in the guest (devices.log). Playback goes to a
 # file: no Mac speaker or microphone is opened.
@@ -139,6 +141,9 @@ GUEST
                 cat "$here/fedora-desktop.py"
                 echo WINDOW
                 if [[ -n $scene ]]; then
+                    if [[ ${BRIDGEVM_LINUX_ZINK_DEPTH:-} == 1 ]]; then
+                        echo 'export BRIDGEVM_LINUX_ZINK_DEPTH=1'
+                    fi
                     echo "cat >/tmp/zink-shader.c <<'SHADER'"
                     cat "$here/zink-shader.c"
                     cat <<'GUEST'
@@ -192,6 +197,9 @@ GUEST
         tr -d '\r' < "$serial" | grep -aFx 'Fedora GNOME Wayland user session OK'
         if [[ -n $scene ]]; then
             tr -d '\r' < "$serial" | grep -aFx 'Zink: verified two offscreen GL shader frames'
+            if [[ ${BRIDGEVM_LINUX_ZINK_DEPTH:-} == 1 ]]; then
+                tr -d '\r' < "$serial" | grep -aFx 'Zink: verified depth occlusion and disabled control'
+            fi
             tr -d '\r' < "$serial" | grep -aFx 'Venus: vkcube Wayland scene OK'
         fi
         if (( devices )); then

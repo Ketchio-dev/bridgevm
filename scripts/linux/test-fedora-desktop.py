@@ -37,6 +37,7 @@ cat "$seed/user-data" > "$work/$stage.seed"
             echo 'Venus: vkcube Wayland scene OK'
         fi
         if [[ -e $root/zink ]]; then echo 'Zink: verified two offscreen GL shader frames'; fi
+        if [[ -e $root/depth ]]; then echo 'Zink: verified depth occlusion and disabled control'; fi
         cat "$root/frame" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
         # Like a real shutdown, replace a good scanout before serial is final.
         sleep 0.6
@@ -61,14 +62,14 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
         path.chmod(0o755)
 
-    def smoke(self, desktop=True, venus=False, success=True):
+    def smoke(self, desktop=True, venus=False, success=True, depth=False):
         args = [self.linux / "fedora-smoke.sh"]
         if desktop:
             args.append("--desktop")
         args.extend(["unused.raw", self.root / "probe", self.root])
         if venus:
             args.append(self.root)
-        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", BRIDGEVM_LINUX_ZINK_DEPTH=str(int(depth)))
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
         logs = Path(result.stdout.splitlines()[0].split(": ", 1)[1])
         self.assertFalse((logs / "media").exists())
@@ -135,6 +136,11 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.assertIn("echo fixture-scene", second)
         self.assertIn("libglvnd-devel", first)
         self.assertIn("/* fixture-shader */", second)
+        self.assertNotIn("export BRIDGEVM_LINUX_ZINK_DEPTH=1", second)
+        self.smoke(venus=True, depth=True, success=False)
+        (self.root / "depth").touch()
+        _, with_depth = self.smoke(venus=True, depth=True)
+        self.assertIn("export BRIDGEVM_LINUX_ZINK_DEPTH=1", with_depth)
         (self.root / "zink").unlink()
         self.smoke(venus=True, success=False)
 
