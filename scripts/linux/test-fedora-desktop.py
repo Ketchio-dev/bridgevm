@@ -32,7 +32,11 @@ cat "$seed/user-data" > "$work/$stage.seed"
     if [[ -n ${BRIDGEVM_DISPLAY_EXPORT_PPM:-} ]]; then
         echo 'Fedora GDM started; waiting for fedora on seat0'
         if [[ ! -e $root/greeter ]]; then echo 'Fedora GNOME Wayland user session OK'; fi
-        if [[ -e $root/scene ]]; then echo 'Venus: vkcube Wayland scene OK'; fi
+        if [[ -e $root/scene ]]; then
+            [[ $BRIDGEVM_DISPLAY_EXPORT_MS == 100 ]]
+            echo 'Venus: vkcube Wayland scene OK'
+        fi
+        if [[ -e $root/zink ]]; then echo 'Zink: verified two offscreen GL shader frames'; fi
         cat "$root/frame" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
         # Like a real shutdown, replace a good scanout before serial is final.
         sleep 0.6
@@ -97,6 +101,8 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.assertNotIn("vulkan-tools", first)
         self.assertIn("timeout 30 /tmp/readback", second)
         (self.linux / "venus-scene.sh").write_text("echo fixture-scene\n")
+        (self.linux / "zink-shader.c").write_text("/* fixture-shader */\n")
+        (self.root / "zink").touch()
         self.smoke(venus=True, success=False)
         (self.root / "scene").touch()
         # A client can get all its buffers back while the desktop is frozen.
@@ -113,6 +119,10 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         first, second = self.smoke(venus=True)
         self.assertIn("vulkan-tools", first)
         self.assertIn("echo fixture-scene", second)
+        self.assertIn("libglvnd-devel", first)
+        self.assertIn("/* fixture-shader */", second)
+        (self.root / "zink").unlink()
+        self.smoke(venus=True, success=False)
 
         # Execute just the embedded scene check, not cloud-init or the VM.
         self.script("timeout", 'shift 3; exec "$@"')
