@@ -257,3 +257,28 @@ fn a_full_pointer_queue_restores_and_still_releases_a_held_button() {
     assert_eq!(reports[0][0], 3);
     assert_eq!(reports[30], [0, 5, 0, 7, 0, 0]);
 }
+
+#[test]
+fn the_event_interrupt_status_is_restored_and_an_older_snapshot_reads_as_set() {
+    const USBSTS: u64 = 0x44;
+    // Idle and halted: HCHalted alone.
+    let idle = XhciController::new();
+    assert_eq!(idle.mmio_read(USBSTS, 4), 0x1);
+    assert_eq!(restored(&idle).mmio_read(USBSTS, 4), 0x1);
+
+    // A message was sent and the guest has not acknowledged EINT yet.
+    let mut sent = XhciController::new();
+    sent.interrupter_message_sent(0);
+    let mut fresh = restored(&sent);
+    assert_eq!(fresh.mmio_read(USBSTS, 4), 0x9);
+    fresh.mmio_write(USBSTS, 4, 0x8);
+    assert_eq!(restored(&fresh).mmio_read(USBSTS, 4), 0x1);
+
+    // Version 1 ended before this bit, so whether the guest owes an acknowledgement is unknown.
+    let mut old = idle.snapshot_state();
+    old[0] = 1;
+    old.pop();
+    let mut fresh = XhciController::new();
+    fresh.restore_state(&old);
+    assert_eq!(fresh.mmio_read(USBSTS, 4), 0x9);
+}
