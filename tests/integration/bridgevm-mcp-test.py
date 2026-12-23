@@ -156,6 +156,16 @@ else:
             self.assertNotIn("output", frame.structured_content)
             self.assertEqual(frame.structured_content["metadata"]["width"], 2)
             self.assertTrue(base64.b64decode(frame.content[1].data).startswith(b"\x89PNG\r\n\x1a\n"))
+            region = dict(x=1, y=0, width=1, height=1)
+            tile = await client.call_tool("bridgevm_screenshot", {"vm": self.vm, "crop": region})
+            self.assertFalse(tile.is_error, tile.content[0])
+            meta = tile.structured_content["metadata"]
+            self.assertEqual([meta[k] for k in ("sourceWidth", "sourceHeight", "cropX", "cropY", "width", "height")],
+                             [2, 1, 1, 0, 1, 1])
+            self.assertEqual(base64.b64decode(tile.content[1].data)[16:24], (1).to_bytes(4, "big") * 2)
+            for crop in (dict(region, x=2), dict(region, width=0), dict(region, x=1.0),
+                         dict(region, extra=True), {"x": 1}):
+                await self.call(client, "screenshot", vm=self.vm, crop=crop, error=True)
             await self.call(client, "stop", vm=self.vm)
             await self.call(client, "start", vm=self.vm)
             await self.call(client, "wait_guest", vm=self.vm)

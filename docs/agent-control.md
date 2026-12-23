@@ -75,7 +75,7 @@ PowerShell, keyboard input or shutdown.
 | --- | --- |
 | `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume a pause; start a suspended VM. |
 | `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
-| `screen` | `bridgevm_screenshot`. Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
+| `screen` | `bridgevm_screenshot` (optional `crop`, e.g. `{"x":100,"y":50,"width":640,"height":480}` in guest pixels from the top left). Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. Crops also report `sourceWidth`, `sourceHeight`, `cropX` and `cropY`. Out-of-bounds requests fail without an image. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |

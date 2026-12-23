@@ -16,7 +16,7 @@ import time
 import unicodedata
 import uuid
 
-from vmctl_frame import capture
+from vmctl_frame import CropError, capture
 from vmctl_windows import WindowError, guest_restarted, windows
 
 
@@ -438,7 +438,10 @@ def parser():
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
     guest_command("pointer").add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; coordinates 0..32767")
     guest_command("resize").add_argument("value", help="WidthxHeight, e.g. 2560x1600")
-    guest_command("screenshot").add_argument("output", type=Path, help="New PNG path (never overwritten)")
+    screenshot = guest_command("screenshot")
+    screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
+    screenshot.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT",
+                            help="Exact rectangle in framebuffer pixels from the top left (no clipping)")
     return result
 
 
@@ -472,6 +475,11 @@ def main(argv=None):
             return native(options, options.command, *operands)
         if options.command == "wait-guest":
             return wait_guest(options)
+        crop = None
+        if options.command == "screenshot" and options.crop is not None:
+            if not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", options.crop):
+                raise ControlError("Expected --crop X,Y,WIDTH,HEIGHT in framebuffer pixels.")
+            crop = tuple(map(int, options.crop.split(",")))
         guest = Guest(options)
         if options.command == "windows":
             rows = windows(guest)
@@ -487,7 +495,7 @@ def main(argv=None):
             return report(options, code, output=output)
         if options.command == "screenshot":
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-                png, metadata = capture(source, min(options.timeout, 5))
+                png, metadata = capture(source, min(options.timeout, 5), crop=crop)
             guest.check()
             with options.output.open("xb") as output:
                 output.write(png)
@@ -524,7 +532,7 @@ def main(argv=None):
     except OPERATION_ERRORS as error:
         # System exceptions may contain paths, input bytes, or subprocess arguments. Only our own
         # diagnostics are safe to include as-is in the guest JSON envelope.
-        if not private_diagnostics(options) or options.command in NATIVE_COMMANDS or isinstance(error, (ControlError, WindowError)):
+        if not private_diagnostics(options) or options.command in NATIVE_COMMANDS or isinstance(error, (ControlError, CropError, WindowError)):
             message = str(error)
         elif isinstance(error, FileExistsError) and options.command == "screenshot":
             message = "The screenshot file already exists. Choose a new path."
