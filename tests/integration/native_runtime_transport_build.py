@@ -6,7 +6,7 @@ def build_transport_fixture(root, output):
              "Endpoint", "Owner", "Transport", "TransportConnection",
              "Server", "Client", "ClientExchange",
              "ControlProtocol", "ControlCodec", "ControlValidation", "ControlClient",
-             "RequestContext", "RequestRouter", "RequestRouting", "ResourcesProtocol", "StartProtocol", "StartCodec", "StartClient"]
+             "RequestContext", "RequestRouter", "RequestRouting", "SettingsProtocol", "StartProtocol", "StartCodec", "StartClient"]
     sources = [root / "apps/macos/Sources/BridgeVMControl/NativeRuntime" / f"NativeRuntime{name}.swift"
                for name in names]
     sources += [root / "apps/macos/Sources/BridgeVMControl/NativeRuntime" / name for name in ["NativeInstallControlProtocol.swift", "NativeInstallControlCodec.swift", "NativeInstallObservation.swift", "NativeInstallRequestRouting.swift"]]

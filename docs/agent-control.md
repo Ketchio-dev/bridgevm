@@ -73,6 +73,7 @@ PowerShell, keyboard input or shutdown.
 
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
+| `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
 | `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume a pause; start a suspended VM. |
 | `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
 | `screen` | `bridgevm_screenshot` (optional `crop`, e.g. `{"x":100,"y":50,"width":640,"height":480}` in guest pixels from the top left). Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. Crops also report `sourceWidth`, `sourceHeight`, `cropX` and `cropY`. Out-of-bounds requests fail without an image. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
@@ -103,6 +104,12 @@ Requires current Guest Tools and one active primary display. After an
 unconfirmed input, a size or VM process change, or a detected guest restart,
 take a new screenshot. Content can change even within one VM run. Check the
 result before taking another action.
+
+For example, with `--vm dev-vm --allow resources`, call `bridgevm_set_resources`
+with `{"vm":"dev-vm","cpuCount":4,"memoryMiB":6144}`. Only `complete: true` confirms the
+requested settings. A confirmed `changed: false` means the values already applied.
+After a lost or uncertain reply, read `bridgevm_settings` rather than repeating the write.
+This permission does not grant power controls, screen access or guest commands.
 
 Example tool sequence after allowing lifecycle and input:
 
