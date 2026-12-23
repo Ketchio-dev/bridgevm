@@ -10,6 +10,7 @@ import base64
 import json
 import os
 from pathlib import Path
+from unicodedata import normalize
 import re
 import signal
 import subprocess
@@ -350,7 +351,8 @@ def main():
         parser.error("Each additional tool group requires at least one exact --vm ID.")
     if any(not vm or vm.startswith("-") or "/" in vm for vm in options.vm) or not 1 <= options.timeout <= 900:
         parser.error("Check VM IDs and timeout.")
-    options.vm = list(dict.fromkeys(options.vm))
+    # Match the NFC IDs returned by the native library. Tool arguments still require an exact match.
+    options.vm = list(dict.fromkeys(normalize("NFC", vm) for vm in options.vm))
     asyncio.run(serve(options))
 
 
