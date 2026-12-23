@@ -95,8 +95,11 @@ def reply(command):
         return command, EXEC_OUTPUT  # Never interpret or execute the payload.
     if command.startswith("STARTAPPS "):
         return command, "|".join(base64.b64encode(value.encode()).decode() for value in (APP_NAME, APP_ID))
-    if command == "STARTAPP " + base64.b64encode(APP_ID.encode()).decode():
-        return command, "BVSTARTAPP ok"
+    if command.startswith("STARTAPP "):
+        launch, _, tag = command.rpartition(" ")
+        if launch == "STARTAPP " + base64.b64encode(APP_ID.encode()).decode() and str(uuid.UUID(tag)) == tag:
+            return command, "BVSTARTAPP ok"
+        raise ValueError("Expected the fixture AppID and a launch UUID")
     if command.startswith("INPUTCAPS "):
         return command, ""  # Older Guest Tools: one text receipt per scalar.
     verb, request, payload = command.split()

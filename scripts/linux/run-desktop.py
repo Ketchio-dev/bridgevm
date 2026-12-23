@@ -98,9 +98,18 @@ def main():
     parser.add_argument("scratch", type=Path, help="existing directory on the disk's APFS volume")
     parser.add_argument("--vars", type=Path, default=Path("/opt/homebrew/share/qemu/edk2-arm-vars.fd"),
                         help="copy this matching UEFI variable store instead of fresh Homebrew QEMU vars")
+    parser.add_argument("--cpus", type=int, default=2, help="virtual CPUs, 1–123 (default: 2)")
+    parser.add_argument("--memory-mib", type=int, default=3072, help="guest RAM in MiB, 128–261376 (default: 3072)")
+    parser.add_argument("--no-network", action="store_true", help="omit the guest network adapter (default: NAT)")
     parser.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
+    # ProbeConfig clamps CPUs to machine::MAX_CPUS and requires at least 128 MiB.
+    # RAM must fit between machine::RAM_BASE and machine::PCIE_ECAM.base.
+    if not 1 <= args.cpus <= 123:
+        parser.error("--cpus must be between 1 and 123")
+    if not 128 <= args.memory_mib <= 261376:
+        parser.error("--memory-mib must be between 128 and 261376")
     run = Path(tempfile.mkdtemp(prefix="linux.", dir=args.scratch.resolve()))
     display, control = run / "display.fb", run / "input.ctl"
     log = run / "run.log"
@@ -120,14 +129,16 @@ def main():
                 BRIDGEVM_NVME_DISK=disk, BRIDGEVM_NVME_DISK_WRITABLE="1",
                 BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX="0", BRIDGEVM_BOOT_PROBE_WATCHDOG_DISABLED="1",
                 BRIDGEVM_RESET_GENERATION="0",  # Stop the probe if this launcher disappears.
-                BRIDGEVM_BOOT_PROBE_SERIAL_OUT=run / "serial.log", BRIDGEVM_SMP_CPUS="2", BRIDGEVM_RAM_MIB="3072",
-                BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat",
+                BRIDGEVM_BOOT_PROBE_SERIAL_OUT=run / "serial.log",
+                BRIDGEVM_SMP_CPUS=str(args.cpus), BRIDGEVM_RAM_MIB=str(args.memory_mib),
                 # GNOME keeps a separate ramfb as a second monitor the viewer can't see.
                 # Use the same virtio GPU for firmware and Linux so absolute input maps to one screen.
                 BRIDGEVM_VIRTIO_GPU="1",
                 BRIDGEVM_DISPLAY_EXPORT_FB=display, BRIDGEVM_DISABLE_XHCI="0", BRIDGEVM_INPUT_CONTROL=control,
                 BRIDGEVM_LINUX_KEYBOARD="1",
             )
+            if not args.no_network:
+                env.update(BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat")
             if args.venus_prefix:
                 env.update(venus(args.venus_prefix))
             with log.open("wb") as output:

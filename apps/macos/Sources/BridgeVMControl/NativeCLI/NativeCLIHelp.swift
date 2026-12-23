@@ -25,6 +25,13 @@ extension NativeCLI {
     not filled in with defaults. Audio output is not a saved option.
     Settings exit codes: 0 read, 1 unavailable, 2 invalid usage.
 
+    set-resources ID --cpus N --memory-mib N
+      Ask the open app to change both settings for a shut-down Windows VM.
+      Use the choices offered by Create on this Mac. Unchanged values keep
+      their saved representation, including omitted defaults.
+      JSON schema: bridgevm.app-set-resources.v1. Exit 0 confirms the requested
+      values, 1 means refused or unconfirmed, 2 means invalid input.
+
     Readiness runs the app's start checks without opening Keychain or starting
     Windows. Unexamined recovery records are reported without changing them.
     Readiness JSON schema: bridgevm.app-readiness.v1.

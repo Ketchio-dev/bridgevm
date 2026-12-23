@@ -21,7 +21,7 @@ from vmctl_windows import WindowError, guest_restarted, windows
 
 
 NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "start", "pause",
-                   "resume", "suspend", "stop")
+                   "resume", "suspend", "stop", "set-resources")
 
 
 def private_diagnostics(options):
@@ -134,6 +134,21 @@ class Guest:
         if self.current(after_reply=after_reply) != self.identity:
             raise ControlError("VM run changed; command was not retried.")
 
+    def check_launch_log(self, log, path):
+        # A new Guest Tools session can start without changing the VM run token.
+        previous, offset = self.app_list_log
+        current = os.fstat(log.fileno())
+        if (not os.path.samestat(previous, current) or not os.path.samestat(current, path.lstat())
+                or current.st_size < offset):
+            raise ControlError("Run log changed since the app list. Check VM status.")
+        log.seek(offset)
+        gap = log.read(8 * 1024 * 1024 + 1)
+        if len(gap) > 8 * 1024 * 1024 or log.tell() < current.st_size:
+            raise ControlError("Could not verify the guest session since the app list. Check VM status.")
+        check_app_restart(gap)
+        # Keep a partial record visible if its newline arrives after submission.
+        log.seek(offset + gap.rfind(b"\n") + 1)
+
     def run(self, command, timeout=None, vmm=False, expected=None):
         # Each call has its own write boundary: a completed list is not a submitted launch.
         self.command_written = False
@@ -153,11 +168,16 @@ class Guest:
                         fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
+                if command.startswith("STARTAPP "):
+                    self.check_launch_log(log, log_path)
                 written = os.write(ctl.fileno(), encoded)
                 self.command_written = written > 0
                 if written != len(encoded):
                     raise ControlError("Incomplete control write; command was not retried.")
-            return self.reply(log, log_path, expected or command, timeout)
+            reply = self.reply(log, log_path, expected or command, timeout)
+            if command.startswith("STARTAPPS "):
+                self.app_list_log = os.fstat(log.fileno()), log.tell()
+            return reply
 
     def reply(self, log, path, command, timeout=None):
         deadline = time.monotonic() + (self.options.timeout if timeout is None else timeout)
@@ -173,14 +193,16 @@ class Guest:
             chunk = log.read(65536)
             result += chunk
             if chunk and command.startswith(("STARTAPPS ", "STARTAPP ")):
-                if any(guest_restarted(line.removesuffix(b"\r")) for line in result.split(b"\n")[:-1]):
-                    raise ControlError("Windows or Guest Tools restarted during the app request. Check Windows.")
+                check_app_restart(result)
             match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())
                 if finish < 0:
                     finish = result.find(end + b"\r\n", match.end())
                 if finish >= 0:
+                    if command.startswith("STARTAPPS "):
+                        # The next read must include a partial restart record after END.
+                        log.seek(result.rfind(b"\n") + 1 - len(result), os.SEEK_CUR)
                     self.check(after_reply=True)
                     output = result[match.end():finish].decode("utf-8", "replace")
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
@@ -189,6 +211,11 @@ class Guest:
             if len(chunk) < 65536:  # caught up with the log; more already there is read at once
                 time.sleep(0.05)
         raise ControlError("Timed out waiting for guest reply; command may still run. It was not retried.")
+
+
+def check_app_restart(data):
+    if any(guest_restarted(line.removesuffix(b"\r")) for line in data.split(b"\n")[:-1]):
+        raise ControlError("Windows or Guest Tools restarted during the app request. Check Windows.")
 
 
 def guest_line(line):
@@ -268,8 +295,8 @@ def app_command(guest, options):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ControlError("Timed out listing Windows apps. No launch was sent.")
-    # STARTAPP has no request ID. Send it once, only on the run that supplied the current list.
-    command = "STARTAPP " + base64.b64encode(options.app_id.encode()).decode()
+    # The relay keeps the UUID in the receipt but strips it on the wire. Never retry untagged.
+    command = "STARTAPP " + base64.b64encode(options.app_id.encode()).decode() + " " + str(uuid.uuid4())
     try:
         code, output = guest.run(command, timeout=remaining)
     except OPERATION_ERRORS:
@@ -417,6 +444,9 @@ def parser():
                                       description=description)
         if name != "list":
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
+        if name == "set-resources":
+            command.add_argument("--cpus", required=True, type=int)
+            command.add_argument("--memory-mib", required=True, type=int)
         command.add_argument("--json", action="store_true")
 
     def guest_command(name, **kwargs):
@@ -471,7 +501,11 @@ def main(argv=None):
         if not 0 < options.timeout <= 900:
             raise ControlError("--timeout must be between 0 and 900 seconds.")
         if options.command in NATIVE_COMMANDS:
-            operands = ([] if options.command == "list" else [options.vm]) + (["--json"] if options.json else [])
+            operands = [] if options.command == "list" else [options.vm]
+            if options.command == "set-resources":
+                operands += ["--cpus", str(options.cpus), "--memory-mib", str(options.memory_mib)]
+            if options.json:
+                operands.append("--json")
             return native(options, options.command, *operands)
         if options.command == "wait-guest":
             return wait_guest(options)

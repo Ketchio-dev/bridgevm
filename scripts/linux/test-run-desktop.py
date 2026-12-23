@@ -15,8 +15,8 @@ PROBE = r'''#!/bin/bash
 set -eu
 [[ $BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX == 0 && $BRIDGEVM_BOOT_PROBE_WATCHDOG_DISABLED == 1 ]] || exit 91
 [[ $BRIDGEVM_DISABLE_XHCI == 0 && ${BRIDGEVM_RAMFB:-0} == 0 && $BRIDGEVM_VIRTIO_GPU == 1 ]] || exit 91
+[[ -s $BRIDGEVM_AARCH64_UEFI_CODE ]] || exit 91
 [[ $BRIDGEVM_LINUX_KEYBOARD == 1 ]] || exit 91
-[[ -s $BRIDGEVM_AARCH64_UEFI_CODE && $BRIDGEVM_VIRTIO_NET_BACKEND == nat ]] || exit 91
 [[ -z ${BRIDGEVM_NVME_DISK2:-}${BRIDGEVM_VIRTIO_CONSOLE:-}${BRIDGEVM_VIRTIO_GPU_3D_BIND_ID:-} ]] || exit 91
 [[ $BRIDGEVM_NVME_DISK_WRITABLE == 1 && $BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE == 1 ]] || exit 91
 [[ $(<"$BRIDGEVM_NVME_DISK") == disk && $(<"$BRIDGEVM_AARCH64_UEFI_VARS") == vars ]] || exit 91
@@ -62,7 +62,8 @@ class Desktop(unittest.TestCase):
             [sys.executable, "-B", LAUNCHER.resolve(), "disk", "probe", ".", "--vars", "vars", *args],
             cwd=self.root, capture_output=True, text=True, timeout=10,
             env=dict(os.environ, BRIDGEVM_RAMFB="1", BRIDGEVM_NVME_DISK2="extra", BRIDGEVM_VIRTIO_CONSOLE="1",
-                     BRIDGEVM_VIRTIO_GPU_3D_BIND_ID="1", BRIDGEVM_VIRTIO_GPU_3D="1"),
+                     BRIDGEVM_VIRTIO_GPU_3D_BIND_ID="1", BRIDGEVM_VIRTIO_GPU_3D="1",
+                     BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="loopback"),
         )
         self.assertTrue(result.stdout.startswith("Logs: "), result)
         run = Path(result.stdout.splitlines()[0][6:])
@@ -78,8 +79,25 @@ class Desktop(unittest.TestCase):
             self.assertEqual((self.root / name).stat().st_mode & 0o777, 0o400)
         return log
 
+    def test_resource_selection_and_network_device(self):
+        self.launch('''[[ $BRIDGEVM_SMP_CPUS == 2 && $BRIDGEVM_RAM_MIB == 3072 ]] || exit 91
+[[ $BRIDGEVM_VIRTIO_NET == 1 && $BRIDGEVM_VIRTIO_NET_BACKEND == nat ]] || exit 91
+''' + REPORT)
+        self.launch('''[[ $BRIDGEVM_SMP_CPUS == 4 && $BRIDGEVM_RAM_MIB == 4096 ]] || exit 91
+[[ -z ${BRIDGEVM_VIRTIO_NET+set} && -z ${BRIDGEVM_VIRTIO_NET_BACKEND+set} ]] || exit 91
+''' + REPORT, "--cpus", "4", "--memory-mib", "4096", "--no-network")
+
+    def test_invalid_resources_rejected_before_clone(self):
+        for option, value in (("--cpus", "0"), ("--cpus", "124"), ("--memory-mib", "127"), ("--memory-mib", "261377")):
+            with self.subTest(option=option, value=value):
+                # A missing disk would fail at clone time; argument validation must win first.
+                result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", option, value],
+                                        cwd=self.root, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result)
+                self.assertIn(f"{option} must be between", result.stderr)
+                self.assertFalse(list(self.root.glob("linux.*")))
+
     def test_desktop_and_opt_in_venus(self):
-        self.assertTrue(self.launch(REPORT).startswith("fixture\n"))
         self.assertTrue(self.launch(REPORT, "--venus-prefix", ".").startswith("fixture\n"))
         server = self.root / "libexec/virgl_render_server"
         icd = self.root / "share/vulkan/icd.d/MoltenVK_icd.json"

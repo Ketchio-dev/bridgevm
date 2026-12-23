@@ -20,9 +20,17 @@ scripts/linux/viewer-build.sh "$SCRATCH/viewer"
 python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --viewer "$SCRATCH/viewer"
 ```
 
-The guest has two virtual CPUs, 3 GiB RAM, NAT networking, USB keyboard and
-pointer, and a single virtio GPU display. The guest needs a virtio GPU driver.
-The Mac window fits the guest image; resizing the
+The defaults are two virtual CPUs, 3072 MiB of RAM and NAT networking. For a
+larger offline guest, append `--cpus 4 --memory-mib 4096 --no-network` to the
+launcher command. `--no-network` omits the virtual network adapter entirely.
+
+`--cpus` accepts 1–123 (the probe’s interrupt controller limit). `--memory-mib`
+accepts 128–261376 (the probe minimum up to the start of PCIe configuration
+space). These are configuration limits, not a guarantee that the Mac can supply
+those resources or that a desktop will boot at the minimum.
+
+The guest has a USB keyboard and pointer and a single virtio GPU display. It
+needs a virtio GPU driver. The Mac window fits the guest image; resizing the
 window does not change the guest resolution. The viewer sends ANSI and ISO key positions
 and distinguishes right Option (right Alt). Choose the matching layout in Linux
 for symbols and AltGr. Command shortcuts stay on the Mac. The viewer supports
