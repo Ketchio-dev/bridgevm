@@ -59,7 +59,7 @@ impl PcmFrames {
         let mut result = Publication::default();
         if self.len != 0 {
             self.tail[self.len..].fill(0);
-            if !ring.publish_parts(&self.tail, &[], capacity) {
+            if !ring.publish_tail(&self.tail, self.len, capacity) {
                 result.dropped_bytes = self.len;
             }
             self.len = 0;

@@ -17,8 +17,8 @@
 //! can only grow while a stream runs, towards the ring's half second. Above
 //! `HIGH_WATER_BYTES` the oldest audio is dropped back to the start threshold,
 //! as the microphone does (hda_microphone.rs), and counted as a ring-full drop
-//! (hda_coreaudio_stats.rs). Live runs peaked at 86 ms (43 timing records,
-//! median 53 ms), so normal playback never reaches it.
+//! (hda_coreaudio_stats.rs). Earlier runs peaked at 86 ms (43 timing records,
+//! median 53 ms).
 
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
@@ -51,13 +51,15 @@ impl Prefill {
         ring: &mut Consumer<'_>,
         destination: &mut [u8],
         stream_idle: bool,
+        on_trim: impl FnOnce(usize, usize),
     ) -> usize {
         let flush = stream_idle && !ring.is_empty();
         if !self.primed.load(Relaxed) && ring.len() < self.threshold && !flush {
             return 0;
         }
         if !stream_idle && ring.len() > HIGH_WATER_BYTES {
-            ring.discard(ring.len() - self.threshold);
+            let (frames, bytes) = ring.trim(ring.len() - self.threshold);
+            on_trim(frames, bytes);
         }
         let pcm_bytes = ring.drain_into(destination);
         self.primed
@@ -194,7 +196,15 @@ mod tests {
             .publish_parts(&frames(0, buffered), &[], 64 * FULL));
         let mut consumer = ring.try_consumer().unwrap();
         let mut destination = vec![0u8; FULL];
-        assert_eq!(prefill.drain(&mut consumer, &mut destination, false), FULL);
+        assert_eq!(
+            prefill.drain(
+                &mut consumer,
+                &mut destination,
+                false,
+                |_, bytes| assert_eq!(bytes, buffered - PREFILL_BYTES)
+            ),
+            FULL
+        );
         let first = u32::from_le_bytes(destination[..4].try_into().unwrap());
         assert_eq!(
             first as usize,
@@ -209,7 +219,12 @@ mod tests {
             .producer()
             .publish_parts(&frames(0, HIGH_WATER_BYTES), &[], 64 * FULL));
         let mut consumer = ring.try_consumer().unwrap();
-        assert_eq!(prefill.drain(&mut consumer, &mut destination, false), FULL);
+        assert_eq!(
+            prefill.drain(&mut consumer, &mut destination, false, |_, _| panic!(
+                "unexpected trim"
+            )),
+            FULL
+        );
         assert_eq!(u32::from_le_bytes(destination[..4].try_into().unwrap()), 0);
     }
 
@@ -220,7 +235,12 @@ mod tests {
         assert!(ring.producer().publish_parts(&[7; 8], &[], 8));
         let mut consumer = ring.try_consumer().unwrap();
         let mut destination = [0u8; 4];
-        assert_eq!(prefill.drain(&mut consumer, &mut destination, false), 4);
+        assert_eq!(
+            prefill.drain(&mut consumer, &mut destination, false, |_, _| panic!(
+                "unexpected trim"
+            )),
+            4
+        );
         assert_eq!(destination, [7; 4]);
     }
 }

@@ -48,6 +48,26 @@ fn loss_counters_count_one_publication_batch_and_only_source_bytes() {
     assert!(shared.continuity.stream_idle());
 }
 
+#[test]
+fn trimming_across_stream_resets_counts_only_source_bytes_and_complete_frames() {
+    let shared = Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES);
+    let mut producer = PcmProducer::default();
+    for bytes in [1, 2, 3] {
+        producer.write(&[1; 3][..bytes], &shared, RING_CAPACITY_BYTES);
+        producer.finish(&shared, RING_CAPACITY_BYTES);
+    }
+    let burst = 12 * AUDIO_QUEUE_BUFFER_BYTES as usize;
+    producer.write(&vec![2; burst], &shared, RING_CAPACITY_BYTES);
+    let mut out = [0; AUDIO_QUEUE_BUFFER_BYTES as usize];
+    fill_and_record(&mut out, &shared);
+    assert_eq!(out, [2; AUDIO_QUEUE_BUFFER_BYTES as usize]);
+    let lost = burst - PREFILL_BYTES + 6;
+    assert_eq!(
+        stats(&shared),
+        [(PREFILL_BYTES / 4) as u64, 1, lost as u64, 0, 1]
+    );
+}
+
 /// Numbered frames, 10 ms per step, through the live producer and callback
 /// fill. Each stall skips that many callbacks while the guest keeps writing, as
 /// when the Mac's output restarts; the stream then stops and the ring drains.

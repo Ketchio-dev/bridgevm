@@ -276,12 +276,11 @@ pub(in crate::hda_coreaudio) fn timed_drain(
     stream_idle: bool,
 ) -> usize {
     let ring_bytes = ring.len();
-    let pcm_bytes = shared.prefill.drain(ring, destination, stream_idle);
-    // The consumer's snapshot of the ring never grows, so this is exact.
-    let trimmed = ring_bytes - ring.len() - pcm_bytes;
-    if trimmed != 0 {
-        shared.record_trim(trimmed);
-    }
+    let pcm_bytes = shared
+        .prefill
+        .drain(ring, destination, stream_idle, |frames, bytes| {
+            shared.record_trim(frames, bytes)
+        });
     let continuity = &shared.continuity;
     if !continuity.stopping.load(Relaxed) {
         continuity

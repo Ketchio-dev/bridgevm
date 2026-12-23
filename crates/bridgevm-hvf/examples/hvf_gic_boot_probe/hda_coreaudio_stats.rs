@@ -14,7 +14,6 @@ use super::hda_coreaudio_continuity::ContinuityCounters;
 use super::hda_coreaudio_idle::OutputControl;
 use super::hda_coreaudio_prefill::Prefill;
 use super::hda_coreaudio_teardown::CallbackFailureCounters;
-use super::BYTES_PER_FRAME;
 
 pub(super) struct Shared {
     pub(super) ring: AtomicPcmRing,
@@ -61,14 +60,14 @@ impl Shared {
         self.record_drop(bytes);
     }
 
-    /// The callback cut `bytes` of the oldest audio: whole frames, which the
-    /// producer counts as rendered (except a reset's zero-padded last frame,
-    /// at most one per reset). The producer counts a batch just after it
+    /// Only complete guest frames contributed to frames_rendered. A reset
+    /// fragment contributes its source bytes to the loss but no guest frame.
+    /// The producer counts a batch just after it
     /// publishes it, so this may come first: the sum wraps back once both ran,
     /// and it is read only after the queue closed.
-    pub(super) fn record_trim(&self, bytes: usize) {
+    pub(super) fn record_trim(&self, frames: usize, bytes: usize) {
         self.frames_rendered
-            .fetch_sub(bytes as u64 / u64::from(BYTES_PER_FRAME), Ordering::Relaxed);
+            .fetch_sub(frames as u64, Ordering::Relaxed);
         self.record_ring_full_drop(bytes);
     }
 
