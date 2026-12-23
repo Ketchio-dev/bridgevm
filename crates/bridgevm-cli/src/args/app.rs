@@ -87,6 +87,8 @@ pub(crate) enum AppQueryCommand {
     Inspect { id: String },
     /// Show saved VM preferences without starting the VM or listing host paths.
     Settings { id: String },
+    /// List saved snapshots, newest first, without opening or restoring the guest.
+    SnapshotList { id: String },
     /// Check whether a VM can start, without starting it.
     Readiness { id: String },
     /// Show what BridgeVM reports about a VM; needs the app open.
@@ -99,6 +101,7 @@ impl AppQueryCommand {
             Self::List => ("list", None),
             Self::Inspect { id } => ("inspect", Some(id)),
             Self::Settings { id } => ("settings", Some(id)),
+            Self::SnapshotList { id } => ("snapshot-list", Some(id)),
             Self::Readiness { id } => ("readiness", Some(id)),
             Self::Status { id } => ("status", Some(id)),
         }

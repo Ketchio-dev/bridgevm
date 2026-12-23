@@ -18,7 +18,8 @@ import uuid
 from vmctl_frame import capture
 
 
-NATIVE_COMMANDS = ("list", "inspect", "settings", "readiness", "status", "start", "pause", "resume", "suspend", "stop")
+NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "start", "pause",
+                   "resume", "suspend", "stop")
 
 
 class ControlError(Exception):

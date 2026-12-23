@@ -12,7 +12,9 @@ final class NativeCLISnapshotTests: XCTestCase {
             try NativeCLIOptions.parse(arguments: ["snapshot-restore", "개발-vm"]).command,
             .snapshotRestore("개발-vm")
         )
-        for verb in ["snapshot-create", "snapshot-restore"] {
+        XCTAssertEqual(try NativeCLIOptions.parse(arguments: ["snapshot-list", "개발-vm", "--json"]).command,
+                       .snapshotList("개발-vm"))
+        for verb in ["snapshot-list", "snapshot-create", "snapshot-restore"] {
             XCTAssertTrue(try NativeCLIOptions.parse(arguments: [verb, "--help"]).showHelp)
             for arguments in [
                 [verb],
@@ -24,6 +26,58 @@ final class NativeCLISnapshotTests: XCTestCase {
             }
         }
         XCTAssertTrue(NativeCLI.help.contains("bridgevm.app-snapshot.v1"))
+    }
+
+    func testListReadsOnlyMetadataInStoreOrderWithoutCreatingFilesOrRunningTheHelper() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let directory = fixture.vars.deletingLastPathComponent().appendingPathComponent("snapshots")
+        let files = FileManager.default
+        func list() -> NativeCLISnapshotList { .init(rootURL: fixture.library, id: fixture.id) }
+        let empty = list()
+        XCTAssertTrue(empty.complete)
+        XCTAssertTrue(empty.snapshots.isEmpty)
+        XCTAssertFalse(files.fileExists(atPath: directory.path))
+
+        let newest = directory.appendingPathComponent("20261112-120000.snapshot")
+        let older = directory.appendingPathComponent("20261112-110000.snapshot")
+        for url in [newest, older] {
+            try files.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data("not a verified manifest".utf8).write(to: url.appendingPathComponent("manifest.json"))
+        }
+        try Data("private memory".utf8).write(to: HvfLiveSnapshot.stateFile(newest))
+        try Data(" 업데이트 전 ".utf8).write(to: HvfWindowsSnapshotStore.nameFile(newest))
+        try files.createSymbolicLink(at: HvfWindowsSnapshotStore.nameFile(older), withDestinationURL: fixture.vars)
+        let result = list()
+        XCTAssertTrue(result.complete)
+        XCTAssertEqual(result.vmID, fixture.id)
+        XCTAssertEqual(result.snapshots.map(\.id), [newest.lastPathComponent, older.lastPathComponent])
+        XCTAssertEqual(result.snapshots.first?.date, "2026-11-12T12:00:00Z")
+        XCTAssertEqual(result.snapshots.map(\.live), [true, false])
+        XCTAssertEqual(result.snapshots.first?.name, "업데이트 전")
+        XCTAssertNil(result.snapshots.last?.name)
+        let json = try JSONEncoder().encode(result)
+        let output = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        XCTAssertEqual(output["schema"] as? String, "bridgevm.app-snapshot-list.v1")
+        XCTAssertEqual(output["scope"] as? String, "saved-snapshots")
+        XCTAssertEqual(Set(output.keys), ["schema", "scope", "vmID", "complete", "snapshots"])
+        let rows = try XCTUnwrap(output["snapshots"] as? [[String: Any]])
+        XCTAssertEqual(rows.map { Set($0.keys) }, [["id", "date", "live", "name"], ["id", "date", "live"]])
+        XCTAssertFalse(files.fileExists(atPath: fixture.log.path))
+    }
+
+    func testListDoesNotReportAnUnsafeOrUnreadableDirectoryAsEmpty() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let directory = fixture.vars.deletingLastPathComponent().appendingPathComponent("snapshots")
+        try Data().write(to: directory)
+        XCTAssertFalse(NativeCLISnapshotList(rootURL: fixture.library, id: fixture.id).complete)
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: fixture.root)
+        XCTAssertFalse(NativeCLISnapshotList(rootURL: fixture.library, id: fixture.id).complete)
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.removeItem(at: fixture.disk)
+        XCTAssertFalse(NativeCLISnapshotList(rootURL: fixture.library, id: fixture.id).complete)
     }
 
     func testCreateAndRestoreUseOnlySavedManagedPaths() throws {
@@ -70,6 +124,7 @@ final class NativeCLISnapshotTests: XCTestCase {
         for (backend, pending) in [("hvf-engine", true), ("fast-vz", false)] {
             let fixture = try Fixture(backend: backend, pending: pending)
             addTeardownBlock { fixture.remove() }
+            XCTAssertFalse(NativeCLISnapshotList(rootURL: fixture.library, id: fixture.id).complete)
             let result = NativeCLISnapshot.run(
                 rootURL: fixture.library,
                 id: fixture.id,

@@ -22,9 +22,21 @@ enum HvfWindowsSnapshotStore {
     static func nameFile(_ snapshot: URL) -> URL { snapshot.appendingPathExtension("name") }
 
     static func list(bundle: URL, fileManager: FileManager = .default) -> [Entry] {
+        (try? inventory(bundle: bundle, fileManager: fileManager)) ?? []
+    }
+
+    /// The CLI must distinguish an absent snapshots folder from one it couldn't read.
+    static func inventory(bundle: URL, fileManager: FileManager = .default) throws -> [Entry] {
         let directory = directory(bundle: bundle)
-        guard HvfWindowsSnapshotCommand.canonical(directory),
-              let children = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+        var info = stat()
+        if lstat(directory.path, &info) != 0 {
+            if errno == ENOENT { return [] }
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR, HvfWindowsSnapshotCommand.canonical(directory) else {
+            throw HvfWindowsSnapshotCommand.failure("The snapshots folder is unsafe.", .unsafeFolder)
+        }
+        let children = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         return children.compactMap { child -> Entry? in
             let url = directory.appendingPathComponent(child.lastPathComponent).standardizedFileURL
             guard url.pathExtension == "snapshot", (try? validatedTarget(url, bundle: bundle)) != nil,

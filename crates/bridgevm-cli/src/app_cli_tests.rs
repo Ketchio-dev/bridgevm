@@ -15,6 +15,12 @@ fn forwards_unicode_and_spaces_as_single_arguments() {
             "settings",
         ),
         (
+            AppQueryCommand::SnapshotList {
+                id: "개발-vm".into(),
+            },
+            "snapshot-list",
+        ),
+        (
             AppQueryCommand::Readiness {
                 id: "개발-vm".into(),
             },

@@ -1,7 +1,7 @@
 use super::*;
 use clap::error::ErrorKind;
 
-const ID_VERBS: [&str; 14] = [
+const ID_VERBS: [&str; 15] = [
     "inspect",
     "settings",
     "readiness",
@@ -14,6 +14,7 @@ const ID_VERBS: [&str; 14] = [
     "install",
     "install-status",
     "install-cancel",
+    "snapshot-list",
     "snapshot-create",
     "snapshot-restore",
 ];
