@@ -84,6 +84,43 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_resources_require_separate_permission_and_a_matching_save_receipt(self):
+        values = dict(vm=self.vm, cpuCount=2, memoryMiB=4096)
+        async with self.client("--vm", self.vm, "--allow", "lifecycle") as client:
+            await self.call(client, "set_resources", error=True, **values)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+cmd, vm, flags = sys.argv[1:3], sys.argv[3], sys.argv[4:]
+assert cmd == ['app', 'set-resources'] and flags[::2][:2] == ['--cpus', '--memory-mib']
+assert flags[4:] == ['--library', str(Path(__file__).parent / 'library'), '--json']
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+cpus = int(flags[1])
+reply = dict(schema='bridgevm.app-set-resources.v1', scope='saved-configuration', vmID=vm,
+             cpuCount=cpus, memoryMiB=int(flags[3]), complete=True, changed=True, configPath='/private/path')
+if cpus == 3:
+    reply.update(complete=False, unavailableReason='unconfirmed')
+    del reply['changed']
+if cpus == 4:
+    reply['memoryMiB'] = 2048
+print(json.dumps(reply))
+sys.exit(0 if reply['complete'] else 1)
+''')
+        async with self.client("--vm", self.vm, "--allow", "resources") as client:
+            await self.call(client, "start", vm=self.vm, error=True)
+            await self.call(client, "set_resources", vm=self.vm, cpuCount=2, error=True)
+            await self.call(client, "set_resources", error=True, **dict(values, vm="other-vm"))
+            self.assertEqual(self.fixture.calls, [])
+            saved = await self.call(client, "set_resources", **values)
+            self.assertIs(saved["changed"], True)
+            self.assertNotIn("configPath", saved)
+            unknown = await self.call(client, "set_resources", error=True, **dict(values, cpuCount=3))
+            self.assertEqual(unknown["unavailableReason"], "unconfirmed")
+            self.assertNotIn("changed", unknown)
+            await self.call(client, "set_resources", error=True, **dict(values, cpuCount=4))
+            self.assertEqual(len(self.fixture.calls), 3)
+
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
         root = self.fixture.library.parent
         # Match native cancellation: signal the helper and wait for cleanup before exiting.
