@@ -40,7 +40,8 @@ boot() {
     cat > "$seed/user-data" <<'GUEST'
 #!/bin/bash
 set -eu
-trap 'systemctl poweroff' EXIT
+# Let cloud-init finish writing its state and close its logging pipe first.
+trap 'systemd-run --no-block --property=After=cloud-final.service /usr/bin/systemctl poweroff' EXIT
 report() { printf '\n%s\n' "$*" >/dev/ttyAMA0; }
 . /etc/os-release
 [[ $ID == fedora && $(uname -m) == aarch64 ]]
