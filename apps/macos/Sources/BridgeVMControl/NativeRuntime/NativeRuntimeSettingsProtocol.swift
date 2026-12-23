@@ -1,0 +1,37 @@
+import Foundation
+
+/// The schema selects one operation. Keep the original resources wire format; never infer
+/// which preference to change from the presence of an optional field.
+struct NativeRuntimeSettingsRequest: Codable, Equatable, Sendable {
+    enum Operation: String, Codable, Sendable {
+        case resources = "bridgevm.app-set-resources-request.v1"
+        case network = "bridgevm.app-set-network-request.v1"
+
+        var responseSchema: String {
+            switch self {
+            case .resources: return "bridgevm.app-set-resources-response.v1"
+            case .network: return "bridgevm.app-set-network-response.v1"
+            }
+        }
+    }
+    let schema: Operation
+    let requestID: String
+    let library: NativeRuntimeLibraryIdentity
+    let appInstanceID: String
+    let vmID: String
+    let savedDigest: String
+    let cpuCount, memoryMiB: Int?
+    let networkEnabled: Bool?
+}
+
+struct NativeRuntimeSettingsResponse: Codable, Sendable {
+    enum Outcome: String, Codable, Sendable {
+        case saved, unchanged, hostResourceLimit, ownerChanged, modelUnavailable, configurationChanged
+        case unsupportedTarget, busy, suspended, mediaUnavailable, saveRefused, unconfirmed
+    }
+    let schema: String
+    let requestID: String
+    let appInstanceID: String
+    let vmID: String
+    let outcome: Outcome
+}

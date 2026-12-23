@@ -7,7 +7,7 @@ let a lint or MSRV break through review, so this runs the step itself, taken
 from ci.yml, with a stub `git` that checks the diff inputs. It also resolves
 every include_str! and include_bytes! in the tree and requires each target to count as a build
 input, and requires the build scripts to read no files, which the list
-assumes. The macOS host contracts run exactly when the `rust` area does.
+assumes. The macOS host contracts also exclude the standalone Python VM controls.
 
     python3 tests/integration/ci-changed-areas-test.py
 """
@@ -114,6 +114,28 @@ class ChangedAreas(unittest.TestCase):
             with self.subTest(other=other):
                 self.assertEqual(self.areas(scene + [other]), self.areas([other]))
                 self.assertEqual(self.areas([other])["rust"], "true")
+
+    def test_python_automation_keeps_its_contracts_and_skips_unrelated_app_suites(self):
+        import yaml
+        automation = ["scripts/vmctl.py", "scripts/vmctl_frame.py", "scripts/vmctl_windows.py",
+                      "scripts/bridgevm_mcp.py", "tests/integration/vmctl_fixture.py",
+                      "tests/integration/vmctl-test.py", "tests/integration/vmctl-windows-test.py",
+                      "tests/integration/vmctl-fixture-test.py", "tests/integration/bridgevm-mcp-test.py"]
+        workflow = yaml.load((CI.parent / "host-python-contracts.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertTrue(set(automation) <= set(workflow["on"]["pull_request"]["paths"]))
+        jobs = workflow["jobs"]["contract"]["strategy"]["matrix"]["include"]
+        commands = "\n".join(job["command"] for job in jobs)
+        for path in automation:
+            if path.endswith("-test.py"):
+                self.assertIn(path, commands)
+        for files in [[path] for path in automation] + [automation + ["docs/vmctl.md", ".github/workflows/host-python-contracts.yml"]]:
+            with self.subTest(files=files):
+                self.assertEqual(self.areas(files), dict(self.areas(["README.md"]), rust="true"))
+        for other in ("scripts/vmctl_new.py", "tests/integration/vmctl-new-test.py", "scripts/win-assets/bvagent.ps1",
+                      "scripts/live-gates/guest_input_queue.py", "apps/macos/Package.swift",
+                      "crates/bridgevm-cli/src/main.rs", ".github/workflows/ci.yml"):
+            self.assertEqual(self.areas(automation + [other]), self.areas([other]))
+            self.assertEqual(self.areas([other])["swift"], "true")
 
     def test_rust_build_inputs_run_them(self):
         for name, files in RUN_BUILD.items():

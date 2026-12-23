@@ -67,7 +67,11 @@ extension NativeCLI {
             let snapshot = NativeCLIRuntimeStatus.snapshot(rootURL: options.libraryRoot, id: id)
             try output(snapshot, json: options.json, text: snapshot.text); return snapshot.complete ? 0 : 1
         case let .setResources(id, cpus, memory):
-            let result = NativeCLISetResources.run(rootURL: options.libraryRoot, id: id, cpuCount: cpus, memoryMiB: memory)
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, cpuCount: cpus, memoryMiB: memory)
+            try output(result, json: options.json, text: result.text)
+            return result.exitStatus
+        case let .setNetwork(id, enabled):
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, networkEnabled: enabled)
             try output(result, json: options.json, text: result.text)
             return result.exitStatus
         case .settings(let id):

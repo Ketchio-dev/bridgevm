@@ -136,6 +136,15 @@ class NativeCommandTests(unittest.TestCase):
         literal = vmctl.parser().parse_args(["text", "--json", "work", "--", "--stdin"])
         self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
 
+    def test_network_selection_is_explicit_and_never_replayed(self):
+        args = ["set-network", "개발-vm", "--network", "off", "--json"]
+        with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
+            self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                vmctl.main([*args, "--network", "on"])
+            self.assertEqual(raised.exception.code, 2)
+            run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
+
     def test_set_resources_forwards_both_values_once_even_on_failure(self):
         args = ["set-resources", "개발-vm", "--cpus", "3", "--memory-mib", "4096", "--json"]
         with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
@@ -295,14 +304,14 @@ class GuestJSONTests(unittest.TestCase):
             (app_id, (0, row), (0, "BVSTARTAPP ok\n\n"), 1, None),
         ]:
             with self.subTest(supplied=supplied, reply=reply), patch.object(vmctl, "Guest") as guest, \
-                    patch.object(vmctl.uuid, "uuid4", return_value="req"):
+                    patch.object(vmctl.uuid, "uuid4", side_effect=["list-id", "launch-id"]):
                 run = guest.return_value.run
                 run.side_effect = [listing, reply]
                 result = self.result(["launch-app", "work", supplied], status)
                 guest.assert_called_once()
-                expected = ["STARTAPPS req"]
+                expected = ["STARTAPPS list-id"]
                 if reply is not None:
-                    expected.append("STARTAPP " + base64.b64encode(app_id.encode()).decode())
+                    expected.append("STARTAPP " + base64.b64encode(app_id.encode()).decode() + " launch-id")
                 self.assertEqual([call.args[0] for call in run.call_args_list], expected)
                 self.assertIs(result["requested"], requested)
                 self.assertNotIn("private", str(result))
@@ -335,13 +344,19 @@ class GuestJSONTests(unittest.TestCase):
             log, ctl = bundle / "logs/hvf/run.log", bundle / "metadata/hvf.ctl"
             ctl.touch()
             row = self.app_row("Calculator", "Vendor.App")
-            launch = "STARTAPP " + base64.b64encode(b"Vendor.App").decode()
+            bare = "STARTAPP " + base64.b64encode(b"Vendor.App").decode()
+            tag = "12345678-1234-4567-89ab-123456789abc"
+            launch = f"{bare} {tag}"
             identity = ("app", "run", os.getpid())
             inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
 
             def reply(_):
                 with log.open("a") as out:
-                    if ctl.read_text().endswith(launch + "\n"):
+                    if ctl.read_text().splitlines()[-1].startswith("STARTAPP "):
+                        # A concurrent Mac menu and another vmctl launch of the same app both succeeded.
+                        # Our own request went through an older relay and was refused. Never fall back to bare.
+                        for other in (bare, bare + " 12345678-1234-4567-89ab-123456789abd"):
+                            out.write(f"BVAGENT CMD {other} exit=0\n| BVSTARTAPP ok\nBVAGENT END {other}\n")
                         out.write(f"BVAGENT CMD {launch} exit=1\n| BVSTARTAPP refused\nBVAGENT END {launch}\n")
                     else:
                         out.write("BVAGENT CMD STARTAPPS other exit=0\n| \nBVAGENT END STARTAPPS other\n"
@@ -354,12 +369,41 @@ class GuestJSONTests(unittest.TestCase):
                 # The run changes after the inventory reply, immediately before the second write.
                 checks = [identity] * 4 + ([("app", "other", os.getpid())] if changed else [identity] * 2)
                 with self.subTest(changed=changed), patch.object(vmctl, "native", return_value=inventory), \
-                        patch.object(vmctl.time, "sleep", side_effect=reply), patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                        patch.object(vmctl.time, "sleep", side_effect=reply), patch.object(vmctl.uuid, "uuid4", side_effect=["req", tag]), \
                         patch.object(vmctl.Guest, "current", side_effect=checks):
                     result = self.result(["launch-app", "work", "Vendor.App"], 1)
                     self.assertIs(result["requested"], False)
                     self.assertIn("run changed" if changed else "launch request", result["error"])
                     self.assertEqual(ctl.read_text(), "STARTAPPS req\n" + ("" if changed else launch + "\n"))
+
+    def test_restart_between_list_and_launch_stops_before_the_mutation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            log, ctl = bundle / "logs/hvf/run.log", bundle / "metadata/hvf.ctl"
+            log.touch()
+            ctl.touch()
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+
+            def current(*, after_reply=False):
+                if after_reply:  # Same runner, restart just after reading the complete list.
+                    with log.open("ab") as out:
+                        out.write(b"READY guest\r\n")
+                return "app", "run", os.getpid()
+
+            def reply(_):
+                command = ctl.read_text().splitlines()[-1]
+                output = self.app_row("Editor", "Vendor.App") if command.startswith("STARTAPPS ") else "BVSTARTAPP ok"
+                with log.open("a") as out:
+                    out.write(f"BVAGENT CMD {command} exit=0\n| {output}\nBVAGENT END {command}\r\nBVAGENT re-")
+
+            with patch.object(vmctl, "native", return_value=inventory), patch.object(vmctl.Guest, "current", side_effect=current), \
+                    patch.object(vmctl.time, "sleep", side_effect=reply):
+                result = self.result(["launch-app", "work", "Vendor.App"], 1)
+            self.assertIs(result["requested"], False)
+            self.assertIn("restarted", result["error"])
+            self.assertEqual([line.split()[0] for line in ctl.read_text().splitlines()], ["STARTAPPS"])
 
     def test_app_receipt_after_guest_restart_cannot_confirm_a_launch(self):
         guest = vmctl.Guest.__new__(vmctl.Guest)

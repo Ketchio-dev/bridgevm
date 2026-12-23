@@ -21,13 +21,13 @@ extension NativeRuntimeRequestRouter {
             guard request.library == library else { throw NativeRuntimeError.libraryChanged }
             guard let control else { throw NativeRuntimeError.invalidMessage }
             return try NativeRuntimeCodec.encode(try await control(request, context))
-        case NativeRuntimeResourcesRequest.schemaID:
-            let request = try NativeRuntimeCodec.decode(NativeRuntimeResourcesRequest.self, from: bytes, limit: limit)
+        case NativeRuntimeSettingsRequest.Operation.resources.rawValue, NativeRuntimeSettingsRequest.Operation.network.rawValue:
+            let request = try NativeRuntimeCodec.decode(NativeRuntimeSettingsRequest.self, from: bytes, limit: limit)
             guard request.library == library else { throw NativeRuntimeError.libraryChanged }
-            guard let resources, NativeRuntimeCodec.validUUID(request.requestID),
+            guard let settings, NativeRuntimeCodec.validUUID(request.requestID),
                   NativeRuntimeCodec.validUUID(request.appInstanceID), NativeRuntimeCodec.validDigest(request.savedDigest)
             else { throw NativeRuntimeError.invalidMessage }
-            return try NativeRuntimeCodec.encode(try await resources(request, context))
+            return try NativeRuntimeCodec.encode(try await settings(request, context))
         case NativeInstallControlCodec.requestSchema:
             return try await installReply(bytes, context: context)
         case NativeRuntimeStartCodec.requestSchema:

@@ -56,6 +56,37 @@ fn ctl_del_error_reply_releases_the_wire_slot() {
 }
 
 #[test]
+fn tagged_startapp_keeps_each_receipt_label_but_sends_only_the_app_id() {
+    let launch = format!("STARTAPP {}", base64_encode("Fixture.편집기".as_bytes()));
+    let first = format!("{launch} 12345678-1234-1234-1234-123456789abc");
+    let second = format!("{launch} 12345678-1234-1234-1234-123456789abd");
+    let commands = format!("{first}\n{second}\n{launch}\n");
+    let mut h = service_harness_with_ctl("launch", commands.as_bytes());
+    let now = Instant::now();
+    for label in [&first, &second, &launch] {
+        assert_eq!(send_next(&mut h, now), format!("{launch}\n"));
+        assert!(matches!(&h.in_flight, Some((ServiceReq::Ctl(cmd), _)) if cmd == label));
+        let reply = format!("OUT 0 {}", base64_encode(b"BVSTARTAPP ok"));
+        h.handle_service_reply(&reply, None, None, now);
+        assert!(h.in_flight.is_none());
+    }
+}
+
+#[test]
+fn malformed_startapp_tags_are_not_repaired_into_launches() {
+    let id = "12345678-1234-1234-1234-123456789abc";
+    for command in [
+        format!("STARTAPP YQ== {id}x"),
+        format!("STARTAPP YQ== extra {id}"),
+        format!("STARTAPP YQ==  {id}"),
+        format!("STARTAPP !!! {id}"),
+        format!("STARTAPPS {id}"),
+    ] {
+        assert_eq!(command_wire_line(&command), format!("{command}\n"));
+    }
+}
+
+#[test]
 fn ctl_window_verb_unknown_to_an_older_agent_releases_the_wire_slot() {
     let mut h = service_harness_with_ctl("winfocus", b"WINFOCUS 42\n");
     let now = Instant::now();

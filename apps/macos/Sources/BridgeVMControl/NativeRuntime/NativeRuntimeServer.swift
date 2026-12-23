@@ -21,7 +21,7 @@ final class NativeRuntimeServer: @unchecked Sendable {
          validateOwner: @escaping @Sendable () throws -> Void,
          controlHandler: NativeRuntimeRequestRouter.ControlHandler? = nil, startHandler: NativeRuntimeRequestRouter.StartHandler? = nil,
          installHandler: NativeRuntimeRequestRouter.InstallHandler? = nil,
-         resourcesHandler: NativeRuntimeRequestRouter.ResourcesHandler? = nil, handler: @escaping Handler) throws {
+         settingsHandler: NativeRuntimeRequestRouter.SettingsHandler? = nil, handler: @escaping Handler) throws {
         try library.validateCurrentIdentity()
         try endpoint.validate()
         if let stale = try endpoint.socketIdentity() { try endpoint.removeSocket(ifIdentity: stale) }
@@ -34,7 +34,7 @@ final class NativeRuntimeServer: @unchecked Sendable {
             guard let identity = bound, listen(fd, 4) == 0 else { throw NativeRuntimeError.invalidEndpoint }
             self.library = library; self.endpoint = endpoint; self.validateOwner = validateOwner
             router = .init(library: library.identity, status: handler, control: controlHandler, start: startHandler,
-                           install: installHandler, resources: resourcesHandler)
+                           install: installHandler, settings: settingsHandler)
             descriptor = fd; socketIdentity = identity
         } catch {
             Darwin.close(fd)

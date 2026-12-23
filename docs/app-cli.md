@@ -104,6 +104,14 @@ running resources. On success `complete` is true; `changed: false` means the
 values already applied (implicit defaults can remain absent). If the result
 is uncertain, `changed` can be absent. Read `settings` before trying again.
 
+With Windows shut down and the app open, use
+`bridgevm app set-network dev-vm --network off --json` to disable the VM’s
+network adapter for the next start, or `--network on` to enable shared NAT.
+This does not change shared folders, clipboard settings or the Mac’s network.
+The `bridgevm.app-set-network.v1` report gives the requested `networkEnabled`
+and the same `complete` and `changed` meanings as above. If the reply is lost,
+check `settings`; a missing network preference defaults to on.
+
 `readiness` uses `bridgevm.app-readiness.v1` and checks launch inputs without
 starting a VM. Release capability limitations remain separate from these launch
 prerequisites. A ready result does not prove a guest boot or close a release gate.

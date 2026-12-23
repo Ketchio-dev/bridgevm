@@ -89,6 +89,35 @@ fn option_like_path_text_and_a_verb_as_id_are_forwarded_unchanged() {
 }
 
 #[test]
+fn network_requires_an_explicit_choice_for_one_exact_id() {
+    let verb = ["bridgevm", "app", "set-network"];
+    for choice in ["on", "off"] {
+        let args = [&verb[..], &["개발-vm", "--network", choice, "--json"]].concat();
+        assert_eq!(
+            forwarded(&args).unwrap(),
+            [
+                "--cli",
+                "set-network",
+                "개발-vm",
+                "--network",
+                choice,
+                "--json"
+            ]
+            .map(OsString::from)
+        );
+    }
+    assert_rejected(&[&verb[..], &["--network", "off", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec!["--network", "auto"],
+        vec!["--network", "off", "--network", "on"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn resources_require_both_values_for_one_exact_id() {
     let verb = ["bridgevm", "app", "set-resources"];
     let values = ["--cpus", "3", "--memory-mib", "4096"];

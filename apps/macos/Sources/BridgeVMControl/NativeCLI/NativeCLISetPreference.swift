@@ -1,11 +1,12 @@
 import Foundation
 
-struct NativeCLISetResources: Encodable {
-    let schema = "bridgevm.app-set-resources.v1"
+struct NativeCLISetPreference: Encodable {
+    let schema: String
     let scope = "saved-configuration"
     let vmID: String
     /// Requested values; only complete confirms them. Omitted changed means the reply was inconclusive.
-    let cpuCount, memoryMiB: Int
+    let cpuCount, memoryMiB: Int?
+    let networkEnabled: Bool?
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
@@ -13,11 +14,21 @@ struct NativeCLISetResources: Encodable {
     var exitStatus: Int32 { complete ? 0 : (unavailableReason == "hostResourceLimit" ? 2 : 1) }
 
     static func run(rootURL: URL, id: String, cpuCount: Int, memoryMiB: Int) -> Self {
+        run(rootURL: rootURL, id: id, operation: .resources, cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: nil)
+    }
+
+    static func run(rootURL: URL, id: String, networkEnabled: Bool) -> Self {
+        run(rootURL: rootURL, id: id, operation: .network, cpuCount: nil, memoryMiB: nil, networkEnabled: networkEnabled)
+    }
+
+    private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
+                            cpuCount: Int?, memoryMiB: Int?, networkEnabled: Bool?) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
-            Self(vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
-                 complete: reason == nil, changed: changed, unavailableReason: reason)
+            Self(schema: operation == .network ? "bridgevm.app-set-network.v1" : "bridgevm.app-set-resources.v1",
+                 vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
+                 networkEnabled: networkEnabled, complete: reason == nil, changed: changed, unavailableReason: reason)
         }
-        let request: NativeRuntimeResourcesRequest
+        let request: NativeRuntimeSettingsRequest
         do {
             let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
             let saved = NativeCLIStatusConfiguration.read(library: library, id: id)
@@ -25,9 +36,9 @@ struct NativeCLISetResources: Encodable {
             let status = try NativeRuntimeClient.query(rootURL: rootURL, request: .init(
                 schema: NativeRuntimeCodec.requestSchema, operation: "status", requestID: UUID().uuidString,
                 library: library.identity, vmID: id, savedConfiguration: saved))
-            request = .init(schema: NativeRuntimeResourcesRequest.schemaID, requestID: UUID().uuidString,
+            request = .init(schema: operation, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: status.appInstanceID, vmID: id, savedDigest: digest,
-                cpuCount: cpuCount, memoryMiB: memoryMiB)
+                cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled)
         } catch {
             return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
@@ -35,9 +46,9 @@ struct NativeCLISetResources: Encodable {
         do {
             let outcome = try NativeRuntimeClientExchange.perform(rootURL: rootURL, identity: request.library,
                 bytes: NativeRuntimeCodec.encode(request)) { data in
-                let reply = try NativeRuntimeCodec.decode(NativeRuntimeResourcesResponse.self, from: data,
+                let reply = try NativeRuntimeCodec.decode(NativeRuntimeSettingsResponse.self, from: data,
                                                          limit: NativeRuntimeCodec.maximumResponseBytes)
-                guard reply.schema == NativeRuntimeResourcesResponse.schemaID, reply.requestID == request.requestID,
+                guard reply.schema == operation.responseSchema, reply.requestID == request.requestID,
                       reply.vmID == request.vmID, NativeRuntimeCodec.validUUID(reply.appInstanceID),
                       reply.appInstanceID == request.appInstanceID || reply.outcome == .ownerChanged
                 else { throw NativeRuntimeError.invalidMessage }
@@ -54,12 +65,16 @@ struct NativeCLISetResources: Encodable {
 
     var text: String {
         guard let reason = unavailableReason else {
-            return "\(vmID): \(cpuCount) CPUs, \(memoryMiB) MiB for the next start (\(changed == true ? "saved" : "unchanged")).\n"
+            let value: String
+            if let networkEnabled { value = "networking \(networkEnabled ? "on" : "off")" }
+            else if let cpuCount, let memoryMiB { value = "\(cpuCount) CPUs, \(memoryMiB) MiB" }
+            else { return "" }
+            return "\(NativeCLITextValue.escaped(vmID)): \(value) for the next start (\(changed == true ? "saved" : "unchanged")).\n"
         }
         switch reason {
         case "hostResourceLimit":
             let choices = CreateVMMemoryOptions.current.choicesMiB.map(String.init).joined(separator: ", ")
-            return "Keep the saved value or choose 1–\(NativeRuntimeResourcesRequest.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
+            return "Keep the saved value or choose 1–\(NativeRuntimeSettingsRequest.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
         case "configurationUnavailable": return "Check the VM ID and its saved settings in BridgeVM.\n"
         case "unsupportedTarget": return "Choose an installed Windows VM that uses the BridgeVM engine.\n"
         case "suspended": return HvfSuspend.resumeFirst + "\n"
