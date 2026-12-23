@@ -172,6 +172,8 @@ class Guest:
                         raise ControlError("Framebuffer size changed. Take a new screenshot before sending input.")
             if expect_run is not None:
                 log.seek(0, os.SEEK_END)
+                if not os.path.samestat(os.fstat(log.fileno()), log_path.lstat()):
+                    raise ControlError("Run log changed. Take a new screenshot before sending input.")
                 self.check_reference(log, expect_run)
             control = self.evidence / "input.ctl" if vmm else self.bundle / "metadata/hvf.ctl"
             with regular(control, os.O_WRONLY | os.O_APPEND) as ctl:
@@ -544,7 +546,11 @@ def main(argv=None):
         if options.command == "screenshot":
             if options.with_run_ref:
                 with regular(guest.evidence / "run.log", os.O_RDONLY) as log:
-                    reference = guest.run_reference(log, log.seek(0, os.SEEK_END))
+                    # Include an unfinished record: a READY/reset line can straddle capture.
+                    end = log.seek(0, os.SEEK_END)
+                    start = log.seek(max(0, end - 4096))
+                    tail = log.read(end - start)
+                    reference = guest.run_reference(log, start + tail.rfind(b"\n") + 1)
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
                 png, metadata = capture(source, min(options.timeout, 5), crop=crop)
             guest.check()

@@ -104,10 +104,13 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             (self.fixture.library / self.vm / "state").write_text(json.dumps({"token": "new-run"}))
             refused = await self.call(client, "pointer_pixel", error=True, **click)
             self.assertIn("run changed", refused["error"])
+            log_path = self.fixture.library / self.vm / "logs/hvf/run.log"
+            with log_path.open("a") as log:
+                log.write("BVAGENT re-")
             fresh = await self.call(client, "screenshot", vm=self.vm)
             click["frameId"] = fresh["metadata"]["frameId"]
-            with (self.fixture.library / self.vm / "logs/hvf/run.log").open("a") as log:
-                print("BVAGENT re-READY BRIDGEVM", file=log)
+            with log_path.open("a") as log:
+                print("READY BRIDGEVM", file=log)
             refused = await self.call(client, "pointer_pixel", error=True, **click)
             self.assertIn("restarted", refused["error"])
             self.assertEqual(len(self.fixture.commands), 1)
