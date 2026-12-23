@@ -27,16 +27,39 @@ def frame(sequence=2, width=2, stride=12):
 
 
 class FrameTests(unittest.TestCase):
-    def test_real_png_colors_and_stride(self):
-        png, result = capture(io.BytesIO(frame()))
+    def png_rows(self, png):
         at, data = 8, b""
         while at < len(png):
             length = struct.unpack_from(">I", png, at)[0]
             if png[at + 4:at + 8] == b"IDAT":
                 data += png[at + 8:at + 8 + length]
             at += 12 + length
-        self.assertEqual(zlib.decompress(data), b"\x00\xff\x00\x00\x00\x00\xff")
-        self.assertEqual((result["width"], result["height"], result["sequence"]), (2, 1, 2))
+        return zlib.decompress(data)
+
+    def test_real_png_colors_and_stride(self):
+        png, result = capture(io.BytesIO(frame()))
+        self.assertEqual(self.png_rows(png), b"\x00\xff\x00\x00\x00\x00\xff")
+        self.assertEqual(result, dict(width=2, height=1, sequence=2, scope="last-published-2d-frame"))
+
+    def test_crop_uses_top_left_origin_and_excludes_stride_padding(self):
+        header = struct.pack("<6IQ32x", 0x42564642, 1, 3, 3, 16, 0x34325258, 8)
+        # XRGB8888 bytes: B,G,R,X. Both row padding and the excluded column must stay out.
+        pixels = b"".join(b"skip" + bytes(range(i, i + 8)) + b"PAD!" for i in (0, 10, 20))
+        png, result = capture(io.BytesIO(header + pixels), crop=(1, 1, 2, 2))
+        self.assertEqual(struct.unpack_from(">II", png, 16), (2, 2))
+        self.assertEqual(self.png_rows(png), bytes([0, 12, 11, 10, 16, 15, 14, 0, 22, 21, 20, 26, 25, 24]))
+        self.assertEqual(result, dict(width=2, height=2, sequence=8, scope="last-published-2d-frame",
+                                      sourceWidth=3, sourceHeight=3, cropX=1, cropY=1))
+
+    def test_crop_is_rechecked_after_resize_during_pixel_read(self):
+        class ShrinkingFrame(io.BytesIO):
+            def read(self, count=-1):
+                if self.tell() >= 64:
+                    self.getbuffer()[:64] = frame(sequence=4, width=1)[:64]
+                return super().read(count)
+
+        with self.assertRaisesRegex(ValueError, "outside"):
+            capture(ShrinkingFrame(frame()), crop=(1, 0, 1, 1))
 
     def test_retries_changed_sequence_instead_of_saving_torn_pixels(self):
         class ChangingFrame(io.BytesIO):
@@ -75,6 +98,9 @@ class FrameTests(unittest.TestCase):
         for data in (frame()[:-5], frame(width=20000)):
             with self.assertRaises(ValueError):
                 capture(io.BytesIO(data))
+        # The requested first pixel is present, but the publication is incomplete.
+        with self.assertRaisesRegex(ValueError, "Incomplete framebuffer pixels"):
+            capture(io.BytesIO(frame()[:-5]), crop=(0, 0, 1, 1))
 
 
 class NativeCommandTests(unittest.TestCase):
@@ -444,6 +470,21 @@ class GuestJSONTests(unittest.TestCase):
                     self.assertIn("accepted_codepoints=2", result["output"])
                 self.assertNotIn("🙂Z", str(result))
                 self.assertEqual(guest.run.call_count, 3)
+
+    def test_screenshot_rejects_invalid_crops_without_creating_output(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(vmctl, "Guest") as guest:
+            guest.return_value.evidence = Path(directory)
+            (Path(directory) / "display.fb").write_bytes(frame())
+            path = Path(directory) / "crop.png"
+            args = ["screenshot", "work", str(path)]
+            for crop in ("0,0,1", "0,0,0,1", "-1,0,1,1", "1,0,2,1", "0,1,1,1"):
+                with self.subTest(crop=crop):
+                    self.assertIn("crop", self.result([*args, "--crop=" + crop], 1)["error"].lower())
+                    self.assertFalse(path.exists())
+            result = self.result([*args, "--crop", "1,0,1,1"])
+            self.assertEqual(result["metadata"], dict(width=1, height=1, sequence=2, scope="last-published-2d-frame",
+                                                      sourceWidth=2, sourceHeight=1, cropX=1, cropY=0))
+            self.assertTrue(path.read_bytes().startswith(b"\x89PNG"))
 
     def test_screenshot_path_metadata_and_exclusive_write(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(vmctl, "Guest") as guest:

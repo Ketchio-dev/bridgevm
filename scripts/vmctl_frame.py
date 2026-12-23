@@ -8,7 +8,12 @@ def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-def capture(source, timeout=5):
+class CropError(ValueError):
+    """Safe CLI diagnostic for a rectangle outside the published frame."""
+
+
+def capture(source, timeout=5, *, crop=None):
+    """Return PNG and metadata for a full frame or (x, y, width, height) from its top left."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         source.seek(24)
@@ -32,7 +37,24 @@ def capture(source, timeout=5):
             raise ValueError("Expected a version-1 XRGB8888 2D framebuffer.")
         if not (0 < width <= 16384 and 0 < height <= 16384 and width * 4 <= stride <= 65536 and stride * height <= 256 * 1024 * 1024):
             raise ValueError("Invalid framebuffer geometry.")
-        pixels = source.read(stride * height)
+        metadata = {"sequence": sequence, "scope": "last-published-2d-frame"}
+        if crop is None:
+            pixels = source.read(stride * height)
+        else:
+            x, y, w, h = crop
+            if not (0 <= x < x + w <= width and 0 <= y < y + h <= height):
+                source.seek(24)
+                if source.read(8) != sequence_bytes:
+                    continue
+                raise CropError(f"Crop is empty or outside the {width}x{height} framebuffer.")
+            metadata.update(sourceWidth=width, sourceHeight=height, cropX=x, cropY=y)
+            pixels = bytearray()
+            # Don't accept a truncated publication just because the crop lies near the top.
+            if source.seek(0, 2) >= 64 + stride * height:
+                for row in range(y, y + h):
+                    source.seek(64 + row * stride + x * 4)
+                    pixels.extend(source.read(w * 4))
+            width, height, stride = w, h, w * 4
         source.seek(24)
         if source.read(8) != sequence_bytes:
             continue
@@ -46,5 +68,5 @@ def capture(source, timeout=5):
             rows += b"\0" + rgb
         png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
         png += chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
-        return png, {"width": width, "height": height, "sequence": sequence, "scope": "last-published-2d-frame"}
+        return png, {"width": width, "height": height, **metadata}
     raise ValueError("Framebuffer stayed busy; no capture was saved.")
