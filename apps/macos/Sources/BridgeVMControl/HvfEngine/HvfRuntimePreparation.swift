@@ -19,7 +19,7 @@ enum HvfRuntimePreparation {
         // until the next start, for diagnostics.
         for name in [
             "display.ppm", "display.ppm.tmp", "display.fb", "display.fb.tmp",
-            "display.fb.iosurface", "display.cursor", "input.ctl", "run.log", "diagnostic-stop.request", "diagnostic-stop.request.pending",
+            "display.fb.iosurface", "display.cursor", "display2.fb", "display2.cursor", "input.ctl", "run.log", "diagnostic-stop.request", "diagnostic-stop.request.pending",
             "ramfb", "virtio-gpu.jsonl"
         ] {
             let url = evidenceDirectory.appendingPathComponent(name)

@@ -402,7 +402,7 @@ $script:BvDisplayScales = @('100', '125', '150', '175', '200', '225', '250', '30
 # request compiles.
 function Test-BvSecondDisplay {
     if (-not ('BridgeVM.SecondDisplay' -as [type])) { [void](Get-InputCapabilities ([string][guid]::NewGuid())) }
-    return ('BridgeVM.SecondDisplay' -as [type]) -and $null -ne [BridgeVM.SecondDisplay]::Place()
+    return ('BridgeVM.SecondDisplay' -as [type]) -and [BridgeVM.SecondDisplay]::Present()
 }
 # $Call stands in for the native Run in the contract (scripts/test-bvagent-display-verbs.ps1).
 function Invoke-BvDisplay([string]$Verb, [string]$Arg, [scriptblock]$Call = $null) {

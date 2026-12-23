@@ -51,16 +51,16 @@ extension HvfEngineSession {
     /// `modifiers` are the guest modifiers held for the action (HvfHostKeyMapping.pointerModifiers); they reach
     /// only an agent that takes them, and are dropped otherwise. `crop`: the part of the image an app window's view
     /// shows (HvfDisplayFit), nil for the whole image.
-    @discardableResult func sendPointerPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+    @discardableResult func sendPointerPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil, display: HvfGuestDisplay = .first,
                                              modifiers: String = "") -> String {
-        sendPointerAction(.press, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
+        sendPointerAction(.press, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, display: display, modifiers: modifiers)
     }
 
-    func sendPointerMove(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil) {
-        sendPointerAction(.move, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop)
+    func sendPointerMove(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil, display: HvfGuestDisplay = .first) {
+        sendPointerAction(.move, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, display: display)
     }
 
-    func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+    func sendPointerRelease(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil, display: HvfGuestDisplay = .first,
                             modifiers: String = "", button: Int = 0) {
         let (action, agentPress): (HvfPointerAction, HvfPointerAction?) = switch button {
         case 1: (.rightRelease, nil)
@@ -70,33 +70,33 @@ extension HvfEngineSession {
         default: (.release, nil)
         }
         if let agentPress, !inputDriver.router.hasAgentPress(button: button, verb: agentPress.orderedVerb) { return }
-        sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
+        sendPointerAction(action, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, display: display, modifiers: modifiers)
     }
 
     func sendPointerRightClick(location: CGPoint, viewSize: CGSize, imageSize: CGSize) {
         sendPointerAction(.rightClick, location: location, viewSize: viewSize, imageSize: imageSize)
     }
 
-    @discardableResult func sendPointerRightPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+    @discardableResult func sendPointerRightPress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil, display: HvfGuestDisplay = .first,
                                                   modifiers: String = "") -> String {
-        sendPointerAction(.rightPress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, modifiers: modifiers)
+        sendPointerAction(.rightPress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, display: display, modifiers: modifiers)
     }
 
     /// Only for an agent that takes the middle button (`guestMiddleButton`).
-    @discardableResult func sendPointerMiddlePress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil,
+    @discardableResult func sendPointerMiddlePress(location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil, display: HvfGuestDisplay = .first,
                                                    modifiers: String = "") -> String {
         guard guestMiddleButton else { return "no-middle-button" }
-        return sendPointerAction(.middlePress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop,
+        return sendPointerAction(.middlePress, location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, display: display,
                                  modifiers: modifiers)
     }
 
     /// Only for an agent that takes them (`guestXButtons`): a mouse's back (3) and forward (4) buttons, as AppKit
     /// numbers them.
     @discardableResult func sendPointerXPress(button: Int, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
-                                              crop: CGRect? = nil, modifiers: String = "") -> String {
+                                              crop: CGRect? = nil, display: HvfGuestDisplay = .first, modifiers: String = "") -> String {
         guard guestXButtons, button == 3 || button == 4 else { return "no-x-button" }
         return sendPointerAction(button == 3 ? .backPress : .forwardPress, location: location, viewSize: viewSize,
-                                 imageSize: imageSize, crop: crop, modifiers: modifiers)
+                                 imageSize: imageSize, crop: crop, display: display, modifiers: modifiers)
     }
 
     /// Whether a press outcome went to a route: queued for the agent or written to input.ctl. Only such a press gets
@@ -107,7 +107,7 @@ extension HvfEngineSession {
     /// VMM's HID wheel get whole vertical notches. True when a scroll request was formed.
     @discardableResult
     func sendPointerScroll(_ delta: HvfScrollAccumulator.Delta, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
-                           crop: CGRect? = nil, modifiers: String = "") -> Bool {
+                           crop: CGRect? = nil, display: HvfGuestDisplay = .first, modifiers: String = "") -> Bool {
         guard !pause.holdsInput, let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
               let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return false }
         let units = inputDriver.router.scrollUnits
@@ -117,27 +117,28 @@ extension HvfEngineSession {
         guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale / windowsScale,
                                                  wholeNotches: !units, held: held,
                                                  inputGeneration: inputDriver.textInputGeneration) else { return false }
-        let at = "@\(point.x)x\(point.y)"
+        let at = "@\(display.place)\(point.x)x\(point.y)"
         if units {
             _ = inputDriver.route(.pointer("scrollunits:\(scroll.vertical),\(scroll.horizontal)" + at + held), binding: inputBinding)
             return true
         }
         let command = "scroll:\(scroll.vertical / HvfScrollAccumulator.notch)" + at
-        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy { appendLiveInput("POINTER " + command) }
+        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy, display == .first { appendLiveInput("POINTER " + command) }
         return true
     }
 
     /// Returns where the event went (queued, legacy, refused or unmapped) for the display's diagnostic.
     @discardableResult private func sendPointerAction(_ action: HvfPointerAction, location: CGPoint, viewSize: CGSize, imageSize: CGSize,
-                                                      crop: CGRect? = nil, modifiers: String = "") -> String {
+                                                      crop: CGRect? = nil, display: HvfGuestDisplay = .first, modifiers: String = "") -> String {
         // A button's release still goes, as a key-up does (sendKeyUp): a full disk can pause Windows mid-drag, and the
         // button stayed down in Windows after Resume. The probe and the agent apply it once the guest runs again.
         guard !pause.holdsInput || action.releasesButton else { return "paused" }
         guard let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return "unmapped" }
         if action.mayMoveGuestFocus { cancelPendingPaste("pointer pressed") }
-        let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(point.x)x\(point.y)" + heldModifiers(modifiers)),
+        let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(display.place)\(point.x)x\(point.y)" + heldModifiers(modifiers)),
                                           binding: inputBinding)
         if admission != .legacy { return admission == .queued ? "queued" : "refused-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess) }
+        guard display == .first else { return "refused-second-display" } // the VMM's mouse stays on the first
         guard appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)") else { return "refused-write" }
         return "legacy-" + inputDriver.routeDiagnostic(attached: attachedToExistingProcess)
     }
