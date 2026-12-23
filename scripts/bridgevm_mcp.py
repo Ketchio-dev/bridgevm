@@ -30,6 +30,7 @@ READ = {
     "list": "List permitted saved VM IDs and configurations. Use status for running state.",
     "inspect": "Read the saved configuration summary for one exact VM ID.",
     "settings": "Read saved VM preferences, not live state. Missing preferences are unspecified, not false.",
+    "snapshot-list": "List saved snapshot IDs, dates and live-state flags, newest first. Does not verify or restore snapshots.",
     "readiness": "Check launch prerequisites without starting. Launch blockers and release blockers differ.",
     "status": "Observe the app's retained sessions, ownership, pause and Guest Tools state.",
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
@@ -106,6 +107,8 @@ def native_matches(command, vm, report, success):
         return False
     if kind == "settings":
         return success and report.get("scope") == "saved-configuration"
+    if kind == "snapshot-list" and report.get("scope") != "saved-snapshots":
+        return False
     if kind == "pause" and report.get("operation") != command:
         return False
     if kind == "snapshot" and report.get("command") != "create":
@@ -127,6 +130,9 @@ def summary(command, report, allowed):
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
                       "retinaResolution microphoneEnabled clipboardSyncEnabled durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
+    if command == "snapshot-list":
+        return dict(vmID=report["vmID"], scope=report["scope"], complete=report["complete"],
+                    snapshots=[select(entry, "id date live") for entry in report["snapshots"]])
     if command == "doctor":
         return dict(ready=report["ready"], candidates=[select(c, "status selected") for c in report["candidates"]])
     if command == "readiness":
@@ -210,6 +216,7 @@ async def invoke(options, command, args):
                                  "doctor": "Check the paired BridgeVM app installation.",
                                  "list": "Inventory is incomplete. Check the library in BridgeVM.",
                                  "status": "Check that BridgeVM has this library open.",
+                                 "snapshot-list": "Check the VM registration and access to its snapshot folder.",
                                  "snapshot-create": "Check that the VM is shut down and inspect its snapshot list."}.get(command,
                                  "Check status and the BridgeVM app before trying again.")
             return result(data)

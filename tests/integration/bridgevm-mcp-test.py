@@ -57,6 +57,9 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(saved["hardwareCursor"], True)
             self.assertNotIn("microphoneEnabled", saved)
             self.assertNotIn("configPath", saved)
+            inventory = await self.call(client, "snapshot_list", vm=self.vm)
+            self.assertEqual(inventory["snapshots"], [{"id": "20261212-120000.snapshot",
+                                                        "live": False, "date": "2026-12-12T12:00:00Z"}])
         refused = await asyncio.to_thread(subprocess.run, [sys.executable, SERVER, "--allow", "input"],
                                           capture_output=True, timeout=10)
         self.assertEqual(refused.returncode, 2)
