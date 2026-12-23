@@ -32,6 +32,8 @@ int main(void) {
   assert(bv_bad_pixels(image, PITCH, N, 0x12345678) == 0);
   for (int bit = 0; bit < 32; ++bit) /* a result from another run */
     assert(bv_bad_pixels(image, PITCH, N, 0x12345678 ^ (1u << bit)) == N * N);
+  /* Both flips cancel in the low 24 bits when every pixel uses v ^= v >> 13. */
+  assert(bv_bad_pixels(image, PITCH, N, 0x12345678 ^ 0x01000800u) > 0);
   image[63 * PITCH + 63 * 4] ^= 1;
   assert(bv_bad_pixels(image, PITCH, N, 0x12345678) == 1);
   memset(image, 0, sizeof(image)); /* clear only */

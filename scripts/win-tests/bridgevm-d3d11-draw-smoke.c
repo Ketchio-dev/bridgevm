@@ -4,7 +4,8 @@
  *
  * Draws a fullscreen triangle offscreen on the first non-software DXGI
  * adapter; --virtio accepts only the VirtIO GPU's own driver (vendor 1af4),
- * not DXVK, which reports the host GPU's vendor. The pixel shader computes a pattern from NONCE_HEX and the pixel
+ * not DXVK, which reports the host GPU's vendor. The pixel shader computes
+ * a pattern from NONCE_HEX and the pixel
  * position; every pixel is read back and compared with the same arithmetic on
  * the CPU, so neither a clear nor a result from another run can pass.
  *
@@ -138,12 +139,12 @@ int main(int argc, char **argv) {
     return 2;
   }
   if (argc == 2 + options) {
-    char *end = NULL;
-    nonce = strtoul(argv[1 + options], &end, 16);
-    if (end == argv[1 + options] || *end) {
+    const char *hex = argv[1 + options];
+    if (!*hex || strlen(hex) > 8 || hex[strspn(hex, "0123456789abcdefABCDEF")]) {
       fprintf(stderr, "NONCE_HEX must be up to 8 hex digits\n");
       return 2;
     }
+    nonce = strtoul(hex, NULL, 16);
   }
   setvbuf(stdout, NULL, _IONBF, 0); /* keep what a driver crash cuts short */
   /* Default draws through a real vertex buffer + input layout; BV_DRAW_NOVB=1
@@ -168,7 +169,7 @@ int main(int argc, char **argv) {
       "float4 main(float4 pos : SV_POSITION) : SV_TARGET {"
       "  uint2 p = (uint2)pos.xy;"
       "  uint v = (p.x * 73856093u) ^ (p.y * 19349663u) ^ nonce;"
-      "  v ^= v >> 13;"
+      "  v ^= v >> ((p.y & 1u) != 0u ? 8u : 13u);"
       "  return float4(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u, 255u)"
       "         / 255.0;"
       "}";

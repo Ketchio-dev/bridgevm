@@ -77,7 +77,7 @@ def main() -> int:
     docs = [d for d in tracked("*.md") if not d.startswith(HISTORICAL)]
     check_commits = not shallow()
     sources = subprocess.run(
-        ["bash", "-c", "git ls-files '*.rs' '*.sh' '*.py' '*.swift' '*.ps1' | xargs cat"],
+        ["bash", "-c", "git ls-files '*.rs' '*.sh' '*.py' '*.swift' '*.ps1' '*.c' | xargs cat"],
         cwd=ROOT, capture_output=True, text=True,
     ).stdout
 

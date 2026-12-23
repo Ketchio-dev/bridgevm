@@ -19,7 +19,8 @@ static int bv_adapter_is_software(uint32_t vendor, uint32_t device,
 /* Same integer arithmetic as the pixel shader; R is the low byte, A is 255. */
 static uint32_t bv_expected_pixel(uint32_t nonce, uint32_t x, uint32_t y) {
   uint32_t v = (x * 73856093u) ^ (y * 19349663u) ^ nonce;
-  v ^= v >> 13;
+  /* Alternate rows expose different nonce bits in RGB. */
+  v ^= v >> ((y & 1) ? 8 : 13);
   return (v & 0x00ffffffu) | 0xff000000u;
 }
 
