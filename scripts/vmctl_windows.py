@@ -19,7 +19,8 @@ _RESET = re.compile(rb"PSCI SYSTEM_RESET: reboot [0-9]+/[0-9]+|"
 
 def guest_restarted(line: bytes) -> bool:
     """Check one run.log line with its CR/LF terminator removed."""
-    return (line.startswith((b"BVAGENT READY ", b"BVAGENT re-READY ", b"BVAGENT SERVICE start"))
+    return (line in (b"BVAGENT READY", b"BVAGENT re-READY")
+            or line.startswith((b"BVAGENT READY ", b"BVAGENT re-READY ", b"BVAGENT SERVICE start"))
             or _RESET.fullmatch(line) is not None)
 
 

@@ -670,6 +670,39 @@ class GuestJSONTests(unittest.TestCase):
                 self.assertNotIn("secret", str(result))
             guest.return_value.run.assert_not_called()
 
+    def test_text_stops_between_scalars_if_guest_tools_restarts_in_the_same_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            log, ctl = bundle / "logs/hvf/run.log", bundle / "metadata/hvf.ctl"
+            log.touch()
+            ctl.touch()
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+
+            def current(*, after_reply=False):
+                if after_reply and len(ctl.read_text().splitlines()) == 2:
+                    with log.open("a") as out:
+                        out.write("READY BRIDGEVM\n")
+                return "app", "run", os.getpid()
+
+            def reply(_):
+                verb, request, *_ = ctl.read_text().splitlines()[-1].split()
+                label = f"{verb} {request}"
+                text = verb == "TEXTINPUT"
+                receipt = f"BVINPUT_INSERTED {request} 2" if text else ""
+                with log.open("a") as out:
+                    out.write(f"BVAGENT CMD {label} exit=0\n| {receipt}\nBVAGENT END {label}\n")
+                    if text:
+                        out.write("BVAGENT re-")  # completed during the final native status check
+
+            with patch.object(vmctl, "native", return_value=inventory), patch.object(vmctl.Guest, "current", side_effect=current), \
+                    patch.object(vmctl.time, "sleep", side_effect=reply):
+                result = self.result(["text", "work", "AB"], 1)
+            self.assertEqual(result["confirmedCodepoints"], 1)
+            self.assertIn("not replayed", result["error"])
+            self.assertEqual([row.split()[0] for row in ctl.read_text().splitlines()], ["INPUTCAPS", "TEXTINPUT"])
+
     def test_text_reports_receipts_or_partial_progress_not_input(self):
         for second in [(0, "BVINPUT_INSERTED req 2"), vmctl.ControlError("Timed out.")]:
             guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=[

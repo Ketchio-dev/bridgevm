@@ -156,17 +156,17 @@ class Guest:
         if self.current(after_reply=after_reply) != self.identity:
             raise ControlError("VM run changed; command was not retried.")
 
-    def check_launch_log(self, log, path):
+    def check_continuation(self, log, path):
         # A new Guest Tools session can start without changing the VM run token.
-        previous, offset = self.app_list_log
+        previous, offset = self.previous_reply
         current = os.fstat(log.fileno())
         if (not os.path.samestat(previous, current) or not os.path.samestat(current, path.lstat())
                 or current.st_size < offset):
-            raise ControlError("Run log changed since the app list. Check VM status.")
+            raise ControlError("Run log changed since the previous reply. Check VM status.")
         log.seek(offset)
         gap = log.read(8 * 1024 * 1024 + 1)
         if len(gap) > 8 * 1024 * 1024 or log.tell() < current.st_size:
-            raise ControlError("Could not verify the guest session since the app list. Check VM status.")
+            raise ControlError("Could not verify the guest session since the previous reply. Check VM status.")
         check_guest_restart(gap)
         # Keep a partial record visible if its newline arrives after submission.
         log.seek(offset + gap.rfind(b"\n") + 1)
@@ -200,16 +200,16 @@ class Guest:
                         fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
-                if command.startswith("STARTAPP "):
-                    self.check_launch_log(log, log_path)
+                if command.startswith(("STARTAPP ", "TEXTINPUT ")):
+                    self.check_continuation(log, log_path)
                 written = os.write(ctl.fileno(), encoded)
                 self.command_written = written > 0
                 if written != len(encoded):
                     raise ControlError("Incomplete control write; command was not retried.")
             reply = self.reply(log, log_path, expected or command, timeout,
                               pixel_input=frame_size is not None or expect_run is not None)
-            if command.startswith("STARTAPPS "):
-                self.app_list_log = os.fstat(log.fileno()), log.tell()
+            if command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT ")):
+                self.previous_reply = os.fstat(log.fileno()), log.tell()
             return reply
 
     def reply(self, log, path, command, timeout=None, *, pixel_input=False):
@@ -219,28 +219,24 @@ class Guest:
             command = " ".join(command.split(" ")[:2])  # relay redacts the input payload
         start = re.compile(rb"(?:^|\n)BVAGENT CMD " + re.escape(command.encode()) + rb" exit=(-?\d+)\r?\n")
         end = b"\nBVAGENT END " + command.encode()
-        # The standalone query must not change text's compatibility negotiation.
+        # Only the standalone query requires a unique capability envelope.
         query_caps = getattr(self.options, "command", None) == "input-capabilities"
+        continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT "))
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
                 raise ControlError("Run log replaced; command was not retried.")
             chunk = log.read(65536)
             result += chunk
-            if chunk and (pixel_input or command.startswith(("STARTAPPS ", "STARTAPP "))):
+            if chunk and (pixel_input or continuation or command.startswith("STARTAPP ")):
                 check_guest_restart(result)
             match = start.search(result)
-            if query_caps and chunk:
-                for line in result.split(b"\n")[:-1]:
-                    line = line.removesuffix(b"\r")
-                    if guest_restarted(line) or line in (b"BVAGENT READY", b"BVAGENT re-READY"):
-                        raise ControlError("Windows or Guest Tools restarted during the input query. Check Windows.")
             if match:
                 finish = result.find(end + b"\n", match.end())
                 if finish < 0:
                     finish = result.find(end + b"\r\n", match.end())
                 if finish >= 0:
-                    if command.startswith("STARTAPPS "):
+                    if continuation:
                         # The next read must include a partial restart record after END.
                         log.seek(result.rfind(b"\n") + 1 - len(result), os.SEEK_CUR)
                     if query_caps and start.search(result, match.end() - 1):
