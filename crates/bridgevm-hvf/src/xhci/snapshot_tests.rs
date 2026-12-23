@@ -165,6 +165,16 @@ fn a_key_held_at_the_snapshot_is_released_after_the_restore() {
 }
 
 #[test]
+fn a_tap_of_an_already_held_key_restores_as_one_release() {
+    let mut xhci = XhciController::new();
+    let left = key(0x50, 0);
+    xhci.queue_setup_input_hold(left, true).unwrap();
+    keyboard_reports(&mut xhci);
+    xhci.queue_setup_input_actions(&[left]).unwrap();
+    assert_eq!(keyboard_reports(&mut restored(&xhci)), [[0; 8]]);
+}
+
+#[test]
 fn restore_does_not_insert_an_extra_release_between_two_taps() {
     let mut xhci = XhciController::new();
     xhci.queue_setup_input_actions(&[SetupInputAction::Tab, SetupInputAction::Enter])

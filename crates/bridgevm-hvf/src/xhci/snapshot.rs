@@ -236,13 +236,12 @@ impl XhciController {
         } else if held != [0; 8] {
             self.queue_setup_input_actions(&[NO_KEY])
                 .expect("a release fits the empty queue");
-        } else {
-            return;
         }
         // An all-keys-up report (saved or synthesized) is a release, not a tap.
         // Drop the empty press half so it doesn't consume the next guest poll.
-        if reports.is_empty() || single.first() == Some(&[0; 8]) {
-            self.boot_keyboard_report_queue.pop_front();
+        let queue = &mut self.boot_keyboard_report_queue;
+        if queue.peek().is_some_and(|report| report.bytes() == [0; 8]) {
+            queue.pop_front();
             self.setup_input_report_stats.queued_reports -= 1;
         }
     }
