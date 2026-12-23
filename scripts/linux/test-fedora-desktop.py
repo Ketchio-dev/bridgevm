@@ -122,6 +122,15 @@ echo "/* generated $3 */" > "$5"
         (self.root / "frame").write_bytes(b"P6\n320 240\n255\n" + bytes(320 * 240 * 3))
         self.smoke(success=False)
 
+    def test_old_bars_in_a_wider_scanout_do_not_prove_repaint(self):
+        # Observed during 1280 -> 1440: the old image was still left-aligned.
+        # All four new quarter centers (180, 540, 900, 1260) hit the old bars.
+        colors = [(230, 42, 89), (29, 204, 171), (252, 188, 35), (64, 88, 222)]
+        for bar, repainted in [(320, False), (360, True)]:
+            row = b"".join(bytes(rgb) * bar for rgb in colors).ljust(1440 * 3, b"\0")
+            (self.root / "frame").write_bytes(b"P6\n1440 900\n255\n" + row * 900)
+            self.smoke(success=repainted)
+
     def test_optional_scene(self):
         first, second = self.smoke(venus=True)
         self.assertNotIn("vulkan-tools", first)
