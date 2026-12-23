@@ -186,6 +186,21 @@ impl VirtPlatform {
         dev.take_copy()
     }
 
+    /// Avoid another platform lock hold on ordinary queue passes.
+    pub fn has_virtio_gpu_queue_scanout(&self) -> bool {
+        self.virtio_gpu.as_ref().is_some_and(|dev| {
+            let gpu = &dev.gpu;
+            gpu.scanout_async_present
+                && !gpu.scanout_iosurface
+                && (gpu.pending_3d_scanout.is_some() || gpu.async_present_pending.is_some())
+        })
+    }
+
+    /// Called on the queue thread after sending the pass's interrupts.
+    pub fn service_virtio_gpu_queue_scanout(&mut self) -> Option<std::time::Instant> {
+        self.virtio_gpu.as_mut()?.gpu.queue_scanout_deadline()
+    }
+
     pub fn virtio_gpu_host_visible_bar_base(&self) -> Option<u64> {
         self.pcie.virtio_gpu_host_visible_bar_base()
     }

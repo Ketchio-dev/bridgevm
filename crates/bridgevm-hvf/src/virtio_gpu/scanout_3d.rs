@@ -74,7 +74,25 @@ impl VirtioGpu {
         }
     }
 
-    /// Service a flush-deferred 3D scanout readback from the per-exit drain.
+    /// Service deferred CPU display work on the queue thread, even when the guest
+    /// is asleep. The renderer notifies us on completion; only pacing needs a timer.
+    pub(crate) fn queue_scanout_deadline(&mut self) -> Option<Instant> {
+        if !self.scanout_async_present || self.scanout_iosurface {
+            return None;
+        }
+        self.service_deferred_3d_scanout();
+        self.pending_3d_scanout?;
+        if self.async_present_pending.is_some() {
+            return None;
+        }
+        Some(
+            self.last_3d_scanout_readback
+                .and_then(|last| last.checked_add(self.scanout_readback_interval))
+                .unwrap_or_else(Instant::now),
+        )
+    }
+
+    /// Service a flush-deferred 3D scanout readback from a drain or queue pass.
     /// The fresh flag skips the drain pass of the exit that armed the flush,
     /// so the guest sees its RESOURCE_FLUSH response and the vCPU resumes
     /// before this thread pays for the GL readback. A pacing-not-due pending
@@ -92,6 +110,15 @@ impl VirtioGpu {
         }
         if self.scanout_resource != Some(resource_id) || !self.three_d.is_3d_resource(resource_id) {
             self.pending_3d_scanout = None;
+            return;
+        }
+        // Without an IOSurface the readback is the display. Keep the latest damage here
+        // until it can actually be copied: a worker completion restarts the pacing interval,
+        // so promoting a queued replacement immediately would dispatch it with no output.
+        if self.scanout_async_present
+            && !self.scanout_iosurface
+            && (self.async_present_pending.is_some() || !self.scanout_readback_due(Instant::now()))
+        {
             return;
         }
         if self.service_async_present(resource_id, rect) {

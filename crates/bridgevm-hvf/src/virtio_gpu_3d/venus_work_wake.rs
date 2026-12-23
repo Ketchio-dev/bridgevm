@@ -12,7 +12,7 @@ pub(crate) fn capset_wakes_vcpu(capset: u32) -> bool {
 }
 
 /// Set by the live VMM; the threaded renderer worker calls it after it
-/// forwards retired fences, so a guest waiting for one does not wait for its
+/// forwards retired fences or posts a CPU display readback, so the device need not wait for its
 /// next timer exit. The probe's hook wakes its virtio-gpu queue thread, whose
 /// pass delivers the parked responses, or else asks vCPU0 to leave
 /// `hv_vcpu_run` for its drain to, like `nvme::FLUSH_DONE_HOOK`. Nothing polls

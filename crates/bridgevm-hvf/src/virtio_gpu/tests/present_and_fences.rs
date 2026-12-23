@@ -56,12 +56,67 @@ fn async_present_applies_the_readback_once_the_worker_finishes() {
 }
 
 #[test]
+fn async_readback_keeps_the_last_flush_until_pacing_allows_it() {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    backend.lock().unwrap().async_present = true;
+    dev.gpu.set_3d_scanout_async_present(true);
+    dev.gpu
+        .set_3d_scanout_readback_interval(Duration::from_secs(60));
+
+    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
+    for _ in 0..3 {
+        dev.gpu.service_deferred_3d_scanout();
+    }
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+    dev.gpu.scanout.fill(0xaa);
+
+    // The guest draws once more and goes idle. No IOSurface blit can show this frame.
+    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
+    for _ in 0..3 {
+        dev.gpu.service_deferred_3d_scanout();
+    }
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+    dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
+    for _ in 0..3 {
+        dev.gpu.service_deferred_3d_scanout();
+    }
+    assert_eq!(dev.stats().scanout_readbacks, 2);
+    assert_eq!(&dev.gpu.scanout[..4], &[0, 1, 2, 3]);
+    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 2);
+}
+
+#[test]
+fn queue_scanout_arms_only_for_pending_paced_damage() {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    backend.lock().unwrap().async_present = true;
+    dev.gpu.set_3d_scanout_async_present(true);
+    let interval = Duration::from_secs(60);
+    dev.gpu.set_3d_scanout_readback_interval(interval);
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
+    assert!(dev.gpu.queue_scanout_deadline().unwrap() <= Instant::now());
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None); // Worker now owns it.
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None); // Completion wake.
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
+    let due = dev.gpu.last_3d_scanout_readback.unwrap() + interval;
+    assert_eq!(dev.gpu.queue_scanout_deadline(), Some(due));
+    assert_eq!(dev.gpu.queue_scanout_deadline(), Some(due));
+    dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+    assert_eq!(dev.stats().scanout_readbacks, 2);
+}
+
+#[test]
 fn async_present_never_queues_more_than_one_pending_frame() {
     let (mut dev, backend, mut mem) = deferred_scanout_dev();
     backend.lock().unwrap().async_present = true;
     backend.lock().unwrap().async_present_stall = true;
     dev.gpu.set_3d_scanout_async_present(true);
 
+    dev.gpu
+        .set_3d_scanout_readback_interval(Duration::from_secs(60));
     // Many flushes while the worker is stalled must not accumulate work.
     for _ in 0..50 {
         submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
@@ -71,6 +126,17 @@ fn async_present_never_queues_more_than_one_pending_frame() {
 
     // Exactly one present is executing; the rest were superseded, not queued.
     assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
+    backend.lock().unwrap().async_present_stall = false;
+    dev.gpu.service_deferred_3d_scanout();
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
+    // Completion restarted the pacing interval. Only the latest replacement
+    // should reach the worker when the interval expires, even without a kick.
+    dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
+    dev.gpu.service_deferred_3d_scanout();
+    dev.gpu.service_deferred_3d_scanout();
+    assert_eq!(dev.stats().scanout_readbacks, 2);
+    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 2);
 }
 
 #[test]
