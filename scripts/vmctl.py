@@ -21,7 +21,7 @@ from vmctl_windows import WindowError, guest_restarted, windows
 
 
 NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "start", "pause",
-                   "resume", "suspend", "stop", "set-resources")
+                   "resume", "suspend", "stop", "set-resources", "set-network")
 
 
 def private_diagnostics(options):
@@ -396,17 +396,17 @@ def vm_id(value):
     return value
 
 
-class LibraryOption(argparse.Action):
+class SingleOption(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
-        if namespace.library is not None:
+        if getattr(namespace, self.dest) is not None:
             raise argparse.ArgumentError(self, "cannot be used multiple times")
-        namespace.library = values
+        setattr(namespace, self.dest, values)
 
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--bridgevm", default="/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm")
-    result.add_argument("--library", action=LibraryOption, help="Native app library (absolute path)")
+    result.add_argument("--library", action=SingleOption, help="Native app library (absolute path)")
     result.add_argument("--timeout", type=float, default=40, help="Guest readiness or reply deadline in seconds (default: 40)")
     commands = result.add_subparsers(dest="command", required=True)
     for name in NATIVE_COMMANDS:
@@ -417,6 +417,8 @@ def parser():
                                       description=description)
         if name != "list":
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
+        if name == "set-network":
+            command.add_argument("--network", choices=("on", "off"), required=True, action=SingleOption)
         if name == "set-resources":
             command.add_argument("--cpus", required=True, type=int)
             command.add_argument("--memory-mib", required=True, type=int)
@@ -475,6 +477,8 @@ def main(argv=None):
             raise ControlError("--timeout must be between 0 and 900 seconds.")
         if options.command in NATIVE_COMMANDS:
             operands = [] if options.command == "list" else [options.vm]
+            if options.command == "set-network":
+                operands += ["--network", options.network]
             if options.command == "set-resources":
                 operands += ["--cpus", str(options.cpus), "--memory-mib", str(options.memory_mib)]
             if options.json:
