@@ -57,6 +57,10 @@ extension NativeCLI {
         switch options.command {
         case .start, .changePause, .stop: return try executeRuntime(options)
         case .install, .installStatus, .installCancel: return try executeInstall(options)
+        case .snapshotList(let id):
+            let result = NativeCLISnapshotList(rootURL: options.libraryRoot, id: id)
+            try output(result, json: options.json, text: result.text)
+            return result.complete ? 0 : 1
         case .snapshotCreate, .snapshotRestore: return try executeSnapshot(options)
         case .snapshotExport: return try executeSnapshotExport(options)
         case .status(let id):

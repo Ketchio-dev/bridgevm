@@ -108,6 +108,10 @@ extension NativeCLI {
 
 extension NativeCLI {
     static let snapshotHelp = """
+    snapshot-list ID   List saved snapshots, newest first, without verifying them.
+      JSON schema: bridgevm.app-snapshot-list.v1. A live snapshot has a saved
+      memory file. Exit codes: 0 listed, 1 unavailable, 2 invalid usage.
+
     Powered-off snapshot commands:
       snapshot-create ID   Save the current disk and UEFI vars as one verified pair.
       snapshot-restore ID  Restore the newest snapshot for the powered-off VM.
