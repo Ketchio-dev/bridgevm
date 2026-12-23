@@ -19,6 +19,7 @@ or system clipboard access are needed.
 From the source checkout, substitute the exact ID returned by `list`:
 
 ```sh
+python3 scripts/vmctl.py doctor --json  # Paired executable discovery, not VM health
 python3 scripts/vmctl.py list --json
 python3 scripts/vmctl.py settings MY_VM --json  # Saved preferences, not live state
 python3 scripts/vmctl.py snapshot-list MY_VM --json  # Inventory, not a restore check
@@ -37,6 +38,11 @@ Write-Output 'Guest command works'
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption,OSArchitecture
 PS
 ```
+
+For a pending installation, `python3 scripts/vmctl.py install-status MY_VM --json`
+reads the open app’s [installation status](app-cli-install.md) without starting
+or cancelling anything. These native reports can include local paths and recent
+installation logs. Keep them private; the [MCP tools](agent-control.md) omit them.
 
 `start` confirms host startup, not Windows readiness. `wait-guest` polls only
 `status --json` and follows the app and VM run identified by the first poll.
