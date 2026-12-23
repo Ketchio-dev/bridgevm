@@ -6,6 +6,7 @@ extension NativeCLI {
        or: BridgeVMControl --cli <command> [--library ABSOLUTE_PATH] [--json]
       list          List saved VMs in the native app library.
       inspect ID    Inspect one exact VM ID from list (including IDs with non-English characters).
+      settings ID   Show saved VM settings, not the current running state.
       readiness ID  Check whether a saved Windows VM is ready to start, without starting it.
 
     Examples:
@@ -19,6 +20,10 @@ extension NativeCLI {
     modifying them. CPU/memory are saved values, not measured usage. Inventory
     JSON schema: bridgevm.app-library.v1.
     Inventory exit codes: 0 complete, 1 unavailable/incomplete, 2 invalid usage.
+
+    Settings JSON schema: bridgevm.app-settings.v1. Unset options are omitted,
+    not filled in with defaults. Audio output is not a saved option.
+    Settings exit codes: 0 read, 1 unavailable, 2 invalid usage.
 
     Readiness runs the app's start checks without opening Keychain or starting
     Windows. Unexamined recovery records are reported without changing them.

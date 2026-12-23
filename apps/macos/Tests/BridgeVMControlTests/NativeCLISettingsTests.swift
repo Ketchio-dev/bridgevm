@@ -1,0 +1,56 @@
+import Foundation
+import XCTest
+@testable import BridgeVMControl
+
+final class NativeCLISettingsTests: XCTestCase {
+    func testSavedSettingsPreserveFalseAndOmitUnsetOrPrivateValues() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let id = "개발-vm".decomposedStringWithCanonicalMapping
+        let entry = root.appendingPathComponent(id)
+        try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let options = try NativeCLIOptions.parse(arguments: ["--library", root.path, "settings", id, "--json"])
+        XCTAssertEqual(options.command, .settings(id))
+        XCTAssertTrue(options.json)
+        let file = entry.appendingPathComponent("vm.json")
+        var saved = VMConfig(id: "other", name: "private", displayName: "private", backendKind: "hvf-engine",
+            bundlePath: "/private/bundle", runnerPath: "", launchSpecPath: "", handoffPath: "",
+            sshKeyPath: "/private/key", sshUser: "private", leasesPath: "", guestName: "private",
+            displayWidth: 1280, displayHeight: 800, memMiB: 8192, cpuCount: 6, networkEnabled: false,
+            experimental3DAllowed: true, hardwareCursor: false, clipboardSyncEnabled: false,
+            durableDiskWritesEnabled: true, microphoneEnabled: false, openGuestLinksOnMac: false,
+            guestResolution: "1920x1080", commandKeyMode: "windows", sharedFolderHostPath: "/private/share")
+        func read() throws -> [String: Any] {
+            let data = try JSONEncoder().encode(saved)
+            try data.write(to: file)
+            let settings = try NativeCLISettings(rootURL: root, id: id)
+            let json = try JSONEncoder().encode(settings)
+            XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("private"))
+            XCTAssertFalse(settings.text.contains("private"))
+            XCTAssertEqual(try Data(contentsOf: file), data)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: entry.path), ["vm.json"])
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+        }
+        let value = try read()
+        XCTAssertEqual(value["schema"] as? String, "bridgevm.app-settings.v1")
+        XCTAssertEqual(value["scope"] as? String, "saved-configuration")
+        XCTAssertEqual(Array(try XCTUnwrap(value["vmID"] as? String).utf8), Array("개발-vm".utf8))
+        XCTAssertEqual(value["memoryMiB"] as? Int, 8192)
+        XCTAssertEqual(value["cpuCount"] as? Int, 6)
+        XCTAssertEqual(value["guestResolution"] as? String, "1920x1080")
+        XCTAssertEqual(value["commandKeyMode"] as? String, "windows")
+        for key in ["experimental3DAllowed", "durableDiskWritesEnabled"] { XCTAssertEqual(value[key] as? Bool, true, key) }
+        for key in ["networkEnabled", "hardwareCursor", "clipboardSyncEnabled", "microphoneEnabled", "openGuestLinksOnMac"] {
+            XCTAssertEqual(value[key] as? Bool, false, key)
+        }
+        saved.backendKind = "private"
+        saved.guestResolution = "/private/path"
+        saved.commandKeyMode = "private"
+        saved.cpuCount = nil; saved.memMiB = nil; saved.networkEnabled = nil
+        let sparse = try read()
+        XCTAssertEqual(sparse["backendKind"] as? String, "unsupported")
+        for key in ["cpuCount", "memoryMiB", "networkEnabled", "printToMac", "audioEnabled", "guestResolution", "commandKeyMode"] {
+            XCTAssertNil(sparse[key], key)
+        }
+    }
+}

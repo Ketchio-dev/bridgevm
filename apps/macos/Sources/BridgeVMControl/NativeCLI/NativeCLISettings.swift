@@ -1,0 +1,53 @@
+import Foundation
+
+/// Only saved choices. Never encode VMConfig itself or build a launch configuration here.
+struct NativeCLISettings: Encodable {
+    let schema = "bridgevm.app-settings.v1"
+    let scope = "saved-configuration"
+    let vmID: String
+    let backendKind: String
+    let memoryMiB, cpuCount: Int?
+    let displayWidth, displayHeight: Int
+    let guestResolution, commandKeyMode: String?
+    let installPending, startWithBridgeVM: Bool?
+    let experimental3DAllowed, virtioDisplayDriverInstalled, hardwareCursor, retinaResolution: Bool?
+    let microphoneEnabled, networkEnabled, clipboardSyncEnabled: Bool?
+    let durableDiskWritesEnabled, rollbackEnabled: Bool?
+    let printToMac, openGuestFilesOnMac, openGuestLinksOnMac: Bool?
+
+    init(rootURL: URL, id: String) throws {
+        guard let saved = try? NativeLibraryReader.readConfig(rootURL: rootURL, id: id) else {
+            throw NativeCLIError.unavailable("Cannot read saved settings. Check the VM ID with `bridgevm app list`.")
+        }
+        vmID = saved.slug.precomposedStringWithCanonicalMapping
+        backendKind = saved.engineKind.rawValue
+        memoryMiB = saved.memMiB
+        cpuCount = saved.cpuCount
+        displayWidth = saved.displayWidth
+        displayHeight = saved.displayHeight
+        guestResolution = HvfGuestResolutionPicker.firmwareMode(saved.guestResolution)
+        commandKeyMode = saved.commandKeyMode.flatMap(HvfCommandKeyMode.init(rawValue:))?.rawValue
+        installPending = saved.installPending
+        startWithBridgeVM = saved.startWithBridgeVM
+        experimental3DAllowed = saved.experimental3DAllowed
+        virtioDisplayDriverInstalled = saved.virtioDisplayDriverInstalled
+        hardwareCursor = saved.hardwareCursor
+        retinaResolution = saved.retinaResolution
+        microphoneEnabled = saved.microphoneEnabled
+        networkEnabled = saved.networkEnabled
+        clipboardSyncEnabled = saved.clipboardSyncEnabled
+        durableDiskWritesEnabled = saved.durableDiskWritesEnabled
+        rollbackEnabled = saved.rollbackEnabled
+        printToMac = saved.printToMac
+        openGuestFilesOnMac = saved.openGuestFilesOnMac
+        openGuestLinksOnMac = saved.openGuestLinksOnMac
+    }
+
+    var text: String {
+        "Saved settings for \(NativeCLITextValue.escaped(vmID)) (not live):\n" +
+        "  CPUs: \(cpuCount.map(String.init) ?? "not set")\n" +
+        "  Memory (MiB): \(memoryMiB.map(String.init) ?? "not set")\n" +
+        "  Display: \(displayWidth)x\(displayHeight)\n" +
+        "Use --json for all reported settings.\n"
+    }
+}
