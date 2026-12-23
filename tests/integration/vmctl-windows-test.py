@@ -53,9 +53,20 @@ class WindowInventory(unittest.TestCase):
                             b" min=1 later=x\r\nBVAGENT WINLIST 11111111-1111-1111-1111-111111111111 WINEND\n"
                             b"@ WIN 42 9 -1 0 1 32768 QQ==\n@ WIN", b"END\r\n")
         self.assertEqual(rows, [dict(hwnd="18446744073709551615", pid=7, x=-32000, y=-32000,
-                                     width=640, height=480, title=title),
-                                dict(hwnd="42", pid=9, x=-1, y=0, width=1, height=32768, title="A")])
+                                     width=640, height=480, title=title, minimized=True, foreground=False,
+                                     popup=False, taskbar=False, owner=None),
+                                dict(hwnd="42", pid=9, x=-1, y=0, width=1, height=32768, title="A",
+                                     minimized=False, foreground=False, popup=False, taskbar=False, owner=None)])
         self.assertEqual(self.guest.check.call_args_list, [call(), call(after_reply=True)])
+
+    def test_optional_window_flags_and_owner_ignore_unrelated_metadata(self):
+        popup, taskbar = self.request(
+            b"@ WIN 7 3 10 20 30 40 QQ== fg=1 later=x exe=YXBwLmV4ZQ== own=00042 pop=1\n"
+            b"@ WIN 9 4 0 760 1280 40 Qg== pop=1 bar=1 own=18446744073709551616\n@ WINEND\n")
+        self.assertEqual(popup, dict(hwnd="7", pid=3, x=10, y=20, width=30, height=40, title="A",
+                                     foreground=True, minimized=False, popup=True, taskbar=False, owner="42"))
+        self.assertEqual(taskbar, dict(hwnd="9", pid=4, x=0, y=760, width=1280, height=40, title="B",
+                                       foreground=False, minimized=False, popup=True, taskbar=True, owner=None))
 
     def test_empty_is_not_missing_or_partial(self):
         self.assertEqual(self.request(b"@ WINEND\n"), [])

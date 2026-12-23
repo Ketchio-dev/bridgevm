@@ -17,8 +17,20 @@ _RESET = re.compile(rb"PSCI SYSTEM_RESET: reboot [0-9]+/[0-9]+|"
                     rb"stop: PSCI 0x84000009 (?:exiting for process recreation \(exit 42\)|max reboot count [0-9]+ reached)")
 
 
+def guest_restarted(line: bytes) -> bool:
+    """Check one run.log line with its CR/LF terminator removed."""
+    return (line.startswith((b"BVAGENT READY ", b"BVAGENT re-READY ", b"BVAGENT SERVICE start"))
+            or _RESET.fullmatch(line) is not None)
+
+
+def _owner(value):
+    digits = value.lstrip(b"0")
+    if len(digits) <= 20 and digits.isdigit() and int(digits) < 2**64:
+        return digits.decode("ascii")
+    return None
+
+
 def _row(payload):
-    # GuestWindowRecord ignores optional metadata after the mandatory base64 title.
     fields = payload.split(None, 8)
     if len(fields) < 8 or fields[0] != b"WIN" or not all(
         re.fullmatch(rb"-?[0-9]{1,20}", field) for field in fields[1:7]
@@ -35,8 +47,17 @@ def _row(payload):
         raise WindowError("Invalid base64 or UTF-8 window title in WINLIST.") from None
     if not title or base64.b64encode(raw) != fields[7]:
         raise WindowError("Missing or malformed window title in WINLIST.")
+    # Like GuestWindowRecord, ignore unknown tokens and keep the row if its optional owner is invalid.
+    metadata = {}
+    for token in fields[8].split() if len(fields) > 8 else ():
+        key, _, value = token.partition(b"=")
+        if value and key in (b"fg", b"min", b"pop", b"bar", b"own"):
+            metadata[key] = value
     # Swift also canonicalizes HWND as a string; JSON numbers can lose 64-bit precision.
-    return dict(hwnd=str(hwnd), pid=pid, x=x, y=y, width=width, height=height, title=title)
+    return dict(hwnd=str(hwnd), pid=pid, x=x, y=y, width=width, height=height, title=title,
+                foreground=metadata.get(b"fg") == b"1", minimized=metadata.get(b"min") == b"1",
+                popup=metadata.get(b"pop") == b"1", taskbar=metadata.get(b"bar") == b"1",
+                owner=_owner(metadata.get(b"own", b"")))
 
 
 def _regular(path, flags):
@@ -69,8 +90,7 @@ def _lines(log, path, guest):
         if len(pending) > _MAX_BYTES:
             raise WindowError("Oversized log line while waiting for WINLIST.")
         lines = [line.removesuffix(b"\r") for line in lines]
-        if any(line.startswith((b"BVAGENT READY ", b"BVAGENT re-READY ", b"BVAGENT SERVICE start"))
-               or _RESET.fullmatch(line) for line in lines):
+        if any(guest_restarted(line) for line in lines):
             raise WindowError("Guest Tools or Windows restarted during WINLIST. Wait for Guest Tools.")
         yield from lines
     raise WindowError("Timed out waiting for a complete window list. Check Guest Tools and VM status.")
