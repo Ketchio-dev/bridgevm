@@ -13,22 +13,22 @@ import unittest
 LAUNCHER = Path(__file__).with_name("run-desktop.py")
 PROBE = r'''#!/bin/bash
 set -eu
-[[ $BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX == 0 && $BRIDGEVM_BOOT_PROBE_WATCHDOG_DISABLED == 1 ]]
-[[ $BRIDGEVM_DISABLE_XHCI == 0 && $BRIDGEVM_RAMFB == 1 && $BRIDGEVM_VIRTIO_GPU == 1 ]]
-[[ -s $BRIDGEVM_AARCH64_UEFI_CODE && $BRIDGEVM_VIRTIO_NET_BACKEND == nat ]]
-[[ -z ${BRIDGEVM_NVME_DISK2:-}${BRIDGEVM_VIRTIO_CONSOLE:-}${BRIDGEVM_VIRTIO_GPU_3D_BIND_ID:-} ]]
-[[ $BRIDGEVM_NVME_DISK_WRITABLE == 1 && $BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE == 1 ]]
-[[ $(<"$BRIDGEVM_NVME_DISK") == disk && $(<"$BRIDGEVM_AARCH64_UEFI_VARS") == vars ]]
+[[ $BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX == 0 && $BRIDGEVM_BOOT_PROBE_WATCHDOG_DISABLED == 1 ]] || exit 91
+[[ $BRIDGEVM_DISABLE_XHCI == 0 && ${BRIDGEVM_RAMFB:-0} == 0 && $BRIDGEVM_VIRTIO_GPU == 1 ]] || exit 91
+[[ -s $BRIDGEVM_AARCH64_UEFI_CODE && $BRIDGEVM_VIRTIO_NET_BACKEND == nat ]] || exit 91
+[[ -z ${BRIDGEVM_NVME_DISK2:-}${BRIDGEVM_VIRTIO_CONSOLE:-}${BRIDGEVM_VIRTIO_GPU_3D_BIND_ID:-} ]] || exit 91
+[[ $BRIDGEVM_NVME_DISK_WRITABLE == 1 && $BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE == 1 ]] || exit 91
+[[ $(<"$BRIDGEVM_NVME_DISK") == disk && $(<"$BRIDGEVM_AARCH64_UEFI_VARS") == vars ]] || exit 91
 echo changed > "$BRIDGEVM_NVME_DISK"
 echo changed > "$BRIDGEVM_AARCH64_UEFI_VARS"
 run=${BRIDGEVM_DISPLAY_EXPORT_FB%/display.fb}
-[[ $BRIDGEVM_INPUT_CONTROL == "$run/input.ctl" && -f $run/input.ctl ]]
+[[ $BRIDGEVM_INPUT_CONTROL == "$run/input.ctl" && -f $run/input.ctl ]] || exit 91
 echo frame > "$run/display.fb"
 echo cursor > "$run/display.cursor"
 echo serial > "$BRIDGEVM_BOOT_PROBE_SERIAL_OUT"
 if [[ -n ${BRIDGEVM_VIRTIO_GPU_3D:-} ]]; then
-    [[ $BRIDGEVM_VIRTIO_GPU_3D == 1 && $BRIDGEVM_LINUX_VENUS == 1 ]]
-    [[ $BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL == venus && $BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB == 512 ]]
+    [[ $BRIDGEVM_VIRTIO_GPU_3D == 1 && $BRIDGEVM_LINUX_VENUS == 1 ]] || exit 91
+    [[ $BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL == venus && $BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB == 512 ]] || exit 91
     echo "$RENDER_SERVER_EXEC_PATH $VK_ICD_FILENAMES"
 fi
 '''
@@ -60,7 +60,7 @@ class Desktop(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, "-B", LAUNCHER.resolve(), "disk", "probe", ".", "--vars", "vars", *args],
             cwd=self.root, capture_output=True, text=True, timeout=10,
-            env=dict(os.environ, BRIDGEVM_NVME_DISK2="extra", BRIDGEVM_VIRTIO_CONSOLE="1",
+            env=dict(os.environ, BRIDGEVM_RAMFB="1", BRIDGEVM_NVME_DISK2="extra", BRIDGEVM_VIRTIO_CONSOLE="1",
                      BRIDGEVM_VIRTIO_GPU_3D_BIND_ID="1", BRIDGEVM_VIRTIO_GPU_3D="1"),
         )
         self.assertTrue(result.stdout.startswith("Logs: "), result)
@@ -103,14 +103,14 @@ class Desktop(unittest.TestCase):
         viewer = self.root / "my viewer"
         viewer.write_text('''#!/bin/bash
 set -eu
-[[ $1 == "${2%/*}/display.fb" && -f $2 ]]
+[[ $1 == "${2%/*}/display.fb" && -f $2 ]] || exit 91
 trap '[[ -f $2 ]] && touch reaped; exit' TERM
 echo 'KEY enter' >> "$2"
 while (( SECONDS < 6 )); do sleep 0.1; done
 ''')
         viewer.chmod(0o700)
         self.launch('''while [[ ! -s $BRIDGEVM_INPUT_CONTROL && $SECONDS -lt 4 ]]; do sleep 0.1; done
-[[ $(<"$BRIDGEVM_INPUT_CONTROL") == 'KEY enter' ]]
+[[ $(<"$BRIDGEVM_INPUT_CONTROL") == 'KEY enter' ]] || exit 91
 ''' + REPORT, "--viewer", viewer.name)
         self.assertTrue((self.root / "reaped").exists())
 

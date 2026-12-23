@@ -21,7 +21,8 @@ python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --viewer "
 ```
 
 The guest has two virtual CPUs, 3 GiB RAM, NAT networking, USB keyboard and
-pointer, and a virtio GPU. The Mac window fits the guest image; resizing the
+pointer, and a single virtio GPU display. The guest needs a virtio GPU driver.
+The Mac window fits the guest image; resizing the
 window does not change the guest resolution. The viewer uses ANSI key positions,
 keeps Command shortcuts on the Mac and supports left/right drag and vertical
 scrolling. It has no clipboard, IME or guest cursor-shape integration. **Do not
