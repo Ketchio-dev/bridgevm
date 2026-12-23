@@ -32,22 +32,22 @@ struct HvfVMSettingsSheet: View {
 
         private var terms: String {
             switch self {
-            case .general: "VM name rename start startup all VMs awake sleep close window suspend pause shutdown"
-            case .hardware: "memory RAM CPUs cores processors virtual disk size expand data disks storage"
-            case .display: "resolution Retina scaling GPU graphics driver pointer cursor mouse"
-            case .sharing: "share shared folder clipboard copy paste print links files"
-            case .network: "port forwarding forwards internet"
-            case .input: "keyboard Command key Windows shortcuts"
-            case .microphone: "audio recording"
-            case .disk: "durable writes rollback storage"
-            case .snapshots: "restore revert"
+            case .general: "VM name rename start this VM when BridgeVM opens startup all VMs keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down"
+            case .hardware: "memory RAM CPUs cores processors virtual disk size expand new data disks add remove storage"
+            case .display: "resolution automatic install display driver GPU"
+            case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
+            case .network: "enable networking port forwarding forwards internet"
+            case .input: "keyboard Command key Windows Mac shortcuts"
+            case .microphone: "use microphone audio recording"
+            case .disk: "wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+            case .snapshots: "create snapshot name restore revert delete"
             }
         }
 
-        static func matches(_ query: String, shows3D: Bool = false) -> [Self] {
+        static func matches(_ query: String, displayTerms: String = "") -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
             return allCases.filter { target in
-                let text = target.title + " " + target.terms + (target == .display && shows3D ? " 3D" : "")
+                let text = target.title + " " + target.terms + (target == .display ? " " + displayTerms : "")
                 return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
             }
         }
@@ -97,7 +97,13 @@ struct HvfVMSettingsSheet: View {
     }
 
     private var matches: [Destination] {
-        Destination.matches(query, shows3D: HvfGraphics3DSetting.isShown(session))
+        var display = ""
+        if session.config.offersRetinaResolution && !session.config.virtioGpu3d { display += " Retina scaling" }
+        if HvfHardwareCursorToggle.isShown(session.config.libraryContext?.config) {
+            display += " use Mac pointer for Windows mouse cursor"
+        }
+        if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
+        return Destination.matches(query, displayTerms: display)
     }
 
     private func searchField(_ proxy: ScrollViewProxy) -> some View {
@@ -134,7 +140,7 @@ struct HvfVMSettingsSheet: View {
         return ZStack(alignment: .leading) {
             HStack(spacing: 8) {
                 ForEach(Destination.shortcuts, id: \.target) { item in
-                    Button { proxy.scrollTo(item.target, anchor: .top) } label: {
+                    Button { jump(to: item.target, proxy) } label: {
                         Label(item.target.title, systemImage: item.icon)
                     }
                     .keyboardShortcut(item.key, modifiers: .command)
@@ -152,7 +158,7 @@ struct HvfVMSettingsSheet: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
                         ForEach(results, id: \.self) { match in
-                            Button(match.title) { proxy.scrollTo(match, anchor: .top) }
+                            Button(match.title) { jump(to: match, proxy) }
                                 .accessibilityIdentifier("bridgevm.runtime.settings.result.\(match.rawValue)")
                         }
                     }
@@ -225,12 +231,18 @@ struct HvfVMSettingsSheet: View {
         .formStyle(.grouped)
     }
 
+    private func jump(to destination: Destination, _ proxy: ScrollViewProxy) {
+        // A deliberate jump or validation error takes precedence over pending search navigation.
+        query = ""
+        proxy.scrollTo(destination, anchor: .top)
+    }
+
     private func validate(_ proxy: ScrollViewProxy) -> Bool {
         if draft.finish() { return true }
         if draft.nameMessage != nil {
-            proxy.scrollTo(Destination.general, anchor: .top)
+            jump(to: .general, proxy)
         } else {
-            proxy.scrollTo(draft.shareMessage == nil ? Destination.network : .sharing, anchor: .top)
+            jump(to: draft.shareMessage == nil ? .network : .sharing, proxy)
         }
         return false
     }

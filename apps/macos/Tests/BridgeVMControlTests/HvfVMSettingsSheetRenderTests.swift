@@ -9,7 +9,11 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         typealias Destination = HvfVMSettingsSheet.Destination
         XCTAssertEqual(Destination.matches(" RAM "), [.hardware])
         XCTAssertTrue(Destination.matches("3D").isEmpty)
-        XCTAssertEqual(Destination.matches("3D graphics", shows3D: true), [.display])
+        XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics"), [.display])
+        XCTAssertEqual(Destination.matches("Install Display Driver"), [.display])
+        XCTAssertEqual(Destination.matches("Enable networking"), [.network])
+        XCTAssertEqual(Destination.matches("Discard changes at shutdown"), [.disk])
+        XCTAssertEqual(Destination.matches("Print to Mac"), [.sharing])
         XCTAssertEqual(Destination.matches("Command key"), [.input])
         XCTAssertEqual(Destination.matches("port FORWARD"), [.network])
         XCTAssertEqual(Destination.matches("disk"), [.hardware, .disk])
@@ -30,6 +34,12 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         let search = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first {
             $0.placeholderString == "Search settings"
         })
+        let find = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "f", charactersIgnoringModifiers: "f",
+            isARepeat: false, keyCode: 3))
+        XCTAssertTrue(host.performKeyEquivalent(with: find) || window.performKeyEquivalent(with: find))
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        XCTAssertTrue(search.currentEditor() != nil && search.currentEditor() === window.firstResponder)
         FirstRunOptionalRecoveryFixture.edit(search, to: "restore")
         await FirstRunOptionalRecoveryFixture.settle(host)
         let deadline = ContinuousClock.now + .seconds(2)
