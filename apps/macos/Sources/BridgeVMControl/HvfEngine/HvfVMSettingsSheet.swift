@@ -7,6 +7,8 @@ struct HvfVMSettingsSheet: View {
     @Environment(\.hvfCloseSheet) private var closeSheet
     var captureHeight: CGFloat = 720
     @StateObject private var draft: HvfVMSettingsDraft
+    @State private var query = ""
+    @FocusState private var searching: Bool
 
     init(session: HvfEngineSession) {
         self.session = session
@@ -17,16 +19,36 @@ struct HvfVMSettingsSheet: View {
         Binding(get: { session.config[keyPath: keyPath] }, set: { session.config[keyPath: keyPath] = $0 })
     }
 
-    private enum Destination: String, CaseIterable {
-        case general, display, sharing, network, snapshots
+    enum Destination: String, CaseIterable {
+        case general, hardware, display, sharing, network, input, microphone, disk, snapshots
 
-        var item: (title: String, icon: String, shortcut: KeyEquivalent) {
+        var title: String { rawValue.capitalized }
+
+        // Keep the original five navigation shortcuts even when search results replace the links.
+        static let shortcuts: [(target: Self, icon: String, key: KeyEquivalent)] = [
+            (.general, "gearshape", "1"), (.display, "display", "2"), (.sharing, "folder", "3"),
+            (.network, "network", "4"), (.snapshots, "clock.arrow.circlepath", "5")
+        ]
+
+        private var terms: String {
             switch self {
-            case .general: ("General", "gearshape", "1")
-            case .display: ("Display", "display", "2")
-            case .sharing: ("Sharing", "folder", "3")
-            case .network: ("Network", "network", "4")
-            case .snapshots: ("Snapshots", "clock.arrow.circlepath", "5")
+            case .general: "VM name rename start this VM when BridgeVM opens startup all VMs keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down"
+            case .hardware: "memory RAM CPUs cores processors virtual disk size expand new data disks add remove storage"
+            case .display: "resolution automatic install display driver GPU"
+            case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
+            case .network: "enable networking port forwarding forwards internet"
+            case .input: "keyboard Command key Windows Mac shortcuts"
+            case .microphone: "use microphone audio recording"
+            case .disk: "wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+            case .snapshots: "create snapshot name restore revert delete"
+            }
+        }
+
+        static func matches(_ query: String, displayTerms: String = "") -> [Self] {
+            let words = query.split(whereSeparator: \.isWhitespace)
+            return allCases.filter { target in
+                let text = target.title + " " + target.terms + (target == .display ? " " + displayTerms : "")
+                return words.allSatisfy { text.localizedCaseInsensitiveContains(String($0)) }
             }
         }
     }
@@ -41,22 +63,12 @@ struct HvfVMSettingsSheet: View {
                             Text(vmName).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
+                        searchField(proxy)
                         Button("Done") { finish(proxy) }
                             .keyboardShortcut(.cancelAction)
                             .accessibilityIdentifier("bridgevm.runtime.settings.done")
                     }
-                    HStack(spacing: 8) {
-                        ForEach(Destination.allCases, id: \.self) { destination in
-                            let item = destination.item
-                            Button { proxy.scrollTo(destination, anchor: .top) } label: {
-                                Label(item.title, systemImage: item.icon)
-                            }
-                            .keyboardShortcut(item.shortcut, modifiers: .command)
-                            .help("\(item.title) settings (⌘\(String(item.shortcut.character)))")
-                            .accessibilityIdentifier("bridgevm.runtime.settings.\(destination.rawValue)")
-                        }
-                    }
-                    .buttonStyle(.accessoryBar)
+                    navigation(proxy)
                     if let notice = runningNoticeText {
                         Label(notice, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                     }
@@ -84,6 +96,78 @@ struct HvfVMSettingsSheet: View {
         .interactiveDismissDisabled()
     }
 
+    private var matches: [Destination] {
+        var display = ""
+        if session.config.offersRetinaResolution && !session.config.virtioGpu3d { display += " Retina scaling" }
+        if HvfHardwareCursorToggle.isShown(session.config.libraryContext?.config) {
+            display += " use Mac pointer for Windows mouse cursor"
+        }
+        if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
+        return Destination.matches(query, displayTerms: display)
+    }
+
+    private func searchField(_ proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 5) {
+            Button { searching = true } label: { Image(systemName: "magnifyingglass") }
+                .keyboardShortcut("f", modifiers: .command)
+                .accessibilityLabel("Find a setting")
+            TextField("Search settings", text: $query)
+                .textFieldStyle(.plain)
+                .focused($searching)
+                .accessibilityIdentifier("bridgevm.runtime.settings.search")
+                .onChange(of: query) { _, value in
+                    guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          let first = matches.first else { return }
+                    // The result links can change the header height. Scroll after the form lays out again.
+                    DispatchQueue.main.async {
+                        if query == value { proxy.scrollTo(first, anchor: .top) }
+                    }
+                }
+            if !query.isEmpty {
+                Button { query = ""; searching = true } label: { Image(systemName: "xmark.circle.fill") }
+                    .accessibilityLabel("Clear settings search")
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .frame(width: 200)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    // Search only changes the links. The form, including unsaved fields and validation, stays mounted.
+    private func navigation(_ proxy: ScrollViewProxy) -> some View {
+        let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return ZStack(alignment: .leading) {
+            HStack(spacing: 8) {
+                ForEach(Destination.shortcuts, id: \.target) { item in
+                    Button { jump(to: item.target, proxy) } label: {
+                        Label(item.target.title, systemImage: item.icon)
+                    }
+                    .keyboardShortcut(item.key, modifiers: .command)
+                    .help("\(item.target.title) settings (⌘\(String(item.key.character)))")
+                    .accessibilityIdentifier("bridgevm.runtime.settings.\(item.target.rawValue)")
+                }
+            }
+            .opacity(filtering ? 0 : 1)
+            .allowsHitTesting(!filtering)
+            .accessibilityHidden(filtering)
+            if filtering {
+                let results = matches
+                if results.isEmpty {
+                    Text("No matching settings").foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), alignment: .leading)]) {
+                        ForEach(results, id: \.self) { match in
+                            Button(match.title) { jump(to: match, proxy) }
+                                .accessibilityIdentifier("bridgevm.runtime.settings.result.\(match.rawValue)")
+                        }
+                    }
+                }
+            }
+        }
+        .buttonStyle(.accessoryBar)
+    }
+
     var settingsForm: some View {
         Form {
             HvfStartCloseSettings(session: session, draft: draft)
@@ -94,6 +178,7 @@ struct HvfVMSettingsSheet: View {
                 HvfDiskSizeSetting(session: session, config: session.config)
                 HvfDataDiskSettings(session: session)
             }
+            .id(Destination.hardware)
             Section("Display") {
                 if session.config.offersRetinaResolution && !session.config.virtioGpu3d {
                     HvfRetinaResolutionToggle(session: session, setting: binding(\.retinaResolution))
@@ -128,13 +213,16 @@ struct HvfVMSettingsSheet: View {
             Section("Input") {
                 HvfCommandKeyPicker(session: session, selection: binding(\.commandKeyMode))
             }
+            .id(Destination.input)
             Section("Microphone") {
                 HvfMicrophoneToggle(session: session, isOn: binding(\.microphoneEnabled))
             }
+            .id(Destination.microphone)
             Section("Disk") {
                 HvfDurableDiskWritesToggle(session: session, isOn: binding(\.durableDiskWrites))
                 HvfRollbackToggle(session: session, isOn: binding(\.rollback))
             }
+            .id(Destination.disk)
             Section("Snapshots") {
                 HvfWindowsSnapshotCard(config: session.config, session: session)
             }
@@ -143,12 +231,18 @@ struct HvfVMSettingsSheet: View {
         .formStyle(.grouped)
     }
 
+    private func jump(to destination: Destination, _ proxy: ScrollViewProxy) {
+        // A deliberate jump or validation error takes precedence over pending search navigation.
+        query = ""
+        proxy.scrollTo(destination, anchor: .top)
+    }
+
     private func validate(_ proxy: ScrollViewProxy) -> Bool {
         if draft.finish() { return true }
         if draft.nameMessage != nil {
-            proxy.scrollTo(Destination.general, anchor: .top)
+            jump(to: .general, proxy)
         } else {
-            proxy.scrollTo(draft.shareMessage == nil ? Destination.network : .sharing, anchor: .top)
+            jump(to: draft.shareMessage == nil ? .network : .sharing, proxy)
         }
         return false
     }

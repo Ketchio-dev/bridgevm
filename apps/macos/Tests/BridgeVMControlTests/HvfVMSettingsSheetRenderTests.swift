@@ -5,6 +5,66 @@ import XCTest
 
 @MainActor
 final class HvfVMSettingsSheetRenderTests: XCTestCase {
+    func testSearchFindsSectionsBySettingAndKeepsShortcutsAvailable() async throws {
+        typealias Destination = HvfVMSettingsSheet.Destination
+        XCTAssertEqual(Destination.matches(" RAM "), [.hardware])
+        XCTAssertTrue(Destination.matches("3D").isEmpty)
+        XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics"), [.display])
+        XCTAssertEqual(Destination.matches("Install Display Driver"), [.display])
+        XCTAssertEqual(Destination.matches("Enable networking"), [.network])
+        XCTAssertEqual(Destination.matches("Discard changes at shutdown"), [.disk])
+        XCTAssertEqual(Destination.matches("Print to Mac"), [.sharing])
+        XCTAssertEqual(Destination.matches("Command key"), [.input])
+        XCTAssertEqual(Destination.matches("port FORWARD"), [.network])
+        XCTAssertEqual(Destination.matches("disk"), [.hardware, .disk])
+        XCTAssertTrue(Destination.matches("not a setting").isEmpty)
+
+        let fixture = try HvfRuntimeSessionStoreFixture()
+        defer { fixture.clean() }
+        let config = fixture.config()
+        fixture.save(config)
+        let library = fixture.library()
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: config))
+        let host = NSHostingView(rootView: HvfVMSettingsSheet(session: session))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 720),
+                              styleMask: [.titled], backing: .buffered, defer: true)
+        window.contentView = host
+        defer { window.contentView = nil }
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let search = try XCTUnwrap(FirstRunOptionalRecoveryFixture.fields(host).first {
+            $0.placeholderString == "Search settings"
+        })
+        let find = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "f", charactersIgnoringModifiers: "f",
+            isARepeat: false, keyCode: 3))
+        XCTAssertTrue(host.performKeyEquivalent(with: find) || window.performKeyEquivalent(with: find))
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        XCTAssertTrue(search.currentEditor() != nil && search.currentEditor() === window.firstResponder)
+        FirstRunOptionalRecoveryFixture.edit(search, to: "restore")
+        await FirstRunOptionalRecoveryFixture.settle(host)
+        let deadline = ContinuousClock.now + .seconds(2)
+        func snapshotVisible() -> Bool {
+            FirstRunOptionalRecoveryFixture.fields(host).contains {
+                $0.placeholderString == "Snapshot name (optional)" && !$0.visibleRect.isEmpty
+            }
+        }
+        while !snapshotVisible() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertTrue(snapshotVisible())
+        let general = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: "1", charactersIgnoringModifiers: "1",
+            isARepeat: false, keyCode: 18))
+        XCTAssertTrue(host.performKeyEquivalent(with: general) || window.performKeyEquivalent(with: general))
+        let returnDeadline = ContinuousClock.now + .seconds(2)
+        while snapshotVisible() && ContinuousClock.now < returnDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertFalse(snapshotVisible())
+    }
+
     func testSnapshotShortcutRevealsNameFieldInTheNormalSheet() async throws {
         let fixture = try HvfRuntimeSessionStoreFixture()
         defer { fixture.clean() }
