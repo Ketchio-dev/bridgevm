@@ -42,23 +42,27 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
         }
         XCTAssertEqual(try dashboardLabel(), "Experimental 3D requested")
         let pending = try status()
-        XCTAssertNil(pending.d3d11ForwardingAvailable)
+        XCTAssertNil(pending.d3d11ForwardingAdvertised)
         XCTAssertTrue(pending.cliLines.contains("  Graphics: experimental 3D requested"))
-        session.handle(.unknown("virtio-gpu: D3D11 forwarding unavailable; Vulkan only"))
-        XCTAssertEqual(try dashboardLabel(), "Experimental 3D · Vulkan only")
+        session.handle(.unknown("virtio-gpu: D3D11 forwarding not advertised; Vulkan only"))
+        XCTAssertEqual(try dashboardLabel(), "Experimental 3D · Only Vulkan offered to Windows")
         let partial = try status()
         XCTAssertEqual(partial.graphicsMode, .experimental3D)
-        XCTAssertEqual(partial.d3d11ForwardingAvailable, false)
-        XCTAssertTrue(partial.cliLines.contains("  Graphics: experimental 3D, Vulkan only"))
+        XCTAssertEqual(partial.d3d11ForwardingAdvertised, false)
+        XCTAssertTrue(partial.cliLines.contains("  Graphics: experimental 3D, only Vulkan offered to Windows"))
         session.handle(.unknown(HvfGuestResetRecord.processRecreation))
-        session.handle(.unknown("virtio-gpu: D3D11 forwarding available"))
-        XCTAssertEqual(try status().d3d11ForwardingAvailable, true)
+        session.handle(.unknown("virtio-gpu: D3D11 forwarding advertised"))
+        let advertised = try status()
+        XCTAssertEqual(advertised.d3d11ForwardingAdvertised, true)
+        XCTAssertTrue(advertised.cliLines.contains("  Graphics: experimental 3D, Direct3D 11 forwarding offered to Windows"))
+        let json = try JSONSerialization.jsonObject(with: NativeRuntimeCodec.encode(advertised)) as? [String: Any]
+        XCTAssertEqual(json?["d3d11ForwardingAdvertised"] as? Bool, true)
         session.handle(.unknown("virtio-gpu: 3D graphics could not start (failed); using the standard display"))
         XCTAssertNil(try dashboardLabel())
         var full = try status()
         XCTAssertEqual(full.graphicsMode, .basic3DOff)
-        XCTAssertNil(full.d3d11ForwardingAvailable)
-        full.d3d11ForwardingAvailable = true
+        XCTAssertNil(full.d3d11ForwardingAdvertised)
+        full.d3d11ForwardingAdvertised = true
         XCTAssertThrowsError(try NativeRuntimeCodec.validate(full, saved: .init(state: .missing, digest: nil)))
     }
 

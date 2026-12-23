@@ -103,9 +103,9 @@ extension HvfEngineSession {
               graphics3DNoticeDismissedRun != controller.identity.token else { return nil }
         if !controller.config.virtioGpu3d { return HvfGraphics3DStack.unavailableNotice }
         switch graphics3DStatus {
-        case .requested, .d3d11Available: return nil
+        case .requested, .d3d11Advertised: return nil
         case .vulkanOnly:
-            return "Only Vulkan is available for 3D graphics; shut down Windows and start the VM again to retry Direct3D 11 acceleration."
+            return "BridgeVM offered Vulkan but not Direct3D 11; shut down Windows and start the VM again to retry Direct3D 11 forwarding."
         case .standard: return HvfGraphics3DStack.fallbackNotice
         }
     }

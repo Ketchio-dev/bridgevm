@@ -22,8 +22,8 @@ final class HvfGraphicsRuntimePresentationTests: XCTestCase {
         }
         XCTAssertNil(label(.standard))
         XCTAssertEqual(label(.requested), "Experimental 3D requested")
-        XCTAssertEqual(label(.d3d11Available), "Experimental 3D · Direct3D 11 forwarding available")
-        XCTAssertEqual(label(.vulkanOnly), "Experimental 3D · Vulkan only")
+        XCTAssertEqual(label(.d3d11Advertised), "Experimental 3D · Direct3D 11 forwarding offered to Windows")
+        XCTAssertEqual(label(.vulkanOnly), "Experimental 3D · Only Vulkan offered to Windows")
     }
 
     func testStoppedExperimentalPolicyIsExplicitlyFuturePath() {

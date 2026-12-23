@@ -134,25 +134,25 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         }
         let venus = "virtio-gpu: venus 3D backend enabled mode=threaded"
         let retry = "virtio-gpu: Neptune initialization failed (ret=-1); retrying without Neptune"
-        let available = "virtio-gpu: D3D11 forwarding available"
-        log(venus, retry, "BVAGENT CMD guest exit=0", available, "BVAGENT END guest")
+        let advertised = "virtio-gpu: D3D11 forwarding advertised"
+        log(venus, retry, "BVAGENT CMD guest exit=0", advertised, "BVAGENT END guest")
         XCTAssertNil(session.graphics3DNotice)
         XCTAssertEqual(session.ownedRunGraphics, .requested, "Venus and a retry prove nothing about Direct3D")
-        log("virtio-gpu: D3D11 forwarding unavailable; Vulkan only\r", venus, available)
+        log("virtio-gpu: D3D11 forwarding not advertised; Vulkan only\r", venus, advertised)
         XCTAssertEqual(session.ownedRunGraphics, .vulkanOnly)
-        XCTAssertEqual(session.graphics3DNotice, "Only Vulkan is available for 3D graphics; shut down Windows and start the VM again to retry Direct3D 11 acceleration.")
+        XCTAssertEqual(session.graphics3DNotice, "BridgeVM offered Vulkan but not Direct3D 11; shut down Windows and start the VM again to retry Direct3D 11 forwarding.")
         session.graphics3DNoticeDismissedRun = session.ownedController?.identity.token
         XCTAssertNil(session.graphics3DNotice)
         log("PSCI SYSTEM_RESET: reboot 1/3")
         XCTAssertEqual(session.ownedRunGraphics, .vulkanOnly, "the same renderer is still running")
         log(HvfGuestResetRecord.processRecreation)
         XCTAssertEqual(session.ownedRunGraphics, .requested)
-        log(available, venus)
-        XCTAssertEqual(session.ownedRunGraphics, .d3d11Available)
+        log(advertised, venus)
+        XCTAssertEqual(session.ownedRunGraphics, .d3d11Advertised)
         XCTAssertNil(session.graphics3DNotice)
 
         log(HvfGuestResetRecord.processRecreation, retry,
-            "virtio-gpu: 3D graphics could not start (virgl_renderer_init failed: -1); using the standard display", available)
+            "virtio-gpu: 3D graphics could not start (virgl_renderer_init failed: -1); using the standard display", advertised)
         XCTAssertEqual(session.graphics3DNotice, "3D graphics couldn’t start on this Mac, so Windows uses the standard display. Turn off 3D graphics in Settings to stop this message.")
         XCTAssertEqual(session.ownedRunGraphics, .standard)
         XCTAssertTrue(f.process.isRunning)

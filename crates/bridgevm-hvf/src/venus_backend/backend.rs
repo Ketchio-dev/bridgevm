@@ -497,7 +497,7 @@ pub(crate) fn advertised_capsets(
 
 /// The Windows runner supplies DXMT's library path (vm_process_surfaces.rs).
 /// NPT_BACKEND alone is not a request: set_env_defaults sets it even for plain Venus.
-/// Report what the guest can request, not whether a guest app is accelerated.
+/// Neptune reports a fixed capset size even before a worker loads DXMT.
 pub(super) fn windows_renderer_status(
     linux: bool,
     dxmt_requested: bool,
@@ -508,10 +508,10 @@ pub(super) fn windows_renderer_status(
     }
     let has = |id| capsets.iter().any(|info| info.capset_id == id);
     if has(VIRTIO_GPU_CAPSET_NEPTUNE) {
-        Ok(Some("virtio-gpu: D3D11 forwarding available"))
+        Ok(Some("virtio-gpu: D3D11 forwarding advertised"))
     } else if has(VIRTIO_GPU_CAPSET_VENUS) {
         Ok(Some(
-            "virtio-gpu: D3D11 forwarding unavailable; Vulkan only",
+            "virtio-gpu: D3D11 forwarding not advertised; Vulkan only",
         ))
     } else {
         Err("the renderer offers neither Direct3D 11 nor Vulkan".into())

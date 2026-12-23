@@ -20,8 +20,8 @@ extension LibraryModel {
             var status = session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
             if status.graphicsMode == .experimental3D {
                 switch run {
-                case .d3d11Available: status.d3d11ForwardingAvailable = true
-                case .vulkanOnly: status.d3d11ForwardingAvailable = false
+                case .d3d11Advertised: status.d3d11ForwardingAdvertised = true
+                case .vulkanOnly: status.d3d11ForwardingAdvertised = false
                 default: break
                 }
             }

@@ -83,7 +83,7 @@ fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
     let started = init_with_retry(venus, flags, |_| 0).unwrap();
     assert_eq!(
         status(started).unwrap(),
-        Some("virtio-gpu: D3D11 forwarding available")
+        Some("virtio-gpu: D3D11 forwarding advertised")
     );
 
     let mut attempts = Vec::new();
@@ -97,7 +97,7 @@ fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
     })
     .unwrap();
     assert_eq!(attempts, [flags, venus.init_flags()]);
-    let vulkan_only = Some("virtio-gpu: D3D11 forwarding unavailable; Vulkan only");
+    let vulkan_only = Some("virtio-gpu: D3D11 forwarding not advertised; Vulkan only");
     assert_eq!(status(retried).unwrap(), vulkan_only);
     assert!(init_with_retry(venus, flags, |_| -1).is_err());
 

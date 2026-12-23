@@ -77,9 +77,9 @@ extension NativeRuntimeSessionObservation {
         switch graphicsMode {
         case .basic3DOff?: lines.append("  Graphics: standard display, 3D off")
         case .experimental3D?:
-            switch d3d11ForwardingAvailable {
-            case true?: lines.append("  Graphics: experimental 3D, Direct3D 11 forwarding available")
-            case false?: lines.append("  Graphics: experimental 3D, Vulkan only")
+            switch d3d11ForwardingAdvertised {
+            case true?: lines.append("  Graphics: experimental 3D, Direct3D 11 forwarding offered to Windows")
+            case false?: lines.append("  Graphics: experimental 3D, only Vulkan offered to Windows")
             case nil: lines.append("  Graphics: experimental 3D requested")
             }
         case .unverified?, nil: break
