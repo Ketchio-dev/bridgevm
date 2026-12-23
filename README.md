@@ -186,6 +186,10 @@ keyboard/mouse input, display-mode requests and 2D PNG captures. The native
 `app status` command distinguishes a paused VM from a running one even when
 the guest agent stays connected.
 
+For an AI client, connect the [local MCP server](docs/agent-control.md).
+It starts with read-only diagnostics. Enable controls, guest screenshots or
+PowerShell separately for specific test VMs. No network listener is needed.
+
 For a disposable ARM64 Linux desktop on Apple silicon, see the experimental
 [Linux launcher and Mac viewer](scripts/linux/README.md). This developer path
 uses a clone of an installed raw disk, discards changes, and runs outside the app.

@@ -1,5 +1,5 @@
 name: Host Python contracts
-on: {push: {branches: [main]}, pull_request: {paths: ['scripts/doc_code_identity.py', 'scripts/vmctl.py', 'scripts/vmctl_frame.py', 'tests/integration/vmctl-test.py', 'tests/integration/doc-code-identity-contract.py', '.github/workflows/host-python-contracts.yml']}}
+on: {push: {branches: [main]}, pull_request: {paths: ['scripts/doc_code_identity.py', 'scripts/vmctl.py', 'scripts/vmctl_frame.py', 'tests/integration/vmctl-test.py', 'scripts/bridgevm_mcp.py', 'tests/integration/bridgevm-mcp-test.py', 'tests/integration/vmctl_fixture.py', 'tests/integration/vmctl-fixture-test.py', 'tests/integration/doc-code-identity-contract.py', '.github/workflows/host-python-contracts.yml']}}
 permissions:
   contents: read
 jobs:
@@ -14,7 +14,12 @@ jobs:
           - check: typed-hashes
             command: python3 tests/integration/doc-code-identity-contract.py
           - check: vm-control
-            command: python3 tests/integration/vmctl-test.py
+            command: python3 tests/integration/vmctl-test.py && python3 tests/integration/vmctl-fixture-test.py
+          - check: mcp-stdio
+            command: |
+              python3 -m venv "$RUNNER_TEMP/bridgevm-mcp"
+              "$RUNNER_TEMP/bridgevm-mcp/bin/python" -m pip install 'mcp==2.4.1' 'jsonschema>=4.20,<5' 'anyio>=4,<5'
+              "$RUNNER_TEMP/bridgevm-mcp/bin/python" tests/integration/bridgevm-mcp-test.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: ${{ matrix.command }}

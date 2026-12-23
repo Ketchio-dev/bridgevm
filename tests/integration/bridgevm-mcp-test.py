@@ -1,0 +1,136 @@
+"""Exercise a real MCP stdio connection and the actual vmctl guest client, without a VM."""
+import asyncio
+import base64
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+
+import vmctl_fixture
+
+SERVER = Path(__file__).resolve().parents[2] / "scripts/bridgevm_mcp.py"
+
+
+class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        temp = stack.enter_context(tempfile.TemporaryDirectory())
+        self.fixture = stack.enter_context(vmctl_fixture.library(Path(temp)))
+        self.vm = self.fixture.vm
+
+    def client(self, *args):
+        return Client(StdioServerParameters(command=sys.executable, args=[
+            "-B", str(SERVER), "--bridgevm", str(self.fixture.bridgevm),
+            "--library", str(self.fixture.library), "--timeout", "5", *args,
+        ]), read_timeout_seconds=15)
+
+    async def call(self, client, command, *, error=False, **args):
+        response = await client.call_tool("bridgevm_" + command, args)
+        self.assertEqual(response.is_error, error, response.content[0])
+        self.assertEqual(response.structured_content, json.loads(response.content[0].text))
+        self.assertEqual(response.structured_content["ok"], not error)
+        return response.structured_content
+
+    async def test_read_only_by_default_and_no_implicit_target(self):
+        async with self.client() as client:
+            tools = (await client.list_tools()).tools
+            self.assertTrue(all(t.annotations.read_only_hint for t in tools))
+            self.assertIn("bridgevm_status", [t.name for t in tools])
+            records = (await self.call(client, "list"))["records"]
+            self.assertEqual([r["id"] for r in records], list(vmctl_fixture.IDS))
+            self.assertNotIn("bundlePath", records[0])
+            for command in ("start", "screenshot", "exec", "snapshot_create", "text"):
+                await self.call(client, command, vm=self.vm, error=True)
+            await self.call(client, "status", vm="--help", error=True)
+            await self.call(client, "inspect", vm=self.vm, library="/tmp", error=True)
+            self.assertEqual(len(self.fixture.calls), 1)
+        refused = await asyncio.to_thread(subprocess.run, [sys.executable, SERVER, "--allow", "input"],
+                                          capture_output=True, timeout=10)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn(b"--vm", refused.stderr)
+
+    async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
+        root = self.fixture.library.parent
+        # Match native cancellation: signal the helper and wait for cleanup before exiting.
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+import json, signal, sys, time
+from pathlib import Path
+root = Path(__file__).parent
+if sys.argv[2] == 'snapshot-create':
+    def cancel(*_):
+        (root / 'cancelled').touch()
+        sys.exit(143)
+    signal.signal(signal.SIGTERM, cancel)
+    (root / 'started').touch()
+    time.sleep(12)
+else:
+    print(json.dumps(dict(schema='bridgevm.app-runtime.v1', complete=True, sessions=[],
+                          vmID=sys.argv[3], savedConfiguration={'state': 'present'})))
+''')
+        async with self.client("--vm", self.vm, "--allow", "snapshot", "--allow", "lifecycle") as client:
+            pending = asyncio.create_task(client.call_tool("bridgevm_snapshot_create", {"vm": self.vm}))
+            async with asyncio.timeout(5):
+                while not (root / "started").is_file():
+                    await asyncio.sleep(.02)
+            await self.call(client, "status", vm=self.vm)
+            await self.call(client, "start", vm=self.vm, error=True)
+            await self.call(client, "stop", vm=self.vm, error=True)
+            pending.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await pending
+            async with asyncio.timeout(5):
+                while not (root / "cancelled").is_file():
+                    await asyncio.sleep(.02)
+
+    async def test_scoped_runtime_and_guest_round_trip(self):
+        async with self.client("--vm", self.vm, "--allow", "lifecycle", "--allow", "input",
+                               "--allow", "screen", "--allow", "exec", "--allow", "stop") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(tools["bridgevm_text"].input_schema["properties"]["vm"]["enum"], [self.vm])
+            self.assertFalse(tools["bridgevm_exec"].annotations.read_only_hint)
+            await self.call(client, "stop", vm="other-vm", error=True)
+            await self.call(client, "snapshot_create", vm=self.vm, error=True)
+            await self.call(client, "pointer", vm=self.vm, action="move", x=-1, y=20, error=True)
+            await self.call(client, "key", vm=self.vm, key="enter", repeat=2, error=True)
+            await self.call(client, "key", vm=self.vm, key="down:ctrl", error=True)
+            self.assertEqual(self.fixture.calls, [])
+            inventory = await self.call(client, "list")
+            self.assertEqual([r["id"] for r in inventory["records"]], [self.vm])
+            status = await self.call(client, "status", vm=self.vm)
+            self.assertTrue(status["sessions"][0]["guestServiceStarted"])
+            for private in ("fixture-run", "fixture-app", "ownedProcess", str(self.fixture.library)):
+                self.assertNotIn(private, json.dumps(status))
+            await self.call(client, "pause", vm=self.vm)
+            await self.call(client, "key", vm=self.vm, key="enter", error=True)
+            self.assertEqual(self.fixture.commands, [])
+            await self.call(client, "resume", vm=self.vm)
+            await self.call(client, "wait_guest", vm=self.vm)
+            await self.call(client, "key", vm=self.vm, key="enter")
+            await self.call(client, "pointer", vm=self.vm, action="click", x=0, y=32767)
+            await self.call(client, "scroll", vm=self.vm, ticks=-3, x=12, y=34)
+            await self.call(client, "text", vm=self.vm, text="한🙂")
+            output = await self.call(client, "exec", vm=self.vm, script="Write-Output 'fixture'")
+            self.assertEqual(output["output"], vmctl_fixture.EXEC_OUTPUT)
+            self.assertEqual([line.split()[0] for line in self.fixture.commands],
+                             ["KEYINPUT", "POINTERINPUT", "POINTERINPUT", "INPUTCAPS", "TEXTINPUT", "TEXTINPUT", "powershell.exe"])
+            decoded = [base64.b64decode(line.split()[2]).decode() for line in self.fixture.commands[:6] if "INPUT " in line]
+            self.assertEqual(decoded, ["enter", "click:0x32767", "scroll:-3@12x34", "한", "🙂"])
+            frame = await client.call_tool("bridgevm_screenshot", {"vm": self.vm})
+            self.assertFalse(frame.is_error, frame.content[0])
+            self.assertNotIn("output", frame.structured_content)
+            self.assertEqual(frame.structured_content["metadata"]["width"], 2)
+            self.assertTrue(base64.b64decode(frame.content[1].data).startswith(b"\x89PNG\r\n\x1a\n"))
+            await self.call(client, "stop", vm=self.vm)
+            await self.call(client, "start", vm=self.vm)
+            await self.call(client, "wait_guest", vm=self.vm)
+
+
+if __name__ == "__main__":
+    unittest.main()

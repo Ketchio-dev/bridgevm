@@ -1,0 +1,79 @@
+"""Run the real vmctl subprocess against a temporary native CLI and guest, never a VM."""
+import base64
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import vmctl_fixture
+
+
+VMCTL = Path(__file__).resolve().parents[2] / "scripts/vmctl.py"
+
+
+class FixtureTest(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        temp = stack.enter_context(tempfile.TemporaryDirectory())
+        self.fixture = stack.enter_context(vmctl_fixture.library(Path(temp)))
+
+    def cli(self, command, *args, stdin=None, success=True):
+        f = self.fixture
+        vm = [] if command == "list" else [f.vm]
+        result = subprocess.run([sys.executable, VMCTL, "--bridgevm", f.bridgevm, "--library", f.library,
+                                 "--timeout", "3", command, *vm, *args], input=stdin, text=True,
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode == 0, success, result)
+        return result.stdout if success else result.stderr
+
+    def test_only_the_fixture_library_is_accepted(self):
+        f = self.fixture
+        for args in ([], ["--library", "library"], ["--library", str(f.library.parent)]):
+            result = subprocess.run([f.bridgevm, "app", "list", *args, "--json"],
+                                    text=True, capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+
+    def test_native_lifecycle(self):
+        f = self.fixture
+        records = json.loads(self.cli("list", "--json"))["records"]
+        self.assertEqual(len(records), 2)
+        self.assertEqual(f.calls, [["app", "list", "--json", "--library", str(f.library)]])
+        self.assertEqual(json.loads(self.cli("inspect", "--json"))["records"], [records[0]])
+        self.assertTrue(json.loads(self.cli("readiness", "--json"))["launchReady"])
+        process = json.loads(self.cli("status", "--json"))["sessions"][0]["ownedProcess"]
+        self.assertEqual(process["processID"], os.getpid())
+        self.assertTrue(json.loads(self.cli("pause", "--json"))["requested"])
+        self.assertIn("paused", self.cli("key", "enter", success=False))
+        self.assertTrue(json.loads(self.cli("resume", "--json"))["requested"])
+        self.cli("wait-guest")
+        self.assertTrue(json.loads(self.cli("stop", "--json"))["complete"])
+        self.cli("wait-guest", success=False)
+        self.assertTrue(json.loads(self.cli("start", "--json"))["started"])
+        self.cli("wait-guest")
+        current = json.loads(self.cli("status", "--json"))["sessions"][0]["ownedProcess"]
+        self.assertNotEqual(current["token"], process["token"])
+        self.assertEqual(f.commands, [])
+
+    def test_guest_round_trip(self):
+        f = self.fixture
+        self.cli("key", "ctrl+v")
+        self.cli("pointer", "click:120x80")
+        self.assertIn("accepted_codepoints=1", self.cli("text", "🙂"))
+        self.assertEqual(self.cli("exec", stdin="throw 'never executed'").strip(), vmctl_fixture.EXEC_OUTPUT)
+        self.assertEqual([line.split()[0] for line in f.commands],
+                         ["KEYINPUT", "POINTERINPUT", "INPUTCAPS", "TEXTINPUT", "powershell.exe"])
+        self.assertEqual(base64.b64decode(f.commands[3].split()[2]).decode(), "🙂")
+        png = f.library.parent / "frame.png"
+        frame = json.loads(self.cli("screenshot", png))
+        self.assertEqual((frame["width"], frame["height"]), (2, 1))
+        self.assertTrue(png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
