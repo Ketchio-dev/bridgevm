@@ -333,10 +333,6 @@ async def invoke(options, command, args, frames=None):
                     meta["frameId"] = uuid.uuid4().hex
                     frames[vm] = dict(meta, runRef=reference)
                 return result(data, png)
-            if command == "text" and not data["ok"]:
-                progress = re.search(r"after (\d+) confirmed codepoints?", data.get("error") or data.get("output", ""))
-                if progress:
-                    data["confirmedCodepoints"] = int(progress[1])
             if len(data.get("output", "")) > 32768:
                 data["output"] = data["output"][:32768]
                 data["truncated"] = True

@@ -212,7 +212,9 @@ codepoints. That path can still corrupt long commits in some Windows apps.
 The whole operation shares one reply deadline, and an unknown result is never
 automatically replayed. If a later request times out or Guest Tools becomes
 unavailable, `text` reports how many leading Unicode codepoints had guest
-receipts. That count does not prove what the application consumed. An
+receipts. After text validation, `--json` includes `confirmedCodepoints` on
+success and failure. This counts Unicode codepoints, not UTF-16 units or
+visible characters. It does not prove what the application consumed. An
 unconfirmed request may still take effect. Check Windows before retrying so
 you don't duplicate text.
 

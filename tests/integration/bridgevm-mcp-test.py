@@ -303,6 +303,20 @@ else:
             saved = await self.call(client, "settings", vm=records[0]["id"])
             self.assertEqual(saved["vmID"], self.vm)
 
+    async def test_text_progress_stops_at_last_confirmed_scalar(self):
+        original = vmctl_fixture.reply
+        def lose_second(command):
+            label, output = original(command)
+            if command.startswith("TEXTINPUT ") and len(self.fixture.commands) == 3:
+                output = "after 99 confirmed codepoints"
+            return label, output
+
+        async with self.client("--vm", self.vm, "--allow", "input") as client:
+            with patch.object(vmctl_fixture, "reply", lose_second):
+                result = await self.call(client, "text", vm=self.vm, text="🙂한Z", error=True)
+            self.assertEqual(result["confirmedCodepoints"], 1)
+            self.assertEqual(len(self.fixture.commands), 3)  # query, emoji, unconfirmed Hangul; no replay
+
     async def test_scoped_runtime_and_guest_round_trip(self):
         async with self.client("--vm", self.vm, "--allow", "lifecycle", "--allow", "input",
                                "--allow", "screen", "--allow", "exec", "--allow", "stop") as client:
@@ -330,7 +344,8 @@ else:
             await self.call(client, "key", vm=self.vm, key="enter")
             await self.call(client, "pointer", vm=self.vm, action="click", x=0, y=32767)
             await self.call(client, "scroll", vm=self.vm, ticks=-3, x=12, y=34)
-            await self.call(client, "text", vm=self.vm, text="한🙂")
+            typed = await self.call(client, "text", vm=self.vm, text="한🙂")
+            self.assertEqual(typed["confirmedCodepoints"], 2)
             output = await self.call(client, "exec", vm=self.vm, script="Write-Output 'fixture'")
             self.assertEqual(output["output"], vmctl_fixture.EXEC_OUTPUT)
             self.assertEqual([line.split()[0] for line in self.fixture.commands],
