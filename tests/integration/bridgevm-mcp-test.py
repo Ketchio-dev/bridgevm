@@ -106,6 +106,32 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_network_requires_its_own_permission_and_matching_boolean(self):
+        async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "lifecycle") as client:
+            await self.call(client, "set_network", vm=self.vm, networkEnabled=True, error=True)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, command, vm, option, state, library, root, output = sys.argv
+assert (app, command, option, library, output) == ('app', 'set-network', '--network', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library') and state in ('on', 'off')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(dict(schema='bridgevm.app-set-network.v1', scope='saved-configuration', vmID=vm,
+                      networkEnabled=False, complete=True, changed=True, configPath='/private/path')))
+''')
+        async with self.client("--vm", self.vm, "--allow", "network") as client:
+            await self.call(client, "start", vm=self.vm, error=True)
+            for value in ("off", 0, None):
+                await self.call(client, "set_network", vm=self.vm, networkEnabled=value, error=True)
+            await self.call(client, "set_network", vm="other-vm", networkEnabled=True, error=True)
+            self.assertEqual(self.fixture.calls, [])
+            saved = await self.call(client, "set_network", vm=self.vm, networkEnabled=False)
+            self.assertIs(saved["networkEnabled"], False)
+            self.assertNotIn("configPath", saved)
+            await self.call(client, "set_network", vm=self.vm, networkEnabled=True, error=True)
+            self.assertEqual([call[4] for call in self.fixture.calls], ["off", "on"])
+
     async def test_resources_require_separate_permission_and_a_matching_save_receipt(self):
         values = dict(vm=self.vm, cpuCount=2, memoryMiB=4096)
         async with self.client("--vm", self.vm, "--allow", "lifecycle") as client:

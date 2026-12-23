@@ -10,6 +10,8 @@ struct NativeCLISnapshotResult: Encodable {
     let unavailableReason: String?
     /// The helper's own error text, when the reason above is the app's sentence for it.
     var detail: String? = nil
+    /// A committed disk restore may still have lost the running session.
+    var warning: String? = nil
     /// The SIGINT or SIGTERM that cancelled the helper; the exit status is 128 plus it.
     var cancelSignal: Int32? = nil
 
@@ -22,6 +24,7 @@ struct NativeCLISnapshotResult: Encodable {
         ]
         if let snapshotPath { lines.append("Snapshot: \(snapshotPath)") }
         if let unavailableReason { lines.append("Reason: \(unavailableReason)") }
+        if let warning { lines.append("Warning: \(warning)") }
         lines.append("This host operation does not prove a Windows boot or guest-visible restore.")
         return lines.joined(separator: "\n") + "\n"
     }
@@ -77,13 +80,14 @@ enum NativeCLISnapshot {
                 repoRoot: repoRoot,
                 operation: operation
             )
+            var warning: String?
             if operation == .create {
                 plan = try HvfWindowsSnapshotCommand.create(plan: plan, arguments: plan.arguments(for: .create))
                 _ = HvfWindowsSnapshotCommand.nameCreated(plan)
             } else if operation == .delete {
                 try HvfWindowsSnapshotStore.delete(plan.snapshot, bundle: plan.bundle)
             } else {
-                _ = try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: operation))
+                warning = try HvfWindowsSnapshotCommand.restore(plan: plan, arguments: plan.arguments(for: operation))
             }
             return NativeCLISnapshotResult(
                 command: command,
@@ -91,7 +95,8 @@ enum NativeCLISnapshot {
                 libraryPath: rootURL.path,
                 snapshotPath: plan.snapshot.path,
                 complete: true,
-                unavailableReason: nil
+                unavailableReason: nil,
+                warning: warning
             )
         } catch let cancel as HvfHelperProcess.Cancelled {
             return .cancelled(cancel, command: command, vmID: id, libraryPath: rootURL.path)

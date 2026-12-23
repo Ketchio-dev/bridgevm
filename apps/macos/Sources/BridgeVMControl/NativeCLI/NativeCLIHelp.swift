@@ -132,7 +132,8 @@ extension NativeCLI {
     The VM must be an installed BridgeVM Windows VM that is shut down. OUTPUT is
     an absolute directory outside the VM's folder. Disk and vars paths come
     from the saved app library, not argv; secrets stay off argv too.
-    JSON schema: bridgevm.app-snapshot.v1.
+    JSON schema: bridgevm.app-snapshot.v1. Check warning after a restore:
+    the disk can be restored even if the saved memory could not be copied.
     Ctrl-C stops the snapshot; disk, vars and OUTPUT stay unchanged or complete.
     Exit codes: 0 complete, 1 refused/failed, 130/143 canceled, 2 invalid usage.
     """
