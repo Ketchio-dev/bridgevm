@@ -104,6 +104,11 @@ running resources. On success `complete` is true; `changed: false` means the
 values already applied (implicit defaults can remain absent). If the result
 is uncertain, `changed` can be absent. Read `settings` before trying again.
 
+The JSON includes `maximumCPUCount` and `memoryChoicesMiB` only when
+`set-resources` returns `unavailableReason: "hostResourceLimit"` (exit 2).
+Choose a CPU count from 1 through that maximum and a memory size from the
+list, or keep either saved value even if it falls outside those choices.
+
 With Windows shut down and the app open, use
 `bridgevm app set-network dev-vm --network off --json` to disable the VM’s
 network adapter for the next start, or `--network on` to enable shared NAT.
