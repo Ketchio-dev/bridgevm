@@ -107,7 +107,9 @@ with a dash.
 case-sensitively before requesting a launch through the Windows shell.
 The two requests share the reply deadline. A successful result includes
 `requested: true`: Guest Tools accepted the request, **not** proof that the
-app opened or became active. Only the list request has a unique request ID.
+app opened or became active. `requested: false` means no request was sent or
+Windows reported a refusal or failure. `requested: null` means the result is
+unknown and the app could still open. Only the list request has a unique request ID.
 Avoid overlapping launches of the same app: their replies use the same
 label. A missing confirmation does not rule out a launch. Check Windows
 before retrying; `vmctl` never repeats the launch automatically.
@@ -120,7 +122,9 @@ python3 scripts/vmctl.py windows MY_VM --json
 
 The `windows` array is front-to-back, with `hwnd` (decimal string), `pid`,
 `title`, and `x`, `y`, `width`, `height` in guest pixels. These are not the
-normalized pointer coordinates. An empty list is a complete reply, not a timeout.
+normalized pointer coordinates. Check `foreground`, `minimized`, `popup`, `taskbar`
+and `owner` (decimal string or null). The first row may be shell UI; minimized
+coordinates can be placeholders. An empty list is a complete reply, not a timeout.
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
 

@@ -13,7 +13,7 @@ import uuid
 VM = "개발-vm"
 IDS = (VM, "other-vm")
 EXEC_OUTPUT = "synthetic guest output"
-APP_ID = "Fixture.Editor"
+APP_ID = "Fixture.편집기"
 APP_NAME = "편집기"
 
 

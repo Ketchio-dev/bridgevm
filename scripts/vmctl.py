@@ -17,7 +17,7 @@ import unicodedata
 import uuid
 
 from vmctl_frame import capture
-from vmctl_windows import WindowError, windows
+from vmctl_windows import WindowError, guest_restarted, windows
 
 
 NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "resume", "suspend", "stop")
@@ -171,6 +171,9 @@ class Guest:
                 raise ControlError("Run log replaced; command was not retried.")
             chunk = log.read(65536)
             result += chunk
+            if chunk and command.startswith(("STARTAPPS ", "STARTAPP ")):
+                if any(guest_restarted(line.removesuffix(b"\r")) for line in result.split(b"\n")[:-1]):
+                    raise ControlError("Windows or Guest Tools restarted during the app request. Check Windows.")
             match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())
@@ -260,7 +263,7 @@ def app_command(guest, options):
         return report(options, 0, output=summary, apps=apps)
 
     if not any(app["id"] == options.app_id for app in apps):
-        raise ControlError("Choose an exact app ID from the current Windows Start menu with vmctl.py apps.")
+        raise ControlError("Choose an exact app ID from the current Windows app list.")
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise ControlError("Timed out listing Windows apps. No launch was sent.")

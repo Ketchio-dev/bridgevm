@@ -251,6 +251,8 @@ async def invoke(options, command, args):
                 data["truncated"] = True
             return result(data)
     except TimeoutError:
+        if command == "launch-app":
+            return result(dict(ok=False, requested=None, error="The app may still open. Check bridgevm_windows or Windows before retrying."))
         if command == "snapshot-create":
             return failure("Snapshot timed out. Check the snapshot list in BridgeVM before retrying.")
         return failure("Timed out. The operation may still take effect. Check status before retrying.")

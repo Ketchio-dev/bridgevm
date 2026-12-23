@@ -327,6 +327,17 @@ class GuestJSONTests(unittest.TestCase):
                     self.assertIn("run changed" if changed else "launch request", result["error"])
                     self.assertEqual(ctl.read_text(), "STARTAPPS req\n" + ("" if changed else launch + "\n"))
 
+    def test_app_receipt_after_guest_restart_cannot_confirm_a_launch(self):
+        guest = vmctl.Guest.__new__(vmctl.Guest)
+        guest.options = SimpleNamespace(timeout=1)
+        guest.identity = ("app", "run", os.getpid())
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.log"
+            path.write_bytes(b"BVAGENT re-READY guest\r\nBVAGENT CMD STARTAPP YQ== exit=0\n"
+                             b"| BVSTARTAPP ok\nBVAGENT END STARTAPP YQ==\n")
+            with path.open("rb") as log, self.assertRaisesRegex(vmctl.ControlError, "restarted"):
+                guest.reply(log, path, "STARTAPP YQ==")
+
     def test_launch_timeout_after_write_is_unknown_and_never_replayed(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)

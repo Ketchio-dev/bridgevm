@@ -65,11 +65,14 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             apps = (await self.call(client, "apps", vm=self.vm))["apps"]
             self.assertEqual(apps, [{"id": vmctl_fixture.APP_ID, "name": vmctl_fixture.APP_NAME}])
         async with self.client("--vm", self.vm, "--allow", "launch", "--allow", "windows") as client:
-            await self.call(client, "launch_app", vm=self.vm, appId="not-listed", error=True)
+            refused = await self.call(client, "launch_app", vm=self.vm, appId="not-listed", error=True)
+            self.assertIs(refused["requested"], False)
             launched = await self.call(client, "launch_app", vm=self.vm, appId=apps[0]["id"])
             self.assertIs(launched["requested"], True)
             windows = (await self.call(client, "windows", vm=self.vm))["windows"]
             self.assertEqual(windows[0]["title"], "문서 🙂")
+            self.assertTrue(windows[0]["foreground"])
+            self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
