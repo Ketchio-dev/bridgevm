@@ -47,6 +47,16 @@ while IFS=$'\t' read -r patch_file component revision license scope output licen
       expected_license=BSD-2-Clause-Patent
       expected_scope=product-bundled
       expected_license_text=crates/bridgevm-hvf/firmware/edk2-licenses.txt ;;
+    scripts/patches/moltenvk-depth-host-transfer.patch)
+      expected_revision=b5680e33d7dca891667adea0b4c35ffe905d1a66
+      expected_license=Apache-2.0
+      expected_scope=internal-validation-only
+      expected_license_text=docs/licenses/MoltenVK-Apache-2.0.txt ;;
+    scripts/patches/spirv-cross-zink-uniform.patch)
+      expected_revision=84173e8d2ba913b65276062d90e8c19dcbc0136d
+      expected_license=Apache-2.0
+      expected_scope=internal-validation-only
+      expected_license_text=docs/licenses/MoltenVK-Apache-2.0.txt ;;
     scripts/patches/dxvk-macos-venus-relax.patch)
       expected_revision=6b20f622a77b87b2921fe5d2c1774d2f2ba3e9b7
       expected_license=Zlib

@@ -40,10 +40,12 @@ licence, licence-text and patch digests, and one of three distribution scopes:
   This applies to the two Mesa patches.
 - `internal-validation-only`: the patch is retained for diagnostics or live
   validation and is not applied to a product or public CI binary. This applies
-  to the DXVK relaxation patch.
+  to the DXVK relaxation and the separate Linux graphics validation patches
+  for MoltenVK and its SPIRV-Cross dependency. Those two patches use the
+  [pinned components’ Apache-2.0 licence](docs/licenses/MoltenVK-Apache-2.0.txt).
 
 The product firmware build receipt contains the exact EDK2 patch digest. The
-host 3D stack (virglrenderer, DXMT, LLVM, MoltenVK) carries no BridgeVM patch:
+packaged host 3D stack (virglrenderer, DXMT, LLVM, MoltenVK) carries no BridgeVM patch:
 `scripts/build-3d-host-stack.sh` builds each component unmodified from the
 pinned upstream commit listed below and refuses any other checkout.
 The Windows UMD CI artifact and every staged/finalized Graphics Lab package

@@ -1,0 +1,12 @@
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPixelFormats.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPixelFormats.mm
+index cdc72f319018d64d73e618d08d45223270b4090b..2c698988fdfb1ba42476dab6e593542ec1d990aa 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPixelFormats.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPixelFormats.mm
+@@ -1581,0 +1582,7 @@
++	// Depth/stencil images live in private memory, and Metal does not allow the CPU to access
++	// combined depth/stencil textures at all, so they cannot support host image copies.
++	// Vulkan only requires host image copy support for color formats.
++	if (vkDesc.formatType == kMVKFormatDepthStencil) {
++		mvkDisableFlags(vkProps.optimalTilingFeatures, VK_FORMAT_FEATURE_2_HOST_IMAGE_TRANSFER_BIT);
++	}
++
