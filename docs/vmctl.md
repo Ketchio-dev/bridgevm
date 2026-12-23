@@ -210,10 +210,12 @@ request carries up to 64 KiB of UTF-8 without splitting a Unicode scalar or a
 CRLF pair. Older agents and unsupported editors retain receipt-paced
 codepoints. That path can still corrupt long commits in some Windows apps.
 The whole operation shares one reply deadline, and an unknown result is never
-automatically replayed. If a later request times out or Guest Tools becomes
-unavailable, `text` reports how many leading Unicode codepoints had guest
-receipts. After text validation, `--json` includes `confirmedCodepoints` on
-success and failure. This counts Unicode codepoints, not UTF-16 units or
+automatically replayed. If a Windows or Guest Tools restart is observed during
+the operation, the CLI stops instead of continuing in a new session. This does
+not lock focus or undo input already sent. A receipt read together with a
+restart is not counted. After text validation, `--json` includes
+`confirmedCodepoints` on success and failure, including a timeout after a
+confirmed prefix. This counts Unicode codepoints, not UTF-16 units or
 visible characters. It does not prove what the application consumed. An
 unconfirmed request may still take effect. Check Windows before retrying so
 you don't duplicate text.
