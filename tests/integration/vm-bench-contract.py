@@ -14,6 +14,7 @@ import os
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -165,6 +166,42 @@ class VmBenchContract(unittest.TestCase):
                         dict(boot=1, errors=[], bench={}), dict(good, boot=2), old]}))
                     scores = vm_bench.summary(str(path))["samples"]
                     self.assertEqual(scores["net-download"], [300])
+
+    def test_display_rejects_a_sequence_change_during_the_timestamp_read(self):
+        clock = Clock()
+        unpack = struct.unpack_from
+        with tempfile.NamedTemporaryFile() as fb:
+            fb.write(struct.pack("<I60x", 0x42564642))
+            fb.flush()
+
+            def publish(seq):
+                os.pwrite(fb.fileno(), struct.pack("<Q", seq - 1), 24)
+                os.pwrite(fb.fileno(), struct.pack("<Q", int(clock.now * 1e9)), 48)
+                os.pwrite(fb.fileno(), struct.pack("<Q", seq), 24)
+
+            def read(fmt, view, offset):
+                value = unpack(fmt, view, offset)
+                if offset == 24 and value == (4,):
+                    publish(6)  # the timestamp now belongs to a different even sequence
+                return value
+
+            def tick(seconds):
+                # Even a rejected sample must request the next frame.
+                self.assertEqual(os.pread(fb.fileno(), 8, 32), struct.pack("<Q", int(clock.now * 1e9)))
+                clock.sleep(seconds)
+                if clock.now == 1000.25:
+                    publish(4)
+                elif clock.now == 1000.75:
+                    publish(8)
+
+            publish(2)  # baseline; the next stable samples are 6 and 8
+            with mock.patch.object(vm_bench, "time") as timer, mock.patch.object(struct, "unpack_from", read):
+                timer.perf_counter = clock.monotonic
+                timer.sleep = tick
+                timer.clock_gettime_ns = lambda _: int(clock.now * 1e9)
+                scores = vm_bench.consume_display(Path(fb.name), 1.0, hz=4)
+        self.assertEqual(scores, {"display-fps": 2.0, "display-frame-ms-p50": 500.0,
+                                  "display-frame-ms-p95": 500.0, "display-age-ms-p95": 250.0})
 
     def test_failed_display_workload_does_not_sample_unrelated_host_frames(self):
         # The guest may fail before the three-second delay to start frame sampling.

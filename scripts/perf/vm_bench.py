@@ -505,9 +505,12 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0) -> dict:
         start = time.perf_counter()
         tick = start
         while time.perf_counter() - start < seconds:
-            seq, published = struct.unpack_from("<Q", view, 24)[0], struct.unpack_from("<Q", view, 48)[0]
+            seq = struct.unpack_from("<Q", view, 24)[0]
+            published = struct.unpack_from("<Q", view, 48)[0]
+            # A publish between the reads can pair an old sequence with the next frame's time.
+            new_frame = seq % 2 == 0 and seq != last_seq and struct.unpack_from("<Q", view, 24)[0] == seq
             now = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
-            if seq % 2 == 0 and seq != last_seq:
+            if new_frame:
                 if last_seq is not None:
                     frames += 1
                     stamps.append(published)
