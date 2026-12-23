@@ -32,7 +32,7 @@ impl Args for AppArgs {
             .mut_subcommands(|verb| verb.arg(library.clone()))
             .arg(library)
             .arg(json)
-            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, stop, status and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -208,6 +208,7 @@ pub(crate) enum AppCommand {
     #[command(about = "Start a VM and wait until BridgeVM confirms it started.")] Start { id: String },
     #[command(about = "Request Pause for a VM this app started.")] Pause { id: String },
     #[command(about = "Request Resume for a VM this app started.")] Resume { id: String },
+    #[command(about = "Ask BridgeVM to save a running VM to disk; start continues it.")] Suspend { id: String },
     #[command(about = "Stop a VM that BridgeVM started and wait until it has shut down.")] Stop { id: String },
     #[command(about = "Install Windows in a VM created for installation, from the ISO saved with it; no paths or secrets are accepted.", after_help = include_str!("app_windows_setup_help.txt"))] Install { id: String }, #[command(about = "Show the progress of the VM's Windows installation.")] InstallStatus { id: String }, #[command(about = "Cancel the VM's Windows installation.")] InstallCancel { id: String }, #[command(about = "Take a snapshot of a shut-down VM's disk and boot settings.")] SnapshotCreate { id: String }, #[command(about = "Restore a shut-down VM's disk and boot settings from its newest snapshot.")] SnapshotRestore { id: String }, #[command(about = "Copy a shut-down VM's current disk and boot settings to a folder outside the VM.")] SnapshotExport(AppSnapshotExportArgs),
 }

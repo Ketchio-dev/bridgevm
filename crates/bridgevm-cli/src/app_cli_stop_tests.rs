@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn runtime_commands_accept_namespace_options_before_or_after_the_exact_id() {
-    for verb in ["status", "pause", "resume", "stop"] {
+    for verb in ["status", "pause", "resume", "suspend", "stop"] {
         for arguments in [
             vec![
                 "bridgevm",
