@@ -21,8 +21,9 @@ from vmctl_frame import CropError, capture, dimensions
 from vmctl_windows import WindowError, guest_restarted, windows
 
 
-NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "start", "pause",
-                   "resume", "suspend", "stop", "set-resources", "set-network")
+NO_VM = ("doctor", "list")
+NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
+                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-network")
 
 
 def private_diagnostics(options):
@@ -553,7 +554,7 @@ def parser():
             description = f"Request {name.capitalize()} for a VM this app started."
         command = commands.add_parser(name, help=description or "Delegate to bridgevm app " + name,
                                       description=description)
-        if name != "list":
+        if name not in NO_VM:
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
         if name == "set-network":
             command.add_argument("--network", choices=("on", "off"), required=True, action=SingleOption)
@@ -622,7 +623,7 @@ def main(argv=None):
         if not 0 < options.timeout <= 900:
             raise ControlError("--timeout must be between 0 and 900 seconds.")
         if options.command in NATIVE_COMMANDS:
-            operands = [] if options.command == "list" else [options.vm]
+            operands = [] if options.command in NO_VM else [options.vm]
             if options.command == "set-network":
                 operands += ["--network", options.network]
             if options.command == "set-resources":

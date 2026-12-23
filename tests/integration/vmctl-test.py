@@ -167,6 +167,20 @@ class NativeCommandTests(unittest.TestCase):
             run.assert_called_once_with(["bridgevm", "app", *args, "--library", "/VM library"],
                                         capture_output=False, text=True, check=False)
 
+    def test_native_diagnostics_forward_without_starting_anything(self):
+        for args in (["doctor"], ["install-status", "개발-vm"]):
+            with self.subTest(args=args), patch.object(vmctl.subprocess, "run") as run:
+                run.return_value.returncode = 1
+                self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", "--library", "/VM library", *args, "--json"]), 1)
+                run.assert_called_once_with(["bridgevm", "app", *args, "--json", "--library", "/VM library"],
+                                            capture_output=False, text=True, check=False)
+        for args in (["doctor", "extra"], ["install-status"], ["install-status", "--", "--help"]):
+            with self.subTest(args=args), patch("sys.stderr", io.StringIO()), patch.object(vmctl.subprocess, "run") as run:
+                with self.assertRaises(SystemExit) as raised:
+                    vmctl.main(args)
+                self.assertEqual(raised.exception.code, 2)
+                run.assert_not_called()
+
     def test_pause_and_resume_forward_once_and_return_the_app_exit_code(self):
         for verb in ("pause", "resume"):
             with self.subTest(verb=verb), patch.object(vmctl.subprocess, "run") as run:
