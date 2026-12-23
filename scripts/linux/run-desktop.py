@@ -122,7 +122,9 @@ def main():
                 BRIDGEVM_RESET_GENERATION="0",  # Stop the probe if this launcher disappears.
                 BRIDGEVM_BOOT_PROBE_SERIAL_OUT=run / "serial.log", BRIDGEVM_SMP_CPUS="2", BRIDGEVM_RAM_MIB="3072",
                 BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat",
-                BRIDGEVM_RAMFB="1", BRIDGEVM_RAMFB_DISPLAY_EXPORT_MS="33", BRIDGEVM_VIRTIO_GPU="1",
+                # GNOME keeps a separate ramfb as a second monitor the viewer can't see.
+                # Use the same virtio GPU for firmware and Linux so absolute input maps to one screen.
+                BRIDGEVM_VIRTIO_GPU="1",
                 BRIDGEVM_DISPLAY_EXPORT_FB=display, BRIDGEVM_DISABLE_XHCI="0", BRIDGEVM_INPUT_CONTROL=control,
             )
             if args.venus_prefix:
