@@ -9,6 +9,10 @@ import tempfile
 import time
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/live-gates"))
+from guest_input_driver_variant import checked_report
+from guest_input_protocol import input_sequence
+
 BINARY = sys.argv.pop(1)
 
 
@@ -31,7 +35,7 @@ class DriverIntegration(unittest.TestCase):
                         label = " ".join(parts[:2])
                         if parts[0] == "INPUTCAPS":
                             marker = "BVINPUT_CAPS " + parts[1] + " 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
-                            if mode in ("sync", "unsupported", "conflicting-unsupported"):
+                            if mode in ("sync", "unsupported", "first-unsupported", "second-unsupported", "conflicting-unsupported"):
                                 marker += "\nBVINPUT_TEXT " + parts[1] + " QUEUED_DISPATCH"
                         else:
                             payloads.append((parts[0], base64.b64decode(parts[2]).decode()))
@@ -39,12 +43,17 @@ class DriverIntegration(unittest.TestCase):
                             if mode == "bad-count":
                                 count += 1
                             if len(parts) == 4 and parts[3] == "S":
-                                marker = ("BVTEXT_UNSUPPORTED " + parts[1] if mode in ("unsupported", "conflicting-unsupported") else
+                                declined = (mode in ("unsupported", "conflicting-unsupported")
+                                            or (mode == "first-unsupported" and len(payloads) == 1)
+                                            or (mode == "second-unsupported" and len(payloads) == 3))
+                                marker = ("BVTEXT_UNSUPPORTED " + parts[1] if declined else
                                           "BVTEXT_DISPATCHED " + parts[1] + " " + str(count // 2))
                                 if mode == "conflicting-unsupported":
                                     marker += "\nBVINPUT_FAILED " + parts[1] + " unicode-packet-outcome-unknown"
                             else:
                                 marker = "BVINPUT_INSERTED " + parts[1] + " " + str(count)
+                        if mode == "second-unsupported":  # Current probe prefixes every guest output line.
+                            marker = "| " + marker.replace("\n", "\n| ")
                         response = "BVAGENT CMD " + label + " exit=0\n" + marker + "\r\nBVAGENT END " + label + "\n"
                         if mode == "restart" and payloads:
                             response += "BVAGENT SERVICE start t=2\n"
@@ -74,14 +83,20 @@ class DriverIntegration(unittest.TestCase):
                                     ("TEXTINPUT", "\uD55C\uAE00\U0001F642"), ("POINTERINPUT", "click:123x32767")])
 
     def test_queued_dispatch_and_explicit_unsupported_keep_event_order(self):
-        for mode, requests in (("sync", 4), ("unsupported", 6)):
+        events = [(verb, text) for verb, text, _ in input_sequence(123, 32767)]
+        for mode, requests, fallbacks in (("sync", 4, []), ("unsupported", 6, [0, 2]),
+                                          ("first-unsupported", 5, [0]), ("second-unsupported", 5, [2])):
             with self.subTest(mode=mode):
                 status, report, payloads = self.exercise(mode)
                 self.assertEqual(status, 0)
                 self.assertEqual(report["sent"], requests)
                 self.assertEqual(report["inserted"], 4)
-                self.assertEqual(payloads[0], ("TEXTINPUT", "BridgeVM"))
-                self.assertEqual(payloads[-1], ("POINTERINPUT", "click:123x32767"))
+                checked_report(report)
+                self.assertEqual(report.get("text_fallbacks", []), fallbacks)
+                expected = events.copy()
+                for index in reversed(fallbacks):
+                    expected.insert(index, events[index])
+                self.assertEqual(payloads, expected)
 
     def test_rejected_receipt_never_advances(self):
         for mode in ("bad-count", "restart", "conflicting-unsupported"):
@@ -89,6 +104,8 @@ class DriverIntegration(unittest.TestCase):
                 status, report, payloads = self.exercise(mode)
                 self.assertNotEqual(status, 0)
                 self.assertFalse(report["driver_receipts_observed"])
+                with self.assertRaises(ValueError):
+                    checked_report(report)
                 self.assertEqual(len(payloads), 1)
 
 

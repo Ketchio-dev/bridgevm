@@ -48,6 +48,13 @@ def checked_report(value):
     expected = {"schema": "bridgevm.production-input-driver.v1", "claim_eligible": False,
                 "production_ui_proven": False, "guest_application_proven": False,
                 "driver_receipts_observed": True, "sent": 4, "inserted": 4, "failure": "none"}
+    # Only the two text events (zero-based) can get a positive no-dispatch
+    # receipt and one extra send. Four logical insertions are still required.
+    if isinstance(value, dict) and "text_fallbacks" in value:
+        retries = value["text_fallbacks"]
+        if retries not in ([0], [2], [0, 2]) or any(type(i) is not int for i in retries):
+            raise ValueError("invalid text fallback order")
+        expected.update(sent=4 + len(retries), text_fallbacks=retries)
     if not isinstance(value, dict) or set(value) != set(expected):
         raise ValueError("invalid production driver report fields")
     if any(type(value[k]) is not type(v) or value[k] != v for k, v in expected.items()):

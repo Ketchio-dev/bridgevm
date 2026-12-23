@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import time
@@ -34,8 +35,14 @@ def completed_reply(lines, label, expected):
     guest = (line[2:] if line.startswith("| ") else line for line in lines[starts[0] + 1:ends[0]])
     body = [line for line in guest if line != ""]
     choices = (expected,) if isinstance(expected, str) else expected
-    if len(body) != 1 or body[0] not in choices:
+    if not body or body[0] not in choices:
         raise ValueError("unexpected command receipt body")
+    if len(body) > 1:
+        # Get-InputCapabilities appends optional v3 markers after the base receipt.
+        verb, _, request_id = label.partition(" ")
+        marker = r"BVINPUT_(?:KEYS|CHORDS|POINTER|TEXT) " + re.escape(request_id) + r" [A-Z][A-Z0-9_]*"
+        if verb != "INPUTCAPS" or not all(re.fullmatch(marker, line) for line in body[1:]):
+            raise ValueError("unexpected command receipt body")
     return body[0]
 
 
