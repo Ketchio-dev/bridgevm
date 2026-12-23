@@ -175,8 +175,26 @@ python3 scripts/vmctl.py status MY_VM
 python3 scripts/vmctl.py stop MY_VM --json
 ```
 
-Pointer coordinates cover the whole guest desktop from 0 to 32767 on each
-axis. `text` sends Unicode through the guest agent without using the clipboard.
+By default, pointer coordinates span the Windows primary display from 0 to
+32767 on each axis. With a single primary display, use `--pixels WIDTHxHEIGHT`
+for a zero-based pixel in the **uncropped** screenshot, measured from the top
+left. Add the crop origin if you measured a point inside a crop. For example:
+
+```sh
+python3 scripts/vmctl.py screenshot MY_VM /tmp/view.png --with-run-ref --json
+# After inspecting the image, use its full dimensions and metadata.runRef:
+python3 scripts/vmctl.py pointer MY_VM click:37x51 --pixels 1280x800 --expect-run RUN_REF --json
+```
+
+Pixel input supports `move`, `click`, `rightclick` and `middleclick`. The tool checks
+the frame size before dispatch. Current Guest Tools must also confirm a single
+active Windows display with matching primary resolution. Older tools reject
+this form; there is no automatic fallback. The optional `--expect-run` checks
+the app and VM process and looks for guest restart markers since capture.
+These checks cannot guarantee that displayed content is still current.
+Inspect the result rather than automatically repeating a click.
+
+`text` sends Unicode through the guest agent without using the clipboard.
 Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8
 through EOF without putting the text in the argument list. It preserves a
 leading BOM, CRLF, whitespace and trailing newlines; use `printf '%s'` when

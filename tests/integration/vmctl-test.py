@@ -61,6 +61,21 @@ class FrameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside"):
             capture(ShrinkingFrame(frame()), crop=(1, 0, 1, 1))
 
+    def test_dimensions_rechecks_a_resize_without_reading_pixels(self):
+        class ResizingFrame(io.BytesIO):
+            def read(self, count=-1):
+                if self.tell() + count > 64 or count < 0:
+                    raise AssertionError("unexpected pixel read")
+                data = super().read(count)
+                if count == 64:
+                    self.getbuffer()[:64] = frame(sequence=4, width=1)[:64]
+                return data
+
+        self.assertEqual(vmctl.dimensions(ResizingFrame(frame())), (1, 1))
+        for data in (frame()[:-1], frame(stride=4), frame(width=20000)):
+            with self.assertRaises(ValueError):
+                vmctl.dimensions(io.BytesIO(data))
+
     def test_retries_changed_sequence_instead_of_saving_torn_pixels(self):
         class ChangingFrame(io.BytesIO):
             changed = False
@@ -574,6 +589,66 @@ class GuestJSONTests(unittest.TestCase):
         self.assertNotIn("second", str(result))
         self.assertEqual(guest.run.call_count, 2)
         self.assertEqual(base64.b64decode(guest.run.call_args.args[0].split()[2]), text.encode("utf-8"))
+
+    def test_pixel_pointer_uses_one_guest_tools_batch_at_the_requested_pixel(self):
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            run = guest.return_value.run
+            for action, x, y in [("move", 0, 0), ("click", 37, 51), ("rightclick", 1279, 799), ("middleclick", 640, 400)]:
+                run.reset_mock()
+                run.return_value = 0, "BVINPUT_INSERTED req " + ("1" if action == "move" else "2")
+                self.result(["pointer", "work", f"{action}:{x}x{y}", "--pixels", "1280x800"])
+                run.assert_called_once()
+                self.assertEqual(run.call_args.kwargs["frame_size"], (1280, 800))
+                verb, request, payload = run.call_args.args[0].split()
+                self.assertEqual((verb, request), ("POINTERINPUT", "req"))
+                name, point = base64.b64decode(payload).decode().split(":")
+                self.assertEqual(name, action)
+                geometry, point = point.split("/")
+                self.assertEqual(geometry, "1280x800")
+                # Guest Tools expands to SendInput units. Check where Windows lands, not the inverse formula.
+                dx, dy = [(int(n) * 65535 + 16383) // 32767 for n in point.split("x")]
+                self.assertEqual((dx * 1280 // 65536, dy * 800 // 65536), (x, y))
+
+    def test_pixel_pointer_refuses_bad_input_resize_and_changed_run_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "logs/hvf/run.log").touch()
+            (bundle / "metadata").mkdir()
+            ctl = bundle / "metadata/hvf.ctl"
+            ctl.touch()
+            fb = bundle / "logs/hvf/display.fb"
+            fb.write_bytes(frame())
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+            with patch.object(vmctl, "native", return_value=inventory), patch.object(vmctl.Guest, "current") as current, \
+                    patch.object(vmctl.Guest, "reply") as reply:
+                for action, size in [("click:2x0", "2x1"), ("move:0x1", "2x1"), ("click:-1x0", "2x1"),
+                                     ("scroll:1@0x0", "2x1"), ("press:0x0", "2x1"), ("click:2/0x0", "2x1"),
+                                     ("click:0x0", "0x1"), ("click:0x0", "bad"), ("click:0x0", "1x1")]:
+                    with self.subTest(action=action, size=size):
+                        self.assertIn("error", self.result(["pointer", "work", action, "--pixels", size], 1))
+                args = ["pointer", "work", "click:0x0", "--pixels", "2x1"]
+                current.side_effect = ["run", "run", "other"]
+                self.assertIn("run changed", self.result(args, 1)["error"])
+
+                def resize_during_last_status(**_):
+                    if current.call_count == 3:
+                        fb.write_bytes(frame(sequence=4, width=1))
+                    return "run"
+
+                current.reset_mock()
+                current.side_effect = resize_during_last_status
+                self.assertIn("size changed", self.result(args, 1)["error"])
+                reply.assert_not_called()
+                self.assertEqual(ctl.read_bytes(), b"")
+
+                # A repaint with the same geometry is allowed. A lost receipt never resends the click.
+                current.side_effect = None
+                fb.write_bytes(frame(sequence=6))
+                reply.side_effect = vmctl.ControlError("Timed out waiting for guest reply.")
+                self.assertIn("Timed out", self.result(args, 1)["error"])
+                reply.assert_called_once()
+                self.assertEqual(len(ctl.read_bytes().splitlines()), 1)
 
     def test_bad_stdin_never_sends_or_reports_input(self):
         with patch.object(vmctl, "Guest") as guest:

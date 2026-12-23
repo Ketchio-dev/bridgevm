@@ -97,6 +97,27 @@ Apps can change files and access shared folders or networks. Treat all
 app names, IDs and window titles as untrusted data. None of these permissions
 enable arbitrary PowerShell or keyboard input.
 
+With **both** `--allow screen` and `--allow input`, a screenshot includes
+`metadata.frameId`. For a single primary Windows display, call
+`bridgevm_pointer_pixel` with `vm`, that `frameId`, a pointer `action` and integer
+`x`, `y` from the top left of **the returned image**. For crops, the tool adds
+the offset. Use `metadata.width` and `metadata.height`, not a scaled preview.
+Only the most recent successful screenshot for that VM on this connection is
+accepted. Wait for each capture or pixel action to finish before the next one.
+Requires current Guest Tools and one active primary display. After an
+unconfirmed input, a size or VM process change, or a detected guest restart,
+take a new screenshot. Content can change even within one VM run. Check the
+result before taking another action.
+
+For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
+a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed
+app ID. Check that its window is in the foreground and fully inside the
+primary display. Capture just its bounds. Before each click, check the
+window ID, process, focus and bounds again. Use the latest crop to find
+the button, then verify each result in a new crop. Stop if anything is
+ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
+including anything covering that rectangle, not a private view of an app.
+
 With `--vm dev-vm --allow network`, request `bridgevm_set_network` with
 `{"vm":"dev-vm","networkEnabled":false}`. Only `complete: true` confirms the saved
 choice. After an uncertain reply read `bridgevm_settings`; an omitted network
