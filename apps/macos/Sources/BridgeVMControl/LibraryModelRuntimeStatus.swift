@@ -33,6 +33,7 @@ extension LibraryModel {
             if status.canReportPause, session.pause.holdsInput, !session.driveDisconnected,
                !session.hasPendingRuntimeMutation, session.runtimeFailureText == nil {
                 status.paused = true
+                if session.pause == .suspending { status.suspending = true }
             }
             return status
         }

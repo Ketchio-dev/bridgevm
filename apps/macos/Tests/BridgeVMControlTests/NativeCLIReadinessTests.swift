@@ -98,6 +98,27 @@ final class NativeCLIReadinessTests: XCTestCase {
         XCTAssertTrue(text.contains("Product release gate [secure-boot-live-receipt]"))
     }
 
+    func testReadinessReportsSavedMemoryWithoutClaimingItCanResume() throws {
+        let (root, config) = try fixture()
+        let file = HvfSuspend.stateURL(bundlePath: config.bundlePath)
+        func observation() throws -> Bool? {
+            let value = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
+            XCTAssertFalse(value.launchReady, "The test bundle lacks a disk and firmware.")
+            let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? NSDictionary
+            return json?["suspendStatePresent"] as? Bool
+        }
+        XCTAssertNil(try observation(), "The bundle is unavailable.")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        XCTAssertEqual(try observation(), false)
+        try Data("unverified memory".utf8).write(to: file)
+        let before = try contents(root)
+        XCTAssertEqual(try observation(), true)
+        XCTAssertEqual(try contents(root), before)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: root.appendingPathComponent(config.slug + "/vm.json"))
+        XCTAssertNil(try observation())
+    }
+
     func testPendingInstallationIsBlockedBeforeInstalledEngineChecks() throws {
         let (root, config) = try fixture(pending: true)
         let before = try contents(root)

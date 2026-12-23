@@ -207,6 +207,7 @@ class WaitGuestTests(unittest.TestCase):
         # An exited runner may still be marked owned during teardown.
         exit_record = {"process": {"token": "run", "processID": os.getpid()}}
         for change, message in [({"app": "new"}, "run changed"), ({"token": "new"}, "run changed"),
+                                ({"paused": True, "suspending": True}, "suspended"),
                                 ({"paused": True}, "Resume"), ({"connectionState": "stopping"}, "Check its status"),
                                 ({"lastOwnedExit": exit_record}, "Check its status"),
                                 ({"ownership": "attached-observation"}, "isn't running"),

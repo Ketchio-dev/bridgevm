@@ -32,6 +32,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var pendingStart: Bool? = nil
     /// True while the session holds guest input for pause or resume; omitted otherwise and by older apps.
     var paused: Bool? = nil
+    /// Also keep paused true so older clients won't deliver input during the save.
+    var suspending: Bool? = nil
     /// Guest Tools reached the current boot's command service. Older apps omit this observation.
     var guestServiceStarted: Bool? = nil
 
