@@ -2,7 +2,8 @@ use crate::fwcfg::GuestMemoryMut;
 
 use super::{
     interrupt_trb::{
-        read_transfer_trb, trb_type, TRB_CYCLE, TRB_SIZE_BYTES, TRB_TYPE_LINK, TRB_TYPE_NORMAL,
+        is_plain_ioc_normal, read_transfer_trb, trb_type, TRB_CYCLE, TRB_SIZE_BYTES, TRB_TYPE_LINK,
+        TRB_TYPE_NORMAL,
     },
     trace, XhciController,
 };
@@ -52,6 +53,11 @@ impl XhciController {
         }
         if self.slot1_dci3_ring_base == 0 {
             return Dci3RearmResult::Refused("rearm_refused_no_dci3_endpoint");
+        }
+        if read_transfer_trb(mem, self.slot1_dci3_ring_base)
+            .is_some_and(|trb| is_plain_ioc_normal(&trb))
+        {
+            return Dci3RearmResult::Refused("rearm_refused_forward_only_ring");
         }
         let wrapped_base_rearm = matches!(rearm_policy, Dci3RearmPolicy::ReusableQueueDrain)
             && self.slot1_dci3_dequeue == self.slot1_dci3_ring_base

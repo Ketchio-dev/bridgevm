@@ -12,6 +12,7 @@ const TRB_TYPE_STATUS_STAGE: u32 = 4;
 const TRB_TYPE_LINK: u32 = 6;
 const TRB_TYPE_EVENT_DATA: u32 = 7;
 const TRB_TYPE_TRANSFER_EVENT: u32 = 32;
+const TRB_ISP: u32 = 1 << 2;
 const TRB_IOC: u32 = 1 << 5;
 const TRB_CHAIN: u32 = 1 << 4;
 const TRANSFER_EVENT_ED: u32 = 1 << 2;
@@ -65,6 +66,17 @@ impl XhciController {
         } else {
             COMPLETION_CODE_SUCCESS
         };
+        // A Status Stage with its own IOC (Linux, EDK2) means the guest asked for
+        // events TRB by TRB, so the earlier stages complete silently unless they
+        // ask too: Linux fails a transfer whose Setup Stage reports Success.
+        // Windows' Event Data TDs leave it clear and keep every event.
+        let per_trb = request.completion.status_stage.control & TRB_IOC != 0;
+        let setup_event = !per_trb || request.setup.control & TRB_IOC != 0;
+        let data_event_flags = if request.residual_length > 0 {
+            TRB_IOC | TRB_ISP
+        } else {
+            TRB_IOC
+        };
         let posted = {
             let mut post_completion_event = |event_parameter: u64,
                                              completion_code: u32,
@@ -94,16 +106,21 @@ impl XhciController {
                     trb_interrupter_target(event_data.status),
                 ),
                 None => {
-                    if !post_completion_event(
-                        request.setup.gpa,
-                        COMPLETION_CODE_SUCCESS,
-                        0,
-                        0,
-                        trb_interrupter_target(request.setup.status),
-                    ) {
+                    if setup_event
+                        && !post_completion_event(
+                            request.setup.gpa,
+                            COMPLETION_CODE_SUCCESS,
+                            0,
+                            0,
+                            trb_interrupter_target(request.setup.status),
+                        )
+                    {
                         return false;
                     }
-                    if let Some(data_stage) = request.data_stage {
+                    if let Some(data_stage) = request
+                        .data_stage
+                        .filter(|data| !per_trb || data.control & data_event_flags != 0)
+                    {
                         if !post_completion_event(
                             data_stage.gpa,
                             data_td_completion_code,

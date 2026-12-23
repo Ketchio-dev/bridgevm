@@ -89,6 +89,11 @@ impl XhciController {
             if !mem.write_bytes(ep0_output_gpa, &ep0_input_context) {
                 return;
             }
+            // EP0 runs in the Default state too (xHCI 4.6.5): Linux refuses to
+            // queue its first GET_DESCRIPTOR on a Disabled endpoint.
+            if !write_ep_context_state(mem, ep0_output_gpa, EP_STATE_RUNNING) {
+                return;
+            }
             if !write_mem_u64(mem, ep0_dequeue_output_gpa, raw_dequeue) {
                 return;
             }

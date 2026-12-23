@@ -44,6 +44,7 @@ impl XhciController {
             interrupters,
             pending_interrupter_bits,
             pending_enabled_interrupter_bits,
+            event_interrupt: _, // restored as set
             port_status_change_pending,
             hid_endpoints,
             slot1_ep0_dequeue,
@@ -150,6 +151,9 @@ impl XhciController {
             }),
             pending_interrupter_bits: input.read_u32(),
             pending_enabled_interrupter_bits: input.read_u32(),
+            // Not in the snapshot. A message sent just before it may not have reached the guest's
+            // handler, which needs EINT; the bit set without one is harmless.
+            event_interrupt: true,
             port_status_change_pending: input.read_bool(),
             hid_endpoints: std::array::from_fn(|_| read_hid_endpoint(&mut input)),
             slot1_ep0_dequeue: input.read_u64(),

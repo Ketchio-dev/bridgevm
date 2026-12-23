@@ -25,6 +25,7 @@ const TRB_SIZE_BYTES: u64 = 16;
 const TRB_CYCLE: u32 = 1;
 const EVENT_RING_PROGRAMMING_START: u64 = 0x1028;
 const EVENT_RING_PROGRAMMING_END: u64 = 0x1038;
+const ERSTBA_LOW: u64 = 0x1030;
 const PRIMARY_INTERRUPTER: usize = 0;
 
 #[derive(Debug, Clone, Copy)]
@@ -54,7 +55,13 @@ impl Interrupter {
     }
 }
 
+/// Whether a write can have made the primary event ring usable. The low dword of
+/// ERSTBA alone cannot: Linux writes the high one next, and until then the address
+/// may be wrong and the ring is about to restart.
 pub(super) fn is_event_ring_programming_write(offset: u64, size: u8) -> bool {
+    if offset == ERSTBA_LOW && size == 4 {
+        return false;
+    }
     let end = offset.saturating_add(u64::from(size.min(8)));
     offset < EVENT_RING_PROGRAMMING_END && end > EVENT_RING_PROGRAMMING_START
 }
@@ -72,7 +79,7 @@ impl XhciController {
     }
 
     pub(super) fn usb_status(&self) -> u32 {
-        let event_interrupt = if self.pending_interrupter_bits != 0 {
+        let event_interrupt = if self.event_interrupt || self.pending_interrupter_bits != 0 {
             USB_STS_EINT
         } else {
             0
@@ -106,6 +113,14 @@ impl XhciController {
         }
         self.interrupters[index].iman &= !IMAN_INTERRUPT_PENDING;
         self.refresh_interrupter_pending_bits(index);
+    }
+
+    /// Interrupter `index`'s MSI-X message was sent: IMAN.IP clears by itself
+    /// (xHCI 4.17.5), but USBSTS.EINT stays set until the guest writes it back.
+    /// Linux's handler returns IRQ_NONE when it reads EINT clear.
+    pub(super) fn interrupter_message_sent(&mut self, index: usize) {
+        self.clear_interrupter_pending(index);
+        self.event_interrupt = true;
     }
 
     fn refresh_interrupter_pending_bits(&mut self, index: usize) {

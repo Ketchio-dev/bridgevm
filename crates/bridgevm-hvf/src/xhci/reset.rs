@@ -15,5 +15,6 @@ impl XhciController {
         self.interrupters = [Interrupter::new(); super::event::XHCI_INTERRUPTER_COUNT];
         self.pending_interrupter_bits = 0;
         self.pending_enabled_interrupter_bits = 0;
+        self.event_interrupt = false;
     }
 }

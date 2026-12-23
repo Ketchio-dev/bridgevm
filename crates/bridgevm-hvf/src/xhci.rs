@@ -53,6 +53,7 @@ pub use setup_input_report::{
 
 pub const XHCI_CAP_LENGTH: u8 = 0x40;
 
+const USB_CMD_OFFSET: u64 = XHCI_CAP_LENGTH as u64;
 const USB_CMD_RS: u32 = 1 << 0;
 const USB_CMD_HCRST: u32 = 1 << 1;
 const USB_STS_HCH: u32 = 1 << 0;
@@ -89,6 +90,8 @@ pub struct XhciController {
     interrupters: [event::Interrupter; event::XHCI_INTERRUPTER_COUNT],
     pending_interrupter_bits: u32,
     pending_enabled_interrupter_bits: u32,
+    /// USBSTS.EINT after an MSI-X message cleared the IMAN.IP behind it.
+    event_interrupt: bool,
     port_status_change_pending: bool,
     hid_endpoints: [hid_endpoint::HidEndpoint; 2],
     slot1_ep0_dequeue: u64,
@@ -183,15 +186,18 @@ impl XhciController {
         mem: &mut dyn GuestMemoryMut,
     ) -> bool {
         let event_ring_programming_write = event::is_event_ring_programming_write(offset, size);
+        // Covers a guest that wrote ERSTBA's low dword last.
+        let run_write = offset == USB_CMD_OFFSET && value & u64::from(USB_CMD_RS) != 0;
         let port_status_change_generated = self.mmio_write(offset, size, value);
         if port_status_change_generated {
             self.mark_port_status_change_pending();
         }
-        let mut interrupt = if event_ring_programming_write || port_status_change_generated {
-            self.post_pending_port_status_change_event(mem)
-        } else {
-            false
-        };
+        let mut interrupt =
+            if event_ring_programming_write || run_write || port_status_change_generated {
+                self.post_pending_port_status_change_event(mem)
+            } else {
+                false
+            };
         if commands::is_command_doorbell(offset, size) {
             interrupt |= self.process_command_doorbell(mem);
             return interrupt;
@@ -265,6 +271,8 @@ mod hid_unsupported_semantic_stats_tests;
 mod interrupt_link_tests;
 #[cfg(test)]
 mod interrupter_msix_autoclear_tests;
+#[cfg(test)]
+mod linux_hid_tests;
 #[cfg(test)]
 mod msix_tests;
 #[cfg(test)]
