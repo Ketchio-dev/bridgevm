@@ -5,9 +5,17 @@
 #   scripts/linux/fedora-smoke.sh fedora.raw target/release/examples/hvf_gic_boot_probe scratch
 # For Vulkan, pass the scripts/build-3d-host-stack.sh prefix as argument four
 # and build the probe with --features venus. Only the guest clone installs RPMs.
+# Prepend --desktop for Fedora 45 GNOME/Wayland (host Python 3, guest RPM
+# downloads). Check second.serial and desktop.log. The GTK pattern proves
+# scanout, not acceleration. With a prefix, also run venus-scene.sh if present.
 set -euo pipefail
+desktop=0
+if [[ ${1:-} == --desktop ]]; then
+    desktop=1
+    shift
+fi
 if (( $# < 3 || $# > 4 )); then
-    echo 'usage: fedora-smoke.sh FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
+    echo 'usage: fedora-smoke.sh [--desktop] FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,6 +30,14 @@ cp /opt/homebrew/share/qemu/edk2-arm-vars.fd "$media/vars.fd"
 probe=$2
 gpu=()
 prefix=${4:-}
+scene=
+if (( desktop )); then
+    # Let Cloud's growpart/resizefs make room for GNOME on the clone only.
+    truncate -s +5G "$media/disk.raw"
+    if [[ -n $prefix && -f $here/venus-scene.sh ]]; then
+        scene=$here/venus-scene.sh
+    fi
+fi
 if [[ -n $prefix ]]; then
     prefix=$(cd "$prefix" && pwd)
     gpu=(BRIDGEVM_LINUX_VENUS=1 BRIDGEVM_VIRTIO_GPU_3D=1 BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=venus
@@ -35,6 +51,7 @@ fi
 # cold restart. Reopen ttyAMA0 for each message: getty can hang up the first fd.
 boot() {
     local stage=$1 seed=$media/$1 log=$work/$1.log serial=$work/$1.serial
+    local watchdog=310000 install_timeout=240 packages=() runner=()
     mkdir "$seed"
     printf 'instance-id: %s-%s\n' "${work##*/}" "$stage" > "$seed/meta-data"
     cat > "$seed/user-data" <<'GUEST'
@@ -54,13 +71,28 @@ GUEST
     if [[ $stage == first ]]; then
         echo 'cat /proc/sys/kernel/random/boot_id >/var/tmp/bridgevm-boot' >> "$seed/user-data"
         if [[ -n $prefix ]]; then
+            packages+=(mesa-vulkan-drivers gcc vulkan-loader-devel vulkan-headers)
+        fi
+        if (( desktop )); then
+            watchdog=1320000
+            install_timeout=1200
+            packages+=(gdm gnome-session-wayland-session gnome-shell gnome-backgrounds
+                       mesa-dri-drivers mesa-libEGL libglvnd-gles adwaita-sans-fonts gtk4 python3-gobject)
+            if [[ -n $scene ]]; then packages+=(vulkan-tools vulkan-loader gawk); fi
+        fi
+        if (( ${#packages[@]} )); then
+            printf 'install_timeout=%s\npackages=(%s)\n' "$install_timeout" "${packages[*]}" >> "$seed/user-data"
             cat >> "$seed/user-data" <<'GUEST'
-if ! timeout 240 dnf -y --disablerepo=updates --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
-    mesa-vulkan-drivers gcc vulkan-loader-devel vulkan-headers >/tmp/install.log 2>&1; then
+if ! timeout "$install_timeout" dnf -y --disablerepo=updates --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
+    "${packages[@]}" >/tmp/install.log 2>&1; then
     tail -20 /tmp/install.log >/dev/ttyAMA0
     exit 1
 fi
 GUEST
+        fi
+        if (( desktop )); then
+            # Start GDM ourselves after the second boot's existing checks.
+            echo 'systemctl disable gdm.service' >> "$seed/user-data"
         fi
     else
         cat >> "$seed/user-data" <<'GUEST'
@@ -80,18 +112,42 @@ timeout 30 /tmp/readback >/dev/ttyAMA0 2>&1
 GUEST
             } >> "$seed/user-data"
         fi
+        if (( desktop )); then
+            watchdog=480000
+            gpu+=("BRIDGEVM_DISPLAY_EXPORT_PPM=$media/desktop.ppm" BRIDGEVM_DISPLAY_EXPORT_MS=250)
+            runner=(python3 "$here/fedora-desktop.py" "$media/desktop.ppm" "$work/desktop.log")
+            {
+                echo 'umask 022; mkdir -p /usr/local/share/bridgevm'
+                echo "cat >/usr/local/share/bridgevm/desktop.py <<'WINDOW'"
+                cat "$here/fedora-desktop.py"
+                echo WINDOW
+                if [[ -n $scene ]]; then
+                    echo "cat >/usr/local/share/bridgevm/venus-scene.sh <<'SCENE'"
+                    cat "$scene"
+                    printf '\nSCENE\n'
+                fi
+                cat "$here/fedora-desktop-guest.sh"
+            } >> "$seed/user-data"
+        fi
     fi
     echo "report 'Fedora $stage OK'" >> "$seed/user-data"
     hdiutil makehybrid -iso -joliet -default-volume-name CIDATA -o "$seed.iso" "$seed"
-    env -i PATH="$PATH" HOME="$HOME" BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX=0 \
+    ${runner[@]+"${runner[@]}"} env -i PATH="$PATH" HOME="$HOME" BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX=0 \
         BRIDGEVM_RAM_MIB=3072 BRIDGEVM_SMP_CPUS=2 BRIDGEVM_DISABLE_XHCI=1 \
         BRIDGEVM_NVME_DISK="$media/disk.raw" BRIDGEVM_NVME_DISK_WRITABLE=1 \
         BRIDGEVM_NVME_DISK2="$seed.iso" BRIDGEVM_AARCH64_UEFI_VARS="$media/vars.fd" \
         BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE=1 BRIDGEVM_BOOT_PROBE_MAX_REBOOTS=0 \
-        BRIDGEVM_BOOT_PROBE_WATCHDOG_MS=310000 BRIDGEVM_BOOT_PROBE_SERIAL_OUT="$serial" \
+        BRIDGEVM_BOOT_PROBE_WATCHDOG_MS=$watchdog BRIDGEVM_BOOT_PROBE_SERIAL_OUT="$serial" \
         BRIDGEVM_VIRTIO_NET=1 BRIDGEVM_VIRTIO_NET_BACKEND=nat BRIDGEVM_RAMFB=1 \
         BRIDGEVM_VIRTIO_GPU=1 ${gpu[@]+"${gpu[@]}"} "$probe" > "$log" 2>&1
     "$here/../hvf-terminal-report.sh" --require-system-off "$log"
+    if (( desktop )) && [[ $stage == second ]]; then
+        cat "$work/desktop.log"
+        tr -d '\r' < "$serial" | grep -aFx 'Fedora GNOME Wayland user session OK'
+        if [[ -n $scene ]]; then
+            tr -d '\r' < "$serial" | grep -aFx 'Venus: vkcube Wayland scene OK'
+        fi
+    fi
     tr -d '\r' < "$serial" | grep -aFx "Fedora $stage OK"
 }
 boot first
