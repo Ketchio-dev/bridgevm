@@ -31,6 +31,7 @@ def report(line):
 
 def wait_taps(fds, seconds=30):
     seen = {KEY_A: [], BTN_LEFT: []}
+    sources = {}
     end = time.monotonic() + seconds
     while any(values != [1, 0] for values in seen.values()):
         left = end - time.monotonic()
@@ -39,6 +40,9 @@ def wait_taps(fds, seconds=30):
         for fd in select.select(fds, [], [], left)[0]:
             _, _, kind, code, value = struct.unpack("llHHi", os.read(fd, 24))
             if kind == 1 and code in seen and value != 2:  # 2 is autorepeat
+                # Keyboard and pointer may be separate, but each tap belongs to one node.
+                if sources.setdefault(code, fd) != fd:
+                    raise RuntimeError(f"input code {code} came from different devices")
                 seen[code].append(value)
 
 
