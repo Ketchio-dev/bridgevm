@@ -84,6 +84,10 @@ change it in the VM's **Settings** under **Sharing**. Files you drop on the VM
 window are copied into Windows: on a folder window they move into that folder,
 on an app it opens them, and anywhere else they stay on the Windows desktop.
 
+In **Settings**, press **⌘F** and type a setting such as **RAM**, **clipboard**
+or **port forwarding**. The form scrolls to the first matching section. Choose
+another match above the form, or clear the search to see the usual shortcuts.
+
 To rename a saved Windows VM, shut down Windows, open **Settings**, edit
 **VM name** under **General**, and click **Done**. The VM keeps its disk,
 snapshots and TPM identity.
