@@ -1,5 +1,4 @@
-//! The cursor queue end to end: viogpudo's sequence for a new pointer shape
-//! reaches display.cursor, and the guest sees the same completions as before.
+//! End-to-end 2D transfers and cursor queue completions for viogpudo and Linux.
 
 use super::super::cursor_file::tests::{read_cursor_file, temp_cursor_path};
 use super::super::*;
@@ -48,17 +47,19 @@ fn submit_cursor(dev: &mut VirtioPciGpu, mem: &mut TestMem, request: &[u8]) -> u
     )
 }
 
-#[test]
-fn a_viogpudo_pointer_shape_and_move_reach_display_cursor() {
-    let path = temp_cursor_path("queue");
+fn transfer_cursor(
+    path: &std::path::Path,
+    format: u32,
+    side: u32,
+    pixels: &[u8],
+) -> (VirtioPciGpu, TestMem) {
     let mut dev = VirtioPciGpu::new(1280, 800);
-    dev.gpu.cursor = GuestCursor::at_path(&path);
+    dev.gpu.cursor = GuestCursor::at_path(path);
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
     let backing = 0x4000_8000u64;
 
-    // CreateCursor: a 64x64 B8G8R8A8 resource with its backing.
     let mut create = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D);
-    for word in [9, FORMAT_B8G8R8A8_UNORM, 64, 64] {
+    for word in [9, format, 64, 64] {
         create.extend_from_slice(&word.to_le_bytes());
     }
     submit_control(&mut dev, &mut mem, &create, 24);
@@ -70,20 +71,15 @@ fn a_viogpudo_pointer_shape_and_move_reach_display_cursor() {
     attach.extend_from_slice(&0u32.to_le_bytes());
     submit_control(&mut dev, &mut mem, &attach, 24);
 
-    // UpdateCursor: a 32x32 shape in the top left, transferred as 32x32.
-    let mut guest = vec![0u8; 64 * 64 * 4];
-    for row in 0..32 {
-        guest[row * 256..row * 256 + 128].fill(0x80 + row as u8);
-    }
-    mem.write(backing, &guest);
+    mem.write(backing, pixels);
     let mut transfer = ctrl_req(VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D);
     push_rect(
         &mut transfer,
         Rect {
             x: 0,
             y: 0,
-            width: 32,
-            height: 32,
+            width: side,
+            height: side,
         },
     );
     transfer.extend_from_slice(&0u64.to_le_bytes());
@@ -100,6 +96,41 @@ fn a_viogpudo_pointer_shape_and_move_reach_display_cursor() {
         CURSOR_USED,
         1,
     );
+    (dev, mem)
+}
+
+#[test]
+fn linux_dumb_buffer_preserves_cursor_alpha_through_transfer_and_update() {
+    let path = temp_cursor_path("linux");
+    let mut pixels = vec![0u8; 64 * 64 * 4];
+    pixels[0..4].copy_from_slice(&[11, 22, 33, 255]);
+    pixels[16380..].copy_from_slice(&[5, 10, 16, 128]);
+    let (mut dev, mut mem) = transfer_cursor(&path, FORMAT_B8G8R8X8_UNORM, 64, &pixels);
+    assert!(
+        dev.gpu.resources[&9].host_pixels == pixels,
+        "2D transfer discarded alpha"
+    );
+    let shape = cursor_request(VIRTIO_GPU_CMD_UPDATE_CURSOR, 9, 840, 654, (2, 4));
+    assert_eq!(submit_cursor(&mut dev, &mut mem, &shape), 0);
+    let (_, state, _, image) = read_cursor_file(&path);
+    std::fs::remove_file(path).unwrap();
+    assert!(state.visible && state.shape_this_boot);
+    assert_eq!((state.serial, state.hot_x, state.hot_y), (1, 2, 4));
+    assert!(
+        image == pixels,
+        "BVCR must preserve the transferred BGRA bytes"
+    );
+}
+
+#[test]
+fn a_viogpudo_pointer_shape_and_move_reach_display_cursor() {
+    let path = temp_cursor_path("queue");
+    // UpdateCursor: a 32x32 shape in the top left, transferred as 32x32.
+    let mut guest = vec![0u8; 64 * 64 * 4];
+    for row in 0..32 {
+        guest[row * 256..row * 256 + 128].fill(0x80 + row as u8);
+    }
+    let (mut dev, mut mem) = transfer_cursor(&path, FORMAT_B8G8R8A8_UNORM, 32, &guest);
     let shape = cursor_request(VIRTIO_GPU_CMD_UPDATE_CURSOR, 9, 0, 0, (4, 6));
     assert_eq!(
         submit_cursor(&mut dev, &mut mem, &shape),

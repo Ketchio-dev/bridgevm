@@ -8,7 +8,10 @@
 //! side is unchanged: every command is acknowledged as before.
 
 use super::cursor_file::{CursorFile, CURSOR_IMAGE_BYTES, CURSOR_SIZE};
-use super::{read_le_u32, GpuResource, FORMAT_B8G8R8A8_UNORM, VIRTIO_GPU_CMD_MOVE_CURSOR};
+use super::{
+    read_le_u32, GpuResource, FORMAT_B8G8R8A8_UNORM, FORMAT_B8G8R8X8_UNORM,
+    VIRTIO_GPU_CMD_MOVE_CURSOR,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -147,10 +150,23 @@ impl GuestCursor {
 /// A cursor image the app can take as is: exactly 64x64 with alpha. Any
 /// other resource keeps the previous image, as in QEMU.
 fn is_cursor_image(resource: &GpuResource) -> bool {
-    resource.width == CURSOR_SIZE
-        && resource.height == CURSOR_SIZE
-        && resource.format == FORMAT_B8G8R8A8_UNORM
-        && resource.host_pixels.len() == CURSOR_IMAGE_BYTES
+    if resource.width != CURSOR_SIZE
+        || resource.height != CURSOR_SIZE
+        || resource.host_pixels.len() != CURSOR_IMAGE_BYTES
+    {
+        return false;
+    }
+    match resource.format {
+        FORMAT_B8G8R8A8_UNORM => true,
+        // Linux virtgpu creates XRGB dumb buffers even for an ARGB cursor plane.
+        // Only on UPDATE_CURSOR, accept the transferred fourth bytes as alpha
+        // when they contain both transparent padding and a visible shape.
+        FORMAT_B8G8R8X8_UNORM => {
+            let mut alpha = resource.host_pixels[3..].iter().step_by(4);
+            alpha.clone().any(|&a| a == 0) && alpha.any(|&a| a != 0)
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

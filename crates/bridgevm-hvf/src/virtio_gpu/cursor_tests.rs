@@ -1,5 +1,5 @@
 use super::super::cursor_file::tests::{read_cursor_file, temp_cursor_path};
-use super::super::{FORMAT_B8G8R8X8_UNORM, VIRTIO_GPU_CMD_UPDATE_CURSOR};
+use super::super::VIRTIO_GPU_CMD_UPDATE_CURSOR;
 use super::*;
 
 const CURSOR: u32 = 1;
@@ -129,7 +129,14 @@ fn guest_sizes_and_fields_never_size_or_place_the_image() {
     let mut resources = resources();
     resources.insert(2, resource(128, 128, FORMAT_B8G8R8A8_UNORM, 0xee));
     resources.insert(3, resource(32, 32, FORMAT_B8G8R8A8_UNORM, 0xee));
+    // XRGB filler is not a cursor. Vary the RGB independently so only the
+    // fourth byte can establish transparent padding and a visible shape.
     resources.insert(4, resource(64, 64, FORMAT_B8G8R8X8_UNORM, 0xee));
+    for (id, filler) in [(5, 0), (6, 255)] {
+        let mut xrgb = resource(64, 64, FORMAT_B8G8R8X8_UNORM, filler);
+        xrgb.host_pixels[0] = !filler;
+        resources.insert(id, xrgb);
+    }
     let (seq, _, _, _) = read_cursor_file(&path);
 
     // Too short, or for a scanout that does not exist: nothing changes.
@@ -142,7 +149,7 @@ fn guest_sizes_and_fields_never_size_or_place_the_image() {
     assert_eq!(read_cursor_file(&path).0, seq);
 
     // Not a 64x64 image with alpha, or no such resource: no shape, nothing shown.
-    for id in [2, 3, 4, 99] {
+    for id in [2, 3, 4, 5, 6, 99] {
         send(&mut cursor, &update(id, 10, 10, (0, 0)), &resources);
         let (_, state, _, image) = read_cursor_file(&path);
         assert_eq!((state.serial, state.visible), (0, false), "resource {id}");
