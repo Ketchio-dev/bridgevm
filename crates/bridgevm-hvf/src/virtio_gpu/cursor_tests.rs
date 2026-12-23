@@ -1,5 +1,5 @@
 use super::super::cursor_file::tests::{read_cursor_file, temp_cursor_path};
-use super::super::{FORMAT_B8G8R8X8_UNORM, VIRTIO_GPU_CMD_UPDATE_CURSOR};
+use super::super::VIRTIO_GPU_CMD_UPDATE_CURSOR;
 use super::*;
 
 const CURSOR: u32 = 1;
@@ -124,12 +124,31 @@ fn resource_zero_hides_and_a_later_update_shows_the_kept_image_again() {
 }
 
 #[test]
+fn linux_blank_cursor_replaces_the_previous_shape() {
+    let (mut cursor, path) = cursor("blank");
+    let mut resources = resources();
+    send(&mut cursor, &update(CURSOR, 10, 10, (0, 0)), &resources);
+    for (serial, fill) in [(2, 0), (3, 255)] {
+        resources.insert(2, resource(64, 64, FORMAT_B8G8R8X8_UNORM, fill));
+        send(&mut cursor, &update(2, 10, 10, (0, 0)), &resources);
+        let (_, state, _, image) = read_cursor_file(&path);
+        assert_eq!(state.serial, serial);
+        assert!(image.iter().all(|&byte| byte == fill));
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn guest_sizes_and_fields_never_size_or_place_the_image() {
     let (mut cursor, path) = cursor("bounds");
     let mut resources = resources();
     resources.insert(2, resource(128, 128, FORMAT_B8G8R8A8_UNORM, 0xee));
     resources.insert(3, resource(32, 32, FORMAT_B8G8R8A8_UNORM, 0xee));
-    resources.insert(4, resource(64, 64, FORMAT_B8G8R8X8_UNORM, 0xee));
+    resources.insert(4, resource(64, 64, u32::MAX, 0xee));
+    resources.insert(5, resource(32, 32, FORMAT_B8G8R8X8_UNORM, 0));
+    let mut short_image = resource(64, 64, FORMAT_B8G8R8X8_UNORM, 0);
+    short_image.host_pixels.pop();
+    resources.insert(6, short_image);
     let (seq, _, _, _) = read_cursor_file(&path);
 
     // Too short, or for a scanout that does not exist: nothing changes.
@@ -142,7 +161,7 @@ fn guest_sizes_and_fields_never_size_or_place_the_image() {
     assert_eq!(read_cursor_file(&path).0, seq);
 
     // Not a 64x64 image with alpha, or no such resource: no shape, nothing shown.
-    for id in [2, 3, 4, 99] {
+    for id in [2, 3, 4, 5, 6, 99] {
         send(&mut cursor, &update(id, 10, 10, (0, 0)), &resources);
         let (_, state, _, image) = read_cursor_file(&path);
         assert_eq!((state.serial, state.visible), (0, false), "resource {id}");

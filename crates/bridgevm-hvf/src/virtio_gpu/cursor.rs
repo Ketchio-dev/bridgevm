@@ -8,7 +8,10 @@
 //! side is unchanged: every command is acknowledged as before.
 
 use super::cursor_file::{CursorFile, CURSOR_IMAGE_BYTES, CURSOR_SIZE};
-use super::{read_le_u32, GpuResource, FORMAT_B8G8R8A8_UNORM, VIRTIO_GPU_CMD_MOVE_CURSOR};
+use super::{
+    read_le_u32, GpuResource, FORMAT_B8G8R8A8_UNORM, FORMAT_B8G8R8X8_UNORM,
+    VIRTIO_GPU_CMD_MOVE_CURSOR,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -95,6 +98,7 @@ impl GuestCursor {
         let (x, y, resource_id) = (word(28) as i32, word(32) as i32, word(40));
         let origin = x == 0 && y == 0;
         let mut image = None;
+        let mut straight;
         if typ == VIRTIO_GPU_CMD_MOVE_CURSOR {
             self.moves += 1;
             // viogpudo up to the pinned 0.1-299 build hides its sprite by
@@ -111,7 +115,23 @@ impl GuestCursor {
         } else {
             self.updates += 1;
             if let Some(resource) = resources.get(&resource_id).filter(|r| is_cursor_image(r)) {
-                image = Some(resource.host_pixels.as_slice());
+                image = Some(if resource.format == FORMAT_B8G8R8X8_UNORM {
+                    // Linux virtgpu uses an XRGB dumb buffer for its premultiplied
+                    // ARGB cursor plane. BVCR expects straight BGRA. Never change
+                    // the shared resource or reinterpret ordinary XRGB scanout.
+                    straight = resource.host_pixels.clone();
+                    for pixel in straight.chunks_exact_mut(4) {
+                        let alpha = u16::from(pixel[3]);
+                        if (1..255).contains(&alpha) {
+                            for c in &mut pixel[..3] {
+                                *c = ((u16::from(*c) * 255 + alpha / 2) / alpha).min(255) as u8;
+                            }
+                        }
+                    }
+                    straight.as_slice()
+                } else {
+                    resource.host_pixels.as_slice()
+                });
                 self.state.serial = self.state.serial.wrapping_add(1);
                 self.state.shape_this_boot = true;
                 self.state.hot_x = word(44).min(CURSOR_SIZE - 1);
@@ -144,13 +164,16 @@ impl GuestCursor {
     }
 }
 
-/// A cursor image the app can take as is: exactly 64x64 with alpha. Any
-/// other resource keeps the previous image, as in QEMU.
+/// Only UPDATE_CURSOR interprets the fourth byte of these exact-size sprites
+/// as alpha. A blank shape must replace the old cursor, too.
 fn is_cursor_image(resource: &GpuResource) -> bool {
     resource.width == CURSOR_SIZE
         && resource.height == CURSOR_SIZE
-        && resource.format == FORMAT_B8G8R8A8_UNORM
         && resource.host_pixels.len() == CURSOR_IMAGE_BYTES
+        && matches!(
+            resource.format,
+            FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM
+        )
 }
 
 #[cfg(test)]

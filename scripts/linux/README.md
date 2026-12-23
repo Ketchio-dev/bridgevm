@@ -25,8 +25,11 @@ pointer, and a single virtio GPU display. The guest needs a virtio GPU driver.
 The Mac window fits the guest image; resizing the
 window does not change the guest resolution. The viewer uses ANSI key positions,
 keeps Command shortcuts on the Mac and supports left/right drag and vertical
-scrolling. It has no clipboard, IME or guest cursor-shape integration. **Do not
-type secrets:** the private session’s input file can contain the keystrokes.
+scrolling. When Linux supplies a hardware cursor, the focused viewer uses its
+shape and scales its hot spot with the image. Otherwise it uses the Mac arrow;
+a software cursor drawn inside the guest may also be visible. Losing focus
+releases held keys and buttons. There is no clipboard or IME integration.
+**Do not type secrets:** the private session’s input file can contain the keystrokes.
 
 Closing the viewer detaches it. Reopen it with the command printed by the
 launcher. Omit `--viewer` for a headless start. Shut down inside Linux to finish;
