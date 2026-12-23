@@ -151,6 +151,12 @@ pub(crate) fn init_renderer(
         get_egl_display: None,
     }));
     let mut flags = protocol.init_flags_for(renderer_cap_set(VIRTIO_GPU_CAPSET_NEPTUNE).1);
+    // Stock Mesa on Linux honors use_guest_vram by importing a blob before
+    // VkDeviceMemory exists. The pinned macOS renderer supports the reverse
+    // order (allocate, then export). Leave the Windows driver contract alone.
+    if linux_venus() {
+        flags &= !VIRGL_RENDERER_USE_GUEST_VRAM;
+    }
     let mut ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
     if ret != 0 && flags & VIRGL_RENDERER_NEPTUNE != 0 {
         // A failed init cleans up, so the renderer can start again without
@@ -158,7 +164,7 @@ pub(crate) fn init_renderer(
         eprintln!(
             "virtio-gpu: Direct3D forwarding is off because the renderer failed to start it (ret={ret}); continuing with Vulkan only."
         );
-        flags = protocol.init_flags();
+        flags &= !VIRGL_RENDERER_NEPTUNE;
         ret = unsafe { virgl_renderer_init(cookie, flags, callbacks) };
     }
     if ret == 0 {

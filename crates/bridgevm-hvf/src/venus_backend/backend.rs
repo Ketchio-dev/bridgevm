@@ -241,7 +241,7 @@ mod threaded_worker_tests {
             shared,
             capsets: Vec::new(),
             contexts: Vec::new(),
-            neptune_contexts: BTreeSet::new(),
+            fence_capsets: BTreeMap::new(),
             outstanding_fences: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),
@@ -495,10 +495,16 @@ pub(crate) fn advertised_capsets(
     .collect()
 }
 
-/// Ring 0 is every context's GPU timeline; Neptune contexts also own the
-/// renderer's event timelines. Other rings have no renderer timeline here.
-pub(crate) fn fence_ring_allowed(ring_idx: u8, neptune_context: bool) -> bool {
-    ring_idx == 0 || (neptune_context && NEPTUNE_EVENT_RINGS.contains(&ring_idx))
+pub(crate) fn linux_venus() -> bool {
+    env::var("BRIDGEVM_LINUX_VENUS").as_deref() == Ok("1")
+}
+
+/// Fedora's Mesa Venus binds its first GPU queue to ring 1. Ring 0 retires
+/// immediately and is not a substitute for waiting on that queue.
+pub(crate) fn fence_ring_allowed(ring_idx: u8, capset: u32) -> bool {
+    ring_idx == 0
+        || (capset == VIRTIO_GPU_CAPSET_NEPTUNE && NEPTUNE_EVENT_RINGS.contains(&ring_idx))
+        || (capset == VIRTIO_GPU_CAPSET_VENUS && ring_idx == 1)
 }
 
 #[repr(C)]
@@ -698,9 +704,7 @@ pub struct VenusBackend {
     /// Fixed after renderer init; both capset_count and capset_info read it.
     pub(crate) capsets: Vec<CapsetInfo>,
     pub(crate) contexts: Vec<u32>,
-    /// Contexts created with the Neptune capset, which may fence on
-    /// `NEPTUNE_EVENT_RINGS`.
-    pub(crate) neptune_contexts: BTreeSet<u32>,
+    pub(crate) fence_capsets: BTreeMap<u32, u32>,
     pub(crate) outstanding_fences: BTreeMap<u32, usize>,
     pub(crate) mapped_resources: BTreeMap<u32, VenusMappedResource>,
     pub(crate) resources: BTreeSet<u32>,
@@ -723,7 +727,7 @@ impl Clone for VenusBackend {
             shared: self.shared.clone(),
             capsets: self.capsets.clone(),
             contexts: self.contexts.clone(),
-            neptune_contexts: self.neptune_contexts.clone(),
+            fence_capsets: self.fence_capsets.clone(),
             outstanding_fences: self.outstanding_fences.clone(),
             mapped_resources: self.mapped_resources.clone(),
             resources: BTreeSet::new(),
@@ -758,7 +762,7 @@ impl VenusBackend {
             shared,
             capsets,
             contexts: Vec::new(),
-            neptune_contexts: BTreeSet::new(),
+            fence_capsets: BTreeMap::new(),
             outstanding_fences: BTreeMap::new(),
             mapped_resources: BTreeMap::new(),
             resources: BTreeSet::new(),

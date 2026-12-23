@@ -98,14 +98,24 @@ fn old_renderer_keeps_todays_flags_and_capsets() {
 
 #[test]
 fn only_neptune_contexts_fence_on_event_rings() {
-    assert!(fence_ring_allowed(0, false));
-    assert!(fence_ring_allowed(0, true));
+    assert!(fence_ring_allowed(0, 0));
+    assert!(fence_ring_allowed(0, VIRTIO_GPU_CAPSET_NEPTUNE));
+    assert!(!fence_ring_allowed(1, 0));
+    assert!(fence_ring_allowed(1, VIRTIO_GPU_CAPSET_VENUS));
+    assert!(!fence_ring_allowed(2, VIRTIO_GPU_CAPSET_VENUS));
+    assert!(!fence_ring_allowed(32, VIRTIO_GPU_CAPSET_VENUS));
     for ring in [32, 47, 63] {
-        assert!(fence_ring_allowed(ring, true), "ring {ring}");
-        assert!(!fence_ring_allowed(ring, false), "ring {ring}");
+        assert!(
+            fence_ring_allowed(ring, VIRTIO_GPU_CAPSET_NEPTUNE),
+            "ring {ring}"
+        );
+        assert!(!fence_ring_allowed(ring, 0), "ring {ring}");
     }
     for ring in [1, 31, 64, 255] {
-        assert!(!fence_ring_allowed(ring, true), "ring {ring}");
+        assert!(
+            !fence_ring_allowed(ring, VIRTIO_GPU_CAPSET_NEPTUNE),
+            "ring {ring}"
+        );
     }
 }
 

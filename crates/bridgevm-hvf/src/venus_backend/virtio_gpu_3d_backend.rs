@@ -94,8 +94,8 @@ impl VirtioGpu3dBackend for VenusBackend {
         };
         if ret == 0 {
             self.contexts.push(ctx_id);
-            if neptune {
-                self.neptune_contexts.insert(ctx_id);
+            if neptune || (flags == VIRTIO_GPU_CAPSET_VENUS && linux_venus()) {
+                self.fence_capsets.insert(ctx_id, flags);
             }
             self.outstanding_fences.entry(ctx_id).or_default();
             true
@@ -114,7 +114,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             virgl_renderer_context_destroy(ctx_id);
         }
         self.contexts.retain(|ctx| *ctx != ctx_id);
-        self.neptune_contexts.remove(&ctx_id);
+        self.fence_capsets.remove(&ctx_id);
         self.outstanding_fences.remove(&ctx_id);
     }
 
@@ -479,7 +479,8 @@ impl VirtioGpu3dBackend for VenusBackend {
 
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool {
         host_gl::rebind_last_context();
-        if !fence_ring_allowed(ring_idx, self.neptune_contexts.contains(&ctx_id)) {
+        let capset = self.fence_capsets.get(&ctx_id).copied().unwrap_or_default();
+        if !fence_ring_allowed(ring_idx, capset) {
             eprintln!(
                 "{}: rejecting unbound fence ring ctx={ctx_id} ring={ring_idx} fence={fence_id}",
                 self.protocol.label()
@@ -571,7 +572,7 @@ impl VirtioGpu3dBackend for VenusBackend {
                 virgl_renderer_context_destroy(ctx_id);
             }
         }
-        self.neptune_contexts.clear();
+        self.fence_capsets.clear();
         self.outstanding_fences.clear();
         self.shared.lock().unwrap().completed.clear();
     }
