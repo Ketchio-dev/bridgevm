@@ -106,6 +106,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         reveal(window)
         controller.placement.reenterFullScreen(window)
         controller.state.resumeRememberedAppWindows()
+        session.secondDisplay.show()
     }
 
     /// The sessions of the open display windows, frontmost first; it holds while another app is
@@ -191,6 +192,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         if let window { placement.willClose(window) }
+        state.session.secondDisplay.close()
         HvfVirtualMachineMenuTarget.shared.resigned(state)
         if HvfDisplayWindowController.controllers[sessionIdentifier] === self {
             HvfDisplayWindowController.controllers[sessionIdentifier] = nil

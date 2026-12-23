@@ -151,7 +151,7 @@ struct LibraryWorkspaceRow: View {
         let status = self.status
         return Button(action: select) {
             HStack(spacing: 16) {
-                LibraryVMEmblem(engine: config.engineKind)
+                LibraryVMScreen(config: config)
                 VStack(alignment: .leading, spacing: 7) {
                     Text(config.name).font(.title3.weight(.semibold)).lineLimit(1)
                     if let registrationID {

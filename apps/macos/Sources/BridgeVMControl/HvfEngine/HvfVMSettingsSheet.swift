@@ -101,6 +101,9 @@ struct HvfVMSettingsSheet: View {
                 }
                 HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
                 help("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")
+                if session.config.offersRetinaResolution {
+                    HvfSecondDisplayToggle(session: session, isOn: binding(\.secondDisplay))
+                }
                 HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
                 HvfHardwareCursorToggle(session: session)
                 HvfGraphics3DSetting(session: session)
