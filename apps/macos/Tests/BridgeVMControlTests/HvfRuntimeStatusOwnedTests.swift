@@ -94,6 +94,7 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
             XCTAssertEqual(json["schema"] as? String, "bridgevm.app-runtime.v1")
             let session = try XCTUnwrap((json["sessions"] as? [[String: Any]])?.first)
             XCTAssertEqual(session["connectionState"] as? String, "connected")
+            XCTAssertEqual(session["suspending"] as? Bool, state == "Suspending" ? true : nil)
             if paused { XCTAssertEqual(session["paused"] as? Bool, true) }
             else { XCTAssertNil(session["paused"]) }
         }
@@ -107,6 +108,10 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         try file.close()
         f.session.poll()
         XCTAssertEqual(f.session.pause, .running)
+        try await checkStatus("Running", paused: false)
+        f.session.handle(.unknown("BVSUSPEND saving"))
+        try await checkStatus("Suspending", paused: true)
+        f.session.suspendReported("BVSUSPEND failed: No space left")
         try await checkStatus("Running", paused: false)
         try f.owned.releaseChild()
         try await f.owned.observeExit(f.session)

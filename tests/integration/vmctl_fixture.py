@@ -56,7 +56,7 @@ def native(root, args):
                     configPath=str(folder / vm / "vm.json"))  # Unknown host fields must not leak through MCP.
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
-                    runtimeState="unobserved", engineChecksPerformed=True, launchReady=True, launchBlockers=[],
+                    runtimeState="unobserved", engineChecksPerformed=True, launchReady=True, suspendStatePresent=False, launchBlockers=[],
                     releaseBlockers=[], productLimitations=[], recoveryObservations=[])
 
     state = folder / vm / "state"
@@ -71,6 +71,8 @@ def native(root, args):
                                  guestServiceStarted=True, ownedProcess=dict(processID=pid, token=run["token"])))
             if run.get("paused"):
                 sessions[0]["paused"] = True
+            if run.get("suspending"):
+                sessions[0].update(paused=True, suspending=True)
         return dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=vm, libraryPath=str(folder),
                     savedConfiguration={"state": "present"}, complete=True, appInstanceID=app, sessions=sessions,
                     runtimeState="observed" if sessions else "unobserved")

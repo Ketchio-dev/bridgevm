@@ -59,7 +59,7 @@ Guest Tools is ready. Don't change anything.”**
 | `bridgevm_list`, `bridgevm_inspect` | Saved CPU, memory, backend and installation state, not running state |
 | `bridgevm_settings` | Saved display, hardware, network, microphone, integration and disk preferences. Omitted preferences are unspecified, not false. Use `bridgevm_status` for live observations. |
 | `bridgevm_snapshot_list` | Saved snapshot IDs, UTC dates and live-state flags, newest first. No user labels or host paths. Does not verify or restore snapshots. |
-| `bridgevm_readiness` | Launch blockers separately from release blockers; does not boot |
+| `bridgevm_readiness` | Launch blockers separately from release blockers. `suspendStatePresent` reports a saved memory file, not whether it can resume. Omitted means unknown. Does not boot. |
 | `bridgevm_status` | The app's retained sessions, ownership, configuration match, graphics mode and Guest Tools observations |
 | `bridgevm_install_status` | Installation phase and cancellation availability, not the installation log |
 | `bridgevm_wait_guest` | Wait for the same app-owned run's Guest Tools service without sending a Windows command |
@@ -81,7 +81,7 @@ PowerShell, keyboard input or shutdown.
 | --- | --- |
 | `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
-| `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume a pause; start a suspended VM. |
+| `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume an in-memory pause. While status reports `suspending: true`, wait for the run to end. Check readiness for saved memory, then use Start to continue it. |
 | `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
 | `screen` | `bridgevm_screenshot` (optional `crop`, e.g. `{"x":100,"y":50,"width":640,"height":480}` in guest pixels from the top left). Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. Crops also report `sourceWidth`, `sourceHeight`, `cropX` and `cropY`. Out-of-bounds requests fail without an image. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |

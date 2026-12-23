@@ -45,7 +45,7 @@ GROUPS = {
         "start": "Start a saved VM or continue its suspended state. Then call bridgevm_wait_guest for Windows readiness.",
         "pause": "Request an in-memory pause. Check status for the result.",
         "resume": "Request resume from in-memory pause. Check status for the result.",
-        "suspend": "Request save to disk. Check status; start continues a suspended VM.",
+        "suspend": "Request save to disk. Check status for suspending and readiness for suspendStatePresent. Use start, not resume, to continue saved Windows.",
     },
     "stop": {"stop": "Shut down an owned VM. Save work first: after 180 seconds the app may force it off and lose unsaved work."},
     "snapshot": {"snapshot-create": "Save the shut-down VM's disk and boot settings, not TPM state."},
@@ -164,7 +164,7 @@ def summary(command, report, allowed):
     if command == "doctor":
         return dict(ready=report["ready"], candidates=[select(c, "status selected") for c in report["candidates"]])
     if command == "readiness":
-        data = select(report, "id backendKind engineChecksPerformed launchReady recoveryObservations")
+        data = select(report, "id backendKind engineChecksPerformed launchReady suspendStatePresent recoveryObservations")
         for key in ("launchBlockers", "releaseBlockers"):
             data[key] = [select(issue, "code scope summary") for issue in report[key]]
         return data
@@ -176,7 +176,7 @@ def summary(command, report, allowed):
     if command == "status":
         data["savedConfiguration"] = report["savedConfiguration"]["state"]
         data["sessions"] = [select(s, "ownership configurationMatch connectionState guestServiceStarted paused "
-                                     "pendingStart graphicsMode d3d11ForwardingAdvertised") for s in report["sessions"]]
+                                     "pendingStart suspending graphicsMode d3d11ForwardingAdvertised") for s in report["sessions"]]
     if report.get("observation"):
         data["observation"] = select(report["observation"], "phase canCancel")
     reason = report.get("unavailableReason")

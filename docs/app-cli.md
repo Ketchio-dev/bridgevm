@@ -118,6 +118,9 @@ prerequisites. A ready result does not prove a guest boot or close a release gat
 Its JSON separates `launchBlockers`, `releaseBlockers`, and `productLimitations`.
 `engineChecksPerformed: false` means those engine checks were not evaluated;
 an empty release-blocker list in that case is not evidence of release readiness.
+For installed Windows VMs, `suspendStatePresent` reports whether the app found a
+saved memory file for the next start. Omitted means unknown. This observation
+neither validates the file nor proves that the VM has stopped or can resume.
 
 `status` uses `bridgevm.app-runtime.v1` and reports `app-observation` scope. It asks
 the running app for retained HVF session information without refreshing a process,
@@ -144,8 +147,10 @@ keychain prompt) adds `pendingStart: true`, reads `Preparing to start` in text, 
 makes `runtimeState` `observed`; older app responses omit it.
 An owned or attached session shown as `Paused` adds `paused: true` without
 changing `connectionState`. As on the dashboard, this includes the time from a
-pause request until the guest runs again. The field is omitted otherwise and by
-older apps. `not-observed` does not mean the VM is globally stopped. Likewise, a
+pause request until the guest runs again. During a suspend to disk, input is
+also held: `paused: true` is accompanied by `suspending: true` and the text reads
+`Suspending`. Older apps omit the additional flag. Once the run has ended,
+check `readiness` for saved memory and use `start`, not `resume`, to continue it. `not-observed` does not mean the VM is globally stopped. Likewise, a
 connected session is not a guest-health result.
 
 `pause`, `resume` and `suspend` require a single running VM started by this app. They use

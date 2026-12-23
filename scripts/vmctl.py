@@ -79,6 +79,8 @@ def owned_session(options, *, timeout=None):
 
 
 def guest_ready(session, *, require_service=False):
+    if session.get("suspending"):
+        raise ControlError("Windows is being suspended. Wait for the VM to stop, then use Start to continue it.")
     if session.get("paused"):
         raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
     if session.get("connectionState") != "connected":
