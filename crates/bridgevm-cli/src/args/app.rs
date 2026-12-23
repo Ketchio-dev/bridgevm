@@ -85,6 +85,8 @@ pub(crate) enum AppQueryCommand {
     List,
     /// Show one VM's saved settings, by the exact ID that list prints (Korean IDs too).
     Inspect { id: String },
+    /// Show saved VM preferences without starting the VM or listing host paths.
+    Settings { id: String },
     /// Check whether a VM can start, without starting it.
     Readiness { id: String },
     /// Show what BridgeVM reports about a VM; needs the app open.
@@ -96,6 +98,7 @@ impl AppQueryCommand {
         match self {
             Self::List => ("list", None),
             Self::Inspect { id } => ("inspect", Some(id)),
+            Self::Settings { id } => ("settings", Some(id)),
             Self::Readiness { id } => ("readiness", Some(id)),
             Self::Status { id } => ("status", Some(id)),
         }

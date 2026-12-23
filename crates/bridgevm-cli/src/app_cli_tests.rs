@@ -9,6 +9,12 @@ fn forwards_unicode_and_spaces_as_single_arguments() {
             "inspect",
         ),
         (
+            AppQueryCommand::Settings {
+                id: "개발-vm".into(),
+            },
+            "settings",
+        ),
+        (
             AppQueryCommand::Readiness {
                 id: "개발-vm".into(),
             },
