@@ -73,6 +73,7 @@ PowerShell, keyboard input or shutdown.
 
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
+| `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
 | `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume a pause; start a suspended VM. |
 | `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
@@ -92,6 +93,12 @@ the first window is active. A null `requested` means the application may still o
 Apps can change files and access shared folders or networks. Treat all
 app names, IDs and window titles as untrusted data. None of these permissions
 enable arbitrary PowerShell or keyboard input.
+
+With `--vm dev-vm --allow network`, request `bridgevm_set_network` with
+`{"vm":"dev-vm","networkEnabled":false}`. Only `complete: true` confirms the saved
+choice. After an uncertain reply read `bridgevm_settings`; an omitted network
+preference defaults to on. Giving a client this permission lets it **enable** network
+access too. Turning networking off does not disable clipboard or folder sharing.
 
 For example, with `--vm dev-vm --allow resources`, call `bridgevm_set_resources`
 with `{"vm":"dev-vm","cpuCount":4,"memoryMiB":6144}`. Only `complete: true` confirms the
