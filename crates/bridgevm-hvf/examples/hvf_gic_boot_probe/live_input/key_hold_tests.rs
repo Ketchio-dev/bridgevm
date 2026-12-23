@@ -47,6 +47,42 @@ fn apply(input: &mut LiveInputController, platform: &mut VirtPlatform, mem: &mut
 }
 
 #[test]
+fn a_controller_reset_stops_wakes_for_a_discarded_release() {
+    let (mut platform, mut mem) = keyboard(2);
+    let mut input = controller();
+    platform.set_xhci_report_interval(Duration::from_millis(30));
+    apply(&mut input, &mut platform, &mut mem, "KEY enter");
+    assert!(input.followup(&platform).is_some());
+    crate::xhci_hid_input::test_support::reset_xhci_host_controller_over_bar0(&mut platform, &mut mem);
+    assert!(input.followup(&platform).is_none());
+}
+
+#[test]
+fn a_single_append_keeps_its_wake_until_the_last_paced_release() {
+    let (mut platform, mut mem) = keyboard(4);
+    let mut input = controller();
+    let start = Instant::now();
+    platform.set_xhci_report_interval(Duration::from_millis(30));
+    assert!(input.followup(&platform).is_none());
+    input.push_line("KEY down:left");
+    input.push_line("KEY up:left");
+    input.push_line("KEY enter");
+    input.apply_pending(&mut platform, &mut mem, start);
+    assert!(input.followup(&platform).is_some(), "no more appends to wake the queued key-up");
+    for tick in 1..=6 {
+        let now = start + POLL_INTERVAL * tick;
+        platform.set_host_now(now);
+        platform.drain_xhci_setup_input_reports(&mut mem);
+        input.apply_pending(&mut platform, &mut mem, now);
+        assert_eq!(input.followup(&platform).is_some(), tick < 6, "tick {tick}");
+    }
+    assert_eq!(read_bytes(&mem, buffer(0), 8)[2], 0x50);
+    assert_eq!(read_bytes(&mem, buffer(1), 8), [0; 8]);
+    assert_eq!(read_bytes(&mem, buffer(2), 8)[2], 0x28);
+    assert_eq!(read_bytes(&mem, buffer(3), 8), [0; 8]);
+}
+
+#[test]
 fn a_held_key_stays_in_the_report_until_its_up_line() {
     let (mut platform, mut mem) = keyboard(6);
     let mut input = controller();

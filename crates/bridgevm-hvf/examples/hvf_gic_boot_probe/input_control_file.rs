@@ -14,6 +14,7 @@ pub(crate) struct InputControlFile {
     path: PathBuf,
     // Once opened, keep this inode even when validation fails; never reopen a replacement.
     file: Option<File>,
+    pub(super) writer_busy: bool,
 }
 
 impl InputControlFile {
@@ -25,7 +26,7 @@ impl InputControlFile {
     }
 
     pub(crate) fn from_path(path: PathBuf) -> Self {
-        Self { path, file: None }
+        Self { path, file: None, writer_busy: false }
     }
 
     pub(crate) fn length(&mut self) -> Option<u64> {
@@ -63,7 +64,25 @@ impl InputControlFile {
         if self.file.is_none() {
             self.file = open_checked(&self.path);
         }
-        with_checked_lock(&self.path, self.file.as_mut()?, nonblocking, action)
+        self.writer_busy = false;
+        let file = self.file.as_mut()?;
+        let _lock = match ExclusiveLock::new(file, nonblocking) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.writer_busy = nonblocking && error.kind() == std::io::ErrorKind::WouldBlock;
+                return None;
+            }
+        };
+        let descriptor = file.metadata().ok()?;
+        let leaf = fs::symlink_metadata(&self.path).ok()?;
+        if !acceptable(&descriptor)
+            || !acceptable(&leaf)
+            || descriptor.dev() != leaf.dev()
+            || descriptor.ino() != leaf.ino()
+        {
+            return None;
+        }
+        Some(action(file))
     }
 }
 
@@ -84,34 +103,19 @@ fn acceptable(metadata: &Metadata) -> bool {
         && metadata.uid() == unsafe { libc::geteuid() }
 }
 
-fn with_checked_lock<T>(
-    path: &Path,
-    file: &mut File,
-    nonblocking: bool,
-    action: impl FnOnce(&mut File) -> T,
-) -> Option<T> {
-    let _lock = ExclusiveLock::new(file, nonblocking)?;
-    let descriptor = file.metadata().ok()?;
-    let leaf = fs::symlink_metadata(path).ok()?;
-    if !acceptable(&descriptor)
-        || !acceptable(&leaf)
-        || descriptor.dev() != leaf.dev()
-        || descriptor.ino() != leaf.ino()
-    {
-        return None;
-    }
-    Some(action(file))
-}
-
 /// Scoped flock ownership; only periodic polling requests nonblocking acquisition.
 struct ExclusiveLock(RawFd);
 
 impl ExclusiveLock {
-    fn new(file: &File, nonblocking: bool) -> Option<Self> {
+    fn new(file: &File, nonblocking: bool) -> std::io::Result<Self> {
         let fd = file.as_raw_fd();
         let flags = libc::LOCK_EX | if nonblocking { libc::LOCK_NB } else { 0 };
         // SAFETY: file keeps this descriptor alive through the scoped lock.
-        (unsafe { libc::flock(fd, flags) } == 0).then(|| Self(fd))
+        if unsafe { libc::flock(fd, flags) } == 0 {
+            Ok(Self(fd))
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
     }
 }
 

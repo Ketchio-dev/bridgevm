@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 #[path = "input_control_file.rs"]
 mod input_control_file;
 pub(crate) use input_control_file::InputControlFile;
-const POLL_INTERVAL: Duration = Duration::from_millis(16);
+pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(16);
 const MAX_PENDING_COMMANDS: usize = 64;
 use line_frames::MAX_COMMAND_BYTES;
 const MAX_READ_BYTES_PER_TICK: u64 = 1024 * 1024;
@@ -174,6 +174,17 @@ impl LiveInputController {
         }
     }
 
+    /// One append can queue many commands, and even the final tap can leave a
+    /// paced key-up. An idle desktop need not cause another vCPU0 exit.
+    pub fn followup(&self, platform: &bridgevm_hvf::platform_virt::VirtPlatform) -> Option<(u64, usize, usize)> {
+        let reports = platform.pending_keyboard_reports();
+        // A writer can still own the flock when its write wakes us. The
+        // unlock won't generate another vnode event.
+        let busy = self.source.as_ref().is_some_and(|file| file.writer_busy);
+        (busy || !self.pending.is_empty() || reports != 0)
+            .then_some((self.offset, self.pending.len(), reports))
+    }
+
     pub fn poll_due(&self, now: Instant) -> bool {
         self.source.is_some() && now >= self.next_poll
     }
@@ -199,6 +210,8 @@ impl LiveInputController {
         // right after guest code ran on that core.
         if source.pinned_len() != Some(self.offset) {
             let _ = source.try_with_exclusive(|file| self.read_new_commands_locked(file));
+        } else {
+            source.writer_busy = false;
         }
         self.source = Some(source);
     }

@@ -315,6 +315,10 @@ impl XhciController {
         self.setup_input_report_stats
     }
 
+    pub(crate) fn pending_keyboard_reports(&self) -> usize {
+        self.boot_keyboard_report_queue.len
+    }
+
     pub(super) fn has_queued_setup_input_report(&self) -> bool {
         !self.boot_keyboard_report_queue.is_empty()
     }
