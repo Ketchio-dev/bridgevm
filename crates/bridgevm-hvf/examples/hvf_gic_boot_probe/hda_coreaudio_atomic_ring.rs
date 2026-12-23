@@ -1,7 +1,7 @@
 //! Fixed-capacity PCM transport: one serialized producer and a non-waiting consumer.
 //! Atomic frame slots avoid both unsafe shared storage and producer/callback locks.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 
 const FRAME_BYTES: usize = 4;
 
@@ -9,6 +9,7 @@ const FRAME_BYTES: usize = 4;
 pub(super) trait PcmQueue {
     fn len(&self) -> usize;
     fn publish_parts(&mut self, first: &[u8], second: &[u8], capacity: usize) -> bool;
+    fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], source: usize, capacity: usize) -> bool;
 }
 
 #[cfg(test)]
@@ -24,10 +25,15 @@ impl PcmQueue for std::collections::VecDeque<u8> {
         self.extend(second.iter().copied());
         true
     }
+    fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], _: usize, capacity: usize) -> bool {
+        self.publish_parts(padded, &[], capacity)
+    }
 }
 
 pub(super) struct AtomicPcmRing {
     slots: Box<[AtomicU32]>,
+    // Like the PCM slots, published by head and reusable only after tail.
+    padding: Box<[AtomicU8]>,
     logical_frames: usize,
     mask: usize,
     head: AtomicUsize,
@@ -43,6 +49,7 @@ impl AtomicPcmRing {
         let physical_frames = logical_frames.max(1).next_power_of_two();
         Self {
             slots: (0..physical_frames).map(|_| AtomicU32::new(0)).collect(),
+            padding: (0..physical_frames).map(|_| AtomicU8::new(0)).collect(),
             logical_frames,
             mask: physical_frames - 1,
             head: AtomicUsize::new(0),
@@ -119,8 +126,9 @@ impl Producer<'_> {
         for frame in 0..frames {
             let offset = frame * FRAME_BYTES;
             let word = u32::from_le_bytes(std::array::from_fn(|i| byte(offset + i)));
-            self.ring.slots[head.wrapping_add(frame) & self.ring.mask]
-                .store(word, Ordering::Relaxed);
+            let slot = head.wrapping_add(frame) & self.ring.mask;
+            self.ring.slots[slot].store(word, Ordering::Relaxed);
+            self.ring.padding[slot].store(0, Ordering::Relaxed);
         }
         Some(PendingPublication {
             ring: self.ring,
@@ -139,6 +147,16 @@ impl PcmQueue for Producer<'_> {
         let Some(publication) = self.prepare_parts(first, second, capacity) else {
             return false;
         };
+        publication.commit();
+        true
+    }
+
+    fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], source: usize, capacity: usize) -> bool {
+        let Some(publication) = self.prepare_parts(padded, &[], capacity) else {
+            return false;
+        };
+        let slot = publication.end.wrapping_sub(1) & publication.ring.mask;
+        publication.ring.padding[slot].store((FRAME_BYTES - source) as u8, Ordering::Relaxed);
         publication.commit();
         true
     }
@@ -169,6 +187,24 @@ impl Consumer<'_> {
 
     pub(super) fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Account for reset fragments before releasing these slots for reuse.
+    /// Only a high-water trim needs to inspect the padding, not ordinary playback.
+    pub(super) fn trim(&mut self, bytes: usize) -> (usize, usize) {
+        debug_assert!(bytes <= self.len() && bytes % FRAME_BYTES == 0);
+        let mut complete = bytes / FRAME_BYTES;
+        let mut source = bytes;
+        for offset in 0..bytes / FRAME_BYTES {
+            let slot = self.cursor.wrapping_add(offset) & self.ring.mask;
+            let padding = self.ring.padding[slot].load(Ordering::Relaxed);
+            if padding != 0 {
+                complete -= 1;
+                source -= padding as usize;
+            }
+        }
+        self.discard(bytes);
+        (complete, source)
     }
 
     /// Drops the oldest `bytes` (whole frames, at most what is buffered).

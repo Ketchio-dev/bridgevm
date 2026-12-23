@@ -1,4 +1,11 @@
 //! Shared CoreAudio ring state and A5 telemetry.
+//!
+//! Every complete guest frame counts once: in `frames_rendered` when the ring
+//! took it and kept it for playback, else in `dropped_bytes`. Each `drops` is one
+//! loss, and the two kinds add up to it: `format_drops`, a write in a format
+//! the sink cannot play, and `ring_full_drops`, audio lost because too much was
+//! buffered. That is a write the full ring rejected, or the oldest audio cut
+//! above the high water (hda_coreaudio_prefill.rs).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -51,6 +58,17 @@ impl Shared {
     pub(super) fn record_ring_full_drop(&self, bytes: usize) {
         self.ring_full_drops.fetch_add(1, Ordering::Relaxed);
         self.record_drop(bytes);
+    }
+
+    /// Only complete guest frames contributed to frames_rendered. A reset
+    /// fragment contributes its source bytes to the loss but no guest frame.
+    /// The producer counts a batch just after it
+    /// publishes it, so this may come first: the sum wraps back once both ran,
+    /// and it is read only after the queue closed.
+    pub(super) fn record_trim(&self, frames: usize, bytes: usize) {
+        self.frames_rendered
+            .fetch_sub(frames as u64, Ordering::Relaxed);
+        self.record_ring_full_drop(bytes);
     }
 
     pub(super) fn print_stats(&self, lifecycle: [i32; 2]) {

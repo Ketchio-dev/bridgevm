@@ -48,12 +48,115 @@ fn loss_counters_count_one_publication_batch_and_only_source_bytes() {
     assert!(shared.continuity.stream_idle());
 }
 
+#[test]
+fn trimming_across_stream_resets_counts_only_source_bytes_and_complete_frames() {
+    let shared = Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES);
+    let mut producer = PcmProducer::default();
+    for bytes in [1, 2, 3] {
+        producer.write(&[1; 3][..bytes], &shared, RING_CAPACITY_BYTES);
+        producer.finish(&shared, RING_CAPACITY_BYTES);
+    }
+    let burst = 12 * AUDIO_QUEUE_BUFFER_BYTES as usize;
+    producer.write(&vec![2; burst], &shared, RING_CAPACITY_BYTES);
+    let mut out = [0; AUDIO_QUEUE_BUFFER_BYTES as usize];
+    fill_and_record(&mut out, &shared);
+    assert_eq!(out, [2; AUDIO_QUEUE_BUFFER_BYTES as usize]);
+    let lost = burst - PREFILL_BYTES + 6;
+    assert_eq!(
+        stats(&shared),
+        [(PREFILL_BYTES / 4) as u64, 1, lost as u64, 0, 1]
+    );
+}
+
+/// Numbered frames, 10 ms per step, through the live producer and callback
+/// fill. Each stall skips that many callbacks while the guest keeps writing, as
+/// when the Mac's output restarts; the stream then stops and the ring drains.
+/// Returns the frames written and the frames delivered, in order.
+fn play_through_stalls(shared: &Shared, stalls: &[u32]) -> (u32, Vec<u32>) {
+    const FRAMES: u32 = AUDIO_QUEUE_BUFFER_BYTES / 4;
+    let mut producer = PcmProducer::default();
+    let (mut written, mut delivered) = (0u32, Vec::new());
+    let mut callback = || {
+        let mut buffer = vec![0u8; AUDIO_QUEUE_BUFFER_BYTES as usize];
+        fill_and_record(&mut buffer, shared);
+        let frames = buffer.chunks_exact(4);
+        let frames = frames.map(|frame| u32::from_le_bytes(frame.try_into().unwrap()));
+        // Frames count from 1: a zero frame is silence.
+        delivered.extend(frames.filter(|&frame| frame != 0));
+    };
+    // Ten steady steps, which find 40 ms once primed, around every stall.
+    let steady = [true; 10];
+    let mut steps = steady.to_vec();
+    for &stall in stalls {
+        steps.extend((0..stall).map(|_| false));
+        steps.extend(steady);
+    }
+    for plays in steps {
+        let samples = written + 1..=written + FRAMES;
+        let samples: Vec<u8> = samples.flat_map(u32::to_le_bytes).collect();
+        producer.write(&samples, shared, RING_CAPACITY_BYTES);
+        written += FRAMES;
+        if plays {
+            callback();
+        }
+    }
+    shared.continuity.note_stream_stopped();
+    while !shared.ring.is_empty() {
+        callback();
+    }
+    (written, delivered)
+}
+
+/// frames_rendered, drops, dropped_bytes, format_drops and ring_full_drops, as
+/// the stats record prints them.
+fn stats(shared: &Shared) -> [u64; 5] {
+    [
+        &shared.frames_rendered,
+        &shared.dropped_writes,
+        &shared.dropped_bytes,
+        &shared.format_drops,
+        &shared.ring_full_drops,
+    ]
+    .map(|counter| counter.load(Relaxed))
+}
+
+#[test]
+fn a_stall_that_only_reaches_the_high_water_delivers_every_frame() {
+    let shared = Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES);
+    // 40 ms buffered and 80 ms without a callback: 120 ms, which is kept.
+    let (written, delivered) = play_through_stalls(&shared, &[8]);
+    assert_eq!(delivered, (1..=written).collect::<Vec<_>>());
+    assert_eq!(stats(&shared), [u64::from(written), 0, 0, 0, 0]);
+}
+
+/// The callback buffers around a trim are full, so the continuity record sees
+/// no gap: only the drop counters can say that this audio never played.
+#[test]
+fn audio_trimmed_above_the_high_water_counts_as_dropped_not_rendered() {
+    let shared = Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES);
+    // 130 and 160 ms buffered, each cut back to 40 ms: 90 and 120 ms lost.
+    let (written, delivered) = play_through_stalls(&shared, &[9, 12]);
+    let skipped: Vec<u32> = delivered
+        .windows(2)
+        .map(|pair| pair[1] - pair[0] - 1)
+        .filter(|&frames| frames != 0)
+        .collect();
+    assert_eq!(skipped, [90 * 48, 120 * 48]);
+    let lost = written - delivered.len() as u32;
+    assert_eq!(lost, 210 * 48);
+    let continuity = shared.continuity.snapshot();
+    assert_eq!((continuity.gaps, continuity.underrun_frames), (0, 0));
+    // Every written frame is counted once, as rendered or as dropped.
+    let (rendered, dropped_bytes) = (delivered.len() as u64, u64::from(lost) * 4);
+    assert_eq!(stats(&shared), [rendered, 2, dropped_bytes, 0, 2]);
+}
+
 // A5 in the capped-gap case: "Guest PCM reaches the host CoreAudio ring with
 // frames_rendered>0 AND drops==0". With the live producer and callback fill,
 // a 216 ms mid-stream stall (which the controller caps at 100 ms) and then
-// normal polls must deliver every polled byte to the ring. The ring has no
-// high-water mark below its capacity: one at 70 ms trims part of the capped
-// poll's burst as ring-full drops.
+// normal polls must deliver every polled byte to the ring. The capped poll's
+// burst stays below the 120 ms high water; one at 70 ms trimmed part of it as
+// ring-full drops.
 
 /// The live sink's producer side on a shared ring, without an AudioQueue,
 /// counting every byte the controller hands it.
