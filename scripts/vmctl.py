@@ -197,12 +197,12 @@ class Guest:
             result += chunk
             if chunk and command.startswith(("STARTAPPS ", "STARTAPP ")):
                 check_app_restart(result)
-            if chunk and query_caps:
+            match = start.search(result)
+            if query_caps and chunk:
                 for line in result.split(b"\n")[:-1]:
                     line = line.removesuffix(b"\r")
                     if guest_restarted(line) or line in (b"BVAGENT READY", b"BVAGENT re-READY"):
                         raise ControlError("Windows or Guest Tools restarted during the input query. Check Windows.")
-            match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())
                 if finish < 0:
