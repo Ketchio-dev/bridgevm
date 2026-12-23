@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
@@ -64,6 +65,27 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
                                           capture_output=True, timeout=10)
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
+
+    async def test_input_info_queries_only_guest_tools(self):
+        async with self.client("--vm", self.vm, "--allow", "input-info") as client:
+            tools = (await client.list_tools()).tools
+            self.assertTrue(all(tool.annotations.read_only_hint for tool in tools))
+            await self.call(client, "key", vm=self.vm, key="enter", error=True)
+            await self.call(client, "input_capabilities", vm="other-vm", error=True)
+            self.assertEqual(self.fixture.calls, [])
+            await self.call(client, "input_capabilities", vm=self.vm, error=True)  # Legacy fixture: no marker.
+
+            def capabilities(command):
+                request = command.split()[1]
+                return command, (f"BVINPUT_CAPS {request} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
+                                 f"| BVINPUT_POINTER {request} MIDDLE\n| private")
+
+            with patch.object(vmctl_fixture, "reply", capabilities):
+                result = await self.call(client, "input_capabilities", vm=self.vm)
+            self.assertTrue(result["inputCapabilities"]["flags"]["middleButton"])
+            self.assertFalse(result["inputCapabilities"]["flags"]["keyHold"])
+            self.assertNotIn("private", json.dumps(result))
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["INPUTCAPS", "INPUTCAPS"])
 
     async def test_guest_desktop_permissions_and_launch_receipt(self):
         async with self.client("--vm", self.vm, "--allow", "apps") as client:
