@@ -561,8 +561,8 @@ def parser():
         if name == "set-network":
             command.add_argument("--network", choices=("on", "off"), required=True, action=SingleOption)
         if name == "set-resources":
-            command.add_argument("--cpus", required=True, type=int)
-            command.add_argument("--memory-mib", required=True, type=int)
+            command.add_argument("--cpus", required=True, type=int, action=SingleOption)
+            command.add_argument("--memory-mib", required=True, type=int, action=SingleOption)
         command.add_argument("--json", action="store_true")
 
     def guest_command(name, **kwargs):

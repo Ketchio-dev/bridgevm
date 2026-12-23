@@ -160,6 +160,15 @@ class NativeCommandTests(unittest.TestCase):
             self.assertEqual(raised.exception.code, 2)
             run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
 
+    def test_set_resources_rejects_duplicate_values_before_dispatch(self):
+        args = ["set-resources", "work", "--cpus", "2", "--memory-mib", "4096"]
+        for extra in (["--cpus=7"], ["--memory-mib", "8192"]):
+            with self.subTest(extra=extra), patch.object(vmctl.subprocess, "run") as run:
+                with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    vmctl.main([*args, *extra])
+                self.assertEqual(raised.exception.code, 2)
+                run.assert_not_called()
+
     def test_set_resources_forwards_both_values_once_even_on_failure(self):
         args = ["set-resources", "개발-vm", "--cpus", "3", "--memory-mib", "4096", "--json"]
         with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
