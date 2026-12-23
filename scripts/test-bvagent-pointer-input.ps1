@@ -30,6 +30,44 @@ foreach ($bad in 'move:2/2/0x0', 'move:3/0x0', 'move:2/', 'wheel:2/1', '2/move:0
     $blocked = $false; try { [void][BridgeVM.BvUnicodeInput]::BuildPointer($bad) } catch { $blocked = $true }
     if (-not $blocked) { throw "second display accepted: $bad" }
 }
+# A screenshot command must still match when sent, not just when built for the receipt count.
+$primary = [BridgeVM.BvUnicodeInput]::PrimaryScreen
+$script:screen = [int[]](1, 1280, 800)
+[BridgeVM.BvUnicodeInput]::PrimaryScreen = [Func[int[]]] { , $script:screen }
+$script:sent = 0
+$sender = [BridgeVM.BvUnicodeInput+Sender] { param($events) $script:sent++; return [uint32]$events.Length }
+foreach ($verb in 'move', 'click', 'rightclick', 'middleclick') {
+    $events = [BridgeVM.BvUnicodeInput]::BuildPointer($verb + ':1280x800/16384x32767')
+    $plain = [BridgeVM.BvUnicodeInput]::BuildPointer($verb + ':16384x32767')
+    if ($events.Length -ne $plain.Length) { throw "guarded event count: $verb" }
+    for ($i = 0; $i -lt $events.Length; $i++) {
+        if (-not $events[$i].Data.Mouse.Equals($plain[$i].Data.Mouse)) { throw "guarded event changed: $verb" }
+    }
+}
+$click = 'click:1280x800/16384x16384'
+if ([BridgeVM.BvUnicodeInput]::InsertPointer($click, $sender) -ne 2 -or $script:sent -ne 1) { throw 'guarded click batch' }
+$script:sent = 0
+foreach ($bad in 'press:1280x800/1x2', 'click:1280x800/1x2:c', 'move:2/1280x800/1x2', 'click:1280x800/2/1x2',
+    'scroll:1@1280x800/1x2', 'click:1280x800/32768x0', 'move:01280x800/1x2') {
+    $blocked = $false
+    try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($bad, $sender) } catch { $blocked = $true }
+    if (-not $blocked) { throw "invalid guarded command accepted: $bad" }
+}
+foreach ($layout in @(@(2,1280,800), @(0,1280,800), @(1,1281,800), @(1,1280,799), @(1,0,0))) {
+    $script:screen = [int[]](1, 1280, 800)
+    [void][BridgeVM.BvUnicodeInput]::BuildPointer($click)
+    $script:screen = [int[]]$layout
+    $blocked = $false
+    try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($click, $sender) } catch { $blocked = $_.Exception.Message.Contains('pointer-input-display') }
+    if (-not $blocked) { throw "guarded click accepted changed display: $layout" }
+}
+# QueryDisplayConfig also returns failure (no geometry) when multiple paths don't fit.
+[BridgeVM.BvUnicodeInput]::PrimaryScreen = [Func[int[]]] { $null }
+$blocked = $false
+try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($click, $sender) } catch { $blocked = $true }
+if (-not $blocked -or $script:sent -ne 0) { throw 'rejected screenshot command reached sender' }
+[BridgeVM.BvUnicodeInput]::PrimaryScreen = $primary
+Write-Output 'PASS: screenshot moves and clicks require one matching primary display at send time (no SendInput)'
 [BridgeVM.BvUnicodeInput]::SecondPlace = [Func[int[]]] { $null }
 $blocked = $false; try { [void][BridgeVM.BvUnicodeInput]::BuildPointer('move:2/0x0') } catch { $blocked = $true }
 if (-not $blocked) { throw 'a pointer for a display that is not there was accepted' }

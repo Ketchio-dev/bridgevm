@@ -107,6 +107,90 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_pixel_input_is_relative_to_latest_image_and_bound_to_its_run(self):
+        for group in ("screen", "input"):
+            async with self.client("--vm", self.vm, "--allow", group) as client:
+                self.assertNotIn("bridgevm_pointer_pixel", [t.name for t in (await client.list_tools()).tools])
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            first = await self.call(client, "screenshot", vm=self.vm)
+            tile = await self.call(client, "screenshot", vm=self.vm, crop=dict(x=1, y=0, width=1, height=1))
+            self.assertNotIn("runRef", tile["metadata"])
+            self.assertNotIn("fixture-run", json.dumps(tile))
+            click = dict(vm=self.vm, frameId=tile["metadata"]["frameId"], action="click", x=0, y=0)
+            await self.call(client, "pointer_pixel", error=True, **dict(click, frameId=first["metadata"]["frameId"]))
+            await self.call(client, "pointer_pixel", error=True, **dict(click, x=1))
+            self.assertEqual(self.fixture.commands, [])
+            await self.call(client, "pointer_pixel", **click)
+            payload = self.fixture.commands[0].split()[2]
+            self.assertEqual(base64.b64decode(payload), b"click:2x1/24576x16384")
+            (self.fixture.library / self.vm / "state").write_text(json.dumps({"token": "new-run"}))
+            refused = await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertIn("run changed", refused["error"])
+            log_path = self.fixture.library / self.vm / "logs/hvf/run.log"
+            with log_path.open("a") as log:
+                log.write("BVAGENT re-")
+            fresh = await self.call(client, "screenshot", vm=self.vm)
+            click["frameId"] = fresh["metadata"]["frameId"]
+            with log_path.open("a") as log:
+                print("READY BRIDGEVM", file=log)
+            refused = await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertIn("restarted", refused["error"])
+            self.assertEqual(len(self.fixture.commands), 1)
+            fresh = await self.call(client, "screenshot", vm=self.vm)
+            click["frameId"] = fresh["metadata"]["frameId"]
+            reply = vmctl_fixture.reply
+            with patch.object(vmctl_fixture, "reply", lambda command: (reply(command)[0], "no receipt")):
+                await self.call(client, "pointer_pixel", error=True, **click)
+            again = await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertIn("new screenshot", again["error"])
+            self.assertEqual(len(self.fixture.commands), 2)
+
+    async def test_capture_and_pixel_click_cannot_overtake_each_other(self):
+        # Hold a second capture inside its inspect call. An older frame must not be
+        # actionable while it runs, and a second capture must not overtake it.
+        root = self.fixture.bridgevm.parent
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            first = await self.call(client, "screenshot", vm=self.vm)
+            script = self.fixture.bridgevm.read_text()
+            self.fixture.bridgevm.write_text(script.replace(
+                '    if command in ("list", "inspect"):', '''    if command == "inspect" and not (root / "held").exists():
+        import time
+        (root / "held").touch()
+        for _ in range(250):
+            if (root / "release").exists(): break
+            time.sleep(.02)
+    if command in ("list", "inspect"):'''))
+            pending = asyncio.create_task(self.call(client, "screenshot", vm=self.vm))
+            try:
+                async with asyncio.timeout(5):
+                    while not (root / "held").exists():
+                        await asyncio.sleep(.02)
+                await self.call(client, "status", vm=self.vm)
+                await self.call(client, "pointer_pixel", vm=self.vm, error=True, action="click",
+                                frameId=first["metadata"]["frameId"], x=0, y=0)
+                await self.call(client, "screenshot", vm=self.vm, error=True)
+            finally:
+                (root / "release").touch()
+                await pending
+            self.assertEqual(self.fixture.commands, [])
+
+    async def test_restart_after_pixel_dispatch_cannot_confirm_insertion(self):
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            capture = await self.call(client, "screenshot", vm=self.vm)
+            click = dict(vm=self.vm, frameId=capture["metadata"]["frameId"], action="click", x=0, y=0)
+            original = vmctl_fixture.reply
+
+            def restart(command):
+                with (self.fixture.library / self.vm / "logs/hvf/run.log").open("a") as log:
+                    print("BVAGENT re-READY guest", file=log)
+                return original(command)
+
+            with patch.object(vmctl_fixture, "reply", restart):
+                result = await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertIn("restarted", result["error"])
+            await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertEqual(len(self.fixture.commands), 1)
+
     async def test_network_requires_its_own_permission_and_matching_boolean(self):
         async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "lifecycle") as client:
             await self.call(client, "set_network", vm=self.vm, networkEnabled=True, error=True)

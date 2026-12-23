@@ -12,8 +12,8 @@ class CropError(ValueError):
     """Safe CLI diagnostic for a rectangle outside the published frame."""
 
 
-def capture(source, timeout=5, *, crop=None):
-    """Return PNG and metadata for a full frame or (x, y, width, height) from its top left."""
+def _headers(source, timeout):
+    """Yield validated headers at the pixel offset. Recheck the sequence after using each one."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         source.seek(24)
@@ -37,6 +37,25 @@ def capture(source, timeout=5, *, crop=None):
             raise ValueError("Expected a version-1 XRGB8888 2D framebuffer.")
         if not (0 < width <= 16384 and 0 < height <= 16384 and width * 4 <= stride <= 65536 and stride * height <= 256 * 1024 * 1024):
             raise ValueError("Invalid framebuffer geometry.")
+        yield width, height, stride, sequence, sequence_bytes
+
+
+def dimensions(source, timeout=5):
+    """Check a full publication without reading its pixels. A stable size doesn't imply freshness."""
+    for width, height, stride, _, sequence_bytes in _headers(source, timeout):
+        size = source.seek(0, 2)
+        source.seek(24)
+        if source.read(8) != sequence_bytes:
+            continue
+        if size < 64 + stride * height:
+            raise ValueError("Incomplete framebuffer pixels.")
+        return width, height
+    raise ValueError("Framebuffer stayed busy; could not check dimensions.")
+
+
+def capture(source, timeout=5, *, crop=None):
+    """Return PNG and metadata for a full frame or (x, y, width, height) from its top left."""
+    for width, height, stride, sequence, sequence_bytes in _headers(source, timeout):
         metadata = {"sequence": sequence, "scope": "last-published-2d-frame"}
         if crop is None:
             pixels = source.read(stride * height)

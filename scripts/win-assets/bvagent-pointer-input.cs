@@ -9,17 +9,33 @@ namespace BridgeVM {
             return BuildPointer(command, null);
         }
 
+        // A screenshot place is legal only on a whole, unmodified move or click. Keep it out of the
+        // recursive parser for 2/, scroll and modifiers. InsertPointer rebuilds just before sending.
+        public static Func<int[]> PrimaryScreen = SecondDisplay.CurrentPrimary;
+        private static Input[] BuildPointer(string command, List<string> actions) {
+            if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
+            if (command.IndexOf('/') < 0) return BuildAction(command, actions);
+            Match frame = Regex.Match(command, @"\A(move|click|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
+            if (!frame.Success) return BuildAction(command, actions);
+            Input[] inputs = BuildAction(frame.Groups[1].Value + ":" + frame.Groups[4].Value, actions);
+            int width = Int32.Parse(frame.Groups[2].Value, CultureInfo.InvariantCulture);
+            int height = Int32.Parse(frame.Groups[3].Value, CultureInfo.InvariantCulture);
+            int[] screen = PrimaryScreen();
+            if (screen == null || screen[0] != 1 || screen[1] != width || screen[2] != height)
+                throw new ArgumentException("pointer-input-display");
+            return inputs;
+        }
+
         // `actions`: the key actions held now (HeldActions, bvagent-key-input.cs). A modifier one of them needs is
         // pressed again after the pointer events instead of released, as a key's `up:` does, so Ctrl-scrolling keeps
         // a held Ctrl+Left's Ctrl down and the action keeps its event count.
-        private static Input[] BuildPointer(string command, List<string> actions) {
-            if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
+        private static Input[] BuildAction(string command, List<string> actions) {
             // `2/` in front of the place (press:2/<x>x<y>, scroll:1@2/<x>x<y>): on the second display.
             Match second = Regex.Match(command, @"\A[a-z]+:([-0-9,]+@)?(2/)[0-9]+x");
             if (second.Success) {
                 int[] at = SecondPlace();
                 if (at == null) throw new ArgumentException("pointer-input-display");
-                return OnDisplay(BuildPointer(command.Remove(second.Groups[2].Index, 2), actions), at);
+                return OnDisplay(BuildAction(command.Remove(second.Groups[2].Index, 2), actions), at);
             }
             string[] fields = command.Split(':');
             if (fields.Length == 3) {
@@ -37,7 +53,7 @@ namespace BridgeVM {
                 if (held.Count == 0) throw new ArgumentException("pointer-input-modifiers");
                 List<Input> inputs = new List<Input>();
                 foreach (ushort key in held) inputs.Add(KeyEvent(key, false, key == 0x5B));
-                inputs.AddRange(BuildPointer(fields[0] + ":" + fields[1]));
+                inputs.AddRange(BuildAction(fields[0] + ":" + fields[1], null));
                 List<ushort> kept = HeldModifiers(actions, null);
                 for (int i = held.Count - 1; i >= 0; i--) inputs.Add(KeyEvent(held[i], !kept.Contains(held[i]), held[i] == 0x5B));
                 return inputs.ToArray();
@@ -52,7 +68,7 @@ namespace BridgeVM {
                     !Int32.TryParse(parts[0], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out ticks) ||
                     ticks < (scroll ? -128 : -127) || ticks > 127) throw new ArgumentException("pointer-input-wheel");
                 Input wheel = Wheel(0x0800, ticks * 120);
-                return scroll ? new Input[] { BuildPointer("move:" + parts[1])[0], wheel } : new Input[] { wheel };
+                return scroll ? new Input[] { BuildAction("move:" + parts[1], null)[0], wheel } : new Input[] { wheel };
             }
             if (fields[0] == "scrollunits") {
                 // Raw signed wheel units (WHEEL_DELTA 120 = one notch): vertical > 0 scrolls up, horizontal > 0 right.
@@ -63,7 +79,7 @@ namespace BridgeVM {
                     !Int32.TryParse(units.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out horizontal) ||
                     vertical < -1200 || vertical > 1200 || horizontal < -1200 || horizontal > 1200 ||
                     (vertical == 0 && horizontal == 0)) throw new ArgumentException("pointer-input-scroll-units");
-                Input move = BuildPointer("move:" + units.Groups[3].Value)[0];
+                Input move = BuildAction("move:" + units.Groups[3].Value, null)[0];
                 if (horizontal == 0) return new Input[] { move, Wheel(0x0800, vertical) };
                 if (vertical == 0) return new Input[] { move, Wheel(0x1000, horizontal) };
                 return new Input[] { move, Wheel(0x0800, vertical), Wheel(0x1000, horizontal) };
@@ -186,6 +202,15 @@ namespace BridgeVM {
             }
             found = Environment.TickCount;
             return name;
+        }
+        // QDC_ONLY_ACTIVE_PATHS: space for one active path and its source and target modes. A second
+        // output (even a clone) won't fit. EnumDisplaySettingsW(null, ENUM_CURRENT_SETTINGS) gives
+        // primary pixels, not DPI-scaled bounds or the virtual desktop. Never use Name()'s cache here.
+        public static int[] CurrentPrimary() {
+            int paths = 1, modes = 2;
+            if (QueryDisplayConfig(2, ref paths, new byte[72], ref modes, new byte[128], IntPtr.Zero) != 0) return null;
+            byte[] mode = Mode(null, -1);
+            return new int[] { paths, Side(mode, 172), Side(mode, 176) };
         }
         public static int[] Place() {
             string device = Name();
