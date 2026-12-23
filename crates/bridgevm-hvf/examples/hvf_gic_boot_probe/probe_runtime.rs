@@ -530,6 +530,7 @@ unsafe fn run_boots(
     let ramfb_display = RamfbDisplayThread::start(&platform, ram, ram_size);
     // Runs a 3D device's control queue off the kicking vCPU; same lifetime.
     let gpu_queue = GpuQueueThread::start(&platform, ram, ram_size);
+    let _membership = crate::frame_workgroup::join();
     // The threaded renderer forwarded retired fences: the queue thread
     // delivers their parked responses at once (or, without it, vCPU0's drain).
     let _ = bridgevm_hvf::virtio_gpu_3d::FENCE_DONE_HOOK.set(gpu_queue.fence_done_hook(vcpu));

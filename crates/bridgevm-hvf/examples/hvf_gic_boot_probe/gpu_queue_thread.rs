@@ -145,7 +145,7 @@ impl GpuQueueThread {
             }
         );
         let _ = KICK.set(Arc::clone(&wake));
-        // Before the queue thread starts: it joins the group in raise_vcpu_qos.
+        // Publish the group before the queue thread and vCPUs join it.
         crate::frame_workgroup::start(bridgevm_hvf::virtio_gpu::display_refresh_hz());
         let (ram, owner) = (ram as usize, Arc::clone(platform));
         Self::spawn(wake, move || ProbePort {
@@ -171,6 +171,7 @@ impl GpuQueueThread {
             .spawn(move || {
                 thread_wake.register_current_thread();
                 raise_vcpu_qos();
+                let _membership = crate::frame_workgroup::join();
                 run(port(), &thread_wake, &thread_shared);
             })
             .expect("spawn the virtio-gpu queue thread");
