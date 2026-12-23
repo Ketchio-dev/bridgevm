@@ -50,8 +50,8 @@ final class HvfEngineSession: ObservableObject {
     #endif
     /// Why Restart Now didn't restart: refused before the shutdown, or the start after it refused.
     @Published var displayDriverRestartNote: String?
-    @Published var graphics3DNoticeDismissedRun: UUID? // the run whose "no 3D in this run" notice was closed
-    @Published var graphics3DFellBack = false // the VMM could not start 3D and runs the standard display
+    @Published var graphics3DNoticeDismissedRun: UUID?
+    @Published var graphics3DStatus: HvfGraphics3DStatus = .requested
     var repoRoot: URL
     weak var library: LibraryModel?
     var workAdmission: LibraryWorkAdmission?
@@ -377,7 +377,7 @@ final class HvfEngineSession: ObservableObject {
         shareRootNotice.reset(missingFolder: config.missingShareFolder())
         portForwardNotice.reset()
         audioNotice.reset()
-        graphics3DFellBack = false
+        graphics3DStatus = .requested
         diskSyncNotice.reset()
         lowSpaceNotice.reset()
         dataDiskNotice = nil

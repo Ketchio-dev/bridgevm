@@ -25,6 +25,7 @@ struct LibraryDashboardDetail: View {
     @ObservedObject var model: ControlModel
     @ObservedObject var library: LibraryModel
     var runtimeState: LibraryDashboardRuntimeState? = nil
+    var ownedRunGraphics: HvfGraphics3DStatus?
     /// The failure the runtime controls already show in red under the buttons.
     var runtimeFailure: String? = nil
     @State private var showingAdvanced = false
@@ -190,11 +191,10 @@ struct LibraryDashboardDetail: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private var graphicsLabel: String? {
+    var graphicsLabel: String? {
         guard config.engineKind == .hvfEngine else { return nil }
-        let session = library.hvfRuntimeSessions.existingRecord(slug: config.slug)?.session
         return HvfGraphicsRuntimePresentation.classify(running: model.running,
-            ownedRun3D: session?.ownedRunExperimental3D, saved3D: config.experimental3DAllowed).label
+            ownedRun: ownedRunGraphics, saved3D: config.experimental3DAllowed).label
     }
 
     var statusText: String {

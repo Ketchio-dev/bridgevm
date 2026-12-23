@@ -495,6 +495,29 @@ pub(crate) fn advertised_capsets(
     .collect()
 }
 
+/// The Windows runner supplies DXMT's library path (vm_process_surfaces.rs).
+/// NPT_BACKEND alone is not a request: set_env_defaults sets it even for plain Venus.
+/// Neptune reports a fixed capset size even before a worker loads DXMT.
+pub(super) fn windows_renderer_status(
+    linux: bool,
+    dxmt_requested: bool,
+    capsets: &[CapsetInfo],
+) -> Result<Option<&'static str>, String> {
+    if linux || !dxmt_requested {
+        return Ok(None);
+    }
+    let has = |id| capsets.iter().any(|info| info.capset_id == id);
+    if has(VIRTIO_GPU_CAPSET_NEPTUNE) {
+        Ok(Some("virtio-gpu: D3D11 forwarding advertised"))
+    } else if has(VIRTIO_GPU_CAPSET_VENUS) {
+        Ok(Some(
+            "virtio-gpu: D3D11 forwarding not advertised; Vulkan only",
+        ))
+    } else {
+        Err("the renderer offers neither Direct3D 11 nor Vulkan".into())
+    }
+}
+
 pub(crate) fn linux_venus() -> bool {
     env::var("BRIDGEVM_LINUX_VENUS").as_deref() == Ok("1")
 }
@@ -754,6 +777,10 @@ impl VenusBackend {
             .get_or_init(|| init_renderer(shared.clone(), protocol))
             .clone()?;
         let capsets = advertised_capsets(neptune, renderer_cap_set);
+        let dxmt_requested = env::var_os("NPT_D3D11_LIBRARY_PATH").is_some_and(|p| !p.is_empty());
+        if let Some(status) = windows_renderer_status(linux_venus(), dxmt_requested, &capsets)? {
+            eprintln!("{status}");
+        }
         if crate::virtio_gpu_trace::venus_start_trace_enabled() {
             println!("venus-start: advertised capsets {capsets:?}");
         }

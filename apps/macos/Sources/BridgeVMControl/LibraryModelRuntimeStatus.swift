@@ -9,7 +9,8 @@ extension LibraryModel {
         return try records.map { record in
             let accepted = try record.sourceConfig.map { try NativeRuntimeConfigurationIdentity.digest(config: $0) }
             // This app's own run says what it started with: without the 3D stack a 3D VM starts in 2D.
-            let threeD = record.session.ownedRunExperimental3D ?? record.sourceConfig.map { $0.experimental3DAllowed == true }
+            let run = record.session.ownedRunGraphics
+            let threeD = run.map { $0 != .standard } ?? record.sourceConfig.map { $0.experimental3DAllowed == true }
             let graphics = threeD.map { $0 ? NativeRuntimeSessionObservation.GraphicsMode.experimental3D : .basic3DOff }
             let match: NativeRuntimeSessionObservation.ConfigurationMatch
             if let accepted, let requestedConfigurationIdentity {
@@ -17,6 +18,13 @@ extension LibraryModel {
             } else { match = .unknown }
             let session = record.session
             var status = session.runtimeObservation().nativeStatus(acceptedDigest: accepted, match: match, acceptedGraphics: graphics)
+            if status.graphicsMode == .experimental3D {
+                switch run {
+                case .d3d11Advertised: status.d3d11ForwardingAdvertised = true
+                case .vulkanOnly: status.d3d11ForwardingAdvertised = false
+                default: break
+                }
+            }
             if session.hasPendingRuntimeStart { status.pendingStart = true }
             if status.ownership == .owned || status.ownership == .attachedObservation {
                 status.guestServiceStarted = session.serviceStarted

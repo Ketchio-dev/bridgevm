@@ -66,12 +66,13 @@ extension HvfEngineSession {
             guestBootChanged() // a pending Restart or Reset is done; an open confirmation is stale
             if case .connected = connectionState { connectionState = .booting }
             ownedController?.guestServiceLost()
-            // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again and says only what fails.
+            // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again.
             if recreated {
                 disc = nil
                 audioNotice.reset()
                 portForwardNotice.reset()
-                graphics3DFellBack = false
+                graphics3DStatus = .requested
+                graphics3DNoticeDismissedRun = nil
             }
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
             guestToolsMessage = HvfGuestTools.failed
@@ -102,8 +103,8 @@ extension HvfEngineSession {
             discReported(line)
         case let .unknown(line) where line.hasPrefix("HDA "):
             audioNotice.consume(line)
-        case let .unknown(line) where line.hasPrefix(HvfGraphics3DStack.fallbackPrefix):
-            graphics3DFellBack = true
+        case let .unknown(line) where line.hasPrefix("virtio-gpu: "):
+            if let status = graphics3DStatus.reported(line) { graphics3DStatus = status }
         case let .unknown(line) where line.hasPrefix("BVSTORAGE "):
             storageReported(line)
         case let .unknown(line) where line.hasPrefix(HvfGuestLinks.linePrefix):
