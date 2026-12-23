@@ -20,12 +20,13 @@ if [[ $* == 'vulkaninfo --summary' ]]; then
     printf 'GPU0:\n deviceType = PHYSICAL_DEVICE_TYPE_%s\n deviceName = %s\n driverID = DRIVER_ID_%s\n' "$type" "$name" "$driver"
     exit 0
 fi
-[[ $* == 'vkcube --wsi wayland --gpu_number 0 --c 24' && $WAYLAND_DEBUG == client ]]
+[[ $* == 'vkcube --wsi wayland --gpu_number 0 --c 180' && $WAYLAND_DEBUG == client ]]
+[[ $MESA_VK_WSI_DEBUG == sw,noshm ]]
 [[ $sample != software ]] || name='llvmpipe (LLVM)'
 echo "Selected GPU 0: $name, type: IntegratedGpu, apiVersion: 1" >&2
-for ((i=0; i<24; i++)); do
+for ((i=0; i<180; i++)); do
     buffer=$((10 + i % 3))
-    if [[ $sample != early-close || $i -lt 23 ]]; then
+    if [[ $sample != early-close || $i -lt 179 ]]; then
         echo "[00:00:00.000001] {mesa}  -> wl_surface#4.attach(wl_buffer#$buffer, 0, 0)"
     fi
     echo ' -> wl_surface#4.commit()'
@@ -38,7 +39,7 @@ STUB
 chmod +x "$work/timeout"
 marker='Venus: vkcube Wayland scene OK'
 sample=ok bash "$scene" >"$work/out"
-grep -Fxq 'Venus: Wayland buffer commits=24 releases=24' "$work/out"
+grep -Fxq 'Venus: Wayland buffer commits=180 releases=180' "$work/out"
 grep -Fxq "$marker" "$work/out"
 for bad in wrong-driver cpu software early-close unrelated-release timeout; do
     if sample=$bad bash "$scene" >"$work/out" 2>&1 || grep -Fxq "$marker" "$work/out"; then

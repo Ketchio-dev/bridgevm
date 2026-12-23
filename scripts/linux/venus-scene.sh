@@ -33,8 +33,11 @@ if ! gpu=$(awk '
 fi
 
 echo "Venus: GPU 0 DRIVER_ID_MESA_VENUS: $gpu"
-frames=24
-WAYLAND_DEBUG=client timeout -k 2 45 vkcube --wsi wayland --gpu_number 0 --c "$frames" \
+# The Mac CGL renderer cannot import the client's dma-buf into GNOME's
+# VirGL context. Keep Vulkan on Venus, but present via a CPU copy to wl_shm.
+# Give the host scanout sampler time to see more than one orientation.
+frames=180
+MESA_VK_WSI_DEBUG=sw,noshm WAYLAND_DEBUG=client timeout -k 2 45 vkcube --wsi wayland --gpu_number 0 --c "$frames" \
         >"$work/cube" 2>&1 || {
     status=$?
     echo "Wayland vkcube failed (status $status)" >&2
