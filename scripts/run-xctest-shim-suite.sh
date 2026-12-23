@@ -28,6 +28,18 @@ suite() {
         echo "COMPILED: $name (tests not run)"
         return
     fi
+    # The linked shim and its debug helpers don't use SwiftPM's release products.
+    # Join both here, before the next SwiftPM invocation in the app-suite job.
+    local release_pid='' failed=0
+    if [[ "$name" == BridgeVMControl && "${BV_XCTEST_BUILD_RELEASE:-0}" == 1 ]]; then
+        swift build --package-path "$ROOT/apps/macos" -c release > "$WORK/release.log" 2>&1 &
+        release_pid=$!
+    fi
     BV_SHIM_RESOURCES="$ROOT/apps/macos/Sources/BridgeVMControl/Resources" \
-        "$WORK/run-$name"
+        "$WORK/run-$name" || failed=1
+    if [[ -n "$release_pid" ]]; then
+        wait "$release_pid" || failed=1
+        cat "$WORK/release.log"
+    fi
+    return "$failed"
 }
