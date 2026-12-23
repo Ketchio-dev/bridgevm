@@ -456,10 +456,12 @@ class VmBenchContract(unittest.TestCase):
         engine = CleanShutdown()
         engine.run = mock.Mock(return_value=(0, "BVBENCH process-spawn 400.0 proc/s"))
         engine.request_shutdown = mock.Mock(side_effect=BrokenPipeError("control channel closed"))
+        engine.proc.wait.return_value = -signal.SIGKILL
         with mock.patch.dict(BOOT_ARGS, skip_suite=False, only="process-spawn"):
             record = self.boot(engine)
         self.assertEqual(record["bench"], {"process-spawn": 400.0})
         self.killpg.assert_called_once_with(4242, signal.SIGKILL)
+        self.assertEqual(record["process_status"], -signal.SIGKILL)
         self.assertEqual(record["invalid"], "boot: BrokenPipeError: control channel closed")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "results.json"
@@ -490,6 +492,14 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(result["samples"], {"process-spawn": [42.0]})
         self.assertEqual(result["invalid"], ["boot 3: shutdown: the VMM still ran 240 s after the request"])
 
+    def test_a_failed_start_does_not_inherit_the_previous_boot_exit(self):
+        engine = CleanShutdown()
+        engine.proc = mock.Mock(returncode=0, **{"poll.return_value": 0})
+        engine.start = mock.Mock(side_effect=OSError("no runner"))
+        result = self.boot(engine)
+        self.assertEqual(result["invalid"], "boot: OSError: no runner")
+        self.assertNotIn("process_status", result)
+
     def test_a_runner_that_fails_during_shutdown_does_not_supply_scores(self):
         class Runner(vm_bench.Engine):
             vmm_pid = None
@@ -506,6 +516,7 @@ class VmBenchContract(unittest.TestCase):
                 engine.proc = proc
                 record = dict(boot=1, errors=[], bench={"process-spawn": 42.0})
                 vm_bench.shutdown_boot(engine, record)
+                self.assertEqual(record["process_status"], status)
                 self.assertEqual(record["clean_exit"], status == 0)
                 self.assertEqual("shutdown_ms" in record, status == 0)
                 if status != 0:

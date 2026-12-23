@@ -32,7 +32,7 @@ impl Args for AppArgs {
             .mut_subcommands(|verb| verb.arg(library.clone()))
             .arg(library)
             .arg(json)
-            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -211,6 +211,14 @@ pub(crate) enum AppCommand {
     #[command(flatten)]
     Query(AppQueryCommand), #[command(about = "Diagnose native app discovery and CLI protocol compatibility without opening the app.")] Doctor,
     #[command(about = "Create a Windows VM in your library, ready to install; does not install or start it.", after_help = include_str!("app_windows_setup_help.txt"))] CreateWindows(AppCreateWindowsArgs),
+    /// Save CPU count and memory together for a shut-down Windows VM. Requires the app open.
+    SetResources {
+        id: String,
+        #[arg(long)]
+        cpus: u32,
+        #[arg(long)]
+        memory_mib: u32,
+    },
     #[command(about = "Start a VM and wait until BridgeVM confirms it started.")] Start { id: String },
     #[command(about = "Request Pause for a VM this app started.")] Pause { id: String },
     #[command(about = "Request Resume for a VM this app started.")] Resume { id: String },

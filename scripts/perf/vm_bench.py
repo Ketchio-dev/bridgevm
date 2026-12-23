@@ -698,8 +698,12 @@ def nat_stats(log: bytes) -> dict | None:
 
 def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
     record = {"boot": int(boot_dir.name.split("-")[1]), "loadavg_start": os.getloadavg(), "bench": {}, "errors": []}
+    # The same engine object is reused across boots. A failed launch may leave
+    # the previous process attached, or a new one waiting for its agent socket.
+    previous = getattr(engine, "proc", None)
     try:
         engine.start(boot_dir)
+        previous = None
         record.update(engine.wait_ready(time.monotonic() + args.ready_timeout))
         try:
             if args.guest_dns_block:
@@ -818,9 +822,11 @@ def one_boot(engine: Engine, boot_dir: Path, args) -> dict:
         reason = f"boot: {type(error).__name__}: {error}"
         record["errors"].append(reason)
         record.setdefault("invalid", reason)
-        if getattr(engine, "proc", None) is not None and engine.proc.poll() is None:
-            os.killpg(engine.proc.pid, signal.SIGKILL)
-            engine.proc.wait()
+        proc = getattr(engine, "proc", None)
+        if proc is not None and proc is not previous:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            record["process_status"] = proc.wait()
         if not isinstance(error, Exception):  # SIGTERM (SystemExit) or Ctrl-C ends the campaign
             raise
     record["loadavg_end"] = os.getloadavg()
@@ -842,7 +848,9 @@ def shutdown_boot(engine: Engine, record: dict) -> None:
         record.setdefault("invalid", reason)
     elapsed_ms = round((time.monotonic() - stop_started) * 1000)
     exited = engine.stop(time.monotonic() + SHUTDOWN_TIMEOUT_S)
+    # QEMU itself or BridgeVM's launcher, not the guest command's exit code.
     status = engine.proc.returncode
+    record["process_status"] = status
     record["clean_exit"] = off and exited and status == 0
     if record["clean_exit"]:
         record["shutdown_ms"] = elapsed_ms

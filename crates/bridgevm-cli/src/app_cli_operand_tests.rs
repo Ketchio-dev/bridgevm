@@ -89,6 +89,44 @@ fn option_like_path_text_and_a_verb_as_id_are_forwarded_unchanged() {
 }
 
 #[test]
+fn resources_require_both_values_for_one_exact_id() {
+    let verb = ["bridgevm", "app", "set-resources"];
+    let values = ["--cpus", "3", "--memory-mib", "4096"];
+    let args = [
+        &verb[..],
+        &["개발-vm"],
+        &values,
+        &["--library", "/VM library", "--json"],
+    ]
+    .concat();
+    assert_eq!(
+        forwarded(&args).unwrap(),
+        [
+            "--cli",
+            "set-resources",
+            "개발-vm",
+            "--cpus",
+            "3",
+            "--memory-mib",
+            "4096",
+            "--library",
+            "/VM library",
+            "--json"
+        ]
+        .map(OsString::from)
+    );
+    assert_rejected(&[&verb[..], &values, &["--", "--help"]].concat());
+    for incomplete in [&values[..2], &values[2..]] {
+        assert_eq!(
+            forwarded(&[&verb[..], &["vm"], incomplete].concat())
+                .unwrap_err()
+                .exit_code(),
+            2
+        );
+    }
+}
+
+#[test]
 fn stop_after_separator_rejects_help_instead_of_forwarding_it() {
     assert_rejected(&["bridgevm", "app", "stop", "--", "--help"]);
 }
