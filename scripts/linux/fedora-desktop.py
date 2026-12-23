@@ -94,7 +94,7 @@ def cube_pose(width, height, pixels):
             elif r < 55 and 25 < g < 110 and 0 < b - g < 29 and g - r >= 20:
                 logo.add((i, j))
     if background >= 32 and faces >= 32 and len(logo) >= 12:
-        return logo
+        return frozenset(logo)
     return None
 
 
@@ -103,7 +103,7 @@ def watch(path, log, command):
     # or shutdown replaces it. Never append diagnostics to the probe report.
     matched, detail = False, "no virtio-gpu frame exported"
     scene = command[0] == "--scene"
-    first_pose = None
+    poses = set()
     motion = 0
     # More than a cursor or a few antialiased edges changing color.
     required_motion = 24 if scene else 0
@@ -119,10 +119,12 @@ def watch(path, log, command):
                     if frame and not matched:
                         matched, detail = sample(*frame)
                     elif frame and (pose := cube_pose(*frame)) is not None:
-                        if first_pose is None:
-                            first_pose = pose
-                        else:
-                            motion = max(motion, len(first_pose ^ pose))
+                        # Two views can differ more from each other than from
+                        # the first. Count changes in one pair, not across frames.
+                        if pose not in poses:
+                            for previous in poses:
+                                motion = max(motion, len(previous ^ pose))
+                            poses.add(pose)
             if exited:
                 break
             time.sleep(0.1 if scene else 0.25)
