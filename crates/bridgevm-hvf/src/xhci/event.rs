@@ -16,6 +16,7 @@ const ERDP_EHB: u32 = 1 << 3;
 pub(super) const IMAN_INTERRUPT_ENABLE: u32 = 1 << 1;
 const PORT_STATUS_CHANGE_EVENT_PORT_ID: u64 = 1 << 24;
 const TRB_TYPE_PORT_STATUS_CHANGE_EVENT: u32 = 34;
+const COMPLETION_CODE_SUCCESS: u32 = 1;
 const TRB_TYPE_TRANSFER_EVENT: u32 = 32;
 const TRB_TYPE_COMMAND_COMPLETION_EVENT: u32 = 33;
 const TRB_TYPE_SHIFT: u32 = 10;
@@ -163,7 +164,8 @@ impl XhciController {
         let posted = self.post_event(
             mem,
             PORT_STATUS_CHANGE_EVENT_PORT_ID,
-            0,
+            // Always Success (xHCI 6.4.2.3); Linux warns about anything else.
+            COMPLETION_CODE_SUCCESS << 24,
             TRB_TYPE_PORT_STATUS_CHANGE_EVENT << 10,
         );
         if posted {

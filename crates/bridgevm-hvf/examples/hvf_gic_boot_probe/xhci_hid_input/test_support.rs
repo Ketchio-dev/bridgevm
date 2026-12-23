@@ -147,7 +147,7 @@ pub(crate) fn configure_dci3_interrupt_in_over_bar0(
                 read_u64(mem, EVENT_RING),
                 PORT_STATUS_CHANGE_EVENT_PARAMETER
             );
-            assert_eq!(read_u32(mem, EVENT_RING + 8), 0);
+            assert_eq!(read_u32(mem, EVENT_RING + 8), 1 << 24);
             assert_eq!(first_event_control & 1, 1);
             1
         } else {
@@ -194,7 +194,7 @@ pub(crate) fn configure_dci3_and_dci5_interrupt_in_over_bar0(
                 read_u64(mem, EVENT_RING),
                 PORT_STATUS_CHANGE_EVENT_PARAMETER
             );
-            assert_eq!(read_u32(mem, EVENT_RING + 8), 0);
+            assert_eq!(read_u32(mem, EVENT_RING + 8), 1 << 24);
             assert_eq!(first_event_control & 1, 1);
             1
         } else {

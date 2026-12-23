@@ -185,7 +185,10 @@ impl Linux {
         let residual = status & 0xff_ffff;
         match ((control >> 10) & 0x3f, (control >> 16) & 0x1f) {
             (33, _) => self.command_done = Some((parameter, code, control >> 24)),
-            (34, _) => self.port_changes += 1,
+            (34, _) => {
+                assert_eq!(code, SUCCESS, "xHC returned failed port status event");
+                self.port_changes += 1;
+            }
             (32, 1) => {
                 let transfer = &mut self.control;
                 if parameter == transfer.data && code == SHORT_PACKET {

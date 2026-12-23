@@ -53,7 +53,7 @@ fn acked_connected_port_hcrst_reannounces_fresh_connect_change_event() {
 
     // Then: the fresh connect-change PSC lands once the new event ring is usable.
     assert_eq!(mem.read_u64(EVENT_RING), 1 << 24);
-    assert_eq!(mem.read_u32(EVENT_RING + 8), 0);
+    assert_eq!(mem.read_u32(EVENT_RING + 8), 1 << 24);
     let control = mem.read_u32(EVENT_RING + 12);
     assert_eq!((control >> 10) & 0x3f, TRB_TYPE_PORT_STATUS_CHANGE_EVENT);
     assert_eq!(control & 1, 1);
@@ -177,7 +177,7 @@ fn port_reset_after_hcrst_posts_second_port_status_change_event() {
     let portsc = xhci.mmio_read(PORT_REG_BASE, 4) as u32;
     assert_eq!(portsc & (PORTSC_PED | PORTSC_PRC), PORTSC_PED | PORTSC_PRC);
     assert_eq!(mem.read_u64(EVENT_RING + TRB_SIZE), 1 << 24);
-    assert_eq!(mem.read_u32(EVENT_RING + TRB_SIZE + 8), 0);
+    assert_eq!(mem.read_u32(EVENT_RING + TRB_SIZE + 8), 1 << 24);
     let second_control = mem.read_u32(EVENT_RING + TRB_SIZE + 12);
     assert_eq!(
         (second_control >> 10) & 0x3f,
