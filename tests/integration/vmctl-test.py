@@ -220,6 +220,102 @@ class GuestJSONTests(unittest.TestCase):
         self.assertEqual(value.pop("exitCode"), status)
         return value
 
+    @staticmethod
+    def app_row(name, app_id):
+        return "|".join(base64.b64encode(s.encode()).decode() for s in (name, app_id))
+
+    def test_apps_decodes_start_menu_rows_and_skips_unsafe_or_duplicate_entries(self):
+        app_id = r"{6D809377-6AF0-444B-8957-A3773F02200E}\한글\Notepad++.exe"
+        rows = [self.app_row("  한\x1b글\u202e🙂  ", app_id), self.app_row("duplicate", app_id.upper()),
+                "%%%|QUJD", "/w==|QUJD", self.app_row("x" * 257, "Other"),
+                self.app_row("Bad ID", r"C:\private\bad.exe"), self.app_row("Bad ID", r"..\bad.exe")]
+        with patch.object(vmctl, "Guest") as guest:
+            run = guest.return_value.run
+            run.side_effect = [(0, "\r\n".join(rows)), (0, "")]
+            result = self.result(["apps", "work"])
+            self.assertEqual(result["apps"], [{"id": app_id, "name": "한글🙂"}])
+            self.assertNotIn("private", str(result))
+            self.assertEqual(self.result(["apps", "work"])["apps"], [])
+            questions = [call.args[0] for call in run.call_args_list]
+            self.assertEqual(len(set(questions)), 2)
+            for question in questions:
+                self.assertRegex(question, r"^STARTAPPS [0-9a-f-]{36}$")
+
+    def test_launch_requires_an_exact_fresh_app_id_and_an_explicit_receipt(self):
+        app_id = "Vendor.Calculator_123!App"
+        row = self.app_row("Calculator", app_id)
+        for supplied, listing, reply, status in [
+            (app_id, (0, row), (0, "BVSTARTAPP ok\r\n"), 0),
+            ("Calculator", (0, row), None, 1), (app_id.lower(), (0, row), None, 1),
+            (app_id, (0, ""), None, 1), (app_id, (7, "private"), None, 7),
+            (app_id, (0, "<base64 decode error: private>"), None, 1),
+            ("../private", (0, self.app_row("Unsafe", "../private")), None, 1),
+            (app_id, (0, row), (0, "BVSTARTAPP ok\nprivate"), 1),
+            (app_id, (0, row), (9, "BVSTARTAPP ok"), 9),
+            (app_id, (0, row), vmctl.ControlError("Timed out; not retried."), 1),
+        ]:
+            with self.subTest(supplied=supplied, reply=reply), patch.object(vmctl, "Guest") as guest, \
+                    patch.object(vmctl.uuid, "uuid4", return_value="req"):
+                run = guest.return_value.run
+                run.side_effect = [listing, reply]
+                result = self.result(["launch-app", "work", supplied], status)
+                guest.assert_called_once()
+                expected = ["STARTAPPS req"]
+                if reply is not None:
+                    expected.append("STARTAPP " + base64.b64encode(app_id.encode()).decode())
+                self.assertEqual([call.args[0] for call in run.call_args_list], expected)
+                if status:
+                    self.assertNotIn("requested", result)
+                    self.assertNotIn("private", str(result))
+                    self.assertTrue(result["error"])
+                else:
+                    self.assertIs(result["requested"], True)
+                    self.assertEqual(result["output"], "Windows app launch requested.")
+
+    def test_launch_uses_only_its_own_list_and_checks_the_run_before_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            log, ctl = bundle / "logs/hvf/run.log", bundle / "metadata/hvf.ctl"
+            ctl.touch()
+            row = self.app_row("Calculator", "Vendor.App")
+            launch = "STARTAPP " + base64.b64encode(b"Vendor.App").decode()
+            identity = ("app", "run", os.getpid())
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+
+            def reply(_):
+                with log.open("a") as out:
+                    if ctl.read_text().endswith(launch + "\n"):
+                        out.write(f"BVAGENT CMD {launch} exit=1\n| BVSTARTAPP refused\nBVAGENT END {launch}\n")
+                    else:
+                        out.write("BVAGENT CMD STARTAPPS other exit=0\n| \nBVAGENT END STARTAPPS other\n"
+                                  f"BVAGENT CMD STARTAPPS req exit=0\n| {row}\nBVAGENT END STARTAPPS req\n"
+                                  f"BVAGENT CMD {launch} exit=0\n| BVSTARTAPP ok\nBVAGENT END {launch}\n")
+
+            for changed in (True, False):
+                log.write_text("")
+                ctl.write_text("")
+                # The run changes after the inventory reply, immediately before the second write.
+                checks = [identity] * 4 + ([("app", "other", os.getpid())] if changed else [identity] * 2)
+                with self.subTest(changed=changed), patch.object(vmctl, "native", return_value=inventory), \
+                        patch.object(vmctl.time, "sleep", side_effect=reply), patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                        patch.object(vmctl.Guest, "current", side_effect=checks):
+                    result = self.result(["launch-app", "work", "Vendor.App"], 1)
+                    self.assertIn("run changed" if changed else "launch request", result["error"])
+                    self.assertEqual(ctl.read_text(), "STARTAPPS req\n" + ("" if changed else launch + "\n"))
+
+    def test_apps_text_lists_ids_but_does_not_print_private_errors(self):
+        with patch.object(vmctl, "Guest") as guest, patch("sys.stdout", new=io.StringIO()) as out, \
+                patch("sys.stderr", new=io.StringIO()) as err:
+            guest.return_value.run.side_effect = [(0, self.app_row("메모장", "Vendor.App")),
+                                                  OSError("/Users/private"), (1, r"C:\private")]
+            self.assertEqual(vmctl.main(["apps", "work"]), 0)
+            self.assertIn("Vendor.App\t메모장", out.getvalue())
+            self.assertEqual(vmctl.main(["apps", "work"]), 1)
+            self.assertEqual(vmctl.main(["apps", "work"]), 1)
+            self.assertNotIn("private", out.getvalue() + err.getvalue())
+
     def test_wait_uses_only_status_and_never_echoes_native_diagnostics(self):
         ready = WaitGuestTests().status(guestServiceStarted=True)
         paused = WaitGuestTests().status(guestServiceStarted=True, paused=True)

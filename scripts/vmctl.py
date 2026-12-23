@@ -13,12 +13,18 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 import uuid
 
 from vmctl_frame import capture
 
 
 NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "resume", "suspend", "stop")
+
+
+def private_diagnostics(options):
+    # App discovery and launch never expose paths or native diagnostics, even in text mode.
+    return getattr(options, "json", False) or getattr(options, "command", None) in ("apps", "launch-app")
 
 
 class ControlError(Exception):
@@ -36,7 +42,7 @@ def native(options, command, *operands, query=False, timeout=None):
         return subprocess.run(args, capture_output=False, text=True, check=False).returncode
     result = subprocess.run([*args, "--json"], capture_output=True, text=True, check=False, timeout=timeout)
     if result.returncode:
-        if getattr(options, "json", False):
+        if private_diagnostics(options):
             # Don't expose native diagnostics or run a second query for a machine-readable failure.
             raise ControlError(f"BridgeVM {command} failed. Check the VM ID and that BridgeVM is open.")
         # A failed --json query puts its sentence on stderr, or only JSON on stdout (status: the
@@ -54,7 +60,7 @@ def owned_session(options, *, timeout=None):
     value = native(options, "status", options.vm, query=True, timeout=timeout)
     sessions = [s for s in value["sessions"] if s["ownership"] == "owned"]
     if len(sessions) != 1 or sessions[0].get("configurationMatch") != "same":
-        if getattr(options, "json", False):
+        if private_diagnostics(options):
             raise ControlError("The VM isn't running in BridgeVM or its settings changed. Check its status.")
         raise ControlError(f"{options.vm} isn't running in BridgeVM, or runs with settings changed since "
                            f"it started. Start it with: vmctl.py start {options.vm}")
@@ -200,6 +206,62 @@ def powershell(script):
     return command
 
 
+def valid_app_id(value):
+    # Test-BvStartAppId in bvagent.ps1: registered IDs and known-folder paths, not shell arguments.
+    return (0 < len(value.encode("utf-16-le")) <= 2048 and value == value.strip(" \\")
+            and ".." not in value and "\\\\" not in value
+            and all(c in " ._+()[]{}~#@!\\-" or unicodedata.category(c)[0] in "LMN" for c in value))
+
+
+def start_apps(output):
+    # The agent sends at most 2,000 base64(name)|base64(AppID) rows in 512 KiB.
+    if len(output.encode("utf-8")) > 512 * 1024:
+        raise ControlError("Windows returned an oversized app list.")
+    apps, seen = [], set()
+    for row in output.splitlines():
+        if len(row) > 8192 or row.count("|") != 1:
+            continue
+        try:
+            name, app_id = (base64.b64decode(field, validate=True).decode("utf-8") for field in row.split("|"))
+        except ValueError:
+            continue
+        name = "".join(c for c in name if unicodedata.category(c) not in ("Cc", "Cf", "Cn", "Zl", "Zp")).strip()
+        if not name or len(name.encode("utf-16-le")) > 512 or not valid_app_id(app_id) or app_id.lower() in seen:
+            continue
+        seen.add(app_id.lower())
+        apps.append({"id": app_id, "name": name})
+        if len(apps) == 2000:
+            break
+    if not apps and output.strip():
+        raise ControlError("Windows returned an invalid app list. Check Guest Tools.")
+    return apps
+
+
+def app_command(guest, options):
+    deadline = time.monotonic() + options.timeout
+    code, output = guest.run("STARTAPPS " + str(uuid.uuid4()))
+    if code:
+        return report(options, code, error="Windows could not list Start menu apps. Check Guest Tools.")
+    apps = start_apps(output)
+    if options.command == "apps":
+        summary = f"Windows Start menu apps: {len(apps)}"
+        if not options.json:
+            summary += "".join(f"\n{app['id']}\t{app['name']}" for app in apps)
+        return report(options, 0, output=summary, apps=apps)
+
+    if not any(app["id"] == options.app_id for app in apps):
+        raise ControlError("Choose an exact app ID from the current Windows Start menu with vmctl.py apps.")
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ControlError("Timed out listing Windows apps. No launch was sent.")
+    # STARTAPP has no request ID. Send it once, only on the run that supplied the current list.
+    command = "STARTAPP " + base64.b64encode(options.app_id.encode()).decode()
+    code, output = guest.run(command, timeout=remaining)
+    if code or output.rstrip("\r\n") != "BVSTARTAPP ok":
+        return report(options, code or 1, error="Could not confirm the launch request. Check Windows before retrying.")
+    return report(options, 0, output="Windows app launch requested.", requested=True)
+
+
 def input_command(verb, value):
     return verb + " " + str(uuid.uuid4()) + " " + base64.b64encode(value.encode()).decode()
 
@@ -341,6 +403,9 @@ def parser():
 
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
+    guest_command("apps", help="List Windows Start menu apps and IDs")
+    guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
+        "app_id", metavar="APP_ID", help="Exact ID returned by apps")
     guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
     guest_command("key").add_argument("value", help="e.g. enter, ctrl+v, win+r")
     source = guest_command("text").add_mutually_exclusive_group(required=True)
@@ -352,12 +417,12 @@ def parser():
     return result
 
 
-def report(options, code, *, output=None, metadata=None, error=None):
+def report(options, code, *, output=None, metadata=None, error=None, **fields):
     """Print one guest result. Native commands keep their own output and status."""
     status = code if 0 <= code <= 255 else 1
     if options.json and options.command not in NATIVE_COMMANDS:
         result = dict(schema="bridgevm.vmctl.v1", command=options.command, vm=options.vm,
-                      ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error)
+                      ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error, **fields)
         print(json.dumps({key: value for key, value in result.items() if value is not None}))
     elif metadata is not None:
         print(json.dumps(dict(metadata, output=output)))
@@ -379,6 +444,8 @@ def main(argv=None):
         if options.command == "wait-guest":
             return wait_guest(options)
         guest = Guest(options)
+        if options.command in ("apps", "launch-app"):
+            return app_command(guest, options)
         if options.command == "text":
             code, output = send_text(guest, stdin_text() if options.stdin else options.value)
             return report(options, code, output=output)
@@ -421,7 +488,7 @@ def main(argv=None):
     except OPERATION_ERRORS as error:
         # System exceptions may contain paths, input bytes, or subprocess arguments. Only our own
         # diagnostics are safe to include as-is in the guest JSON envelope.
-        if not options.json or options.command in NATIVE_COMMANDS or isinstance(error, ControlError):
+        if not private_diagnostics(options) or options.command in NATIVE_COMMANDS or isinstance(error, ControlError):
             message = str(error)
         elif isinstance(error, FileExistsError) and options.command == "screenshot":
             message = "The screenshot file already exists. Choose a new path."
