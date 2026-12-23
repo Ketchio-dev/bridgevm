@@ -300,10 +300,6 @@ async def invoke(options, command, args):
                 if image.stat().st_size > 8 * 1024 * 1024:
                     return failure("The PNG exceeds 8 MiB. Request a smaller crop or capture locally with vmctl.")
                 return result(data, image.read_bytes())
-            if command == "text" and not data["ok"]:
-                progress = re.search(r"after (\d+) confirmed codepoints?", data.get("error") or data.get("output", ""))
-                if progress:
-                    data["confirmedCodepoints"] = int(progress[1])
             if len(data.get("output", "")) > 32768:
                 data["output"] = data["output"][:32768]
                 data["truncated"] = True

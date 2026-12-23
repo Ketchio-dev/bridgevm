@@ -420,10 +420,14 @@ def stdin_text():
         raise ControlError("Supply UTF-8 text on stdin.") from None
 
 
-def send_text(guest, text):
+def send_text(guest, text, *, progress=None):
     if not text or len(text.encode("utf-16-le")) > 131072:
         raise ControlError("Text must contain 1..65536 UTF-16 code units.")
     deadline = time.monotonic() + guest.options.timeout
+    # Count only complete, correlated receipts, never parse a guest diagnostic.
+    if progress is None:
+        progress = {}
+    progress["confirmedCodepoints"] = 0
 
     def request(value, confirmed, *, queued=False):
         remaining = deadline - time.monotonic()
@@ -462,6 +466,7 @@ def send_text(guest, text):
             units = len(chunk.encode("utf-16-le")) // 2
             if receipts == [["BVTEXT_DISPATCHED", request_id, str(units)]]:
                 offset = end
+                progress["confirmedCodepoints"] = end
             elif receipts == [["BVTEXT_UNSUPPORTED", request_id]]:
                 break  # Positively no text dispatched; retain the paced compatibility path.
             else:
@@ -476,6 +481,7 @@ def send_text(guest, text):
         event_count = len(char.encode("utf-16-le"))  # a press and release for each UTF-16 unit
         if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(event_count)]]:
             raise text_error("Invalid text insertion receipt", index)
+        progress["confirmedCodepoints"] = index + 1
     return 0, f"BVCLI_TEXT accepted_codepoints={len(text)} (guest input/window dispatch receipts)"
 
 
@@ -563,6 +569,7 @@ def report(options, code, *, output=None, metadata=None, error=None, **fields):
 
 def main(argv=None):
     options = parser().parse_args(argv)
+    progress = {}
     try:
         if not 0 < options.timeout <= 900:
             raise ControlError("--timeout must be between 0 and 900 seconds.")
@@ -595,8 +602,8 @@ def main(argv=None):
         if options.command == "input-capabilities":
             return input_capabilities(guest, options)
         if options.command == "text":
-            code, output = send_text(guest, stdin_text() if options.stdin else options.value)
-            return report(options, code, output=output)
+            code, output = send_text(guest, stdin_text() if options.stdin else options.value, progress=progress)
+            return report(options, code, output=output, **progress)
         if options.command == "screenshot":
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
                 png, metadata = capture(source, min(options.timeout, 5), crop=crop)
@@ -646,7 +653,7 @@ def main(argv=None):
             message = "BridgeVM did not respond. Check the VM before retrying."
         else:
             message = "Invalid input or BridgeVM response. Check the VM before retrying."
-        return report(options, 1, error=message)
+        return report(options, 1, error=message, **progress)
 
 
 if __name__ == "__main__":

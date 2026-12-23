@@ -571,9 +571,21 @@ class GuestJSONTests(unittest.TestCase):
         with patch.object(vmctl, "Guest", return_value=guest), patch.object(vmctl.uuid, "uuid4", side_effect=["caps", "req"]):
             result = self.result(["text", "work", "--stdin"], stdin=text)
         self.assertIn(f"dispatched_codepoints={len(text)}", result["output"])
+        self.assertEqual(result["confirmedCodepoints"], len(text))
         self.assertNotIn("second", str(result))
         self.assertEqual(guest.run.call_count, 2)
         self.assertEqual(base64.b64decode(guest.run.call_args.args[0].split()[2]), text.encode("utf-8"))
+
+    def test_text_counts_only_receipted_chunks_on_guest_failure(self):
+        first = "🙂" * 16384  # 64 KiB UTF-8, 32768 UTF-16 units
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            guest.return_value.options.timeout = 5
+            guest.return_value.run.side_effect = [
+                (0, "BVINPUT_TEXT req QUEUED_DISPATCH"), (0, "BVTEXT_DISPATCHED req 32768"),
+                (7, "after 99999 confirmed codepoints")]
+            result = self.result(["text", "work", "--stdin"], 7, stdin=first + "한글")
+        self.assertEqual(result["confirmedCodepoints"], len(first))
+        self.assertEqual(guest.return_value.run.call_count, 3)
 
     def test_bad_stdin_never_sends_or_reports_input(self):
         with patch.object(vmctl, "Guest") as guest:
@@ -595,6 +607,7 @@ class GuestJSONTests(unittest.TestCase):
                     self.assertIn("not replayed", result["error"])
                 else:
                     self.assertIn("accepted_codepoints=2", result["output"])
+                self.assertEqual(result["confirmedCodepoints"], 1 if failed else 2)
                 self.assertNotIn("🙂Z", str(result))
                 self.assertEqual(guest.run.call_count, 3)
 

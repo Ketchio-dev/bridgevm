@@ -117,7 +117,9 @@ Example tool sequence after allowing lifecycle and input:
    from 40 to 120 seconds if Windows needs more time. Set the client deadline accordingly.
 3. With an editor already focused in the guest, `bridgevm_text` with
    `{"vm":"dev-vm","text":"Hello, Windows — 안녕하세요"}`. Check the application result;
-   a receipt confirms input insertion or dispatch, not that the editor saved the text.
+   `confirmedCodepoints` counts the prefix with guest receipts, not what the editor
+   committed. A zero or missing count does not rule out pending input. Check Windows
+   before typing anything more; do not automatically resend the suffix.
 
 Pointer coordinates are absolute, 0–32767 on each axis; the center is about
 `{"vm":"dev-vm","action":"click","x":16384,"y":16384}`. Scroll ticks are signed,
