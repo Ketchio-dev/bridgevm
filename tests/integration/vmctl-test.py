@@ -100,6 +100,16 @@ class NativeCommandTests(unittest.TestCase):
         options = vmctl.parser().parse_args(args)
         self.assertEqual((options.library, options.vm, options.value), ("/A/--library=/B", "pause", "--help"))
 
+    def test_text_requires_exactly_one_source_before_dispatch(self):
+        for args in (["text", "work"], ["text", "work", "literal", "--stdin"], ["text", "--stdin", "work", "literal"]):
+            with self.subTest(args=args), patch.object(vmctl, "Guest") as guest, patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    vmctl.main(args)
+                self.assertEqual(raised.exception.code, 2)
+                guest.assert_not_called()
+        literal = vmctl.parser().parse_args(["text", "--json", "work", "--", "--stdin"])
+        self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
+
     def test_pause_and_resume_forward_once_and_return_the_app_exit_code(self):
         for verb in ("pause", "resume"):
             with self.subTest(verb=verb), patch.object(vmctl.subprocess, "run") as run:
@@ -191,6 +201,123 @@ class WaitGuestTests(unittest.TestCase):
             self.assertEqual(vmctl.main(["--timeout", "4", "wait-guest", "work"]), 1)
         self.assertIn("Timed out", error.getvalue())
         self.assertEqual([c.kwargs["timeout"] for c in run.call_args_list], [4, 1])
+
+
+class GuestJSONTests(unittest.TestCase):
+    def result(self, args, status=0, stdin=""):
+        data = stdin.encode("utf-8") if isinstance(stdin, str) else stdin
+        stream = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8")
+        with patch("sys.stdin", stream), patch("sys.stdout", new=io.StringIO()) as out, \
+                patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertEqual(vmctl.main([*args, "--json"]), status)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(len(out.getvalue().splitlines()), 1)
+        value = json.loads(out.getvalue())
+        self.assertEqual(value.pop("schema"), "bridgevm.vmctl.v1")
+        self.assertEqual(value.pop("vm"), "work")
+        self.assertEqual(value.pop("command"), args[0])
+        self.assertIs(value.pop("ok"), status == 0)
+        self.assertEqual(value.pop("exitCode"), status)
+        return value
+
+    def test_wait_uses_only_status_and_never_echoes_native_diagnostics(self):
+        ready = WaitGuestTests().status(guestServiceStarted=True)
+        paused = WaitGuestTests().status(guestServiceStarted=True, paused=True)
+        with patch.object(vmctl.subprocess, "run", return_value=ready) as run:
+            self.assertEqual(self.result(["wait-guest", "work"]), {"output": "Guest Tools command service started."})
+            run.assert_called_once()
+        with patch.object(vmctl.subprocess, "run", return_value=paused):
+            self.assertIn("Resume", self.result(["wait-guest", "work"], 1)["error"])
+        for response in (SimpleNamespace(returncode=1, stdout="", stderr="secret"),
+                         SimpleNamespace(returncode=1, stdout="{}", stderr=""),
+                         SimpleNamespace(returncode=0, stdout='{"sessions":null}')):
+            with self.subTest(response=response), patch.object(vmctl.subprocess, "run", return_value=response) as run:
+                result = self.result(["exec", "work"], 1, stdin="secret")
+                self.assertEqual(set(result), {"error"})
+                self.assertNotIn("secret", result["error"])
+                run.assert_called_once()  # No second plain command for diagnostics.
+
+    def test_exec_preserves_guest_output_and_shell_status_without_repeating(self):
+        output = '한🙂\r\n{"ok":true}\n'
+        for code, status in [(0, 0), (17, 17), (-1, 1)]:
+            with self.subTest(code=code), patch.object(vmctl, "Guest") as guest:
+                guest.return_value.run.return_value = code, output
+                self.assertEqual(self.result(["exec", "work"], status, stdin="Write-Output 'secret'"), {"output": output})
+                guest.return_value.run.assert_called_once()
+
+    def test_input_and_resize_report_the_checked_result_once(self):
+        for verb, value, receipt in [("key", "enter", "BVINPUT_INSERTED req 2"),
+                                     ("pointer", "move:1x2", "BVINPUT_INSERTED req 1"),
+                                     ("resize", "800x600", "BVDISPLAY target=800x600 after=800x600 result=0")]:
+            with self.subTest(verb=verb), patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                    patch.object(vmctl, "Guest") as guest:
+                run = guest.return_value.run
+                run.return_value = 0, receipt
+                self.assertEqual(self.result([verb, "work", value]), {"output": receipt})
+                run.assert_called_once()
+                run.reset_mock()
+                run.return_value = 0, "unconfirmed"
+                failure = self.result([verb, "work", value], 1)
+                self.assertTrue(failure["error"])
+                self.assertNotIn(value, failure["error"])
+                if verb == "resize":
+                    self.assertEqual(failure["output"], "unconfirmed")
+                run.assert_called_once()
+
+    def test_stdin_text_preserves_unicode_and_line_endings_in_one_dispatch(self):
+        text = "\ufeff  한🙂\r\nsecond\rthird\n\n"
+        units = len(text.encode("utf-16-le")) // 2
+        guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=[
+            (0, "BVINPUT_TEXT caps QUEUED_DISPATCH"), (0, f"BVTEXT_DISPATCHED req {units}")]))
+        with patch.object(vmctl, "Guest", return_value=guest), patch.object(vmctl.uuid, "uuid4", side_effect=["caps", "req"]):
+            result = self.result(["text", "work", "--stdin"], stdin=text)
+        self.assertIn(f"dispatched_codepoints={len(text)}", result["output"])
+        self.assertNotIn("second", str(result))
+        self.assertEqual(guest.run.call_count, 2)
+        self.assertEqual(base64.b64decode(guest.run.call_args.args[0].split()[2]), text.encode("utf-8"))
+
+    def test_bad_stdin_never_sends_or_reports_input(self):
+        with patch.object(vmctl, "Guest") as guest:
+            for data in (b"", b"secret\xff", b"secret" * 11000):
+                result = self.result(["text", "work", "--stdin"], 1, stdin=data)
+                self.assertTrue(result["error"])
+                self.assertNotIn("secret", str(result))
+            guest.return_value.run.assert_not_called()
+
+    def test_text_reports_receipts_or_partial_progress_not_input(self):
+        for second in [(0, "BVINPUT_INSERTED req 2"), vmctl.ControlError("Timed out.")]:
+            guest = SimpleNamespace(options=SimpleNamespace(timeout=5), run=Mock(side_effect=[
+                (0, ""), (0, "BVINPUT_INSERTED req 4"), second]))
+            with patch.object(vmctl, "Guest", return_value=guest), patch.object(vmctl.uuid, "uuid4", return_value="req"):
+                failed = isinstance(second, Exception)
+                result = self.result(["text", "work", "🙂Z"], int(failed))
+                if failed:
+                    self.assertIn("1 confirmed codepoint", result["error"])
+                    self.assertIn("not replayed", result["error"])
+                else:
+                    self.assertIn("accepted_codepoints=2", result["output"])
+                self.assertNotIn("🙂Z", str(result))
+                self.assertEqual(guest.run.call_count, 3)
+
+    def test_screenshot_path_metadata_and_exclusive_write(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(vmctl, "Guest") as guest:
+            guest.return_value.evidence = Path(directory)
+            (Path(directory) / "display.fb").write_bytes(frame())
+            path = Path(directory) / "secret.png"
+            args = ["screenshot", "work", str(path)]
+            self.assertEqual(self.result(args), {"output": str(path), "metadata": {
+                "width": 2, "height": 1, "sequence": 2, "scope": "last-published-2d-frame"}})
+            original = path.read_bytes()
+            self.assertTrue(original.startswith(b"\x89PNG"))
+            failure = self.result(args, 1)
+            self.assertNotIn("secret", failure["error"])
+            self.assertEqual(path.read_bytes(), original)
+            # The original, non-flagged screenshot command already printed flat JSON.
+            path.unlink()
+            with patch("sys.stdout", new=io.StringIO()) as out:
+                self.assertEqual(vmctl.main(args), 0)
+            self.assertEqual(json.loads(out.getvalue()), dict(width=2, height=1, sequence=2,
+                                                            scope="last-published-2d-frame", output=str(path)))
 
 
 class GuestTests(unittest.TestCase):

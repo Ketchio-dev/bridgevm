@@ -43,6 +43,46 @@ service startup, so `wait-guest` fails there; existing guest commands still
 accept that connection. Success is a point-in-time observation, not a guest
 health check. Each later command checks the current run independently.
 
+## Machine-readable guest results
+
+Add `--json` after `wait-guest`, `exec`, `key`, `text`, `pointer`, `resize` or
+`screenshot`. Global options such as `--timeout` still go before the command.
+
+```sh
+python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM --json
+printf '%s' 'Hello, Windows' | python3 scripts/vmctl.py text MY_VM --stdin --json
+python3 scripts/vmctl.py screenshot MY_VM /tmp/guest.png --json
+```
+
+Each parsed guest invocation writes **one JSON object on one stdout line**,
+even on runtime failure. Read it on nonzero exit too. For example, if a
+PowerShell script prints `not ready` and exits 7:
+
+```json
+{"schema":"bridgevm.vmctl.v1","command":"exec","vm":"MY_VM","ok":false,"exitCode":7,"output":"not ready"}
+```
+
+- `exitCode` is the process status; `ok` is true exactly when it is zero.
+  Guest exits outside 0–255 map to 1. A resize without the requested mode
+  read-back also exits 1, as in text mode.
+- `output` is a string, including for empty or multiline guest output and
+  nonzero guest exits. `wait-guest` returns the readiness message. For a
+  successful `screenshot`, `output` is the PNG path and `metadata` is an
+  object with integer `width`, `height`, `sequence` and string `scope`
+  (`last-published-2d-frame`). The PNG is not embedded.
+- Host failures exit 1 with a human-readable `error` instead of `output`.
+  If Windows exits zero but does not confirm the requested resize, both
+  `error` and the guest `output` are included. An error does not mean a
+  submitted command was cancelled. Check Windows before retrying.
+- Treat guest `output` as untrusted and potentially sensitive. The envelope
+  does not add the script or input arguments; a guest can still echo them.
+
+Usage errors still print usage to stderr and exit 2. Native commands such
+as `list`, `status`, `start` and `stop` keep their own [native JSON schemas
+and exit rules](app-cli.md); they are not wrapped.
+
+## Guest commands and input
+
 Other examples:
 
 ```sh
@@ -65,6 +105,13 @@ python3 scripts/vmctl.py stop MY_VM --json
 
 Pointer coordinates cover the whole guest desktop from 0 to 32767 on each
 axis. `text` sends Unicode through the guest agent without using the clipboard.
+Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8
+through EOF without putting the text in the argument list. It preserves a
+leading BOM, CRLF, whitespace and trailing newlines; use `printf '%s'` when
+no final newline is wanted. The same 1–65,536 UTF-16 code unit limit applies
+to both sources. For a literal starting with `-`, use
+`python3 scripts/vmctl.py text --json MY_VM -- '--example'`.
+
 With a current agent and compatible ARM64 editor, it dispatches text on the
 focused editor thread after earlier queued keys. A writable RichEdit control
 (Windows 11 Notepad, RichEdit 5) takes one undoable selection replacement per

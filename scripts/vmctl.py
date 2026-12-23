@@ -22,7 +22,10 @@ NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "
 
 
 class ControlError(Exception):
-    pass
+    """User-facing diagnostic. In JSON mode never include raw input, paths or subprocess output."""
+
+
+OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError, TypeError, AttributeError, subprocess.TimeoutExpired)
 
 
 def native(options, command, *operands, query=False, timeout=None):
@@ -33,6 +36,9 @@ def native(options, command, *operands, query=False, timeout=None):
         return subprocess.run(args, capture_output=False, text=True, check=False).returncode
     result = subprocess.run([*args, "--json"], capture_output=True, text=True, check=False, timeout=timeout)
     if result.returncode:
+        if getattr(options, "json", False):
+            # Don't expose native diagnostics or run a second query for a machine-readable failure.
+            raise ControlError(f"BridgeVM {command} failed. Check the VM ID and that BridgeVM is open.")
         # A failed --json query puts its sentence on stderr, or only JSON on stdout (status: the
         # whole report); the plain command says what happened in words.
         if result.stderr.strip():
@@ -48,6 +54,8 @@ def owned_session(options, *, timeout=None):
     value = native(options, "status", options.vm, query=True, timeout=timeout)
     sessions = [s for s in value["sessions"] if s["ownership"] == "owned"]
     if len(sessions) != 1 or sessions[0].get("configurationMatch") != "same":
+        if getattr(options, "json", False):
+            raise ControlError("The VM isn't running in BridgeVM or its settings changed. Check its status.")
         raise ControlError(f"{options.vm} isn't running in BridgeVM, or runs with settings changed since "
                            f"it started. Start it with: vmctl.py start {options.vm}")
     session = sessions[0]
@@ -90,8 +98,7 @@ def wait_guest(options):
                 or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
             raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
         if guest_ready(session, require_service=True):
-            print("Guest Tools command service started.")
-            return 0
+            return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
     raise ControlError("Timed out waiting for the Guest Tools command service. Check Windows in BridgeVM.")
 
@@ -226,6 +233,17 @@ def text_error(reason, confirmed):
                         "Input may be partial or still pending; it was not replayed. Check Windows before retrying.")
 
 
+def stdin_text():
+    # Avoid universal newline conversion. A UTF-16 code unit takes at most three UTF-8 bytes.
+    data = getattr(sys.stdin, "buffer", sys.stdin).read(3 * 65536 + 1)
+    if len(data) > 3 * 65536:
+        raise ControlError("Text must contain 1..65536 UTF-16 code units.")
+    try:
+        return data.decode("utf-8") if isinstance(data, bytes) else data
+    except UnicodeDecodeError:
+        raise ControlError("Supply UTF-8 text on stdin.") from None
+
+
 def send_text(guest, text):
     if not text or len(text.encode("utf-16-le")) > 131072:
         raise ControlError("Text must contain 1..65536 UTF-16 code units.")
@@ -238,7 +256,7 @@ def send_text(guest, text):
         command = input_command("TEXTINPUT", value) + (" S" if queued else "")
         try:
             code, output = guest.run(command, timeout=remaining)
-        except (ControlError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        except OPERATION_ERRORS as error:
             if not confirmed:
                 raise
             # Readiness errors can suggest retrying the whole command, duplicating the prefix.
@@ -314,19 +332,40 @@ def parser():
         if name != "list":
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
         command.add_argument("--json", action="store_true")
-    description = "Wait for Guest Tools to start its command service using only app status."
-    wait = commands.add_parser("wait-guest", help=description, description=description)
-    wait.add_argument("vm", type=vm_id, help="Exact running own-HVF VM ID")
-    for name in ("exec", "key", "text", "pointer", "resize", "screenshot"):
-        command = commands.add_parser(name)
+
+    def guest_command(name, **kwargs):
+        command = commands.add_parser(name, **kwargs)
         command.add_argument("vm", type=vm_id, help="Exact running own-HVF VM ID")
-        if name == "exec":
-            command.add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
-        elif name == "screenshot":
-            command.add_argument("output", type=Path, help="New PNG path (never overwritten)")
-        else:
-            command.add_argument("value", help={"key": "e.g. enter, ctrl+v, win+r", "text": "Unicode text (no clipboard use)", "pointer": "e.g. click:16000x16000 or rightclick:16000x16000; coordinates 0..32767", "resize": "WidthxHeight, e.g. 2560x1600"}[name])
+        command.add_argument("--json", action="store_true", help="Print one bridgevm.vmctl.v1 result")
+        return command
+
+    description = "Wait for Guest Tools to start its command service using only app status."
+    guest_command("wait-guest", help=description, description=description)
+    guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
+    guest_command("key").add_argument("value", help="e.g. enter, ctrl+v, win+r")
+    source = guest_command("text").add_mutually_exclusive_group(required=True)
+    source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
+    source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
+    guest_command("pointer").add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; coordinates 0..32767")
+    guest_command("resize").add_argument("value", help="WidthxHeight, e.g. 2560x1600")
+    guest_command("screenshot").add_argument("output", type=Path, help="New PNG path (never overwritten)")
     return result
+
+
+def report(options, code, *, output=None, metadata=None, error=None):
+    """Print one guest result. Native commands keep their own output and status."""
+    status = code if 0 <= code <= 255 else 1
+    if options.json and options.command not in NATIVE_COMMANDS:
+        result = dict(schema="bridgevm.vmctl.v1", command=options.command, vm=options.vm,
+                      ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error)
+        print(json.dumps({key: value for key, value in result.items() if value is not None}))
+    elif metadata is not None:
+        print(json.dumps(dict(metadata, output=output)))
+    elif output is not None:
+        print(output)
+    else:
+        print("vmctl: " + error, file=sys.stderr)
+    return status
 
 
 def main(argv=None):
@@ -341,17 +380,15 @@ def main(argv=None):
             return wait_guest(options)
         guest = Guest(options)
         if options.command == "text":
-            code, output = send_text(guest, options.value)
-            print(output)
-            return code if 0 <= code <= 255 else 1
+            code, output = send_text(guest, stdin_text() if options.stdin else options.value)
+            return report(options, code, output=output)
         if options.command == "screenshot":
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
                 png, metadata = capture(source, min(options.timeout, 5))
             guest.check()
             with options.output.open("xb") as output:
                 output.write(png)
-            print(json.dumps(dict(metadata, output=str(options.output))))
-            return 0
+            return report(options, 0, output=str(options.output), metadata=metadata)
         if options.command == "exec":
             # Universal newline translation would also change multiline literals.
             script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
@@ -375,16 +412,26 @@ def main(argv=None):
             count = input_event_count(options.command, options.value)
             if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(count)]]:
                 raise ControlError("Could not confirm input insertion; input was not replayed.")
-        print(output)
         if options.command == "resize" and not re.search(
             rf"^BVDISPLAY target={options.value} (?:[^\r\n]* )?after={options.value} (?:[^\r\n]* )?result=0\r?$",
             output, re.M
         ):
-            return 1
-        return code if 0 <= code <= 255 else 1
-    except (ControlError, OSError, ValueError, KeyError) as error:
-        print("vmctl: " + str(error), file=sys.stderr)
-        return 1
+            return report(options, 1, output=output, error=None if code else "Windows did not confirm the requested size.")
+        return report(options, code, output=output)
+    except OPERATION_ERRORS as error:
+        # System exceptions may contain paths, input bytes, or subprocess arguments. Only our own
+        # diagnostics are safe to include as-is in the guest JSON envelope.
+        if not options.json or options.command in NATIVE_COMMANDS or isinstance(error, ControlError):
+            message = str(error)
+        elif isinstance(error, FileExistsError) and options.command == "screenshot":
+            message = "The screenshot file already exists. Choose a new path."
+        elif isinstance(error, OSError):
+            message = "Could not access BridgeVM or a required file. Check the VM, paths and permissions."
+        elif isinstance(error, subprocess.TimeoutExpired):
+            message = "BridgeVM did not respond. Check the VM before retrying."
+        else:
+            message = "Invalid input or BridgeVM response. Check the VM before retrying."
+        return report(options, 1, error=message)
 
 
 if __name__ == "__main__":
