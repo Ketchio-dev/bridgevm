@@ -1,11 +1,15 @@
 import Foundation
 
 extension NativeRuntimeResourcesRequest {
-    /// Create's choices for this Mac, not Settings' wider ranges for VMs moved from a larger Mac.
-    static func supported(cpuCount: Int, memoryMiB: Int) -> Bool {
-        HvfEngineConfig.supportedCPURange.contains(cpuCount)
-            && cpuCount <= max(1, ProcessInfo.processInfo.activeProcessorCount - 1)
-            && CreateVMMemoryOptions.current.choicesMiB.contains(memoryMiB)
+    static var cpuLimit: Int {
+        min(HvfEngineConfig.supportedCPURange.upperBound, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
+    }
+
+    /// Only new values must match Create. Settings can save intermediate memory steps,
+    /// and a VM moved from another Mac may already exceed this host's CPU limit.
+    func supported(keeping saved: VMConfig) -> Bool {
+        (cpuCount == saved.hvfCPUs || (1...Self.cpuLimit).contains(cpuCount))
+            && (memoryMiB == saved.hvfRAMMiB || CreateVMMemoryOptions.current.choicesMiB.contains(memoryMiB))
     }
 }
 
@@ -13,14 +17,13 @@ extension LibraryModel {
     /// On the owner's main actor, with the same session, save and UI rebind as the Settings steppers.
     func setResources(_ request: NativeRuntimeResourcesRequest, context: NativeRuntimeRequestContext,
                       validateOwner: () throws -> Void) -> NativeRuntimeResourcesResponse.Outcome {
-        guard NativeRuntimeResourcesRequest.supported(cpuCount: request.cpuCount, memoryMiB: request.memoryMiB)
-        else { return .hostResourceLimit }
         let matches = vms.filter { $0.slug == request.vmID }
         guard matches.count == 1, let saved = matches.first,
               (try? NativeRuntimeConfigurationIdentity.digest(config: saved)) == request.savedDigest,
               VMLibrary.isCurrentRegistration(saved, rootURL: rootURL),
               !VMRelocationJournal.isPending(saved, rootURL: rootURL) else { return .configurationChanged }
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
+        guard request.supported(keeping: saved) else { return .hostResourceLimit }
         guard libraryActionRefusal(for: saved) == nil,
               !HvfWindowsInstallTransactionResidue.isPresent(saved, rootURL: rootURL),
               let session = hvfRuntimeDetailSession(for: saved), session.libraryPreferencesEditable,

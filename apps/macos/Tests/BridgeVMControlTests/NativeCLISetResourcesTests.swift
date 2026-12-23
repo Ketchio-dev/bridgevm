@@ -20,6 +20,7 @@ final class NativeCLISetResourcesTests: XCTestCase {
         let f = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { f.clean() }
         var saved = f.config("개발-vm"); saved.networkEnabled = false
+        saved.memMiB = 5120 // Ordinary Settings step, not one of Create’s presets.
         f.save(saved)
         let file = f.registration(saved), paths = HvfMediaLeaseSession.finalMediaPaths(saved)
         for path in [paths.disk, paths.vars] {
@@ -71,6 +72,13 @@ final class NativeCLISetResourcesTests: XCTestCase {
         let excessive = try await send(cpu: ProcessInfo.processInfo.activeProcessorCount + 1, expectedDigest: digest)
         XCTAssertEqual(excessive, .hostResourceLimit)
         let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: saved))
+        let cpuOnly = await command(5120)
+        XCTAssertTrue(cpuOnly.complete, cpuOnly.text)
+        XCTAssertEqual(cpuOnly.changed, true)
+        XCTAssertEqual(try fields()["memMiB"] as? Int, 5120)
+        let noOp = await command(5120)
+        XCTAssertTrue(noOp.complete)
+        XCTAssertEqual(noOp.changed, false)
         let result = await command()
         XCTAssertTrue(result.complete, result.text)
         XCTAssertEqual(result.changed, true)

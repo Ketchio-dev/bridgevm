@@ -23,6 +23,9 @@ python3 scripts/vmctl.py list --json
 python3 scripts/vmctl.py settings MY_VM --json  # Saved preferences, not live state
 python3 scripts/vmctl.py snapshot-list MY_VM --json  # Inventory, not a restore check
 
+# Optional: with the app open and Windows shut down (not suspended), save both settings.
+python3 scripts/vmctl.py set-resources MY_VM --cpus 4 --memory-mib 6144 --json
+
 # Send PowerShell only if start and wait-guest both succeed.
 python3 scripts/vmctl.py start MY_VM --json &&
   python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM &&

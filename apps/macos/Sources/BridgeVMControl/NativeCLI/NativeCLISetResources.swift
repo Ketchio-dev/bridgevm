@@ -17,9 +17,6 @@ struct NativeCLISetResources: Encodable {
             Self(vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
                  complete: reason == nil, changed: changed, unavailableReason: reason)
         }
-        guard NativeRuntimeResourcesRequest.supported(cpuCount: cpuCount, memoryMiB: memoryMiB) else {
-            return result("hostResourceLimit")
-        }
         let request: NativeRuntimeResourcesRequest
         do {
             let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
@@ -62,13 +59,14 @@ struct NativeCLISetResources: Encodable {
         switch reason {
         case "hostResourceLimit":
             let choices = CreateVMMemoryOptions.current.choicesMiB.map(String.init).joined(separator: ", ")
-            return "Use the CPU count offered by Create on this Mac and choose memory in MiB from: \(choices).\n"
+            return "Keep the saved value or choose 1–\(NativeRuntimeResourcesRequest.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
         case "configurationUnavailable": return "Check the VM ID and its saved settings in BridgeVM.\n"
         case "unsupportedTarget": return "Choose an installed Windows VM that uses the BridgeVM engine.\n"
         case "suspended": return HvfSuspend.resumeFirst + "\n"
         case "mediaUnavailable": return "Reconnect the VM’s disk and check its boot settings.\n"
         case "configurationChanged": return "Refresh the library in BridgeVM and check the saved settings.\n"
-        case "busy", "saveRefused": return "Shut down Windows, close Settings and check the VM in BridgeVM.\n"
+        case "busy": return "Shut down Windows, close Settings and wait for other VM operations to finish.\n"
+        case "saveRefused": return "Couldn’t save these settings. Check disk space and whether the VM is in use.\n"
         case "unconfirmed": return "Couldn’t confirm the save. Check the VM’s settings before trying again.\n"
         default: return NativeCLIReason.sentence(reason, vmID: vmID, action: "saving settings for") + "\n"
         }
