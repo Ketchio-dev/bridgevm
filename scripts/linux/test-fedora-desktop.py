@@ -106,16 +106,30 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.smoke(venus=True, success=False)
         (self.root / "scene").touch()
         # A client can get all its buffers back while the desktop is frozen.
-        # Model the cube's dark background, gray faces and moving teal logo.
-        def pose(left):
-            bg, face, logo = bytes([51] * 3), bytes([95] * 3), bytes([2, 61, 69])
-            row = bg * 100 + face * left + logo * 32 + face * (88 - left) + bg * 100
-            return b"P6\n320 240\n255\n" + row * 240
+        # Rotate an 88px cube: each shaded face carries a centered teal mark.
+        def pose(left, right):
+            bg, light, dark, logo = bytes([51] * 3), bytes([95] * 3), bytes([75] * 3), bytes([2, 61, 69])
+            margin = bg * ((320 - left - right) // 2)
+            plain = margin + light * left + dark * right + margin
 
-        (self.root / "pose1").write_bytes(pose(8))
-        (self.root / "pose2").write_bytes(pose(8))
+            def marked(gray, width):
+                edge = gray * (width // 4)
+                return edge + logo * (width // 2) + edge
+
+            middle = margin + marked(light, left) + marked(dark, right) + margin
+            field = bg * (320 * 76)
+            return b"P6\n320 240\n255\n" + field + plain * 22 + middle * 44 + plain * 22 + field
+
+        front = pose(0, 88)
+        (self.root / "pose1").write_bytes(front)
+        (self.root / "pose2").write_bytes(front)
         self.smoke(venus=True, success=False)
-        (self.root / "pose2").write_bytes(pose(72))
+        # Each angled view differs from front by only 16 samples. Don't add
+        # up small changes, but do count the 32 between the two angled views.
+        (self.root / "pose2").write_bytes(pose(36, 80))
+        (self.root / "pose3").write_bytes(front)
+        self.smoke(venus=True, success=False)
+        (self.root / "pose4").write_bytes(pose(80, 36))
         first, second = self.smoke(venus=True)
         self.assertIn("vulkan-tools", first)
         self.assertIn("echo fixture-scene", second)
