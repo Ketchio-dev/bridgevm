@@ -124,13 +124,32 @@ pub(super) fn command_wire_line(command: &str) -> String {
 
 pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
     if is_direct_agent_command(command) {
-        out.push_str(if super::window_protocol::window_request_id(command).is_some() { "WINLIST" } else { command });
+        let wire = if super::window_protocol::window_request_id(command).is_some() {
+            "WINLIST"
+        } else if command.starts_with("STARTAPP ") {
+            tagged_launch(command).unwrap_or(command)
+        } else {
+            command
+        };
+        out.push_str(wire);
         out.push('\n');
     } else {
         out.push_str("RUN ");
         base64_encode_into(command.as_bytes(), out);
         out.push('\n');
     }
+}
+
+/// Only the host receipt carries vmctl's launch UUID. Guest Tools takes a single base64 AppID;
+/// leave untagged clients and malformed requests untouched, so the agent still refuses the latter.
+fn tagged_launch(command: &str) -> Option<&str> {
+    let (launch, id) = command.rsplit_once(' ')?;
+    let app = launch.strip_prefix("STARTAPP ")?;
+    if !valid_request_id(id) || app.is_empty() || app.len() > 4096 {
+        return None;
+    }
+    let bytes = base64_decode(app).ok()?;
+    (base64_encode(&bytes) == app).then_some(launch)
 }
 
 pub(super) fn is_direct_agent_command(command: &str) -> bool {
