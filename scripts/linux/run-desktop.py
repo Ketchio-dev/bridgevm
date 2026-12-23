@@ -126,6 +126,7 @@ def main():
                 # Use the same virtio GPU for firmware and Linux so absolute input maps to one screen.
                 BRIDGEVM_VIRTIO_GPU="1",
                 BRIDGEVM_DISPLAY_EXPORT_FB=display, BRIDGEVM_DISABLE_XHCI="0", BRIDGEVM_INPUT_CONTROL=control,
+                BRIDGEVM_LINUX_KEYBOARD="1",
             )
             if args.venus_prefix:
                 env.update(venus(args.venus_prefix))

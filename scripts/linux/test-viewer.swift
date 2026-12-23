@@ -92,7 +92,7 @@ struct ViewerTests {
         precondition(lines == ["KEY down:ctrl", "KEY down:shift", "KEY text-hex:63", "KEY text-hex:2c",
                                "KEY down:left", "POINTER press:16384x16384", "POINTER release:16384x16384",
                                "KEY up:left", "KEY up:shift", "KEY up:ctrl"])
-        print("Linux viewer: framebuffer, mapping, controls, focus and guest cursor PASS")
+        print("Linux viewer: framebuffer, mapping, controls, physical keys, focus and guest cursor PASS")
     }
 
     @MainActor static func checkViewer(_ file: URL, _ ctl: URL) throws {
@@ -157,6 +157,35 @@ struct ViewerTests {
         viewer.refresh()
         precondition(shown.last !== NSCursor.arrow)
 
+        // ISO swaps the two positions around the ANSI grave key. Use synthetic
+        // per-event hardware types, not the Mac's active input source or key labels.
+        func physical(_ code: UInt16, type: Int64, down: Bool, flags: CGEventFlags = []) {
+            let cg = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+            cg.setIntegerValueField(.keyboardEventKeyboardType, value: type)
+            cg.flags = flags
+            let event = NSEvent(cgEvent: cg)!
+            if down { viewer.keyDown(with: event) } else { viewer.keyUp(with: event) }
+        }
+        let rightOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
+        physical(0x2b, type: 40, down: true, flags: .maskAlternate) // generic Option stays left Alt
+        physical(0x32, type: 41, down: true, flags: [.maskShift, rightOption])
+        physical(0x32, type: 41, down: false, flags: [.maskShift, rightOption])
+        physical(0x0a, type: 41, down: true)
+        physical(0x0a, type: 41, down: false)
+        physical(0x0a, type: 40, down: true) // Not an ISO event: no guessed mapping.
+        physical(0x32, type: 40, down: true, flags: .maskShift)
+        physical(0x2c, type: 40, down: true, flags: .maskShift)
+        physical(0x32, type: 41, down: true, flags: [.maskShift, rightOption])
+        precondition(window.makeFirstResponder(nil))
+        let afterKeys = try String(contentsOf: ctl, encoding: .utf8)
+        precondition(afterKeys == lines + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
+                     "KEY down:rightalt\nKEY down:shift\nKEY down:isobackslash\n" +
+                     "KEY up:isobackslash\nKEY up:rightalt\nKEY up:shift\nKEY down:isograve\nKEY up:isograve\n" +
+                     "KEY down:shift\nKEY text-hex:60\nKEY text-hex:2f\nKEY down:rightalt\nKEY down:isobackslash\n" +
+                     "KEY up:isobackslash\nKEY up:rightalt\nKEY up:shift\n", "physical keys: \(afterKeys)")
+        precondition(window.makeFirstResponder(viewer))
+        now += 1
+        viewer.refresh()
         // Send real AppKit key events to the offscreen responder; no event posting or capture.
         let left = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                     windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
@@ -165,7 +194,7 @@ struct ViewerTests {
         precondition(window.makeFirstResponder(nil))
         viewer.keyDown(with: left) // A late event after losing focus must not re-press the key.
         let afterFocus = try String(contentsOf: ctl, encoding: .utf8)
-        precondition(afterFocus == lines + "KEY down:left\nKEY up:left\n", "focus: \(afterFocus)")
+        precondition(afterFocus == afterKeys + "KEY down:left\nKEY up:left\n", "focus: \(afterFocus)")
         precondition(shown.last === NSCursor.arrow)
         viewer.mouseDown(with: mouse(.leftMouseDown))
         viewer.mouseUp(with: mouse(.leftMouseUp))
