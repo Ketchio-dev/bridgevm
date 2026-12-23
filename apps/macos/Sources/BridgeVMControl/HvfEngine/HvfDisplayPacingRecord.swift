@@ -21,8 +21,8 @@ enum HvfDisplayTick: Equatable {
 /// Each display-link tick moves fixed-size counters on the main thread; nothing is logged per frame:
 /// - ticks by outcome; they always sum to `ticks`.
 /// - the display's frame period (CADisplayLink targetTimestamp - timestamp) range in microseconds, and
-///   the vsyncs the link skipped between consecutive ticks with its longest gap. A tick whose period is
-///   outside 1 ms to 1 s, which no display has, is untimed: it counts only by its outcome.
+///   skipped vsyncs estimated at the period preceding each gap, plus the longest gap. A tick whose
+///   period is outside 1 ms to 1 s, which no display has, is untimed: it counts only by its outcome.
 /// - each new frame's hold: the whole vsyncs since the previous new frame, 1 to 6 or longer. A frame
 ///   that starts a run (the first after the mapping or the display link started, or after an untimed new
 ///   frame) or is untimed has no hold, no age and no skip count; `first_frames` counts those.
@@ -56,6 +56,8 @@ struct HvfDisplayPacingRecord: Equatable {
     private(set) var ageUnknown: UInt64 = 0, maxAge: UInt64 = 0, maxWork: UInt64 = 0
     private var link: ObjectIdentifier?
     private var lastTick: Double?, lastPresent: Double?
+    private var lastPeriod: Double = 0
+    private var holdVsyncs: UInt64?
 
     /// A covered window deliberately stopped ticking. Its next tick and frame start a new interval.
     mutating func breakContinuity() {
@@ -74,9 +76,17 @@ struct HvfDisplayPacingRecord: Equatable {
         if timed {
             (periodMin, periodMax) = (periodMin == 0 ? micros : min(periodMin, micros), max(periodMax, micros))
             if let lastTick, timestamp > lastTick {
-                maxTickGap = max(maxTickGap, Self.micros(timestamp - lastTick))
-                missedVsyncs &+= Self.vsyncs(timestamp - lastTick, period) - 1
+                // The previous tick predicted this one. A new period describes the next interval,
+                // not the gap just completed or earlier ticks in the same hold.
+                let gap = timestamp - lastTick
+                let elapsed = Self.vsyncs(gap, lastPeriod)
+                maxTickGap = max(maxTickGap, Self.micros(gap))
+                missedVsyncs &+= elapsed - 1
+                holdVsyncs? &+= elapsed
+            } else {
+                holdVsyncs = nil
             }
+            lastPeriod = period
         }
         lastTick = timed ? timestamp : nil
         switch tick {
@@ -86,12 +96,17 @@ struct HvfDisplayPacingRecord: Equatable {
         case .busy: busy &+= 1
         case let .presented(sequence, previous, published):
             presented &+= 1
-            defer { lastPresent = timed ? timestamp : nil }
+            defer {
+                lastPresent = timed ? timestamp : nil
+                holdVsyncs = 0
+            }
             guard timed, previous != .max, let lastPresent, timestamp > lastPresent else {
                 firstFrames &+= 1
                 return
             }
-            holds[Int(min(Self.vsyncs(timestamp - lastPresent, period), UInt64(Self.longestHold + 1))) - 1] &+= 1
+            // An untimed intervening tick broke the sum; keep the frame-to-frame estimate then.
+            let hold = holdVsyncs ?? Self.vsyncs(timestamp - lastPresent, period)
+            holds[Int(min(hold, UInt64(Self.longestHold + 1))) - 1] &+= 1
             if sequence > previous, (sequence - previous) % 2 == 0 { skipped &+= (sequence - previous) / 2 - 1 }
             noteAge(published: published, target: target)
         }
