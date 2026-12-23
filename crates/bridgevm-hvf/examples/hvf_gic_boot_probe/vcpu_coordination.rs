@@ -260,6 +260,7 @@ impl SecondaryVcpuSet {
                 .name(format!("bridgevm-hvf-vcpu{}", control.index))
                 .spawn(move || {
                     raise_vcpu_qos();
+                    let _membership = crate::frame_workgroup::join();
                     secondary_vcpu_thread(
                         control,
                         SecondaryVcpuThreadContext {
@@ -304,7 +305,6 @@ pub(crate) fn raise_vcpu_qos() {
     if status != 0 {
         eprintln!("vCPU thread: QoS not raised: {status}");
     }
-    crate::frame_workgroup::join();
 }
 
 #[cfg(test)]

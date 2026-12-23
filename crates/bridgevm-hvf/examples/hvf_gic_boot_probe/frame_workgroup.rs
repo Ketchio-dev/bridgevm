@@ -39,6 +39,7 @@ extern "C" {
 
 extern "C" {
     fn os_workgroup_join(wg: *mut c_void, token: *mut JoinToken) -> c_int;
+    fn os_workgroup_leave(wg: *mut c_void, token: *mut JoinToken);
     fn os_workgroup_interval_start(
         wg: *mut c_void,
         start: u64,
@@ -60,7 +61,6 @@ pub(crate) struct FrameWorkgroup {
 static GROUP: OnceLock<Option<&'static FrameWorkgroup>> = OnceLock::new();
 
 /// Start the group for this VM's 3D device; later [`join`] calls add their thread.
-/// The calling thread (vCPU0) joins at once: it ran its own `join` before the device existed.
 pub(crate) fn start(refresh_hz: u32) {
     if std::env::var("BRIDGEVM_FRAME_WORKGROUP").as_deref() == Ok("0") {
         return;
@@ -68,15 +68,26 @@ pub(crate) fn start(refresh_hz: u32) {
     let group = GROUP.get_or_init(|| FrameWorkgroup::spawn(refresh_hz, WINDOW, ACTIVE_PASSES));
     if group.is_some() {
         println!("3D frames: vCPU work interval at {refresh_hz} Hz while frames stream (BRIDGEVM_FRAME_WORKGROUP=0 turns it off)");
-        join();
     }
 }
 
-/// Add the calling thread to the group, once it exists.
-pub(crate) fn join() {
-    if let Some(Some(group)) = GROUP.get() {
-        group.join_current();
+/// macOS traps if a worker exits while still joined. The raw pointer keeps
+/// the guard on the joining thread; the group itself lives for the process.
+#[must_use]
+pub(crate) struct Membership {
+    group: *mut c_void,
+    token: Box<JoinToken>,
+}
+
+impl Drop for Membership {
+    fn drop(&mut self) {
+        // SAFETY: only a successful join constructs this thread-bound guard.
+        unsafe { os_workgroup_leave(self.group, &mut *self.token) };
     }
+}
+
+pub(crate) fn join() -> Option<Membership> {
+    GROUP.get().copied().flatten()?.join_current()
 }
 
 /// The GPU queue thread ran a pass.
@@ -113,23 +124,27 @@ impl FrameWorkgroup {
         Some(this)
     }
 
-    fn join_current(&self) {
-        // Leaked: the thread stays a member until it exits.
-        let token = Box::leak(Box::new(JoinToken {
+    fn join_current(&self) -> Option<Membership> {
+        let group = self.group as *mut c_void;
+        let mut token = Box::new(JoinToken {
             sig: 0,
             opaque: [0; 36],
-        }));
-        // SAFETY: a live workgroup and a token that outlives the membership.
-        let status = unsafe { os_workgroup_join(self.group as *mut c_void, token) };
+        });
+        // SAFETY: a live workgroup and a stable token retained until leave.
+        let status = unsafe { os_workgroup_join(group, &mut *token) };
         if status != 0 {
             eprintln!("3D frames: a thread could not join the work interval ({status})");
+            return None;
         }
+        Some(Membership { group, token })
     }
 
     /// The pacer: waits out windows below the rate, then runs one interval per display
     /// period until a window falls below it again.
     fn pace(&self, period: Duration, window: Duration, active_passes: u64) {
-        self.join_current();
+        let Some(_membership) = self.join_current() else {
+            return;
+        };
         let ticks = MachTicks::new();
         let deadline = ticks.of(period) * DEADLINE_PERIODS;
         let group = self.group as *mut c_void;
@@ -231,6 +246,18 @@ mod tests {
             thread::sleep(Duration::from_millis(2));
         }
         done()
+    }
+
+    #[test]
+    fn joined_worker_can_exit_and_be_replaced_on_reboot() {
+        let group = FrameWorkgroup::spawn(60, WINDOW, ACTIVE_PASSES).unwrap();
+        for _ in 0..2 {
+            thread::spawn(move || {
+                let _membership = group.join_current().expect("join the frame interval");
+            })
+            .join()
+            .unwrap();
+        }
     }
 
     #[test]
