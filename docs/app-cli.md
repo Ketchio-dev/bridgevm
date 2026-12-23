@@ -12,6 +12,7 @@ bridgevm app install dev-vm
 bridgevm app install-status dev-vm --json
 bridgevm app readiness dev-vm --json
 # After you finish Windows setup in the app's VM window and shut the VM down:
+bridgevm app snapshot-list dev-vm --json
 bridgevm app start dev-vm --json
 bridgevm app status dev-vm --json
 bridgevm app pause dev-vm

@@ -1,4 +1,13 @@
-# Create, restore and export a powered-off snapshot from the CLI
+# List saved snapshots and manage powered-off snapshots from the CLI
+
+Run `bridgevm app snapshot-list dev-vm --json` to see the saved snapshots
+for a VM without starting it. The `bridgevm.app-snapshot-list.v1` report has
+`vmID`, `scope: "saved-snapshots"`, `complete` and `snapshots`, newest first.
+Each entry includes its ID, UTC date, whether it has live state, and an optional
+user label. Check `complete` before treating an empty list as no snapshots.
+Listing does not verify the snapshot files or prove the VM can resume.
+
+To create, restore or export a powered-off snapshot:
 
 ```sh
 bridgevm app snapshot-create dev-vm
@@ -31,7 +40,7 @@ On an exFAT drive, give each export a new folder name. macOS can add hidden
 metadata files alongside the disk and UEFI variables. BridgeVM preserves the
 earlier export when the folder contains these files.
 
-Text output describes the host operation and its limitation. JSON uses
+For create, restore and export, text output describes the host operation and its limitation. JSON uses
 `schema: "bridgevm.app-snapshot.v1"` with the operation, exact VM ID,
 library path, snapshot path, completion state and refusal reason when present.
 A refusal BridgeVM recognizes (the VM is running, there is no snapshot, the
