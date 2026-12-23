@@ -161,6 +161,10 @@ def summary(command, report, allowed):
     data = select(report, "vmID scope runtimeState complete started requested operation disposition")
     if command == "set-resources":
         data.update(select(report, "cpuCount memoryMiB changed"))
+        if report.get("unavailableReason") == "hostResourceLimit" and report.get("changed") is False:
+            maximum, choices = report.get("maximumCPUCount"), report.get("memoryChoicesMiB")
+            if type(maximum) is int and isinstance(choices, list) and all(type(n) is int for n in choices):
+                data.update(maximumCPUCount=maximum, memoryChoicesMiB=choices)
     if command == "status":
         data["savedConfiguration"] = report["savedConfiguration"]["state"]
         data["sessions"] = [select(s, "ownership configurationMatch connectionState guestServiceStarted paused "

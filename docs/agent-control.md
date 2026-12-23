@@ -96,6 +96,9 @@ enable arbitrary PowerShell or keyboard input.
 For example, with `--vm dev-vm --allow resources`, call `bridgevm_set_resources`
 with `{"vm":"dev-vm","cpuCount":4,"memoryMiB":6144}`. Only `complete: true` confirms the
 requested settings. A confirmed `changed: false` means the values already applied.
+If the owner refuses a change with `hostResourceLimit`, check `maximumCPUCount` and
+`memoryChoicesMiB` for alternatives on this Mac. You can also keep a saved value
+outside those choices when changing the other field.
 After a lost or uncertain reply, read `bridgevm_settings` rather than repeating the write.
 This permission does not grant power controls, screen access or guest commands.
 
