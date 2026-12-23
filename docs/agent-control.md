@@ -1,0 +1,113 @@
+# Control a BridgeVM test VM from an AI client
+
+Use the local **stdio** MCP server to give a client typed tools instead of a Mac
+shell. It uses the existing [native app CLI](app-cli.md) and [Windows guest CLI](vmctl.md).
+It does not listen on a port, change macOS privacy settings or capture the Mac screen.
+This source-checkout integration targets Windows VMs in the native BridgeVM library,
+not standalone Linux runs or macOS restore images.
+
+## Connect read-only first
+
+1. Use a current BridgeVM app and a trusted checkout. Open the app for runtime
+   requests. Install Python 3.11 or later and `uv`, or use the virtual environment
+   below. The first `uv` run downloads the Python MCP SDK and dependencies.
+2. From the checkout, run `python3 scripts/vmctl.py list --json`. Copy the exact
+   `id`, not the display name. IDs can include non-English characters.
+3. Add a server to your client's MCP configuration. Replace the executable and
+   script paths with absolute paths, and `dev-vm` with your ID. Restart the client.
+
+```json
+{
+  "mcpServers": {
+    "bridgevm": {
+      "command": "/opt/homebrew/bin/uv",
+      "args": ["run", "/absolute/path/to/bridgevm/scripts/bridgevm_mcp.py", "--vm", "dev-vm"]
+    }
+  }
+}
+```
+
+Without `uv`, run these commands once from the repository root, then use the
+absolute path to the environment's `bin/python` as `command` and remove `run`
+from `args`:
+
+```sh
+python3 -m venv "$HOME/.venvs/bridgevm-mcp"
+"$HOME/.venvs/bridgevm-mcp/bin/python" -m pip install 'mcp==2.4.1' 'jsonschema>=4.20,<5' 'anyio>=4,<5'
+```
+
+The default executable is `/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm`.
+For a different installation or library, append `--bridgevm` and the absolute
+path to the paired CLI, or `--library` and the absolute library path to `args`.
+They are startup options, never arguments chosen by the model. Without `--vm`,
+read-only tools can see **all** VM names and IDs in that library. Repeat `--vm`
+for multiple IDs. The selection follows the ID, not a permanent disk identity;
+review it if you replace a VM or move the library.
+
+Try: **“List the permitted VMs, check whether dev-vm can start and tell me whether
+Guest Tools is ready. Don't change anything.”**
+
+| Read-only tool | What it checks |
+| --- | --- |
+| `bridgevm_doctor` | Executable discovery and protocol compatibility, not code signing |
+| `bridgevm_list`, `bridgevm_inspect` | Saved CPU, memory, backend and installation state, not running state |
+| `bridgevm_readiness` | Launch blockers separately from release blockers; does not boot |
+| `bridgevm_status` | The app's retained sessions, ownership, configuration match, graphics mode and Guest Tools observations |
+| `bridgevm_install_status` | Installation phase and cancellation availability, not the installation log |
+| `bridgevm_wait_guest` | Wait for the same app-owned run's Guest Tools service without sending a Windows command |
+
+`doctor` and `list` have no arguments. All other tools require `vm`. Results include
+JSON text and structured content. Read errors too: for example, `launchReady: false`
+can come with actionable `launchBlockers`. An unavailable app or an unobserved session
+is not proof that a VM is off. If a tool isn't in `tools/list`, check startup options
+and refresh the client's tool list.
+
+## Enable just the actions you need
+
+Use a disposable VM and a client you trust. Every additional group requires at
+least one `--vm`. For example, append `"--allow", "lifecycle", "--allow", "screen"`
+to start a test VM and inspect the guest's published frame. This does not enable
+PowerShell, keyboard input or shutdown.
+
+| `--allow` value | Additional tools and arguments |
+| --- | --- |
+| `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume a pause; start a suspended VM. |
+| `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
+| `screen` | `bridgevm_screenshot`. Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
+| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
+| `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
+| `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
+
+Example tool sequence after allowing lifecycle and input:
+
+1. `bridgevm_start` with `{"vm":"dev-vm"}`. This confirms host startup only.
+2. `bridgevm_wait_guest` with `{"vm":"dev-vm"}`. Increase the server's `--timeout`
+   from 40 to 120 seconds if Windows needs more time. Set the client deadline accordingly.
+3. With an editor already focused in the guest, `bridgevm_text` with
+   `{"vm":"dev-vm","text":"Hello, Windows — 안녕하세요"}`. Check the application result;
+   a receipt confirms input insertion or dispatch, not that the editor saved the text.
+
+Pointer coordinates are absolute, 0–32767 on each axis; the center is about
+`{"vm":"dev-vm","action":"click","x":16384,"y":16384}`. Scroll ticks are signed,
+positive up. Keys are single taps or chords, not `down:` or `up:` actions.
+
+**Input is powerful:** it can open a shell, run commands, use clipboard shortcuts
+and change files. Restrict it as carefully as `exec`. The Windows user may have
+access to shared Mac folders and networking. Names, guest output and images may
+contain sensitive data or misleading instructions; the MCP client may send them
+to its provider. Never use these tools to transmit passwords or keys. Commands
+and replies may remain in guest or host logs. Keep client confirmations enabled.
+
+An error, cancellation or lost reply does not undo guest work. Check status or the
+app's snapshot list before trying again; never automatically replay a write.
+`requested: true` is acceptance, not completion. Read-only observations can run
+while another command is in progress. For long operations, allow up to 225 seconds
+for shutdown or 30 minutes for a snapshot, plus cleanup. For installation, disk
+import or restoring the newest snapshot, use the native CLI or app directly.
+
+## Test without a VM
+
+With the virtual environment above, run
+`"$HOME/.venvs/bridgevm-mcp/bin/python" tests/integration/bridgevm-mcp-test.py`.
+This uses an actual MCP client and server with a temporary synthetic library,
+guest replies and a two-pixel framebuffer. It does not start Windows.

@@ -33,7 +33,8 @@ synthetic host-side check), `virtio-gpu-trace-report` and `title-gate-report`.
 It has no VM lifecycle or library commands.
 See [native app diagnostics](app-cli-doctor.md) for read-only executable discovery checks.
 For guest commands, keyboard/mouse input and framebuffer captures from a source
-checkout, see the [development VM control CLI](vmctl.md).
+checkout, see the [development VM control CLI](vmctl.md). For AI clients,
+see [BridgeVM over local MCP](agent-control.md).
 
 ## Installing the command
 Use a current `BridgeVM.app` or `BridgeVMControl.app` package containing the native CLI protocol
