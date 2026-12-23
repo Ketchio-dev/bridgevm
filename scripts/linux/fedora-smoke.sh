@@ -10,7 +10,9 @@
 # scanout, not acceleration. With a prefix, also verify offscreen Zink shader
 # pixels and look for the moving Venus cube in the exported desktop.
 # Set BRIDGEVM_LINUX_ZINK_DEPTH=1 with --desktop and a prefix to also test
-# overlapping GL draws with depth testing off and on.
+# overlapping GL draws with depth testing off and on. BRIDGEVM_LINUX_ZINK_UNIFORM=1
+# tests six frames moved by one vertex uniform. These are opt-in diagnostics:
+# the stock pinned MoltenVK can fail both, even where the default shader passes.
 # Add --devices after --desktop to also check xHCI key/button events, a live
 # host resize and HDA playback in the guest (devices.log). Playback goes to a
 # file: no Mac speaker or microphone is opened.
@@ -146,6 +148,9 @@ GUEST
                     if [[ ${BRIDGEVM_LINUX_ZINK_DEPTH:-} == 1 ]]; then
                         echo 'export BRIDGEVM_LINUX_ZINK_DEPTH=1'
                     fi
+                    if [[ ${BRIDGEVM_LINUX_ZINK_UNIFORM:-} == 1 ]]; then
+                        echo 'export BRIDGEVM_LINUX_ZINK_UNIFORM=1'
+                    fi
                     echo "cat >/tmp/zink-shader.c <<'SHADER'"
                     cat "$here/zink-shader.c"
                     cat <<'GUEST'
@@ -201,6 +206,9 @@ GUEST
             tr -d '\r' < "$serial" | grep -aFx 'Zink: verified two offscreen GL shader frames'
             if [[ ${BRIDGEVM_LINUX_ZINK_DEPTH:-} == 1 ]]; then
                 tr -d '\r' < "$serial" | grep -aFx 'Zink: verified depth occlusion and disabled control'
+            fi
+            if [[ ${BRIDGEVM_LINUX_ZINK_UNIFORM:-} == 1 ]]; then
+                tr -d '\r' < "$serial" | grep -aFx 'Zink: verified six uniform-driven GL frames (24576 pixels)'
             fi
             tr -d '\r' < "$serial" | grep -aFx 'Venus: vkcube Wayland scene OK'
         fi

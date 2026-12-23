@@ -47,12 +47,13 @@ static void triangle(int cx, int green) {
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 
-static void frame(int index) {
-    const int cx = index ? 48 : 16;
+static void frame(int index, int cx, GLint offset) {
     const GLubyte clear[] = {0, 0, index ? 0 : 255, 255};
     glClearColor(0, 0, index ? 0 : 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    triangle(cx, index);
+    // In the uniform exercise only the shader offset changes, never the vertices or colors.
+    if (offset >= 0) glUniform1f(offset, (float)(cx - 32));
+    triangle(offset >= 0 ? 32 : cx, index);
 
     GLubyte pixels[SIZE][SIZE][4] = {0};
     glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
@@ -114,6 +115,8 @@ static void depth_frame(int enabled) {
 }
 
 int main(void) {
+    const char *uniform = getenv("BRIDGEVM_LINUX_ZINK_UNIFORM");
+    int check_uniform = uniform && !strcmp(uniform, "1");
     const char *depth = getenv("BRIDGEVM_LINUX_ZINK_DEPTH");
     int check_depth = depth && !strcmp(depth, "1");
     EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -159,7 +162,10 @@ int main(void) {
         return 1;
     }
     GLuint program = glCreateProgram();
-    attach(program, GL_VERTEX_SHADER,
+    attach(program, GL_VERTEX_SHADER, check_uniform ?
+           "#version 120\n"
+           "attribute vec2 position; attribute vec3 color; varying vec3 rgb; uniform float offset;"
+           "void main() { gl_Position = vec4((position + vec2(offset, 0.0)) / 32.0 - 1.0, 0.0, 1.0); rgb = color; }" :
            "#version 120\n"
            "attribute vec2 position; attribute vec3 color; varying vec3 rgb;"
            "void main() { gl_Position = vec4(position / 32.0 - 1.0, 0.0, 1.0); rgb = color; }");
@@ -183,8 +189,19 @@ int main(void) {
     glEnableVertexAttribArray(1);
     glViewport(0, 0, SIZE, SIZE);
     glDisable(GL_DITHER);
-    frame(0);
-    frame(1);
+    frame(0, 16, -1);
+    frame(1, 48, -1);
+    if (check_uniform) {
+        GLint offset = glGetUniformLocation(program, "offset");
+        if (offset < 0) {
+            fprintf(stderr, "Vertex offset uniform is not active\n");
+            return 1;
+        }
+        const int centers[] = {16, 24, 32, 40, 48, 16};
+        for (size_t i = 0; i < sizeof(centers) / sizeof(centers[0]); ++i)
+            frame(0, centers[i], offset);
+        glUniform1f(offset, 0.0f);
+    }
     if (check_depth) {
         depth_frame(0);
         depth_frame(1);
@@ -197,5 +214,6 @@ int main(void) {
     CHECK_EGL(eglTerminate(display));
     puts("Zink: verified two offscreen GL shader frames");
     if (check_depth) puts("Zink: verified depth occlusion and disabled control");
+    if (check_uniform) puts("Zink: verified six uniform-driven GL frames (24576 pixels)");
     return 0;
 }

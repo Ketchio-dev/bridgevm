@@ -38,6 +38,7 @@ cat "$seed/user-data" > "$work/$stage.seed"
         fi
         if [[ -e $root/zink ]]; then echo 'Zink: verified two offscreen GL shader frames'; fi
         if [[ -e $root/depth ]]; then echo 'Zink: verified depth occlusion and disabled control'; fi
+        if [[ -e $root/uniform ]]; then echo 'Zink: verified six uniform-driven GL frames (24576 pixels)'; fi
         cat "$root/frame" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
         # Like a real shutdown, replace a good scanout before serial is final.
         sleep 0.6
@@ -69,7 +70,8 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         args.extend(["unused.raw", self.root / "probe", self.root])
         if venus:
             args.append(self.root)
-        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", BRIDGEVM_LINUX_ZINK_DEPTH=str(int(depth)))
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", BRIDGEVM_LINUX_ZINK_DEPTH=str(int(depth)),
+                   BRIDGEVM_LINUX_ZINK_UNIFORM=str(int(depth)))
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
         logs = Path(result.stdout.splitlines()[0].split(": ", 1)[1])
         self.assertFalse((logs / "media").exists())
@@ -139,8 +141,11 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.assertNotIn("export BRIDGEVM_LINUX_ZINK_DEPTH=1", second)
         self.smoke(venus=True, depth=True, success=False)
         (self.root / "depth").touch()
+        self.smoke(venus=True, depth=True, success=False)
+        (self.root / "uniform").touch()
         _, with_depth = self.smoke(venus=True, depth=True)
         self.assertIn("export BRIDGEVM_LINUX_ZINK_DEPTH=1", with_depth)
+        self.assertIn("export BRIDGEVM_LINUX_ZINK_UNIFORM=1", with_depth)
         (self.root / "zink").unlink()
         self.smoke(venus=True, success=False)
 
