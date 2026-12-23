@@ -493,15 +493,66 @@ def save_display_frame(path: Path, out: Path) -> None:
     out.write_bytes(b"P6 %d %d 255\n" % (width, height) + bytes(rgb))
 
 
-def consume_display(path: Path, seconds: float, hz: float = 120.0) -> dict:
+def animation_bar(view, seq: int) -> tuple[int, int, int] | None:
+    """display_animation's white bar on black, away from the yellow counter. BVFB is XRGB8888."""
+    width, height, stride, fourcc = struct.unpack_from("<4I", view, 8)
+    if (fourcc != 0x34325258 or not width or not height or stride < width * 4
+            or 64 + height * stride > len(view)):
+        return None
+    # The bar spans the window; the software cursor can cover the center row.
+    start = 64 + (height // 4) * stride
+    row = view[start:start + width * 4]
+    if struct.unpack_from("<Q", view, 24)[0] != seq:
+        return None  # the pixels changed after the publication sample
+    blue = row[0::4]
+    if blue != row[1::4] or blue != row[2::4]:
+        return None
+    # At 125% scale Windows blends up to two pixels at each edge. Track only the white core.
+    bar = re.fullmatch(rb"\x00*[\x01-\xfe]{0,2}(\xff+)[\x01-\xfe]{0,2}\x00*", blue)
+    if not bar:
+        return None
+    left, right = bar.span(1)
+    # 24 logical pixels, possibly DPI-scaled (up to 500%) or clipped at the right edge.
+    if right - left > 24 * 5 or (right - left < 24 and right != width):
+        return None
+    return width, height, left
+
+
+def animation_metrics(samples) -> dict:
+    """Time bar changes only within runs of consecutive, readable BVFB publications."""
+    skipped = unreadable = changes = longest = 0
+    previous = None
+    changed_at = 0
+    for seq_delta, published, bar in samples:
+        skipped += max(0, seq_delta // 2 - 1)
+        if bar is None:
+            unreadable += 1
+        elif previous is None or seq_delta != 2 or bar[:2] != previous[:2]:
+            changed_at = published  # first visible position in a new run, not the pre-window baseline
+        elif bar != previous:
+            changes += 1
+            if published > changed_at > 0:  # older writers leave unknown times at zero
+                longest = max(longest, published - changed_at)
+            changed_at = published
+        previous = bar
+    out = {"display-skipped-publishes": skipped, "display-bar-unreadable": unreadable,
+           "display-bar-changes": changes}
+    if longest:
+        out["display-bar-gap-ms-max"] = round(longest / 1e6, 1)
+    return out
+
+
+def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation: bool = False) -> dict:
     """Read display.fb like the app's display link: each tick take the published frame (even
-    sequence at byte 24, publish time at 48) and post a frame request (CLOCK_UPTIME_RAW ns at 32)."""
+    sequence at byte 24, publish time at 48) and post a frame request (CLOCK_UPTIME_RAW ns at 32).
+    For display_animation only, also observe bar changes in BVFB, not onscreen presentation."""
     fd = os.open(path, os.O_RDWR)
     try:
-        view = mmap.mmap(fd, 64, mmap.MAP_SHARED, mmap.PROT_READ)
+        view = mmap.mmap(fd, 0 if animation else 64, mmap.MAP_SHARED, mmap.PROT_READ)
         if struct.unpack_from("<I", view, 0)[0] != 0x42564642:
             return {}
         frames, last_seq, ages, stamps = 0, None, [], []
+        bars = []
         start = time.perf_counter()
         tick = start
         while time.perf_counter() - start < seconds:
@@ -515,6 +566,8 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0) -> dict:
                     frames += 1
                     stamps.append(published)
                     ages.append((now - published) / 1e6)
+                    if animation:
+                        bars.append((seq - last_seq, published, animation_bar(view, seq)))
                 last_seq = seq
             os.pwrite(fd, struct.pack("<Q", now), 32)
             tick += 1 / hz
@@ -525,6 +578,8 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0) -> dict:
     gaps = sorted((b - a) / 1e6 for a, b in zip(stamps, stamps[1:]))
     ages.sort()
     out = {"display-fps": round(frames / seconds, 1)}
+    if animation:
+        out.update(animation_metrics(bars))
     if gaps:
         out.update({"display-frame-ms-p50": round(gaps[len(gaps) // 2], 1),
                     "display-frame-ms-p95": round(gaps[int(len(gaps) * 0.95)], 1),
@@ -551,7 +606,7 @@ def display_test(engine: Engine, record: dict) -> None:
     host = {}
     consumer = None
     if isinstance(engine, BridgeVM) and engine.display_fb.exists():
-        consumer = threading.Timer(3.0, lambda: host.update(consume_display(engine.display_fb, 6.0)))
+        consumer = threading.Timer(3.0, lambda: host.update(consume_display(engine.display_fb, 6.0, animation=True)))
         consumer.start()  # allow the guest window to start animating
     try:
         code, text = engine.run(command_line(display_animation(10000)), time.monotonic() + 120)

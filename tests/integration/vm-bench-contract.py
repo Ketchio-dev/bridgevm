@@ -203,6 +203,107 @@ class VmBenchContract(unittest.TestCase):
         self.assertEqual(scores, {"display-fps": 2.0, "display-frame-ms-p50": 500.0,
                                   "display-frame-ms-p95": 500.0, "display-age-ms-p95": 250.0})
 
+    def test_animation_accepts_dpi_blur_only_at_bar_edges(self):
+        width, height, stride = 80, 8, 80 * 4
+        frame = bytearray(64 + height * stride)
+        struct.pack_into("<6IQ", frame, 0, 0x42564642, 1, width, height, stride, 0x34325258, 2)
+
+        def read(pixels):
+            row = b"".join(bytes([v]) * 4 for v in [0] * 10 + pixels)
+            start = 64 + height // 4 * stride
+            frame[start:start + stride] = row.ljust(stride, b"\0")
+            return vm_bench.animation_bar(frame, 2)
+
+        # 125% Windows scale: a 30px bar has 28 or 29 pure white pixels.
+        core = [255] * 28
+        self.assertEqual(read([27, 230] + core + [230, 27]), (width, height, 12))
+        self.assertEqual(read([77] + [255] * 29 + [178]), (width, height, 11))
+        frame[64 + height // 4 * stride + 10 * 4] = 12  # colored edge, not grayscale
+        self.assertIsNone(vm_bench.animation_bar(frame, 2))
+        self.assertIsNone(read([27, 0] + core))  # unrelated gray pixel
+        self.assertIsNone(read([27, 100, 230] + core))  # too much blur
+        self.assertIsNone(read(core + [230, 255]))  # broken white core
+
+    def test_animation_distinguishes_bar_motion_from_publications_and_missing_samples(self):
+        clock = Clock()
+        width, height, stride = 320, 200, 320 * 4 + 16
+        with tempfile.NamedTemporaryFile() as fb:
+            fb.write(struct.pack("<6I40x", 0x42564642, 1, width, height, stride, 0x34325258))
+            fb.truncate(64 + height * stride)
+            fb.flush()
+
+            def publish(seq, x):
+                row = bytearray(b"\0\0\0\xff" * width)
+                if x is not None:
+                    end = min(x + 24, width)
+                    row[4 * x:4 * end] = b"\xff\xff\xff\0" * (end - x)
+                os.pwrite(fb.fileno(), row, 64 + height // 4 * stride)
+                # The stationary software cursor adds two colored pixels at screen center.
+                row[width * 2:width * 2 + 8] = b"\x0c\0\0\xff" * 2
+                os.pwrite(fb.fileno(), row, 64 + height // 2 * stride)
+                os.pwrite(fb.fileno(), struct.pack("<Q", int(clock.now * 1e9)), 48)
+                os.pwrite(fb.fileno(), struct.pack("<Q", seq), 24)
+
+            engine = mock.Mock(spec=vm_bench.BridgeVM)
+            engine.display_fb = Path(fb.name)
+            engine.run.return_value = (0, "BVBENCH guest-render-fps 60.0 fps")
+
+            def sample(frames):
+                pending = iter(frames)
+                publish(2, 100)  # baseline, possibly old
+
+                def tick(_):
+                    clock.sleep(0.125)
+                    frame = next(pending, None)
+                    if frame:
+                        publish(*frame)
+
+                record = {"errors": [], "bench": {}}
+                with mock.patch.object(vm_bench, "time") as timer, mock.patch.object(threading, "Timer") as delay:
+                    timer.perf_counter = timer.monotonic = clock.monotonic
+                    timer.sleep = tick
+                    timer.clock_gettime_ns = lambda _: int(clock.now * 1e9)
+                    delay.return_value.start.side_effect = lambda: delay.call_args.args[1]()
+                    vm_bench.display_test(engine, record)
+                return record["bench"]
+
+            # Three fresh publications at x=0, then a right-clipped bar. Neither the
+            # missed publication nor the black row may be bridged as a bar change.
+            scores = sample([(4, 0), (6, 0), (8, 0), (10, 315), (14, 20), (16, None), (18, 40)])
+            self.assertEqual(scores["display-fps"], round(7 / 6, 1))
+            self.assertEqual(scores["display-frame-ms-p95"], 125.0)
+            self.assertEqual(scores["display-bar-gap-ms-max"], 375.0)
+            self.assertEqual(scores["display-bar-changes"], 1)
+            self.assertEqual(scores["display-bar-unreadable"], 1)
+            self.assertEqual(scores["display-skipped-publishes"], 1)
+
+            still = sample([(4, 10), (6, 10)])
+            self.assertEqual(still["display-bar-unreadable"], 0)
+            self.assertEqual(still["display-bar-changes"], 0)
+            self.assertNotIn("display-bar-gap-ms-max", still)
+
+            absent = sample([(4, None), (6, None)])
+            self.assertEqual(absent["display-bar-unreadable"], 2)
+            self.assertEqual(absent["display-bar-changes"], 0)
+            self.assertNotIn("display-bar-gap-ms-max", absent)
+
+            # A new publication after the timestamp check but during the pixel read
+            # invalidates only the bar observation, not the already sampled timestamp.
+            unpack = struct.unpack_from
+
+            def race(fmt, view, offset):
+                value = unpack(fmt, view, offset)
+                if offset == 8 and unpack("<Q", view, 24)[0] == 6:
+                    publish(8, 120)
+                return value
+
+            with mock.patch.object(struct, "unpack_from", race):
+                torn = sample([(4, 30), (6, 60)])
+            self.assertEqual(torn["display-fps"], 0.5)
+            self.assertEqual(torn["display-bar-unreadable"], 1)
+            self.assertEqual(torn["display-bar-changes"], 0)
+            self.assertNotIn("display-bar-gap-ms-max", torn)
+
     def test_failed_display_workload_does_not_sample_unrelated_host_frames(self):
         # The guest may fail before the three-second delay to start frame sampling.
         engine = mock.Mock(spec=vm_bench.BridgeVM)
