@@ -1,0 +1,43 @@
+# Run an ARM64 Linux desktop on Apple silicon
+
+This is a developer session, not an installer or a VM library entry. **Guest
+changes are discarded.** Use a trusted, powered-off ARM64 Linux raw disk with an
+installed desktop, NVMe boot support and an EFI fallback loader. An unconfigured
+cloud image may not offer an interactive login. Supply matching UEFI variables
+with `--vars` if needed. Without that option the launcher copies Homebrew QEMU’s
+fresh ARM variables. QEMU does not run the guest.
+
+From the repository root, choose an existing scratch directory on the same APFS
+volume as the disk and set `LINUX_RAW` and `SCRATCH`. Build the standalone probe and
+viewer once, then run:
+
+```sh
+export CARGO_TARGET_DIR="$SCRATCH/target"
+cargo build --release -p bridgevm-hvf --example hvf_gic_boot_probe
+PROBE="$CARGO_TARGET_DIR/release/examples/hvf_gic_boot_probe"
+codesign -f -s - --entitlements apps/macos/HvfProbe.release.entitlements "$PROBE"
+scripts/linux/viewer-build.sh "$SCRATCH/viewer"
+python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --viewer "$SCRATCH/viewer"
+```
+
+The guest has two virtual CPUs, 3 GiB RAM, NAT networking, USB keyboard and
+pointer, and a virtio GPU. The Mac window fits the guest image; resizing the
+window does not change the guest resolution. The viewer uses ANSI key positions,
+keeps Command shortcuts on the Mac and supports left/right drag and vertical
+scrolling. It has no clipboard, IME or guest cursor-shape integration. **Do not
+type secrets:** the private session’s input file can contain the keystrokes.
+
+Closing the viewer detaches it. Reopen it with the command printed by the
+launcher. Omit `--viewer` for a headless start. Shut down inside Linux to finish;
+Ctrl-C in the launcher terminal stops the session without confirming guest
+shutdown. The probe allows eight guest reboots. After the session the run
+directory keeps only the probe and serial logs, which may contain guest data.
+A forced kill can leave temporary files; verify the probe has exited before
+removing that run directory.
+
+For experimental Vulkan use the [host stack builder](../build-3d-host-stack.sh),
+build the probe with `--features venus` and sign it again. Pass
+`--venus-prefix "$BRIDGEVM_VENUS_PREFIX"` to the launcher. Check the actual
+renderer in Linux: the probe can fall back to 2D. The separate
+[Fedora smoke test](fedora-smoke.sh) uses a fresh Fedora cloud base and a
+NoCloud seed to verify guest rendering and devices without an interactive login.

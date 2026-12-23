@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Run a disposable copy of a trusted, powered-off ARM64 UEFI Linux desktop on Apple Silicon.
+
+Use a signed hvf_gic_boot_probe and a disk bootable from NVMe (EFI/BOOT/BOOTAA64.EFI
+with fresh vars). Pass --viewer to open the Mac window, or attach it later.
+Closing the window detaches it. Power off in Linux to finish; Ctrl-C stops the probe.
+All guest writes are discarded. Only run.log and serial.log survive.
+"""
+
+import argparse
+import ctypes
+import os
+from pathlib import Path
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS / "live-gates"))
+from stop_signals import defer_stop, stoppable  # noqa: E402
+
+
+def clone_disk(source, disk):
+    # Unlike cp -c, clonefile never falls back to copying a whole disk across volumes.
+    source = source.resolve(strict=True)
+    if not source.is_file():
+        sys.exit("Expected a regular Linux raw disk file.")
+    if ctypes.CDLL(None, use_errno=True).clonefile(os.fsencode(source), os.fsencode(disk), 0):
+        raise OSError(ctypes.get_errno(), "Cannot clone disk; use scratch on the same APFS volume")
+    # Finder's Locked flag is inherited too. Only change the private clone.
+    flags = disk.stat().st_flags
+    if flags & stat.UF_IMMUTABLE:
+        os.chflags(disk, flags & ~stat.UF_IMMUTABLE)
+    disk.chmod(0o600)
+
+
+def venus(prefix):
+    prefix = prefix.resolve()
+    lib = prefix / "lib"
+    server = prefix / "libexec/virgl_render_server"
+    icd = prefix / "share/vulkan/icd.d/MoltenVK_icd.json"
+    files = (server, icd, lib / "libvirglrenderer.dylib", lib / "libMoltenVK.dylib")
+    if ":" in str(prefix) or not all(p.is_file() for p in files) or not os.access(server, os.X_OK):
+        print("Cannot use Venus; continuing in 2D. Pass the scripts/build-3d-host-stack.sh prefix.", file=sys.stderr)
+        return {}
+    return dict(
+        BRIDGEVM_LINUX_VENUS="1", BRIDGEVM_VIRTIO_GPU_3D="1",
+        BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL="venus", BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB="512",
+        DYLD_FALLBACK_LIBRARY_PATH=lib,
+        VK_ICD_FILENAMES=icd, RENDER_SERVER_EXEC_PATH=server,
+    )
+
+
+def stop(child, timeout):
+    if child is not None and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def run_probe(probe, env, log, viewer):
+    # Closing a viewer only detaches it. Keep the guest alive for a new connection.
+    child = window = None
+    try:
+        with defer_stop():
+            child = subprocess.Popen([probe.resolve()], env=env, start_new_session=True,
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if viewer:
+            try:
+                with defer_stop():
+                    window = subprocess.Popen(viewer, start_new_session=True, stdin=subprocess.DEVNULL)
+            except OSError as error:
+                print(f"Viewer unavailable ({error}); the VM is still running. Attach with the command above.",
+                      file=sys.stderr)
+        while window is not None:
+            try:
+                return child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                if window.poll() is not None:
+                    print("Viewer closed. The VM is still running; use the command above to reconnect.", flush=True)
+                    window = None
+        return child.wait()
+    finally:
+        stop(window, 5)
+        stop(child, 60)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("disk", type=Path, help="installed Linux raw disk, not an installer")
+    parser.add_argument("probe", type=Path, help="path to the signed native HVF probe")
+    parser.add_argument("scratch", type=Path, help="existing directory on the disk's APFS volume")
+    parser.add_argument("--vars", type=Path, default=Path("/opt/homebrew/share/qemu/edk2-arm-vars.fd"),
+                        help="copy this matching UEFI variable store instead of fresh Homebrew QEMU vars")
+    parser.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
+    parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
+    args = parser.parse_args()
+    run = Path(tempfile.mkdtemp(prefix="linux.", dir=args.scratch.resolve()))
+    display, control = run / "display.fb", run / "input.ctl"
+    log = run / "run.log"
+    try:
+        with tempfile.TemporaryDirectory(dir=run) as media:
+            disk, nvram = Path(media) / "disk.raw", Path(media) / "vars.fd"
+            clone_disk(args.disk, disk)
+            shutil.copyfile(args.vars, nvram)
+            control.touch(mode=0o600)
+            print(f"Logs: {run}")
+            viewer = [str(args.viewer.resolve()) if args.viewer else "viewer", str(display), str(control)]
+            print("Attach viewer:", shlex.join(viewer), flush=True)
+            env = dict(
+                PATH=os.environ["PATH"], HOME=os.environ["HOME"],
+                BRIDGEVM_AARCH64_UEFI_CODE=SCRIPTS.parent / "crates/bridgevm-hvf/firmware/edk2-aarch64-secure-code.fd",
+                BRIDGEVM_AARCH64_UEFI_VARS=nvram, BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE="1",
+                BRIDGEVM_NVME_DISK=disk, BRIDGEVM_NVME_DISK_WRITABLE="1",
+                BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX="0", BRIDGEVM_BOOT_PROBE_WATCHDOG_DISABLED="1",
+                BRIDGEVM_RESET_GENERATION="0",  # Stop the probe if this launcher disappears.
+                BRIDGEVM_BOOT_PROBE_SERIAL_OUT=run / "serial.log", BRIDGEVM_SMP_CPUS="2", BRIDGEVM_RAM_MIB="3072",
+                BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat",
+                BRIDGEVM_RAMFB="1", BRIDGEVM_RAMFB_DISPLAY_EXPORT_MS="33", BRIDGEVM_VIRTIO_GPU="1",
+                BRIDGEVM_DISPLAY_EXPORT_FB=display, BRIDGEVM_DISABLE_XHCI="0", BRIDGEVM_INPUT_CONTROL=control,
+            )
+            if args.venus_prefix:
+                env.update(venus(args.venus_prefix))
+            with log.open("wb") as output:
+                status = run_probe(args.probe, env, output, viewer if args.viewer else None)
+    finally:
+        for path in (control, display, run / "display.cursor", run / "display.fb.iosurface"):
+            path.unlink(missing_ok=True)
+        if not any(run.iterdir()):
+            run.rmdir()
+    if status or subprocess.run([SCRIPTS / "hvf-terminal-report.sh", "--require-system-off", log]).returncode:
+        print(f"No clean Linux power-off confirmed. Check {log}.", file=sys.stderr)
+        return status or 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(stoppable(main))
+    except OSError as error:
+        sys.exit(str(error))

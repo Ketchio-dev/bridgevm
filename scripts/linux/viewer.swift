@@ -1,0 +1,263 @@
+// Build with viewer-build.sh; run: viewer <display.fb> <input.ctl>
+// Trusted HVF session files only. input.ctl holds keystrokes in plain text; do not type secrets.
+// ANSI positions, Shift/Control/Option, left/right drag and vertical wheel. Command stays on the Mac.
+// The window fits the current guest mode; resizing it does not request a guest mode change.
+import AppKit
+
+final class ViewerDisplay {
+    private let path: String
+    private var mapping: HvfFramebufferMapping?
+    // A growing mapping may still be mid-write. Keep the last image and held inputs until it settles.
+    var ready: Bool { mapping != nil }
+    private var shown = UInt64.max
+    private var reader = HvfFramebufferFrameReader()
+
+    init(_ path: String) {
+        self.path = path
+        reader.pause = { _, _ in } // Never spin on the UI thread; another tick will come.
+    }
+
+    // The HVF writer grows but never truncates a live mapping. Check identity and size before
+    // every access, including after a mode change or a new writer replacing the file.
+    func next() -> CGImage? {
+        if mapping == nil || mapping?.currentLength(matching: path) != mapping?.length {
+            mapping = HvfFramebufferMapping(path: path)
+            shown = .max
+        }
+        guard let mapping,
+              HvfFramebufferFrameReader.readUInt32(mapping.pointer, at: 20) == 0x34325258 else { return nil }
+        var copy = HvfFramebufferImageCopy()
+        guard case let .frame(width, height, sequence, _) = reader.read(
+            mapping.pointer, length: mapping.length, shown: shown, into: &copy),
+              let buffer = copy.buffer,
+              let image = HvfFramebufferImageFactory().make(buffer: buffer, byteCount: copy.byteCount,
+                  width: width, height: height, stride: copy.stride) else { return nil }
+        shown = sequence
+        return image
+    }
+}
+
+// Pin the provided file (never create it). The probe can truncate consumed lines while
+// holding this same lock, so O_APPEND alone could lose a key release during compaction.
+final class ViewerControl {
+    private let file: FileHandle
+    private let path: String
+
+    init?(_ path: String) {
+        let fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        self.path = path
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
+              HvfFramebufferFileIdentity.length(fd, matching: path) != nil else { return nil }
+    }
+
+    func append(_ line: String) throws {
+        let fd = file.fileDescriptor
+        guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { flock(fd, LOCK_UN) }
+        guard HvfFramebufferFileIdentity.length(fd, matching: path) != nil else { throw CocoaError(.fileNoSuchFile) }
+        try file.write(contentsOf: Data((line + "\n").utf8))
+    }
+}
+
+// Only the probe's live_input KEY and POINTER grammar. The xHCI keyboard ORs held modifiers
+// into every tap; plain character keys cannot be held, so send one ASCII tap per Mac repeat.
+final class ViewerInput {
+    private let send: (String) -> Void
+    private var held: [String] = []
+    private var rightButton: Bool?
+    private var position = "0x0"
+    private var wheel: CGFloat = 0
+
+    init(send: @escaping (String) -> Void) { self.send = send }
+
+    private func hold(_ name: String, down: Bool) {
+        guard held.contains(name) != down else { return }
+        if down { held.append(name) } else { held.removeAll { $0 == name } }
+        send("KEY \(down ? "down" : "up"):\(name)")
+    }
+
+    func modifiers(_ flags: NSEvent.ModifierFlags) {
+        hold("ctrl", down: flags.contains(.control))
+        hold("alt", down: flags.contains(.option))
+        hold("shift", down: flags.contains(.shift))
+    }
+
+    func key(_ code: UInt16, down: Bool) {
+        guard let name = HvfModifierChord.keyName(keyCode: code, charactersIgnoringModifiers: "", shift: false)
+        else { return }
+        if HvfModifierChord.named.contains(name) || name == HvfModifierChord.printScreen {
+            hold(name, down: down)
+        } else if down {
+            let key = HvfModifierChord.punctuation.first { $0.value == name }?.key ?? name
+            if key.utf8.count == 1, let byte = key.utf8.first {
+                send("KEY text-hex:\(String(byte, radix: 16))")
+            }
+        }
+    }
+
+    enum Pointer { case move, press(right: Bool), release(right: Bool), scroll(CGFloat) }
+
+    func pointer(_ action: Pointer, at point: CGPoint, view: CGSize, image: CGSize,
+                 flags: NSEvent.ModifierFlags) {
+        // Command-click belongs to the Mac. An interrupted guest drag still needs its release,
+        // even if the modifier transition was delivered to another responder.
+        if flags.contains(.command) { releaseAll(); return }
+        // NSView is bottom-up. The tablet and BVFB are top-down.
+        var p = CGPoint(x: point.x, y: view.height - point.y)
+        if rightButton != nil, let fit = HvfDisplayFit(viewSize: view, imageSize: image) {
+            p = fit.clamped(p)
+        }
+        guard let xy = HvfDisplayCoordinates.absolutePointer(location: p, viewSize: view, imageSize: image)
+        else {
+            if case .release(let right) = action, rightButton == right { releaseButton() }
+            return
+        }
+        position = "\(xy.x)x\(xy.y)"
+        switch action {
+        case .move: send("POINTER move:\(position)")
+        case .press(let right):
+            guard rightButton == nil else { return } // xHCI live input supports one button at a time.
+            modifiers(flags) // A modifier may already have been down when the viewer gained focus.
+            rightButton = right
+            send("POINTER \(right ? "right-press" : "press"):\(position)")
+        case .release(let right):
+            if rightButton == right { releaseButton() }
+        case .scroll(let delta):
+            wheel += delta
+            let ticks = Int(min(127, max(-127, wheel)))
+            wheel -= wheel.rounded(.towardZero)
+            if ticks != 0 { send("POINTER scroll:\(ticks)@\(position)") }
+        }
+    }
+
+    private func releaseButton() {
+        guard rightButton != nil else { return }
+        send("POINTER release:\(position)")
+        rightButton = nil
+    }
+
+    func releaseAll() {
+        releaseButton()
+        for name in held.reversed() { hold(name, down: false) }
+        wheel = 0
+    }
+}
+
+@MainActor
+final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
+    private var display: ViewerDisplay!
+    private var input: ViewerInput!
+    private var image: CGImage?
+    private var imageSize: CGSize { CGSize(width: image?.width ?? 0, height: image?.height ?? 0) }
+    override var acceptsFirstResponder: Bool { true }
+
+    @objc func refresh() {
+        guard window?.occlusionState.contains(.visible) == true else { return }
+        if let frame = display.next() {
+            if image == nil { window?.title = "BridgeVM Linux" }
+            image = frame
+            needsDisplay = true
+        } else if !display.ready, image != nil {
+            input.releaseAll()
+            image = nil
+            window?.title = "BridgeVM Linux — waiting for display"
+            needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        bounds.fill()
+        if let image, let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: imageSize) {
+            NSGraphicsContext.current?.cgContext.draw(image, in: fit.rect)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers == "q" || event.charactersIgnoringModifiers == "w" {
+            window?.performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        // The Mac may swallow key-up events during a Command shortcut.
+        if image == nil || event.modifierFlags.contains(.command) { input.releaseAll() }
+        else { input.modifiers(event.modifierFlags) }
+    }
+    override func keyDown(with event: NSEvent) {
+        guard image != nil, !event.modifierFlags.contains(.command) else { return }
+        input.modifiers(event.modifierFlags)
+        input.key(event.keyCode, down: true)
+    }
+    override func keyUp(with event: NSEvent) { input.key(event.keyCode, down: false) }
+    func windowDidResignKey(_ notification: Notification) { input.releaseAll() }
+    func applicationWillResignActive(_ notification: Notification) { input.releaseAll() }
+    func applicationWillTerminate(_ notification: Notification) { input.releaseAll() }
+    func windowWillClose(_ notification: Notification) { input.releaseAll(); NSApp.terminate(nil) }
+
+    private func pointer(_ event: NSEvent, _ action: ViewerInput.Pointer) {
+        guard window?.isKeyWindow == true else { return }
+        input.pointer(action, at: convert(event.locationInWindow, from: nil), view: bounds.size,
+                      image: imageSize, flags: event.modifierFlags)
+    }
+    override func mouseMoved(with event: NSEvent) { pointer(event, .move) }
+    override func mouseDragged(with event: NSEvent) { pointer(event, .move) }
+    override func rightMouseDragged(with event: NSEvent) { pointer(event, .move) }
+    override func mouseDown(with event: NSEvent) { pointer(event, .press(right: false)) }
+    override func rightMouseDown(with event: NSEvent) { pointer(event, .press(right: true)) }
+    override func mouseUp(with event: NSEvent) { pointer(event, .release(right: false)) }
+    override func rightMouseUp(with event: NSEvent) { pointer(event, .release(right: true)) }
+    override func scrollWheel(with event: NSEvent) {
+        pointer(event, .scroll(event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 32 : 1)))
+    }
+
+    func attach(displayPath: String, control: ViewerControl) {
+        display = ViewerDisplay(displayPath)
+        input = ViewerInput { [weak self] line in
+            do { try control.append(line) }
+            catch { self?.window?.title = "Linux — input write failed; reopen the viewer" }
+        }
+    }
+
+    func run(displayPath: String, control: ViewerControl) {
+        attach(displayPath: displayPath, control: control)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "BridgeVM Linux — waiting for display"
+        window.contentView = self
+        window.delegate = self
+        window.acceptsMouseMovedEvents = true
+        window.makeFirstResponder(self)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.delegate = self
+        NSApp.activate(ignoringOtherApps: true)
+        let timer = Timer(timeInterval: 1.0 / 60, target: self, selector: #selector(refresh), userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        withExtendedLifetime(window) { NSApp.run() }
+    }
+}
+
+#if !VIEWER_TEST
+@main
+struct Main {
+    @MainActor static func main() {
+        let args = CommandLine.arguments
+        guard args.count == 3 else { fputs("usage: viewer <display.fb> <input.ctl>\n", stderr); exit(2) }
+        guard let control = ViewerControl(args[2]) else {
+            fputs("viewer: expected a writable regular input.ctl file\n", stderr); exit(1)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+        Viewer(frame: NSRect(x: 0, y: 0, width: 1024, height: 640))
+            .run(displayPath: args[1], control: control)
+    }
+}
+#endif
