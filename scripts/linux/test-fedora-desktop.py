@@ -19,8 +19,8 @@ class DesktopSmoke(unittest.TestCase):
         for name in ("fedora-smoke.sh", "fedora-desktop-guest.sh", "fedora-desktop.py", "venus-readback.c"):
             shutil.copy(here / name, self.linux)
         shutil.copy(here.parent / "hvf-terminal-report.sh", self.root)
-        self.script("cp", 'for dest; do :; done; : > "$dest"')
-        self.script("truncate", ":")
+        self.script("cp", 'for dest; do :; done; : > "$dest"; chmod 400 "$dest"')
+        self.script("truncate", '[[ -w $3 ]]')
         self.script("hdiutil", 'for seed; do :; done; /bin/bash -n "$seed/user-data"')
         self.script("probe", r'''
 seed=${BRIDGEVM_NVME_DISK2%.iso}

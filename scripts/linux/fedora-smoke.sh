@@ -38,6 +38,8 @@ trap 'rm -rf "$media"' EXIT
 echo "Logs: $work"
 cp -c "$1" "$media/disk.raw"
 cp /opt/homebrew/share/qemu/edk2-arm-vars.fd "$media/vars.fd"
+# The source image can be read-only. Only the private copies need writes.
+chmod u+rw "$media/disk.raw" "$media/vars.fd"
 probe=$2
 gpu=()
 prefix=${4:-}
