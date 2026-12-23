@@ -80,6 +80,7 @@ PowerShell, keyboard input or shutdown.
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
+| `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
 | `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
@@ -125,7 +126,7 @@ and replies may remain in guest or host logs. Keep client confirmations enabled.
 An error, cancellation or lost reply does not undo guest work. Check status or the
 app's snapshot list before trying again; never automatically replay a write.
 `requested: true` is acceptance, not completion. Status and other host observations
-can run while a command is in progress. `bridgevm_apps` and `bridgevm_windows`
+can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows` and `bridgevm_input_capabilities`
 use the guest command channel and are refused while it is busy. For long operations, allow up to 225 seconds
 for shutdown or 30 minutes for a snapshot, plus cleanup. For installation, disk
 import or restoring the newest snapshot, use the native CLI or app directly.
