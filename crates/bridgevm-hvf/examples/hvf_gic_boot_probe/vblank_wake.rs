@@ -16,6 +16,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use bridgevm_hvf::virtio_gpu::VblankWakeState;
 
@@ -24,16 +25,21 @@ use super::{HvVcpuT, EXIT_CANCELED};
 #[path = "vblank_wake/waiter.rs"]
 mod waiter;
 
+#[cfg(test)]
+#[path = "vblank_wake/tests.rs"]
+mod tests;
+
 pub struct VblankWake {
     fired: Arc<AtomicBool>,
-    started: bool,
+    /// Set once the waiter thread runs.
+    state: Option<Arc<VblankWakeState>>,
 }
 
 impl VblankWake {
     pub fn new() -> Self {
         Self {
             fired: Arc::new(AtomicBool::new(false)),
-            started: false,
+            state: None,
         }
     }
 
@@ -42,17 +48,21 @@ impl VblankWake {
     /// the vCPU handle stays valid across reboot-loop resets, and the device
     /// republishes `state` as parked NOPs come and go.
     pub fn ensure_started(&mut self, vcpu: HvVcpuT, state: Arc<VblankWakeState>) {
-        if self.started {
+        if self.state.is_some() {
             return;
         }
-        self.started = true;
+        self.state = Some(Arc::clone(&state));
         let fired = Arc::clone(&self.fired);
         std::thread::spawn(move || waiter::run(vcpu, state, fired));
     }
 
     pub fn canceled_by_vblank_wake(&self, exit_reason: u32, watchdog_fired: &AtomicBool) -> bool {
-        exit_reason == EXIT_CANCELED
-            && self.fired.swap(false, Ordering::SeqCst)
-            && !watchdog_fired.load(Ordering::SeqCst)
+        if exit_reason != EXIT_CANCELED || !self.fired.swap(false, Ordering::SeqCst) {
+            return false;
+        }
+        if let Some(state) = &self.state {
+            state.rearm_after_claim(Instant::now());
+        }
+        !watchdog_fired.load(Ordering::SeqCst)
     }
 }

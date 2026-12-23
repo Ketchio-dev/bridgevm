@@ -27,7 +27,7 @@ impl VblankWakeState {
         }
     }
 
-    pub(crate) fn publish(&self, parked: bool, deadline: Option<Instant>) {
+    pub fn publish(&self, parked: bool, deadline: Option<Instant>) {
         let deadline_ns = deadline
             .map(|value| {
                 u64::try_from(value.saturating_duration_since(self.base).as_nanos())
@@ -46,6 +46,19 @@ impl VblankWakeState {
     fn notify_waiter(&self) {
         if let Some(waiter) = self.waiter.get() {
             waiter.unpark();
+        }
+    }
+
+    /// Wake the waiter after its forced exit was claimed. A publication made
+    /// before the claim spent its wake token while the waiter could not act on
+    /// it, and a NOP that is not due yet gets no other publication. One that is
+    /// already due does: the drain after this claim retires it.
+    pub fn rearm_after_claim(&self, now: Instant) {
+        if self
+            .time_to_deadline(now)
+            .is_some_and(|remaining| !remaining.is_zero())
+        {
+            self.notify_waiter();
         }
     }
 
