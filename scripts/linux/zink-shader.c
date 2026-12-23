@@ -33,11 +33,10 @@ static void attach(GLuint program, GLenum type, const char *source) {
     glDeleteShader(shader);
 }
 
-static void frame(int index) {
+static void triangle(int cx, int green) {
     // MoltenVK failed to compile Zink's uniform buffer access. Exercise
     // pixel-space positions and interpolated RGB vertex attributes instead.
-    const int cx = index ? 48 : 16;
-    const GLfloat r = 1 - index, g = index;
+    const GLfloat r = 1 - green, g = green;
     const GLfloat vertices[][5] = {
         {cx - 12, 8, r, g, 0},
         {cx + 12, 8, r, g, 0},
@@ -45,10 +44,16 @@ static void frame(int index) {
     };
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(vertices[0]), vertices);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(vertices[0]), &vertices[0][2]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+static void frame(int index, int cx, GLint offset) {
     const GLubyte clear[] = {0, 0, index ? 0 : 255, 255};
     glClearColor(0, 0, index ? 0 : 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    // In the uniform exercise only the shader offset changes, never the vertices or colors.
+    if (offset >= 0) glUniform1f(offset, (float)(cx - 32));
+    triangle(offset >= 0 ? 32 : cx, index);
 
     GLubyte pixels[SIZE][SIZE][4] = {0};
     glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
@@ -76,20 +81,58 @@ static void frame(int index) {
     }
 }
 
+static void depth_frame(int enabled) {
+    if (enabled) glEnable(GL_DEPTH_TEST);
+    else glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // The shader emits z=0. Map red to window depth 0.25, green to 0.75.
+    // Draw near first on the left and far first on the right: neither
+    // first-wins nor last-wins can produce the correct depth-tested pair.
+    glDepthRange(0, 0.5);
+    triangle(16, 0);
+    glDepthRange(0.5, 1);
+    triangle(16, 1);
+    triangle(48, 1);
+    glDepthRange(0, 0.5);
+    triangle(48, 0);
+
+    // Both samples are inside the lower half, where blue is zero.
+    for (int x = 16; x <= 48; x += 32) {
+        int green = !enabled && x == 16;
+        const GLubyte expected[] = {green ? 0 : 255, green ? 255 : 0, 0, 255};
+        GLubyte p[4] = {0};
+        glReadPixels(x, 16, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+        GLenum error = glGetError();
+        if (error != GL_NO_ERROR || memcmp(p, expected, 4)) {
+            fprintf(stderr, "Depth %s (%d,16): expected %s, got RGBA %u %u %u %u, GL error 0x%x\n",
+                    enabled ? "on" : "off", x, green ? "green" : "red", p[0], p[1], p[2], p[3], error);
+            exit(1);
+        }
+    }
+}
+
 int main(void) {
+    const char *uniform = getenv("BRIDGEVM_LINUX_ZINK_UNIFORM");
+    int check_uniform = uniform && !strcmp(uniform, "1");
+    const char *depth = getenv("BRIDGEVM_LINUX_ZINK_DEPTH");
+    int check_depth = depth && !strcmp(depth, "1");
     EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     CHECK_EGL(display != EGL_NO_DISPLAY);
     CHECK_EGL(eglInitialize(display, NULL, NULL));
     CHECK_EGL(eglBindAPI(EGL_OPENGL_API));
     const EGLint attrs[] = {
         EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, check_depth ? 16 : 0, EGL_NONE
     };
     EGLConfig config;
     EGLint count;
     CHECK_EGL(eglChooseConfig(display, attrs, &config, 1, &count));
     if (!count) {
-        fprintf(stderr, "No OpenGL RGBA8 pbuffer config\n");
+        fprintf(stderr, "No OpenGL RGBA8 pbuffer config%s\n", check_depth ? " with depth" : "");
         return 1;
     }
     const EGLint size[] = {EGL_WIDTH, SIZE, EGL_HEIGHT, SIZE, EGL_NONE};
@@ -119,7 +162,10 @@ int main(void) {
         return 1;
     }
     GLuint program = glCreateProgram();
-    attach(program, GL_VERTEX_SHADER,
+    attach(program, GL_VERTEX_SHADER, check_uniform ?
+           "#version 120\n"
+           "attribute vec2 position; attribute vec3 color; varying vec3 rgb; uniform float offset;"
+           "void main() { gl_Position = vec4((position + vec2(offset, 0.0)) / 32.0 - 1.0, 0.0, 1.0); rgb = color; }" :
            "#version 120\n"
            "attribute vec2 position; attribute vec3 color; varying vec3 rgb;"
            "void main() { gl_Position = vec4(position / 32.0 - 1.0, 0.0, 1.0); rgb = color; }");
@@ -143,8 +189,23 @@ int main(void) {
     glEnableVertexAttribArray(1);
     glViewport(0, 0, SIZE, SIZE);
     glDisable(GL_DITHER);
-    frame(0);
-    frame(1);
+    frame(0, 16, -1);
+    frame(1, 48, -1);
+    if (check_uniform) {
+        GLint offset = glGetUniformLocation(program, "offset");
+        if (offset < 0) {
+            fprintf(stderr, "Vertex offset uniform is not active\n");
+            return 1;
+        }
+        const int centers[] = {16, 24, 32, 40, 48, 16};
+        for (size_t i = 0; i < sizeof(centers) / sizeof(centers[0]); ++i)
+            frame(0, centers[i], offset);
+        glUniform1f(offset, 0.0f);
+    }
+    if (check_depth) {
+        depth_frame(0);
+        depth_frame(1);
+    }
 
     glDeleteProgram(program);
     CHECK_EGL(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
@@ -152,5 +213,7 @@ int main(void) {
     CHECK_EGL(eglDestroySurface(display, surface));
     CHECK_EGL(eglTerminate(display));
     puts("Zink: verified two offscreen GL shader frames");
+    if (check_depth) puts("Zink: verified depth occlusion and disabled control");
+    if (check_uniform) puts("Zink: verified six uniform-driven GL frames (24576 pixels)");
     return 0;
 }

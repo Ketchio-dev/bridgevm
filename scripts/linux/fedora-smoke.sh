@@ -5,10 +5,15 @@
 #   scripts/linux/fedora-smoke.sh fedora.raw target/release/examples/hvf_gic_boot_probe scratch
 # For Vulkan, pass the scripts/build-3d-host-stack.sh prefix as argument four
 # and build the probe with --features venus. Only the guest clone installs RPMs.
+# BRIDGEVM_LINUX_VENUS_DEPTH=1 adds D16 and D32 occlusion checks (host glslangValidator).
 # Prepend --desktop for Fedora 45 GNOME/Wayland (host Python 3, guest RPM
 # downloads). Check second.serial and desktop.log. The GTK pattern proves
 # scanout, not acceleration. With a prefix, also verify offscreen Zink shader
 # pixels and look for the moving Venus cube in the exported desktop.
+# Set BRIDGEVM_LINUX_ZINK_DEPTH=1 with --desktop and a prefix to also test
+# overlapping GL draws with depth testing off and on. BRIDGEVM_LINUX_ZINK_UNIFORM=1
+# tests six frames moved by one vertex uniform. These are opt-in diagnostics:
+# the stock pinned MoltenVK can fail both, even where the default shader passes.
 # Add --devices after --desktop to also check xHCI key/button events, a live
 # host resize and HDA playback in the guest (devices.log). Playback goes to a
 # file: no Mac speaker or microphone is opened.
@@ -27,6 +32,11 @@ if (( $# < 3 || $# > 4 )); then
     echo 'usage: fedora-smoke.sh [--desktop [--devices]] FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
     exit 2
 fi
+depth=${BRIDGEVM_LINUX_VENUS_DEPTH:-0}
+if [[ $depth == 1 && -z ${4:-} ]]; then
+    echo 'BRIDGEVM_LINUX_VENUS_DEPTH=1 requires VENUS_PREFIX' >&2
+    exit 2
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "$3/fedora.XXXXXXXX")
 work=$(cd "$work" && pwd)
@@ -34,8 +44,15 @@ media=$work/media
 mkdir "$media"
 trap 'rm -rf "$media"' EXIT
 echo "Logs: $work"
+if [[ $depth == 1 ]]; then
+    for shader in vert frag; do
+        glslangValidator -V --vn "$shader" -o "$media/$shader.h" "$here/venus-depth.$shader"
+    done
+fi
 cp -c "$1" "$media/disk.raw"
 cp /opt/homebrew/share/qemu/edk2-arm-vars.fd "$media/vars.fd"
+# The source image can be read-only. Only the private copies need writes.
+chmod u+rw "$media/disk.raw" "$media/vars.fd"
 probe=$2
 gpu=()
 prefix=${4:-}
@@ -122,6 +139,18 @@ gcc -Wall -Wextra -Werror /tmp/readback.c -lvulkan -o /tmp/readback 2>/dev/ttyAM
 export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
 timeout 30 /tmp/readback >/dev/ttyAMA0 2>&1
 GUEST
+                if [[ $depth == 1 ]]; then
+                    for source in "$media/vert.h" "$media/frag.h" "$here/venus-depth.c"; do
+                        echo "cat >/tmp/${source##*/} <<'SOURCE'"
+                        cat "$source"
+                        printf '\nSOURCE\n'
+                    done
+                    cat <<'GUEST'
+gcc -std=c11 -Wall -Wextra -Werror /tmp/venus-depth.c -lvulkan -o /tmp/venus-depth 2>/dev/ttyAMA0
+timeout 30 /tmp/venus-depth d16 >/dev/ttyAMA0 2>&1
+timeout 30 /tmp/venus-depth d32 >/dev/ttyAMA0 2>&1
+GUEST
+                fi
             } >> "$seed/user-data"
         fi
         if (( desktop )); then
@@ -139,6 +168,12 @@ GUEST
                 cat "$here/fedora-desktop.py"
                 echo WINDOW
                 if [[ -n $scene ]]; then
+                    if [[ ${BRIDGEVM_LINUX_ZINK_DEPTH:-} == 1 ]]; then
+                        echo 'export BRIDGEVM_LINUX_ZINK_DEPTH=1'
+                    fi
+                    if [[ ${BRIDGEVM_LINUX_ZINK_UNIFORM:-} == 1 ]]; then
+                        echo 'export BRIDGEVM_LINUX_ZINK_UNIFORM=1'
+                    fi
                     echo "cat >/tmp/zink-shader.c <<'SHADER'"
                     cat "$here/zink-shader.c"
                     cat <<'GUEST'
@@ -187,11 +222,22 @@ GUEST
         BRIDGEVM_VIRTIO_NET=1 BRIDGEVM_VIRTIO_NET_BACKEND=nat BRIDGEVM_RAMFB=1 \
         BRIDGEVM_VIRTIO_GPU=1 ${gpu[@]+"${gpu[@]}"} "$probe" > "$log" 2>&1
     "$here/../hvf-terminal-report.sh" --require-system-off "$log"
+    if [[ $depth == 1 && $stage == second ]]; then
+        for format in d16 d32; do
+            tr -d '\r' < "$serial" | grep -aFx "Venus: verified $format depth occlusion and controls (32768 RGBA8 pixels)"
+        done
+    fi
     if (( desktop )) && [[ $stage == second ]]; then
         cat "$work/desktop.log"
         tr -d '\r' < "$serial" | grep -aFx 'Fedora GNOME Wayland user session OK'
         if [[ -n $scene ]]; then
             tr -d '\r' < "$serial" | grep -aFx 'Zink: verified two offscreen GL shader frames'
+            if [[ ${BRIDGEVM_LINUX_ZINK_DEPTH:-} == 1 ]]; then
+                tr -d '\r' < "$serial" | grep -aFx 'Zink: verified depth occlusion and disabled control'
+            fi
+            if [[ ${BRIDGEVM_LINUX_ZINK_UNIFORM:-} == 1 ]]; then
+                tr -d '\r' < "$serial" | grep -aFx 'Zink: verified six uniform-driven GL frames (24576 pixels)'
+            fi
             tr -d '\r' < "$serial" | grep -aFx 'Venus: vkcube Wayland scene OK'
         fi
         if (( devices )); then

@@ -19,8 +19,8 @@ class DesktopSmoke(unittest.TestCase):
         for name in ("fedora-smoke.sh", "fedora-desktop-guest.sh", "fedora-desktop.py", "venus-readback.c"):
             shutil.copy(here / name, self.linux)
         shutil.copy(here.parent / "hvf-terminal-report.sh", self.root)
-        self.script("cp", 'for dest; do :; done; : > "$dest"')
-        self.script("truncate", ":")
+        self.script("cp", 'for dest; do :; done; : > "$dest"; chmod 400 "$dest"')
+        self.script("truncate", '[[ -w $3 ]]')
         self.script("hdiutil", 'for seed; do :; done; /bin/bash -n "$seed/user-data"')
         self.script("probe", r'''
 seed=${BRIDGEVM_NVME_DISK2%.iso}
@@ -37,6 +37,8 @@ cat "$seed/user-data" > "$work/$stage.seed"
             echo 'Venus: vkcube Wayland scene OK'
         fi
         if [[ -e $root/zink ]]; then echo 'Zink: verified two offscreen GL shader frames'; fi
+        if [[ -e $root/depth ]]; then echo 'Zink: verified depth occlusion and disabled control'; fi
+        if [[ -e $root/uniform ]]; then echo 'Zink: verified six uniform-driven GL frames (24576 pixels)'; fi
         cat "$root/frame" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
         # Like a real shutdown, replace a good scanout before serial is final.
         sleep 0.6
@@ -48,6 +50,7 @@ cat "$seed/user-data" > "$work/$stage.seed"
         done
         : > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
     fi
+    if [[ $stage == second && -f $root/vk-depth ]]; then cat "$root/vk-depth"; fi
     printf 'Fedora %s OK\r\n' "$stage"
 } > "$BRIDGEVM_BOOT_PROBE_SERIAL_OUT"
 printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000008 (system off)\nserial raw bytes: 0 output bytes: 0\n--- serial (tail) ---\n\n--- end ---\n'
@@ -61,14 +64,16 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
         path.chmod(0o755)
 
-    def smoke(self, desktop=True, venus=False, success=True):
+    def smoke(self, desktop=True, venus=False, success=True, depth=False, vk_depth=False):
         args = [self.linux / "fedora-smoke.sh"]
         if desktop:
             args.append("--desktop")
         args.extend(["unused.raw", self.root / "probe", self.root])
         if venus:
             args.append(self.root)
-        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                   BRIDGEVM_LINUX_ZINK_DEPTH=str(int(depth)), BRIDGEVM_LINUX_ZINK_UNIFORM=str(int(depth)),
+                   BRIDGEVM_LINUX_VENUS_DEPTH=str(int(vk_depth)))
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=15)
         logs = Path(result.stdout.splitlines()[0].split(": ", 1)[1])
         self.assertFalse((logs / "media").exists())
@@ -84,6 +89,27 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.assertIn("mesa-vulkan-drivers", first)
         self.assertIn("timeout 30 /tmp/readback", second)
         self.assertNotIn("gdm", second)
+        self.assertNotIn("venus-depth", second)
+
+    def test_optional_depth_requires_both_formats(self):
+        for ext in ("c", "vert", "frag"):
+            shutil.copy(Path(__file__).with_name(f"venus-depth.{ext}"), self.linux)
+        self.script("glslangValidator", r'''
+[[ $1 == -V && $2 == --vn && $4 == -o && $5 == */media/"$3.h" && $6 == */venus-depth."$3" && -f $6 ]]
+echo "/* generated $3 */" > "$5"
+''')
+        markers = [f"Venus: verified {fmt} depth occlusion and controls (32768 RGBA8 pixels)\r\n"
+                   for fmt in ("d16", "d32")]
+        for marker in markers:
+            (self.root / "vk-depth").write_text(marker)
+            self.smoke(desktop=False, venus=True, vk_depth=True, success=False)
+        (self.root / "vk-depth").write_text("".join(markers))
+        first, second = self.smoke(desktop=False, venus=True, vk_depth=True)
+        self.assertNotIn("venus-depth", first)
+        for shader in ("vert", "frag"):
+            self.assertIn(f"/* generated {shader} */", second)
+        for fmt in ("d16", "d32"):
+            self.assertIn(f"timeout 30 /tmp/venus-depth {fmt}", second)
 
     def test_desktop_requires_user_session_and_pattern(self):
         first, second = self.smoke()
@@ -135,6 +161,14 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.assertIn("echo fixture-scene", second)
         self.assertIn("libglvnd-devel", first)
         self.assertIn("/* fixture-shader */", second)
+        self.assertNotIn("export BRIDGEVM_LINUX_ZINK_DEPTH=1", second)
+        self.smoke(venus=True, depth=True, success=False)
+        (self.root / "depth").touch()
+        self.smoke(venus=True, depth=True, success=False)
+        (self.root / "uniform").touch()
+        _, with_depth = self.smoke(venus=True, depth=True)
+        self.assertIn("export BRIDGEVM_LINUX_ZINK_DEPTH=1", with_depth)
+        self.assertIn("export BRIDGEVM_LINUX_ZINK_UNIFORM=1", with_depth)
         (self.root / "zink").unlink()
         self.smoke(venus=True, success=False)
 
