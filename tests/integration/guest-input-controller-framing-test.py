@@ -31,6 +31,24 @@ class Framing(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.completed_reply(lines, "label", "BVINPUT_INSERTED fresh 2")
 
+    def test_inputcaps_extensions_follow_the_matching_base_receipt_only(self):
+        label = "INPUTCAPS fresh"
+        base = "BVINPUT_CAPS fresh 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
+        extras = ["BVINPUT_KEYS fresh HOLD", "BVINPUT_CHORDS fresh MODIFIER_CHORDS",
+                  "BVINPUT_POINTER fresh XBUTTONS", "BVINPUT_TEXT fresh CARET", "BVINPUT_TEXT fresh QUEUED_DISPATCH"]
+
+        def reply(body, prefix="| "):
+            lines = ["BVAGENT CMD " + label + " exit=0", *(prefix + line for line in body), "BVAGENT END " + label]
+            return c.completed_reply(lines, label, base)
+
+        for prefix in ("", "| "):
+            self.assertEqual(reply([base], prefix), base)
+            self.assertEqual(reply([base, *extras], prefix), base)
+        for body in (extras, [*extras, base], [base, base], [base, "BVINPUT_TEXT other QUEUED_DISPATCH"],
+                     [base, "BVINPUT_FAILED fresh partial"], [base, "BVINPUT_INSERTED fresh 16"]):
+            with self.assertRaises(ValueError):
+                reply(body)
+
     def test_pending_then_ready_is_read_only(self):
         driver = c.Controller("unused", "unused", "unused")
         calls = []

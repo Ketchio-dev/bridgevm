@@ -12,8 +12,8 @@ final class ProductionInputDiagnostic {
     var observed: HvfUnicodeInputRequest?
     var ready = false
     var queued = false
-    var queuedTextDispatch = false
-    var fallingBack = false
+    var capabilities: HvfInputCapabilitiesRequest?
+    var textFallbacks: [Int] = []
     var sent = 0
     var inserted = 0
     var failure: String?
@@ -51,10 +51,13 @@ final class ProductionInputDiagnostic {
     func send(_ command: String) -> Bool {
         guard failure == nil else { return false }
         let parts = command.split(separator: " ")
-        if parts.first != "INPUTCAPS" {
+        if parts.first == "INPUTCAPS", parts.count == 2, let id = UUID(uuidString: String(parts[1])) {
+            capabilities = HvfInputCapabilitiesRequest(id: id)
+        } else {
+            let queuedText = capabilities?.queuedTextDispatch == true && textFallbacks.last != inserted
             guard inserted < events.count, observed == nil, (parts.count == 3 || parts.count == 4),
                   let id = UUID(uuidString: String(parts[1])),
-                  let request = HvfUnicodeInputRequest(event: events[inserted], now: Date(), id: id, queuedTextDispatch: queuedTextDispatch && !fallingBack),
+                  let request = HvfUnicodeInputRequest(event: events[inserted], now: Date(), id: id, queuedTextDispatch: queuedText),
                   request.command == command else {
                 failure = "unexpected-production-command"
                 return false
@@ -75,12 +78,12 @@ final class ProductionInputDiagnostic {
         guard failure == nil, inserted < events.count else { return }
         do {
             let batch = try lines()
-            if batch.contains(where: { $0.hasPrefix("BVINPUT_TEXT ") && $0.hasSuffix(" QUEUED_DISPATCH") }) { queuedTextDispatch = true }
+            _ = capabilities?.consume(lines: batch)
             if var request = observed {
                 if let outcome = request.consume(lines: batch, now: Date()) {
                     switch outcome {
-                    case .inserted: inserted += 1; observed = nil; fallingBack = false
-                    case .unsupported: observed = nil; fallingBack = true
+                    case .inserted: inserted += 1; observed = nil
+                    case .unsupported: textFallbacks.append(inserted); observed = nil
                     case .failed: failure = "receipt-rejected"
                     }
                 } else { observed = request }
@@ -112,7 +115,7 @@ final class ProductionInputDiagnostic {
         driver.onPoll = nil
         driver.cancelTarget()
         if failure == nil && inserted != events.count { failure = "deadline" }
-        return failure == nil && sent >= events.count && inserted == events.count
+        return failure == nil && sent == events.count + textFallbacks.count && inserted == events.count
     }
 }
 
@@ -133,6 +136,7 @@ struct ProductionInputMain {
             passed = diagnostic.run()
             report["driver_receipts_observed"] = passed
             report["sent"] = diagnostic.sent
+            if !diagnostic.textFallbacks.isEmpty { report["text_fallbacks"] = diagnostic.textFallbacks }
             report["inserted"] = diagnostic.inserted
             report["failure"] = diagnostic.failure ?? "none"
         } catch { report["failure"] = "invalid-invocation-or-transport" }

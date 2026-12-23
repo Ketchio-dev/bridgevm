@@ -55,6 +55,12 @@ class Variant(unittest.TestCase):
                     production_ui_proven=False, guest_application_proven=False,
                     driver_receipts_observed=True, sent=4, inserted=4, failure="none")
         variant.checked_report(good)
+        variant.checked_report(dict(good, sent=6, text_fallbacks=[0, 2]))
+        for bad in (dict(sent=5), dict(sent=6), dict(sent=6, text_fallbacks=[0]),
+                    dict(sent=5, text_fallbacks=[1]), dict(sent=5, text_fallbacks=[False]),
+                    dict(sent=6, text_fallbacks=[2, 0]), dict(sent=6, text_fallbacks=[0, 0])):
+            with self.assertRaises(ValueError):
+                variant.checked_report(dict(good, **bad))
         for key, value in (("sent", True), ("inserted", 3), ("production_ui_proven", True),
                            ("guest_application_proven", True), ("extra", "private")):
             with self.assertRaises(ValueError):
