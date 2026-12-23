@@ -55,6 +55,7 @@ go before the command.
 python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM --json
 printf '%s' 'Hello, Windows' | python3 scripts/vmctl.py text MY_VM --stdin --json
 python3 scripts/vmctl.py screenshot MY_VM /tmp/guest.png --json
+python3 scripts/vmctl.py screenshot MY_VM /tmp/region.png --crop 100,50,640,480 --json
 ```
 
 Each parsed guest invocation writes **one JSON object on one stdout line**,
@@ -72,7 +73,10 @@ PowerShell script prints `not ready` and exits 7:
   nonzero guest exits. `wait-guest` returns the readiness message. For a
   successful `screenshot`, `output` is the PNG path and `metadata` is an
   object with integer `width`, `height`, `sequence` and string `scope`
-  (`last-published-2d-frame`). The PNG is not embedded.
+  (`last-published-2d-frame`). The PNG is not embedded. With `--crop X,Y,WIDTH,HEIGHT`,
+  `width` and `height` describe the returned image. `sourceWidth`, `sourceHeight`,
+  `cropX` and `cropY` give the original frame size and top-left offset in pixels.
+  An empty or out-of-frame rectangle fails instead of clipping or saving a file.
 - `apps` and `launch-app` return a summary in `output` on success. On failure
   they return a safe `error` instead of raw guest diagnostics, preserving the
   process status. See [Windows apps](#windows-apps) for their additional fields.
