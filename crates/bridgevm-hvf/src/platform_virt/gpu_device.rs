@@ -223,11 +223,11 @@ impl VirtPlatform {
         ) else {
             return false;
         };
-        // Windows disables PCI memory decoding after resetting the GPU. Only
-        // discard this stale store if the entire programmed BAR2 span is idle.
+        // Windows resets the GPU before disabling PCI memory decoding.
+        // Empty BAR2 ignores ordinary writes even while decoding is enabled.
         first >= base
             && last - base < size
-            && !self.pcie.any_mmio_bar_decodes(first, last)
+            && !self.pcie.overlaps_bar_other_than_gpu_shm(first, last)
             && !dev
                 .gpu
                 .three_d

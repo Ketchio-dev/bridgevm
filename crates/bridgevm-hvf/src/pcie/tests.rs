@@ -711,8 +711,21 @@ fn retired_gpu_bar_store_requires_a_reset_device_and_unmapped_page() {
         platform
             .pcie
             .cfg_write(gpu_command, 2, u64::from(CMD_MEMORY_SPACE));
-        platform.virtio_gpu.as_mut().unwrap().reset_runtime_state();
         assert!(!ignore(&platform, STORE, VA, IPA));
+        platform.virtio_gpu.as_mut().unwrap().reset_runtime_state();
+        // A secondary vCPU may fault after reset, before PCI decode is disabled.
+        // An ordinary store to the empty BAR2 already succeeds in this window.
+        use crate::platform_virt::{FlatGuestRam, MmioOp, MmioOutcome};
+        assert_eq!(platform.pcie_mmio_target(IPA).unwrap().bar_index, 2);
+        assert_eq!(
+            platform.on_mmio(
+                IPA,
+                MmioOp::Write { size: 4, value: 1 },
+                &mut FlatGuestRam::new(machine::RAM_BASE, 0),
+            ),
+            MmioOutcome::WriteAck
+        );
+        assert!(ignore(&platform, STORE, VA, IPA));
         // Windows disables GPU memory decoding after it resets the device.
         platform.pcie.cfg_write(gpu_command, 2, 0x400);
         assert_eq!(platform.pcie_mmio_target(IPA), None);
@@ -750,6 +763,12 @@ fn retired_gpu_bar_store_requires_a_reset_device_and_unmapped_page() {
         }
         assert_eq!(platform.pcie_mmio_target(IPA).unwrap().bdf, NVME_BDF);
         assert!(!ignore(&platform, STORE, VA, IPA));
+        // Even if BAR2 also decodes the address, NVMe must still veto the store.
+        platform
+            .pcie
+            .cfg_write(gpu_command, 2, u64::from(CMD_MEMORY_SPACE));
+        assert!(!ignore(&platform, STORE, VA, IPA));
+        platform.pcie.cfg_write(gpu_command, 2, 0x400);
         let offset = IPA - bar2;
         for base in [0x20_0000_0000, machine::PCIE_MMIO_64_NON_PREFETCH.base] {
             program_bar2(&mut platform.pcie, base);
