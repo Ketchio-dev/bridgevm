@@ -7,15 +7,24 @@
 # and build the probe with --features venus. Only the guest clone installs RPMs.
 # Prepend --desktop for Fedora 45 GNOME/Wayland (host Python 3, guest RPM
 # downloads). Check second.serial and desktop.log. The GTK pattern proves
-# scanout, not acceleration. With a prefix, also run venus-scene.sh if present.
+# scanout, not acceleration. With a prefix, also verify offscreen Zink shader
+# pixels and look for the moving Venus cube in the exported desktop.
+# Add --devices after --desktop to also check xHCI key/button events, a live
+# host resize and HDA playback in the guest (devices.log). Playback goes to a
+# file: no Mac speaker or microphone is opened.
 set -euo pipefail
 desktop=0
+devices=0
 if [[ ${1:-} == --desktop ]]; then
     desktop=1
     shift
+    if [[ ${1:-} == --devices ]]; then
+        devices=1
+        shift
+    fi
 fi
 if (( $# < 3 || $# > 4 )); then
-    echo 'usage: fedora-smoke.sh [--desktop] FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
+    echo 'usage: fedora-smoke.sh [--desktop [--devices]] FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
     exit 2
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -78,7 +87,10 @@ GUEST
             install_timeout=1200
             packages+=(gdm gnome-session-wayland-session gnome-shell gnome-backgrounds
                        mesa-dri-drivers mesa-libEGL libglvnd-gles adwaita-sans-fonts gtk4 python3-gobject)
-            if [[ -n $scene ]]; then packages+=(vulkan-tools vulkan-loader gawk); fi
+            if [[ -n $scene ]]; then packages+=(vulkan-tools vulkan-loader gawk libglvnd-devel); fi
+            # Cloud images omit kernel-modules, which has snd-hda-intel. The
+            # guest expands uname to match its running kernel.
+            if (( devices )); then packages+=(alsa-utils "kernel-modules-\$(uname -r)"); fi
         fi
         if (( ${#packages[@]} )); then
             printf 'install_timeout=%s\npackages=(%s)\n' "$install_timeout" "${packages[*]}" >> "$seed/user-data"
@@ -118,7 +130,7 @@ GUEST
             local interval=250
             if [[ -n $scene ]]; then
                 runner+=(--scene)
-                interval=66
+                interval=100  # PPM exports fall back to 500 ms below 100.
             fi
             gpu+=("BRIDGEVM_DISPLAY_EXPORT_PPM=$media/desktop.ppm" "BRIDGEVM_DISPLAY_EXPORT_MS=$interval")
             {
@@ -127,12 +139,41 @@ GUEST
                 cat "$here/fedora-desktop.py"
                 echo WINDOW
                 if [[ -n $scene ]]; then
+                    echo "cat >/tmp/zink-shader.c <<'SHADER'"
+                    cat "$here/zink-shader.c"
+                    cat <<'GUEST'
+SHADER
+gcc -Wall -Wextra -Werror /tmp/zink-shader.c -lEGL -lGL -o /tmp/zink-shader 2>/dev/ttyAMA0
+timeout 30 env EGL_PLATFORM=surfaceless MESA_LOADER_DRIVER_OVERRIDE=zink /tmp/zink-shader >/dev/ttyAMA0 2>&1
+GUEST
                     echo "cat >/usr/local/share/bridgevm/venus-scene.sh <<'SCENE'"
                     cat "$scene"
                     printf '\nSCENE\n'
                 fi
                 cat "$here/fedora-desktop-guest.sh"
             } >> "$seed/user-data"
+            if (( devices )); then
+                watchdog=600000
+                : > "$media/input"
+                gpu+=(BRIDGEVM_DISABLE_XHCI=0 "BRIDGEVM_INPUT_CONTROL=$media/input"
+                      BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS=text:a
+                      "BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER=Fedora devices ready for input"
+                      BRIDGEVM_HDA=1 "BRIDGEVM_HDA_PCM_OUT=$media/playback.pcm")
+                runner+=(python3 "$here/fedora-devices.py" "$media" "$work/devices.log" "$log")
+                {
+                    echo "cat >/usr/local/share/bridgevm/devices.py <<'DEVICES'"
+                    cat "$here/fedora-devices.py"
+                    cat <<'GUEST'
+DEVICES
+# The GNOME session is still running. PID 1 starts the check outside cloud-init's SELinux domain.
+if ! systemd-run --wait --pipe --quiet --collect --property=RuntimeMaxSec=120 \
+    python3 /usr/local/share/bridgevm/devices.py --guest >/run/devices.log 2>&1; then
+    { cat /run/devices.log; dmesg | grep -Ei 'snd|hda|virtio_gpu|xhci|input:' | tail -30; } >/dev/ttyAMA0
+    exit 1
+fi
+GUEST
+                } >> "$seed/user-data"
+            fi
         fi
     fi
     echo "report 'Fedora $stage OK'" >> "$seed/user-data"
@@ -150,7 +191,14 @@ GUEST
         cat "$work/desktop.log"
         tr -d '\r' < "$serial" | grep -aFx 'Fedora GNOME Wayland user session OK'
         if [[ -n $scene ]]; then
+            tr -d '\r' < "$serial" | grep -aFx 'Zink: verified two offscreen GL shader frames'
             tr -d '\r' < "$serial" | grep -aFx 'Venus: vkcube Wayland scene OK'
+        fi
+        if (( devices )); then
+            cat "$work/devices.log"
+            tr -d '\r' < "$serial" | grep -a '^Fedora devices'
+            grep -Fxq 'Fedora devices host OK' "$work/devices.log"
+            tr -d '\r' < "$serial" | grep -aFx 'Fedora devices guest OK' >/dev/null
         fi
     fi
     tr -d '\r' < "$serial" | grep -aFx "Fedora $stage OK"

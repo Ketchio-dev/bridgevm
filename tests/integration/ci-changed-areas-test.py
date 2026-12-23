@@ -101,9 +101,10 @@ class ChangedAreas(unittest.TestCase):
 
     def test_fedora_smoke_uses_its_own_fixtures_not_macos_builds(self):
         desktop = ["scripts/linux/" + name for name in ("fedora-smoke.sh", "fedora-desktop.py",
-                   "fedora-desktop-guest.sh", "test-fedora-desktop.py")]
+                   "fedora-desktop-guest.sh", "test-fedora-desktop.py", "fedora-devices.py",
+                   "test-fedora-devices.py")]
         scene = ["scripts/linux/venus-scene.sh", "scripts/linux/test-venus-scene.sh"]
-        for files in (desktop, scene, desktop + scene + ["scripts/linux/venus-readback.c"]):
+        for files in (desktop, scene, desktop + scene + ["scripts/linux/venus-readback.c", "scripts/linux/zink-shader.c"]):
             with self.subTest(files=files):
                 self.assertEqual(self.areas(files), self.areas(["README.md"]))
         # A mixed PR or a rename out of a host input must retain that input's jobs.
