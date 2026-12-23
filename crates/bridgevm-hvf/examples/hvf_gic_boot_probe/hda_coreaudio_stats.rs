@@ -1,4 +1,11 @@
 //! Shared CoreAudio ring state and A5 telemetry.
+//!
+//! Every complete guest frame counts once: in `frames_rendered` when the ring
+//! took it and kept it for playback, else in `dropped_bytes`. Each `drops` is one
+//! loss, and the two kinds add up to it: `format_drops`, a write in a format
+//! the sink cannot play, and `ring_full_drops`, audio lost because too much was
+//! buffered. That is a write the full ring rejected, or the oldest audio cut
+//! above the high water (hda_coreaudio_prefill.rs).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,6 +14,7 @@ use super::hda_coreaudio_continuity::ContinuityCounters;
 use super::hda_coreaudio_idle::OutputControl;
 use super::hda_coreaudio_prefill::Prefill;
 use super::hda_coreaudio_teardown::CallbackFailureCounters;
+use super::BYTES_PER_FRAME;
 
 pub(super) struct Shared {
     pub(super) ring: AtomicPcmRing,
@@ -51,6 +59,17 @@ impl Shared {
     pub(super) fn record_ring_full_drop(&self, bytes: usize) {
         self.ring_full_drops.fetch_add(1, Ordering::Relaxed);
         self.record_drop(bytes);
+    }
+
+    /// The callback cut `bytes` of the oldest audio: whole frames, which the
+    /// producer counts as rendered (except a reset's zero-padded last frame,
+    /// at most one per reset). The producer counts a batch just after it
+    /// publishes it, so this may come first: the sum wraps back once both ran,
+    /// and it is read only after the queue closed.
+    pub(super) fn record_trim(&self, bytes: usize) {
+        self.frames_rendered
+            .fetch_sub(bytes as u64 / u64::from(BYTES_PER_FRAME), Ordering::Relaxed);
+        self.record_ring_full_drop(bytes);
     }
 
     pub(super) fn print_stats(&self, lifecycle: [i32; 2]) {

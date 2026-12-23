@@ -267,7 +267,8 @@ impl ContinuityCounters {
 }
 
 /// Drain the ring into one callback buffer exactly as `Prefill::drain` does,
-/// noting the level the callback found. Callback thread, under the consumer guard.
+/// noting the level the callback found and counting what the drain cut instead
+/// of copying. Callback thread, under the consumer guard.
 pub(in crate::hda_coreaudio) fn timed_drain(
     shared: &Shared,
     ring: &mut Consumer<'_>,
@@ -276,6 +277,11 @@ pub(in crate::hda_coreaudio) fn timed_drain(
 ) -> usize {
     let ring_bytes = ring.len();
     let pcm_bytes = shared.prefill.drain(ring, destination, stream_idle);
+    // The consumer's snapshot of the ring never grows, so this is exact.
+    let trimmed = ring_bytes - ring.len() - pcm_bytes;
+    if trimmed != 0 {
+        shared.record_trim(trimmed);
+    }
     let continuity = &shared.continuity;
     if !continuity.stopping.load(Relaxed) {
         continuity

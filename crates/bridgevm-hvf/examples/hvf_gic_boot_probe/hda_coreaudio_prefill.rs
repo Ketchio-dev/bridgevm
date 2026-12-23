@@ -16,8 +16,9 @@
 //! and an underrun's silence delays everything after it, so the buffered delay
 //! can only grow while a stream runs, towards the ring's half second. Above
 //! `HIGH_WATER_BYTES` the oldest audio is dropped back to the start threshold,
-//! as the microphone does (hda_microphone.rs). Live runs peaked at 86 ms (43
-//! timing records, median 53 ms), so normal playback never reaches it.
+//! as the microphone does (hda_microphone.rs), and counted as a ring-full drop
+//! (hda_coreaudio_stats.rs). Live runs peaked at 86 ms (43 timing records,
+//! median 53 ms), so normal playback never reaches it.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Relaxed;
