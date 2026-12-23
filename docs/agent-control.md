@@ -98,7 +98,8 @@ With `--vm dev-vm --allow network`, request `bridgevm_set_network` with
 `{"vm":"dev-vm","networkEnabled":false}`. Only `complete: true` confirms the saved
 choice. After an uncertain reply read `bridgevm_settings`; an omitted network
 preference defaults to on. Giving a client this permission lets it **enable** network
-access too. Turning networking off does not disable clipboard or folder sharing.
+access too, including previously saved loopback port forwards. Turning networking
+off does not disable clipboard or folder sharing.
 
 For example, with `--vm dev-vm --allow resources`, call `bridgevm_set_resources`
 with `{"vm":"dev-vm","cpuCount":4,"memoryMiB":6144}`. Only `complete: true` confirms the
