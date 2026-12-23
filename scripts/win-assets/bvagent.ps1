@@ -2887,7 +2887,7 @@ public static class BvCommand {
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr h,out int code);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int n);
-    public static string Run(string app,string arguments,out int code) {
+    public static string Run(string app,string arguments,bool utf8,out int code) {
         string path=Path.GetTempFileName(); IntPtr file=new IntPtr(-1),none=new IntPtr(-1); PI pi=new PI(); code=-1;
         try {
             var sa=new SA { size=Marshal.SizeOf(typeof(SA)),inherit=1 };
@@ -2898,7 +2898,9 @@ public static class BvCommand {
             none=CreateFile("NUL",0x80000000,3,ref sa,3,0,IntPtr.Zero);
             if(none==new IntPtr(-1))throw new Win32Exception();
             var si=new SI { size=Marshal.SizeOf(typeof(SI)),flags=0x100,input=none,output=file,error=file };
-            if(!CreateProcess(app,new StringBuilder("\""+app+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,0,IntPtr.Zero,null,ref si,out pi))throw new Win32Exception();
+            // CREATE_NO_WINDOW isolates the output code page from the running agent.
+            uint flags=utf8 ? 0x08000000u : 0u;
+            if(!CreateProcess(app,new StringBuilder("\""+app+"\" "+arguments),IntPtr.Zero,IntPtr.Zero,true,flags,IntPtr.Zero,null,ref si,out pi))throw new Win32Exception();
             if(WaitForSingleObject(pi.process,0xffffffff)!=0)throw new Win32Exception();
             if(!GetExitCodeProcess(pi.process,out code))throw new Win32Exception();
             using(var reader=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
@@ -2906,7 +2908,7 @@ public static class BvCommand {
                 if(length>16*1024*1024){code=-1;return "command output exceeded 16777216-byte protocol limit";}
                 var bytes=new byte[(int)length]; int offset=0;
                 while(offset<bytes.Length){int n=reader.Read(bytes,offset,bytes.Length-offset);if(n==0)break;offset+=n;}
-                return Console.OutputEncoding.GetString(bytes,0,offset);
+                return (utf8 ? Encoding.UTF8 : Console.OutputEncoding).GetString(bytes,0,offset);
             }
         } finally {
             if(pi.thread!=IntPtr.Zero)CloseHandle(pi.thread);
@@ -2922,15 +2924,34 @@ public static class BvCommand {
 function Invoke-B64([string]$b64, [bool]$usePwsh) {
     $cmd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($b64))
     Initialize-BvCommand
+    $utf8 = $false
     $code = 0
     if ($usePwsh) {
         $app = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
     } else {
         $app = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        $arguments = '/c "' + $cmd + '"'
+        # Only vmctl's exact encoded PowerShell request opts into a private UTF-8 console.
+        # Never rewrite generic RUN commands, the script body or the command's exit status.
+        if ($cmd -cmatch '\Apowershell\.exe -NoProfile -NonInteractive -EncodedCommand ([A-Za-z0-9+/]+={0,2})\z') {
+            try {
+                $encoded = $Matches[1]
+                $scriptText = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($encoded))
+                $utf8 = $scriptText -cmatch '\A# vmctl [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\n'
+            } catch { $utf8 = $false }
+        }
+        if ($utf8) {
+            # Set only the private console's output code page. chcp also changes input, which
+            # can make .NET Framework prepend a BOM to native stdin.
+            # Inherit the redirected handles directly; don't pipe the script through PowerShell.
+            $app = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+            $arguments = '-NoProfile -NonInteractive -Command "$ErrorActionPreference=''Stop'';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);' +
+                '$s=[Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME ''powershell.exe''),''-NoProfile -NonInteractive -EncodedCommand ' + $encoded + ''');' +
+                '$s.UseShellExecute=$false;$p=[Diagnostics.Process]::Start($s);$p.WaitForExit();exit $p.ExitCode"'
+        }
+        else { $arguments = '/c "' + $cmd + '"' }
     }
-    $out = [BvCommand]::Run($app, $arguments, [ref]$code)
+    $out = [BvCommand]::Run($app, $arguments, $utf8, [ref]$code)
     return @{ Exit = $code; Out = $out }
 }
 

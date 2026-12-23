@@ -189,6 +189,12 @@ map to 1). Commands and their output remain in the VM's local run log, so do
 not use it to transmit passwords or keys. `--timeout 120` before the command
 extends the default 40-second reply wait. A timeout does not cancel guest work
 and never resends it automatically.
+
+Current Guest Tools use a private console with UTF-8 output for these requests.
+Older versions can replace non-ASCII output with question marks. The reply
+combines stdout and stderr, including any PowerShell progress or error XML.
+A native utility that writes another encoding can still produce garbled text.
+
 Windows' `cmd.exe` command-line limit also bounds encoded PowerShell source.
 For a larger script, copy it through the shared folder and invoke that guest
 path from a short command. Replies over 8 MiB are refused; write large results

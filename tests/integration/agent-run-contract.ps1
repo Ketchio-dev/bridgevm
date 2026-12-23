@@ -24,6 +24,40 @@ $pidFile = Join-Path $dir 'child.pid'
 # runner (5.3-6.3 s seen, which failed the earlier 5 s bound).
 [IO.File]::WriteAllText($child, "[IO.File]::WriteAllText('$pidFile', [string]`$PID); Start-Sleep -Seconds 60")
 try {
+    # The actual vmctl prefix and marker opt into UTF-8; the source stays an EncodedCommand
+    # so directives and the last failed command's exit status still work on Windows PowerShell.
+    # Hosted Windows services can have no console. Compare the actual parent code pages
+    # (zero if detached), not localized chcp output or the encoding of a redirected pipe.
+    Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class AgentConsolePages {
+    [DllImport("kernel32.dll")] public static extern uint GetConsoleCP();
+    [DllImport("kernel32.dll")] public static extern uint GetConsoleOutputCP();
+}
+'@
+    $inputPage = [AgentConsolePages]::GetConsoleCP()
+    $outputPage = [AgentConsolePages]::GetConsoleOutputCP()
+    $modulePath = $env:PSModulePath
+    try {
+        # Let the Windows PowerShell child discover its own modules even under a pwsh test runner.
+        $env:PSModulePath = $null
+        $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('7ZWc6riA8J+Zgg=='))
+        $prefix = 'powershell.exe -NoProfile -NonInteractive -EncodedCommand '
+        $marker = '# vmctl ' + [guid]::NewGuid().ToString() + "`n"
+        $body = "using namespace System.Text`nparam()`n[Console]::Error.WriteLine('stderr-$text'); Write-Output 'stdout-$text'; exit 7"
+        $command = $prefix + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($marker + $body))
+        $reply = Invoke-B64 (B64 $command) $false
+        if ($reply.Exit -ne 7 -or !$reply.Out.Contains("stderr-$text") -or !$reply.Out.Contains("stdout-$text")) {
+            throw 'vmctl PowerShell lost Unicode output or exit status'
+        }
+        $body = 'cmd.exe /d /c exit 5'
+        $command = $prefix + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($marker + $body))
+        $reply = Invoke-B64 (B64 $command) $false
+        if ($reply.Exit -ne 1) { throw 'vmctl PowerShell reported a failed last command as success' }
+    } finally { $env:PSModulePath = $modulePath }
+    if ($inputPage -ne [AgentConsolePages]::GetConsoleCP() -or $outputPage -ne [AgentConsolePages]::GetConsoleOutputCP()) {
+        throw 'vmctl changed the shared console code page'
+    }
     foreach ($ps in @($false, $true)) {
         $spawn = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $child + '"'
         $command = if ($ps) {
