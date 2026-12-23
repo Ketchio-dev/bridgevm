@@ -2,6 +2,7 @@ import Foundation
 
 enum VMResourceLimits {
     static let minimumCPU = 1
+    static let defaultCPU = 4
     /// At least 10, and on a larger Mac as many as Create and the CLI offer (all cores but one),
     /// so a VM made there can still be changed in Settings.
     static let maximumCPU = max(10, ProcessInfo.processInfo.activeProcessorCount - 1)

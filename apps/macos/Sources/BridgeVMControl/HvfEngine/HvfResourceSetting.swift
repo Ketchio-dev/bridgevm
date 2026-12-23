@@ -20,9 +20,20 @@ struct HvfResourceSetting: View {
             ? VMResourceLimits.cpuRange(keeping: cpus) : HvfEngineConfig.supportedCPURange
     }
 
+    private var defaultRAM: Int { CreateVMMemoryOptions.current.recommendedMiB }
+    private var defaultCPUs: Int { VMResourceLimits.defaultCPU }
+    var canUseDefaults: Bool {
+        session.persistsLibraryPreferences && !isDisabled && !session.isSuspended
+            && (ramMiB != defaultRAM || cpus != defaultCPUs)
+    }
+
+    func useDefaults() {
+        guard canUseDefaults else { return }
+        update(memMiB: defaultRAM, cpus: defaultCPUs)
+    }
+
     var body: some View {
-        // One row each, value and stepper at the trailing edge like the form's other controls.
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
             row("Memory", value: VMResourceLimits.memoryText(mib: ramMiB)) {
                 Stepper("Memory: \(VMResourceLimits.memoryText(mib: ramMiB))", value: Binding(get: { ramMiB }, set: { update(memMiB: $0, cpus: cpus) }),
                         in: ramRange, step: 1024)
@@ -32,6 +43,22 @@ struct HvfResourceSetting: View {
                 Stepper("CPUs: \(cpus)", value: Binding(get: { cpus }, set: { update(memMiB: ramMiB, cpus: $0) }),
                         in: cpuRange)
                     .accessibilityIdentifier("bridgevm.runtime.cpu")
+            }
+            if session.persistsLibraryPreferences {
+                let host = ProcessInfo.processInfo
+                HStack {
+                    Text("This Mac has \(VMResourceLimits.memoryText(mib: Int(host.physicalMemory >> 20))) of memory and \(VMResourceLimits.cpuText(host.activeProcessorCount)).")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Use Defaults (\(VMResourceLimits.memoryText(mib: defaultRAM)), \(VMResourceLimits.cpuText(defaultCPUs)))", action: useDefaults)
+                    .disabled(!canUseDefaults)
+                    .help("Reset only memory and CPUs to the values used for a new VM on this Mac.")
+                    .accessibilityIdentifier("bridgevm.runtime.resources.defaults")
+                }
+                if session.isSuspended {
+                    Text("Resume Windows and shut it down before resetting memory and CPUs.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .disabled(isDisabled)
