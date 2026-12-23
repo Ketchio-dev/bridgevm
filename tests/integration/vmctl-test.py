@@ -246,6 +246,82 @@ class GuestJSONTests(unittest.TestCase):
         self.assertEqual(value.pop("exitCode"), status)
         return value
 
+    def test_input_capabilities_reports_only_correlated_extensions_without_sending_input(self):
+        def answer(command):
+            self.assertRegex(command, r"^INPUTCAPS [0-9a-f-]{36}$")
+            request = command.split()[1]
+            return 0, "\r\n".join([
+                f"BVINPUT_KEYS {request} HOLD",  # before the core marker
+                f"BVINPUT_CAPS {request} 3 POINTERINPUT  TEXTINPUT KEYINPUT 65536 FUTURE",
+                "BVINPUT_POINTER other MODIFIERS", f"BVINPUT_KEYS {request} PRINTSCREEN extra",
+                f"BVINPUT_CHORDS {request} MODIFIER_CHORDS", f"BVINPUT_POINTER {request} XBUTTONS",
+                f"BVINPUT_TEXT {request} QUEUED_DISPATCH", f"BVINPUT_TEXT {request} QUEUED_DISPATCH",
+                f"BVINPUT_NEW {request} private", "private guest diagnostic"])
+
+        with patch.object(vmctl, "Guest") as guest:
+            run = guest.return_value.run
+            run.side_effect = answer
+            result = self.result(["input-capabilities", "work"])
+            run.assert_called_once()
+            self.assertNotIn(run.call_args.args[0].split()[1], str(result))
+        self.assertEqual(result["inputCapabilities"], {
+            "version": 3, "actions": ["text", "key", "pointer"], "maxPayloadBytes": 65536,
+            "flags": dict(shiftEnterSpace=False, ctrlShiftChords=False, modifierChords=True, printScreen=False,
+                          keyHold=False, scrollUnits=False, pointerModifiers=False, middleButton=False,
+                          xButtons=True, caret=False, queuedTextDispatch=True)})
+        self.assertNotIn("private", str(result))
+        self.assertNotIn("FUTURE", str(result))
+
+    def test_input_capabilities_rejects_bad_core_or_failed_query_without_fallback(self):
+        core = "BVINPUT_CAPS req 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
+        for code, reply in [(0, ""), (0, core.replace("req", "other")), (0, core.replace(" 3 ", " 2 ")),
+                            (0, core.replace("KEYINPUT", "")), (0, core.replace("65536", "1024")),
+                            (0, core + " 4096"), (0, core + "\n" + core), (0, core + " x" * 256),
+                            (0, core + " KEYINPUT"), (0, core + "\nBVINPUT_CAPS_FAILED unavailable"),
+                            (1, core), (255, "unknown token: private")]:
+            with self.subTest(code=code, reply=reply), patch.object(vmctl, "Guest") as guest, \
+                    patch.object(vmctl.uuid, "uuid4", return_value="req"):
+                run = guest.return_value.run
+                run.return_value = code, reply
+                result = self.result(["input-capabilities", "work"], code or 1)
+                run.assert_called_once_with("INPUTCAPS req")
+                self.assertEqual(set(result), {"error"})
+                self.assertNotIn("private", result["error"])
+
+    def test_input_capabilities_checks_the_exact_envelope_and_observed_restarts(self):
+        guest = vmctl.Guest.__new__(vmctl.Guest)
+        guest.options = SimpleNamespace(timeout=1, command="input-capabilities")
+        guest.identity = ("app", "run", os.getpid())
+        receipt = (b"BVAGENT CMD INPUTCAPS other exit=1\n| private\nBVAGENT END INPUTCAPS other\n"
+                   b"BVAGENT CMD INPUTCAPS req exit=0\r\n| BVINPUT_CAPS req 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\r\n"
+                   b"| BVAGENT READY not a restart\n| BVINPUT_TEXT req CARET\nBVAGENT END INPUTCAPS req\n")
+        with tempfile.TemporaryDirectory() as directory, patch.object(guest, "check"):
+            path = Path(directory) / "run.log"
+            path.write_bytes(receipt)
+            with path.open("rb") as log:
+                code, output = guest.reply(log, path, "INPUTCAPS req")
+                self.assertEqual(code, 0)
+                self.assertTrue(output.startswith("BVINPUT_CAPS req "))
+            path.write_bytes(receipt + receipt)
+            with path.open("rb") as log, self.assertRaisesRegex(vmctl.ControlError, "Conflicting"):
+                guest.reply(log, path, "INPUTCAPS req")
+            for restart in [b"BVAGENT re-READY guest\r\n", b"BVAGENT READY\n", b"PSCI SYSTEM_RESET: reboot 1/2\n"]:
+                path.write_bytes(receipt + restart)
+                with path.open("rb") as log, self.assertRaisesRegex(vmctl.ControlError, "restarted"):
+                    guest.reply(log, path, "INPUTCAPS req")
+
+    def test_input_capabilities_text_never_exposes_guest_output(self):
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                patch("sys.stdout", new=io.StringIO()) as out, patch("sys.stderr", new=io.StringIO()) as err:
+            guest.return_value.run.side_effect = [
+                (0, "BVINPUT_CAPS req 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\nBVINPUT_TEXT req CARET\nprivate"),
+                (1, "private")]
+            self.assertEqual(vmctl.main(["input-capabilities", "work"]), 0)
+            self.assertEqual(vmctl.main(["input-capabilities", "work"]), 1)
+            self.assertIn("Reported extensions: caret", out.getvalue())
+            self.assertIn("Guest Tools", err.getvalue())
+            self.assertNotIn("private", out.getvalue() + err.getvalue())
+
     @staticmethod
     def app_row(name, app_id):
         return "|".join(base64.b64encode(s.encode()).decode() for s in (name, app_id))

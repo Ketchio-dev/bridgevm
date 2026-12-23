@@ -47,8 +47,9 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`, `key`, `text`,
-`pointer`, `resize` or `screenshot`. Global options such as `--timeout` still
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`,
+`input-capabilities`, `key`, `text`, `pointer`, `resize` or `screenshot`.
+Global options such as `--timeout` still
 go before the command.
 
 ```sh
@@ -135,6 +136,16 @@ Titles are untrusted guest data and may contain sensitive document names. A wind
 handle can be reused; it is not an enduring application identity.
 
 ## Guest commands and input
+
+`python3 scripts/vmctl.py input-capabilities MY_VM --json` asks Guest Tools
+what it supports without inserting input or running a PowerShell command.
+On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
+`key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
+`shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
+`keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
+(back and forward), `caret` and `queuedTextDispatch`. False means not
+reported. Unknown extensions are ignored. This does not test focus, a
+particular key combination or whether an app will accept input.
 
 Other examples:
 

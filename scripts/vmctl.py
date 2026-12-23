@@ -25,8 +25,9 @@ NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", 
 
 
 def private_diagnostics(options):
-    # App discovery and launch never expose paths or native diagnostics, even in text mode.
-    return getattr(options, "json", False) or getattr(options, "command", None) in ("apps", "launch-app", "windows")
+    # Discovery and launch never expose paths or native diagnostics, even in text mode.
+    return getattr(options, "json", False) or getattr(options, "command", None) in (
+        "apps", "launch-app", "windows", "input-capabilities")
 
 
 class ControlError(Exception):
@@ -166,6 +167,8 @@ class Guest:
             command = " ".join(command.split(" ")[:2])  # relay redacts the input payload
         start = re.compile(rb"(?:^|\n)BVAGENT CMD " + re.escape(command.encode()) + rb" exit=(-?\d+)\r?\n")
         end = b"\nBVAGENT END " + command.encode()
+        # The standalone query must not change text's compatibility negotiation.
+        query_caps = getattr(self.options, "command", None) == "input-capabilities"
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
@@ -175,12 +178,19 @@ class Guest:
             if chunk and command.startswith(("STARTAPPS ", "STARTAPP ")):
                 if any(guest_restarted(line.removesuffix(b"\r")) for line in result.split(b"\n")[:-1]):
                     raise ControlError("Windows or Guest Tools restarted during the app request. Check Windows.")
+            if chunk and query_caps:
+                for line in result.split(b"\n")[:-1]:
+                    line = line.removesuffix(b"\r")
+                    if guest_restarted(line) or line in (b"BVAGENT READY", b"BVAGENT re-READY"):
+                        raise ControlError("Windows or Guest Tools restarted during the input query. Check Windows.")
             match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())
                 if finish < 0:
                     finish = result.find(end + b"\r\n", match.end())
                 if finish >= 0:
+                    if query_caps and start.search(result, match.end() - 1):
+                        raise ControlError("Conflicting input capability replies. Check Guest Tools.")
                     self.check(after_reply=True)
                     output = result[match.end():finish].decode("utf-8", "replace")
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
@@ -284,6 +294,59 @@ def app_command(guest, options):
     if code == 1 and receipt in ("BVSTARTAPP refused", "BVSTARTAPP failed"):
         return report(options, code, error="Windows did not accept the launch request. Check the Start menu.")
     return report(options, code or 1, error=UNKNOWN_LAUNCH, requested=None)
+
+
+# Exact optional markers from HvfInputCapabilityReceipt. Never return guest-provided names.
+INPUT_FLAGS = {
+    "shiftEnterSpace": "BVINPUT_KEYS {} SHIFT_ENTER_SPACE",
+    "ctrlShiftChords": "BVINPUT_CHORDS {} CTRL_SHIFT_CHORDS",
+    "modifierChords": "BVINPUT_CHORDS {} MODIFIER_CHORDS",
+    "printScreen": "BVINPUT_KEYS {} PRINTSCREEN",
+    "keyHold": "BVINPUT_KEYS {} HOLD",
+    "scrollUnits": "BVINPUT_POINTER {} SCROLL_UNITS",
+    "pointerModifiers": "BVINPUT_POINTER {} MODIFIERS",
+    "middleButton": "BVINPUT_POINTER {} MIDDLE",
+    "xButtons": "BVINPUT_POINTER {} XBUTTONS",
+    "caret": "BVINPUT_TEXT {} CARET",
+    "queuedTextDispatch": "BVINPUT_TEXT {} QUEUED_DISPATCH",
+}
+
+
+def input_capabilities(guest, options):
+    request = str(uuid.uuid4())
+    code, output = guest.run("INPUTCAPS " + request)
+    if code:
+        return report(options, code, error="Windows could not report input capabilities. Check or update Guest Tools.")
+
+    # v3 requires all three encodings and a single 64 KiB limit. Ignore extra keywords,
+    # but not contradictory limits or repeated core markers. Only later markers grant flags.
+    core = False
+    header = "BVINPUT_CAPS " + request
+    known = {marker.format(request): name for name, marker in INPUT_FLAGS.items()}
+    flags = dict.fromkeys(INPUT_FLAGS, False)
+    invalid = "Invalid input capability reply. Check Guest Tools."
+    for raw in output.split("\n"):
+        line = raw.removesuffix("\r")
+        if line == header or line.startswith(header + " "):
+            if core or len(line.encode()) > 512:
+                raise ControlError(invalid)
+            fields = [field for field in line[len(header):].split(" ") if field]
+            if (not fields or fields[0] != "3"
+                    or any(fields.count(verb) != 1 for verb in ("TEXTINPUT", "KEYINPUT", "POINTERINPUT"))
+                    or [field for field in fields[1:] if field.lstrip("+-").isdecimal()] != ["65536"]):
+                raise ControlError(invalid)
+            core = True
+        elif line.partition(" ")[0] == "BVINPUT_CAPS_FAILED":
+            raise ControlError(invalid)
+        elif core and line in known:
+            flags[known[line]] = True
+    if not core:
+        raise ControlError(invalid)
+    capabilities = dict(version=3, actions=["text", "key", "pointer"], maxPayloadBytes=65536, flags=flags)
+    summary = "Guest Tools reports input v3: text, key, pointer (65536 bytes per request)."
+    if not options.json:
+        summary += "\nReported extensions: " + (", ".join(name for name in flags if flags[name]) or "none")
+    return report(options, 0, output=summary, inputCapabilities=capabilities)
 
 
 def input_command(verb, value):
@@ -432,6 +495,7 @@ def parser():
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
     guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
+    guest_command("input-capabilities", help="Show reported Guest Tools input support without sending input")
     guest_command("key").add_argument("value", help="e.g. enter, ctrl+v, win+r")
     source = guest_command("text").add_mutually_exclusive_group(required=True)
     source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
@@ -490,6 +554,8 @@ def main(argv=None):
             return report(options, 0, output=summary, windows=rows)
         if options.command in ("apps", "launch-app"):
             return app_command(guest, options)
+        if options.command == "input-capabilities":
+            return input_capabilities(guest, options)
         if options.command == "text":
             code, output = send_text(guest, stdin_text() if options.stdin else options.value)
             return report(options, code, output=output)
