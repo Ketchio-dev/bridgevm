@@ -36,7 +36,7 @@ def native(root, args):
         selected = [vm]
     else:
         sys.exit("Unknown fixture VM or command")
-    if command not in ("list", "inspect", "readiness", "status", "pause", "resume", "start", "stop"):
+    if command not in ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "pause", "resume", "start", "stop"):
         sys.exit("Unknown fixture command")
     with (root / "calls").open("a") as calls:
         print(json.dumps(args), file=calls)
@@ -46,6 +46,14 @@ def native(root, args):
                         installPending=False, bundlePath=str(folder / name), configPath=str(folder / name / "vm.json"),
                         runtimeState="unobserved", recoveryObservations=[]) for name in selected]
         return dict(schema="bridgevm.app-library.v1", libraryPath=str(folder), complete=True, records=records, issues=[])
+    if command == "snapshot-list":
+        return dict(schema="bridgevm.app-snapshot-list.v1", vmID=vm, scope="saved-snapshots", complete=True,
+                    snapshots=[dict(id="20261212-120000.snapshot", name="private label", date="2026-12-12T12:00:00Z",
+                                    live=False, snapshotPath=str(folder / vm / "snapshot"))])
+    if command == "settings":
+        return dict(schema="bridgevm.app-settings.v1", vmID=vm, scope="saved-configuration", backendKind="hvf-engine",
+                    displayWidth=1280, displayHeight=800, networkEnabled=False, hardwareCursor=True,
+                    configPath=str(folder / vm / "vm.json"))  # Unknown host fields must not leak through MCP.
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
                     runtimeState="unobserved", engineChecksPerformed=True, launchReady=True, launchBlockers=[],
