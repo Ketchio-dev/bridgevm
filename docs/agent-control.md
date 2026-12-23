@@ -51,6 +51,7 @@ Guest Tools is ready. Don't change anything.”**
 | --- | --- |
 | `bridgevm_doctor` | Executable discovery and protocol compatibility, not code signing |
 | `bridgevm_list`, `bridgevm_inspect` | Saved CPU, memory, backend and installation state, not running state |
+| `bridgevm_settings` | Saved display, hardware, network, microphone, integration and disk preferences. Omitted preferences are unspecified, not false. Use `bridgevm_status` for live observations. |
 | `bridgevm_readiness` | Launch blockers separately from release blockers; does not boot |
 | `bridgevm_status` | The app's retained sessions, ownership, configuration match, graphics mode and Guest Tools observations |
 | `bridgevm_install_status` | Installation phase and cancellation availability, not the installation log |

@@ -29,6 +29,7 @@ READ = {
     "doctor": "Check native executable discovery, not VM or guest health.",
     "list": "List permitted saved VM IDs and configurations. Use status for running state.",
     "inspect": "Read the saved configuration summary for one exact VM ID.",
+    "settings": "Read saved VM preferences, not live state. Missing preferences are unspecified, not false.",
     "readiness": "Check launch prerequisites without starting. Launch blockers and release blockers differ.",
     "status": "Observe the app's retained sessions, ownership, pause and Guest Tools state.",
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
@@ -103,6 +104,8 @@ def native_matches(command, vm, report, success):
             return False
     elif command != "doctor" and report.get("id" if command == "readiness" else "vmID") != vm:
         return False
+    if kind == "settings":
+        return success and report.get("scope") == "saved-configuration"
     if kind == "pause" and report.get("operation") != command:
         return False
     if kind == "snapshot" and report.get("command") != "create":
@@ -119,6 +122,11 @@ def summary(command, report, allowed):
         records = [select(r, "id displayName backendKind cpuCount memoryMiB installPending runtimeState")
                    for r in report["records"] if not allowed or r["id"] in allowed]
         return dict(records=records, complete=report["complete"], issueCodes=sorted({i["code"] for i in report["issues"]}))
+    if command == "settings":
+        return select(report, "vmID scope backendKind displayWidth displayHeight cpuCount memoryMiB installPending "
+                      "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
+                      "retinaResolution microphoneEnabled clipboardSyncEnabled durableDiskWritesEnabled rollbackEnabled "
+                      "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "doctor":
         return dict(ready=report["ready"], candidates=[select(c, "status selected") for c in report["candidates"]])
     if command == "readiness":
@@ -189,7 +197,7 @@ async def invoke(options, command, args):
         if command not in GUEST:
             timeout = {"stop": 225, "snapshot-create": 1800}.get(command, 90)
             code, stdout = await run([*cli, *library, "--json"], timeout)
-            if not stdout.strip() and code and command in ("inspect", "readiness"):
+            if not stdout.strip() and code and command in ("inspect", "settings", "readiness"):
                 return result(dict(ok=False, command=command, vm=vm, exitCode=code,
                                    error="Cannot read this VM. Use bridgevm_list to verify its exact ID."))
             report = json.loads(stdout)
