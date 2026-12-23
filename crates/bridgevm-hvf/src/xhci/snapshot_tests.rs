@@ -154,12 +154,36 @@ fn a_key_held_at_the_snapshot_is_released_after_the_restore() {
 
     // Then: the guest reads an empty report, and later input does not carry the key.
     assert_eq!(mem.read_bytes(DCI3_WRAP_BUFFER, 8).unwrap(), [0; 8]);
-    keyboard_reports(&mut fresh);
+    let stats = fresh.setup_input_report_stats();
+    assert_eq!(stats.queued_reports, 1);
+    assert_eq!(stats.emitted_release_reports, 1);
     fresh.queue_setup_input_actions(&[key(0x04, 0)]).unwrap();
     assert_eq!(
         keyboard_reports(&mut fresh),
         [[0, 0, 0x04, 0, 0, 0, 0, 0], [0; 8]]
     );
+}
+
+#[test]
+fn a_tap_of_an_already_held_key_restores_as_one_release() {
+    let mut xhci = XhciController::new();
+    let left = key(0x50, 0);
+    xhci.queue_setup_input_hold(left, true).unwrap();
+    keyboard_reports(&mut xhci);
+    xhci.queue_setup_input_actions(&[left]).unwrap();
+    assert_eq!(keyboard_reports(&mut restored(&xhci)), [[0; 8]]);
+}
+
+#[test]
+fn restore_does_not_insert_an_extra_release_between_two_taps() {
+    let mut xhci = XhciController::new();
+    xhci.queue_setup_input_actions(&[SetupInputAction::Tab, SetupInputAction::Enter])
+        .unwrap();
+    // The guest took Tab's press before suspend. Its release is still queued.
+    xhci.boot_keyboard_report_queue.pop_front();
+    let mut fresh = restored(&xhci);
+    assert_eq!(keyboard_reports(&mut fresh), keyboard_reports(&mut xhci));
+    assert_eq!(fresh.setup_input_report_stats().queued_reports, 3);
 }
 
 #[test]
