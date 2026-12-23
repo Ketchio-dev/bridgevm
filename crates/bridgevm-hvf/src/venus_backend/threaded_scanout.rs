@@ -53,15 +53,25 @@ impl ThreadedVenusBackend {
         blit_iosurface: bool,
         mut readback: Option<Vec<u8>>,
     ) -> std::sync::mpsc::Receiver<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        self.dispatch(move |backend| {
-            let result = backend.scanout_present(
-                resource_id,
-                width,
-                height,
-                blit_iosurface,
-                readback.as_deref_mut(),
-            );
-            (result, readback)
-        })
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        self.sender
+            .send(VenusWorkerMessage::Run(Box::new(move |backend| {
+                let result = backend.scanout_present(
+                    resource_id,
+                    width,
+                    height,
+                    blit_iosurface,
+                    readback.as_deref_mut(),
+                );
+                // Signal only after the result is available. A final readback can
+                // finish while both the guest and the queue thread are asleep.
+                if send.send((result, readback)).is_ok() && !blit_iosurface {
+                    if let Some(wake) = crate::virtio_gpu_3d::FENCE_DONE_HOOK.get() {
+                        wake();
+                    }
+                }
+            })))
+            .expect("Venus renderer thread stopped before present dispatch");
+        receive
     }
 }

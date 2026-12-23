@@ -40,6 +40,7 @@
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::machine;
@@ -60,6 +61,9 @@ pub(crate) trait QueuePort {
     /// Run that copy unlocked, then lock again to finish it, taking the
     /// MSI-X into `out`. `true`: the queue it ran on queued another.
     fn copy(&mut self, out: &mut Vec<MsixMessage>) -> bool;
+    /// After sending the pass's MSI-X, service deferred display work and
+    /// return the next pacing deadline, if any.
+    fn scanout(&mut self) -> Option<Instant>;
     /// Send one MSI; 0 is success.
     fn send(&mut self, message: MsixMessage) -> HvReturn;
 }
@@ -70,12 +74,14 @@ struct ProbePort<M> {
     memory: M,
     /// The copy the last hold queued, to run once it unlocked.
     copy: Option<GpuCopy>,
+    needs_scanout: bool,
 }
 
 impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
     fn service(&mut self, out: &mut Vec<MsixMessage>) -> bool {
-        self.copy = lock_platform(&self.platform, None, 0, HoldSite::GpuQueue)
-            .service_virtio_gpu_queue_taking_msix(&mut self.memory, out);
+        let mut platform = lock_platform(&self.platform, None, 0, HoldSite::GpuQueue);
+        self.copy = platform.service_virtio_gpu_queue_taking_msix(&mut self.memory, out);
+        self.needs_scanout = platform.has_virtio_gpu_queue_scanout();
         self.copy.is_some()
     }
 
@@ -84,9 +90,18 @@ impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
             return false;
         };
         copy.run(&self.memory);
-        self.copy = lock_platform(&self.platform, None, 0, HoldSite::GpuQueue)
-            .finish_virtio_gpu_copy_taking_msix(copy, &mut self.memory, out);
+        let mut platform = lock_platform(&self.platform, None, 0, HoldSite::GpuQueue);
+        self.copy = platform.finish_virtio_gpu_copy_taking_msix(copy, &mut self.memory, out);
+        self.needs_scanout = platform.has_virtio_gpu_queue_scanout();
         self.copy.is_some()
+    }
+
+    fn scanout(&mut self) -> Option<Instant> {
+        if !self.needs_scanout {
+            return None;
+        }
+        lock_platform(&self.platform, None, 0, HoldSite::GpuQueue)
+            .service_virtio_gpu_queue_scanout()
     }
 
     fn send(&mut self, message: MsixMessage) -> HvReturn {
@@ -156,6 +171,7 @@ impl GpuQueueThread {
                 len,
             },
             copy: None,
+            needs_scanout: false,
         })
     }
 
@@ -232,25 +248,40 @@ impl Drop for GpuQueueThread {
 fn run(mut port: impl QueuePort, wake: &VirtioGpuQueueWake, shared: &Shared) {
     let (mut passes, mut sent) = (0u64, Sent::default());
     let mut messages = Vec::new();
+    let mut display_only = false;
     'passes: while !shared.stop.load(SeqCst) {
-        {
+        let deadline = {
             let _gate = shared.gate.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut copying = port.service(&mut messages);
-            passes += 1;
-            crate::frame_workgroup::note_queue_pass();
-            loop {
-                sent.send_all(&mut port, &mut messages);
-                if !copying {
-                    break;
+            if !display_only {
+                let mut copying = port.service(&mut messages);
+                passes += 1;
+                crate::frame_workgroup::note_queue_pass();
+                loop {
+                    sent.send_all(&mut port, &mut messages);
+                    if !copying {
+                        break;
+                    }
+                    copying = port.copy(&mut messages);
                 }
-                copying = port.copy(&mut messages);
             }
-        }
+            // Don't hold fence or flush interrupts behind a framebuffer copy.
+            port.scanout()
+        };
+        display_only = false;
         while !wake.take() {
             if shared.stop.load(SeqCst) {
                 break 'passes;
             }
-            thread::park();
+            if let Some(deadline) = deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    display_only = true;
+                    break;
+                }
+                thread::park_timeout(remaining);
+            } else {
+                thread::park();
+            }
         }
     }
     let Sent { msis, failures } = sent;

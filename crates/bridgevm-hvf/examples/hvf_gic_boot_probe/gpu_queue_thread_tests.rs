@@ -33,6 +33,10 @@ impl QueuePort for FencePort {
         unreachable!("no pass queued a copy")
     }
 
+    fn scanout(&mut self) -> Option<Instant> {
+        None
+    }
+
     fn send(&mut self, message: MsixMessage) -> HvReturn {
         let _ = self.sent.send(message);
         0
@@ -55,6 +59,35 @@ fn started() -> (
         sent,
     });
     (queue, retired, passed, received)
+}
+
+#[test]
+fn a_paced_frame_gets_another_pass_without_a_vcpu_exit_or_new_kick() {
+    struct Paced(Sender<&'static str>, bool);
+    impl QueuePort for Paced {
+        fn service(&mut self, out: &mut Vec<MsixMessage>) -> bool {
+            out.push(MESSAGE);
+            false
+        }
+        fn scanout(&mut self) -> Option<Instant> {
+            let _ = self.0.send("display");
+            std::mem::take(&mut self.1).then(|| Instant::now() + Duration::from_millis(5))
+        }
+        fn copy(&mut self, _: &mut Vec<MsixMessage>) -> bool {
+            unreachable!()
+        }
+        fn send(&mut self, _: MsixMessage) -> HvReturn {
+            let _ = self.0.send("interrupt");
+            0
+        }
+    }
+    let (sent, received) = mpsc::channel();
+    let queue = GpuQueueThread::spawn(Arc::default(), move || Paced(sent, true));
+    for step in ["interrupt", "display", "display"] {
+        assert_eq!(received.recv_timeout(Duration::from_secs(5)), Ok(step));
+    }
+    drop(queue);
+    assert!(received.try_recv().is_err());
 }
 
 #[test]
