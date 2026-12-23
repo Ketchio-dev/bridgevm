@@ -7,7 +7,14 @@ trap 'rm -rf "$work"' EXIT
 export TMPDIR
 TMPDIR=$(cd "$work" && pwd -P)
 
-report=$("$probe")
+if ! report=$("$probe" 2>&1); then
+    printf '%s\n' "$report" >&2
+    if [[ $report == *'Virtualization unavailable.'* || $report == *'Mac guest APIs are unavailable'* ]]; then
+        echo 'SKIP: run on an Apple silicon host with virtualization support.'
+        exit 0
+    fi
+    exit 1
+fi
 [[ $report == *'No image or VM configuration tested.'* ]]
 
 expect_failure() {

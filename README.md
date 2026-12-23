@@ -204,6 +204,13 @@ Deterministic CI runs on GitHub-hosted runners. Windows boots, HVF behavior and
 clean-machine product journeys need the corresponding
 [physical-Mac tests](docs/testing/apple-silicon-live-gates.md).
 
+For experimental macOS guest research on Apple silicon, run
+[`scripts/macos/guest-host.sh`](scripts/macos/guest-host.sh) to check the host.
+With `--ipsw /absolute/path/to/Restore.ipsw` it builds a temporary ad-hoc signed
+helper to ask Virtualization.framework about a trusted local restore image's
+hardware and memory requirements. This does not install or boot macOS, or add
+macOS guests to the app.
+
 ## Engine
 
 The app has one engine, Windows HVF: Hypervisor.framework plus BridgeVM's own

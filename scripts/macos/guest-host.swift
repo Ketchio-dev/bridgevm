@@ -38,36 +38,20 @@ func processEntitlement() -> String {
 }
 
 #if arch(arm64)
-// Reject mounted network paths before probing the file. MNT_NOWAIT uses the
-// kernel's cached mount table, without requesting fresh server statistics.
-func onRemoteMount(_ path: String) -> Bool {
-    var mounts: UnsafeMutablePointer<statfs>?
-    let count = getmntinfo(&mounts, MNT_NOWAIT)
-    guard count > 0, let mounts else { fail("Cannot determine local volumes. Check mounted disks and retry.") }
-    let candidate = (path + "/").lowercased()
-    for var fs in UnsafeBufferPointer(start: mounts, count: Int(count)) where fs.f_flags & UInt32(MNT_LOCAL) == 0 {
-        let mount = withUnsafeBytes(of: &fs.f_mntonname) {
-            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
-        }
-        if mount == "/" || candidate.hasPrefix(mount.lowercased() + "/") { return true }
-    }
-    return false
-}
-
 @available(macOS 12, *)
 func inspect(_ path: String) async {
     guard path.hasPrefix("/"), path.lowercased().hasSuffix(".ipsw"),
           !path.contains("//"), !path.contains("/../"), !path.contains("/./") else {
         fail("Supply an absolute .ipsw file path without URLs, . or .. components.", status: 64)
     }
-    // Do not trigger automounts or materialize cloud placeholders in this process.
+    // Don't trigger automounts or materialize cloud placeholders during our checks.
+    // The framework reopens the URL, so callers must supply a trusted, stable local path.
     guard setiopolicy_np(IOPOL_TYPE_VFS_TRIGGER_RESOLVE, IOPOL_SCOPE_PROCESS, IOPOL_VFS_TRIGGER_RESOLVE_OFF) == 0,
           setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_PROCESS,
                          IOPOL_MATERIALIZE_DATALESS_FILES_OFF) == 0 else {
         fail("Cannot disable automatic mounts or cloud file retrieval. Use host-only mode.")
     }
     let localOnly = "Use a regular, fully resident .ipsw file on a local disk."
-    guard !onRemoteMount(path) else { fail(localOnly) }
     let fd = open(path, O_EVTONLY | O_NOFOLLOW_ANY | O_NONBLOCK)
     guard fd >= 0 else {
         fail("Cannot access IPSW (\(String(cString: strerror(errno)))). Check the path and avoid symlinks.")
@@ -85,8 +69,8 @@ func inspect(_ path: String) async {
     do {
         image = try await VZMacOSRestoreImage.image(from: url)
     } catch {
-        // Localized errors can include the private image path.
-        fail("Virtualization.framework could not load the IPSW (error \((error as NSError).code)). " +
+        let reason = error.localizedDescription.replacingOccurrences(of: path, with: "<image>")
+        fail("Virtualization.framework could not load the IPSW (error \((error as NSError).code)): \(reason) " +
              "Check that it is a readable, complete macOS restore image.")
     }
     let os = image.operatingSystemVersion
@@ -116,7 +100,7 @@ func inspect(_ path: String) async {
 }
 #endif
 
-print("Host: macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+print("Host: \(ProcessInfo.processInfo.operatingSystemVersionString)")
 let access = processEntitlement()
 print("Process \(entitlement): \(access)")
 guard #available(macOS 11, *) else { fail("Virtualization.framework requires macOS 11 or later.") }
