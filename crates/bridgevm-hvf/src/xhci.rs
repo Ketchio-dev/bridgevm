@@ -54,6 +54,7 @@ pub use setup_input_report::{
 pub const XHCI_CAP_LENGTH: u8 = 0x40;
 
 const USB_CMD_OFFSET: u64 = XHCI_CAP_LENGTH as u64;
+const USB_STS_OFFSET: u64 = USB_CMD_OFFSET + 4;
 const USB_CMD_RS: u32 = 1 << 0;
 const USB_CMD_HCRST: u32 = 1 << 1;
 const USB_STS_HCH: u32 = 1 << 0;
@@ -169,7 +170,13 @@ impl XhciController {
             let current = offset + u64::from(consumed);
             let aligned = current & !0x3;
             let chunk = (4 - (current & 0x3) as u8).min(size.min(8) - consumed);
-            let old = self.read_dword(aligned);
+            // USBSTS is write-1-to-clear: bytes the guest did not write count as
+            // zeros, or the EINT it reads there would acknowledge itself.
+            let old = if aligned == USB_STS_OFFSET {
+                0
+            } else {
+                self.read_dword(aligned)
+            };
             let part = value >> (u32::from(consumed) * 8);
             port_status_change_generated |=
                 self.write_dword(aligned, merge_dword(old, current, chunk, part));
