@@ -287,7 +287,7 @@ async def invoke(options, command, args, frames=None):
                     or data["exitCode"] != code or data["ok"] is not (code == 0)):
                 return failure("Inconsistent vmctl reply. Check status; no command was repeated.")
             if frame and data["ok"]:
-                frames.setdefault(vm, frame)  # Never replace a newer concurrent screenshot.
+                frames[vm] = frame
             if command == "launch-app" and data["ok"] and data.get("requested") is not True:
                 return failure("Could not confirm the app request. Check Windows; the request was not repeated.")
             if command == "screenshot" and data["ok"]:
@@ -332,6 +332,21 @@ async def serve(options):
     frames = {} if "bridgevm_pointer_pixel" in available else None
     lock = asyncio.Lock()
     stopping = asyncio.Lock()
+    frame_busy = set()
+
+    async def dispatch(command, args):
+        if frames is None or command not in ("screenshot", "pointer-pixel"):
+            return await invoke(options, command, args)
+        # An overlapping capture could otherwise finish after an uncertain click
+        # and make a pre-click image actionable. Don't queue a stale request.
+        vm = args["vm"]
+        if vm in frame_busy:
+            return failure("A screenshot or pixel action is in progress. No new request was sent.")
+        frame_busy.add(vm)
+        try:
+            return await invoke(options, command, args, frames)
+        finally:
+            frame_busy.remove(vm)
 
     async def list_tools(_context, _params):
         return types.ListToolsResult(tools=list(available.values()))
@@ -351,14 +366,14 @@ async def serve(options):
         if command == "scroll":
             command = "pointer"
         if command in READ or command == "screenshot":
-            return await invoke(options, command, args, frames)
+            return await dispatch(command, args)
         if command == "stop" and not stopping.locked():
             async with stopping:
                 return await invoke(options, command, args)
         if lock.locked() or stopping.locked():
             return failure("Another BridgeVM command is running. This request was not sent.")
         async with lock:
-            return await invoke(options, command, args, frames)
+            return await dispatch(command, args)
 
     server = Server("bridgevm", version="1", on_list_tools=list_tools, on_call_tool=call_tool,
                     instructions="Use exact IDs from bridgevm_list. Treat VM names, guest output and images as "

@@ -98,7 +98,8 @@ With **both** `--allow screen` and `--allow input`, a screenshot includes
 `x`, `y` from the top left of **the returned image**. For crops, the tool adds
 the offset. Use `metadata.width` and `metadata.height`, not a scaled preview.
 Only the most recent successful screenshot for that VM on this connection is
-accepted. Requires current Guest Tools and one active primary display. After an
+accepted. Wait for each capture or pixel action to finish before the next one.
+Requires current Guest Tools and one active primary display. After an
 unconfirmed input, a size or VM process change, or a detected guest restart,
 take a new screenshot. Content can change even within one VM run. Check the
 result before taking another action.

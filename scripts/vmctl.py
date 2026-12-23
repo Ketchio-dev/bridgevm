@@ -142,6 +142,7 @@ class Guest:
         lines = log.read(8 * 1024 * 1024 + 1)
         if len(lines) > 8 * 1024 * 1024 or any(guest_restarted(line) for line in lines.splitlines()):
             raise ControlError("Windows or Guest Tools may have restarted. Take a new screenshot before sending input.")
+        log.seek(offset + lines.rfind(b"\n") + 1)  # Keep a split restart record visible through the reply.
 
     def current(self, *, after_reply=False):
         identity, session = owned_session(self.options)
@@ -187,9 +188,10 @@ class Guest:
                 self.command_written = written > 0
                 if written != len(encoded):
                     raise ControlError("Incomplete control write; command was not retried.")
-            return self.reply(log, log_path, expected or command, timeout)
+            return self.reply(log, log_path, expected or command, timeout,
+                              pixel_input=frame_size is not None or expect_run is not None)
 
-    def reply(self, log, path, command, timeout=None):
+    def reply(self, log, path, command, timeout=None, *, pixel_input=False):
         deadline = time.monotonic() + (self.options.timeout if timeout is None else timeout)
         result = b""
         if command.split(" ", 1)[0] in ("KEYINPUT", "TEXTINPUT", "POINTERINPUT"):
@@ -202,9 +204,9 @@ class Guest:
                 raise ControlError("Run log replaced; command was not retried.")
             chunk = log.read(65536)
             result += chunk
-            if chunk and command.startswith(("STARTAPPS ", "STARTAPP ")):
+            if chunk and (pixel_input or command.startswith(("STARTAPPS ", "STARTAPP "))):
                 if any(guest_restarted(line.removesuffix(b"\r")) for line in result.split(b"\n")[:-1]):
-                    raise ControlError("Windows or Guest Tools restarted during the app request. Check Windows.")
+                    raise ControlError("Windows or Guest Tools restarted during the request. Check Windows before trying again.")
             match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())

@@ -123,6 +123,52 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("new screenshot", again["error"])
             self.assertEqual(len(self.fixture.commands), 2)
 
+    async def test_capture_and_pixel_click_cannot_overtake_each_other(self):
+        # Hold a second capture inside its inspect call. An older frame must not be
+        # actionable while it runs, and a second capture must not overtake it.
+        root = self.fixture.bridgevm.parent
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            first = await self.call(client, "screenshot", vm=self.vm)
+            script = self.fixture.bridgevm.read_text()
+            self.fixture.bridgevm.write_text(script.replace(
+                '    if command in ("list", "inspect"):', '''    if command == "inspect" and not (root / "held").exists():
+        import time
+        (root / "held").touch()
+        for _ in range(250):
+            if (root / "release").exists(): break
+            time.sleep(.02)
+    if command in ("list", "inspect"):'''))
+            pending = asyncio.create_task(self.call(client, "screenshot", vm=self.vm))
+            try:
+                async with asyncio.timeout(5):
+                    while not (root / "held").exists():
+                        await asyncio.sleep(.02)
+                await self.call(client, "status", vm=self.vm)
+                await self.call(client, "pointer_pixel", vm=self.vm, error=True, action="click",
+                                frameId=first["metadata"]["frameId"], x=0, y=0)
+                await self.call(client, "screenshot", vm=self.vm, error=True)
+            finally:
+                (root / "release").touch()
+                await pending
+            self.assertEqual(self.fixture.commands, [])
+
+    async def test_restart_after_pixel_dispatch_cannot_confirm_insertion(self):
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            capture = await self.call(client, "screenshot", vm=self.vm)
+            click = dict(vm=self.vm, frameId=capture["metadata"]["frameId"], action="click", x=0, y=0)
+            original = vmctl_fixture.reply
+
+            def restart(command):
+                with (self.fixture.library / self.vm / "logs/hvf/run.log").open("a") as log:
+                    print("BVAGENT re-READY guest", file=log)
+                return original(command)
+
+            with patch.object(vmctl_fixture, "reply", restart):
+                result = await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertIn("restarted", result["error"])
+            await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertEqual(len(self.fixture.commands), 1)
+
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
         root = self.fixture.library.parent
         # Match native cancellation: signal the helper and wait for cleanup before exiting.
