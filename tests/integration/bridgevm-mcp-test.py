@@ -56,6 +56,22 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
 
+    async def test_guest_desktop_permissions_and_launch_receipt(self):
+        async with self.client("--vm", self.vm, "--allow", "apps") as client:
+            await self.call(client, "windows", vm=self.vm, error=True)
+            await self.call(client, "launch_app", vm=self.vm, appId=vmctl_fixture.APP_ID, error=True)
+            await self.call(client, "apps", vm="other-vm", error=True)
+            self.assertEqual(self.fixture.calls, [])
+            apps = (await self.call(client, "apps", vm=self.vm))["apps"]
+            self.assertEqual(apps, [{"id": vmctl_fixture.APP_ID, "name": vmctl_fixture.APP_NAME}])
+        async with self.client("--vm", self.vm, "--allow", "launch", "--allow", "windows") as client:
+            await self.call(client, "launch_app", vm=self.vm, appId="not-listed", error=True)
+            launched = await self.call(client, "launch_app", vm=self.vm, appId=apps[0]["id"])
+            self.assertIs(launched["requested"], True)
+            windows = (await self.call(client, "windows", vm=self.vm))["windows"]
+            self.assertEqual(windows[0]["title"], "문서 🙂")
+        self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
+
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
         root = self.fixture.library.parent
         # Match native cancellation: signal the helper and wait for cleanup before exiting.

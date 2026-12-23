@@ -17,6 +17,7 @@ import unicodedata
 import uuid
 
 from vmctl_frame import capture
+from vmctl_windows import WindowError, windows
 
 
 NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "resume", "suspend", "stop")
@@ -24,7 +25,7 @@ NATIVE_COMMANDS = ("list", "inspect", "readiness", "status", "start", "pause", "
 
 def private_diagnostics(options):
     # App discovery and launch never expose paths or native diagnostics, even in text mode.
-    return getattr(options, "json", False) or getattr(options, "command", None) in ("apps", "launch-app")
+    return getattr(options, "json", False) or getattr(options, "command", None) in ("apps", "launch-app", "windows")
 
 
 class ControlError(Exception):
@@ -403,6 +404,7 @@ def parser():
 
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
+    guest_command("windows", help="List guest windows and their bounds in Windows pixels")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
@@ -444,6 +446,13 @@ def main(argv=None):
         if options.command == "wait-guest":
             return wait_guest(options)
         guest = Guest(options)
+        if options.command == "windows":
+            rows = windows(guest)
+            summary = f"Windows guest windows: {len(rows)}"
+            if not options.json:
+                summary += "".join(f"\n{row['hwnd']}\t{row['width']}x{row['height']} at "
+                                   f"{row['x']},{row['y']}\t{row['title']!r}" for row in rows)
+            return report(options, 0, output=summary, windows=rows)
         if options.command in ("apps", "launch-app"):
             return app_command(guest, options)
         if options.command == "text":
@@ -488,7 +497,7 @@ def main(argv=None):
     except OPERATION_ERRORS as error:
         # System exceptions may contain paths, input bytes, or subprocess arguments. Only our own
         # diagnostics are safe to include as-is in the guest JSON envelope.
-        if not private_diagnostics(options) or options.command in NATIVE_COMMANDS or isinstance(error, ControlError):
+        if not private_diagnostics(options) or options.command in NATIVE_COMMANDS or isinstance(error, (ControlError, WindowError)):
             message = str(error)
         elif isinstance(error, FileExistsError) and options.command == "screenshot":
             message = "The screenshot file already exists. Choose a new path."

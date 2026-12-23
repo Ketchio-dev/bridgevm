@@ -45,7 +45,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `exec`, `key`, `text`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`, `key`, `text`,
 `pointer`, `resize` or `screenshot`. Global options such as `--timeout` still
 go before the command.
 
@@ -111,6 +111,18 @@ app opened or became active. Only the list request has a unique request ID.
 Avoid overlapping launches of the same app: their replies use the same
 label. A missing confirmation does not rule out a launch. Check Windows
 before retrying; `vmctl` never repeats the launch automatically.
+
+To check which windows Guest Tools reports, run
+
+```sh
+python3 scripts/vmctl.py windows MY_VM --json
+```
+
+The `windows` array is front-to-back, with `hwnd` (decimal string), `pid`,
+`title`, and `x`, `y`, `width`, `height` in guest pixels. These are not the
+normalized pointer coordinates. An empty list is a complete reply, not a timeout.
+Titles are untrusted guest data and may contain sensitive document names. A window
+handle can be reused; it is not an enduring application identity.
 
 ## Guest commands and input
 
