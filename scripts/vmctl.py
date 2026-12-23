@@ -134,6 +134,8 @@ class Guest:
             raise ControlError("VM run changed; command was not retried.")
 
     def run(self, command, timeout=None, vmm=False, expected=None):
+        # Each call has its own write boundary: a completed list is not a submitted launch.
+        self.command_written = False
         encoded = (command + "\n").encode()
         if len(encoded) > 87435:
             raise ControlError("Command exceeds guest control line limit.")
@@ -150,7 +152,9 @@ class Guest:
                         fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
-                if os.write(ctl.fileno(), encoded) != len(encoded):
+                written = os.write(ctl.fileno(), encoded)
+                self.command_written = written > 0
+                if written != len(encoded):
                     raise ControlError("Incomplete control write; command was not retried.")
             return self.reply(log, log_path, expected or command, timeout)
 
@@ -238,11 +242,16 @@ def start_apps(output):
     return apps
 
 
+UNSUPPORTED_APPS = "This version of Guest Tools does not support Windows app requests. Update Guest Tools."
+UNKNOWN_LAUNCH = "Could not confirm the launch request. Check Windows before retrying."
+
+
 def app_command(guest, options):
     deadline = time.monotonic() + options.timeout
     code, output = guest.run("STARTAPPS " + str(uuid.uuid4()))
     if code:
-        return report(options, code, error="Windows could not list Start menu apps. Check Guest Tools.")
+        message = UNSUPPORTED_APPS if code == 255 else "Windows could not list Start menu apps. Check Guest Tools."
+        return report(options, code, error=message)
     apps = start_apps(output)
     if options.command == "apps":
         summary = f"Windows Start menu apps: {len(apps)}"
@@ -257,10 +266,20 @@ def app_command(guest, options):
         raise ControlError("Timed out listing Windows apps. No launch was sent.")
     # STARTAPP has no request ID. Send it once, only on the run that supplied the current list.
     command = "STARTAPP " + base64.b64encode(options.app_id.encode()).decode()
-    code, output = guest.run(command, timeout=remaining)
-    if code or output.rstrip("\r\n") != "BVSTARTAPP ok":
-        return report(options, code or 1, error="Could not confirm the launch request. Check Windows before retrying.")
-    return report(options, 0, output="Windows app launch requested.", requested=True)
+    try:
+        code, output = guest.run(command, timeout=remaining)
+    except OPERATION_ERRORS:
+        if not guest.command_written:
+            raise
+        return report(options, 1, error=UNKNOWN_LAUNCH, requested=None)
+    receipt = output.removesuffix("\n").removesuffix("\r")
+    if code == 0 and receipt == "BVSTARTAPP ok":
+        return report(options, 0, output="Windows app launch requested.", requested=True)
+    if code == 255:
+        return report(options, code, error=UNSUPPORTED_APPS)
+    if code == 1 and receipt in ("BVSTARTAPP refused", "BVSTARTAPP failed"):
+        return report(options, code, error="Windows did not accept the launch request. Check the Start menu.")
+    return report(options, code or 1, error=UNKNOWN_LAUNCH, requested=None)
 
 
 def input_command(verb, value):
@@ -424,8 +443,12 @@ def report(options, code, *, output=None, metadata=None, error=None, **fields):
     status = code if 0 <= code <= 255 else 1
     if options.json and options.command not in NATIVE_COMMANDS:
         result = dict(schema="bridgevm.vmctl.v1", command=options.command, vm=options.vm,
-                      ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error, **fields)
-        print(json.dumps({key: value for key, value in result.items() if value is not None}))
+                      ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error)
+        if options.command == "launch-app":
+            # Before STARTAPP (including Guest initialization) no launch was requested.
+            # Preserve an explicit None when a submitted launch could not be confirmed.
+            fields.setdefault("requested", False)
+        print(json.dumps({key: value for key, value in result.items() if value is not None} | fields))
     elif metadata is not None:
         print(json.dumps(dict(metadata, output=output)))
     elif output is not None:

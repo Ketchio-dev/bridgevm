@@ -244,15 +244,21 @@ class GuestJSONTests(unittest.TestCase):
     def test_launch_requires_an_exact_fresh_app_id_and_an_explicit_receipt(self):
         app_id = "Vendor.Calculator_123!App"
         row = self.app_row("Calculator", app_id)
-        for supplied, listing, reply, status in [
-            (app_id, (0, row), (0, "BVSTARTAPP ok\r\n"), 0),
-            ("Calculator", (0, row), None, 1), (app_id.lower(), (0, row), None, 1),
-            (app_id, (0, ""), None, 1), (app_id, (7, "private"), None, 7),
-            (app_id, (0, "<base64 decode error: private>"), None, 1),
-            ("../private", (0, self.app_row("Unsafe", "../private")), None, 1),
-            (app_id, (0, row), (0, "BVSTARTAPP ok\nprivate"), 1),
-            (app_id, (0, row), (9, "BVSTARTAPP ok"), 9),
-            (app_id, (0, row), vmctl.ControlError("Timed out; not retried."), 1),
+        for supplied, listing, reply, status, requested in [
+            (app_id, (0, row), (0, "BVSTARTAPP ok\r\n"), 0, True),
+            ("Calculator", (0, row), None, 1, False), (app_id.lower(), (0, row), None, 1, False),
+            (app_id, (0, ""), None, 1, False), (app_id, (7, "private"), None, 7, False),
+            (app_id, (0, "<base64 decode error: private>"), None, 1, False),
+            ("../private", (0, self.app_row("Unsafe", "../private")), None, 1, False),
+            (app_id, vmctl.ControlError("Timed out waiting for guest reply."), None, 1, False),
+            (app_id, (255, "private"), None, 255, False),
+            (app_id, (0, row), (255, "private"), 255, False),
+            (app_id, (0, row), (1, "BVSTARTAPP refused"), 1, False),
+            (app_id, (0, row), (1, "BVSTARTAPP failed\r\n"), 1, False),
+            (app_id, (0, row), (0, "BVSTARTAPP ok\nprivate"), 1, None),
+            (app_id, (0, row), (9, "BVSTARTAPP ok"), 9, None),
+            (app_id, (0, row), (0, ""), 1, None),
+            (app_id, (0, row), (0, "BVSTARTAPP ok\n\n"), 1, None),
         ]:
             with self.subTest(supplied=supplied, reply=reply), patch.object(vmctl, "Guest") as guest, \
                     patch.object(vmctl.uuid, "uuid4", return_value="req"):
@@ -264,13 +270,28 @@ class GuestJSONTests(unittest.TestCase):
                 if reply is not None:
                     expected.append("STARTAPP " + base64.b64encode(app_id.encode()).decode())
                 self.assertEqual([call.args[0] for call in run.call_args_list], expected)
-                if status:
-                    self.assertNotIn("requested", result)
-                    self.assertNotIn("private", str(result))
-                    self.assertTrue(result["error"])
-                else:
-                    self.assertIs(result["requested"], True)
+                self.assertIs(result["requested"], requested)
+                self.assertNotIn("private", str(result))
+                if status == 255:
+                    self.assertIn("Update Guest Tools", result["error"])
+                elif requested is None:
+                    self.assertIn("Check Windows before retrying", result["error"])
+                elif requested:
                     self.assertEqual(result["output"], "Windows app launch requested.")
+                else:
+                    self.assertTrue(result["error"])
+
+    def test_launch_initialization_failure_is_not_an_unknown_launch(self):
+        with patch.object(vmctl, "Guest", side_effect=OSError("/Users/private")):
+            result = self.result(["launch-app", "work", "Vendor.App"], 1)
+            self.assertIs(result["requested"], False)
+            self.assertNotIn("private", result["error"])
+        with patch.object(vmctl, "Guest") as guest:
+            guest.return_value.run.return_value = 255, "unknown token: private"
+            result = self.result(["apps", "work"], 255)
+            self.assertIn("Update Guest Tools", result["error"])
+            self.assertNotIn("private", str(result))
+            self.assertNotIn("requested", result)
 
     def test_launch_uses_only_its_own_list_and_checks_the_run_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -302,8 +323,26 @@ class GuestJSONTests(unittest.TestCase):
                         patch.object(vmctl.time, "sleep", side_effect=reply), patch.object(vmctl.uuid, "uuid4", return_value="req"), \
                         patch.object(vmctl.Guest, "current", side_effect=checks):
                     result = self.result(["launch-app", "work", "Vendor.App"], 1)
+                    self.assertIs(result["requested"], False)
                     self.assertIn("run changed" if changed else "launch request", result["error"])
                     self.assertEqual(ctl.read_text(), "STARTAPPS req\n" + ("" if changed else launch + "\n"))
+
+    def test_launch_timeout_after_write_is_unknown_and_never_replayed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "logs/hvf/run.log").touch()
+            (bundle / "metadata").mkdir()
+            ctl = bundle / "metadata/hvf.ctl"
+            ctl.touch()
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+            timeout = vmctl.ControlError("Timed out waiting for guest reply; command may still run.")
+            with patch.object(vmctl, "native", return_value=inventory), patch.object(vmctl.Guest, "current"), \
+                    patch.object(vmctl.Guest, "reply", side_effect=[(0, self.app_row("Editor", "Vendor.App")), timeout]):
+                result = self.result(["launch-app", "work", "Vendor.App"], 1)
+            self.assertIsNone(result["requested"])
+            self.assertIn("Check Windows before retrying", result["error"])
+            self.assertEqual([line.split()[0] for line in ctl.read_text().splitlines()], ["STARTAPPS", "STARTAPP"])
 
     def test_apps_text_lists_ids_but_does_not_print_private_errors(self):
         with patch.object(vmctl, "Guest") as guest, patch("sys.stdout", new=io.StringIO()) as out, \
