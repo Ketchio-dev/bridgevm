@@ -7,6 +7,7 @@ Open the app, then create a VM with `--fetch-drivers` to include the signed ARM6
 bridgevm app list
 bridgevm app create-windows "Dev VM" --iso "/absolute/path/Windows 11 ARM.iso" --fetch-drivers
 bridgevm app inspect dev-vm
+bridgevm app settings dev-vm --json
 bridgevm app install dev-vm
 bridgevm app install-status dev-vm --json
 bridgevm app readiness dev-vm --json
@@ -80,6 +81,13 @@ installation-pending flag, configuration and bundle paths, unobserved runtime
 state, and recovery-record observations. Optional saved values may be omitted.
 Inventory issues stay visible; recovery markers do not trigger recovery. Inventory
 and readiness text escape control characters; JSON preserves original values.
+
+`settings` uses `bridgevm.app-settings.v1` with `vmID` and `scope: "saved-configuration"`.
+It reads one registration without starting a VM. Unlike `inspect`, it leaves out
+Mac paths and names. Use it to check saved CPU and RAM, display, networking,
+clipboard, microphone and disk-write preferences before starting a run. A missing
+optional value is not a saved `false`. These preferences do not say which settings
+a running VM applied or whether the guest supports them.
 
 `readiness` uses `bridgevm.app-readiness.v1` and checks launch inputs without
 starting a VM. Release capability limitations remain separate from these launch

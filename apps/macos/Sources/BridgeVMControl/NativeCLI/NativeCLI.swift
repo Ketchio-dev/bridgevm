@@ -62,6 +62,10 @@ extension NativeCLI {
         case .status(let id):
             let snapshot = NativeCLIRuntimeStatus.snapshot(rootURL: options.libraryRoot, id: id)
             try output(snapshot, json: options.json, text: snapshot.text); return snapshot.complete ? 0 : 1
+        case .settings(let id):
+            let settings = try NativeCLISettings(rootURL: options.libraryRoot, id: id)
+            try output(settings, json: options.json, text: settings.text)
+            return 0
         case .readiness(let id):
             let snapshot = try NativeCLIReadiness.snapshot(rootURL: options.libraryRoot, id: id)
             try output(snapshot, json: options.json, text: render(snapshot))

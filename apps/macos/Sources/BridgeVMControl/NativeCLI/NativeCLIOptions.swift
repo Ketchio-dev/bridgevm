@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -47,7 +47,7 @@ struct NativeCLIOptions: Equatable {
 extension NativeCLIOptions.Command {
     static func parse(positionals: [String], help: Bool) throws -> Self {
         if positionals.isEmpty || positionals == ["list"] { return .list }
-        guard let verb = positionals.first, ["inspect", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-create", "snapshot-restore"].contains(verb),
+        guard let verb = positionals.first, ["inspect", "settings", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-create", "snapshot-restore"].contains(verb),
               positionals.count == 2 || (help && positionals.count == 1) else {
             throw NativeCLIError.invalid("Expected a supported command and a VM ID. Run `bridgevm app --help`.")
         }
@@ -69,6 +69,7 @@ extension NativeCLIOptions.Command {
     static func selected(verb: String, id: String) -> Self {
         switch verb {
         case "inspect": return .inspect(id)
+        case "settings": return .settings(id)
         case "readiness": return .readiness(id)
         case "install", "install-status", "install-cancel", "snapshot-create", "snapshot-restore":
             return lifecycle(verb: verb, id: id)

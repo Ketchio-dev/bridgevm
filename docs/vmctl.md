@@ -20,6 +20,7 @@ From the source checkout, substitute the exact ID returned by `list`:
 
 ```sh
 python3 scripts/vmctl.py list --json
+python3 scripts/vmctl.py settings MY_VM --json  # Saved preferences, not live state
 
 # Send PowerShell only if start and wait-guest both succeed.
 python3 scripts/vmctl.py start MY_VM --json &&
