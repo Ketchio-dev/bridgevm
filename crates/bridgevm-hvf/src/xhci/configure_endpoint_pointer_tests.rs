@@ -165,3 +165,61 @@ fn slot1_dci5_idle_doorbell_pends_then_queued_drain_completes_the_pointer_report
     assert_short_packet_dci5_transfer_event(&mem, EVENT_RING + TRB_SIZE, DCI5_RING);
     assert_eq!(xhci.slot1_dci5_dequeue, DCI5_RING + TRB_SIZE);
 }
+
+/// Drains a click into a one-transfer ring whose Link TRB, already handed over by the guest,
+/// wraps to the base before the next transfer is posted there. Returns whether the release was
+/// sent.
+fn click_across_the_ring_wrap(event_data: bool) -> (XhciController, TestRam, bool) {
+    let mut xhci = XhciController::new();
+    let mut mem = TestRam::new(0x9000);
+    setup_configure_endpoint_with_pointer(&mut xhci, &mut mem);
+    let mut link = DCI5_RING + TRB_SIZE;
+    let mut flags = IOC;
+    if event_data {
+        mem.write_u64(link, 0x1234);
+        mem.write_u32(link + 12, (7 << 10) | IOC | 1);
+        link += TRB_SIZE;
+        flags = CHAIN;
+    }
+    write_pointer_trb(&mut mem, flags | 1);
+    mem.write_u64(link, DCI5_RING);
+    mem.write_u32(link + 12, (6 << 10) | (1 << 1) | 1);
+    assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
+    xhci.queue_pointer_input_actions(&[PointerInputAction::Click(PointerPosition::center())])
+        .unwrap();
+    assert!(xhci.process_queued_dci5_pointer_input(&mut mem));
+    assert_eq!(mem.read_bytes(DCI5_BUFFER, 1).unwrap(), [1]);
+    let release_sent = xhci.process_queued_dci5_pointer_input(&mut mem);
+    (xhci, mem, release_sent)
+}
+
+const IOC: u32 = 1 << 5;
+const CHAIN: u32 = 1 << 4;
+
+fn write_pointer_trb(mem: &mut TestRam, flags: u32) {
+    mem.write_u64(DCI5_RING, DCI5_BUFFER);
+    mem.write_u32(DCI5_RING + 8, 6);
+    mem.write_u32(DCI5_RING + 12, (1 << 10) | flags);
+}
+
+#[test]
+fn a_pointer_release_waits_for_a_new_trb_after_the_ring_wraps() {
+    let (mut xhci, mut mem, release_sent) = click_across_the_ring_wrap(false);
+    assert!(!release_sent, "the completed TRB was used again");
+    assert_eq!(mem.read_bytes(DCI5_BUFFER, 1).unwrap(), [1]);
+    assert_eq!(mem.read_u64(EVENT_RING + 2 * TRB_SIZE), 0);
+
+    // The guest posts the next transfer with the toggled cycle and gets the release there.
+    write_pointer_trb(&mut mem, IOC);
+    assert!(xhci.process_queued_dci5_pointer_input(&mut mem));
+    assert_eq!(mem.read_u64(EVENT_RING + 2 * TRB_SIZE), DCI5_RING);
+    assert_eq!(mem.read_bytes(DCI5_BUFFER, 1).unwrap(), [0]);
+}
+
+#[test]
+fn a_pointer_ring_of_event_data_transfers_is_still_reused_after_it_wraps() {
+    let (_, mem, release_sent) = click_across_the_ring_wrap(true);
+    assert!(release_sent);
+    assert_eq!(mem.read_u64(EVENT_RING + 2 * TRB_SIZE), 0x1234);
+    assert_eq!(mem.read_bytes(DCI5_BUFFER, 1).unwrap(), [0]);
+}

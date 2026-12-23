@@ -45,7 +45,7 @@ pub(super) enum Dci3RearmResult {
 
 /// Whether the first TRB of the ring at `gpa` that is not a Link TRB is a plain
 /// IOC Normal one.
-fn starts_with_plain_ioc_normal(mem: &dyn GuestMemoryMut, mut gpa: u64) -> bool {
+pub(super) fn starts_with_plain_ioc_normal(mem: &dyn GuestMemoryMut, mut gpa: u64) -> bool {
     for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
         let Some(trb) = read_transfer_trb(mem, gpa) else {
             return false;
