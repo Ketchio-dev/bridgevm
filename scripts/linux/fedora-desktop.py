@@ -59,15 +59,18 @@ def ppm(frame):
 
 
 def sample(width, height, pixels):
-    # Sample inside each bar, away from the panel and window decorations.
+    # A left-aligned 1280-wide image still hits all four centers at 1440.
+    # Check near each bar's right edge too, staying clear of the transition.
     samples = []
     for y in (height // 3, 2 * height // 3):
-        for x in (1, 3, 5, 7):
-            offset = 3 * (y * width + x * width // 8)
-            samples.append(tuple(pixels[offset : offset + 3]))
+        for inset in (width // 8, width // 72):
+            for quarter in range(1, 5):
+                x = quarter * width // 4 - inset
+                offset = 3 * (y * width + x)
+                samples.append(tuple(pixels[offset : offset + 3]))
     matched = all(
         abs(a - b) <= 12
-        for actual, expected in zip(samples, BARS * 2)
+        for actual, expected in zip(samples, BARS * 4)
         for a, b in zip(actual, expected)
     )
     return matched, f"{width}x{height} RGB samples: {samples}"
