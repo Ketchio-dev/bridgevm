@@ -16,7 +16,7 @@ import time
 import unicodedata
 import uuid
 
-from vmctl_frame import CropError, capture
+from vmctl_frame import CropError, capture, dimensions
 from vmctl_windows import WindowError, guest_restarted, windows
 
 
@@ -134,7 +134,7 @@ class Guest:
         if self.current(after_reply=after_reply) != self.identity:
             raise ControlError("VM run changed; command was not retried.")
 
-    def run(self, command, timeout=None, vmm=False, expected=None):
+    def run(self, command, timeout=None, vmm=False, expected=None, frame_size=None):
         # Each call has its own write boundary: a completed list is not a submitted launch.
         self.command_written = False
         encoded = (command + "\n").encode()
@@ -145,6 +145,11 @@ class Guest:
             # Only replies produced after this invocation may satisfy the request.
             log.seek(0, os.SEEK_END)
             self.check()
+            if frame_size is not None:
+                # Check after the native status call: a resize can finish while it runs.
+                with regular(self.evidence / "display.fb", os.O_RDONLY) as source:
+                    if dimensions(source, min(self.options.timeout, 5)) != frame_size:
+                        raise ControlError("Framebuffer size changed. Take a new screenshot before sending input.")
             control = self.evidence / "input.ctl" if vmm else self.bundle / "metadata/hvf.ctl"
             with regular(control, os.O_WRONLY | os.O_APPEND) as ctl:
                 if vmm:
@@ -288,6 +293,19 @@ def app_command(guest, options):
 
 def input_command(verb, value):
     return verb + " " + str(uuid.uuid4()) + " " + base64.b64encode(value.encode()).decode()
+
+
+def pixel_pointer(value, size):
+    match = re.fullmatch(r"(move|click|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
+    if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
+        raise ControlError("Use move, click, rightclick or middleclick with XxY and --pixels WIDTHxHEIGHT.")
+    action, x, y = match.groups()
+    x, y = int(x), int(y)
+    width, height = map(int, size.split("x"))
+    if max(width, height) > 16384 or x >= width or y >= height:
+        raise ControlError("Invalid frame size or pixel outside the uncropped framebuffer.")
+    # Aim at the center of each pixel before Guest Tools expands 0..32767 to SendInput units.
+    return f"{action}:{(2 * x + 1) * 16384 // width}x{(2 * y + 1) * 16384 // height}", (width, height)
 
 
 def input_event_count(verb, value):
@@ -436,7 +454,11 @@ def parser():
     source = guest_command("text").add_mutually_exclusive_group(required=True)
     source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
-    guest_command("pointer").add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; coordinates 0..32767")
+    pointer = guest_command("pointer")
+    pointer.add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; default coordinates 0..32767")
+    pointer.add_argument("--pixels", metavar="WIDTHxHEIGHT",
+                         help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
+                              "Checks size, not freshness. Use only with a single primary display.")
     guest_command("resize").add_argument("value", help="WidthxHeight, e.g. 2560x1600")
     screenshot = guest_command("screenshot")
     screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
@@ -500,6 +522,7 @@ def main(argv=None):
             with options.output.open("xb") as output:
                 output.write(png)
             return report(options, 0, output=str(options.output), metadata=metadata)
+        frame_size = None
         if options.command == "exec":
             # Universal newline translation would also change multiline literals.
             script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
@@ -513,9 +536,14 @@ def main(argv=None):
             command = "RESIZE " + options.value
         else:
             verb = {"key": "KEYINPUT", "pointer": "POINTERINPUT"}[options.command]
-            command = input_command(verb, options.value)
+            value = options.value
+            if options.command == "pointer" and options.pixels is not None:
+                value, frame_size = pixel_pointer(value, options.pixels)
+            command = input_command(verb, value)
         if options.command == "resize":
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))
+        elif frame_size is not None:
+            code, output = guest.run(command, frame_size=frame_size)
         else:
             code, output = guest.run(command)
         if not code and options.command in ("key", "pointer"):
