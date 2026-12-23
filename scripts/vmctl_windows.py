@@ -1,0 +1,135 @@
+"""Read-only Guest Tools window inventory, in front-to-back order (physical guest pixels)."""
+import base64
+import os
+import re
+import stat
+import time
+import uuid
+
+
+class WindowError(ValueError):
+    """Safe to report to the caller: never includes a guest title, raw log line or path."""
+
+
+# Match HvfWindowInventoryRequest and HvfGuestResetRecord, including a reboot in the same process.
+_MAX_BYTES = 4 * 1024 * 1024
+_RESET = re.compile(rb"PSCI SYSTEM_RESET: reboot [0-9]+/[0-9]+|"
+                    rb"stop: PSCI 0x84000009 (?:exiting for process recreation \(exit 42\)|max reboot count [0-9]+ reached)")
+
+
+def guest_restarted(line: bytes) -> bool:
+    """Check one run.log line with its CR/LF terminator removed."""
+    return (line.startswith((b"BVAGENT READY ", b"BVAGENT re-READY ", b"BVAGENT SERVICE start"))
+            or _RESET.fullmatch(line) is not None)
+
+
+def _owner(value):
+    digits = value.lstrip(b"0")
+    if len(digits) <= 20 and digits.isdigit() and int(digits) < 2**64:
+        return digits.decode("ascii")
+    return None
+
+
+def _row(payload):
+    fields = payload.split(None, 8)
+    if len(fields) < 8 or fields[0] != b"WIN" or not all(
+        re.fullmatch(rb"-?[0-9]{1,20}", field) for field in fields[1:7]
+    ):
+        raise WindowError("Invalid WINLIST row. Check Guest Tools.")
+    hwnd, pid, x, y, width, height = map(int, fields[1:7])
+    if not (0 < hwnd < 2**64 and 0 < pid < 2**32 and -32768 <= x <= 32768 and -32768 <= y <= 32768
+            and 1 <= width <= 32768 and 1 <= height <= 32768):
+        raise WindowError("Invalid window handle, process ID or bounds in WINLIST.")
+    try:
+        raw = base64.b64decode(fields[7], validate=True)
+        title = raw.decode("utf-8")  # U+FEFF is title text, not a byte-order marker to strip.
+    except ValueError:
+        raise WindowError("Invalid base64 or UTF-8 window title in WINLIST.") from None
+    if not title or base64.b64encode(raw) != fields[7]:
+        raise WindowError("Missing or malformed window title in WINLIST.")
+    # Like GuestWindowRecord, ignore unknown tokens and keep the row if its optional owner is invalid.
+    metadata = {}
+    for token in fields[8].split() if len(fields) > 8 else ():
+        key, _, value = token.partition(b"=")
+        if value and key in (b"fg", b"min", b"pop", b"bar", b"own"):
+            metadata[key] = value
+    # Swift also canonicalizes HWND as a string; JSON numbers can lose 64-bit precision.
+    return dict(hwnd=str(hwnd), pid=pid, x=x, y=y, width=width, height=height, title=title,
+                foreground=metadata.get(b"fg") == b"1", minimized=metadata.get(b"min") == b"1",
+                popup=metadata.get(b"pop") == b"1", taskbar=metadata.get(b"bar") == b"1",
+                owner=_owner(metadata.get(b"own", b"")))
+
+
+def _regular(path, flags):
+    fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        os.close(fd)
+        raise WindowError("Expected an account-owned regular BridgeVM control or log file.")
+    return os.fdopen(fd, "rb" if flags == os.O_RDONLY else "ab", buffering=0)
+
+
+def _check_log(log, path):
+    current = path.lstat()
+    if not os.path.samestat(os.fstat(log.fileno()), current) or current.st_size < log.tell():
+        raise WindowError("Run log changed while waiting for the window list. Check VM status.")
+
+
+def _lines(log, path, guest):
+    deadline = time.monotonic() + guest.options.timeout
+    pending = b""
+    while time.monotonic() < deadline:
+        os.kill(guest.identity[2], 0)
+        _check_log(log, path)
+        chunk = log.read(65536)
+        if not chunk:
+            time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+            continue
+        lines = (pending + chunk).split(b"\n")
+        pending = lines.pop()
+        if len(pending) > _MAX_BYTES:
+            raise WindowError("Oversized log line while waiting for WINLIST.")
+        lines = [line.removesuffix(b"\r") for line in lines]
+        if any(guest_restarted(line) for line in lines):
+            raise WindowError("Guest Tools or Windows restarted during WINLIST. Wait for Guest Tools.")
+        yield from lines
+    raise WindowError("Timed out waiting for a complete window list. Check Guest Tools and VM status.")
+
+
+def windows(guest):
+    """Return only a complete, UUID-matched inventory. Titles are untrusted guest text."""
+    # window_protocol.rs labels the rows locally; the wire verb is just WINLIST.
+    # Unlike Guest.run, this has no BVAGENT CMD/END envelope on success.
+    command = b"WINLIST " + str(uuid.uuid4()).encode("ascii")
+    prefix = b"BVAGENT " + command + b" "
+    path = guest.evidence / "run.log"
+    with _regular(path, os.O_RDONLY) as log:
+        log.seek(0, os.SEEK_END)
+        guest.check()
+        _check_log(log, path)
+        with _regular(guest.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
+            if ctl.write(command + b"\n") != len(command) + 1:
+                raise WindowError("Incomplete WINLIST request. Check the Guest Tools connection.")
+        rows = []
+        handles = set()
+        size = 0
+        for line in _lines(log, path, guest):
+            if line == b"BVAGENT CMD " + command + b" exit=255":
+                raise WindowError("Guest Tools does not support WINLIST. Update Guest Tools.")
+            if not line.startswith(prefix):
+                continue
+            payload = line[len(prefix):]
+            if payload == b"WINEND":
+                guest.check(after_reply=True)
+                _check_log(log, path)
+                return rows
+            if payload == b"-> ERR WINLIST" or payload.startswith(b"-> ERR WINLIST "):
+                raise WindowError("Guest Tools could not enumerate windows. Check the Windows session.")
+            size += len(line)
+            if len(rows) >= 4096 or size > _MAX_BYTES:
+                raise WindowError("WINLIST exceeded the window count or size limit.")
+            row = _row(payload)
+            if row["hwnd"] in handles:
+                raise WindowError("Guest Tools returned duplicate window handles.")
+            handles.add(row["hwnd"])
+            rows.append(row)

@@ -13,6 +13,8 @@ import uuid
 VM = "개발-vm"
 IDS = (VM, "other-vm")
 EXEC_OUTPUT = "synthetic guest output"
+APP_ID = "Fixture.편집기"
+APP_NAME = "편집기"
 
 
 def native(root, args):
@@ -83,6 +85,10 @@ def native(root, args):
 def reply(command):
     if command.startswith("powershell.exe -NoProfile -NonInteractive -EncodedCommand "):
         return command, EXEC_OUTPUT  # Never interpret or execute the payload.
+    if command.startswith("STARTAPPS "):
+        return command, "|".join(base64.b64encode(value.encode()).decode() for value in (APP_NAME, APP_ID))
+    if command == "STARTAPP " + base64.b64encode(APP_ID.encode()).decode():
+        return command, "BVSTARTAPP ok"
     if command.startswith("INPUTCAPS "):
         return command, ""  # Older Guest Tools: one text receipt per scalar.
     verb, request, payload = command.split()
@@ -142,6 +148,11 @@ class Fixture:
                     for line in ctl:
                         command = line.rstrip("\n")
                         self.commands.append(command)
+                        if command.startswith("WINLIST "):
+                            title = base64.b64encode("문서 🙂".encode()).decode()
+                            print(f"BVAGENT {command} WIN 123 456 -4 50 800 600 {title} fg=1", file=log)
+                            print(f"BVAGENT {command} WINEND", file=log, flush=True)
+                            continue
                         label, output = reply(command)
                         print(f"BVAGENT CMD {label} exit=0\n| {output}\nBVAGENT END {label}", file=log, flush=True)
 

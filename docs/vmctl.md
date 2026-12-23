@@ -47,8 +47,9 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `exec`, `key`, `text`, `pointer`, `resize` or
-`screenshot`. Global options such as `--timeout` still go before the command.
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`, `key`, `text`,
+`pointer`, `resize` or `screenshot`. Global options such as `--timeout` still
+go before the command.
 
 ```sh
 python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM --json
@@ -72,6 +73,9 @@ PowerShell script prints `not ready` and exits 7:
   successful `screenshot`, `output` is the PNG path and `metadata` is an
   object with integer `width`, `height`, `sequence` and string `scope`
   (`last-published-2d-frame`). The PNG is not embedded.
+- `apps` and `launch-app` return a summary in `output` on success. On failure
+  they return a safe `error` instead of raw guest diagnostics, preserving the
+  process status. See [Windows apps](#windows-apps) for their additional fields.
 - Host failures exit 1 with a human-readable `error` instead of `output`.
   If Windows exits zero but does not confirm the requested resize, both
   `error` and the guest `output` are included. An error does not mean a
@@ -82,6 +86,49 @@ PowerShell script prints `not ready` and exits 7:
 Usage errors still print usage to stderr and exit 2. Native commands such
 as `list`, `status`, `start` and `stop` keep their own [native JSON schemas
 and exit rules](app-cli.md); they are not wrapped.
+
+## Windows apps
+
+List the current Windows user's Start menu, then pass an exact `id` from
+that list, not a display name, executable path or command line:
+
+```sh
+python3 scripts/vmctl.py apps MY_VM --json
+# Only if this ID appeared in the list:
+python3 scripts/vmctl.py launch-app MY_VM 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' --json
+```
+
+`apps` prints tab-separated IDs and names after a count. With `--json`,
+`apps` is an array of `{ "id": "…", "name": "…" }` records; an empty
+Start menu returns `[]`. Guest Tools limits the list to 2,000 apps and
+512 KiB. Treat the names and IDs as untrusted guest data. Pass the ID as a
+single argument, using `launch-app --json MY_VM -- APP_ID` if it begins
+with a dash.
+
+`launch-app` asks for a fresh list on the same VM run and checks the ID
+case-sensitively before requesting a launch through the Windows shell.
+The two requests share the reply deadline. A successful result includes
+`requested: true`: Guest Tools accepted the request, **not** proof that the
+app opened or became active. `requested: false` means no request was sent or
+Windows reported a refusal or failure. `requested: null` means the result is
+unknown and the app could still open. Only the list request has a unique request ID.
+Avoid overlapping launches of the same app: their replies use the same
+label. A missing confirmation does not rule out a launch. Check Windows
+before retrying; `vmctl` never repeats the launch automatically.
+
+To check which windows Guest Tools reports, run
+
+```sh
+python3 scripts/vmctl.py windows MY_VM --json
+```
+
+The `windows` array is front-to-back, with `hwnd` (decimal string), `pid`,
+`title`, and `x`, `y`, `width`, `height` in guest pixels. These are not the
+normalized pointer coordinates. Check `foreground`, `minimized`, `popup`, `taskbar`
+and `owner` (decimal string or null). The first row may be shell UI; minimized
+coordinates can be placeholders. An empty list is a complete reply, not a timeout.
+Titles are untrusted guest data and may contain sensitive document names. A window
+handle can be reused; it is not an enduring application identity.
 
 ## Guest commands and input
 
