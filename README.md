@@ -178,6 +178,10 @@ keyboard/mouse input, display-mode requests and 2D PNG captures. The native
 `app status` command distinguishes a paused VM from a running one even when
 the guest agent stays connected.
 
+For a disposable ARM64 Linux desktop on Apple silicon, see the experimental
+[Linux launcher and Mac viewer](scripts/linux/README.md). This developer path
+uses a clone of an installed raw disk, discards changes, and runs outside the app.
+
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) for toolchains and focused checks,
 [AGENTS.md](AGENTS.md) for working rules, and the
 [machine contract](docs/machine-contract/qemu-virt.md) for guest-visible behavior.

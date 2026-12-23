@@ -2,8 +2,9 @@
 """Run a disposable copy of a trusted, powered-off ARM64 UEFI Linux desktop on Apple Silicon.
 
 Use a signed hvf_gic_boot_probe and a disk bootable from NVMe (EFI/BOOT/BOOTAA64.EFI
-with fresh vars). Attach a viewer to display.fb and input.ctl in the printed directory.
-Power off in Linux to finish; Ctrl-C stops the probe. Only run.log and serial.log survive.
+with fresh vars). Pass --viewer to open the Mac window, or attach it later.
+Closing the window detaches it. Power off in Linux to finish; Ctrl-C stops the probe.
+All guest writes are discarded. Only run.log and serial.log survive.
 """
 
 import argparse
@@ -53,22 +54,41 @@ def venus(prefix):
     )
 
 
-def run_probe(probe, env, log):
-    # Route Ctrl-C and launcher termination through the probe's SIGTERM final report.
-    child = None
+def stop(child, timeout):
+    if child is not None and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def run_probe(probe, env, log, viewer):
+    # Closing a viewer only detaches it. Keep the guest alive for a new connection.
+    child = window = None
     try:
         with defer_stop():
             child = subprocess.Popen([probe.resolve()], env=env, start_new_session=True,
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if viewer:
+            try:
+                with defer_stop():
+                    window = subprocess.Popen(viewer, start_new_session=True, stdin=subprocess.DEVNULL)
+            except OSError as error:
+                print(f"Viewer unavailable ({error}); the VM is still running. Attach with the command above.",
+                      file=sys.stderr)
+        while window is not None:
+            try:
+                return child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                if window.poll() is not None:
+                    print("Viewer closed. The VM is still running; use the command above to reconnect.", flush=True)
+                    window = None
         return child.wait()
     finally:
-        if child is not None and child.returncode is None:
-            child.terminate()
-            try:
-                child.wait(timeout=60)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+        stop(window, 5)
+        stop(child, 60)
 
 
 def main():
@@ -78,6 +98,7 @@ def main():
     parser.add_argument("scratch", type=Path, help="existing directory on the disk's APFS volume")
     parser.add_argument("--vars", type=Path, default=Path("/opt/homebrew/share/qemu/edk2-arm-vars.fd"),
                         help="copy this matching UEFI variable store instead of fresh Homebrew QEMU vars")
+    parser.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
     run = Path(tempfile.mkdtemp(prefix="linux.", dir=args.scratch.resolve()))
@@ -90,13 +111,15 @@ def main():
             shutil.copyfile(args.vars, nvram)
             control.touch(mode=0o600)
             print(f"Logs: {run}")
-            print("After the first frame:", shlex.join(["viewer", str(display), str(control)]), flush=True)
+            viewer = [str(args.viewer.resolve()) if args.viewer else "viewer", str(display), str(control)]
+            print("Attach viewer:", shlex.join(viewer), flush=True)
             env = dict(
                 PATH=os.environ["PATH"], HOME=os.environ["HOME"],
                 BRIDGEVM_AARCH64_UEFI_CODE=SCRIPTS.parent / "crates/bridgevm-hvf/firmware/edk2-aarch64-secure-code.fd",
                 BRIDGEVM_AARCH64_UEFI_VARS=nvram, BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE="1",
                 BRIDGEVM_NVME_DISK=disk, BRIDGEVM_NVME_DISK_WRITABLE="1",
                 BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX="0", BRIDGEVM_BOOT_PROBE_WATCHDOG_DISABLED="1",
+                BRIDGEVM_RESET_GENERATION="0",  # Stop the probe if this launcher disappears.
                 BRIDGEVM_BOOT_PROBE_SERIAL_OUT=run / "serial.log", BRIDGEVM_SMP_CPUS="2", BRIDGEVM_RAM_MIB="3072",
                 BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat",
                 BRIDGEVM_RAMFB="1", BRIDGEVM_RAMFB_DISPLAY_EXPORT_MS="33", BRIDGEVM_VIRTIO_GPU="1",
@@ -105,7 +128,7 @@ def main():
             if args.venus_prefix:
                 env.update(venus(args.venus_prefix))
             with log.open("wb") as output:
-                status = run_probe(args.probe, env, output)
+                status = run_probe(args.probe, env, output, viewer if args.viewer else None)
     finally:
         for path in (control, display, run / "display.cursor", run / "display.fb.iosurface"):
             path.unlink(missing_ok=True)

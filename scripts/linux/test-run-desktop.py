@@ -66,7 +66,8 @@ class Desktop(unittest.TestCase):
         self.assertTrue(result.stdout.startswith("Logs: "), result)
         run = Path(result.stdout.splitlines()[0][6:])
         viewer = shlex.split(result.stdout.splitlines()[1].split(": ", 1)[1])
-        self.assertEqual(viewer, ["viewer", str(run / "display.fb"), str(run / "input.ctl")])
+        executable = str(self.root / args[args.index("--viewer") + 1]) if "--viewer" in args else "viewer"
+        self.assertEqual(viewer, [executable, str(run / "display.fb"), str(run / "input.ctl")])
         log = (run / "run.log").read_text()
         self.assertEqual(result.returncode, status, (result, log))
         self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
@@ -97,6 +98,21 @@ class Desktop(unittest.TestCase):
     def test_only_clean_guest_poweroff_succeeds(self):
         self.launch(REPORT.replace("PSCI 0x84000008 (system off)", "watchdog"), status=1)
         self.launch(REPORT + "exit 7\n", status=7)
+
+    def test_managed_viewer_receives_both_paths_and_stops_before_cleanup(self):
+        viewer = self.root / "my viewer"
+        viewer.write_text('''#!/bin/bash
+set -eu
+[[ $1 == "${2%/*}/display.fb" && -f $2 ]]
+trap '[[ -f $2 ]] && touch reaped; exit' TERM
+echo 'KEY enter' >> "$2"
+while (( SECONDS < 6 )); do sleep 0.1; done
+''')
+        viewer.chmod(0o700)
+        self.launch('''while [[ ! -s $BRIDGEVM_INPUT_CONTROL && $SECONDS -lt 4 ]]; do sleep 0.1; done
+[[ $(<"$BRIDGEVM_INPUT_CONTROL") == 'KEY enter' ]]
+''' + REPORT, "--viewer", viewer.name)
+        self.assertTrue((self.root / "reaped").exists())
 
     def test_launcher_stop_waits_for_probe_before_cleanup(self):
         log = self.launch('''trap 'test -f "$BRIDGEVM_NVME_DISK" && echo stopped; exit' TERM
