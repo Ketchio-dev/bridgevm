@@ -51,7 +51,7 @@ jobs:
           printf '%s\n' "$files"
           # Standalone Fedora guest smoke and its fixtures have no native build
           # consumers. Keep both sides of renames and all other paths in scope.
-          files=$(printf '%s\n' "$files" | sed -E '/^scripts\/linux\/(fedora-smoke\.sh|fedora-desktop-guest\.sh|(test-)?fedora-desktop\.py|venus-readback\.c|(test-)?venus-scene\.sh)$/d')
+          files=$(printf '%s\n' "$files" | sed -E '/^scripts\/linux\/(fedora-smoke\.sh|fedora-desktop-guest\.sh|(test-)?fedora-(desktop|devices)\.py|(venus-readback|zink-shader)\.c|(test-)?venus-scene\.sh)$/d')
           # Rust jobs skip only when every file is documentation, another
           # workflow or the perf harness (Rust tests read Swift sources and
           # scripts, so nothing else is safe to skip).
@@ -401,6 +401,7 @@ jobs:
       - name: Fedora desktop and Venus scene fixtures (no VM)
         run: |
           python3 scripts/linux/test-fedora-desktop.py
+          python3 scripts/linux/test-fedora-devices.py
           bash scripts/linux/test-venus-scene.sh
       - name: perf harness records (no VM)
         run: python3 tests/integration/vm-bench-contract.py
