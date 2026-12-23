@@ -69,8 +69,12 @@ final class NativeCLISetResourcesTests: XCTestCase {
                 }
             }.value
         }
-        let excessive = try await send(cpu: ProcessInfo.processInfo.activeProcessorCount + 1, expectedDigest: digest)
+        // On a three-core runner activeProcessorCount + 1 is the existing default (4),
+        // which is allowed to remain unchanged even when above the host's Create limit.
+        let tooMany = max(saved.hvfCPUs, NativeRuntimeResourcesRequest.cpuLimit) + 1
+        let excessive = try await send(cpu: tooMany, expectedDigest: digest)
         XCTAssertEqual(excessive, .hostResourceLimit)
+        XCTAssertEqual(try Data(contentsOf: file), before)
         let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: saved))
         let cpuOnly = await command(5120)
         XCTAssertTrue(cpuOnly.complete, cpuOnly.text)
