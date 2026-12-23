@@ -1,0 +1,62 @@
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 2b291113d380368a1fa96140fb2dba68f6f9ae3d..56bc0f06e68acc39ac7a5c7296cce8fd21dbe660 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -1930,0 +1931,16 @@ int CompilerMSL::get_primitive_vertex_count()
++// Zink's default uniforms: one descriptor containing a tightly packed array
++// of 32-bit words. Descriptor count and byte range are independent bounds.
++static bool is_singleton_word_ubo(const CompilerMSL &compiler, const SPIRVariable &var, const SPIRType &type)
++{
++	if (var.storage != StorageClassUniform || type.basetype != SPIRType::Struct ||
++	    type.array.size() != 1 || !type.array_size_literal[0] || type.array[0] != 1 ||
++	    !compiler.has_decoration(type.self, DecorationBlock) || type.member_types.size() != 1)
++		return false;
++
++	auto &words = compiler.get_type(type.member_types[0]);
++	return words.basetype == SPIRType::UInt && words.width == 32 && words.vecsize == 1 &&
++	       words.columns == 1 && !words.pointer && words.array.size() == 1 &&
++	       words.array_size_literal[0] && words.array[0] != 0 &&
++	       compiler.type_struct_member_offset(type, 0) == 0 && compiler.type_struct_member_array_stride(type, 0) == 4;
++}
++
+@@ -10202 +10218,14 @@ void CompilerMSL::access_chain_internal_append_index(std::string &expr, uint32_t
+-				string count_expr = get_robust_buffer_array_length(*type, var->self);
++				string count_expr;
++				auto &descriptors = get_variable_data_type(*var);
++				if (!(flags & ACCESS_CHAIN_PTR_CHAIN_BIT) && is_singleton_word_ubo(*this, *var, descriptors) &&
++				    (base == var->self || pending_robust_access_info.valid))
++				{
++					auto &words = get<SPIRType>(descriptors.member_types[0]);
++					if (type == &descriptors)
++						count_expr = "1u";
++					else if (type == &words)
++						count_expr = join("min(", words.array[0], "u, ",
++						                  to_buffer_size_expression(var->self), "[0] / 4u)");
++				}
++				if (count_expr.empty())
++					count_expr = get_robust_buffer_array_length(*type, var->self);
+@@ -10378,2 +10407,6 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+-			// Remove from map to avoid double-processing
+-			robust_access_chains.erase(it);
++			// Remove from map to avoid double-processing. Keep it for Zink's default
++			// uniforms: SPIR-V may load the same pointer again, and each OpLoad gets
++			// its own expression, so every load needs the zero-select exactly once.
++			auto *var = maybe_get_backing_variable(ptr);
++			if (!var || !is_singleton_word_ubo(*this, *var, get_variable_data_type(*var)))
++				robust_access_chains.erase(it);
+@@ -11269 +11302,3 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+-		// Clear pending robust access info before processing
++		// Zink may emit three separate chains: descriptor, struct member,
++		// word. The member step has no index check of its own, but must
++		// carry the descriptor predicate through to the final zero-select.
+@@ -11270,0 +11306,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
++		if (msl_options.robust_buffer_access2 && opcode != OpPtrAccessChain)
++		{
++			auto parent = robust_access_chains.find(ops[2]);
++			if (parent != robust_access_chains.end())
++			{
++				auto *var = maybe_get_backing_variable(ops[2]);
++				if (var && is_singleton_word_ubo(*this, *var, get_variable_data_type(*var)))
++					pending_robust_access_info = parent->second;
++			}
++		}

@@ -37,7 +37,7 @@ original. Name the API or specification instead.
 | Product-bundled modified third-party component | TianoCore EDK2 secure firmware | Upstream licences and copyright retained; exact local patches, pinned revisions and patch digests remain visible |
 | Unmodified pinned host 3D stack | virglrenderer (all builds); DXMT, LLVM inside DXMT, MoltenVK (development builds with `BRIDGEVM_BUNDLE_3D_STACK=1` only) | Built from exact upstream commits by `scripts/build-3d-host-stack.sh`; licence texts under `docs/licenses/` |
 | Graphics Lab modified component | Mesa Windows UMD | Absent from the General Preview; CI artifacts carry the upstream licence overview, complete licence archive, patch files and modification record |
-| Internal-only modified component | DXVK relaxation | Used only for private live validation or diagnostics; no patched binary is shipped or uploaded as a public CI artifact |
+| Internal-only modified component | DXVK relaxation; separate MoltenVK and SPIRV-Cross Linux graphics checks | Used only for private live validation or diagnostics; no patched binary is shipped or uploaded as a public CI artifact |
 | Other unmodified third-party component | swtpm/libtpms, dynamically linked support libraries and unmodified guest payloads | Kept outside BridgeVM-owned code and distributed only with the licences and notices recorded in `THIRD-PARTY-NOTICES.md` |
 | External compatibility executable | user-installed `qemu-system-*` | Launched only by the Compatibility Engine; not linked, embedded or redistributed by BridgeVM |
 
@@ -62,8 +62,8 @@ One patched result is product-bundled: the secure TianoCore EDK2 firmware. The
 host renderer is built unpatched from a pinned commit. Two Mesa patches feed only the Windows UMD CI/Graphics Lab
 artifact. One shared packager keeps its per-file licence archive, the unmodified
 virtio-win KMD licence, both patches and a digest-bound modification record in
-the CI, staged and finalized package. The DXVK relaxation remains
-internal-validation-only. Keeping these
+the CI, staged and finalized package. The DXVK relaxation and the separate
+Linux graphics patches remain internal-validation-only. Keeping these
 categories separate prevents an internal experiment from silently becoming a
 product dependency.
 
