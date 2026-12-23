@@ -108,20 +108,27 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         fails("guest", b"Fedora devices FAILED: fixture\n", "Fedora devices FAILED: fixture")
 
     def test_guest_input_and_mode_parsing(self):
-        def taps(*events):
-            read, write = os.pipe()
-            os.write(write, b"".join(struct.pack("llHHi", 0, 0, *event) for event in events))
+        def taps(*streams):
+            pipes = [os.pipe() for _ in streams]
             try:
-                devices.wait_taps([read], seconds=0.2)
+                for (_, write), events in zip(pipes, streams):
+                    os.write(write, b"".join(struct.pack("llHHi", 0, 0, *event) for event in events))
+                devices.wait_taps([read for read, _ in pipes], seconds=0.2)
             finally:
-                os.close(read)
-                os.close(write)
+                for read, write in pipes:
+                    os.close(read)
+                    os.close(write)
 
         key = [(4, 4, 0x70004), (1, 30, 1), (0, 0, 0), (1, 30, 2), (1, 30, 0)]
-        taps(*key, (1, 272, 1), (3, 0, 5), (1, 272, 0))
+        click = [(1, 272, 1), (3, 0, 5), (1, 272, 0)]
+        taps(key + click)
+        taps(key, click)
+        # A release on a second keyboard leaves the first one's A held down.
+        with self.assertRaisesRegex(RuntimeError, "different devices"):
+            taps(key[:3], [(4, 4, 0x70004), (1, 30, 0)], click)
         for broken in (key, key + [(1, 272, 1)], [(1, 30, 0), (1, 30, 1), (1, 272, 1), (1, 272, 0)]):
             with self.assertRaisesRegex(RuntimeError, "want press, release"):
-                taps(*broken)
+                taps(broken)
         state = 'crtc[37]: crtc-0\n\tactive=1\n\tmode: "1280x800": 60 83500 1280\ncrtc[41]: crtc-1\n\tmode: "": 0 0\n'
         self.assertEqual(devices.active_modes(state), ["1280x800"])
 
