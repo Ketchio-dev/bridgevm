@@ -36,6 +36,12 @@ cat "$seed/user-data" > "$work/$stage.seed"
         cat "$root/frame" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
         # Like a real shutdown, replace a good scanout before serial is final.
         sleep 0.6
+        for image in "$root"/pose*; do
+            [[ -f $image ]] || break
+            cat "$image" > "$work/pending"
+            mv "$work/pending" "$BRIDGEVM_DISPLAY_EXPORT_PPM"
+            sleep 0.4
+        done
         : > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
     fi
     printf 'Fedora %s OK\r\n' "$stage"
@@ -93,6 +99,17 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         (self.linux / "venus-scene.sh").write_text("echo fixture-scene\n")
         self.smoke(venus=True, success=False)
         (self.root / "scene").touch()
+        # A client can get all its buffers back while the desktop is frozen.
+        # Model the cube's dark background, gray faces and moving teal logo.
+        def pose(left):
+            bg, face, logo = bytes([51] * 3), bytes([95] * 3), bytes([2, 61, 69])
+            row = bg * 100 + face * left + logo * 32 + face * (88 - left) + bg * 100
+            return b"P6\n320 240\n255\n" + row * 240
+
+        (self.root / "pose1").write_bytes(pose(8))
+        (self.root / "pose2").write_bytes(pose(8))
+        self.smoke(venus=True, success=False)
+        (self.root / "pose2").write_bytes(pose(72))
         first, second = self.smoke(venus=True)
         self.assertIn("vulkan-tools", first)
         self.assertIn("echo fixture-scene", second)

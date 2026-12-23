@@ -114,8 +114,13 @@ GUEST
         fi
         if (( desktop )); then
             watchdog=480000
-            gpu+=("BRIDGEVM_DISPLAY_EXPORT_PPM=$media/desktop.ppm" BRIDGEVM_DISPLAY_EXPORT_MS=250)
             runner=(python3 "$here/fedora-desktop.py" "$media/desktop.ppm" "$work/desktop.log")
+            local interval=250
+            if [[ -n $scene ]]; then
+                runner+=(--scene)
+                interval=66
+            fi
+            gpu+=("BRIDGEVM_DISPLAY_EXPORT_PPM=$media/desktop.ppm" "BRIDGEVM_DISPLAY_EXPORT_MS=$interval")
             {
                 echo 'umask 022; mkdir -p /usr/local/share/bridgevm'
                 echo "cat >/usr/local/share/bridgevm/desktop.py <<'WINDOW'"
