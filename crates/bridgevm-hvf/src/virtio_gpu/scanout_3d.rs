@@ -94,6 +94,15 @@ impl VirtioGpu {
             self.pending_3d_scanout = None;
             return;
         }
+        // Without an IOSurface the readback is the display. Keep the latest damage here
+        // until it can actually be copied: a worker completion restarts the pacing interval,
+        // so promoting a queued replacement immediately would dispatch it with no output.
+        if self.scanout_async_present
+            && !self.scanout_iosurface
+            && (self.async_present_pending.is_some() || !self.scanout_readback_due(Instant::now()))
+        {
+            return;
+        }
         if self.service_async_present(resource_id, rect) {
             self.pending_3d_scanout = None;
             return;

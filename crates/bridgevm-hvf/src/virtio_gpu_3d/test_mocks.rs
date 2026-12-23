@@ -218,7 +218,7 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
             .async_present_starts
             .push((resource_id, width, height));
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        if !self.lock().unwrap().async_present_stall {
+        {
             let mut readback = readback;
             let readback_ok = readback
                 .as_mut()
@@ -244,6 +244,11 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         pending: &mut ScanoutPresentPending,
         block: bool,
     ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
+        // Withhold the completed result, not the send: dropping the sender
+        // would make it impossible to observe completion after clearing the stall.
+        if !block && self.lock().unwrap().async_present_stall {
+            return None;
+        }
         pending.collect(block)
     }
 
