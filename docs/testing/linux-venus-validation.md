@@ -55,6 +55,12 @@ cp -cR "$BRIDGEVM_VENUS_PREFIX" "$work/prefix"
 
 ## Verify the guest path
 
+The optional guest checks require [the Fedora depth and uniform probes](https://github.com/Ketchio-dev/bridgevm/pull/1534)
+(revision `555e6f14e506673ba886fa083f11037579e37a74` or a checkout containing
+those changes). Older harnesses ignore these options and can report success
+without exercising either fix. Run the following from the checkout containing
+the probes, in the same shell as the private build.
+
 Use the [Fedora smoke](../../scripts/linux/fedora-smoke.sh) with a trusted,
 unbooted Fedora 45 ARM64 raw image and signed Venus probe. Pass the private
 prefix as the last argument only. Keep the normal prefix unchanged. The two
@@ -63,6 +69,7 @@ all 24,576 pixels across six frames to match as a vertex uniform moves a
 triangle. Vulkan depth checks also need `glslangValidator` on the host.
 
 ```bash
+grep -q BRIDGEVM_LINUX_ZINK_UNIFORM scripts/linux/fedora-smoke.sh || exit 1
 BRIDGEVM_LINUX_ZINK_DEPTH=1 BRIDGEVM_LINUX_ZINK_UNIFORM=1 BRIDGEVM_LINUX_VENUS_DEPTH=1 \
   scripts/linux/fedora-smoke.sh --desktop --devices "$FEDORA_RAW" "$PROBE" "$SCRATCH" "$work/prefix"
 ```
