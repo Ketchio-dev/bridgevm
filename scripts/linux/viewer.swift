@@ -100,7 +100,11 @@ final class ViewerInput {
 
     enum Pointer { case move, press(right: Bool), release(right: Bool), scroll(CGFloat) }
 
-    func pointer(_ action: Pointer, at point: CGPoint, view: CGSize, image: CGSize) {
+    func pointer(_ action: Pointer, at point: CGPoint, view: CGSize, image: CGSize,
+                 flags: NSEvent.ModifierFlags) {
+        // Command-click belongs to the Mac. An interrupted guest drag still needs its release,
+        // even if the modifier transition was delivered to another responder.
+        if flags.contains(.command) { releaseAll(); return }
         // NSView is bottom-up. The tablet and BVFB are top-down.
         var p = CGPoint(x: point.x, y: view.height - point.y)
         if rightButton != nil, let fit = HvfDisplayFit(viewSize: view, imageSize: image) {
@@ -116,6 +120,7 @@ final class ViewerInput {
         case .move: send("POINTER move:\(position)")
         case .press(let right):
             guard rightButton == nil else { return } // xHCI live input supports one button at a time.
+            modifiers(flags) // A modifier may already have been down when the viewer gained focus.
             rightButton = right
             send("POINTER \(right ? "right-press" : "press"):\(position)")
         case .release(let right):
@@ -149,7 +154,7 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
     private var imageSize: CGSize { CGSize(width: image?.width ?? 0, height: image?.height ?? 0) }
     override var acceptsFirstResponder: Bool { true }
 
-    @objc private func refresh() {
+    @objc func refresh() {
         guard window?.occlusionState.contains(.visible) == true else { return }
         if let frame = display.next() {
             if image == nil { window?.title = "BridgeVM Linux" }
@@ -198,7 +203,8 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
 
     private func pointer(_ event: NSEvent, _ action: ViewerInput.Pointer) {
         guard window?.isKeyWindow == true else { return }
-        input.pointer(action, at: convert(event.locationInWindow, from: nil), view: bounds.size, image: imageSize)
+        input.pointer(action, at: convert(event.locationInWindow, from: nil), view: bounds.size,
+                      image: imageSize, flags: event.modifierFlags)
     }
     override func mouseMoved(with event: NSEvent) { pointer(event, .move) }
     override func mouseDragged(with event: NSEvent) { pointer(event, .move) }
@@ -211,12 +217,16 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
         pointer(event, .scroll(event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 32 : 1)))
     }
 
-    func run(displayPath: String, control: ViewerControl) {
+    func attach(displayPath: String, control: ViewerControl) {
         display = ViewerDisplay(displayPath)
         input = ViewerInput { [weak self] line in
             do { try control.append(line) }
             catch { self?.window?.title = "Linux — input write failed; reopen the viewer" }
         }
+    }
+
+    func run(displayPath: String, control: ViewerControl) {
+        attach(displayPath: displayPath, control: control)
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

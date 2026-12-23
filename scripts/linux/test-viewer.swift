@@ -1,9 +1,15 @@
-// viewer-build.sh /tmp/test-viewer --test — no NSApplication, guest, or real session files.
+// viewer-build.sh /tmp/test-viewer --test — no presented window, guest, or real session files.
 import AppKit
+
+// Exercise the view's normal event and refresh paths without ordering a window or posting events.
+private final class OffscreenWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var occlusionState: NSWindow.OcclusionState { [.visible] }
+}
 
 @main
 struct ViewerTests {
-    static func main() throws {
+    @MainActor static func main() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         func publish(_ sequence: UInt64, width: UInt32, pixel: UInt32, replace: Bool = false) throws {
@@ -38,8 +44,6 @@ struct ViewerTests {
         try publish(4, width: 1, pixel: 0, replace: true)
         precondition(display.next()?.width == 1) // new inode with the same sequence
 
-        try FileManager.default.removeItem(at: file)
-        precondition(display.next() == nil && !display.ready)
         let ctl = file.appendingPathExtension("ctl")
         defer { try? FileManager.default.removeItem(at: ctl) }
         try Data("KEY enter\n".utf8).write(to: ctl)
@@ -55,12 +59,16 @@ struct ViewerTests {
         precondition(after == "KEY up:ctrl\n")
         try Data().write(to: ctl, options: .atomic)
         precondition((try? control.append("KEY tab")) == nil) // never follow a replacement
+        try publish(6, width: 2, pixel: 0)
+        try checkPointerEvents(file, ctl)
+        try FileManager.default.removeItem(at: file)
+        precondition(display.next() == nil && !display.ready)
 
         var lines = [String]()
         let input = ViewerInput { lines.append($0) }
-        func pointer(_ action: ViewerInput.Pointer, _ x: CGFloat, _ y: CGFloat) {
+        func pointer(_ action: ViewerInput.Pointer, _ x: CGFloat, _ y: CGFloat, flags: NSEvent.ModifierFlags = []) {
             input.pointer(action, at: CGPoint(x: x, y: y), view: CGSize(width: 200, height: 200),
-                          image: CGSize(width: 640, height: 320))
+                          image: CGSize(width: 640, height: 320), flags: flags)
         }
         pointer(.press(right: false), 100, 180) // letterbox
         pointer(.move, 0, 150)
@@ -75,12 +83,37 @@ struct ViewerTests {
         input.key(0x08, down: true) // physical C with held modifiers
         input.key(0x2b, down: true) // comma must not split a command
         input.key(0x7b, down: true)
-        pointer(.press(right: false), 100, 100)
+        pointer(.press(right: false), 100, 100, flags: [.control, .shift])
         input.releaseAll()
         input.releaseAll()
         precondition(lines == ["KEY down:ctrl", "KEY down:shift", "KEY text-hex:63", "KEY text-hex:2c",
                                "KEY down:left", "POINTER press:16384x16384", "POINTER release:16384x16384",
                                "KEY up:left", "KEY up:shift", "KEY up:ctrl"])
         print("Linux viewer: framebuffer, mapping and controls PASS")
+    }
+
+    @MainActor static func checkPointerEvents(_ file: URL, _ ctl: URL) throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let rect = NSRect(x: 0, y: 0, width: 200, height: 200)
+        let window = OffscreenWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: true)
+        let viewer = Viewer(frame: rect)
+        window.contentView = viewer
+        viewer.attach(displayPath: file.path, control: ViewerControl(ctl.path)!)
+        viewer.refresh()
+        func mouse(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: 50, y: 125), modifierFlags: flags,
+                               timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        viewer.mouseDown(with: mouse(.leftMouseDown, .command))
+        viewer.mouseDragged(with: mouse(.leftMouseDragged, .command))
+        viewer.mouseUp(with: mouse(.leftMouseUp, .command))
+        // Shift was already held on entry. Command interrupts the drag even without flagsChanged.
+        viewer.mouseDown(with: mouse(.leftMouseDown, .shift))
+        viewer.mouseDragged(with: mouse(.leftMouseDragged, [.shift, .command]))
+        viewer.mouseUp(with: mouse(.leftMouseUp, .command))
+        let lines = try String(contentsOf: ctl, encoding: .utf8)
+        precondition(lines == "KEY down:shift\nPOINTER press:8192x8192\nPOINTER release:8192x8192\nKEY up:shift\n",
+                     "unexpected guest input: \(lines)")
+        precondition(!window.isVisible && !NSApp.isActive)
     }
 }
