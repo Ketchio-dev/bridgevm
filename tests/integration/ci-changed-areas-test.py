@@ -99,6 +99,21 @@ class ChangedAreas(unittest.TestCase):
                 expected = "false" if name == "docs-only" else "true"
                 self.assertEqual((areas["rust"], areas.get("host_contracts")), (expected, expected))
 
+    def test_fedora_smoke_uses_its_own_fixtures_not_macos_builds(self):
+        desktop = ["scripts/linux/" + name for name in ("fedora-smoke.sh", "fedora-desktop.py",
+                   "fedora-desktop-guest.sh", "test-fedora-desktop.py")]
+        scene = ["scripts/linux/venus-scene.sh", "scripts/linux/test-venus-scene.sh"]
+        for files in (desktop, scene, desktop + scene + ["scripts/linux/venus-readback.c"]):
+            with self.subTest(files=files):
+                self.assertEqual(self.areas(files), self.areas(["README.md"]))
+        # A mixed PR or a rename out of a host input must retain that input's jobs.
+        for other in ("crates/bridgevm-hvf/src/lib.rs", "scripts/run-venus-host-probe.sh",
+                      "scripts/hvf-terminal-report.sh", "scripts/linux/new-tool.rs", "scripts/linux/other.sh",
+                      "apps/macos/Sources/BridgeVMControl/AppUIHost.swift"):
+            with self.subTest(other=other):
+                self.assertEqual(self.areas(scene + [other]), self.areas([other]))
+                self.assertEqual(self.areas([other])["rust"], "true")
+
     def test_rust_build_inputs_run_them(self):
         for name, files in RUN_BUILD.items():
             with self.subTest(name):
