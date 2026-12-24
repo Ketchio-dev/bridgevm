@@ -47,7 +47,22 @@ if [[ $stage == second ]]; then
     cat "$root/frame" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
     sleep 0.6
     [[ ! -s $BRIDGEVM_INPUT_CONTROL ]]
-    if [[ ! -e $root/nokey ]]; then
+    if [[ -e $root/armed ]]; then
+        for phase in armed key click; do
+            [[ -f $root/$phase ]] || break
+            cat "$root/$phase" > "$work/pending"
+            mv "$work/pending" "$BRIDGEVM_DISPLAY_EXPORT_PPM"
+            case $phase in armed) want=KEY;; key) want=POINTER;; click) want=RESIZE;; esac
+            for ((i=0; i<30; i++)); do
+                if grep -q "^$want " "$BRIDGEVM_INPUT_CONTROL"; then break; fi
+                sleep 0.1
+            done
+        done
+        sleep 0.4
+        cat "$BRIDGEVM_INPUT_CONTROL" > "$work/commands"
+        cat "$root/resized" > "$BRIDGEVM_DISPLAY_EXPORT_PPM"
+        sleep 0.6
+    elif [[ ! -e $root/nokey ]]; then
         echo 'xHCI setup-input injection setup-input fired: actions=a queued_actions=1'
         for ((i=0; i<50; i++)); do
             if grep -q '^RESIZE ' "$BRIDGEVM_INPUT_CONTROL"; then break; fi
@@ -66,12 +81,14 @@ fi
 printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000008 (system off)\nserial raw bytes: 0 output bytes: 0\n--- serial (tail) ---\n\n--- end ---\n'
 ''')
 
-    def smoke(self, success=True):
+    def smoke(self, success=True, app=False):
+        flags = ["--app-input"] if app else []
         env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}")
         result = subprocess.run(
-            [self.linux / "fedora-smoke.sh", "--desktop", "--devices", "unused.raw", self.root / "probe", self.root],
+            [self.linux / "fedora-smoke.sh", "--desktop", "--devices", *flags, "unused.raw", self.root / "probe", self.root],
             env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode == 0, success, result)
+        self.assertTrue(result.stdout.startswith("Logs: "), result)
         logs = Path(result.stdout.splitlines()[0].split(": ", 1)[1])
         self.assertFalse((logs / "media").exists())
         return logs, result.stdout
@@ -91,6 +108,72 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         self.assertIn("alsa-utils kernel-modules-$(uname -r)", first)
         self.assertIn("devices.py --guest", (logs / "second.seed").read_text())
 
+    def test_app_input_needs_each_repaint_and_guest_receipt(self):
+        def panel(name, rgb):
+            frame = bytearray((self.root / "frame").read_bytes())
+            for y in range(80, 160):
+                offset = len(frame) - 3 * ((240 - y) * 320 - 10)
+                frame[offset:offset + 60] = bytes(rgb) * 20
+            (self.root / name).write_bytes(frame)
+
+        (self.root / "resized").write_bytes(b"P6\n1440 900\n255\n" + bytes(1440 * 900 * 3))
+        receipts = ("Fedora devices: Shell ready\nFedora devices: GTK Right OK\n"
+                    "Fedora devices: GTK click OK\nFedora devices guest OK\n")
+        (self.root / "guest").write_text(receipts)
+        panel("armed", (255, 255, 255))
+        # Even perfect guest receipts and a resize cannot substitute for a repaint.
+        logs, out = self.smoke(app=True, success=False)
+        self.assertEqual((logs / "commands").read_text(), "KEY right\n")
+        self.assertIn("GTK input 1/3", out)
+        panel("key", (255, 0, 255))
+        logs, out = self.smoke(app=True, success=False)
+        self.assertEqual((logs / "commands").read_text(), "KEY right\nPOINTER click:20480x16384\n")
+        self.assertIn("GTK input 2/3", out)
+        panel("click", (0, 255, 255))
+        logs, out = self.smoke(app=True)
+        self.assertIn("GTK input 3/3", out)
+        self.assertEqual((logs / "commands").read_text(),
+                         "KEY right\nPOINTER click:20480x16384\nRESIZE 1440x900\n")
+        env = (logs / "env").read_text()
+        self.assertNotIn("BRIDGEVM_XHCI_SETUP_INPUT", env)
+        self.assertIn("BRIDGEVM_RAMFB=0", env)
+        self.assertIn("app_input=1\n", (logs / "second.seed").read_text())
+        for missing in ("Shell ready", "GTK Right OK", "GTK click OK"):
+            (self.root / "guest").write_text(receipts.replace(missing, "missing"))
+            self.smoke(app=True, success=False)
+
+    def test_only_the_current_shell_can_arm_the_window(self):
+        guest = (self.linux / "fedora-desktop-guest.sh").read_text()
+        wait = guest[guest.index("wait_for_shell() {"):guest.index("confirmed=\n")]
+        session = guest[guest.index('if [[ -n $1 ]]; then'):guest.index('if [[ -f venus-scene.sh ]]')]
+        # Execute the actual gates against a fake journal and session bus, never the host's.
+        fake = r'''
+id() { echo 1000; }
+shell_pid() { echo 42; }
+sleep() { SECONDS=60; }
+timeout() { shift; "$@"; }
+journalctl() {
+    [[ $* == *"-b "* && $* == *"_UID=1000 _PID=$marker MESSAGE_ID=f3ea493c22934e26811cd62abe8e203a" ]] && echo '{}'
+}
+systemctl() { echo 42; }
+active=true
+busctl() {
+    case "$3" in
+        call) echo "u $owner" ;;
+        get-property) echo "b $active" ;;
+        set-property) echo dismiss; active=false ;;
+    esac
+}
+python3() { echo "panel $*"; }
+'''
+        for marker, owner, ok in [(41, 42, False), (42, 41, False), (42, 42, True)]:
+            check = fake + wait + 'pid=$(wait_for_shell)\nset -- "$pid"\n' + session
+            run = subprocess.run(["/bin/bash", "-euo", "pipefail", "-c", check], capture_output=True,
+                                 env=dict(marker=str(marker), owner=str(owner)), text=True, timeout=3)
+            self.assertEqual(run.returncode == 0, ok, run)
+            self.assertEqual(run.stdout.splitlines(), ["dismiss", "Fedora devices: Shell ready",
+                                                       "panel -u desktop.py --window --app-input"] if ok else [])
+
     def test_each_failure_fails_the_smoke_and_says_why(self):
         def fails(name, content, why):
             path = self.root / name
@@ -108,12 +191,12 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         fails("guest", b"Fedora devices FAILED: fixture\n", "Fedora devices FAILED: fixture")
 
     def test_guest_input_and_mode_parsing(self):
-        def taps(*streams):
+        def taps(*streams, key_code=30):
             pipes = [os.pipe() for _ in streams]
             try:
                 for (_, write), events in zip(pipes, streams):
                     os.write(write, b"".join(struct.pack("llHHi", 0, 0, *event) for event in events))
-                devices.wait_taps([read for read, _ in pipes], seconds=0.2)
+                devices.wait_taps([read for read, _ in pipes], seconds=0.2, key=key_code)
             finally:
                 for read, write in pipes:
                     os.close(read)
@@ -123,6 +206,9 @@ printf 'fixture\n=== EDK2 boot probe (with Apple hv_gic) ===\nstop: PSCI 0x84000
         click = [(1, 272, 1), (3, 0, 5), (1, 272, 0)]
         taps(key + click)
         taps(key, click)
+        taps([(1, 106, 1), (1, 106, 0)], click, key_code=106)
+        with self.assertRaisesRegex(RuntimeError, "want press, release"):
+            taps(key, click, key_code=106)
         # A release on a second keyboard leaves the first one's A held down.
         with self.assertRaisesRegex(RuntimeError, "different devices"):
             taps(key[:3], [(4, 4, 0x70004), (1, 30, 0)], click)

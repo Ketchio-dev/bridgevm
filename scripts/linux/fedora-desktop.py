@@ -7,9 +7,23 @@ from pathlib import Path
 
 
 BARS = ((230, 42, 89), (29, 204, 171), (252, 188, 35), (64, 88, 222))
+# An inset in the first bar, away from the ordinary scanout samples and click.
+PATCH = ((255, 255, 255), (255, 0, 255), (0, 255, 255))
 
 
-def window():
+def panel_matches(frame, step):
+    width, height, pixels = frame
+    if not sample(*frame)[0]:
+        return False
+    for y in (height * 31 // 64, height * 33 // 64):
+        for x in (width * 3 // 64, width * 5 // 64):
+            offset = 3 * (y * width + x)
+            if any(abs(a - b) > 12 for a, b in zip(pixels[offset:offset + 3], PATCH[step])):
+                return False
+    return True
+
+
+def window(app_input=False):
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -17,13 +31,25 @@ def window():
 
     loop = GLib.MainLoop()
     painted = False
+    phase = -1  # Armed at first focused paint, then Right down/up and primary down/up.
 
     def draw(_area, cr, width, height):
-        nonlocal painted
+        nonlocal painted, phase
         for index, rgb in enumerate(BARS):
             cr.set_source_rgb(*(value / 255 for value in rgb))
             cr.rectangle(index * width / 4, 0, width / 4, height)
             cr.fill()
+        if app_input:
+            if phase < 0 and win.is_active() and view.has_focus():
+                phase = 0
+            if phase >= 0:
+                cr.set_source_rgb(*(value / 255 for value in PATCH[phase // 2]))
+                cr.rectangle(width / 32, height / 3, width / 16, height / 3)
+                cr.fill()
+            if phase == 4 and not painted:
+                painted = True
+                GLib.timeout_add_seconds(3, loop.quit)
+            return
         # Leave the window up across multiple live exports, starting at paint.
         if not painted:
             painted = True
@@ -37,13 +63,57 @@ def window():
         ], check=True)
         return True
 
-    GLib.timeout_add_seconds(2, dismiss_overview)
     view = Gtk.DrawingArea()
     view.set_draw_func(draw)
     win = Gtk.Window(title="BridgeVM — Fedora Wayland scanout", child=view)
+    if app_input:
+        from gi.repository import Gdk
+
+        view.set_focusable(True)
+        win.connect("notify::is-active", lambda *_: view.queue_draw())
+        view.connect("notify::has-focus", lambda *_: view.queue_draw())
+
+        def event(expected, valid):
+            nonlocal phase
+            if phase != expected or not valid or not win.is_active() or not view.has_focus():
+                phase = -1
+                loop.quit()
+                return
+            phase += 1
+            if phase in (2, 4):
+                action = "Right" if phase == 2 else "click"
+                print(f"Fedora devices: GTK {action} OK", flush=True)
+                view.queue_draw()
+
+        def right(_keys, key, _code, state, expected):
+            event(expected, key == Gdk.KEY_Right and not state)
+            if expected == 0:
+                return True  # Consume the press before GTK focus navigation.
+
+        def target(count, x, y):
+            return (count == 1 and 0.58 < x / view.get_width() < 0.67
+                    and 0.35 < y / view.get_height() < 0.55)
+
+        keys = Gtk.EventControllerKey.new()
+        keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", right, 0)
+        keys.connect("key-released", right, 1)
+        win.add_controller(keys)
+        click = Gtk.GestureClick.new()
+        click.set_button(1)
+        click.connect("pressed", lambda _, n, x, y: event(2, target(n, x, y)))
+        click.connect("released", lambda _, n, x, y: event(3, target(n, x, y)))
+        view.add_controller(click)
+        GLib.timeout_add_seconds(30, loop.quit)
+    else:
+        GLib.timeout_add_seconds(2, dismiss_overview)
     win.maximize()
     win.present()
+    if app_input:
+        view.grab_focus()
     loop.run()
+    if app_input and (phase != 4 or not painted):
+        sys.exit(f"Fedora devices FAILED: GTK input phase {phase}")
 
 
 def ppm(frame):
@@ -140,7 +210,7 @@ def watch(path, log, command):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--window"]:
-        window()
+    if sys.argv[1:] in (["--window"], ["--window", "--app-input"]):
+        window("--app-input" in sys.argv)
     else:
         sys.exit(watch(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]))
