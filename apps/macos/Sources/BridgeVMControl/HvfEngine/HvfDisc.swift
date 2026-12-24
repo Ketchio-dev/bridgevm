@@ -44,7 +44,7 @@ enum HvfDisc {
 }
 
 extension HvfEngineSession {
-    var discAvailable: Bool { vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running }
+    var discAvailable: Bool { !isLinuxGuest && vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running }
 
     /// Returns why the request could not be sent, or nil. The probe's `BVDISC` line says how it went.
     func insertDisc(_ url: URL) -> String? {

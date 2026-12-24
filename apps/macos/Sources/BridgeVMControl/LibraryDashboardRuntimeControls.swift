@@ -15,7 +15,7 @@ struct LibraryDashboardRuntimeControls: View {
             LibraryDashboardActionBar(library: library, config: config, runtimeActive: runtimeActive,
                 lifecycleBusy: session.runtimeStartupWorkerPending || library.fileOperationTitle(for: config.slug) != nil,
                 open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
-                showAdvanced: showAdvanced, showSettings: showSettings) {
+                showAdvanced: session.isLinuxGuest ? nil : showAdvanced, showSettings: showSettings) {
                 LibraryDashboardRuntimeStopControl(config: config, model: model, library: library,
                     session: session, runtimeActive: runtimeActive, lifecycleBusy: lifecycleBusy)
                 HvfRestartControl(session: session, identifier: "bridgevm.dashboard.runtime") { enabled, press in
@@ -64,6 +64,7 @@ struct LibraryDashboardRuntimeControls: View {
             HvfGuestLinkNoticeView(notice: session.guestLinkNotice)
             HvfGuestPrintNoticeView(notice: session.printNotice)
         }
+        .environment(\.hvfLinuxGuest, session.isLinuxGuest)
         .onChange(of: session.runtimeStartupWorkerPending) { wasPending, isPending in
             guard wasPending, !isPending else { return }
             if let failure = session.guiStartFailureText { model.statusNote = failure }

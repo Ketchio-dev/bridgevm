@@ -19,10 +19,10 @@ struct HvfDurableDiskWritesToggle: View {
         Toggle("Wait until each save reaches your Mac’s disk", isOn: Binding(get: { isOn }, set: update))
             .accessibilityIdentifier("bridgevm.runtime.durable-disk-writes")
             .disabled(isDisabled)
-            .help(explanation
+            .help(session.guestText(explanation)
                 + (session.persistsLibraryPreferences ? " Changes made while the VM is stopped are saved for future starts." : ""))
             .settingAlert("Disk write settings", $message)
-        Text(explanation)
+        HvfGuestText(explanation)
             .font(.caption)
             .foregroundStyle(.secondary)
     }

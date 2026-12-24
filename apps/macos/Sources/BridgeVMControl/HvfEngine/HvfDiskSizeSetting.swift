@@ -64,7 +64,7 @@ struct HvfDiskSizeSetting: View {
                     }
                     .disabled(!stopped || busy)
                 }
-                Text(note).font(.caption).foregroundColor(.secondary)
+                HvfGuestText(note).font(.caption).foregroundColor(.secondary)
                     .accessibilityIdentifier("bridgevm.runtime.disk-grow.status")
             }
             .help(HvfDiskGrow.sparseHelp)
@@ -76,7 +76,7 @@ struct HvfDiskSizeSetting: View {
                 Button("Expand Disk") { grow(to: size) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text(HvfDiskGrow.sparseHelp)
+                HvfGuestText(HvfDiskGrow.sparseHelp)
             }
         }
     }

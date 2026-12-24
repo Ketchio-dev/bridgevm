@@ -5,7 +5,7 @@ extension HvfEngineSession {
     func append(_ event: BvAgentEvent) {
         shareRootNotice.consume(event)
         diskSyncNotice.consume(event)
-        bootFailureNotice.consume(event)
+        bootFailureNotice.consume(event, linux: isLinuxGuest)
         agentUpdateNotice.consume(event)
         fileDrops.consume(event)
         clipboardImageNotice.consume(event)
@@ -76,6 +76,10 @@ extension HvfEngineSession {
                 graphics3DStatus = .requested
                 graphics3DNoticeDismissedRun = nil
             }
+        case .unknown("BridgeVM device shape:") where isLinuxGuest && helperLogGeneration > 0:
+            // Linux restarted: its new display has the default size, and no agent start says when to send the window's.
+            // The new helper reads input.ctl from the end it finds just after this line.
+            displayResize.deviceRestarted(dueAt: ProcessInfo.processInfo.systemUptime + 1)
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS failed"):
             guestToolsMessage = HvfGuestTools.failed
         case let .unknown(line) where line.hasPrefix("BVGUESTTOOLS attached"):

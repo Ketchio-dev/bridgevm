@@ -187,7 +187,7 @@ struct LibraryDashboardDetail: View {
     }
 
     private var heroDetail: String? {
-        let parts = [config.engineKind == .hvfEngine ? nil : config.engineDetailLabel, graphicsLabel].compactMap { $0 }
+        let parts = [config.engineKind == .hvfEngine ? (config.isLinux ? HvfLinuxGuest.label : nil) : config.engineDetailLabel, graphicsLabel].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -228,6 +228,7 @@ struct LibraryDashboardDetail: View {
         guard config.engineKind == .hvfEngine else {
             return "\(config.displayWidth) × \(config.displayHeight)"
         }
+        if config.isLinux { return "Fit to window" }
         if HvfEngineConfig.virtioGpu2d(for: config) {
             guard let retina = config.retinaResolution else { return "Fit to window" }
             return retina ? "Retina · Fit to window" : "100% scaling · Fit to window"
@@ -249,13 +250,13 @@ struct LibraryDashboardUnavailableRuntimeControls: View {
     var body: some View {
         LibraryDashboardActionBar(library: library, config: config, runtimeActive: model.running, lifecycleBusy: false,
             open: { LibraryDashboardPrimaryAction.perform(config: config, model: model, library: library) },
-            showAdvanced: showAdvanced) {
+            showAdvanced: showAdvanced, runtime: {
             if model.running {
                 Button("Shut Down", systemImage: "stop.fill") {
                     LibraryDashboardPrimaryAction.stop(config: config, model: model, library: library)
                 }
                 .help("Shut Down")
             }
-        }
+        })
     }
 }

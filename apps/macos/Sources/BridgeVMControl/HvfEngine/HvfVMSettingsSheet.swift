@@ -44,6 +44,9 @@ struct HvfVMSettingsSheet: View {
             }
         }
 
+        /// A Linux VM has no guest agent, so what needs one is not offered.
+        func isShown(linux: Bool) -> Bool { !linux || ![.display, .sharing, .microphone].contains(self) }
+
         static func matches(_ query: String, displayTerms: String = "") -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
             return allCases.filter { target in
@@ -103,7 +106,7 @@ struct HvfVMSettingsSheet: View {
             display += " use Mac pointer for Windows mouse cursor"
         }
         if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
-        return Destination.matches(query, displayTerms: display)
+        return Destination.matches(query, displayTerms: display).filter { $0.isShown(linux: session.isLinuxGuest) }
     }
 
     private func searchField(_ proxy: ScrollViewProxy) -> some View {
@@ -139,7 +142,7 @@ struct HvfVMSettingsSheet: View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ZStack(alignment: .leading) {
             HStack(spacing: 8) {
-                ForEach(Destination.shortcuts, id: \.target) { item in
+                ForEach(Destination.shortcuts.filter { $0.target.isShown(linux: session.isLinuxGuest) }, id: \.target) { item in
                     Button { jump(to: item.target, proxy) } label: {
                         Label(item.target.title, systemImage: item.icon)
                     }
@@ -176,29 +179,10 @@ struct HvfVMSettingsSheet: View {
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
                 HvfDiskSizeSetting(session: session, config: session.config)
-                HvfDataDiskSettings(session: session)
+                if !session.isLinuxGuest { HvfDataDiskSettings(session: session) }
             }
             .id(Destination.hardware)
-            Section("Display") {
-                if session.config.offersRetinaResolution && !session.config.virtioGpu3d {
-                    HvfRetinaResolutionToggle(session: session, setting: binding(\.retinaResolution))
-                    help(HvfRetinaResolutionToggle.caption(session.config.retinaResolution))
-                }
-                HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
-                help("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")
-                HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
-                HvfHardwareCursorToggle(session: session)
-                HvfGraphics3DSetting(session: session)
-            }
-            .id(Destination.display)
-            Section("Sharing") {
-                HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
-                    hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
-                if let message = draft.shareMessage { validationMessage(message) }
-                HvfClipboardSyncToggle(session: session, isOn: binding(\.clipboardSync))
-                HvfGuestSharingToggles(session: session)
-            }
-            .id(Destination.sharing)
+            if !session.isLinuxGuest { displayAndSharing }
             Section("Network") {
                 HvfNetworkToggle(session: session, isOn: binding(\.virtioNet))
                 if session.config.virtioNet {
@@ -212,10 +196,12 @@ struct HvfVMSettingsSheet: View {
                 HvfCommandKeyPicker(session: session, selection: binding(\.commandKeyMode))
             }
             .id(Destination.input)
-            Section("Microphone") {
-                HvfMicrophoneToggle(session: session, isOn: binding(\.microphoneEnabled))
+            if !session.isLinuxGuest {
+                Section("Microphone") {
+                    HvfMicrophoneToggle(session: session, isOn: binding(\.microphoneEnabled))
+                }
+                .id(Destination.microphone)
             }
-            .id(Destination.microphone)
             Section("Disk") {
                 HvfDurableDiskWritesToggle(session: session, isOn: binding(\.durableDiskWrites))
                 HvfRollbackToggle(session: session, isOn: binding(\.rollback))
@@ -227,6 +213,30 @@ struct HvfVMSettingsSheet: View {
             .id(Destination.snapshots)
         }
         .formStyle(.grouped)
+        .environment(\.hvfLinuxGuest, session.isLinuxGuest)
+    }
+
+    @ViewBuilder private var displayAndSharing: some View {
+        Section("Display") {
+            if session.config.offersRetinaResolution && !session.config.virtioGpu3d {
+                HvfRetinaResolutionToggle(session: session, setting: binding(\.retinaResolution))
+                help(HvfRetinaResolutionToggle.caption(session.config.retinaResolution))
+            }
+            HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
+            help("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")
+            HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
+            HvfHardwareCursorToggle(session: session)
+            HvfGraphics3DSetting(session: session)
+        }
+        .id(Destination.display)
+        Section("Sharing") {
+            HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
+                hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
+            if let message = draft.shareMessage { validationMessage(message) }
+            HvfClipboardSyncToggle(session: session, isOn: binding(\.clipboardSync))
+            HvfGuestSharingToggles(session: session)
+        }
+        .id(Destination.sharing)
     }
 
     private func jump(to destination: Destination, _ proxy: ScrollViewProxy) {
@@ -250,7 +260,7 @@ struct HvfVMSettingsSheet: View {
     }
 
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."
-    var runningNoticeText: String? { session.hasActiveRuntimeWork ? session.settingsWait(Self.runningNotice) : nil }
+    var runningNoticeText: String? { session.hasActiveRuntimeWork ? session.guestText(session.settingsWait(Self.runningNotice)) : nil }
 
     private func validationMessage(_ text: String) -> some View {
         Label {

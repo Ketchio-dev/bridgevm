@@ -3,6 +3,13 @@ import SwiftUI
 /// Keep an unsubmitted form in its owning window while SwiftUI rearranges the library.
 struct FirstRunFormDraft {
     var displayName = "Windows 11"
+    /// The disk holds ARM64 Linux (experimental). A name the user typed stays.
+    var linux = false {
+        didSet {
+            let names = ["Windows 11", "Linux"]
+            if linux != oldValue, names.contains(displayName) { displayName = names[linux ? 1 : 0] }
+        }
+    }
     var diskPath = ""
     var varsPath = ""
     var vtpmPath = ""

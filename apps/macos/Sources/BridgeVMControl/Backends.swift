@@ -30,7 +30,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var name: String
     var displayName: String
     var backendKind: String          // see BackendKind
-    var bootMode: String?            // "direct-kernel" (default) | "iso-efi"
+    var bootMode: String?            // "windows-hvf", "linux-hvf" (HvfLinuxGuest), or a removed engine's mode
     var bundlePath: String
     var runnerPath: String
     var launchSpecPath: String

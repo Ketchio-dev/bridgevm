@@ -8,6 +8,7 @@ enum HvfMediaImport {
         disk: String, vars: String, toDisk: URL, toVars: URL,
         helper: URL, fileManager: FileManager = .default,
         available: (URL) -> Int64? = HvfImportSpace.available,
+        linux: Bool = false,
         converting: @escaping (HvfImportedDiskFormat, Int) -> Void = { _, _ in }
     ) throws {
         let parallels = HvfParallelsDisk.folder(at: disk)
@@ -58,13 +59,17 @@ enum HvfMediaImport {
         }
         // Managed disks bring their selected vars. Seed only an unmanaged private copy.
         if vars.isEmpty && !fileManager.fileExists(atPath: copiedVars.path) {
-            try HvfWindowsBootSeed.writeBundledSeed(to: copiedVars.path)
-            do {
-                try HvfWindowsBootSeed.seedFile(varsPath: copiedVars.path, diskPath: copiedDisk.path)
-            } catch HvfWindowsBootSeed.SeedError.gptUnreadable {
-                try HvfWindowsImportNotice.write(nextTo: toVars)
-            } catch HvfWindowsBootSeed.SeedError.espNotFound {
-                try HvfWindowsImportNotice.write(nextTo: toVars)
+            if linux {
+                try HvfLinuxGuest.writeEmptyVars(to: copiedVars)
+            } else {
+                try HvfWindowsBootSeed.writeBundledSeed(to: copiedVars.path)
+                do {
+                    try HvfWindowsBootSeed.seedFile(varsPath: copiedVars.path, diskPath: copiedDisk.path)
+                } catch HvfWindowsBootSeed.SeedError.gptUnreadable {
+                    try HvfWindowsImportNotice.write(nextTo: toVars)
+                } catch HvfWindowsBootSeed.SeedError.espNotFound {
+                    try HvfWindowsImportNotice.write(nextTo: toVars)
+                }
             }
         }
         // A cancel just after the last helper finished still leaves nothing behind.

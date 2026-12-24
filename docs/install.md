@@ -210,6 +210,26 @@ Encrypted disks and disks that keep data outside their own folder are refused.
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
 installation from Parallels has been started in BridgeVM yet.
 
+### Import a Linux disk (experimental)
+
+On the import page choose **Linux (experimental)** and a RAW or QCOW2 disk with
+ARM64 (aarch64) Linux that starts with UEFI, such as Fedora or Ubuntu for ARM64.
+BridgeVM copies it, and changes in the VM are kept. You need an account on that
+disk already: a cloud image without a configured login has none. BridgeVM can't
+install Linux from an ISO yet.
+
+The VM has a display, keyboard, mouse, sound output, NAT networking with port
+forwards, pause, and snapshots while it is shut down. Linux needs its virtio GPU,
+virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
+images leave the sound driver out. **Shut Down** presses the virtual power button,
+so a desktop may ask first. **Restart** in BridgeVM resets the VM: restart from
+inside Linux to keep your work.
+
+Linux has no Guest Tools, so there is no clipboard sharing, shared folder, file
+drop, disc image, microphone, suspend, snapshot of a running VM or 3D graphics,
+and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in
+Linux.
+
 ### Disc images
 
 While Windows runs, choose **Insert Disc Image…** in the VM's menu in the

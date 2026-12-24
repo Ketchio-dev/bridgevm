@@ -164,7 +164,7 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         case let .apply(choice): return applyClose(choice) && choice.closesWindow
         case let .ask(choices):
             closeQuestionOpen = true
-            let alert = ControlDisplayClose.alert(choices: choices)
+            let alert = ControlDisplayClose.alert(choices: choices, linux: session.isLinuxGuest)
             alert.beginSheetModal(for: sender) { [weak self] response in
                 MainActor.assumeIsolated {
                     guard let self else { return }

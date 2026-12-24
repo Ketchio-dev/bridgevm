@@ -10,6 +10,7 @@ extension HvfEngineSession {
     @discardableResult
     func copyDroppedFiles(_ items: [URL], open: Bool = false, at: HvfGuestPixel? = nil) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
+        if isLinuxGuest { fileDrops.refuse(HvfLinuxGuest.noFileDrops); return nil }
         switch connectionState {
         case .booting, .connected, .timedOut: break
         case .stopped, .stopping:

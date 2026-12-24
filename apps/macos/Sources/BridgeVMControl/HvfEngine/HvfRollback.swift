@@ -32,7 +32,7 @@ struct HvfRollbackToggle: View {
             .accessibilityIdentifier("bridgevm.runtime.rollback")
             .disabled(isDisabled)
             .settingAlert("Discard changes at shutdown", $message)
-        Text(isOn
+        HvfGuestText(isOn
             ? "When Windows shuts down, its disk goes back to how it was at the start, including files saved in Windows. Restarting Windows keeps changes. Shared folders and data disks aren’t affected."
             : "Windows keeps its changes.")
             .font(.caption)

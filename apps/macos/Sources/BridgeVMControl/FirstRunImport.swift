@@ -16,6 +16,7 @@ enum FirstRunImport {
         var vtpmRecoveryCodePath: String? = nil
         var memMiB: Int
         var cpuCount: Int
+        var linux = false
     }
 
     enum ValidationError: LocalizedError, Equatable, CustomStringConvertible {
@@ -65,7 +66,8 @@ enum FirstRunImport {
             return .badResources(memMiB: inputs.memMiB, cpuCount: inputs.cpuCount)
         }
         if let sentence = VMLibrary.windowsHVFImportError(targetDiskPath: inputs.diskPath, varsPath: inputs.varsPath) {
-            return .media(sentence)
+            guard inputs.linux else { return .media(sentence) }
+            return .media(sentence == VMLibrary.installerISORefusal ? HvfLinuxGuest.installerISO : HvfLinuxGuest.text(sentence, linux: true))
         }
         if let error = FirstRunImportVTPMValidation.validate(inputs, fileManager: fileManager) { return error }
         return nil
@@ -113,6 +115,7 @@ final class FirstRunImportPreparation {
     }
 
     func assignNewShare(in libraryRoot: URL) {
+        if config.isLinux { return }
         config.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs)
     }
 
@@ -142,7 +145,7 @@ extension FirstRunImport {
 
         try HvfMediaImport.copy(disk: inputs.diskPath, vars: inputs.varsPath,
             toDisk: layout.diskURL, toVars: layout.varsURL, helper: snapshotHelper, fileManager: fileManager,
-            converting: converting)
+            linux: inputs.linux, converting: converting)
         let keyCustody = try FirstRunImportVTPMRecovery.materialize(inputs, destinationStableVMID: destination.slug,
             destination: layout.vtpmURL, fileManager: fileManager)
 
@@ -162,6 +165,7 @@ extension FirstRunImport {
             displayWidth: 1280,
             displayHeight: 720
         )
+        if inputs.linux { config.bootMode = HvfLinuxGuest.bootMode }
         config.diskPath = layout.diskURL.path
         config.memMiB = inputs.memMiB
         config.cpuCount = inputs.cpuCount
