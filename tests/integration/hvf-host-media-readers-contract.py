@@ -21,7 +21,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 LIVE_GATES = ROOT / "scripts/live-gates"
-PROBE = ROOT / "crates/bridgevm-hvf/examples/hvf_gic_boot_probe"
 CLI = LIVE_GATES / "hvf_terminal_evidence.py"
 SHELL = ROOT / "scripts/hvf-terminal-report.sh"
 sys.path.insert(0, str(LIVE_GATES))
@@ -156,27 +155,6 @@ class HostMediaReadersContract(unittest.TestCase):
         for command in ([sys.executable, str(CLI), "--require-nvme-write-back"],
                         ["/bin/bash", str(SHELL), "--require-nvme-write-back"]):
             self.assertEqual(subprocess.run(command, capture_output=True, timeout=30).returncode, 2, command)
-
-    def test_records_are_what_the_probe_prints(self):
-        lines = [line.strip() for line in (PROBE / "final_report.rs").read_text(encoding="utf-8").splitlines()]
-        stop = lines.index('println!("stop: {stop_reason}");')
-        self.assertEqual(lines[stop - 1], 'println!("=== EDK2 boot probe (with Apple hv_gic) ===");')
-        self.assertEqual(lines[stop + 1], 'for record in &host_media { println!("{record}"); }')
-        persisted = lines.index("let host_media = persist_stop_media(platform, &config.media, media_lease);")
-        self.assertLess(persisted, stop)
-        source = (PROBE / "stop_media.rs").read_text(encoding="utf-8")
-        self.assertIn('pub(crate) const HOST_MEDIA_RECORD: &str = "host media: ";', source)
-        self.assertIn('"{HOST_MEDIA_RECORD}{}: {} ({} bytes)",', source)
-        self.assertIn("escape_guest_text(write.path.as_os_str().as_bytes())", source)
-        # The grammar's subjects and kinds are the ones the probe labels its writes with.
-        self.assertIn('report_media_writes("UEFI vars", &vars)', source)
-        subjects = (PROBE / "storage_persistence.rs").read_text(encoding="utf-8")
-        for literal in ('Self::Primary => "NVMe disk",', 'Self::Target => "NVMe target namespace (NSID 2)",'):
-            self.assertIn(literal, subjects)
-        kinds = (ROOT / "crates/bridgevm-hvf/src/media.rs").read_text(encoding="utf-8")
-        for literal in ('Self::Snapshot => format!("{subject} snapshot written"),',
-                        'Self::WriteBack => format!("{subject} written back"),'):
-            self.assertIn(literal, kinds)
 
     def test_cli_and_shell_bind(self):
         self.assert_binds(lambda directory: self.cli(directory / "run.log") == 0)

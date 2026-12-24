@@ -379,7 +379,7 @@ struct BootAutomation {
 }
 
 /// The guest stop records used by vCPU0 and the shutdown boundary below.
-fn psci_stop_reason(action: PsciTerminalAction) -> String {
+pub(crate) fn psci_stop_reason(action: PsciTerminalAction) -> String {
     match action {
         PsciTerminalAction::SystemOff => format!("PSCI {PSCI_SYSTEM_OFF:#x} (system off)"),
         PsciTerminalAction::SystemReset => format!("PSCI {PSCI_SYSTEM_RESET:#x} (system reset)"),

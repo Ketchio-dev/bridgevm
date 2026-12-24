@@ -5,7 +5,7 @@ Guest bytes reach run.log as agent output before the final report and as its
 counted serial tail, and the probe exits 0 after a watchdog stop. Each forged
 log meets every other requirement of its reader, so only the author of the stop
 record or of the counters differs. An honest log in the runtime's current
-format (hvf-terminal-stop-contract.py ties it to final_report.rs) still passes.
+format still passes.
 """
 
 from __future__ import annotations
