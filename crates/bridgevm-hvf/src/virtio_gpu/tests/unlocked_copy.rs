@@ -83,8 +83,14 @@ struct Guest {
 
 impl Guest {
     fn new(format: u32, unlocked: bool) -> Self {
+        let mut guest = Self::with_device(VirtioPciGpu::new(W, H), unlocked);
+        let args = [1, format, W, H];
+        guest.bind(&request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &args));
+        guest
+    }
+
+    fn with_device(mut dev: VirtioPciGpu, unlocked: bool) -> Self {
         let path = fb_path("guest");
-        let mut dev = VirtioPciGpu::new(W, H);
         dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
         assert_eq!(dev.set_unlocked_copy(unlocked), unlocked);
         let mut guest = Self {
@@ -95,14 +101,24 @@ impl Guest {
             copies: 0,
         };
         guest.setup_queues();
-        for command in [
-            request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &[1, format, W, H]),
-            attach_req(1, BACKING, W * H * 4),
-            request(VIRTIO_GPU_CMD_SET_SCANOUT, &[0, 0, W, H, 0, 1]),
-        ] {
-            guest.command(&command);
-        }
         guest
+    }
+
+    fn bind(&mut self, create: &[u8]) {
+        let attach = attach_req(1, BACKING, W * H * 4);
+        let set = set_scanout_req(1, W, H);
+        for cmd in [create, &attach, &set] {
+            assert_eq!(self.command(cmd), VIRTIO_GPU_RESP_OK_NODATA);
+        }
+    }
+
+    fn reset(&mut self) {
+        pci_write(&mut self.dev, COMMON_DEVICE_STATUS, 1, 0, &mut self.mem);
+        for ring in [AVAIL, USED] {
+            self.mem.write(ring, &[0; 0x100]);
+        }
+        self.next = 0;
+        self.setup_queues();
     }
 
     fn setup_queues(&mut self) {
@@ -507,6 +523,81 @@ fn an_unref_kicked_during_a_transfer_waits_and_each_completes_once() {
 }
 
 #[test]
+fn resizing_back_before_a_flush_replaces_the_damage_base() {
+    let mut guest = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
+    guest.draw(&frame(6));
+    guest.present(rect(0, 0, W, H));
+    let before = guest.display_file();
+    for width in [W - 1, W] {
+        assert!(guest.dev.request_display_resolution(width, H));
+        let set = set_scanout_req(1, width, H);
+        assert_eq!(guest.command(&set), VIRTIO_GPU_RESP_OK_NODATA);
+    }
+    assert_eq!(guest.display_file(), before);
+    guest.present(rect(1, 1, 1, 1));
+    assert_eq!(&guest.display_file()[64..], guest.dev.gpu.scanout);
+}
+
+fn reset_then_partial_flush(mut guest: Guest, create: Vec<u8>) {
+    use super::super::fb_sink_header::DAMAGE_RECT_OFFSET;
+    let present = |guest: &mut Guest, area| {
+        if guest.dev.gpu.three_d.local_3d_backing(1).is_some() {
+            let flush = flush_req(1, area);
+            assert_eq!(guest.command(&flush), VIRTIO_GPU_RESP_OK_NODATA);
+        } else {
+            guest.present(area);
+        }
+    };
+    guest.bind(&create);
+    guest.draw(&frame(6));
+    present(&mut guest, rect(0, 0, W, H));
+    let old = guest.display_file();
+    assert_ne!(&old[64..68], &[0; 4]);
+    guest.reset();
+    guest.bind(&create);
+    assert_eq!(guest.display_file(), old, "no publish on reset or bind");
+    guest.draw(&frame(7));
+    for (area, damage, sequence) in [
+        (rect(1, 1, 2, 1), [0, 0, W, H], 4u64),
+        (rect(5, 2, 1, 1), [5, 2, 1, 1], 6),
+    ] {
+        // An identical binding does not replace the image.
+        let set = set_scanout_req(1, W, H);
+        assert_eq!(guest.command(&set), VIRTIO_GPU_RESP_OK_NODATA);
+        present(&mut guest, area);
+        let file = guest.display_file();
+        assert_eq!(&file[24..32], &sequence.to_le_bytes());
+        let scanout = guest.dev.scanout().unwrap();
+        assert_eq!(&scanout.bytes[..4], &[0; 4]);
+        let at = ((area.y * W + area.x) * 4) as usize;
+        assert_eq!(&scanout.bytes[at..at + 3], &frame(7)[at..at + 3]);
+        assert_eq!(&file[64..], scanout.bytes);
+        let damage = damage.map(|n| (n as u16).to_le_bytes()).concat();
+        assert_eq!(&file[DAMAGE_RECT_OFFSET..64], damage);
+    }
+}
+
+#[test]
+fn reset_then_partial_flush_2d() {
+    for unlocked in [false, true] {
+        let guest = Guest::with_device(VirtioPciGpu::new(W, H), unlocked);
+        let args = [1, FORMAT_B8G8R8A8_UNORM, W, H];
+        reset_then_partial_flush(guest, request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &args));
+    }
+}
+
+#[test]
+fn reset_then_partial_flush_guest_3d() {
+    use crate::virtio_gpu_3d::{MockBackend, VIRTIO_GPU_CMD_RESOURCE_CREATE_3D};
+    let backend = std::sync::Arc::new(Mutex::new(MockBackend::new_venus()));
+    let dev = VirtioPciGpu::with_3d_backend(W, H, Box::new(backend));
+    let guest = Guest::with_device(dev, false);
+    let format = FORMAT_B8G8R8A8_UNORM;
+    let args = [1, 2, format, 0x4008a, W, H, 1, 1, 0, 0, 0, 0];
+    reset_then_partial_flush(guest, request(VIRTIO_GPU_CMD_RESOURCE_CREATE_3D, &args));
+}
+
+#[test]
 fn a_device_reset_during_a_flush_posts_nothing_to_the_new_queue() {
     let mut guest = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
     guest.draw(&frame(6));
@@ -515,12 +606,7 @@ fn a_device_reset_during_a_flush_posts_nothing_to_the_new_queue() {
     let mut copy = guest.dev.take_copy().expect("the flush queued its copy");
     // Another vCPU resets the device, and the driver starts again on the
     // same rings, which it clears, before the old copy is back.
-    pci_write(&mut guest.dev, COMMON_DEVICE_STATUS, 1, 0, &mut guest.mem);
-    for ring in [AVAIL, USED] {
-        guest.mem.write(ring, &[0; 0x100]);
-    }
-    guest.next = 0;
-    guest.setup_queues();
+    guest.reset();
     let info = guest.kick(&ctrl_req(VIRTIO_GPU_CMD_GET_DISPLAY_INFO));
     assert_eq!(guest.used_idx(), 0, "the new queue waits for the copy");
     copy.run(&guest.mem);
@@ -536,19 +622,12 @@ fn a_device_reset_during_a_flush_posts_nothing_to_the_new_queue() {
     );
     assert!(guest.dev.gpu.resources.is_empty());
     assert_eq!(guest.dev.gpu.scanout.len(), (W * H * 4) as usize);
-    // The new driver presents as before.
-    for command in [
-        request(
-            VIRTIO_GPU_CMD_RESOURCE_CREATE_2D,
-            &[1, FORMAT_B8G8R8A8_UNORM, W, H],
-        ),
-        attach_req(1, BACKING, W * H * 4),
-        request(VIRTIO_GPU_CMD_SET_SCANOUT, &[0, 0, W, H, 0, 1]),
-    ] {
-        assert_eq!(guest.command(&command), VIRTIO_GPU_RESP_OK_NODATA);
-    }
+    // The returned writer must not base new damage on the old copy.
+    let args = [1, FORMAT_B8G8R8A8_UNORM, W, H];
+    guest.bind(&request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &args));
     guest.draw(&frame(7));
-    guest.present(rect(0, 0, W, H));
+    guest.present(rect(0, 0, 1, 1));
+    assert_eq!(&guest.display_file()[64..], guest.dev.gpu.scanout);
     assert_eq!(
         guest.display_file()[64..68],
         [frame(7)[0], frame(7)[1], frame(7)[2], 0]
