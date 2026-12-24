@@ -113,7 +113,7 @@ class Console:
             os.set_blocking(1, blocking)
         self.connected = not data
 
-    def _queue(self, child, press):
+    def _queue(self, child, press, can_reply=None):
         if self.write_uncertain:
             return {"ok": False, "error": "unconfirmed"}
         fd = self.control.fileno()
@@ -124,6 +124,9 @@ class Console:
                 check_file(self.control)
                 if child.poll() is not None:
                     return {"ok": False, "error": "exited"}
+                # A socket client may have left during frame validation. This cannot undo a write.
+                if can_reply is not None and not can_reply():
+                    return {"ok": False, "error": "control-unavailable"}
                 # A short append could leave a partial command. Never replay or append to it.
                 self.write_uncertain = True
                 if press == POWER_BUTTON:
@@ -144,16 +147,16 @@ class Console:
             request = None
         return self.answer(child, request)
 
-    def answer(self, child, request, *, digest_prefix=b""):
+    def answer(self, child, request, *, digest_prefix=b"", can_reply=None):
         if request == {"command": "status"}:
             return {"ok": True, "running": child.poll() is None}
         if request == {"command": "request-power-button"}:
             if self.power_attempted:
                 return {"ok": False, "error": "already-requested"}
-            return self._queue(child, POWER_BUTTON)
+            return self._queue(child, POWER_BUTTON, can_reply)
         if (self.allow_input and isinstance(request, dict) and request.keys() == {"command", "key"}
                 and request["command"] == "key" and isinstance(request["key"], str) and request["key"] in KEY_TAPS):
-            return self._queue(child, KEY_TAPS[request["key"]])
+            return self._queue(child, KEY_TAPS[request["key"]], can_reply)
         if (isinstance(request, dict) and request.get("command") == "screenshot"
                 and request.keys() <= {"command", "crop"}):
             crop = request.get("crop")
