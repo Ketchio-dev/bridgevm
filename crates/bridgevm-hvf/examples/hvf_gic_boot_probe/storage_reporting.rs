@@ -97,13 +97,3 @@ pub(crate) fn print_net_nat_stats(stats: NatStats) {
         stats.sweeps_deferred,
     );
 }
-
-pub(crate) fn print_block_request_trace(label: &str, trace: &[VirtioBlockRequestTrace]) {
-    println!("{label}: {} entries", trace.len());
-    for entry in trace {
-        println!(
-            "  seq={} type={} sector={} len={} status={:#x}",
-            entry.sequence, entry.request_type, entry.sector, entry.data_len, entry.status
-        );
-    }
-}

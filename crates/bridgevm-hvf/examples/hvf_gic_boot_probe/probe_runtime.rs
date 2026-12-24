@@ -8,8 +8,6 @@
 //! starts one `BootGeneration` (`generation_start`), runs it on this thread
 //! (`cpu0`) and joins the secondaries before deciding whether to reboot.
 
-#[path = "probe_runtime/boot_env.rs"]
-mod boot_env;
 #[path = "probe_runtime/cpu0.rs"]
 mod cpu0;
 #[path = "probe_runtime/generation_start.rs"]
@@ -37,7 +35,6 @@ use crate::hvf_setup::{create_gic, create_vm};
 use crate::probe_config::ProbeConfig;
 use crate::probe_setup::prepare_platform;
 use crate::vars_autosave::{stop_before_final_save, VarsAutosaveThread};
-use boot_env::BootTriggers;
 use bridgevm_hvf::nvme::NvmeIoWorker;
 use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 use bridgevm_hvf::virtio_gpu::VblankWakeState;
@@ -401,7 +398,7 @@ struct BootGeneration {
 /// This boot's automation: scripted input, framebuffer samples and exports,
 /// BOOT_TIMER telemetry and the agent console's service thread.
 struct BootAutomation {
-    triggers: BootTriggers,
+    scripted_input: Vec<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     gate: AutomationGate,
     serial_stop_scans: SerialStopScans,
@@ -604,7 +601,7 @@ unsafe fn run_boots(
         let BootGeneration {
             automation:
                 BootAutomation {
-                    triggers,
+                    scripted_input,
                     boot_timer,
                     ..
                 },
@@ -616,12 +613,6 @@ unsafe fn run_boots(
             last_pc,
             ..
         } = generation;
-        let BootTriggers {
-            uart: uart_triggers,
-            xhci_hid_boot_key: xhci_hid_boot_key_triggers,
-            xhci_setup_input: xhci_setup_input_triggers,
-            xhci_pointer_input: xhci_pointer_input_triggers,
-        } = triggers;
         persist_and_report_stop!(
             platform,
             (media, media_lease),
@@ -637,10 +628,7 @@ unsafe fn run_boots(
             boot_timer_elapsed,
             secondary_stop,
             unimpl,
-            uart_triggers,
-            xhci_hid_boot_key_triggers,
-            xhci_setup_input_triggers,
-            xhci_pointer_input_triggers,
+            scripted_input,
         );
         break 'reboot;
     }

@@ -27,25 +27,13 @@ pub(crate) fn print_present_health(platform: &bridgevm_hvf::platform_virt::VirtP
     );
 }
 macro_rules! persist_and_report_stop {
-    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $stop_reason:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $secondary_stop:ident, $unimpl:ident, $uart_triggers:ident, $xhci_hid_boot_key_triggers:ident, $xhci_setup_input_triggers:ident, $xhci_pointer_input_triggers:ident $(,)?) => {{
+    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $stop_reason:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $secondary_stop:ident, $unimpl:ident, $scripted_input:ident $(,)?) => {{
         let mut platform_guard = $platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let $platform = &mut *platform_guard;
         let serial = $platform.uart_output().to_vec();
         let host_media = persist_stop_media($platform, &$media, &mut $media_lease);
-        storage_effect_receipt::maybe_write_probe_storage_effect_receipt(
-            $media.nvme_disk.as_ref(),
-            $platform,
-        );
         maybe_write_file("BRIDGEVM_BOOT_PROBE_SERIAL_OUT", &serial, "serial log");
         let symbols = symbol_lines(&serial);
-        if !symbols.is_empty() {
-            let text = symbols.join("\n") + "\n";
-            maybe_write_file(
-                "BRIDGEVM_BOOT_PROBE_SYMBOLS_OUT",
-                text.as_bytes(),
-                "symbol log",
-            );
-        }
 
         print_vcpu_registers(0, $vcpu, $exits);
         println!("=== EDK2 boot probe (with Apple hv_gic) ===");
@@ -56,7 +44,6 @@ macro_rules! persist_and_report_stop {
         );
         $boot_timer.print_summary($boot_timer_elapsed, $exits, &$secondary_stop.exit_counts);
         println!("unmodelled MMIO touched: {:?}", $unimpl);
-        print_hid_semantic_summary($platform);
         if let Some(stats) = $platform.tpm_tis_stats() {
             println!(
                 "TPM2 TIS command summary: commands={} success={} errors={} backend_failures={} malformed_commands={} malformed_responses={} last_command={:#010x} clear={} startup={} self_test={} get_capability={} pcr_read={} pcr_extend={} start_auth_session={} create_primary={} read_public={} nv_read_public={} get_random={} other={}",
@@ -90,31 +77,13 @@ macro_rules! persist_and_report_stop {
                 $platform.tpm_memory_overwrite_requested(),
             );
         }
-        print_nvme_command_trace($platform);
-        println!("UART RX remaining bytes: {}", $platform.uart_input_len());
+        println!("{}", bridgevm_hvf::nvme::dsm_record());
         final_report::print_present_health($platform);
-        for trigger in &$uart_triggers {
-            println!(
-                "UART RX injection {}: fired={} bytes={}",
-                trigger.name(),
-                trigger.fired(),
-                trigger.bytes_len()
-            );
-        }
-        for trigger in &$xhci_hid_boot_key_triggers {
-            trigger.print_summary($platform);
-        }
-        for trigger in &$xhci_setup_input_triggers {
-            trigger.print_summary($platform);
-        }
-        for trigger in &$xhci_pointer_input_triggers {
-            trigger.print_summary($platform);
+        for script in &$scripted_input {
+            script.print_summary();
         }
         if let Some(stats) = $platform.pci_boot_media_stats() {
             print_block_media_stats("PCI boot-media stats", stats);
-        }
-        if let Some(trace) = $platform.pci_boot_media_request_trace() {
-            print_block_request_trace("recent PCI boot-media requests", &trace);
         }
         if let Some(stats) = $platform.virtio_iso_stats() {
             print_block_media_stats("legacy virtio-mmio ISO stats", stats);
@@ -178,9 +147,6 @@ macro_rules! persist_and_report_stop {
                     vec = q.msix_vector,
                 );
             }
-        }
-        if let Some(trace) = $platform.virtio_iso_request_trace() {
-            print_block_request_trace("recent legacy virtio-mmio ISO requests", &trace);
         }
         let ramfb_config = $platform.ramfb_config();
         let virtio_gpu_scanout = $platform.virtio_gpu_scanout();

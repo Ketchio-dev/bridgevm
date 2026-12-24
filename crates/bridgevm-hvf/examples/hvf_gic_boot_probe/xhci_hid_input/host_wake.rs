@@ -46,11 +46,4 @@ impl SetupInputHostWake {
             && self.fired.swap(false, Ordering::SeqCst)
             && !watchdog_fired.load(Ordering::SeqCst)
     }
-
-    #[cfg(test)]
-    pub(crate) fn fired_for_test() -> Self {
-        let wake = Self::new();
-        wake.fired.store(true, Ordering::SeqCst);
-        wake
-    }
 }

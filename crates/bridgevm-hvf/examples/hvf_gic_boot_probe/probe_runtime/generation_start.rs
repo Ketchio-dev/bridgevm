@@ -5,7 +5,7 @@
 mod service_wake_interval;
 
 use super::{
-    input_control_wake, preload_uart, BootAutomation, BootGeneration, BootTriggers, Probe,
+    input_control_wake, preload_uart, BootAutomation, BootGeneration, Probe,
 };
 use crate::*;
 use service_wake_interval::service_wake_interval;
@@ -40,8 +40,7 @@ impl BootGeneration {
             );
         }
         preload_uart(probe.platform);
-        let triggers = BootTriggers::from_env();
-        let automation = BootAutomation::start(probe, triggers, pointer_deadline_wake);
+        let automation = BootAutomation::start(probe, pointer_deadline_wake);
         Self {
             secondary_vcpus,
             watchdog_fired,
@@ -66,10 +65,10 @@ impl BootAutomation {
     /// The rest of the boot's setup, vCPU0's wakes last.
     unsafe fn start(
         probe: &mut Probe<'_>,
-        triggers: BootTriggers,
         pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     ) -> Self {
         let vcpu = probe.vcpu;
+        let scripted_input = ScriptedInput::all_from_env();
         let ramfb_sample_loop = RamfbSampleLoop::from_env();
         let live_display_exporter = LiveDisplayExporter::from_env();
         let setup_input_host_wake = SetupInputHostWake::new();
@@ -81,7 +80,7 @@ impl BootAutomation {
             harness.share_agent_survives_battery(&services.agent_survives_battery);
             harness
         });
-        let automation_always_check = triggers.any()
+        let automation_always_check = !scripted_input.is_empty()
             || agent_harness
                 .as_ref()
                 .is_some_and(AgentConsoleHarness::per_exit_tick_needed);
@@ -122,7 +121,7 @@ impl BootAutomation {
                 .ensure_started(vcpu, Arc::clone(state));
         }
         Self {
-            triggers,
+            scripted_input,
             pointer_deadline_wake,
             gate,
             serial_stop_scans: SerialStopScans::default(),

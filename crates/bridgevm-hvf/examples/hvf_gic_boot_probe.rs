@@ -66,7 +66,7 @@ use bridgevm_hvf::platform_virt::{
 use bridgevm_hvf::ramfb::{RamfbConfig, RamfbSnapshot, RamfbSnapshotError, RamfbSnapshotSummary};
 use bridgevm_hvf::stage1::{self, Stage1Context};
 use bridgevm_hvf::tpm_tis::{SwtpmUnixBackend, Tpm2Backend};
-use bridgevm_hvf::virtio_blk::{VirtioBlockRequestTrace, VirtioMmioBlockStats, INSTALLER_ISO_SLOT};
+use bridgevm_hvf::virtio_blk::{VirtioMmioBlockStats, INSTALLER_ISO_SLOT};
 use bridgevm_hvf::virtio_gpu_3d::{GpuShmMapPort, GpuShmPageSize};
 
 // Every module lives in the hvf_gic_boot_probe/ directory beside this
@@ -85,16 +85,12 @@ probe_modules!(
     "hvf_gic_boot_probe/agent_console.rs" => agent_console,
     "hvf_gic_boot_probe/suspend.rs" => suspend,
     "hvf_gic_boot_probe/device_shape.rs" => device_shape,
-    "hvf_gic_boot_probe/nvme_trace.rs" => nvme_trace,
-    "hvf_gic_boot_probe/nvme_storage_effect.rs" => nvme_storage_effect,
-    "hvf_gic_boot_probe/storage_effect_receipt.rs" => storage_effect_receipt,
     "hvf_gic_boot_probe/ramfb_dump.rs" => ramfb_dump,
     "hvf_gic_boot_probe/ramfb_sample_loop.rs" => ramfb_sample_loop,
     "hvf_gic_boot_probe/live_display_export.rs" => live_display_export,
     "hvf_gic_boot_probe/live_input.rs" => live_input,
     "hvf_gic_boot_probe/vblank_wake.rs" => vblank_wake,
     "hvf_gic_boot_probe/kd_serial_bridge.rs" => kd_serial_bridge,
-    "hvf_gic_boot_probe/serial_input.rs" => serial_input,
     "hvf_gic_boot_probe/xhci_hid_input.rs" => xhci_hid_input,
     "hvf_gic_boot_probe/boot_telemetry.rs" => boot_telemetry,
     "hvf_gic_boot_probe/exception_trace.rs" => exception_trace,
@@ -137,16 +133,11 @@ mod vcpu_latency;
 use agent_console::AgentConsoleHarness;
 use live_display_export::LiveDisplayExporter;
 use live_display_export::RamfbDisplayThread;
-use nvme_trace::print_nvme_command_trace;
 use ramfb_sample_loop::{RamfbSampleLoop, RamfbSampleShellAction};
 
 #[cfg(target_os = "macos")]
 use live_input::LiveInputController;
-use serial_input::SerialTriggeredUartInput;
-use xhci_hid_input::{
-    print_hid_semantic_summary, print_pointer_input_rejection, print_setup_input_rejection,
-    SetupInputHostWake, XhciHidBootKeyTrigger, XhciPointerInputTrigger, XhciSetupInputTrigger,
-};
+use xhci_hid_input::{ScriptedInput, SetupInputHostWake};
 
 pub(crate) use boot_telemetry::*;
 pub(crate) use exception_trace::*;

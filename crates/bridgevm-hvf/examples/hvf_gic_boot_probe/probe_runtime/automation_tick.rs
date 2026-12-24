@@ -9,9 +9,9 @@ use crate::agent_console::ServiceThread;
 use crate::*;
 
 impl BootGeneration {
-    /// One automation pass on vCPU0: host input, serial triggers and the agent
-    /// console's bytes under one hold; then BOOT_TIMER, a requested checkpoint,
-    /// the xHCI triggers, framebuffer checkpoints and the display export under
+    /// One automation pass on vCPU0: host input and the agent console's
+    /// bytes under one hold; then BOOT_TIMER, a requested checkpoint,
+    /// scripted input, framebuffer checkpoints and the display export under
     /// another. Returns the stop the pass decided, if any.
     pub(super) unsafe fn automation_tick(
         &mut self,
@@ -50,12 +50,6 @@ impl BootGeneration {
             ) {
                 true
             } else {
-                for trigger in &mut automation.triggers.uart {
-                    trigger.maybe_fire(locked_platform);
-                }
-                for trigger in &mut automation.triggers.xhci_hid_boot_key {
-                    trigger.maybe_fire(locked_platform);
-                }
                 if let Some(service) = automation.agent_console.as_mut() {
                     service.exchange(locked_platform, probe.guest_ram);
                 }
@@ -76,42 +70,13 @@ impl BootGeneration {
         {
             automation.boot_timer.observe_agent_ready(times.telemetry, exits);
         }
-        for trigger in &mut automation.triggers.xhci_setup_input {
+        let mut captures = Vec::new();
+        for script in &mut automation.scripted_input {
             let now = std::time::Instant::now();
-            trigger.maybe_fire_with_mem_and_ramfb_checkpoints_at(
-                locked_platform,
-                probe.guest_ram,
-                now,
-                |snapshot_platform, label, mem| {
-                    ramfb_dump::print_checkpoint_for_platform(label, snapshot_platform, mem);
-                },
-            );
-            if let Some(deadline) = trigger.pending_host_wake_deadline_at(locked_platform, now) {
-                if automation
+            if let Some(due) = script.tick(locked_platform, probe.guest_ram, now, &mut captures) {
+                automation
                     .pointer_deadline_wake
-                    .arm_at(deadline, &mut automation.setup_input_host_wake)
-                {
-                    println!("xHCI setup-input host wake armed for delayed trigger");
-                }
-            }
-        }
-        for trigger in &mut automation.triggers.xhci_pointer_input {
-            let now = std::time::Instant::now();
-            trigger.maybe_fire_with_mem_and_ramfb_checkpoints_at(
-                locked_platform,
-                probe.guest_ram,
-                now,
-                |snapshot_platform, label, mem| {
-                    ramfb_dump::print_checkpoint_for_platform(label, snapshot_platform, mem);
-                },
-            );
-            if let Some(deadline) = trigger.pending_host_wake_deadline_at(locked_platform, now) {
-                if automation
-                    .pointer_deadline_wake
-                    .arm_at(deadline, &mut automation.setup_input_host_wake)
-                {
-                    println!("xHCI pointer-input host wake armed for delayed trigger");
-                }
+                    .arm_at(due, &mut automation.setup_input_host_wake);
             }
         }
         probe
@@ -121,6 +86,7 @@ impl BootGeneration {
         // Framebuffer checkpoints read and write the frame after the lock
         // is released (display_checkpoints.rs).
         let checkpoints = crate::display_checkpoints::DisplayCheckpoints::take(
+            captures,
             locked_platform,
             &mut automation.ramfb_sample_loop,
             &mut automation.boot_timer,
@@ -131,7 +97,7 @@ impl BootGeneration {
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
-        // On every tick: the triggers above also queue keys.
+        // On every tick: scripted input above also queues keys.
         let followup = live_input.followup(locked_platform);
         let stop = AutomationStop::check(
             probe.config.stop_on_linux,

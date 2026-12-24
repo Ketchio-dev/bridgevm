@@ -243,10 +243,7 @@ fn queue_input(
                     .map_err(|error| matches!(error, XhciPointerInputQueueError::Busy))
             }
             Err(error) => {
-                eprintln!(
-                    "live input rejected: kind=pointer parse_error={}",
-                    error.name()
-                );
+                eprintln!("live input rejected: kind=pointer parse_error={error}");
                 Ok(false)
             }
         },

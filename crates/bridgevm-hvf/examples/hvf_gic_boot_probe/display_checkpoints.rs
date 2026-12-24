@@ -64,9 +64,11 @@ pub(crate) struct DisplayCheckpoints {
 }
 
 impl DisplayCheckpoints {
-    /// Under the platform lock: the samples now due, the boot timer's serial
+    /// Under the platform lock: the samples now due after
+    /// the caller's `labels`, the boot timer's serial
     /// scan, and the frame source they read (only when one is due).
     pub(crate) fn take(
+        mut labels: Vec<String>,
         platform: &mut VirtPlatform,
         samples: &mut RamfbSampleLoop,
         boot_timer: &mut BootTimer,
@@ -74,7 +76,6 @@ impl DisplayCheckpoints {
         exit: u64,
         cpu0_pc: u64,
     ) -> Self {
-        let mut labels = Vec::new();
         samples.emit_due(vcpu, |label| labels.push(label.to_owned()));
         let boot = boot_timer.take_tick(platform.uart_output(), exit, cpu0_pc);
         let frame = if labels.is_empty() && !boot.samples_display() {
