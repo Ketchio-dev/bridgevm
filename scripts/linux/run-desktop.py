@@ -8,7 +8,6 @@ All guest writes are discarded. Only run.log and serial.log survive.
 """
 
 import argparse
-from contextlib import ExitStack
 import ctypes
 import os
 from pathlib import Path
@@ -73,7 +72,7 @@ def run_probe(probe, env, log, viewer, console=None):
             child = subprocess.Popen([probe.resolve()], env=env, start_new_session=True,
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
         if console:
-            return console.serve(child)
+            return console.serve_socket(child) if console.session else console.serve_stdio(child)
         if viewer:
             try:
                 with defer_stop():
@@ -116,16 +115,9 @@ def main():
     parser.add_argument("--allow-scroll", action="store_true", help="allow one vertical wheel notch per screenshot with --control-socket")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
-    if args.allow_input and not (args.stdio or args.control_socket):
-        parser.error("--allow-input requires --stdio or --control-socket")
-    if args.allow_click and not args.control_socket:
-        parser.error("--allow-click requires --control-socket")
-    if args.allow_resize and not args.control_socket:
-        parser.error("--allow-resize requires --control-socket")
-    if args.allow_scroll and not args.control_socket:
-        parser.error("--allow-scroll requires --control-socket")
-    if args.stdio and os.isatty(1):
-        parser.error("--stdio needs a pipe for stdout. Use --viewer for an interactive session.")
+    allow = [grant for grant in ("input", "click", "resize", "scroll") if getattr(args, f"allow_{grant}")]
+    if allow and not args.control_socket and (allow != ["input"] or not args.stdio):
+        parser.error(f"--allow-{allow[-1]} requires --control-socket")
     # ProbeConfig clamps CPUs to machine::MAX_CPUS and requires at least 128 MiB.
     # RAM must fit between machine::RAM_BASE and machine::PCIE_ECAM.base.
     if not 1 <= args.cpus <= 123:
@@ -136,21 +128,16 @@ def main():
     display, control = run / "display.fb", run / "input.ctl"
     log = run / "run.log"
     try:
-        with tempfile.TemporaryDirectory(dir=run) as media, ExitStack() as files:
+        with tempfile.TemporaryDirectory(dir=run) as media:
             disk, nvram = Path(media) / "disk.raw", Path(media) / "vars.fd"
             clone_disk(args.disk, disk)
             shutil.copyfile(args.vars, nvram)
             console = viewer = None
             if args.stdio or args.control_socket:
-                sys.path.insert(0, str(SCRIPTS))
+                from desktop_control import Console
+                console = Console(display, control, allow)
                 if args.control_socket:
-                    from desktop_socket import SocketConsole
-                    console = SocketConsole(files, display, control, allow_input=args.allow_input,
-                                            allow_click=args.allow_click, allow_resize=args.allow_resize,
-                                            allow_scroll=args.allow_scroll)
-                else:
-                    from desktop_stdio import Console
-                    console = Console(files, display, control, allow_input=args.allow_input)
+                    console.listen(run / "control.sock")
                 print(f"Launcher PID: {os.getpid()}\nLogs: {run}", file=sys.stderr, flush=True)
             else:
                 control.touch(mode=0o600)
@@ -183,7 +170,7 @@ def main():
             with log.open("wb") as output:
                 status = run_probe(args.probe, env, output, viewer, console)
     finally:
-        for path in (control, display, run / "display.cursor", run / "display.fb.iosurface"):
+        for path in (control, display, run / "control.sock", run / "display.cursor", run / "display.fb.iosurface"):
             path.unlink(missing_ok=True)
         if not any(run.iterdir()):
             run.rmdir()
