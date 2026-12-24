@@ -449,9 +449,17 @@ impl VirtioGpu {
                     response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
                     return;
                 }
+                let Some(rect) = self.readback_damage(rect) else {
+                    response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+                    return;
+                };
                 match self.try_3d_scanout_readback(resource_id, rect, false, self.scanout_iosurface)
                 {
-                    ScanoutReadbackOutcome::Done | ScanoutReadbackOutcome::Gone => {}
+                    ScanoutReadbackOutcome::Done => {}
+                    ScanoutReadbackOutcome::NoFrame => {
+                        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+                        return;
+                    }
                     ScanoutReadbackOutcome::NotDue => {
                         self.scanout_readback_throttled_count =
                             self.scanout_readback_throttled_count.saturating_add(1);

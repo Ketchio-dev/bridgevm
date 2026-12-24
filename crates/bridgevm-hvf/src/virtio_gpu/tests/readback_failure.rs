@@ -1,0 +1,99 @@
+//! A failed host transfer is not itself work. The next guest flush must also
+//! show the pixels that didn't make it to the display.
+
+use super::super::*;
+use super::helpers::*;
+use std::time::Duration;
+
+fn flush(dev: &mut VirtioPciGpu, mem: &mut TestMem, damage: Rect) {
+    let reply = submit_control(dev, mem, &flush_req(31, damage), 24);
+    assert_eq!(read_le_u32(&reply, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+}
+
+fn drain(dev: &mut VirtioPciGpu) {
+    dev.service_deferred_3d_scanout(); // Fresh flush.
+    dev.service_deferred_3d_scanout(); // Dispatch or inline read.
+    dev.service_deferred_3d_scanout(); // Collect if async.
+}
+
+fn check_recovery(deferred: bool, asynchronous: bool) {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    dev.set_3d_scanout_deferred(deferred);
+    dev.set_3d_scanout_async_present(asynchronous);
+    backend.lock().unwrap().async_present = asynchronous;
+    let interval = Duration::from_secs(60);
+    dev.set_3d_scanout_readback_interval(interval);
+    let a = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let b = Rect { x: 2, ..a };
+    backend
+        .lock()
+        .unwrap()
+        .scanout_images
+        .insert(31, vec![0x11; scanout_len(1280, 800)]);
+    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
+    drain(&mut dev);
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+    let path =
+        trace_test_path(&format!("failed-readback-{deferred}-{asynchronous}")).with_extension("fb");
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+
+    {
+        let mut host = backend.lock().unwrap();
+        host.scanout_images.get_mut(&31).unwrap()[..4].fill(0xa0);
+        host.fail_next_scanout_read = true;
+    }
+    // Inline transfers must be due at submission. Deferred A first waits for
+    // pacing; resetting the interval then releases it without sleeping.
+    if !deferred {
+        dev.set_3d_scanout_readback_interval(interval);
+    }
+    flush(&mut dev, &mut mem, a);
+    if deferred {
+        drain(&mut dev);
+        assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
+        dev.set_3d_scanout_readback_interval(interval);
+    }
+    drain(&mut dev);
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+    drain(&mut dev); // No automatic retry, even though the mock would succeed.
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+    assert_eq!(&dev.scanout().unwrap().bytes[..12], &[0x11; 12]);
+    let republished = path.exists();
+
+    // Same resource, disjoint update. Only B is newly dirty in the guest.
+    backend.lock().unwrap().scanout_images.get_mut(&31).unwrap()[8..12].fill(0xb0);
+    flush(&mut dev, &mut mem, b);
+    drain(&mut dev);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 3);
+    assert_eq!(dev.stats().scanout_readbacks, 2);
+    let published = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let frame = dev.scanout().unwrap();
+    assert_eq!(&published[64..76], &frame.bytes[..12]);
+    assert_eq!(&frame.bytes[8..12], &[0xb0; 4]);
+    assert_eq!(&frame.bytes[4..8], &[0x11; 4]);
+    assert_eq!(&frame.bytes[..4], &[0xa0; 4]);
+    assert!(!republished, "a failed transfer republished the old frame");
+    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+}
+
+#[test]
+fn failed_inline_readback_recovers_on_next_flush() {
+    check_recovery(false, false);
+}
+
+#[test]
+fn failed_deferred_readback_recovers_on_next_flush() {
+    check_recovery(true, false);
+}
+
+#[test]
+fn failed_async_readback_recovers_on_next_flush() {
+    check_recovery(true, true);
+}

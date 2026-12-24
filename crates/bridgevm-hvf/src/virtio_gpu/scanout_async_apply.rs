@@ -24,6 +24,9 @@ impl VirtioGpu {
             self.pending_3d_scanout_blitted = true;
         }
         if result.readback_ok != Some(true) {
+            if result.readback_ok == Some(false) && !self.scanout_iosurface {
+                self.failed_cpu_readback(rect);
+            }
             return;
         }
         let len = scanout_len(request.width, request.height);
