@@ -8,9 +8,11 @@
 //! continuity span opens, so it is start latency, not a gap.
 //!
 //! A stopped stream flushes whatever the ring still holds, so a sound shorter
-//! than the threshold still plays. Playback re-primes only after the guest
-//! stopped its stream and the ring drained, even on an exact buffer boundary;
-//! an underrun inside a running stream keeps playing whatever arrives.
+//! than the threshold still plays. Playback re-primes once a stopped stream has
+//! drained, even on an exact buffer boundary, and after an underrun, as the
+//! microphone does. A late poll hands over the time it missed, which refills the
+//! reserve at once; a VM pause or a faster output clock does not, and playing on
+//! without a reserve would turn every later stall into a gap.
 //!
 //! The guest's PCM arrives on the Mac's clock and plays on the output device's,
 //! and an underrun's silence delays everything after it, so the buffered delay
@@ -66,8 +68,9 @@ impl Prefill {
             on_trim(frames, bytes);
         }
         let pcm_bytes = ring.drain_into(destination);
+        let ran_dry = pcm_bytes < destination.len();
         self.primed
-            .store(!(stream_idle && ring.is_empty()), Relaxed);
+            .store(!ran_dry && !(stream_idle && ring.is_empty()), Relaxed);
         pcm_bytes
     }
 }
@@ -124,20 +127,40 @@ mod tests {
         assert_eq!(shared.continuity.snapshot().gaps, 0);
     }
 
+    /// A VM pause drains the ring with RUN still set, and no paused time is played later.
     #[test]
-    fn an_underrun_inside_a_running_stream_keeps_playing_what_arrives() {
+    fn a_stream_that_ran_dry_gets_its_whole_reserve_back() {
         let shared = Shared::new(16 * FULL, PREFILL_BYTES);
-        fed(&shared, PREFILL_BYTES + FULL / 2);
-        for _ in 0..PREFILL_BYTES / FULL {
+        fed(&shared, PREFILL_BYTES);
+        for _ in 0..PREFILL_BYTES / FULL + 1 {
             fill(&shared);
         }
-        assert_eq!(
-            fill(&shared),
-            FULL / 2,
-            "no re-prime while the guest still streams"
-        );
-        fed(&shared, FULL / 4);
-        assert_eq!(fill(&shared), FULL / 4);
+        for _ in 0..8 {
+            fed(&shared, FULL);
+            fill(&shared);
+        }
+        for stalled in 0..3 {
+            assert_eq!(fill(&shared), FULL, "stalled callback {stalled}");
+        }
+    }
+
+    /// An output clock faster than the Mac's eats the reserve. The 1000 ppm here only keeps the
+    /// run short: 40 ms of reserve last 40 s.
+    #[test]
+    fn a_fast_output_clock_costs_a_rare_pause_not_repeated_clicks() {
+        let shared = Shared::new(16 * FULL, PREFILL_BYTES);
+        let mut callback_us = 0;
+        for tick in 0..100 * 200 {
+            // Each 5 ms tick runs 0 to 4 ms late.
+            let tick_us = tick * 5_000 + tick * 7 % 5 * 1_000;
+            while callback_us < tick_us {
+                fill(&shared);
+                callback_us += 9_990;
+            }
+            fed(&shared, FULL / 2);
+        }
+        let gaps = shared.continuity.snapshot().gaps;
+        assert!((1..=3).contains(&gaps), "{gaps} gaps in 100 s");
     }
 
     // Stopped short sounds flush and the next stream retains the start threshold.

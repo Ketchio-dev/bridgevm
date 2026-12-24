@@ -177,6 +177,9 @@ All notable changes to BridgeVM are documented in this file.
   and a window Windows will not make that small keeps the size Windows gives
   it. The fix arrives with the Guest Tools update BridgeVM installs when
   Windows starts.
+- After a VM pause, or long playback on an output whose clock runs slightly
+  fast, sound could keep clicking until it stopped and started again. Playback
+  now rebuilds its 40 ms reserve once it runs dry.
 
 ## [0.1.3] - 2026-12-07
 
