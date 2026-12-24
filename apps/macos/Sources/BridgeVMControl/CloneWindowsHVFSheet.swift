@@ -36,8 +36,14 @@ struct CloneWindowsHVFSheet: View {
                         .font(.caption).foregroundStyle(.red)
                 }
             }
-            Text("The duplicate gets its own disk, boot settings and copies of any snapshots, and a new TPM. When it first starts, sign in to Windows with your password, because your PIN won’t work there, and if BitLocker or device encryption is on, have the recovery key ready. The original VM doesn’t change.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("The duplicate gets its own disk, boot settings, copies of any snapshots and a new TPM. The original VM doesn’t change.")
+                if config.sharedFolder != nil {
+                    Text("The duplicate won’t sync the original VM’s shared folder.")
+                }
+                Text("Sign in with your Windows password the first time. Your PIN won’t work. If BitLocker or device encryption is on, have the recovery key ready.")
+            }
+            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             HStack {
                 Spacer()

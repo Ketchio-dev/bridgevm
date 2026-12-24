@@ -12,17 +12,21 @@ struct HvfClipboardSyncToggle: View {
     }
 
     var body: some View {
-        Toggle("Share clipboard", isOn: Binding(get: { isOn }, set: update))
-            .accessibilityIdentifier("bridgevm.runtime.clipboard")
-            .disabled(isDisabled)
-            .help(session.persistsLibraryPreferences ? "Saved for future starts. While Windows runs, it takes effect at once." : "")
-            .alert("Clipboard sharing", isPresented: Binding(
-                get: { message != nil }, set: { if !$0 { message = nil } }
-            )) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Share clipboard", isOn: Binding(get: { isOn }, set: update))
+                .accessibilityIdentifier("bridgevm.runtime.clipboard")
+                .disabled(isDisabled)
+                .help(session.persistsLibraryPreferences ? "Saved for future starts. While Windows runs, it takes effect at once." : "")
+            Text("The clipboard syncs both ways. Turning sharing back on can send your Mac’s current clipboard to Windows.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .alert("Clipboard sharing", isPresented: Binding(
+            get: { message != nil }, set: { if !$0 { message = nil } }
+        )) {
+            Button("OK") { message = nil }
+        } message: {
+            Text(message ?? "")
+        }
     }
 
     private func update(_ enabled: Bool) {

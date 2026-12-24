@@ -14,6 +14,7 @@ final class HvfVMSettingsSheetLayoutTests: XCTestCase {
         var saved = f.config()
         saved.sharedFolderHostPath = f.root.appendingPathComponent("Share").path
         saved.sharedFolderGuestPath = "C:\\bridgevm-share"
+        saved.clipboardSyncEnabled = false // The disclosure must be readable before turning sharing back on.
         f.save(saved)
         let session = try XCTUnwrap(f.library().hvfRuntimeDetailSession(for: saved))
         var sheet = HvfVMSettingsSheet(session: session)
@@ -36,6 +37,10 @@ final class HvfVMSettingsSheetLayoutTests: XCTestCase {
         let sharing = try XCTUnwrap(Self.group(containing: "bridgevm.runtime.share.enabled", in: host),
                                     "Sharing section is not in the sheet's accessibility tree")
         let texts = sharing.compactMap { $0.role == "AXStaticText" ? $0.value : nil }
+        XCTAssertEqual(texts.filter { $0.contains("both ways") && $0.contains("Windows can delete or replace") }.count,
+                       1, "Shown texts: \(texts)")
+        XCTAssertEqual(texts.filter { $0.contains("back on") && $0.contains("Mac’s current clipboard to Windows") }.count,
+                       1, "Shown texts: \(texts)")
         XCTAssertEqual(texts.filter { $0 == "Mac folder" }.count, 1, "Shown texts: \(texts)")
         XCTAssertEqual(texts.filter { $0 == "Windows folder" }.count, 1, "Shown texts: \(texts)")
         XCTAssertFalse(texts.contains("C:\\bridgevm-share"), "The example path is shown as a label: \(texts)")
