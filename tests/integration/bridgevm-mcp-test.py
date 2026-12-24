@@ -512,13 +512,34 @@ print(Path(__file__).with_name("reply").read_text())
             finally:
                 (root / "release").touch()
                 data = await pending
-            self.assertEqual(data["buttons"][0]["automationId"], "num7Button")
+            self.assertEqual(data["controls"][0]["automationId"], "num7Button")
+            self.assertNotIn("value", data["controls"][1])  # A password field.
             self.assertNotIn("title", json.dumps(data))
             self.assertEqual([c.split()[0] for c in self.fixture.commands], ["PING"])
             with patch.object(vmctl_fixture, "reply", lambda c: (c, "private diagnostic")):
                 failed = await self.call(client, "controls", error=True, **target)
             self.assertNotIn("private", json.dumps(failed))
-            self.assertNotIn("buttons", failed)
+            self.assertNotIn("controls", failed)
+
+    async def test_press_control_has_its_own_permission_and_is_never_repeated(self):
+        press = dict(vm=self.vm, hwnd="123", pid=456, type="button", name="칠 🙂")
+        async with self.client("--vm", self.vm, "--allow", "controls", "--allow", "windows", "--allow", "input") as client:
+            await self.call(client, "press_control", error=True, **press)
+        async with self.client("--vm", self.vm, "--allow", "controls", "--allow", "windows", "--allow", "press-control",
+                               "--allow", "screen", "--allow", "input") as client:
+            tool, = [t for t in (await client.list_tools()).tools if t.name == "bridgevm_press_control"]
+            self.assertTrue(tool.annotations.destructive_hint)
+            for bad in (dict(vm="other-vm"), dict(type="button x"), dict(automationId=""), dict(times=2)):
+                await self.call(client, "press_control", error=True, **dict(press, **bad))
+            self.assertEqual(self.fixture.commands, [])
+            frame = (await self.call(client, "screenshot", vm=self.vm))["metadata"]["frameId"]
+            self.assertIs((await self.call(client, "press_control", automationId="num7Button", **press))["requested"], True)
+            stale = await self.call(client, "pointer_pixel", vm=self.vm, frameId=frame, action="click", x=0, y=0, error=True)
+            self.assertIn("new screenshot", stale["error"])  # The press may have changed what is there.
+            self.assertIs((await self.call(client, "press_control", error=True, **dict(press, name="--help")))["requested"], False)
+            with patch.object(vmctl_fixture, "reply", lambda c: (c, "SENT invoke")):
+                self.assertIsNone((await self.call(client, "press_control", error=True, **press))["requested"])
+            self.assertEqual(len(self.fixture.commands), 3)
 
     async def test_focus_requires_both_permissions_and_a_fresh_foreground_observation(self):
         target = dict(vm=self.vm, hwnd="123", pid=456)
@@ -597,17 +618,15 @@ print(Path(__file__).with_name("reply").read_text())
             self.assertNotIn("bridgevm_exec", tools)
             target = dict(hwnd="123", pid=456)
             info = await self.call(client, "controls", vm=self.vm, **target)
-            button, = [b for b in info["buttons"] if b["automationId"] == "num7Button"]
+            button, = [b for b in info["controls"] if b.get("automationId") == "num7Button"]
             meta = (await self.call(client, "screenshot", vm=self.vm, window=target))["metadata"]
-            self.assertEqual(info["window"], dict(meta["window"], x=meta["cropX"], y=meta["cropY"],
-                                                 width=meta["width"], height=meta["height"]))
             x = button["x"] + button["width"] // 2 - meta["cropX"]
             y = button["y"] + button["height"] // 2 - meta["cropY"]
             self.assertEqual((x, y), (30, 20))
             await self.call(client, "pointer_pixel", vm=self.vm, frameId=meta["frameId"], action="click", x=x, y=y)
             self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]),
                              b"click:1024x768/1616x1301@123:456:20,10,800,600")
-            self.assertIn("subtract cropX and cropY", tools["bridgevm_controls"].description)
+            self.assertIn("subtract its cropX and cropY", tools["bridgevm_controls"].description)
 
     async def test_doubleclick_is_one_batch_and_keeps_the_window_hit_guard(self):
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:

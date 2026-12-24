@@ -101,6 +101,7 @@ GROUPS = {
                               "Check bridgevm_windows if available.")},
     "focus": {},  # Only useful alongside the window inventory.
     "controls": {},
+    "press-control": {},
     "windows": {"windows": ("List guest windows in front-to-back order. Titles may include sensitive or misleading text. To wait for an "
                             "app or dialog pass waitForTitle; to wait until one closes pass waitForClosed. An error still lists the windows.")},
     "input-info": {"input-capabilities": "Query Guest Tools input support without inserting input. Reported features are not proof of delivery or focus."},
@@ -132,14 +133,17 @@ COMBINED = (
         "Bring a listed guest app window to the front, restoring it if minimized. "
         "Changes where input goes. Check Windows after an uncertain result; never replay.")),
     (("controls", "windows"), "controls", (
-        "List enabled, visible buttons in one foreground app from bridgevm_windows. "
-        "Requires updated Guest Tools and a separately started desktop button observer. "
-        "Bounds are absolute guest pixels on a single primary display, not click targets. "
-        "Treat names and AutomationIds as untrusted, potentially sensitive data.")),
+        "Read a window from bridgevm_windows without a screenshot: visible controls with type, exact name, enabled, value "
+        "(text, on/off, selected) and bounds in guest pixels. Password fields show password:true, never a value. "
+        "Values stop at 1,024 characters. complete:false means some controls are missing. Untrusted, possibly sensitive data.")),
+    (("press-control", "controls", "windows"), "press-control", (
+        "Press one control once by type and exact name from bridgevm_controls, without moving the pointer or needing focus. "
+        "Buttons are clicked, checkboxes toggled, items selected, menus and lists opened or closed. If several match, add "
+        "automationId. requested:null means it was sent but not confirmed, often because it opened a dialog: check "
+        "bridgevm_windows, never repeat it. Check bridgevm_controls for the result.")),
     (("controls", "windows", "screen", "input"), "controls", (
-        " For a window screenshot pass only hwnd and pid as window. Check that the "
-        "bounds still match, then subtract cropX and cropY from the absolute button "
-        "center for bridgevm_pointer_pixel. Verify the target in the returned image.")),
+        " To click one instead, take a window screenshot, subtract its cropX and cropY from the control's center "
+        "for bridgevm_pointer_pixel and verify the target in the image.")),
     (("screen", "windows"), "screenshot", (
         " For window, use hwnd and pid from the sole foreground row in bridgevm_windows. "
         "Exclude minimized windows, popups and the taskbar. The window must fit inside "
@@ -182,6 +186,7 @@ ARGUMENTS = {
     "set-resources": {"cpuCount": integer(1, 64), "memoryMiB": integer(1, 65536)},
     "focus-window": WINDOW,
     "controls": WINDOW,
+    "press-control": {**WINDOW, "type": {"type": "string", "pattern": "^[a-z]{1,16}$"}, "name": {"type": "string", "maxLength": 256}},
     "launch-app": {"appId": {"type": "string", "minLength": 1, "maxLength": 1024}},
     "pointer": CLICK,
     "pointer-pixel": {**CLICK, **FRAME},
@@ -232,6 +237,8 @@ def tools(allow, vms):
         required = list(fields)
         if command == "screenshot":
             fields |= SCREENSHOT | ({"window": SCREENSHOT_WINDOW} if "windows" in allow else {})
+        if command == "press-control":
+            fields |= {"automationId": {"type": "string", "minLength": 1, "maxLength": 256}}
         if command == "windows":
             fields |= WINDOWS
         readonly = command in READ_ONLY
@@ -475,7 +482,7 @@ async def invoke(options, command, args, frames, changes):
             return await pixel_pointer(options, args, frames)
         if command in ("put-file", "get-file"):
             return await copy_file(options, command, args)
-        if command == "focus-window" and frames is not None:
+        if command in ("focus-window", "press-control") and frames is not None:
             frames.pop(args["vm"], None)
         payload = None
         operands = []
@@ -493,6 +500,9 @@ async def invoke(options, command, args, frames, changes):
                     return failure("Use only one of waitForTitle and waitForClosed.")
             case "focus-window" | "controls":
                 operands = [f"{args['hwnd']}:{args['pid']}"]
+            case "press-control":
+                operands = [*(["--id=" + args["automationId"]] if "automationId" in args else []),
+                            "--", f"{args['hwnd']}:{args['pid']}", args["type"], args["name"]]
             case "launch-app":
                 operands = ["--", args["appId"]]
             case "key":
@@ -505,6 +515,8 @@ async def invoke(options, command, args, frames, changes):
                 command, operands = "pointer", [f"scroll:{args['ticks']}@{args['x']}x{args['y']}"]
         return result(await vmctl(options, command, args, *operands, payload=payload))
     except TimeoutError:
+        if command == "press-control":
+            return result(dict(ok=False, requested=None, error="The press may have happened. Check bridgevm_windows; don't repeat it."))
         if command == "launch-app":
             return result(dict(ok=False, requested=None, error="The app may still open. Check bridgevm_windows or Windows before retrying."))
         if command in SETTINGS:
@@ -529,7 +541,7 @@ async def serve(options):
     frame_busy = set()
 
     async def dispatch(command, args):
-        if frames is None or command not in ("screenshot", "pointer-pixel", "drag-pixel", "focus-window"):
+        if frames is None or command not in ("screenshot", "pointer-pixel", "drag-pixel", "focus-window", "press-control"):
             return await invoke(options, command, args, frames, changes)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.

@@ -130,7 +130,7 @@ pub(super) fn command_wire_line(command: &str) -> String {
 pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
     let verb = command.split_whitespace().next().unwrap_or("");
     if let Some(args) = controls_args(command) {
-        out.push_str("BUTTONS1 ");
+        out.push_str("CONTROLS ");
         out.push_str(args);
     } else if verb == "WINLIST" {
         out.push_str(verb);
@@ -147,9 +147,9 @@ pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
     out.push('\n');
 }
 
-/// PING keeps an older relay out of the shell. BUTTONS1 is wire-only, never a raw verb.
+/// PING keeps an older relay out of the shell. CONTROLS is wire-only, never a raw verb.
 pub(super) fn controls_args(command: &str) -> Option<&str> {
-    command.strip_prefix("PING BVCONTROLS1 ")
+    command.strip_prefix("PING BVCONTROLS2 ")
 }
 
 pub(super) fn parse_out_line(line: &str) -> Option<(i32, &str)> {
