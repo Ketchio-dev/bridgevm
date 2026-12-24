@@ -94,7 +94,15 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
         // The owned launch pins this run's channel. Do not unlink it between launch and the first key.
         XCTAssertEqual(try Data(contentsOf: input), Data())
+        let isActive = HvfDockMenu.appIsActive, activate = HvfDockMenu.activateApp
+        defer { HvfDockMenu.appIsActive = isActive; HvfDockMenu.activateApp = activate }
+        var activations = 0
+        HvfDockMenu.appIsActive = { false } // another Mac app is in front: Start would open behind it
+        HvfDockMenu.activateApp = { activations += 1 }
         _ = (start.target as? NSObject)?.perform(try XCTUnwrap(start.action))
+        XCTAssertEqual(activations, 1)
+        XCTAssertEqual(try Data(contentsOf: input), Data(), "after BridgeVM came forward")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY win\n")
     }
 

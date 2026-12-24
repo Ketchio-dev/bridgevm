@@ -233,7 +233,6 @@ if ($null -ne $W) {
 }
 
 # Optional inventory support must not break the resident command channel.
-$script:BvButtonsAvailable = $false
 $bvInventoryErrorAction = $ErrorActionPreference
 try {
     $ErrorActionPreference = 'Stop'
@@ -241,10 +240,10 @@ try {
     if ($null -eq (Get-Command Get-BvWindowInventoryLines -CommandType Function -ErrorAction SilentlyContinue)) {
         throw 'window-inventory-function-missing'
     }
-    $script:BvButtonsAvailable = $null -ne (Get-Command Get-BvButtons -CommandType Function -ErrorAction SilentlyContinue)
 } catch {
     Log ('WINDOW INVENTORY unavailable: ' + $_.Exception.Message)
     function Get-BvWindowInventoryLines { throw 'window-inventory-unavailable' }
+    function Invoke-BvControls { return @{ Exit = 1; Out = 'ERR unavailable' } }
 } finally {
     $ErrorActionPreference = $bvInventoryErrorAction
 }
@@ -1535,21 +1534,24 @@ namespace BridgeVM {
     }
 }
 '@
-$script:BvDragOutPath = $null
-function Initialize-BvDragOut {
-    if ($script:BvDragOutPath) { return }
+function Initialize-BvLauncher {
     if (-not ('BridgeVM.BvDragOut' -as [type])) { Add-Type -TypeDefinition $script:BvDragOutSource -ErrorAction Stop }
+}
+function Start-BvProgram([string]$Command, [int]$Milliseconds) { return [BridgeVM.BvDragOut]::Run($Command, $Milliseconds) }
+# The path of a small program, compiled once and kept, named by its source.
+function Get-BvProgram([string]$Name, [string]$Source, [string[]]$References) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
-    $hash = [System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($script:BvDragOutProgram))).Replace('-', '').Substring(0, 16)
+    $hash = [System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Source))).Replace('-', '').Substring(0, 16)
     $dir = [System.IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'BridgeVM')
-    $path = [System.IO.Path]::Combine($dir, 'bvdragout-' + $hash + '.exe')
+    $path = [System.IO.Path]::Combine($dir, $Name + '-' + $hash + '.exe')
     if (-not [System.IO.File]::Exists($path)) {
         [void][System.IO.Directory]::CreateDirectory($dir)
         $made = $path + '.' + $PID + '.exe'
-        Add-Type -TypeDefinition $script:BvDragOutProgram -ReferencedAssemblies System.Windows.Forms, System.Drawing -OutputType WindowsApplication -OutputAssembly $made -ErrorAction Stop
+        $more = if ($References) { @{ ReferencedAssemblies = $References } } else { @{} }
+        Add-Type -TypeDefinition $Source @more -OutputType WindowsApplication -OutputAssembly $made -ErrorAction Stop
         [System.IO.File]::Move($made, $path)
     }
-    $script:BvDragOutPath = $path
+    return $path
 }
 function Invoke-BvDragOut([string]$Arg = '') {
     $list = $null
@@ -1559,10 +1561,11 @@ function Invoke-BvDragOut([string]$Arg = '') {
             if ($path -cnotmatch '\A[A-Za-z]:\\[^\x00-\x1f\x7f"<>|?*:]+\z' -or -not [System.IO.File]::Exists((Get-IoPath $path))) { return 'OK DRAGOUT 0 -' }
             return 'OK DRAGOUT ' + (Get-FilesPart @($path) 1)
         }
-        Initialize-BvDragOut
+        Initialize-BvLauncher
+        $program = Get-BvProgram 'bvdragout' $script:BvDragOutProgram @('System.Windows.Forms', 'System.Drawing')
         if (-not [BridgeVM.BvDragOut]::Dragging()) { return 'OK DRAGOUT 0 -' }
         $list = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'bvdragout-' + [guid]::NewGuid().ToString('N') + '.txt')
-        $failed = [BridgeVM.BvDragOut]::Run('"' + $script:BvDragOutPath + '" "' + $list + '"', 3000)
+        $failed = Start-BvProgram ('"' + $program + '" "' + $list + '"') 3000
         if ($failed) { throw $failed }
         $text = [System.IO.File]::ReadAllText($list)
         $dragged = @(if ($text) { $text.Split("`n") })
@@ -3500,14 +3503,7 @@ while ($true) {
                 { $_ -in @('TEXTINPUT', 'KEYINPUT', 'POINTERINPUT') } { Write-CommandResult $h (Invoke-UnicodeInput $arg $null ($tok -eq 'KEYINPUT') ($tok -eq 'POINTERINPUT')) }
             'INPUTCAPS' { Write-CommandResult $h (Get-InputCapabilities $arg) }
                 'CARET' { Write-CommandResult $h (Get-BvCaret) }
-                'BUTTONS1' {
-                    try {
-                        if ($tok -cne 'BUTTONS1' -or !$script:BvButtonsAvailable) { throw 'unavailable' }
-                        $buttonResult = Get-BvButtons $arg
-                    }
-                    catch { $buttonResult = @{ Exit = 1; Out = 'BVCONTROLS1 unavailable' } }
-                    Write-CommandResult $h $buttonResult
-                }
+                'CONTROLS' { Write-CommandResult $h (Invoke-BvControls $arg) }
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
                 # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from vmctl_windows import ControlError, parse_buttons, windows
+from vmctl_windows import ControlError, windows
 
 
 class Guest:
@@ -39,22 +39,6 @@ class WindowInventory(unittest.TestCase):
             guest.next_line = lambda: read().replace(b"#", guest.command)
             with self.assertRaises(ControlError):
                 windows(guest)
-
-
-class Buttons(unittest.TestCase):
-    def test_a_complete_reply_to_this_request_with_buttons_inside_the_window(self):
-        request = "BVCONTROLS1 tag 7 9"
-        row = "\nBUTTON 4 8 100 50 - QQ=="
-        window, buttons = parse_buttons(request + " 4 8 100 50 1" + row, request)
-        self.assertEqual(window, dict(hwnd="7", pid=9, x=4, y=8, width=100, height=50))
-        self.assertEqual(buttons, [dict(x=4, y=8, width=100, height=50, name="", automationId="A")])
-        header = request + " 4 8 100 50 "
-        for invalid in ("", header + "1", header + "2" + row, header + "129" + row * 129, header + "1" + row + " private",
-                        header.replace("tag", "other") + "0", header + "1" + row.replace("4 8", "3 8"),
-                        header + "1" + row.replace("100 50", "100 51"), header + "1" + row.replace("100 50", "0 50"),
-                        header + "1" + row.replace("QQ==", "/w==")):
-            with self.subTest(invalid=invalid), self.assertRaises(ControlError):
-                parse_buttons(invalid, request)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,4 @@
-//! The platform prints its host's teardown records once, as it drops, after
-//! the HDA controller's records.
+//! The platform prints its host's teardown records once, as it drops.
 
 use super::super::*;
 use super::helpers::platform_with_devices;
@@ -16,13 +15,9 @@ fn noting(calls: &Calls, name: &'static str) -> Box<dyn Fn() -> Vec<String> + Se
 }
 
 #[test]
-fn the_platform_reads_its_teardown_records_once_as_it_drops_after_the_hda_records() {
+fn the_platform_reads_its_teardown_records_once_as_it_drops() {
     let calls = Calls::default();
-    let mut platform = platform_with_devices(VirtPlatformDeviceConfig {
-        hda_present: true,
-        ..VirtPlatformDeviceConfig::default()
-    });
-    platform.set_hda_diagnostic_host_records(noting(&calls, "hda"));
+    let mut platform = platform_with_devices(VirtPlatformDeviceConfig::default());
     platform.set_teardown_host_records(noting(&calls, "teardown"));
     platform.reset().expect("reset without a TPM");
     assert!(
@@ -30,7 +25,7 @@ fn the_platform_reads_its_teardown_records_once_as_it_drops_after_the_hda_record
         "nothing is read before the drop"
     );
     drop(platform);
-    assert_eq!(*calls.lock().unwrap(), ["hda", "teardown"]);
+    assert_eq!(*calls.lock().unwrap(), ["teardown"]);
 }
 
 #[test]

@@ -28,19 +28,20 @@
 //! A queue that never delivered is left alone, so an input that opens but
 //! stays silent does not reopen in a loop.
 
+use super::hda_audio_queue::{
+    AudioQueue, AudioQueueBuffer, AudioQueueEnqueueBuffer, AudioStreamBasicDescription,
+    DefaultDeviceListener, QueueContext, BITS_PER_CHANNEL, CHANNELS, DEFAULT_INPUT, FRAME_BYTES,
+    SAMPLE_RATE,
+};
 use super::hda_coreaudio_atomic_ring::AtomicPcmRing;
-use super::hda_coreaudio_output::{DefaultDeviceListener, DEFAULT_INPUT};
 use bridgevm_hvf::hda::HdaPcmSource;
+use std::ffi::c_void;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
-#[path = "hda_microphone_queue.rs"]
-mod hda_microphone_queue;
-pub(crate) use hda_microphone_queue::open_default_input;
-
-const FRAME_BYTES: usize = 4;
 const BYTES_PER_MS: usize = 48 * FRAME_BYTES;
 const RING_BYTES: usize = 200 * BYTES_PER_MS;
 const PRIME_BYTES: usize = 30 * BYTES_PER_MS;
@@ -65,11 +66,68 @@ impl CaptureRing {
     pub(crate) fn publish(&self, pcm: &[u8]) {
         self.published.fetch_add(1, Ordering::Relaxed);
         let whole = pcm.len() / FRAME_BYTES * FRAME_BYTES;
-        let _ = self
-            .ring
-            .producer()
-            .publish_parts(&pcm[..whole], &[], RING_BYTES);
+        let _ = self.ring.publish(&pcm[..whole], &[]);
     }
+}
+
+/// The production `OpenInput`: a started queue on the current default input.
+pub(crate) fn open_default_input(ring: Arc<CaptureRing>) -> Result<RunningInput, String> {
+    let queue = unsafe {
+        AudioQueue::new(
+            ring,
+            |format, context, queue| {
+                AudioQueueNewInput(
+                    format,
+                    input_callback,
+                    context,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    0,
+                    queue,
+                )
+            },
+            |_| {},
+        )
+    }?;
+    queue.start()?;
+    Ok(Box::new(queue))
+}
+
+unsafe extern "C" fn input_callback(
+    user_data: *mut c_void,
+    queue: *mut c_void,
+    buffer: *mut AudioQueueBuffer,
+    _start_time: *const c_void,
+    _packet_count: u32,
+    _packet_descriptions: *const c_void,
+) {
+    let context = &*(user_data as *const QueueContext<Arc<CaptureRing>>);
+    if context.closing() {
+        return;
+    }
+    context.shared.publish((*buffer).input());
+    AudioQueueEnqueueBuffer(queue, buffer, 0, ptr::null());
+}
+
+type InputCallback = unsafe extern "C" fn(
+    *mut c_void,
+    *mut c_void,
+    *mut AudioQueueBuffer,
+    *const c_void,
+    u32,
+    *const c_void,
+);
+
+extern "C" {
+    fn AudioQueueNewInput(
+        format: *const AudioStreamBasicDescription,
+        callback: InputCallback,
+        user_data: *mut c_void,
+        callback_run_loop: *mut c_void,
+        callback_run_loop_mode: *const c_void,
+        flags: u32,
+        queue: *mut *mut c_void,
+    ) -> i32;
 }
 
 #[derive(Default)]
@@ -179,7 +237,7 @@ impl HdaPcmSource for MicrophoneSource {
                 eprintln!("{line}");
             }
         }
-        if (rate, channels, bits) != (48_000, 2, 16) {
+        if (rate, channels, bits) != (SAMPLE_RATE, CHANNELS, BITS_PER_CHANNEL) {
             return 0;
         }
         let Some(mut consumer) = self.ring.ring.try_consumer() else {
@@ -228,9 +286,7 @@ impl Drop for MicrophoneSource {
     /// Closes an open queue on the supervisor thread before returning. Prints
     /// nothing: the final report may already have ended.
     fn drop(&mut self) {
-        if let Some(listener) = self.listener.take() {
-            listener.remove();
-        }
+        self.listener = None;
         self.control.shutdown.store(true, Ordering::Release);
         if let Some(supervisor) = self.supervisor.take() {
             supervisor.thread().unpark();

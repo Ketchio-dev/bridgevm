@@ -41,7 +41,7 @@ impl HdaController {
                 self.halt_stream_dma();
                 break;
             }
-            self.emit_pcm_chunk(length, (rate, channels, bits));
+            self.emit_pcm_chunk((rate, channels, bits));
             self.stream.bdl_offset += chunk_len as u32;
             self.stream.lpib += chunk_len as u32;
             budget -= chunk_len;

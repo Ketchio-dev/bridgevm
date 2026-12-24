@@ -224,6 +224,11 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         if !sendGuestText(text) { textInputRefused() }
     }
 
+    /// Focus is leaving, as with ⌘Tab: Windows keeps its own focus, so the text goes where it was being typed.
+    func commitTextCompositionForFocusLoss() {
+        if synchronizeTextInputTarget() { commitTextComposition() }
+    }
+
     @discardableResult
     func synchronizeTextInputTarget() -> Bool {
         let eventChanged = interpretingEvent != nil && (interpretingTarget != guestInputIdentity || interpretationRefused)
@@ -235,7 +240,7 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         cancelModifierTap()
-        cancelTextComposition()
+        commitTextCompositionForFocusLoss()
         giveBackInputSource()
         return true
     }
