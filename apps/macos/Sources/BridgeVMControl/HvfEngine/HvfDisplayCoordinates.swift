@@ -13,6 +13,8 @@ struct HvfDisplayFit: Equatable {
     var scale: CGFloat
     /// The part of `rect` the view shows: all of it without a crop.
     var shown: CGRect
+    private let fitted: CGRect
+    private let imageEnd: CGPoint
 
     init?(viewSize: CGSize, imageSize: CGSize, crop: CGRect? = nil) {
         let part = crop ?? CGRect(origin: .zero, size: imageSize)
@@ -35,22 +37,36 @@ struct HvfDisplayFit: Equatable {
             x: (viewSize.width - displayed.width) / 2,
             y: (viewSize.height - displayed.height) / 2
         )
-        let fitted = CGRect(origin: origin, size: displayed)
-        let image = crop.map { CGRect(x: origin.x - $0.minX * scale, y: origin.y - $0.minY * scale,
-                                      width: imageSize.width * scale, height: imageSize.height * scale) } ?? fitted
-        // A crop past the image's edge shows nothing there that input could reach.
-        let shown = crop == nil ? image : fitted.intersection(image)
-        guard !shown.isEmpty else { return nil }
-        self.rect = image
+        fitted = CGRect(origin: origin, size: displayed)
         self.scale = scale
-        self.shown = shown
+        let bounds = CGRect(origin: .zero, size: imageSize)
+        if part == bounds {
+            rect = fitted
+            shown = fitted
+            imageEnd = CGPoint(x: fitted.maxX, y: fitted.maxY)
+            return
+        }
+        // Measure each edge from its own side of the crop. Keep the far edge for hit testing:
+        // adding a wide image's width back to a negative origin can lose the exact fitted edge.
+        let x = origin.x - part.minX * scale, y = origin.y - part.minY * scale
+        imageEnd = CGPoint(x: fitted.maxX + (imageSize.width - part.maxX) * scale,
+                           y: fitted.maxY + (imageSize.height - part.maxY) * scale)
+        rect = CGRect(x: x, y: y, width: imageEnd.x - x, height: imageEnd.y - y)
+        // Reject a crop merely touching the desktop before fractional scaling can create a sliver.
+        let visible = part.intersection(bounds)
+        guard !visible.isEmpty else { return nil }
+        // Clip only the axes that actually cross a guest edge.
+        shown = CGRect(x: max(origin.x, x), y: max(origin.y, y),
+                       width: visible.width == part.width ? displayed.width : visible.width * scale,
+                       height: visible.height == part.height ? displayed.height : visible.height * scale)
+        guard !shown.isEmpty else { return nil }
     }
 
     /// The nearest point on the image: a drag past its edge goes on along the edge, as a real screen's edge stops
     /// the cursor there.
     func clamped(_ location: CGPoint) -> CGPoint {
         guard location.x.isFinite, location.y.isFinite else { return location }
-        return CGPoint(x: min(max(location.x, rect.minX), rect.maxX), y: min(max(location.y, rect.minY), rect.maxY))
+        return CGPoint(x: min(max(location.x, rect.minX), imageEnd.x), y: min(max(location.y, rect.minY), imageEnd.y))
     }
 
     /// On the image, edges included: where pointer input goes to the guest. For a crop that is the whole image too,
@@ -59,14 +75,13 @@ struct HvfDisplayFit: Equatable {
     func contains(_ location: CGPoint) -> Bool {
         location.x.isFinite && location.y.isFinite
             && location.x >= rect.minX && location.y >= rect.minY
-            && location.x <= rect.maxX && location.y <= rect.maxY
+            && location.x <= imageEnd.x && location.y <= imageEnd.y
     }
 
     /// On the part shown, edges included: where the guest's cursor is drawn instead of the Mac's.
     func shows(_ location: CGPoint) -> Bool {
-        location.x.isFinite && location.y.isFinite
-            && location.x >= shown.minX && location.y >= shown.minY
-            && location.x <= shown.maxX && location.y <= shown.maxY
+        contains(location) && location.x >= fitted.minX && location.y >= fitted.minY
+            && location.x <= fitted.maxX && location.y <= fitted.maxY
     }
 }
 
