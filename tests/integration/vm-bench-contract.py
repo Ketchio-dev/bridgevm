@@ -224,7 +224,8 @@ class VmBenchContract(unittest.TestCase):
         self.assertIsNone(read([27, 100, 230] + core))  # too much blur
         self.assertIsNone(read(core + [230, 255]))  # broken white core
 
-    def test_animation_distinguishes_bar_motion_from_publications_and_missing_samples(self):
+    @contextlib.contextmanager
+    def animation_source(self):
         clock = Clock()
         width, height, stride = 320, 200, 320 * 4 + 16
         with tempfile.NamedTemporaryFile() as fb:
@@ -232,7 +233,8 @@ class VmBenchContract(unittest.TestCase):
             fb.truncate(64 + height * stride)
             fb.flush()
 
-            def publish(seq, x):
+            def publish(seq, x, frame_width=width, age_ms=0):
+                os.pwrite(fb.fileno(), struct.pack("<I", frame_width), 8)
                 row = bytearray(b"\0\0\0\xff" * width)
                 if x is not None:
                     end = min(x + 24, width)
@@ -241,7 +243,8 @@ class VmBenchContract(unittest.TestCase):
                 # The stationary software cursor adds two colored pixels at screen center.
                 row[width * 2:width * 2 + 8] = b"\x0c\0\0\xff" * 2
                 os.pwrite(fb.fileno(), row, 64 + height // 2 * stride)
-                os.pwrite(fb.fileno(), struct.pack("<Q", int(clock.now * 1e9)), 48)
+                stamp = int(clock.now * 1e9) - age_ms * 1_000_000
+                os.pwrite(fb.fileno(), struct.pack("<Q", stamp), 48)
                 os.pwrite(fb.fileno(), struct.pack("<Q", seq), 24)
 
             engine = mock.Mock(spec=vm_bench.BridgeVM)
@@ -267,6 +270,10 @@ class VmBenchContract(unittest.TestCase):
                     vm_bench.display_test(engine, record)
                 return record["bench"]
 
+            yield sample, publish, clock
+
+    def test_animation_distinguishes_bar_motion_from_publications_and_missing_samples(self):
+        with self.animation_source() as (sample, publish, _):
             # Three fresh publications at x=0, then a right-clipped bar. Neither the
             # missed publication nor the black row may be bridged as a bar change.
             scores = sample([(4, 0), (6, 0), (8, 0), (10, 315), (14, 20), (16, None), (18, 40)])
@@ -283,6 +290,7 @@ class VmBenchContract(unittest.TestCase):
             self.assertNotIn("display-bar-gap-ms-max", still)
 
             absent = sample([(4, None), (6, None)])
+            self.assertNotIn("display-bar-hold-ms-max", absent)
             self.assertEqual(absent["display-bar-unreadable"], 2)
             self.assertEqual(absent["display-bar-changes"], 0)
             self.assertNotIn("display-bar-gap-ms-max", absent)
@@ -303,6 +311,50 @@ class VmBenchContract(unittest.TestCase):
             self.assertEqual(torn["display-bar-unreadable"], 1)
             self.assertEqual(torn["display-bar-changes"], 0)
             self.assertNotIn("display-bar-gap-ms-max", torn)
+
+    def test_animation_hold_uses_only_contiguous_observations_including_repeats(self):
+        with self.animation_source() as (sample, publish, clock):
+            # A frozen baseline has no new publications, but we see the same
+            # readable position on ticks 0 through 47. Don't include its prior age.
+            frozen = sample([])
+            self.assertEqual(frozen["display-bar-hold-ms-max"], 5875.0)
+            self.assertEqual(frozen["display-fps"], 0)
+            self.assertEqual(frozen["display-bar-changes"], 0)
+            # Position changes at tick 3. Its publication timestamp is 80 ms old.
+            still = sample([None, None, (4, 90, 320, 80)])
+            self.assertEqual(still["display-bar-hold-ms-max"], 5500.0)
+            self.assertEqual(still["display-fps"], round(1 / 6, 1))
+            self.assertNotIn("display-bar-gap-ms-max", still)
+
+            # Two observations 125 ms apart; the change is 330 ms after publication.
+            moved = sample([(4, 10, 320, 80), (6, 10), (8, 20), (10, None)])
+            self.assertEqual(moved["display-bar-hold-ms-max"], 125.0)
+            self.assertEqual(moved["display-bar-gap-ms-max"], 330.0)
+
+            # A cut preserves the last observed span, never extending to or across it.
+            for cut, after in [((8, 10), 10), ((6, None), 8), ((6, 10, 300), 8)]:
+                with self.subTest(cut=cut):
+                    run = sample([(4, 10), None, None, cut, (after, 10), (after + 2, None)])
+                    self.assertEqual(run["display-bar-hold-ms-max"], 250.0)
+                    self.assertNotIn("display-bar-gap-ms-max", run)
+
+            # A busy header isn't a missed publication when the next stable
+            # sequence advances by exactly two. The same applies to a torn header.
+            busy = sample([(4, 10), (5, 10), (6, 10), (8, None)])
+            self.assertEqual(busy["display-bar-hold-ms-max"], 250.0)
+            unpack = struct.unpack_from
+
+            def tear_repeat(fmt, view, offset):
+                value = unpack(fmt, view, offset)
+                if offset == 48 and unpack("<Q", view, 24)[0] == 4 and value[0] < int(clock.now * 1e9):
+                    publish(6, 30)
+                return value
+
+            with mock.patch.object(struct, "unpack_from", tear_repeat):
+                repeated = sample([(4, 30), None, None, (8, None)])
+            self.assertEqual(repeated["display-fps"], 0.5)
+            self.assertEqual(repeated["display-bar-unreadable"], 1)
+            self.assertEqual(repeated["display-bar-hold-ms-max"], 250.0)
 
     def test_failed_display_workload_does_not_sample_unrelated_host_frames(self):
         # The guest may fail before the three-second delay to start frame sampling.
