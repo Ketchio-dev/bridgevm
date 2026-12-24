@@ -48,11 +48,17 @@ READ = {
 }
 TOGGLES = {"set-network": ("--network", "networkEnabled"),
            "set-durable-disk-writes": ("--durable-disk-writes", "durableDiskWritesEnabled"),
-           "set-auto-start": ("--auto-start", "startWithBridgeVM")}
+           "set-auto-start": ("--auto-start", "startWithBridgeVM"),
+           "set-retina": ("--retina", "retinaEnabled")}
 SAVES = (*TOGGLES, "set-resources", "set-resolution", "set-command-key")
 GROUPS = {
     "command-key": {"set-command-key": "Save how the Mac Command key maps in Windows: mac restores Mac shortcuts; windows uses the Windows key. Shut down Windows and keep BridgeVM open. Does not send input or change bridgevm_key."},
     "resolution": {"set-resolution": "Save a Windows startup mode or clear the override with auto. Shut down Windows and keep BridgeVM open. Window size may take precedence. Not a live resize or firmware reset."},
+    "retina": {"set-retina": ("Save experimental Retina resolution. Shut down Windows and keep BridgeVM open; signed 2D "
+                              "driver required, 3D off. On requests native pixels and 200% on eligible resizes, otherwise "
+                              "100%, and can use more CPU. Off leaves an unset preference alone; after On it requests "
+                              "100%, overriding custom scaling. retinaEnabled echoes the request, not live DPI. "
+                              "Read bridgevm_settings.retinaResolution for the saved choice (omitted, true or false).")},
     "auto-start": {"set-auto-start": "Save whether this VM starts automatically when BridgeVM opens. This can resume a later suspension. Shut down Windows and keep BridgeVM open. Does not start the VM now."},
     "durability": {"set-durable-disk-writes": "Save whether Windows waits for storage on every disk flush next boot. False restores ordered flushes; host power loss can lose about the last second of writes. Shut down Windows and keep BridgeVM open."},
     "network": {"set-network": "Disable the guest network adapter or enable shared NAT for the next start. Shut down Windows and keep BridgeVM open. This changes network access, not shared folders."},

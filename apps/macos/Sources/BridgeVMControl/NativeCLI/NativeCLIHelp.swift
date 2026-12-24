@@ -62,6 +62,17 @@ extension NativeCLI {
       JSON schema: bridgevm.app-set-resolution.v1. Exit 0 confirms the saved
       choice, 1 means refused or unconfirmed, 2 means invalid input.
 
+    set-retina ID --retina on|off
+      Save experimental Retina resolution for a shut-down Windows VM. Keep BridgeVM
+      open. Requires the signed 2D display driver with 3D off. Enabling Retina
+      requests native pixels and 200% scaling on resize and can use more CPU.
+      Standard displays and very large windows use 100%. Disabling Retina requests
+      100% on resize, overriding custom Windows scaling. If never enabled, off leaves
+      Windows scaling alone. This command does not resize a running VM or read its DPI.
+      JSON schema: bridgevm.app-set-retina.v1. retinaEnabled is the requested switch,
+      not the raw saved value. Exit 0 confirms the choice, 1 means refused or
+      unconfirmed, 2 means invalid input.
+
     set-command-key ID --command-key mac|windows
       Save the Command key mapping for a shut-down Windows VM. Keep BridgeVM open.
       mac restores the default Mac shortcuts and clears any saved override,

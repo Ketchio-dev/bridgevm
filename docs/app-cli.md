@@ -134,6 +134,19 @@ including `auto`. Only `complete: true` confirms the save. If unsure, read
 `displayWidth` and `displayHeight` stay unchanged. The window can determine
 the actual resolution; this command doesn't set DPI or resize a running VM.
 
+To enable experimental Retina resolution, shut down Windows, keep BridgeVM
+open and run `bridgevm app set-retina dev-vm --retina on --json`. This requires
+the signed 2D driver with 3D off. On a suitable Retina display, resizing the
+window requests native pixels and 200% scaling. The fallback is 100%. Larger
+frames can increase CPU use.
+
+Use `--retina off` to turn it off. If you never enabled it, Windows keeps its
+own scaling. **After enabling it, Off requests 100% on resize**, overriding
+custom Windows scaling. The `bridgevm.app-set-retina.v1` report echoes the
+requested switch as `retinaEnabled`. Only `complete: true` confirms the result.
+If unsure, read `settings --json` rather than repeating the command. The saved
+`retinaResolution` can be omitted, true or false. It is not a live DPI reading.
+
 With Windows shut down (not suspended) and BridgeVM open, run
 `bridgevm app set-command-key dev-vm --command-key windows --json` to use
 Command as the Windows key in the VM. Use `--command-key mac` to restore Mac

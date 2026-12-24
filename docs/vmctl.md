@@ -65,6 +65,31 @@ value can still report `changed: true`. A pending Command key save in the app
 can block even a matching request. If the result is uncertain, read `settings`
 rather than repeating the write.
 
+**Experimental Retina resolution:** Keep BridgeVM open and shut Windows
+down fully, not suspended. The VM needs the signed 2D display driver with 3D
+off. Check the saved preference first:
+
+```sh
+python3 scripts/vmctl.py settings MY_VM --json
+python3 scripts/vmctl.py set-retina MY_VM --retina on --json
+```
+
+`set-retina` forwards once to `bridgevm app set-retina ID --retina on|off`.
+It does not start the VM, resize a live display or observe Windows DPI. On an
+eligible Retina resize, `on` requests native pixels and 200% scaling. Very large
+windows and non-Retina displays fall back to 100%. This can use more CPU.
+
+The `bridgevm.app-set-retina.v1` receipt has `scope: "saved-configuration"`,
+`vmID` and the **requested** boolean `retinaEnabled`. Only `complete: true`
+confirms the choice. `changed: false` on success means no write was needed.
+A refusal can include `unavailableReason`. If `changed` is omitted, the outcome
+is uncertain: read `settings` rather than repeating the request.
+
+The saved field is `retinaResolution`: omitted leaves Windows scaling alone,
+`true` enables Retina and `false` requests 100% on resize. Choosing `off` when
+unset leaves it omitted. **After enabling Retina, `off` overrides custom Windows
+scaling**; it does not clear the preference.
+
 For a pending installation, `python3 scripts/vmctl.py install-status MY_VM --json`
 reads the open app’s [installation status](app-cli-install.md) without starting
 or cancelling anything. These native reports can include local paths and recent

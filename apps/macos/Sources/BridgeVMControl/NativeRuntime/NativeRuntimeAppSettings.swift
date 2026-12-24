@@ -30,7 +30,7 @@ extension LibraryModel {
         // Require exactly one payload, then check it matches the explicit operation.
         let present = [request.cpuCount != nil || request.memoryMiB != nil, request.networkEnabled != nil,
                        request.durableDiskWritesEnabled != nil, request.startWithBridgeVM != nil,
-                       request.guestResolution != nil, request.commandKeyMode != nil]
+                       request.guestResolution != nil, request.commandKeyMode != nil, request.retinaEnabled != nil]
         guard present.filter({ $0 }).count == 1 else { throw NativeRuntimeError.invalidMessage }
         switch request.schema {
         case .resources:
@@ -78,6 +78,18 @@ extension LibraryModel {
                 let message = session.setStartWithBridgeVM(enabled, publish: publish)
                 return message == nil && session.startsWithBridgeVM == enabled
             }
+        case .retina:
+            guard let enabled = request.retinaEnabled else { throw NativeRuntimeError.invalidMessage }
+            guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
+            guard HvfEngineConfig.virtioGpu2d(for: saved) else { return .unsupportedTarget }
+            // Off leaves an unset preference alone. After On, Off explicitly requests 100%.
+            let value = HvfRetinaResolutionToggle.saved(saved.retinaResolution, enabled: enabled)
+            unchanged = saved.retinaResolution == value
+            apply = { session, publish in
+                let result = session.applyRetinaResolutionToggle(enabled, publish: publish)
+                return result.message == nil && result.setting == value && session.config.retinaResolution == value
+                    && session.config.libraryContext?.config.retinaResolution == value
+            }
         case .commandKey:
             guard let raw = request.commandKeyMode, let mode = HvfCommandKeyMode(rawValue: raw)
             else { throw NativeRuntimeError.invalidMessage }
@@ -102,8 +114,13 @@ extension LibraryModel {
         if request.schema == .autoStart, HvfHostSettingLiveSave.preview(saved).startWithBridgeVM != saved.startWithBridgeVM {
             return .pendingSetting
         }
-        if request.schema == .commandKey, HvfHostSettingLiveSave.pending[saved.slug] != nil {
+        if request.schema == .commandKey || request.schema == .retina,
+           HvfHostSettingLiveSave.pending[saved.slug] != nil {
             return .pendingSetting
+        }
+        if request.schema == .retina {
+            guard session.config.offersRetinaResolution else { return .unsupportedTarget }
+            guard session.config.retinaResolution == saved.retinaResolution else { return .configurationChanged }
         }
         let media = HvfMediaLeaseSession.finalMediaPaths(saved)
         guard [media.disk, media.vars].allSatisfy({ path in

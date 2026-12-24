@@ -608,6 +608,67 @@ sys.exit(0 if reply['complete'] else 1)
             self.assertEqual([call[4] for call in self.fixture.calls], expected)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_retina_grant_echo_and_three_saved_states(self):
+        async with self.client("--vm", self.vm, "--allow", "resolution", "--allow", "input", "--allow", "auto-start") as client:
+            await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, *flags, library, root, output = sys.argv
+assert (app, library, root, output) == ('app', '--library', str(Path(__file__).parent / 'library'), '--json')
+assert (cmd == 'settings' and not flags) or (cmd == 'set-retina' and flags in (['--retina', 'on'], ['--retina', 'off']))
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+reply = json.loads(Path(__file__).with_name('reply').read_text())
+print(json.dumps(reply))
+sys.exit(0 if reply.get('complete', True) else 1)
+''')
+        async with self.client("--vm", self.vm, "--allow", "retina") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            tool = tools["bridgevm_set_retina"]
+            self.assertTrue(tool.annotations.destructive_hint)
+            self.assertEqual(tool.input_schema["properties"]["retinaEnabled"], {"type": "boolean"})
+            self.assertIn("retinaResolution", tool.description)
+            self.assertEqual([n for n, t in tools.items() if not t.annotations.read_only_hint], [tool.name])
+            for bad in (None, 0, 1, "on", "false"):
+                await self.call(client, "set_retina", vm=self.vm, retinaEnabled=bad, error=True)
+            await self.call(client, "set_retina", vm=self.vm, retinaResolution=True, error=True)
+            await self.call(client, "set_retina", vm="other-vm", retinaEnabled=True, error=True)
+            self.assertEqual(self.fixture.calls, [])
+
+            reply = self.fixture.bridgevm.with_name("reply")
+            receipt = dict(schema="bridgevm.app-set-retina.v1", scope="saved-configuration", vmID=self.vm,
+                           complete=True, retinaEnabled=True, savedDigest="private")
+            for requested, saved in ((False, None), (True, True), (False, False)):
+                reply.write_text(json.dumps(dict(receipt, retinaEnabled=requested, changed=saved is not None)))
+                result = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=requested)
+                self.assertIs(result["retinaEnabled"], requested)
+                self.assertIs(result["changed"], saved is not None)
+                self.assertNotIn("retinaResolution", result)
+                self.assertNotIn("private", str(result))
+                settings = dict(schema="bridgevm.app-settings.v1", scope="saved-configuration", vmID=self.vm)
+                if saved is not None:
+                    settings["retinaResolution"] = saved
+                reply.write_text(json.dumps(settings))
+                readback = await self.call(client, "settings", vm=self.vm)
+                self.assertEqual("retinaResolution" in readback, saved is not None)
+                self.assertIs(readback.get("retinaResolution"), saved)
+            for echo in (False, 1):
+                reply.write_text(json.dumps(dict(receipt, retinaEnabled=echo, changed=True)))
+                mismatch = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+                self.assertNotIn("retinaEnabled", mismatch)
+            reply.write_text(json.dumps(dict(receipt, complete=False, changed=False, unavailableReason="busy")))
+            refused = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+            self.assertIs(refused["changed"], False)
+            self.assertEqual(refused["unavailableReason"], "busy")
+            reply.write_text(json.dumps(dict(receipt, complete=False, unavailableReason="unconfirmed")))
+            uncertain = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+            self.assertNotIn("changed", uncertain)
+            self.assertIn("bridgevm_settings", uncertain["error"])
+            self.assertEqual([c[4] if c[1] == "set-retina" else c[1] for c in self.fixture.calls],
+                             ["off", "settings", "on", "settings", "off", "settings", "on", "on", "on", "on"])
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_startup_resolution_is_separate_from_live_resize_and_checks_the_mode(self):
         async with self.client("--vm", self.vm, "--allow", "input", "--allow", "resources") as client:
             self.assertNotIn("bridgevm_set_resolution", [t.name for t in (await client.list_tools()).tools])
