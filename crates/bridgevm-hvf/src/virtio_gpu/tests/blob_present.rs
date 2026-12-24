@@ -547,3 +547,44 @@ fn a_blob_scanout_the_device_cannot_show_right_is_refused() {
         assert!(!accepted(format, H, u32::MAX, u32::MAX));
     }
 }
+
+/// Create HOST3D blob `id` of `size` bytes whose mapping holds `mapped`, then
+/// try to scan out a whole `W`x`H` frame of it.
+fn bind_blob_of(size: usize, mapped: usize) -> (Guest, u32) {
+    let mut guest = guest_with_blobs(&[]);
+    let mut pixels = vec![0x55u8; SIZE];
+    guest.backend.lock().unwrap().mapped.insert(
+        57,
+        virtio_gpu_3d::MappedBlob {
+            host_ptr: pixels.as_mut_ptr(),
+            size: mapped,
+            map_info: 0,
+        },
+    );
+    guest.buffers.push(pixels);
+    let create = create_blob_req(57, VIRTIO_GPU_BLOB_MEM_HOST3D, size as u64, &[]);
+    command(&mut guest.dev, &mut guest.mem, &create);
+    let set = set_scanout_blob_req(57, W, H, FORMAT_B8G8R8A8_UNORM, STRIDE, 0);
+    let reply = submit_control(&mut guest.dev, &mut guest.mem, &set, 24);
+    (guest, read_le_u32(&reply, 0).unwrap())
+}
+
+#[test]
+fn a_blob_mapped_shorter_than_its_size_is_not_scanned_out() {
+    assert_eq!(bind_blob_of(SIZE, SIZE).1, VIRTIO_GPU_RESP_OK_NODATA);
+    let (guest, reply) = bind_blob_of(SIZE, SIZE - 1);
+    assert_eq!(reply, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    assert!(!guest.dev.gpu.scanout_bound());
+    let backend = guest.backend.lock().unwrap();
+    assert_eq!(backend.scanout_maps, [57], "refused for its mapping");
+    assert_eq!(backend.unmapped, [57], "and the mapping is released");
+}
+
+#[test]
+fn a_frame_larger_than_its_blob_is_refused_before_mapping_it() {
+    // The mapping alone would hold the frame.
+    let (guest, reply) = bind_blob_of(SIZE - 1, SIZE);
+    assert_eq!(reply, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    assert!(!guest.dev.gpu.scanout_bound());
+    assert!(guest.backend.lock().unwrap().scanout_maps.is_empty());
+}
