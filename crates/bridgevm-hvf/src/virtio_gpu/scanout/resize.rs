@@ -1,21 +1,23 @@
-//! Requested-to-active display geometry transition helpers.
+//! The display takes the size of the scanout the guest binds.
 
 use super::*;
+use crate::virtio_gpu::display::MAX_SCANOUT_DIMENSION;
+
+/// Whether `rect` is a mode the display can take from a `width` x `height`
+/// resource.
+pub(super) fn shows_mode(rect: Rect, width: u32, height: u32) -> bool {
+    let fits = |start: u32, size: u32, end: u32| {
+        (1..=MAX_SCANOUT_DIMENSION).contains(&size)
+            && start.checked_add(size).is_some_and(|last| last <= end)
+    };
+    fits(rect.x, rect.width, width) && fits(rect.y, rect.height, height)
+}
 
 impl VirtioGpu {
-    pub(super) fn scanout_geometry_in_range(&self, width: u32, height: u32) -> bool {
-        width > 0
-            && height > 0
-            && width <= self.width.max(self.requested_width)
-            && height <= self.height.max(self.requested_height)
-    }
-
-    /// Commit a guest mode switch only when its new scanout exactly matches the
-    /// geometry most recently requested by the host.
-    pub(super) fn adopt_requested_display_resolution(&mut self, width: u32, height: u32) {
-        if (width != self.requested_width || height != self.requested_height)
-            || (width == self.width && height == self.height)
-        {
+    /// The guest binds a scanout of this size: a mode the host asked for, or one
+    /// it picked itself (Settings, a full-screen game, the mode Windows starts in).
+    pub(super) fn adopt_scanout_size(&mut self, width: u32, height: u32) {
+        if width == self.width && height == self.height {
             return;
         }
         self.width = width;

@@ -307,7 +307,7 @@ fn offset_2d_scanout_translates_pixels_and_published_damage() {
 }
 
 #[test]
-fn offset_2d_scanout_honors_a_smaller_view_until_rebound() {
+fn a_smaller_2d_view_is_the_whole_display_until_rebound() {
     let mut guest = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
     let mut pixels = frame(7);
     for pixel in pixels.chunks_exact_mut(4) {
@@ -318,10 +318,10 @@ fn offset_2d_scanout_honors_a_smaller_view_until_rebound() {
     let view = request(VIRTIO_GPU_CMD_SET_SCANOUT, &[3, 2, 2, 1, 0, 1]);
     assert_eq!(guest.command(&view), VIRTIO_GPU_RESP_OK_NODATA);
     guest.present(rect(0, 0, W, H));
-    let mut expected = vec![0; pixels.len()];
     let start = ((2 * W + 3) * 4) as usize;
-    expected[..8].copy_from_slice(&pixels[start..start + 8]);
-    assert_eq!(guest.dev.scanout().unwrap().bytes, expected);
+    let shown = guest.dev.scanout().unwrap();
+    assert_eq!((shown.width, shown.height), (2, 1));
+    assert_eq!(shown.bytes, &pixels[start..start + 8]);
 
     let full = set_scanout_req(1, W, H);
     assert_eq!(guest.command(&full), VIRTIO_GPU_RESP_OK_NODATA);

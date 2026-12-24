@@ -271,7 +271,7 @@ fn legacy_virgl_3d_resource_can_drive_cpu_scanout_on_flush() {
 }
 
 #[test]
-fn smaller_legacy_3d_scanout_uses_resource_dimensions_and_display_stride() {
+fn a_smaller_legacy_3d_scanout_is_shown_at_its_own_size() {
     let (mut dev, backend) = dev_with_mock();
     dev.gpu = VirtioGpu::with_3d_backend(6, 4, Box::new(backend.clone()));
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
@@ -318,11 +318,8 @@ fn smaller_legacy_3d_scanout_uses_resource_dimensions_and_display_stride() {
 
     assert_eq!(backend.lock().unwrap().scanout_reads, vec![(31, 4, 3)]);
     let scanout = dev.gpu.scanout().expect("3D scanout should be active");
-    assert_eq!(&scanout.bytes[..16], &(0u8..16).collect::<Vec<_>>());
-    assert_eq!(&scanout.bytes[16..24], &[0; 8]);
-    assert_eq!(&scanout.bytes[24..40], &(16u8..32).collect::<Vec<_>>());
-    assert_eq!(&scanout.bytes[40..48], &[0; 8]);
-    assert_eq!(&scanout.bytes[72..], &[0; 24]);
+    assert_eq!((scanout.width, scanout.height), (4, 3));
+    assert_eq!(scanout.bytes, &(0u8..48).collect::<Vec<_>>());
     let stats = dev.stats();
     assert_eq!(stats.scanout_readback_attempts, 1);
     assert_eq!(stats.scanout_readbacks, 1);

@@ -159,28 +159,20 @@ impl VirtioGpu {
             self.scanout_resource = None;
             self.unbind_blob_scanout();
         } else {
-            let valid_resource = self.resources.contains_key(&resource_id)
-                || self
+            let size = match self.resources.get(&resource_id) {
+                Some(resource) => Some((resource.width, resource.height)),
+                None => self
                     .three_d
                     .scanout_3d_info(resource_id)
-                    .is_some_and(|info| {
-                        format_supported(info.format)
-                            && self.scanout_geometry_in_range(rect.width, rect.height)
-                            && rect
-                                .x
-                                .checked_add(rect.width)
-                                .is_some_and(|end| end <= info.width)
-                            && rect
-                                .y
-                                .checked_add(rect.height)
-                                .is_some_and(|end| end <= info.height)
-                    });
-            if !valid_resource {
+                    .filter(|info| format_supported(info.format))
+                    .map(|info| (info.width, info.height)),
+            };
+            if !size.is_some_and(|(width, height)| resize::shows_mode(rect, width, height)) {
                 return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
             }
             self.unbind_blob_scanout();
             let geometry = (self.width, self.height);
-            self.adopt_requested_display_resolution(rect.width, rect.height);
+            self.adopt_scanout_size(rect.width, rect.height);
             // Reasserting the same CPU scanout must not cancel in-flight damage:
             // the next flush may cover a completely different part of the frame.
             // Leave the IOSurface mailbox's replacement policy unchanged.
@@ -188,8 +180,11 @@ impl VirtioGpu {
             let same_cpu_view = same_cpu_display && self.last_set_scanout_rect == Some(rect);
             if !same_cpu_view || self.scanout_resource != Some(resource_id) {
                 // Damage is relative to the guest's previous flip. A drain can
-                // discard its outstanding work before the new flush arrives.
-                self.missed_3d_damage = if same_cpu_display
+                // discard its outstanding work before the new flush arrives,
+                // and a new size starts from an empty frame.
+                self.missed_3d_damage = if geometry != (self.width, self.height) {
+                    Some(rect)
+                } else if same_cpu_display
                     && self.three_d.is_3d_resource(resource_id)
                     && self.three_d.local_3d_backing(resource_id).is_none()
                 {
@@ -225,7 +220,7 @@ impl VirtioGpu {
         let format = read_le_u32(request, 56).unwrap_or(0);
         let stride = read_le_u32(request, 64).unwrap_or(0);
         let offset = read_le_u32(request, 80).unwrap_or(0);
-        if !self.scanout_geometry_in_range(width, height)
+        if !resize::shows_mode(full_rect(width, height), width, height)
             || !blob_format_supported(format)
             || stride < width.saturating_mul(4)
         {
@@ -264,7 +259,7 @@ impl VirtioGpu {
         let previous = self.blob_scanout.take();
         let lag = self.scanout_lag.take();
         let geometry = (self.width, self.height);
-        self.adopt_requested_display_resolution(width, height);
+        self.adopt_scanout_size(width, height);
         self.scanout_resource = None;
         let blob = BlobScanout {
             resource_id,

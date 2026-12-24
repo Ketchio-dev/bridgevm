@@ -83,8 +83,8 @@ fn check_recovery(deferred: bool, asynchronous: bool) {
     assert_eq!(dev.gpu.queue_scanout_deadline(), None);
 }
 
-// The EDID offers 1024x768 even when the active display is 1280x800.
-// Binding that source view doesn't resize the display or the host texture.
+// The EDID offers 1024x768 whatever size the window asked for. The display then
+// has that size; the host texture may stay larger.
 fn check_smaller_cpu_view(deferred: bool, asynchronous: bool) {
     let (mut dev, backend, mut mem) = deferred_scanout_dev();
     dev.set_3d_scanout_deferred(deferred);
@@ -109,17 +109,16 @@ fn check_smaller_cpu_view(deferred: bool, asynchronous: bool) {
     let mut pixels = vec![0x55; scanout_len(1280, 800)];
     let corner = (767 * 1280 + 1023) * 4;
     pixels[corner..corner + 4].fill(0x77);
+    let corner = (767 * 1024 + 1023) * 4;
     backend.lock().unwrap().scanout_images.insert(31, pixels);
     flush(&mut dev, &mut mem, area(0, 0, 1280, 800));
     drain(&mut dev);
     let file = std::fs::read(&path).unwrap();
     let frame = dev.scanout().unwrap();
-    assert_eq!((frame.width, frame.height, frame.stride), (1280, 800, 5120));
+    assert_eq!((frame.width, frame.height, frame.stride), (1024, 768, 4096));
     assert_eq!(&file[64..], frame.bytes);
     assert_eq!(&frame.bytes[corner..corner + 4], &[0x77; 4]);
-    assert_eq!(&file[64 + 4096..64 + 4100], &[0; 4], "right of view");
-    let bottom = 768 * 5120;
-    assert_eq!(&frame.bytes[bottom..bottom + 4], &[0; 4], "below view");
+    assert_eq!(&file[64 + 4096..64 + 4100], &[0x55; 4], "second row");
 
     // Two unrelated flushes must not union into a visible rectangle.
     flush(&mut dev, &mut mem, area(0, 0, 0, 768));
@@ -167,7 +166,7 @@ fn smaller_cpu_view_async() {
 }
 
 #[test]
-fn smaller_cpu_view_clips_old_pending_damage_before_union() {
+fn a_smaller_mode_is_read_whole_on_its_first_flush() {
     let (mut dev, backend, mut mem) = deferred_scanout_dev();
     dev.set_3d_scanout_async_present(true);
     backend.lock().unwrap().async_present = true;
@@ -185,7 +184,7 @@ fn smaller_cpu_view_clips_old_pending_damage_before_union() {
     flush(&mut dev, &mut mem, pixel);
     drain(&mut dev);
     let frame = dev.scanout().unwrap();
-    assert_eq!(&frame.bytes[..8], &[0, 1, 2, 3, 0, 0, 0, 0]);
+    assert_eq!(&frame.bytes[..8], &[0, 1, 2, 3, 4, 5, 6, 7]);
 }
 
 fn check_view_change(shrink: bool, failed: bool) {
@@ -237,24 +236,23 @@ fn check_view_change(shrink: bool, failed: bool) {
     assert_eq!(&file[64..], dev.scanout().unwrap().bytes);
     assert_eq!(&file[68..72], &[0xb1; 4]);
     assert_eq!(&file[64..68], &[0xa0; 4]);
-    assert_eq!(&file[72..76], &[0; 4], "no implicit full repaint");
-    assert_eq!(&file[64 + 4096..68 + 4096], &[0; 4]);
+    assert_eq!(&file[72..76], &[0x55; 4], "the new size is read whole");
     assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
     assert_eq!(dev.stats().scanout_readbacks, 1);
 }
 
 #[test]
-fn view_change_preserves_queued_damage_on_shrink() {
+fn a_mode_set_behind_a_queued_flush_shows_the_whole_smaller_frame() {
     check_view_change(true, false);
 }
 
 #[test]
-fn view_change_preserves_cancelled_damage_on_expansion() {
+fn a_mode_set_during_a_present_shows_the_whole_larger_frame() {
     check_view_change(false, false);
 }
 
 #[test]
-fn view_change_preserves_failed_damage_on_expansion() {
+fn a_mode_set_after_a_failed_read_shows_the_whole_larger_frame() {
     check_view_change(false, true);
 }
 
