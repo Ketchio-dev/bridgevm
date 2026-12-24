@@ -55,6 +55,22 @@ namespace BridgeVM {
                 if (at == null) throw new ArgumentException("pointer-input-display");
                 return OnDisplay(BuildAction(command.Remove(second.Groups[2].Index, 2), actions), at);
             }
+            // `here` as the place (press:here, scrollunits:120,0@here:c): a button or the wheel without a position, for a
+            // captured mouse. A position would move the pointer, and a mouse-look game would turn at every click.
+            Match here = Regex.Match(command, @"\A(?!move:)[a-z]+:(?:[-0-9,]+@)?(here)(?::[wcas]+)?\z");
+            if (here.Success) {
+                List<Input> still = new List<Input>();
+                foreach (Input built in BuildAction(command.Remove(here.Groups[1].Index, 4).Insert(here.Groups[1].Index, "0x0"), actions)) {
+                    Input input = built;
+                    if (input.Type == 0) {
+                        input.Data.Mouse.X = 0; input.Data.Mouse.Y = 0;
+                        input.Data.Mouse.Flags &= ~0x8001u;
+                        if (input.Data.Mouse.Flags == 0) continue;
+                    }
+                    still.Add(input);
+                }
+                return still.ToArray();
+            }
             string[] fields = command.Split(':');
             if (fields.Length == 3) {
                 if (fields[0] == "doubleclick") throw new ArgumentException("pointer-input-modifiers");
@@ -103,8 +119,18 @@ namespace BridgeVM {
                 if (vertical == 0) return new Input[] { move, Wheel(0x1000, horizontal) };
                 return new Input[] { move, Wheel(0x0800, vertical), Wheel(0x1000, horizontal) };
             }
-            string[] point = fields[1].Split('x');
             int x, y;
+            if (fields[0] == "moveby") {
+                // Relative mouse counts, right and down positive: raw input sees them as they are, the pointer after
+                // Windows' own speed and acceleration.
+                Match by = Regex.Match(fields[1], @"\A(0|-?[1-9][0-9]{0,4}),(0|-?[1-9][0-9]{0,4})\z");
+                if (!by.Success) throw new ArgumentException("pointer-input-relative");
+                x = Int32.Parse(by.Groups[1].Value, CultureInfo.InvariantCulture);
+                y = Int32.Parse(by.Groups[2].Value, CultureInfo.InvariantCulture);
+                if (Math.Abs(x) > 32767 || Math.Abs(y) > 32767 || (x == 0 && y == 0)) throw new ArgumentException("pointer-input-relative");
+                return new Input[] { MouseEvent(x, y, 0x0001) };
+            }
+            string[] point = fields[1].Split('x');
             if (point.Length != 2 || !Coordinate(point[0], out x) || !Coordinate(point[1], out y))
                 throw new ArgumentException("pointer-input-coordinate");
             uint down, up;

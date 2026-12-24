@@ -69,9 +69,8 @@ mod media_lease {
 /// How the probe process ends (`probe_exit_code`).
 #[derive(Default)]
 struct ProbeExit {
-    fatal_vcpu_run_error: bool,
-    fatal_reset_error: bool,
-    exit_for_recreate: bool,
+    failed: bool,
+    recreate: bool,
 }
 
 pub(crate) fn run() -> ExitCode {
@@ -88,12 +87,7 @@ pub(crate) fn run() -> ExitCode {
     // SAFETY: this thread becomes vCPU0; run_vm owns the VM, vCPU0 and the
     // guest RAM they use until it returns. The lease outlives all of them.
     unsafe { run_vm(config, &media_lease, tpm_backend, &mut probe_exit) };
-    let ProbeExit {
-        fatal_vcpu_run_error,
-        fatal_reset_error,
-        exit_for_recreate,
-    } = probe_exit;
-    probe_exit_code(fatal_vcpu_run_error, fatal_reset_error, exit_for_recreate)
+    probe_exit_code(probe_exit.failed, probe_exit.recreate)
 }
 
 /// Creates the VM, its GIC and platform, guest RAM and vCPU0 (this thread),
@@ -144,7 +138,7 @@ unsafe fn run_vm(
     let mut nvme_io_worker = vcpu_nvme_io_worker(0, ram as usize, ram_size);
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
     let supervision = BootSupervision::start(vcpu);
-    reset_vcpu_for_boot(vcpu);
+    reset_primary(vcpu);
     crate::suspend::remove_unfinished();
     let resume = if crate::suspend::resuming() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
@@ -154,7 +148,7 @@ unsafe fn run_vm(
             Ok(resume) => resume,
             Err(error) => {
                 println!("BVSUSPEND refused: {error}");
-                probe_exit.fatal_vcpu_run_error = true;
+                probe_exit.failed = true;
                 return;
             }
         }
@@ -190,6 +184,11 @@ unsafe fn run_vm(
     );
 }
 
+/// vCPU0 at the firmware's reset vector, with the DTB's address in X0.
+fn reset_primary(vcpu: HvVcpuT) {
+    reset_vcpu(vcpu, 0x8000_0000, 0, machine::RAM_BASE);
+}
+
 /// vCPU0, guest RAM and the platform as `run_vm` made them, moved into the
 /// boot loop (`run_vm` keeps the HVF guards and the RAM backing).
 struct Vm {
@@ -218,7 +217,6 @@ struct BootSupervision {
 impl BootSupervision {
     fn start(vcpu: HvVcpuT) -> Self {
         let reboot_plan = RebootPlan::from_env();
-        println!("PSCI SYSTEM_RESET max reboots: {}", reboot_plan.max_reboots);
         let running = Arc::new(AtomicBool::new(true));
         let diagnostic_stop_fired = start_host_diagnostic_stop_watcher(vcpu, Arc::clone(&running));
         start_host_term_watcher(vcpu, Arc::clone(&running));
@@ -357,15 +355,10 @@ struct BootGeneration {
     secondary_vcpus: Option<SecondaryVcpuSet>,
     watchdog_fired: Arc<AtomicBool>,
     automation: BootAutomation,
-    /// Unmodelled MMIO by device.
-    unimpl: BTreeMap<&'static str, u64>,
     drain: InterruptDrain,
     exits: u64,
-    vtimer_exits: u64,
-    surplus_canceled_exits: u64,
-    psci_calls: u64,
-    last_pc: u64,
-    requested_system_reset: bool,
+    /// The guest's power-off or restart (or the app's Reset) that ended it.
+    terminal: Option<PsciTerminalAction>,
     pause_requested: bool,
     suspend_requested: bool,
     save_requested: Option<PathBuf>,
@@ -373,7 +366,7 @@ struct BootGeneration {
 }
 
 /// This boot's automation: scripted input, framebuffer samples and exports,
-/// BOOT_TIMER telemetry and the agent console's service thread.
+/// and the agent console's service thread.
 struct BootAutomation {
     scripted_input: Vec<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
@@ -383,7 +376,6 @@ struct BootAutomation {
     ramfb_sample_loop: RamfbSampleLoop,
     live_display_exporter: LiveDisplayExporter,
     setup_input_host_wake: SetupInputHostWake,
-    boot_timer: BootTimer,
     /// Joined on drop, at `continue 'reboot` or after the stop report:
     /// always before the next generation's from_env.
     agent_console: Option<ServiceThread>,
@@ -398,7 +390,7 @@ fn psci_stop_reason(action: PsciTerminalAction) -> String {
 }
 
 impl BootGeneration {
-    /// After vCPU0's loop: freeze BOOT_TIMER, mark a guest power-off, end the
+    /// After vCPU0's loop: mark a guest power-off, end the
     /// watchdog generation and join the secondaries, whose fatal run error
     /// becomes the stop.
     fn stop_vcpus(
@@ -406,12 +398,8 @@ impl BootGeneration {
         supervision: &BootSupervision,
         stop_reason: &mut String,
         fatal_vcpu_run_error: &mut bool,
-    ) -> (Duration, SecondaryVcpuStopResult) {
-        // Freeze the measured duration at the VM stop boundary. Media
-        // persistence and diagnostic dumps after this are evidence work, not
-        // guest boot time.
-        let boot_timer_elapsed = self.automation.boot_timer.elapsed();
-        if *stop_reason == psci_stop_reason(PsciTerminalAction::SystemOff) {
+    ) {
+        if self.terminal == Some(PsciTerminalAction::SystemOff) {
             // The guest's shutdown ends here; vm_bench times it to this line.
             println!("guest powered off; host teardown follows");
             if let Some(agent) = self.automation.agent_console.as_mut() {
@@ -419,17 +407,15 @@ impl BootGeneration {
             }
         }
         invalidate_watchdog_generation(&supervision.watchdog_generation);
-        let secondary_stop = self
+        // The join says so last: a secondary can fail after vCPU0 took a reset.
+        let secondary_failed = self
             .secondary_vcpus
             .take()
-            .map(SecondaryVcpuSet::shutdown_and_join)
-            .unwrap_or_default();
-        secondary_stop.merge_run_error(
-            fatal_vcpu_run_error,
-            &mut self.requested_system_reset,
-            stop_reason,
-        );
-        (boot_timer_elapsed, secondary_stop)
+            .is_some_and(SecondaryVcpuSet::shutdown_and_join);
+        if secondary_failed && !*fatal_vcpu_run_error {
+            *fatal_vcpu_run_error = true;
+            *stop_reason = "secondary vCPU fatal run error".into();
+        }
     }
 }
 
@@ -493,7 +479,7 @@ unsafe fn run_boots(
             hda_service_tick: &hda_service_tick,
             gpu_queue: &gpu_queue,
             media_lease,
-            fatal_vcpu_run_error: &mut probe_exit.fatal_vcpu_run_error,
+            fatal_vcpu_run_error: &mut probe_exit.failed,
         };
         let mut generation = BootGeneration::start(&mut probe);
         let resumed = match resume.take() {
@@ -513,52 +499,48 @@ unsafe fn run_boots(
                 "the suspended VM could not be continued".into()
             }
         };
-        let (boot_timer_elapsed, secondary_stop) = generation.stop_vcpus(
+        generation.stop_vcpus(
             supervision,
             &mut stop_reason,
-            &mut probe_exit.fatal_vcpu_run_error,
+            &mut probe_exit.failed,
         );
-        if generation.requested_system_reset {
+        if generation.terminal == Some(PsciTerminalAction::SystemReset) && !probe_exit.failed {
             #[cfg(feature = "venus")]
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
             }
-            match decide_system_reset(reboot_count, supervision.reboot_plan) {
-                SystemResetDecision::Reboot { next_reboot_count } => {
+            stop_reason = match supervision.reboot_plan {
+                RebootPlan::Recreate => {
+                    probe_exit.recreate = true;
+                    format!(
+                        "PSCI {PSCI_SYSTEM_RESET:#x} exiting for process recreation (exit {RESET_EXIT_CODE})"
+                    )
+                }
+                RebootPlan::InProcess { max_reboots } if reboot_count >= max_reboots => {
+                    format!("PSCI {PSCI_SYSTEM_RESET:#x} max reboot count {max_reboots} reached")
+                }
+                RebootPlan::InProcess { max_reboots } => {
                     // No HDA tick or GPU queue pass polls or sends an MSI
                     // across these resets.
                     let _hda_quiesced = hda_service_tick.quiesce();
                     let _gpu_quiesced = gpu_queue.quiesce();
-                    reboot_count = next_reboot_count;
-                    println!(
-                        "PSCI SYSTEM_RESET: reboot {reboot_count}/{}",
-                        supervision.reboot_plan.max_reboots
-                    );
+                    reboot_count += 1;
+                    println!("PSCI SYSTEM_RESET: reboot {reboot_count}/{max_reboots}");
                     // All secondary vCPUs have stopped and joined above, and CPU0
                     // is outside hv_vcpu_run. Apple documents hv_gic_reset as the
                     // VM-reset operation for the distributor, redistributors, and
                     // the GIC device's internal state.
                     let gic_reset_status = hv_gic_reset();
                     println!("hv_gic_reset = {gic_reset_status:#x}");
-                    if let Some(reason) = system_reset_failure(gic_reset_status, &platform) {
-                        probe_exit.fatal_reset_error = true;
-                        stop_reason = reason;
-                    } else {
+                    let Some(reason) = system_reset_failure(gic_reset_status, &platform) else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
-                        reset_vcpu_for_boot(vcpu);
+                        reset_primary(vcpu);
                         continue 'reboot;
-                    }
+                    };
+                    probe_exit.failed = true;
+                    reason
                 }
-                SystemResetDecision::Stop { reason } => {
-                    stop_reason = reason;
-                }
-                SystemResetDecision::ExitForRecreate => {
-                    probe_exit.exit_for_recreate = true;
-                    stop_reason = format!(
-                        "PSCI {PSCI_SYSTEM_RESET:#x} exiting for process recreation (exit {RESET_EXIT_CODE})"
-                    );
-                }
-            }
+            };
         }
 
         // Terminal runs only; the export's stop record must precede the report footer.
@@ -570,39 +552,15 @@ unsafe fn run_boots(
         drop(hda_service_tick);
         // No background vars save overlaps the stop-time one, which always runs.
         let mut media_lease = stop_before_final_save(vars_autosave, media_lease);
-        // The report's names; the agent console stays in `generation` and is
-        // joined when this iteration ends, after the report.
-        let BootGeneration {
-            automation:
-                BootAutomation {
-                    scripted_input,
-                    boot_timer,
-                    ..
-                },
-            unimpl,
-            exits,
-            vtimer_exits,
-            surplus_canceled_exits,
-            psci_calls,
-            last_pc,
-            ..
-        } = generation;
-        persist_and_report_stop!(
-            platform,
-            (media, media_lease),
-            vcpu,
-            guest_ram,
-            last_pc,
-            stop_reason,
-            exits,
-            vtimer_exits,
-            psci_calls,
-            surplus_canceled_exits,
-            boot_timer,
-            boot_timer_elapsed,
-            secondary_stop,
-            unimpl,
-            scripted_input,
+        // The agent console stays in `generation`, joined after the report.
+        persist_and_report_stop(
+            &platform,
+            media,
+            &mut media_lease,
+            &guest_ram,
+            (vcpu, generation.exits),
+            &stop_reason,
+            &generation.automation.scripted_input,
         );
         break 'reboot;
     }

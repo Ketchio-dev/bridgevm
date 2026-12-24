@@ -33,10 +33,9 @@ extension HvfVMSettingsSheet {
     }
 
     var microphoneToggle: HvfSettingToggle {
-        let permission = HvfSystemMicrophonePermission(), isOn = session.config.microphoneEnabled
-        let notice = isOn ? HvfMicrophoneNotice.text(permission.status, runHasMicrophone: session.ownedController?.microphone) : nil
-        return HvfSettingToggle(title: "Use microphone", id: "microphone", isOn: isOn,
-            caption: notice ?? "Windows records from your Mac’s default input device.",
+        let permission = HvfSystemMicrophonePermission()
+        return HvfSettingToggle(title: "Use microphone", id: "microphone", isOn: session.config.microphoneEnabled,
+            caption: session.microphoneNotice(permission) ?? "Windows records from your Mac’s default input device.",
             enabled: session.canChange(.saved)) { [session] in
             // The caption says it if the user refuses macOS's question.
             session.applyMicrophoneToggle($0, permission: permission) { _ in }.message

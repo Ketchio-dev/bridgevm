@@ -111,6 +111,18 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Korean text copied on the Mac from a Finder name or a PDF no longer pastes
+  in Windows as separate letters (ㅎㅏㄴ).
+- One folder that Windows can't open, or that a program deletes while the
+  shared folder is being read (an npm install, a build), no longer pauses the
+  whole shared folder. The rest keeps syncing, and the Mac's files in that
+  folder are left alone. The fix arrives with the Guest Tools update BridgeVM
+  installs when Windows starts.
+- When the Mac can't read or write the disk image, Windows now gets a disk
+  error instead of being told its request was invalid.
+- A slow disk write or TRIM no longer holds back later reads from the same
+  virtual CPU, and Windows' disk health queries no longer stop the VM until
+  running disk work ends.
 - A Windows edit or deletion could overwrite a Mac edit of the same size
   and timestamp in the shared folder. For files up to 8 MiB with a known
   synced hash, BridgeVM now checks the Mac contents first and keeps a

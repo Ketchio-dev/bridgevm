@@ -761,7 +761,7 @@ class VmBenchContract(unittest.TestCase):
 
         args = types.SimpleNamespace(engine="bridgevm", out="campaign", probe="probe", disk="disk.raw",
                                      vars="vars.fd", boots=1, net=False, keep_media=False, cpus=4, ram_mib=6144,
-                                     boot_timer_ms=60000, no_xhci=False, display=False, audio=False,
+                                     no_xhci=False, display=False, audio=False,
                                      guest_date="2026-08-01T00:00:00", bvm_env=[])
         caller = os.getcwd()
         with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stdout(io.StringIO()):
@@ -793,7 +793,7 @@ class VmBenchContract(unittest.TestCase):
             out = root / "run"
             args = types.SimpleNamespace(engine="bridgevm", out=out, probe=original, disk=root / "disk",
                                          vars=root / "vars", boots=1, net=False, keep_media=False,
-                                         cpus=4, ram_mib=6144, boot_timer_ms=60000, no_xhci=False,
+                                         cpus=4, ram_mib=6144, no_xhci=False,
                                          display=False, audio=False, guest_date="2026-08-01T00:00:00",
                                          bvm_env=[f"BRIDGEVM_PREBUILT_PROBE={other}", "BRIDGEVM_GUEST_RTC_EPOCH=0",
                                                   "BRIDGEVM_NVME_UNLOCKED_IO=1"])
@@ -906,7 +906,7 @@ class VmBenchContract(unittest.TestCase):
         runtime = (ROOT / "crates/bridgevm-hvf/examples/hvf_gic_boot_probe/probe_runtime.rs").read_text()
         printed = runtime.find(f'println!("{GUEST_OFF}");')
         self.assertGreater(printed, 0)
-        self.assertLess(printed, runtime.index("persist_and_report_stop!("))
+        self.assertLess(printed, runtime.index("persist_and_report_stop("))
         with tempfile.TemporaryDirectory() as scratch:
             engine = vm_bench.BridgeVM(None, Path("disk.raw"), Path("vars.fd"))
             engine.log, engine.offset, engine.pending = Path(scratch) / "run.log", 0, ""

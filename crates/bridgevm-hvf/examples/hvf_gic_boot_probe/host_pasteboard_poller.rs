@@ -1,6 +1,7 @@
 //! Pasteboard observation and self-write suppression without native API access.
 
 use super::{host_files, host_image, HostClip, PasteboardBackend};
+use crate::agent_console::share_sync::composed;
 use std::path::PathBuf;
 
 /// Ticks to keep reading a pasteboard that a new changeCount showed empty: a
@@ -124,7 +125,8 @@ impl Poller {
         }
         let changed = self.last_count != -1 && new_count;
         self.last_count = count;
-        let text = backend.get_string().filter(|text| !text.is_empty());
+        // Composed (NFC): Windows shows the decomposed Korean of a Finder name or a PDF as loose jamo.
+        let text = backend.get_string().filter(|text| !text.is_empty()).map(|text| composed(&text).into_owned());
         // A Finder copy: its files, with its names as text. Our own set_files is no copy.
         let urls = if self.files { backend.get_files() } else { Vec::new() };
         let files = if urls.is_empty() || urls == self.own_files { None } else { host_files(&urls) };
@@ -136,7 +138,7 @@ impl Poller {
         };
         // Rich text rides with its text, never with an image (which keeps its own path).
         let html = if self.html && text.is_some() && image.is_none() && files.is_none() {
-            backend.get_html().filter(|html| !html.trim().is_empty())
+            backend.get_html().filter(|html| !html.trim().is_empty()).map(|html| composed(&html).into_owned())
         } else {
             None
         };

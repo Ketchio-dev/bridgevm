@@ -74,7 +74,7 @@ final class HvfEngineSession: ObservableObject {
     var ownedStartNow: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     let workAdmissionGate = HvfRuntimeWorkAdmissionGate()
     /// Keyboard and mouse are basic (input.ctl only) until an agent restart or guest reset (HvfSessionInputDriver);
-    /// the display says so (HvfInputStoppedStrip).
+    /// the display says so (HvfDisplayNoticeStrips) until the user closes the notice, which clears this.
     @Published var inputStopped = false
     let sleepPreventionID = UUID()
     var sleepPrevention = ControlAppPower.shared

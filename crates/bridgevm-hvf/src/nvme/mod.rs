@@ -27,7 +27,6 @@ mod punch_order;
 mod queue;
 mod registers;
 mod snapshot;
-mod trace;
 mod unlocked_io;
 
 #[cfg(test)]
@@ -39,8 +38,8 @@ pub use dataset_management::dsm_record;
 pub(crate) use dataset_management::{fs_block_size, punch_hole};
 pub(crate) use disc::*;
 pub(crate) use disk::*;
-pub(crate) use disk_full::host_failure;
 pub use disk_full::DiskFull;
+pub(crate) use disk_full::{host_failure, transfer_failure};
 pub use flush_mode::host_sync_label;
 pub(crate) use flush_worker::FlushWorker;
 pub use flush_worker::FLUSH_DONE_HOOK;
@@ -52,5 +51,4 @@ pub use protocol::*;
 pub(crate) use prp::*;
 pub use queue::*;
 pub use registers::*;
-pub use trace::*;
 pub use unlocked_io::NvmeIo;

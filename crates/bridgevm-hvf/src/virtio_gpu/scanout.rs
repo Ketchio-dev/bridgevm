@@ -67,23 +67,30 @@ fn publishes_direct(blob: &BlobScanout, width: u32, height: u32) -> bool {
     blob.mapping.is_some() && blob.width >= width && blob.height >= height
 }
 
+/// The mapping of `blob`, which SET_SCANOUT_BLOB checked holds the whole frame.
+fn host_blob_pixels(blob: &BlobScanout) -> Option<&[u8]> {
+    // SAFETY: the mapping stays valid while it is in `scanout_mappings`; a
+    // device reset waits for an unlocked copy's read (unlocked_copy.rs).
+    blob.mapping
+        .map(|mapping| unsafe { std::slice::from_raw_parts(mapping.ptr, mapping.len) })
+}
+
 /// Copy `rect` (within `width` x `frame height`) of the mapped `blob` into an
 /// XRGB8888 `frame` that is `width` pixels wide.
 fn copy_host_blob_rect(blob: &BlobScanout, frame: &mut [u8], width: u32, rect: Rect) {
-    let Some(mapping) = blob.mapping else {
+    let Some(pixels) = host_blob_pixels(blob) else {
         return;
     };
-    // SAFETY: the mapping stays valid while it is in `scanout_mappings`; a
-    // device reset waits for an unlocked copy's read (unlocked_copy.rs).
-    let pixels = unsafe { std::slice::from_raw_parts(mapping.ptr, mapping.len) };
     let x_end = rect.x.saturating_add(rect.width).min(blob.width);
     let y_end = rect.y.saturating_add(rect.height).min(blob.height);
     composite_host_blob_to_scanout(pixels, frame, width, blob, rect, x_end, y_end);
 }
 
 /// Publish `changed` of the mapped `blob`, which covers the `width` x
-/// `height` display, into the display file. Returns what was written: the
-/// file can need the whole frame (its newest frame is another writer's).
+/// `height` display, into the display file. Windows flushes the whole screen
+/// whatever it drew, so only the rows that differ are written. Returns what was
+/// written: the file can need the whole frame (its newest frame is another
+/// writer's).
 pub(crate) fn write_blob_flush(
     sink: &mut FbSink,
     blob: &BlobScanout,
@@ -92,7 +99,15 @@ pub(crate) fn write_blob_flush(
     changed: Rect,
 ) -> Rect {
     let fill = |frame: &mut [u8], region| copy_host_blob_rect(blob, frame, width, region);
-    sink.write_damage_with(width, height, width * 4, DRM_FORMAT_XRGB8888, changed, fill)
+    let shows = |frame_row: &[u8], y| {
+        let at = blob.offset as usize + y as usize * blob.stride as usize;
+        host_blob_pixels(blob).is_some_and(|pixels| {
+            row_shows(&pixels[at..at + frame_row.len()], frame_row, blob.format)
+        })
+    };
+    let stride = width * 4;
+    let fourcc = DRM_FORMAT_XRGB8888;
+    sink.write_damage_with(width, height, stride, fourcc, changed, shows, fill)
         .unwrap_or(changed)
 }
 

@@ -86,8 +86,7 @@ impl AgentConsoleHarness {
 
     /// A restarted agent has no link watch: ask again if this harness had asked.
     pub(super) fn resume_link_watch(&mut self) {
-        let watch = |req: &ServiceReq| matches!(req, ServiceReq::Ctl(c) if c == WATCH_VERB);
-        if self.link_watch && !self.queue.iter().any(watch) {
+        if self.link_watch && !self.ctl_queued(WATCH_VERB) {
             self.queue.push_back(ServiceReq::Ctl(WATCH_VERB.to_owned()));
         }
     }

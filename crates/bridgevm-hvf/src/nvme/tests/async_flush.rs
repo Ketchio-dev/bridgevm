@@ -1,5 +1,5 @@
 //! FLUSH on the worker thread (flush_worker.rs): the command completes only
-//! after its sync, holds its completion slot meanwhile, and admin commands and
+//! after its sync, holds its completion slot meanwhile, and queue deletion and
 //! resets wait for it.
 
 use super::super::flush_mode::{self, SyncKind};

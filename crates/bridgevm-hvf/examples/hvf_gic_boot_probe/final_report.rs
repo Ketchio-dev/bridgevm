@@ -1,5 +1,107 @@
-/// Prints the end-of-run 3D presentation churn health summary.
-pub(crate) fn print_present_health(platform: &bridgevm_hvf::platform_virt::VirtPlatform) {
+//! The end of a run: its media saved, then the report that says why it
+//! stopped. scripts/live-gates/hvf_terminal_report.py and the app bind to the
+//! banner, the stop line right after it and the counted serial tail.
+
+use crate::*;
+use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
+
+/// vCPU0's thread, after every vCPU and device thread stopped.
+pub(crate) fn persist_and_report_stop(
+    platform: &Mutex<VirtPlatform>,
+    media: &VirtBootMediaConfig,
+    media_lease: &mut RuntimeLease,
+    guest_ram: &MappedRam,
+    (vcpu, exits): (HvVcpuT, u64),
+    stop_reason: &str,
+    scripted_input: &[ScriptedInput],
+) {
+    let mut guard = platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let platform = &mut *guard;
+    let serial = platform.uart_output().to_vec();
+    let host_media = persist_stop_media(platform, media, media_lease);
+    if let Ok(path) = std::env::var("BRIDGEVM_BOOT_PROBE_SERIAL_OUT") {
+        write_named_bytes(&path, &serial, "serial log written");
+    }
+
+    print_vcpu_registers(0, vcpu, exits);
+    println!("=== EDK2 boot probe (with Apple hv_gic) ===");
+    println!("stop: {stop_reason}");
+    for record in &host_media { println!("{record}"); }
+    print_tpm_stats(platform);
+    println!("{}", bridgevm_hvf::nvme::dsm_record());
+    print_gpu_stats(platform);
+    for script in scripted_input {
+        script.print_summary();
+    }
+    if let Some(stats) = platform.virtio_net_nat_stats() {
+        print_net_nat_stats(stats);
+    }
+    if let Some(stats) = platform.virtio_console_stats() {
+        println!(
+            "virtio-console stats: status={:#x} driver_features={:#x} interrupt_status={:#x} \
+             port1(ready={} guest_open={} host_open={}) agent_confirmed={} \
+             pending_control={} host_to_guest_len={} host_inbound_len={}",
+            stats.status,
+            stats.driver_features,
+            stats.interrupt_status,
+            stats.port1_ready,
+            stats.port1_guest_open,
+            stats.port1_host_open,
+            stats.agent_connected_confirmed,
+            stats.pending_control,
+            stats.host_to_guest_len,
+            stats.host_inbound_len,
+        );
+    }
+    let ramfb = platform.ramfb_config();
+    ramfb_dump::print_and_dump(ramfb_dump::capture(
+        platform.virtio_gpu_scanout(),
+        ramfb,
+        guest_ram,
+    ));
+    // Each serial line after `| `: the guest cannot print a host record here.
+    let rendered = crate::guest_text::guest_lines(&String::from_utf8_lossy(&serial));
+    println!("serial raw bytes: {} output bytes: {}", serial.len(), rendered.len());
+    println!("--- serial (tail) ---\n{rendered}\n--- end ---");
+}
+
+fn print_tpm_stats(platform: &VirtPlatform) {
+    if let Some(stats) = platform.tpm_tis_stats() {
+        println!(
+            "TPM2 TIS command summary: commands={} success={} errors={} backend_failures={} malformed_commands={} malformed_responses={} last_command={:#010x} clear={} startup={} self_test={} get_capability={} pcr_read={} pcr_extend={} start_auth_session={} create_primary={} read_public={} nv_read_public={} get_random={} other={}",
+            stats.commands,
+            stats.successful_responses,
+            stats.error_responses,
+            stats.backend_failures,
+            stats.malformed_commands,
+            stats.malformed_responses,
+            stats.last_command_code.unwrap_or_default(),
+            stats.clear_commands,
+            stats.startup_commands,
+            stats.self_test_commands,
+            stats.get_capability_commands,
+            stats.pcr_read_commands,
+            stats.pcr_extend_commands,
+            stats.start_auth_session_commands,
+            stats.create_primary_commands,
+            stats.read_public_commands,
+            stats.nv_read_public_commands,
+            stats.get_random_commands,
+            stats.other_commands,
+        );
+    }
+    if let Some(stats) = platform.tpm_ppi_stats() {
+        println!(
+            "TPM PPI shared-memory summary: reads={} writes={} rejected_accesses={} memory_overwrite_requested={}",
+            stats.reads,
+            stats.writes,
+            stats.rejected_accesses,
+            platform.tpm_memory_overwrite_requested(),
+        );
+    }
+}
+
+fn print_gpu_stats(platform: &VirtPlatform) {
     let Some(stats) = platform.virtio_gpu_stats() else {
         return;
     };
@@ -12,107 +114,11 @@ pub(crate) fn print_present_health(platform: &bridgevm_hvf::platform_virt::VirtP
     }
     // Counts only legacy 3D resources. Guests using blob scanouts can show every frame and still
     // report zero here; whether frames were published is in the display file's sequence.
-    let create3d = stats.resource_create_3d_count;
-    let flush = stats.scanout_3d_flushes;
-    if flush == 0 {
-        println!(
-            "present health create3d={create3d} flush={flush} ratio=n/a healthy=false threshold=0.10 (blob scanouts not counted)"
-        );
-        return;
-    }
-    let ratio = create3d as f64 / flush as f64;
+    let (create3d, flush) = (stats.resource_create_3d_count, stats.scanout_3d_flushes);
+    let ratio = (flush > 0).then(|| create3d as f64 / flush as f64);
     println!(
-        "present health create3d={create3d} flush={flush} ratio={ratio:.4} healthy={} threshold=0.10 (blob scanouts not counted)",
-        ratio <= 0.10
+        "present health create3d={create3d} flush={flush} ratio={} healthy={} threshold=0.10 (blob scanouts not counted)",
+        ratio.map_or("n/a".into(), |ratio| format!("{ratio:.4}")),
+        ratio.is_some_and(|ratio| ratio <= 0.10)
     );
 }
-macro_rules! persist_and_report_stop {
-    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $stop_reason:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $secondary_stop:ident, $unimpl:ident, $scripted_input:ident $(,)?) => {{
-        let mut platform_guard = $platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let $platform = &mut *platform_guard;
-        let serial = $platform.uart_output().to_vec();
-        let host_media = persist_stop_media($platform, &$media, &mut $media_lease);
-        maybe_write_file("BRIDGEVM_BOOT_PROBE_SERIAL_OUT", &serial, "serial log");
-
-        print_vcpu_registers(0, $vcpu, $exits);
-        println!("=== EDK2 boot probe (with Apple hv_gic) ===");
-        println!("stop: {}", $stop_reason);
-        for record in &host_media { println!("{record}"); }
-        println!(
-            "exits: {} (vtimer {}, psci {}, surplus-canceled {}), last PC: {:#x}", $exits, $vtimer_exits, $psci_calls, $surplus_canceled_exits, $last_pc
-        );
-        $boot_timer.print_summary($boot_timer_elapsed, $exits, &$secondary_stop.exit_counts);
-        println!("unmodelled MMIO touched: {:?}", $unimpl);
-        if let Some(stats) = $platform.tpm_tis_stats() {
-            println!(
-                "TPM2 TIS command summary: commands={} success={} errors={} backend_failures={} malformed_commands={} malformed_responses={} last_command={:#010x} clear={} startup={} self_test={} get_capability={} pcr_read={} pcr_extend={} start_auth_session={} create_primary={} read_public={} nv_read_public={} get_random={} other={}",
-                stats.commands,
-                stats.successful_responses,
-                stats.error_responses,
-                stats.backend_failures,
-                stats.malformed_commands,
-                stats.malformed_responses,
-                stats.last_command_code.unwrap_or_default(),
-                stats.clear_commands,
-                stats.startup_commands,
-                stats.self_test_commands,
-                stats.get_capability_commands,
-                stats.pcr_read_commands,
-                stats.pcr_extend_commands,
-                stats.start_auth_session_commands,
-                stats.create_primary_commands,
-                stats.read_public_commands,
-                stats.nv_read_public_commands,
-                stats.get_random_commands,
-                stats.other_commands,
-            );
-        }
-        if let Some(stats) = $platform.tpm_ppi_stats() {
-            println!(
-                "TPM PPI shared-memory summary: reads={} writes={} rejected_accesses={} memory_overwrite_requested={}",
-                stats.reads,
-                stats.writes,
-                stats.rejected_accesses,
-                $platform.tpm_memory_overwrite_requested(),
-            );
-        }
-        println!("{}", bridgevm_hvf::nvme::dsm_record());
-        final_report::print_present_health($platform);
-        for script in &$scripted_input {
-            script.print_summary();
-        }
-        if let Some(stats) = $platform.virtio_net_nat_stats() {
-            print_net_nat_stats(stats);
-        }
-        if let Some(stats) = $platform.virtio_console_stats() {
-            println!(
-                "virtio-console stats: status={:#x} driver_features={:#x} interrupt_status={:#x} \
-                 port1(ready={} guest_open={} host_open={}) agent_confirmed={} \
-                 pending_control={} host_to_guest_len={} host_inbound_len={}",
-                stats.status,
-                stats.driver_features,
-                stats.interrupt_status,
-                stats.port1_ready,
-                stats.port1_guest_open,
-                stats.port1_host_open,
-                stats.agent_connected_confirmed,
-                stats.pending_control,
-                stats.host_to_guest_len,
-                stats.host_inbound_len,
-            );
-        }
-        let ramfb_config = $platform.ramfb_config();
-        let virtio_gpu_scanout = $platform.virtio_gpu_scanout();
-        ramfb_dump::print_and_dump(ramfb_dump::capture(
-            virtio_gpu_scanout,
-            ramfb_config,
-            &$guest_ram,
-        ));
-        // Each serial line after `| `: the guest cannot print a host record here.
-        let rendered = crate::guest_text::guest_lines(&String::from_utf8_lossy(&serial));
-        println!("serial raw bytes: {} output bytes: {}", serial.len(), rendered.len());
-        println!("--- serial (tail) ---\n{rendered}\n--- end ---");
-    }};
-}
-
-pub(crate) use persist_and_report_stop;

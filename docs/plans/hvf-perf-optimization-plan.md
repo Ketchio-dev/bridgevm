@@ -42,8 +42,6 @@ bridgevm-hvf` must stay green at every stage boundary.
   correctness, security, capability, memory, CPU, latency-tail or throughput
   regression elsewhere. If it does not, retain the failed measurement and
   remove the optimization instead of changing the metric after the fact.
-- **Never measure with `BRIDGEVM_SMP_TRACE=1`** — its try_lock + 1ms-sleep loop
-  (`examples/hvf_gic_boot_probe.rs` ~L460-497) fabricates lock latency.
 - Measure before and after with [`scripts/perf/vm_bench.py`](../../scripts/perf/vm_bench.py):
   `vm_bench.py run --engine bridgevm|qemu --disk RAW --vars FD --out DIR` boots
   one APFS clone (boot 1 is a warm-up) and records boot time to the resident
@@ -64,10 +62,6 @@ bridgevm-hvf` must stay green at every stage boundary.
   Both describe BVFB samples, not onscreen presentation. Interpret them with
   the skipped and unreadable counts; a short observed hold may just mean
   poor coverage.
-- The installed-boot wrapper exposes the probe's boot timer as `--boot-timer`,
-  `--boot-timer-ramfb-ms`, `--boot-timer-desktop-agent`, and the legacy
-  `--boot-timer-desktop-checksum64`, so a single boot can be timed without
-  manually exporting probe env vars.
 - **Re-sign after every probe rebuild** (`codesign --sign - --entitlements
   apps/macos/HvfRunner.entitlements --force <bin>`) or `hv_vm_create` returns
   0xfae94007 — looks like breakage, isn't.
@@ -75,15 +69,8 @@ bridgevm-hvf` must stay green at every stage boundary.
   debug speed land on the wrong screen — prefer serial-marker-triggered inputs.
 
 ## PERF track
-- **Stage 0 — boot-timing harness** (enabler): implemented in
-  `hvf_gic_boot_probe` behind `BRIDGEVM_BOOT_TIMER=1`. It emits UART milestone
-  timestamps using incremental serial scans, samples ramfb/virtio-gpu
-  `checksum64` at `BRIDGEVM_BOOT_TIMER_RAMFB_MS` intervals, reports
-  `desktop_reached` when the requested agent oracle connects or the optional
-  exact `BRIDGEVM_BOOT_TIMER_DESKTOP_CHECKSUM64` matches, and
-  prints exits/sec per vCPU at shutdown. The installed-boot wrapper supplies the
-  separate clean-shutdown gate described above. Keep the probe instrumentation
-  SMALL (a prior profiling attempt wedged the probe).
+- **Stage 0 — boot timing**: the probe's `BVAGENT READY ... t=MS` line gives the
+  milliseconds from the VM's start to the Windows agent's logon.
 - **Stage 1 — release build** (biggest low-risk candidate): implemented. Root
   `Cargo.toml` `[profile.release]`
   has opt-level=3, lto="thin", **codegen-units=1**, **overflow-checks=true**,
@@ -307,9 +294,7 @@ bridgevm-hvf` must stay green at every stage boundary.
   names into the sync engine, and stores only file stat data in its scratch
   listing map; shared-folder PUT replies avoid cloning file metadata on chunk
   ACKs and terminal `PUTOK`/`ERR` responses.
-  RAMFB snapshots now fill the retained frame buffer directly,
-  BOOT_TIMER virtio-gpu samples summarize
-  borrowed scanout bytes instead of cloning the full framebuffer, and opt-in
+  RAMFB snapshots now fill the retained frame buffer directly, and opt-in
   RAMFB/input checkpoints defer virtio-gpu scanout access until an actual
   checkpoint is emitted, then summarize and write borrowed bytes instead of
   cloning the full framebuffer. Virtio-gpu blob scanout metadata now uses a
@@ -325,8 +310,7 @@ bridgevm-hvf` must stay green at every stage boundary.
   known live DMA hot paths.
 - **Stage 4 — tighten the single platform lock** (attacks the smp=2 regression;
   order 4a,4d,4b,4c): 4a atomic pending-work gate on the secondary pre-run drain
-  is implemented in `hvf_gic_boot_probe`
-  (`BRIDGEVM_DRAIN_GATE=0` kill switch) — idle secondaries taking the global lock
+  is implemented in `hvf_gic_boot_probe` — idle secondaries taking the global lock
   per timer/WFI exit is the likeliest cause of smp=2 being slower; 4b
   `hv_gic_send_msi` delivery is now outside the platform lock while level SPI
   remains inside; the pending IRQ queue `mem::take` capacity loss is fixed, and
@@ -398,9 +382,9 @@ bridgevm-hvf` must stay green at every stage boundary.
    Windows NVMe-boot/input evidences — DRIVER_PNP_WATCHDOG class). Env-gate, last,
    stop rule, heaviest live matrix.
 2. Wall-clock-calibrated automation drift on faster builds — use serial-marker
-   triggers + Stage 0 milestones as ground truth.
+   triggers as ground truth.
 3. Silent traps: forgetting `overflow-checks=true`; the unsigned-binary
-   0xfae94007 after rebuild; measuring with `BRIDGEVM_SMP_TRACE=1`.
+   0xfae94007 after rebuild.
 
 _Derived from a 4-survey + synthesis workflow (build profile, per-MMIO-exit
 overhead, SMP lock contention, policy knobs), 2026-07-05._

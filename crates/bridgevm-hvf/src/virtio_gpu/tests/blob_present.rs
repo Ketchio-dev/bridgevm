@@ -370,6 +370,61 @@ fn a_blob_that_replaces_another_kind_of_scanout_is_published_whole() {
 }
 
 #[test]
+fn a_whole_screen_flush_publishes_only_the_rows_that_changed() {
+    for format in BLOB_FORMATS {
+        let Guest {
+            mut dev,
+            mut mem,
+            mut buffers,
+            backend: _backend,
+        } = guest_with_blobs(&[60, 61]);
+        let path = fb_path();
+        dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+        let mut want = draw_format(&mut buffers[0], format, 0x10);
+        draw_format(&mut buffers[1], format, 0x10);
+        let mut flip = |dev: &mut VirtioPciGpu, id| {
+            bind(dev, &mut mem, id, H, format);
+            command(dev, &mut mem, &flush_req(id, rect(0, 0, W, H)));
+            let file = std::fs::read(&path).unwrap();
+            let sequence = u64::from_le_bytes(file[24..32].try_into().unwrap());
+            let row = |at: usize| u16::from_le_bytes(file[at..at + 2].try_into().unwrap());
+            let rows = (row(DAMAGE_RECT_OFFSET + 2), row(DAMAGE_RECT_OFFSET + 6));
+            (sequence, rows, file)
+        };
+        let (sequence, rows, first) = flip(&mut dev, 60);
+        assert_eq!((sequence, rows), (2, (0, H as u16)), "the first frame");
+        // The next buffer holds the same picture: the file stays as it is, and
+        // the display still belongs to the device, not to ramfb.
+        let shown = |dev: &VirtioPciGpu| {
+            let sink = dev.gpu.fb_sink.as_ref().unwrap();
+            let newest = sink.lock_shared().newest;
+            newest.unwrap().1
+        };
+        let before = shown(&dev);
+        assert!(flip(&mut dev, 61).2 == first, "format {format}: rewritten");
+        assert!(shown(&dev) > before);
+        // One pixel of the middle row (the bottom goes in blocks), then the
+        // first and the last rows.
+        let mut other = vec![0; SIZE];
+        let next = draw_format(&mut other, format, 0x90);
+        for (id, changed, rows) in [
+            (60, vec![(STRIDE + 8) as usize], (1, 2)),
+            (61, vec![(STRIDE + 8) as usize, 0, SIZE - 4], (0, 3)),
+        ] {
+            for at in changed {
+                buffers[id as usize - 60][at..at + 4].copy_from_slice(&other[at..at + 4]);
+                want[at..at + 4].copy_from_slice(&next[at..at + 4]);
+            }
+            let (_, damage, file) = flip(&mut dev, id);
+            assert_eq!(damage, rows, "format {format}");
+            assert_eq!(file[64..64 + SIZE], want);
+            assert_eq!(dev.scanout().unwrap().bytes, want, "a screen capture");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn flipping_between_two_blobs_and_back_maps_each_once() {
     let Guest {
         mut dev,

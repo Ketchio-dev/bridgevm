@@ -38,16 +38,3 @@ final class HvfBootFailureNotice: ObservableObject {
         if dismissed { dismissed = false }
     }
 }
-
-struct HvfBootFailureNoticeView: View {
-    @ObservedObject var notice: HvfBootFailureNotice
-
-    var body: some View {
-        if let text = notice.text, !notice.dismissed {
-            HvfNoticeStrip(identifier: "bridgevm.runtime.boot-failure", title: "startup problem notice",
-                           announcement: text, dismiss: { notice.dismiss() }) {
-                Text(text)
-            }
-        }
-    }
-}

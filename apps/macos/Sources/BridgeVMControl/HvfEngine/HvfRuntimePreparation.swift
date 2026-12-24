@@ -11,7 +11,7 @@ enum HvfRuntimePreparation {
             withIntermediateDirectories: true
         )
         // run.log is removed too: the wrapper recreates it, and a stale log
-        // would otherwise replay old BVAGENT/BOOT_TIMER lines into this
+        // would otherwise replay old BVAGENT lines into this
         // session (false attach, false 3D-injection confirmation).
         // ramfb/ (the helper's boot screenshots, about 7 MB a frame, three or more
         // each boot) and the 3D command trace are written anew by every run and were

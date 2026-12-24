@@ -420,8 +420,7 @@ try {
     # each folder by name instead, so there the rows are compared sorted. Names that sort apart
     # by culture and by code point, hidden and system files, an empty folder, a large PUT's
     # temporary (never listed) and look-alikes (listed), a long path on Windows, and a junction
-    # (Windows) or a folder link (elsewhere), which is listed but not entered. A folder neither
-    # can list fails both.
+    # (Windows) or a folder link (elsewhere), which is listed but not entered.
     $walkRoot = Join-Path ([IO.Path]::GetTempPath()) ('bv-walk-' + [Guid]::NewGuid().ToString('N'))
     $windows = [IO.Path]::DirectorySeparatorChar -eq '\'
     try {
@@ -495,19 +494,19 @@ try {
 
         $locked = Join-Path $walkRoot 'A/locked'
         [void][IO.Directory]::CreateDirectory($locked)
+        [IO.File]::WriteAllBytes((Join-Path $locked 'inside.txt'), [byte[]](1))
         $deny = if ($windows) { { icacls $locked /deny '*S-1-1-0:(RD)' | Out-Null } } else { { chmod 000 $locked } }
         $allow = if ($windows) { { icacls $locked /remove:d '*S-1-1-0' | Out-Null } } else { { chmod 755 $locked } }
         & $deny
-        try {
-            $failed = foreach ($ready in @($true, $false)) {
-                $script:BvShareWatchReady = $ready
-                try { [void](& $listShare $listRoot); 'listed' } catch { 'failed' }
-            }
-        } finally { & $allow; $script:BvShareWatchReady = $true }
+        try { $partial = [string](& $listShare $listRoot) } finally { & $allow }
         # (root lists any folder off Windows)
         if ($windows -or (& id -u) -ne '0') {
-            Assert (($failed -join ',') -ceq 'failed,failed') "a folder that cannot be listed fails both: $($failed -join ',')"
+            # One folder Windows cannot read used to fail the whole listing, which paused the share.
+            Assert ($partial -cmatch '(?m)^A[\\/]locked\|1\|1\|' -and $partial -cnotmatch 'inside\.txt') 'an unreadable folder is listed as not entered'
+            Assert ($partial -cmatch '(?m)^Z[\\/]deep[\\/]er[\\/]9\.txt\|1\|0\|') 'the folders around an unreadable one are listed'
         }
+        $missing = try { [void](& $listShare ($listRoot + 'none' + [IO.Path]::DirectorySeparatorChar)); 'listed' } catch { 'failed' }
+        Assert ($missing -ceq 'failed') 'a missing shared folder fails the listing'
         $cases++
     } finally {
         $script:BvShareWatchReady = $true

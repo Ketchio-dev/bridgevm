@@ -136,25 +136,3 @@ final class HvfClipboardImageNotice: ObservableObject {
         return bytes == 1 ? "1 byte" : "\(bytes) bytes"
     }
 }
-
-struct HvfClipboardImageNoticeView: View {
-    @ObservedObject var notice: HvfClipboardImageNotice
-
-    var body: some View {
-        if let shown = notice.displayed {
-            VStack(alignment: .leading, spacing: 4) {
-                Label {
-                    Text(shown.text)
-                } icon: {
-                    Image(systemName: shown.symbol).foregroundStyle(.orange)
-                }
-                .font(.callout)
-                Text(shown.help)
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .textSelection(.enabled)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("bridgevm.runtime.clipboard.image.notice")
-        }
-    }
-}

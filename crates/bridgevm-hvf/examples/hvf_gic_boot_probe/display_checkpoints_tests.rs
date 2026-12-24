@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::DisplayCheckpoints;
 use crate::ramfb_dump;
-use crate::{BootTimer, RamfbSampleLoop, VirtPlatform};
+use crate::{RamfbSampleLoop, VirtPlatform};
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::ramfb::{RamfbConfig, DRM_FORMAT_XRGB8888};
@@ -48,17 +48,14 @@ fn frame_config() -> RamfbConfig {
 }
 
 #[test]
-fn due_samples_and_the_boot_timer_read_the_frame_after_the_lock_is_released() {
+fn due_samples_read_the_frame_after_the_lock_is_released() {
     let platform = Mutex::new(VirtPlatform::new(VirtFdtConfig::default()));
     let mut samples = RamfbSampleLoop::parse("1,2");
-    let mut boot_timer = BootTimer::new(true, Instant::now(), Duration::from_secs(1), None, vec![]);
     std::thread::sleep(Duration::from_millis(3));
 
     let mut guard = platform.lock().unwrap();
-    let mut checkpoints =
-        DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples, &mut boot_timer, 7, 0);
+    let mut checkpoints = DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples);
     assert_eq!(checkpoints.labels, ["ramfb-sample-1ms", "ramfb-sample-2ms"]);
-    assert!(checkpoints.boot.samples_display());
     // This platform has no ramfb; give the pass a programmed frame to read.
     checkpoints.frame.ramfb = Some(frame_config());
 
@@ -70,27 +67,19 @@ fn due_samples_and_the_boot_timer_read_the_frame_after_the_lock_is_released() {
         platform: &platform,
         events: &events,
     };
-    checkpoints.emit_after(guard, &mut boot_timer, &ram, |label, gpu, config, mem| {
+    checkpoints.emit_after(guard, &ram, |label, gpu, config, mem| {
         assert!(platform.try_lock().is_ok(), "{label} dumped under the lock");
         events.borrow_mut().push(label.to_owned());
         ramfb_dump::print_checkpoint(label, gpu, config, mem);
     });
-    // Each sample reads the frame in turn; the boot timer's summary comes last.
     assert_eq!(
         events.into_inner(),
-        [
-            "ramfb-sample-1ms",
-            "read",
-            "ramfb-sample-2ms",
-            "read",
-            "read"
-        ]
+        ["ramfb-sample-1ms", "read", "ramfb-sample-2ms", "read"]
     );
 
     // Taken once: the next pass has nothing due and copies nothing.
     let mut guard = platform.lock().unwrap();
-    let next =
-        DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples, &mut boot_timer, 8, 0);
-    assert!(next.labels.is_empty() && !next.boot.samples_display());
+    let next = DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples);
+    assert!(next.labels.is_empty());
     assert!(next.frame.ramfb.is_none() && next.frame.gpu.is_none());
 }
