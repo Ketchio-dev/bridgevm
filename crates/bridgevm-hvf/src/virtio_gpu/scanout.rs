@@ -395,29 +395,33 @@ impl VirtioGpu {
                     .zip(self.three_d.local_3d_backing(resource_id))
                     .map(|(info, backing)| {
                         let started = Instant::now();
-                        let copied = composite_local_3d_to_scanout(
+                        let view = self
+                            .last_set_scanout_rect
+                            .unwrap_or_else(|| full_rect(info.width, info.height));
+                        let damage = composite_local_3d_to_scanout(
                             mem,
                             backing,
                             info,
                             &mut self.scanout,
                             self.width,
                             self.height,
+                            view,
                             rect,
                             &mut self.blob_row_scratch,
                         );
-                        (copied, started.elapsed())
+                        (damage, started.elapsed())
                     });
-                if let Some((readback_ok, elapsed)) = local_readback {
+                if let Some((damage, elapsed)) = local_readback {
                     self.scanout_readback_attempt_count =
                         self.scanout_readback_attempt_count.saturating_add(1);
                     let duration_ns = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
                     self.scanout_readback_nanoseconds = self
                         .scanout_readback_nanoseconds
                         .saturating_add(duration_ns);
-                    if readback_ok {
+                    if let Some(damage) = damage {
                         self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
-                        let bytes = u64::from(rect.width)
-                            .saturating_mul(u64::from(rect.height))
+                        let bytes = u64::from(damage.width)
+                            .saturating_mul(u64::from(damage.height))
                             .saturating_mul(4);
                         self.scanout_readback_bytes =
                             self.scanout_readback_bytes.saturating_add(bytes);
@@ -426,11 +430,11 @@ impl VirtioGpu {
                             let _ = write!(
                                 fields,
                                 ",\"resource_id\":{resource_id},\"width\":{},\"height\":{},\"bytes\":{bytes},\"duration_ns\":{duration_ns},\"count\":{count}",
-                                rect.width, rect.height
+                                damage.width, damage.height
                             );
                         });
+                        self.publish_scanout_fb_damage(damage);
                     }
-                    self.publish_scanout_fb();
                     response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
                     return;
                 }
