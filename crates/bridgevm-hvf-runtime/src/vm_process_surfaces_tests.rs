@@ -217,7 +217,6 @@ fn a_linux_guest_gets_venus_without_the_direct3d_parts() {
     surfaces.virtio_gpu_3d = Some(GpuSurface {
         device_id: Some("1050".to_string()),
         stack: VenusStack::prefix("/prefix".as_ref()),
-        trace_jsonl: None,
     });
     assert!(values(&surfaces, "BRIDGEVM_LINUX_VENUS").is_empty());
     assert_eq!(values(&surfaces, "NPT_BACKEND"), ["dxmt"]);
