@@ -71,7 +71,6 @@ impl XhciController {
         if !self.capture_hid_input_context(mem, input_context, DCI3)
             && !block_set_address_request
             && self.slot1_dci3_dequeue != 0
-            && self.slot1_dci3_ring_base != 0
         {
             self.write_output_dequeue(mem, DCI3);
         }

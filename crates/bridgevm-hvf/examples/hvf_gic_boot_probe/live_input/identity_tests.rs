@@ -43,7 +43,7 @@ fn controller(path: &Path) -> LiveInputController {
         source: Some(InputControlFile::from_path(path.to_owned())),
         offset: 0,
         lines: Default::default(),
-        power_scanned_to: 0,
+        host_scanned_to: 0,
         order: Default::default(),
         pending: Default::default(),
         accepted_pointer_moves: 0,

@@ -47,7 +47,7 @@ impl XhciController {
             EP0 => self.process_ep0_doorbell(mem),
             DCI3 => {
                 self.restart_hid(mem, DCI3);
-                self.process_dci3_interrupt_in_transfer_after_doorbell(mem)
+                self.process_queued_dci3_input(mem)
             }
             DCI5 => {
                 self.restart_hid(mem, DCI5);
