@@ -444,8 +444,12 @@ final class FBLayerView: HvfFramebufferTextInput {
         guard let session, hasGuestSize,
               session.sendPointerScroll(HvfScrollAccumulator.Delta(event), location: point(event),
                                         viewSize: bounds.size, imageSize: guestSize, crop: crop,
-                                        modifiers: guestModifiers(event)) else { return }
+    /// The guest modifiers of the scroll under the fingers; its momentum keeps them, whatever is pressed meanwhile.
+    private var scrollModifiers = ""
+
+                                        modifiers: scrollModifiers) else { return }
         // The scroll moved the guest pointer to its own position; an older coalesced move must not follow.
+        if event.momentumPhase.isEmpty { scrollModifiers = guestModifiers(event) }
         pointerMoves.reset()
     }
 

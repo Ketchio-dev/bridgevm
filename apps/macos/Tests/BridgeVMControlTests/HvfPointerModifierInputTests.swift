@@ -138,6 +138,17 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// A flick, then ⌘C while the page still coasts: the coasting must not become Ctrl+wheel and zoom the page.
+    func testCommandPressedWhileAScrollCoastsDoesNotZoom() throws {
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS"]) { view, session, fixture in
+            view.scrollWheel(with: PointerEvent(wheel: 24_000, precise: true))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 24_000, precise: true, momentum: true))
+            XCTAssertEqual(try deliver(fixture, session).filter { $0.hasSuffix(":c") }, [])
+            view.scrollWheel(with: PointerEvent(.command, wheel: 24_000, precise: true))
+            XCTAssertEqual(try deliver(fixture, session).last?.hasSuffix(":c"), true, "a new scroll with Command does zoom")
+        }
+    }
+
     func testCtrlScrollCarriesCtrlAsUnitsOrNotches() throws {
         try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS"]) { view, session, fixture in
             view.scrollWheel(with: PointerEvent(.command))
