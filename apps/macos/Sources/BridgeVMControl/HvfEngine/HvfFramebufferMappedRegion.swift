@@ -3,10 +3,12 @@ import Darwin
 
 /// Opens the mapping as one owned region and compares descriptors without a path race.
 enum HvfFramebufferMappedRegion {
-    static func open(_ path: String) -> (descriptor: Int32, pointer: UnsafeMutableRawPointer, length: Int)? {
+    static func open(_ path: String, growing original: HvfFramebufferMapping? = nil)
+        -> (descriptor: Int32, pointer: UnsafeMutableRawPointer, length: Int)? {
         let descriptor = HvfFramebufferFileIdentity.open(path)
         guard descriptor >= 0 else { return nil }
         guard let length = HvfFramebufferFileIdentity.length(descriptor, matching: path), length >= 64,
+              original.map({ length > $0.length && $0.owns(descriptor) }) ?? true,
               let pointer = Darwin.mmap(nil, length, PROT_READ, MAP_SHARED, descriptor, 0),
               pointer != MAP_FAILED else {
             Darwin.close(descriptor)
