@@ -61,9 +61,14 @@ GROUPS = {
     "windows": {"windows": "List guest windows in front-to-back order. Titles may include sensitive or misleading text."},
     "input-info": {"input-capabilities": "Query Guest Tools input support without inserting input. Reported features are not proof of delivery or focus."},
     "input": {
-        "key": "Tap one lowercase Windows key or chord, e.g. enter or ctrl+a. Use bridgevm_text for characters.",
+        "key": ("Tap a lowercase named key (enter, left, f5) or shortcut (ctrl+a, ctrl+7, win+r). "
+                "For literal digits, letters or punctuation use bridgevm_text (text=\"7\", not key=\"7\"). "
+                "Use modifiers in win, ctrl, alt, shift order. No shift+a or ctrl+alt+delete. No down: or up: holds. "
+                "Check the app before retrying; never replay uncertain input."),
         "scroll": "Scroll vertically at guest coordinates 0..32767. Positive ticks scroll up, negative down.",
-        "text": "Type Unicode into the focused guest control, without clipboard. Never send secrets.",
+        "text": ("Send literal Unicode text, including a single digit like 7, to the focused guest control. "
+                 "Not physical keystrokes or shortcuts. confirmedCodepoints counts guest receipts, not visible text. "
+                 "Check Windows before retrying. No clipboard; never send secrets."),
         "pointer": "Move or click in guest desktop coordinates, 0..32767 per axis (not pixels).",
         "resize": "Request a Windows display mode in pixels and check the guest's reported result.",
     },
