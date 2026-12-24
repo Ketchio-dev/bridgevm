@@ -237,6 +237,14 @@ struct ViewerTests {
             let event = NSEvent(cgEvent: cg)!
             if down { viewer.keyDown(with: event) } else { viewer.keyUp(with: event) }
         }
+        // Return and keypad Enter overlap: releasing one must not lift the other.
+        physical(0x24, type: 40, down: true)
+        physical(0x4c, type: 40, down: true, flags: .maskNumericPad)
+        physical(0x24, type: 40, down: false)
+        physical(0x4c, type: 40, down: false, flags: .maskNumericPad)
+        let afterEnter = try String(contentsOf: ctl, encoding: .utf8)
+        precondition(afterEnter == afterMiddle + "KEY down:enter\nKEY down:keypadenter\nKEY up:enter\nKEY up:keypadenter\n",
+                     "Return + keypad Enter: \(afterEnter.dropFirst(afterMiddle.count))")
         let rightOption = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x40)
         physical(0x2b, type: 40, down: true, flags: .maskAlternate) // generic Option stays left Alt
         physical(0x32, type: 41, down: true, flags: [.maskShift, rightOption])
@@ -249,7 +257,7 @@ struct ViewerTests {
         physical(0x32, type: 41, down: true, flags: [.maskShift, rightOption])
         precondition(window.makeFirstResponder(nil))
         let afterKeys = try String(contentsOf: ctl, encoding: .utf8)
-        precondition(afterKeys == afterMiddle + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
+        precondition(afterKeys == afterEnter + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
                      "KEY down:rightalt\nKEY down:shift\nKEY down:isobackslash\n" +
                      "KEY up:isobackslash\nKEY up:rightalt\nKEY up:shift\nKEY down:isograve\nKEY up:isograve\n" +
                      "KEY down:shift\nKEY text-hex:60\nKEY text-hex:2f\nKEY down:rightalt\nKEY down:isobackslash\n" +

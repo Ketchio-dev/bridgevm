@@ -106,6 +106,8 @@ final class ViewerInput {
     }
 
     func key(_ code: UInt16, down: Bool) {
+        // Linux distinguishes KEY_KPENTER from KEY_ENTER; the shared chord map merges them.
+        if code == kVK_ANSI_KeypadEnter { hold("keypadenter", down: down); return }
         guard let name = HvfModifierChord.keyName(keyCode: code, charactersIgnoringModifiers: "", shift: false)
         else { return }
         if HvfModifierChord.named.contains(name) || name == HvfModifierChord.printScreen {

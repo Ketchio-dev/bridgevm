@@ -115,15 +115,15 @@ fn a_held_key_stays_in_the_report_until_its_up_line() {
 }
 
 #[test]
-fn linux_iso_keys_and_right_alt_reach_the_boot_keyboard() {
+fn linux_physical_keys_reach_the_boot_keyboard() {
     // Exercise both launcher modes without changing the environment of parallel tests.
     const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
     if !crate::env_flag(FLAG) {
-        for name in ["isobackslash", "isograve", "rightalt"] {
+        for name in ["isobackslash", "isograve", "rightalt", "keypadenter"] {
             assert!(key_actions::parse_command(&format!("down:{name}")).is_err());
         }
         let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "live_input::key_hold_tests::linux_iso_keys_and_right_alt_reach_the_boot_keyboard"])
+            .args(["--exact", "live_input::key_hold_tests::linux_physical_keys_reach_the_boot_keyboard"])
             .env(FLAG, "1").output().unwrap();
         assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"), "{child:?}");
         return;
@@ -141,6 +141,19 @@ fn linux_iso_keys_and_right_alt_reach_the_boot_keyboard() {
         (0x02, 0), (0, 0), (0, 0x35), (0, 0),
     ].into_iter().enumerate() {
         assert_eq!(read_bytes(&mem, buffer(i as u64), 8), [modifier, 0, usage, 0, 0, 0, 0, 0]);
+    }
+
+    // Return and keypad Enter hold distinct usages, even when pressed together.
+    let (mut platform, mut mem) = keyboard(4);
+    let mut input = controller();
+    for (i, (line, first, second)) in [
+        ("KEY down:enter", 0x28, 0),
+        ("KEY down:keypadenter", 0x28, 0x58),
+        ("KEY up:enter", 0x58, 0),
+        ("KEY up:keypadenter", 0, 0),
+    ].into_iter().enumerate() {
+        apply(&mut input, &mut platform, &mut mem, line);
+        assert_eq!(read_bytes(&mem, buffer(i as u64), 8), [0, 0, first, second, 0, 0, 0, 0], "{line}");
     }
 }
 
