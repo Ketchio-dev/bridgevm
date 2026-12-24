@@ -145,7 +145,7 @@ extension HvfEngineConfig {
 }
 
 extension View {
-    /// Why a setting was not saved, or what the save could not confirm.
+    /// One message with OK, such as why a setting was not saved.
     func settingAlert(_ title: String, _ message: Binding<String?>) -> some View {
         modifier(HvfSettingAlert(title: title, message: message))
     }

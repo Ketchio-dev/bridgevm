@@ -139,13 +139,13 @@ struct LibraryDeletionPrompt: Equatable {
 
     init(config: VMConfig, rootURL: URL) {
         if let target = VMLibrary.deletionTarget(for: config, rootURL: rootURL) {
-            title = "Delete this virtual machine?"
-            confirmTitle = "Delete \(config.name) and Its Disk"
-            message = "This permanently deletes the VM settings, the virtual disk and any snapshots at \(Self.shown(target.path))."
+            title = "Delete “\(config.name)”?"
+            confirmTitle = "Delete VM and Disk"
+            message = "You can’t undo this. BridgeVM deletes the VM’s settings, disk and snapshots in \(Self.shown(target.path))."
         } else {
-            title = "Remove this virtual machine from the library?"
-            confirmTitle = "Remove \(config.name) from Library"
-            message = "This removes the VM from your library. Its files stay in \(Self.shown(config.bundlePath))."
+            title = "Remove “\(config.name)” from the library?"
+            confirmTitle = "Remove from Library"
+            message = "The VM’s files stay in \(Self.shown(config.bundlePath))."
         }
     }
 
