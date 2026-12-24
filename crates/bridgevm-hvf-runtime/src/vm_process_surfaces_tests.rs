@@ -199,7 +199,6 @@ fn three_d_wins_when_both_gpu_surfaces_are_set() {
     surfaces.virtio_gpu_3d = Some(GpuSurface {
         device_id: Some("1050".to_string()),
         stack: VenusStack::prefix("/prefix".as_ref()),
-        trace_jsonl: None,
     });
     let three_d = env(&surfaces);
     surfaces.virtio_gpu_2d = true;
@@ -218,7 +217,6 @@ fn the_mac_screens_refresh_rate_reaches_the_vmm_for_either_gpu_device() {
     surfaces.virtio_gpu_3d = Some(GpuSurface {
         device_id: None,
         stack: VenusStack::prefix("/prefix".as_ref()),
-        trace_jsonl: None,
     });
     assert_eq!(values(&surfaces, "BRIDGEVM_DISPLAY_REFRESH_HZ"), ["144"]);
 }

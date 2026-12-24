@@ -40,9 +40,9 @@ pub struct HelperLaunch {
 /// These mirror the wrapper script's flags -- same env contract, same
 /// defaults -- so a boot through the typed path presents the same device
 /// shape the evidence gates validated. 3D differs: it takes its host stack
-/// from the app bundle and records no command trace unless asked.
+/// from the app bundle.
 pub struct DeviceSurfaces {
-    /// Directory for ramfb dumps, display exports, and the GPU trace.
+    /// Directory for ramfb dumps and display exports.
     /// The helper's stdout/stderr also land here as `run.log`, appended
     /// across generations, which is the transcript the app tails.
     pub evidence_dir: PathBuf,
@@ -102,15 +102,12 @@ pub struct DeviceSurfaces {
     pub host_diagnostic_stop: bool,
 }
 
-/// The 3D GPU: its PCI identity, host stack and optional command trace.
+/// The 3D GPU: its PCI identity, and host stack.
 pub struct GpuSurface {
     /// Explicit PCI device id (hex, no 0x -- "1050"/"10F7"); None binds the
     /// probe's default 3D identity.
     pub device_id: Option<String>,
     pub stack: VenusStack,
-    /// A JSONL record of every virtio-gpu command, only when asked for: it
-    /// costs a file write per command.
-    pub trace_jsonl: Option<PathBuf>,
 }
 
 /// What the renderer needs on the host for Venus (Vulkan) and Neptune
