@@ -70,6 +70,11 @@ final class HvfAppWindowsController {
     private var stack: [String] = [] // the shown windows' ids as last stacked, front first
     private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
+    /// While a list is applied, and whether AppKit picked a key window meanwhile: it does when the key one closes. The
+    /// user chose nothing, so Windows is told nothing (a WINFOCUS took the keys from the window Windows had just put
+    /// in front, such as an app's main window after its splash screen), and Windows' foreground window is made key.
+    private var applying = false
+    private var appKitPickedKey = false
     /// The last list showed no window at all (none open, minimized or popped up).
     private(set) var isEmpty = false
     /// The last list showed a shell flyout or a notification (a popup without an owner): Start's bottom row is where
@@ -85,8 +90,12 @@ final class HvfAppWindowsController {
     static var relistDelay: TimeInterval = 0.3
     private var watchSeen = false
     private var nextFallback = Date.distantPast
+    /// Lists that failed in a row: one Windows could not answer (busy past the agent's two seconds) is asked again
+    /// after `fallbackInterval`; the third ends the mode.
+    private var failedLists = 0
     private var bootObservation: AnyCancellable?
     private var screenObservation: AnyCancellable?
+    private var resignObservation: AnyCancellable?
     #if canImport(AppKit)
     /// The hidden VM window's notices, on screen while one shows.
     private(set) var notices: HvfAppWindowsNoticePanel?
@@ -112,6 +121,7 @@ final class HvfAppWindowsController {
         guard !isActive, let session, session.appWindows == nil, Self.canEnter(session) else { return false }
         isActive = true
         session.appWindows = self
+        failedLists = 0
         watchSeen = false // entered again after a Windows restart: the new agent's watch has not started yet
         previousView = session.displayResize.view
         if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
@@ -144,9 +154,20 @@ final class HvfAppWindowsController {
             [weak self] _ in
             MainActor.assumeIsolated { if let self, let next = self.screenDesktop?() { self.useDesktop(next) } }
         }
+        resignObservation = NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink {
+            [weak self] _ in MainActor.assumeIsolated { self?.closeFlyout() }
+        }
         #endif
         requestList()
         return true
+    }
+
+    /// The user went to another Mac app: Windows cannot tell, and an open Start stayed on the Mac's screen. The front
+    /// app window gets Windows' focus, as after a click on it, and Windows closes the flyout.
+    private func closeFlyout() {
+        guard let session, windows.contains(where: \.openFlyout),
+              let front = windows.first(where: { !$0.popup && !$0.minimized }) else { return }
+        session.sendCtlAfterInput("WINFOCUS \(front.id)") { $0.hasPrefix("WINFOCUS ") }
     }
 
     /// The Mac screen changed (the Dock, its resolution, the display itself): the guest desktop takes the new size,
@@ -174,6 +195,7 @@ final class HvfAppWindowsController {
         isActive = false
         bootObservation = nil
         screenObservation = nil
+        resignObservation = nil
         pending = nil
         listAgain = false
         relist?.cancel()
@@ -223,7 +245,8 @@ final class HvfAppWindowsController {
             if !move(GuestWindowWire.moves(in: line)) { listAgain = true }
         }
         guard listed(lines[from...], now: now) else { return }
-        if pending == nil, listAgain || (!watchSeen && now >= nextFallback) { requestList() }
+        let due = now >= nextFallback
+        if pending == nil, failedLists > 0 ? due : listAgain || (!watchSeen && due) { requestList() }
     }
 
     /// Applies the list under way if `lines` end it; false when it failed and the mode ended.
@@ -233,11 +256,14 @@ final class HvfAppWindowsController {
         nextFallback = now.addingTimeInterval(Self.fallbackInterval)
         switch result {
         case let .success(records):
+            failedLists = 0
             listed = records.map(HvfAppWindow.init)
             apply(HvfAppWindows.shown(listed))
             return true
         case let .failure(error):
             NSLog("App windows list failed: %@", String(describing: error))
+            failedLists += 1
+            if failedLists < 3, error != .expired { return true }
             leave(notice: HvfAppWindows.listFailedNotice)
             return false
         }
@@ -281,7 +307,10 @@ final class HvfAppWindowsController {
     /// of focus changes with nothing typed between them goes.
     func act(_ action: HvfAppWindowAction, on id: String) {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
-        if action == .becameKey { onKeyWindow?() }
+        if action == .becameKey {
+            onKeyWindow?()
+            if applying { appKitPickedKey = true; return }
+        }
         if case let .moved(mac) = action {
             // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins,
             // even one back where Windows last listed it (a move there and back). Not a window Windows minimized.
@@ -335,6 +364,9 @@ final class HvfAppWindowsController {
     private func apply(_ next: [HvfAppWindow]) {
         let changes = HvfAppWindows.changes(from: windows, to: next)
         windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
+        applying = true
+        appKitPickedKey = false
+        defer { applying = false }
         var made: Set<String> = []
         for change in changes {
             switch change {
@@ -356,7 +388,7 @@ final class HvfAppWindowsController {
         // A foreground window made again is made key again. First: making it key brings it to the front of the Mac's
         // windows, over a notification or an always-on-top window Windows keeps above it, so the restack follows.
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
-        let activated = front.map { $0 != foreground || made.contains($0) } ?? false
+        let activated = front.map { $0 != foreground || made.contains($0) || appKitPickedKey } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
         let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true
         if madeKey { onKeyWindow?() }
