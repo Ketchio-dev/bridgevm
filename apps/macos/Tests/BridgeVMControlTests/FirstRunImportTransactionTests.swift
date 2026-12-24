@@ -14,7 +14,7 @@ struct FirstRunImportTransactionFixture: Sendable {
         try Data([1, 2, 3, 4]).write(to: disk)
         try Data([5, 6, 7, 8]).write(to: vars)
         let handle = try FileHandle(forWritingTo: vars)
-        try handle.truncate(atOffset: FirstRunImport.requiredVarsBytes)
+        try handle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
         try handle.close()
     }
 
@@ -37,7 +37,7 @@ struct FirstRunImportTransactionFixture: Sendable {
     func assertSources(file: StaticString = #filePath, line: UInt = #line) throws {
         XCTAssertEqual(try Data(contentsOf: disk), Data([1, 2, 3, 4]), file: file, line: line)
         var expected = Data([5, 6, 7, 8])
-        expected.count = Int(FirstRunImport.requiredVarsBytes)
+        expected.count = Int(VMLibrary.windowsHVFVarsBytes)
         XCTAssertEqual(try Data(contentsOf: vars), expected, file: file, line: line)
     }
 
