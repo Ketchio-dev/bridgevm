@@ -2,7 +2,6 @@ import Foundation
 // MARK: - Create logic (shared helpers for creating and importing VMs)
 
 extension VMLibrary {
-    static let minimumImportedWindowsHVFDiskGiB: UInt64 = 64
     static let windowsHVFVarsBytes: UInt64 = 64 * 1024 * 1024
     static let maximumVMNameCharacters = 128
     static let maximumVMSlugBytes = 200

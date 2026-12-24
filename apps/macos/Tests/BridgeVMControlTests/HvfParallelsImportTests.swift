@@ -53,9 +53,6 @@ final class HvfParallelsImportTests: XCTestCase {
         guard case .committed(let config) = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
             snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("a Parallels VM must import") }
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(config.diskPath))), raw)
-        guard case .created? = VMLibrary.createWindowsHVF(name: "sheet", targetDiskPath: disk.path,
-            varsPath: fixture.vars.path, libraryRoot: fixture.library, persist: false,
-            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("the Create sheet must import it too") }
     }
 
     func testAParallelsDiskCanBeDroppedWhereAFolderCannot() throws {

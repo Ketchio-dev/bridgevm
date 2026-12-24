@@ -14,13 +14,7 @@ struct CreateVMCreationState {
     ) -> (dismiss: Bool, code: String, message: String) {
         switch outcome {
         case .created(let config):
-            if adopt(config) {
-                if let notice = HvfWindowsImportNotice.read(bundlePath: config.bundlePath) {
-                    published = config
-                    return (false, "", notice)
-                }
-                return (true, "", "")
-            }
+            if adopt(config) { return (true, "", "") }
             published = config
             return (false, "library-publication-failed", "Your VM files were saved, but the VM didn’t appear in the library. Choose Load Saved VM to reopen it.")
         case .publishedButUnsynced(let config, let message):
