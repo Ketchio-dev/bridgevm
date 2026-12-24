@@ -87,6 +87,8 @@ mod print_jobs;
 mod protocol;
 #[path = "agent_console/qemu_guest_agent.rs"]
 mod qemu_guest_agent;
+#[path = "agent_console/qemu_guest_copy.rs"]
+mod qemu_guest_copy;
 #[path = "agent_console/resident_service.rs"]
 mod resident_service;
 #[path = "agent_console/service_queue.rs"]

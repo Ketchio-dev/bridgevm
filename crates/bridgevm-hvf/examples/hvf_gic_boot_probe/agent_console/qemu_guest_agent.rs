@@ -10,11 +10,16 @@
 //! - `BVQGA exec <id> <seconds> <base64 script>` runs it with `/bin/sh -c`. The
 //!   output goes to run.log as Windows' does (`BVAGENT CMD`/`END`), or
 //!   `BVQGA failed <id>: <reason>`.
+//! - `BVQGA put <id> <seconds> <base64 Mac file> <base64 Linux path>` and
+//!   `BVQGA get <id> <seconds> <base64 Linux path> <base64 new Mac file>` copy
+//!   one file to a new path (qemu_guest_copy.rs): `BVQGA done <id> bytes=<n>`
+//!   or `BVQGA failed <id>: <reason>`.
 //! - `BVQGA shutdown` asks Linux to power off.
 //!
 //! Linux has no other source for its clock after a suspend, a pause or a Mac
 //! sleep, so this sets it then.
 
+use super::qemu_guest_copy::{close_request, GuestCopy};
 use super::service_thread::HostService;
 use super::*;
 use crate::guest_text::escape_guest_text;
@@ -33,17 +38,22 @@ const MAX_WAITING: usize = 16;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
     SetTime,
-    Exec,
-    ExecStatus,
     Shutdown,
+    /// A file a failed copy left open.
+    Close,
+    Job,
 }
 
-struct Exec {
+struct Job {
     id: String,
-    script: String,
     until: Instant,
-    /// Once `guest-exec` answered.
-    pid: Option<i64>,
+    work: Work,
+}
+
+enum Work {
+    /// `pid`: once `guest-exec` answered.
+    Exec { script: String, pid: Option<i64> },
+    Copy(GuestCopy),
 }
 
 pub struct QemuGuestAgent {
@@ -54,12 +64,14 @@ pub struct QemuGuestAgent {
     lines: Vec<String>,
     /// While syncing: the first sync ID since it began, and when to send another.
     syncing: Option<(i64, Option<Instant>)>,
+    first_sync: i64,
     next_sync: i64,
     /// run.log says the agent answers.
     ready: bool,
     in_flight: Option<(Call, Instant)>,
-    exec: Option<Exec>,
-    waiting: VecDeque<Exec>,
+    job: Option<Job>,
+    waiting: VecDeque<Job>,
+    open_files: Vec<i64>,
     next_poll: Option<Instant>,
     shutdown: bool,
     clock: HostClock,
@@ -89,11 +101,13 @@ impl QemuGuestAgent {
             replies: LineFramer::new(),
             lines: Vec::new(),
             syncing: Some((first, None)),
+            first_sync: first,
             next_sync: first,
             ready: false,
             in_flight: None,
-            exec: None,
+            job: None,
             waiting: VecDeque::new(),
+            open_files: Vec::new(),
             next_poll: None,
             shutdown: false,
             clock: HostClock::from_env(),
@@ -121,39 +135,39 @@ impl QemuGuestAgent {
             let words: Vec<_> = line.split_whitespace().collect();
             match words[..] {
                 ["BVQGA", "shutdown"] => self.shutdown = true,
-                ["BVQGA", "exec", id, seconds, script] => self.queue_exec(id, seconds, script, now),
+                ["BVQGA", verb, id, seconds, ref fields @ ..] => {
+                    let id = escape_guest_text(id.as_bytes());
+                    let queued = job_work(verb, fields).and_then(|work| {
+                        let seconds: u32 = seconds.parse().map_err(|_| "the time limit is not a number")?;
+                        if self.waiting.len() >= MAX_WAITING {
+                            return Err("too many requests are waiting".into());
+                        }
+                        Ok((work, now + Duration::from_secs(seconds.into())))
+                    });
+                    match queued {
+                        Ok((work, until)) => self.waiting.push_back(Job { id, until, work }),
+                        Err(reason) => failed(&id, &format!("not run: {reason}")),
+                    }
+                }
                 _ => {}
             }
         }
-    }
-
-    fn queue_exec(&mut self, id: &str, seconds: &str, script: &str, now: Instant) {
-        let id = escape_guest_text(id.as_bytes());
-        let script = base64_decode(script).ok().and_then(|script| String::from_utf8(script).ok());
-        let seconds = seconds.parse::<u32>().ok();
-        let (Some(script), Some(seconds)) = (script.filter(|script| !script.contains('\0')), seconds) else {
-            return failed(&id, "not a script this version can run");
-        };
-        if self.waiting.len() >= MAX_WAITING {
-            return failed(&id, "not run: too many commands are waiting");
-        }
-        let until = now + Duration::from_secs(seconds.into());
-        self.waiting.push_back(Exec { id, script, until, pid: None });
     }
 
     fn handle_reply(&mut self, line: &str) {
         let Ok(mut reply) = serde_json::from_str::<Value>(line) else {
             return;
         };
-        if let Some(id) = reply["return"].as_i64() {
-            if self.syncing.is_some_and(|(first, _)| (first..self.next_sync).contains(&id)) {
+        // File handles are numbers too, but small ones.
+        if let Some(id) = reply["return"].as_i64().filter(|id| (self.first_sync..self.next_sync).contains(id)) {
+            if self.syncing.is_some_and(|(first, _)| id >= first) {
                 self.syncing = None;
                 if !std::mem::replace(&mut self.ready, true) {
                     println!("BVQGA ready");
                 }
                 // Replies keep the order of the requests: this one's is lost.
-                if let Some((Call::Exec | Call::ExecStatus, _)) = self.in_flight.take() {
-                    self.end_exec("the agent stopped answering; the command may have run");
+                if let Some((Call::Job, _)) = self.in_flight.take() {
+                    self.fail_job("the agent stopped answering; the request may have run");
                 }
             }
             return;
@@ -161,59 +175,68 @@ impl QemuGuestAgent {
         let Some((call, _)) = self.in_flight.take() else {
             return;
         };
-        let error = reply["error"]["desc"].as_str().map(|text| escape_guest_text(text.as_bytes()));
-        match (call, error) {
-            (Call::SetTime, None) => println!("BVQGA clock set"),
-            (Call::SetTime, Some(error)) => println!("BVQGA clock failed: {error}"),
-            (Call::Shutdown, error) => println!("BVQGA shutdown failed: {}", error.unwrap_or_default()),
-            (Call::Exec, Some(error)) => self.end_exec(&format!("not run: {error}")),
-            (Call::ExecStatus, Some(error)) => {
-                self.end_exec(&format!("the agent lost track of the command, which may have run: {error}"));
-            }
-            (Call::Exec, None) => match (reply["return"]["pid"].as_i64(), self.exec.as_mut()) {
-                (Some(pid), Some(exec)) => exec.pid = Some(pid),
-                _ => self.end_exec("the agent sent no process ID; the command may have run"),
-            },
-            (Call::ExecStatus, None) => self.exec_status(reply["return"].take()),
+        let reply = match &reply["error"] {
+            Value::Null => Ok(reply["return"].take()),
+            error => Err(escape_guest_text(error["desc"].as_str().unwrap_or("unknown error").as_bytes())),
+        };
+        match (call, reply) {
+            (Call::SetTime, Ok(_)) => println!("BVQGA clock set"),
+            (Call::SetTime, Err(error)) => println!("BVQGA clock failed: {error}"),
+            (Call::Shutdown, Err(error)) => println!("BVQGA shutdown failed: {error}"),
+            (Call::Shutdown, Ok(_)) | (Call::Close, _) => {}
+            (Call::Job, reply) => self.job_reply(reply),
         }
     }
 
-    fn exec_status(&mut self, status: Value) {
-        if status["exited"].as_bool() != Some(true) {
+    fn job_reply(&mut self, reply: Result<Value, String>) {
+        let Some(job) = self.job.as_mut() else {
+            // Past its time limit; a file it just opened is still open.
+            self.open_files.extend(reply.ok().and_then(|value| value.as_i64()));
             return;
+        };
+        let result = match &mut job.work {
+            Work::Copy(copy) => copy.reply(reply).map(|done| {
+                if done {
+                    println!("BVQGA done {} bytes={}", job.id, copy.bytes);
+                }
+                done
+            }),
+            Work::Exec { pid: Some(_), .. } => reply
+                .map(|status| exec_ended(&job.id, &status))
+                .map_err(|error| format!("the agent lost track of the command, which may have run: {error}")),
+            Work::Exec { pid, .. } => reply.map_err(|error| format!("not run: {error}")).and_then(|started| {
+                *pid = started["pid"].as_i64();
+                pid.map(|_| false)
+                    .ok_or_else(|| "the agent sent no process ID; the command may have run".into())
+            }),
+        };
+        match result {
+            Ok(true) => self.job = None,
+            Ok(false) => {}
+            Err(reason) => self.fail_job(&reason),
         }
-        let Some(exec) = self.exec.take() else { return };
-        let code = status["exitcode"].as_i64().or(status["signal"].as_i64().map(|signal| 128 + signal));
-        let mut output = Vec::new();
-        for stream in ["out-data", "err-data"] {
-            output.extend(status[stream].as_str().and_then(|data| base64_decode(data).ok()).unwrap_or_default());
-        }
-        let cut = output.len() > MAX_OUTPUT_BYTES;
-        output.truncate(MAX_OUTPUT_BYTES);
-        let mut output = String::from_utf8_lossy(&output).into_owned();
-        if cut || status["out-truncated"] == true || status["err-truncated"] == true {
-            output.push_str("\n[BridgeVM cut the rest of the output]");
-        }
-        let code = code.and_then(|code| i32::try_from(code).ok()).unwrap_or(255);
-        println!("{}", harness_protocol::command_output_text(&format!("BVQGA {}", exec.id), code, &output));
     }
 
-    fn end_exec(&mut self, reason: &str) {
-        if let Some(exec) = self.exec.take() {
-            failed(&exec.id, reason);
+    fn fail_job(&mut self, reason: &str) {
+        if let Some(job) = self.job.take() {
+            failed(&job.id, reason);
+            if let Work::Copy(copy) = job.work {
+                self.open_files.extend(copy.handle);
+                copy.abandon();
+            }
         }
     }
 
-    fn drop_late_execs(&mut self, now: Instant) {
-        self.waiting.retain(|exec| {
-            let keep = now < exec.until;
+    fn drop_late_jobs(&mut self, now: Instant) {
+        self.waiting.retain(|job| {
+            let keep = now < job.until;
             if !keep {
-                failed(&exec.id, "not run: Linux's agent did not get to it in time");
+                failed(&job.id, "not run: Linux's agent did not get to it in time");
             }
             keep
         });
-        if self.exec.as_ref().is_some_and(|exec| now >= exec.until) {
-            self.end_exec("still running at the time limit; its output is lost");
+        if self.job.as_ref().is_some_and(|job| now >= job.until) {
+            self.fail_job("not finished at the time limit");
         }
     }
 
@@ -227,18 +250,70 @@ impl QemuGuestAgent {
             let time = time.as_nanos() as i64;
             return Some((Call::SetTime, json!({"execute": "guest-set-time", "arguments": {"time": time}})));
         }
-        if self.exec.is_none() {
-            let exec = self.exec.insert(self.waiting.pop_front()?);
-            return Some((Call::Exec, json!({"execute": "guest-exec", "arguments": {
-                "path": "/bin/sh", "arg": ["-c", exec.script], "capture-output": true}})));
+        if let Some(handle) = self.open_files.pop() {
+            return Some((Call::Close, close_request(Some(handle))));
         }
-        if self.next_poll.is_some_and(|at| now < at) {
-            return None;
+        if self.job.is_none() {
+            self.job = Some(self.waiting.pop_front()?);
         }
-        self.next_poll = Some(now + EXEC_POLL);
-        let pid = self.exec.as_ref()?.pid?;
-        Some((Call::ExecStatus, json!({"execute": "guest-exec-status", "arguments": {"pid": pid}})))
+        let request = match &mut self.job.as_mut()?.work {
+            Work::Copy(copy) => copy.request(),
+            Work::Exec { script, pid: None } => Ok(json!({"execute": "guest-exec", "arguments": {
+                "path": "/bin/sh", "arg": ["-c", script], "capture-output": true}})),
+            Work::Exec { pid, .. } => {
+                if self.next_poll.is_some_and(|at| now < at) {
+                    return None;
+                }
+                self.next_poll = Some(now + EXEC_POLL);
+                Ok(json!({"execute": "guest-exec-status", "arguments": {"pid": pid}}))
+            }
+        };
+        match request {
+            Ok(request) => Some((Call::Job, request)),
+            Err(reason) => {
+                self.fail_job(&reason);
+                None
+            }
+        }
     }
+}
+
+fn job_work(verb: &str, fields: &[&str]) -> Result<Work, String> {
+    let fields: Option<Vec<String>> = fields
+        .iter()
+        .map(|field| String::from_utf8(base64_decode(field).ok()?).ok().filter(|text| !text.contains('\0')))
+        .collect();
+    match (verb, fields.as_deref()) {
+        ("exec", Some([script])) => Ok(Work::Exec { script: script.clone(), pid: None }),
+        ("put", Some([mac, linux])) if linux.starts_with('/') => {
+            GuestCopy::put(mac.into(), linux.clone()).map(Work::Copy)
+        }
+        ("get", Some([linux, mac])) if linux.starts_with('/') => {
+            Ok(Work::Copy(GuestCopy::get(linux.clone(), mac.into())))
+        }
+        _ => Err("not a request this version of BridgeVM knows".into()),
+    }
+}
+
+/// Prints an ended command's result; false while it runs.
+fn exec_ended(id: &str, status: &Value) -> bool {
+    if status["exited"] != true {
+        return false;
+    }
+    let signal = status["signal"].as_i64().map(|signal| signal.saturating_add(128));
+    let mut output = Vec::new();
+    for stream in ["out-data", "err-data"] {
+        output.extend(status[stream].as_str().and_then(|data| base64_decode(data).ok()).unwrap_or_default());
+    }
+    let cut = output.len() > MAX_OUTPUT_BYTES;
+    output.truncate(MAX_OUTPUT_BYTES);
+    let mut output = String::from_utf8_lossy(&output).into_owned();
+    if cut || status["out-truncated"] == true || status["err-truncated"] == true {
+        output.push_str("\n[BridgeVM cut the rest of the output]");
+    }
+    let code = status["exitcode"].as_i64().or(signal).and_then(|code| i32::try_from(code).ok());
+    println!("{}", harness_protocol::command_output_text(&format!("BVQGA {id}"), code.unwrap_or(255), &output));
+    true
 }
 
 fn failed(id: &str, reason: &str) {
@@ -268,7 +343,7 @@ impl HostService for QemuGuestAgent {
         self.clock.tick(SystemTime::now(), Instant::now(), Duration::ZERO);
         self.set_clock |= std::mem::take(&mut self.clock.pending_gap_ms) > 0;
         self.read_ctl(now);
-        self.drop_late_execs(now);
+        self.drop_late_jobs(now);
         if self.in_flight.is_some_and(|(_, sent)| now.duration_since(sent) >= REPLY_WAIT) {
             self.sync();
         }
