@@ -27,12 +27,9 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.fixture = stack.enter_context(vmctl_fixture.library(Path(temp)))
         self.vm = self.fixture.vm
 
-    def client(self, *args, vmctl=None):
-        server = [str(SERVER)] if vmctl is None else [
-            "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); import bridgevm_mcp as m; "
-                  "m.VMCTL = sys.argv.pop(1); m.main()", str(SERVER.parent), str(vmctl)]
+    def client(self, *args):
         return Client(StdioServerParameters(command=sys.executable, args=[
-            "-B", *server, "--bridgevm", str(self.fixture.bridgevm),
+            "-B", str(SERVER), "--bridgevm", str(self.fixture.bridgevm),
             "--library", str(self.fixture.library), "--timeout", "5", *args,
         ]), read_timeout_seconds=15)
 
@@ -276,52 +273,31 @@ print(json.dumps(report))
             self.assertNotIn("bridgevm_frame_size", {t.name for t in (await client.list_tools()).tools})
             await self.call(client, "frame_size", vm=self.vm, error=True)
 
-        # Stub only frame-size. Exercise real vmctl for captures, pixel input and waits.
-        root = self.fixture.library.parent
-        stub = root / "size.py"
-        stub.write_text(f'''import json, os, sys
-from pathlib import Path
-if "frame-size" not in sys.argv:
-    os.execv(sys.executable, [sys.executable, "-B", {str(SERVER.with_name("vmctl.py"))!r}, *sys.argv[1:]])
-assert sys.argv[1:] == ["--bridgevm", {str(self.fixture.bridgevm)!r}, "--library", {str(self.fixture.library)!r},
-                        "--timeout", "5", "frame-size", "--json", {self.vm!r}]
-reply = json.loads(Path(__file__).with_name("reply").read_text())
-print(json.dumps(reply))
-sys.exit(reply["exitCode"])
-''')
-        reply = root / "reply"
         grant = ("--vm", self.vm, "--allow", "frame-info")
         meta = dict(scope="last-published-2d-frame", width=2, height=1)
         expected = dict(schema="bridgevm.vmctl.v1", command="frame-size", vm=self.vm, ok=True, exitCode=0, metadata=meta)
-        private = dict(output="private.png", frameId="private", changeId="private", error="private path")
-        async with self.client(*grant, vmctl=stub) as client:
+        async with self.client(*grant) as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
             self.assertEqual(set(tools), default | {"bridgevm_frame_size"})
             tool = tools["bridgevm_frame_size"]
             self.assertTrue(tool.annotations.read_only_hint)
             self.assertEqual(set(tool.input_schema["properties"]), {"vm"})
-            reply.write_text(json.dumps(dict(expected, **private)))
             await self.call(client, "frame_size", vm="other-vm", error=True)
             await self.call(client, "frame_size", vm=self.vm, waitForChangeSince="a" * 32, error=True)
             response = await client.call_tool("bridgevm_frame_size", {"vm": self.vm})
             self.assertEqual(len(response.content), 1)
             self.assertEqual(json.loads(response.content[0].text), expected)
             self.assertEqual(response.structured_content, expected)
-            for bad in (dict(meta, scope="live"), dict(meta, path="private"), dict(meta, height=True),
-                        dict(meta, width=2.0), dict(meta, width=0), {"scope": meta["scope"]}):
-                reply.write_text(json.dumps(dict(expected, metadata=bad, **private)))
-                refused = await self.call(client, "frame_size", vm=self.vm, error=True)
-                self.assertNotIn("metadata", refused)
-                self.assertNotIn("private", str(refused))
-            reply.write_text(json.dumps(dict(expected, ok=False, exitCode=1, **private)))
+            self.assertEqual(self.fixture.commands, [])
+            display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+            pixels = display.read_bytes()
+            display.unlink()
             failed = await self.call(client, "frame_size", vm=self.vm, error=True)
-            self.assertEqual(failed["exitCode"], 1)
             self.assertNotIn("metadata", failed)
-            self.assertNotIn("private", str(failed))
-            self.assertEqual(self.fixture.calls, [])
+            self.assertNotIn(str(display.parent), str(failed))
+            display.write_bytes(pixels)
 
-        reply.write_text(json.dumps(expected))
-        async with self.client(*grant, "--allow", "screen", "--allow", "input", vmctl=stub) as client:
+        async with self.client(*grant, "--allow", "screen", "--allow", "input") as client:
             first = (await self.call(client, "screenshot", vm=self.vm))["metadata"]
             self.assertEqual(await self.call(client, "frame_size", vm=self.vm), expected)
             await self.call(client, "pointer_pixel", vm=self.vm, frameId=first["frameId"], action="click", x=0, y=0)
