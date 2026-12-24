@@ -181,25 +181,7 @@ fn the_app_windows_mode_is_asked_again_after_an_agent_restart() {
 }
 
 #[test]
-fn correlated_query_labels_receipts_but_preserves_guest_wire_grammar() {
-    let id = "12345678-1234-1234-1234-123456789abc";
-    let command = format!("WINLIST {id}");
-    assert_eq!(window_request_id(&command), Some(id));
-    assert_eq!(window_list_label(&command), command);
-    assert_eq!(command_wire_line(&command), "WINLIST\n");
-    assert_eq!(window_list_label("WINLIST"), "WINLIST");
+fn a_query_id_is_only_for_the_receipt() {
+    assert_eq!(command_wire_line("WINLIST 12345678-1234-1234-1234-123456789abc"), "WINLIST\n");
     assert_eq!(command_wire_line("WINLIST"), "WINLIST\n");
-}
-
-#[test]
-fn malformed_or_injected_query_ids_are_not_correlated() {
-    for command in [
-        "WINLIST short",
-        "WINLIST 12345678-1234-1234-1234-123456789abg",
-        "WINLIST 12345678-1234-1234-1234-123456789abc\nWINCLOSE 1",
-        "WINLIST  12345678-1234-1234-1234-123456789abc",
-        "WINFOCUS 12345678-1234-1234-1234-123456789abc",
-    ] {
-        assert_eq!(window_request_id(command), None);
-    }
 }

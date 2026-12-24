@@ -108,6 +108,10 @@ pub(super) fn is_raw_verb(token: &str) -> bool {
             | "CARET"
             | "STARTAPPS"
             | "STARTAPP"
+            | "INPUTCAPS"
+            | "TEXTINPUT"
+            | "KEYINPUT"
+            | "POINTERINPUT"
     )
 }
 
@@ -122,59 +126,30 @@ pub(super) fn command_wire_line(command: &str) -> String {
     line
 }
 
+/// The guest agent checks every argument; these labels only differ from the wire in what a receipt needs.
 pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
+    let verb = command.split_whitespace().next().unwrap_or("");
     if let Some(args) = controls_args(command) {
         out.push_str("BUTTONS1 ");
         out.push_str(args);
-        out.push('\n');
-    } else if is_direct_agent_command(command) {
-        let wire = if super::window_protocol::window_request_id(command).is_some() {
-            "WINLIST"
-        } else if command.starts_with("STARTAPP ") {
-            tagged_launch(command).unwrap_or(command)
-        } else {
-            command
-        };
-        out.push_str(wire);
-        out.push('\n');
+    } else if verb == "WINLIST" {
+        out.push_str(verb);
+    } else if verb == "STARTAPP" {
+        // vmctl's launch UUID is only for the host receipt.
+        let tagged = command.rsplit_once(' ').filter(|(_, id)| valid_request_id(id));
+        out.push_str(tagged.map_or(command, |(launch, _)| launch));
+    } else if is_raw_verb(verb) {
+        out.push_str(command);
     } else {
         out.push_str("RUN ");
         base64_encode_into(command.as_bytes(), out);
-        out.push('\n');
     }
+    out.push('\n');
 }
 
 /// PING keeps an older relay out of the shell. BUTTONS1 is wire-only, never a raw verb.
 pub(super) fn controls_args(command: &str) -> Option<&str> {
-    let args = command.strip_prefix("PING BVCONTROLS1 ")?;
-    let (id, target) = args.split_once(' ')?;
-    let (hwnd, pid) = target.split_once(' ')?;
-    let positive = |s: &str, max: u64| {
-        matches!(s.as_bytes().first(), Some(b'1'..=b'9'))
-            && s.parse::<u64>().is_ok_and(|value| value <= max)
-    };
-    (valid_request_id(id)
-        && !id.bytes().any(|b| b.is_ascii_uppercase())
-        && positive(hwnd, i64::MAX as u64)
-        && positive(pid, u64::from(u32::MAX)))
-    .then_some(args)
-}
-
-/// Only the host receipt carries vmctl's launch UUID. Guest Tools takes a single base64 AppID;
-/// leave untagged clients and malformed requests untouched, so the agent still refuses the latter.
-fn tagged_launch(command: &str) -> Option<&str> {
-    let (launch, id) = command.rsplit_once(' ')?;
-    let app = launch.strip_prefix("STARTAPP ")?;
-    if !valid_request_id(id) || app.is_empty() || app.len() > 4096 {
-        return None;
-    }
-    let bytes = base64_decode(app).ok()?;
-    (base64_encode(&bytes) == app).then_some(launch)
-}
-
-pub(super) fn is_direct_agent_command(command: &str) -> bool {
-    let verb = command.split_whitespace().next().unwrap_or("");
-    is_raw_verb(verb) || unicode_input::is_command(command)
+    command.strip_prefix("PING BVCONTROLS1 ")
 }
 
 pub(super) fn parse_out_line(line: &str) -> Option<(i32, &str)> {
@@ -193,5 +168,3 @@ pub(super) fn valid_request_id(id: &str) -> bool {
             }
         })
 }
-#[path = "input_protocol.rs"]
-mod unicode_input;
