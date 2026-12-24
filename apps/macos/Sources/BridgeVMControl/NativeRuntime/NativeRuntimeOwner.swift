@@ -10,9 +10,7 @@ final class NativeRuntimeOwner: @unchecked Sendable {
     private var server: NativeRuntimeServer?
 
     init(library: NativeRuntimeLibraryHandle) throws {
-        try library.validateCurrentIdentity()
         let endpoint = try NativeRuntimeEndpoint(library: library.identity, create: true)
-        try endpoint.validate()
         let fd = Darwin.open(endpoint.lockPath, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw NativeRuntimeError.invalidEndpoint }
         do {
@@ -26,8 +24,6 @@ final class NativeRuntimeOwner: @unchecked Sendable {
                 throw errno == EWOULDBLOCK ? NativeRuntimeError.ownerBusy : .invalidEndpoint
             }
             try library.validateCurrentIdentity()
-            try endpoint.validate()
-            _ = try endpoint.socketIdentity()
             self.library = library; self.endpoint = endpoint; descriptor = fd
         } catch { Darwin.close(fd); throw error }
     }
@@ -41,8 +37,8 @@ final class NativeRuntimeOwner: @unchecked Sendable {
             validateOwner: { [weak self] in
                 guard let self else { throw NativeRuntimeError.ownerUnavailable }
                 try self.validateCurrentOwnership()
-            }, controlHandler: controlHandler, startHandler: startHandler, installHandler: installHandler,
-            settingsHandler: settingsHandler, handler: handler)
+            }, router: .init(library: library.identity, status: handler, control: controlHandler, start: startHandler,
+                             install: installHandler, settings: settingsHandler))
     }
 
     /// The lock file was checked (regular, 0600, ours, one link) when it was locked in `init`, and the

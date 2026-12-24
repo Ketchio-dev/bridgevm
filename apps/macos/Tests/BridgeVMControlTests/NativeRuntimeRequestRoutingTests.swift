@@ -27,15 +27,19 @@ final class NativeRuntimeRequestRoutingTests: XCTestCase {
         XCTAssertEqual(response.reason, "busy")
     }
 
-    func testUnknownSchemaIsRefused() async throws {
+    func testUnknownSchemaAndVMIDsThatLeaveTheLibraryAreRefused() async throws {
         let router = NativeRuntimeRequestRouter(library: F.library, status: { _ in
             XCTFail("unknown schema routed to status"); throw NativeRuntimeError.invalidMessage
+        }, start: { _, _ in
+            XCTFail("the VM ID is a path component"); throw NativeRuntimeError.invalidMessage
         })
-        var text = String(decoding: try NativeRuntimeCodec.encode(F.request()), as: UTF8.self)
-        text = text.replacingOccurrences(of: NativeRuntimeStartCodec.requestSchema, with: "bridgevm.app-runtime-start-request.v9")
-        do {
-            _ = try await router.reply(to: Data(text.utf8), context: .init(deadline: NativeRuntimeTransport.now + 1))
-            XCTFail("unknown schema accepted")
-        } catch { XCTAssertEqual(error as? NativeRuntimeError, .invalidMessage) }
+        let unknown = String(decoding: try NativeRuntimeCodec.encode(F.request()), as: UTF8.self)
+            .replacingOccurrences(of: NativeRuntimeStartCodec.requestSchema, with: "bridgevm.app-runtime-start-request.v9")
+        for bytes in [Data(unknown.utf8), try NativeRuntimeCodec.encode(F.request(vmID: "../vm"))] {
+            do {
+                _ = try await router.reply(to: bytes, context: .init(deadline: NativeRuntimeTransport.now + 1))
+                XCTFail("bad request accepted")
+            } catch { XCTAssertEqual(error as? NativeRuntimeError, .invalidMessage) }
+        }
     }
 }

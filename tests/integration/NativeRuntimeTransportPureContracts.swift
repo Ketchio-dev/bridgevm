@@ -51,7 +51,6 @@ enum NativeRuntimeTransportPureContracts {
         let encoded = try NativeRuntimeCodec.encode(response)
         let decoded = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: encoded,
                                                      limit: NativeRuntimeCodec.maximumResponseBytes)
-        try NativeRuntimeCodec.validate(decoded, for: request)
         let extended = encoded.dropLast() + Data(",\"addedLater\":true}".utf8)
         try require(NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: extended,
             limit: NativeRuntimeCodec.maximumResponseBytes) == decoded, "unknown response key refused")

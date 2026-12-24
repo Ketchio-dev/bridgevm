@@ -40,7 +40,8 @@ type, owner and mode; peers must have the same effective UID. The owner checks i
 permanent lock file (regular, 0600, owned by the account, one link) once when it
 takes the `flock`, and holds that lock for the whole app session. Each request is
 decoded and checked once by the server (frame size, schema, library identity, a
-canonical VM ID, the app instance ID); handlers trust it afterwards. This is a
+VM ID that names a folder in the library); handlers trust it afterwards, and the CLI
+trusts the answer. This is a
 local account ownership boundary, not a remote authentication protocol.
 
 A start request names only the library, VM ID, app instance and operation ID. The
@@ -149,7 +150,7 @@ for that cancellation only when its complete cleanup proof satisfies every condi
 
 | Limit | Current value and meaning |
 | --- | --- |
-| App request / response payload | 8,192 / 65,536 bytes; v1 status at most 32 sessions |
+| App request / response payload | 8,192 / 65,536 bytes |
 | App exchanges | 2 seconds each; four admitted connection slots, retained until handler and I/O finish |
 | App ledger | Newest 256 finished operations per app instance; in-progress ones are always kept |
 | Guest grace / final observation | Up to 180 + 12 monotonic seconds; cancellation can shorten, never extend, the deadline |
@@ -165,11 +166,11 @@ falls back to an attached runtime or starts an owner. A late reply is not succes
 
 ## Source and deterministic checks
 
-- Outer schemas and validation: [control DTOs](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeControlProtocol.swift), [codec](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeControlCodec.swift), [phase validation](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeControlValidation.swift).
+- Outer schemas: [control DTOs](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeControlProtocol.swift); request checks and routing: [router](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeRequestRouter.swift).
 - Admission and waiting: [start ledger](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeStartLedger.swift), [app router](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeAppControlRouter.swift), [operation ledger](../../apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeRuntimeStopLedger.swift), [CLI waiter](../../apps/macos/Sources/BridgeVMControl/NativeCLI/NativeCLIStopWaiter.swift).
 - Inner protocol: [golden payload index and hashes](../../tests/fixtures/owned-runtime-v1/index.json), [Rust codec](../../runners/hvf-runner/src/owned_protocol_codec.rs), [Swift codec](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRuntimeCodec.swift), [lifecycle ledger](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRuntimeLedger.swift).
 - Ownership implementation: [controller](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedRunController.swift), [guest append worker](../../apps/macos/Sources/BridgeVMControl/HvfEngine/HvfOwnedGuestShutdown.swift), [retained child wait](../../crates/bridgevm-hvf-runtime/src/owned_child_wait.rs).
-- Boundary checks: [socket contracts](../../tests/integration/native-runtime-transport-contract.py), [start admission](../../apps/macos/Tests/BridgeVMControlTests/LibraryModelOwnedRuntimeStartTests.swift), [response validation](../../apps/macos/Tests/BridgeVMControlTests/NativeRuntimeControlCodecTests.swift), [CLI waiting](../../apps/macos/Tests/BridgeVMControlTests/NativeCLIStopTests.swift).
+- Boundary checks: [socket contracts](../../tests/integration/native-runtime-transport-contract.py), [start admission](../../apps/macos/Tests/BridgeVMControlTests/LibraryModelOwnedRuntimeStartTests.swift), [CLI waiting](../../apps/macos/Tests/BridgeVMControlTests/NativeCLIStopTests.swift).
 - Lifecycle checks: [controller faults and deadlines](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRuntimeControllerTests.swift), [retention](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRuntimeRetentionTests.swift), [actual runner pipe contracts](../../runners/hvf-runner/tests/owned_protocol.rs), [paired Rust/native CLI route](../../apps/macos/Tests/BridgeVMControlTests/HvfOwnedRunnerCLITests.swift).
 
 These tests use synthetic media and harmless child fixtures, including an actual

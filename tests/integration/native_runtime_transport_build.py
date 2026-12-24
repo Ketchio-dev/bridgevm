@@ -2,14 +2,13 @@
 import subprocess
 
 def build_transport_fixture(root, output):
-    names = ["Protocol", "SessionObservation", "SessionValidation", "GraphicsValidation", "Codec", "LibraryIdentity",
+    names = ["Protocol", "SessionObservation", "Codec", "LibraryIdentity",
              "Endpoint", "Owner", "Transport", "TransportConnection",
-             "Server", "Client", "ClientExchange",
-             "ControlProtocol", "ControlCodec", "ControlValidation", "ControlClient",
-             "RequestContext", "RequestRouter", "RequestRouting", "SettingsProtocol", "StartProtocol", "StartCodec", "StartClient"]
+             "Server", "Client", "ControlProtocol",
+             "RequestContext", "RequestRouter", "SettingsProtocol", "StartProtocol"]
     sources = [root / "apps/macos/Sources/BridgeVMControl/NativeRuntime" / f"NativeRuntime{name}.swift"
                for name in names]
-    sources += [root / "apps/macos/Sources/BridgeVMControl/NativeRuntime" / name for name in ["NativeInstallControlProtocol.swift", "NativeInstallControlCodec.swift", "NativeInstallObservation.swift", "NativeInstallRequestRouting.swift"]]
+    sources.append(root / "apps/macos/Sources/BridgeVMControl/NativeRuntime/NativeInstallControlProtocol.swift")
     sources += [root / "tests/integration" / name for name in ["NativeRuntimeTransportFixture.swift",
         "NativeRuntimeTransportPureContracts.swift", "NativeRuntimeTransportOwnershipContracts.swift",
         "NativeRuntimeControlContracts.swift", "NativeRuntimeStartContracts.swift", "native-runtime-transport-fixture.swift"]]

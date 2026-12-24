@@ -11,9 +11,8 @@ final class NativeRuntimeAppStartRouter {
     }
 
     /// The request was decoded and checked once by the server (peer, size, library); it is trusted here.
-    func handle(_ request: NativeRuntimeStartRequest) throws -> NativeRuntimeStartResponse {
-        guard NativeLibraryReader.isCanonicalID(request.vmID) else { throw NativeRuntimeError.invalidMessage }
-        return ledger.process(request) { vmID in
+    func handle(_ request: NativeRuntimeStartRequest) -> NativeRuntimeStartResponse {
+        ledger.process(request) { vmID in
             guard let model = retainedModel() else {
                 return .refused("Open the VM library in BridgeVM, then try again.")
             }

@@ -63,10 +63,6 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         f.clock.value = 600; f.controller.tick() // a CLI stop joins this ticket (NativeRuntimeStopLedger)
         XCTAssertEqual(f.controller.requestForceStop(try XCTUnwrap(f.controller.forceStopTarget)), .requested)
         XCTAssertEqual(ticket.observation.deadlineUptime, 642)
-        let target = NativeRuntimeStopTarget(appInstanceID: UUID().uuidString,
-            runToken: f.controller.identity.token.uuidString, processID: f.controller.identity.processID)
-        XCTAssertNoThrow(try NativeRuntimeControlCodec.validate(NativeRuntimeStopObservation(ticket.observation), target: target),
-                         "The escalated deadline is 542 s after admission")
     }
 
     func testStopAtTheLoginScreenPressesThePowerButtonThenWaitsForWindowsWithTheSameGrace() async throws {

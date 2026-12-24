@@ -1,5 +1,11 @@
 import Foundation
 
+enum NativeInstallControlCodec {
+    static let requestSchema = "bridgevm.app-install-control-request.v2"
+    static let responseSchema = "bridgevm.app-install-control.v2"
+    static let scope = "app-owned-install"
+}
+
 struct NativeInstallControlRequest: Codable, Equatable, Sendable {
     enum Operation: String, Codable, Sendable { case install, installStatus, installCancel }
     let schema: String
@@ -27,7 +33,7 @@ struct NativeInstallControlResponse: Codable, Equatable, Sendable {
 
 enum NativeInstallControlRefusal: String, Codable, Error, Sendable {
     case ownerChanged, operationConflict, ledgerFull, modelUnavailable
-    case targetUnavailable, ambiguousTarget, configurationChanged, unsupportedTarget
+    case targetUnavailable, configurationChanged, unsupportedTarget
     case busy, admissionRefused, cancellationUnavailable
 }
 

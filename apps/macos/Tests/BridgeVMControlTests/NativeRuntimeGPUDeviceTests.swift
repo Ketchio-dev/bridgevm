@@ -49,7 +49,6 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         }
         func check(_ present: Bool?, line: UInt = #line) throws {
             let status = try XCTUnwrap(library.runtimeObservations(slug: vm.slug, requestedConfigurationIdentity: nil).first)
-            try NativeRuntimeCodec.validate(status, saved: .init(state: .missing, digest: nil))
             let bytes = try NativeRuntimeCodec.encode(status)
             XCTAssertEqual(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: bytes, limit: 8192), status)
             let row = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -92,16 +91,5 @@ final class NativeRuntimeGPUDeviceTests: XCTestCase {
         f.controller.receive(.message(try f.decoded("childStarted", sequence: 6,
             "\"child\":{\"generation\":2,\"pid\":1236,\"role\":\"helper\"}")))
         try check(false)
-    }
-
-    func testAnAttachmentCannotClaimEitherDeviceState() throws {
-        var session = NativeRuntimeSessionObservation(ownership: .attachedObservation, connectionState: "connected",
-            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: .unverified)
-        let saved = NativeRuntimeSavedConfiguration(state: .missing, digest: nil)
-        try NativeRuntimeCodec.validate(session, saved: saved)
-        for value in [false, true] {
-            session.virtioGPUDevicePresent = value
-            XCTAssertThrowsError(try NativeRuntimeCodec.validate(session, saved: saved))
-        }
     }
 }

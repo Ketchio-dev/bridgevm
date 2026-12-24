@@ -17,25 +17,21 @@ struct NativeCLIRuntimeStart: Encodable {
         let operationID = UUID().uuidString
         var appInstanceID: String?
         do {
-            let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-            let statusRequest = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-                requestID: UUID().uuidString, library: library.identity, vmID: id,
-                savedConfiguration: NativeCLIStatusConfiguration.read(library: library, id: id))
-            let status = try NativeRuntimeClient.query(rootURL: rootURL, request: statusRequest)
+            let target = try NativeCLITarget(rootURL: rootURL, id: id), status = try target.status()
             appInstanceID = status.appInstanceID
             let request = NativeRuntimeStartRequest(schema: NativeRuntimeStartCodec.requestSchema,
-                operation: .start, requestID: UUID().uuidString, library: library.identity, vmID: id,
+                operation: .start, requestID: UUID().uuidString, library: target.library.identity, vmID: id,
                 appInstanceID: status.appInstanceID, operationID: operationID)
             let result = NativeCLIStartWaiter.wait(request: request, deadline: deadline) {
-                try NativeRuntimeStartClient.query(rootURL: rootURL, request: $0)
+                try NativeRuntimeClient.query(rootURL: rootURL, request: $0)
             }
-            return Self(vmID: id, libraryPath: library.identity.canonicalPath, appInstanceID: appInstanceID,
+            return Self(vmID: id, libraryPath: target.library.identity.canonicalPath, appInstanceID: appInstanceID,
                 operationID: operationID, started: result.started,
                 observation: result.response?.observation, unavailableReason: result.failure)
         } catch {
             return Self(vmID: id, libraryPath: rootURL.path, appInstanceID: appInstanceID,
                 operationID: operationID, started: false, observation: nil,
-                unavailableReason: (error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
+                unavailableReason: NativeCLITarget.reason(error))
         }
     }
 }

@@ -20,7 +20,7 @@ final class NativeAppLifecycleJourneyTests: XCTestCase {
         guard case let .accepted(retry) = store.reserve(vmID: pending.slug, operationID: retryID)
         else { return XCTFail("explicit retry was not admitted") }
         XCTAssertTrue(first === replayed); XCTAssertFalse(first === retry)
-        XCTAssertEqual(try retry.observation().phase, .preparingPlan)
+        XCTAssertEqual(retry.observation().phase, .preparingPlan)
 
         let pendingReadiness = try NativeCLIReadiness.snapshot(rootURL: fixture.root,
             id: pending.slug, repoRoot: fixture.runtimeRepo)

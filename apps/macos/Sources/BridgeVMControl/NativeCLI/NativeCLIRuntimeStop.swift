@@ -15,29 +15,24 @@ struct NativeCLIRuntimeStop: Encodable {
         let deadline = NativeRuntimeTransport.now + 210
         var target: NativeRuntimeStopTarget?, operationID: String?
         do {
-            let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-            let saved = NativeCLIStatusConfiguration.read(library: library, id: id)
-            let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-                requestID: UUID().uuidString, library: library.identity, vmID: id, savedConfiguration: saved)
-            let status = try NativeRuntimeClient.query(rootURL: rootURL, request: request)
+            let cli = try NativeCLITarget(rootURL: rootURL, id: id), status = try cli.status()
             let accepted = try selectTarget(status)
             let requestedOperation = UUID().uuidString
             target = accepted; operationID = requestedOperation
             let stop = NativeRuntimeControlRequest(schema: NativeRuntimeControlCodec.requestSchema,
-                operation: .stop, requestID: UUID().uuidString, library: library.identity, vmID: id,
+                operation: .stop, requestID: UUID().uuidString, library: cli.library.identity, vmID: id,
                 operationID: requestedOperation, target: accepted)
             let result = NativeCLIStopWaiter.wait(request: stop, deadline: deadline) {
-                try NativeRuntimeControlClient.query(rootURL: rootURL, request: $0)
+                try NativeRuntimeClient.query(rootURL: rootURL, request: $0)
             }
-            try library.validateCurrentIdentity()
-            return Self(vmID: id, libraryPath: library.identity.canonicalPath, target: accepted,
+            return Self(vmID: id, libraryPath: cli.library.identity.canonicalPath, target: accepted,
                 operationID: result.operationID, complete: result.complete,
                 observation: result.response?.observation, unavailableReason: result.failure)
         } catch {
             return Self(vmID: id, libraryPath: rootURL.path, target: target, operationID: operationID,
                 complete: false, observation: nil,
                 unavailableReason: (error as? NativeRuntimeStopRefused)?.reason
-                    ?? (error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
+                    ?? NativeCLITarget.reason(error))
         }
     }
 

@@ -15,7 +15,7 @@ final class NativeInstallOwnedAdoptionTests: XCTestCase {
         let repeated = try library.requestOwnedInstall(install, validateOwner: {})
         XCTAssertTrue(repeated.operation === accepted.operation)
         XCTAssertEqual(repeated.disposition, .existing)
-        XCTAssertEqual(try accepted.operation.observation().phase, .preparingSource)
+        XCTAssertEqual(accepted.operation.observation().phase, .preparingSource)
         XCTAssertTrue(accepted.operation.reservesWork)
         XCTAssertTrue(session.isRunning)
         XCTAssertEqual(fixture.made, 1)
@@ -42,7 +42,7 @@ final class NativeInstallOwnedAdoptionTests: XCTestCase {
                 XCTAssertEqual(result.disposition, .cancelAccepted)
                 XCTAssertTrue(session.cancelled, "Cancellation must reach the starting session synchronously")
                 XCTAssertTrue(result.operation.reservesWork, "Cancellation must retain ownership until acknowledgment")
-                XCTAssertEqual(try result.operation.observation().phase, .cancelling)
+                XCTAssertEqual(result.operation.observation().phase, .cancelling)
             } catch { XCTFail("Validating-stage cancellation was refused: \(error)") }
         }
         let accepted = try library.requestOwnedInstall(fixture.request(.install, operationID: UUID()), validateOwner: {})
@@ -51,7 +51,7 @@ final class NativeInstallOwnedAdoptionTests: XCTestCase {
         XCTAssertEqual(callbackCount, 1)
         XCTAssertEqual(session.stage, .cancelled)
         XCTAssertFalse(session.isRunning)
-        XCTAssertEqual(try accepted.operation.observation().phase, .cancelled)
+        XCTAssertEqual(accepted.operation.observation().phase, .cancelled)
         XCTAssertFalse(accepted.operation.reservesWork)
         XCTAssertEqual(fixture.process.resets, 1)
         XCTAssertEqual(fixture.process.cancellations, 1)
@@ -77,8 +77,8 @@ final class NativeInstallOwnedAdoptionTests: XCTestCase {
         let library = fixture.library(refuseStart: true)
         let accepted = try library.requestOwnedInstall(fixture.request(.install, operationID: UUID()), validateOwner: {})
         await fixture.waitForAcknowledgment()
-        XCTAssertEqual(try accepted.operation.observation().phase, .failed)
-        XCTAssertEqual(try accepted.operation.observation().failure,
+        XCTAssertEqual(accepted.operation.observation().phase, .failed)
+        XCTAssertEqual(accepted.operation.observation().failure,
             "Windows installation couldn’t start. Check the VM in the library and try again.")
         XCTAssertFalse(accepted.operation.reservesWork)
         XCTAssertEqual(fixture.process.resets, 0)

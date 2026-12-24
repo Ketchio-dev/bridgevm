@@ -22,34 +22,4 @@ final class NativeRuntimeCodecTests: XCTestCase {
         }
         XCTAssertThrowsError(try NativeRuntimeCodec.decode(NativeRuntimeRequest.self, from: bytes, limit: bytes.count - 1))
     }
-
-    func testSavedConfigurationMustBindStateAndDigest() throws {
-        try NativeRuntimeCodec.validate(request())
-        try NativeRuntimeCodec.validate(request(saved: .init(state: .present, digest: String(repeating: "a", count: 64))))
-        for saved in [NativeRuntimeSavedConfiguration(state: .present, digest: nil),
-                      .init(state: .unreadable, digest: String(repeating: "a", count: 64)),
-                      .init(state: .present, digest: "not-a-digest")] {
-            XCTAssertThrowsError(try NativeRuntimeCodec.validate(request(saved: saved)))
-        }
-    }
-
-    func testReplyBindsRequestAndRejectsInventedProcessAndConfigurationClaims() throws {
-        let input = request()
-        let response = NativeRuntimeResponse(schema: NativeRuntimeCodec.responseSchema, requestID: input.requestID,
-            library: input.library, vmID: input.vmID, appInstanceID: UUID().uuidString,
-            observedAt: 1_789_500_000, scope: NativeRuntimeCodec.scope, sessions: [])
-        try NativeRuntimeCodec.validate(response, for: input)
-        XCTAssertThrowsError(try NativeRuntimeCodec.validate(response, for: request()))
-        let badClaims: [NativeRuntimeSessionObservation] = [
-            .init(ownership: .owned, connectionState: "booting", acceptedConfigurationDigest: nil,
-                  configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: nil),
-            .init(ownership: .notObserved, connectionState: "stopped", acceptedConfigurationDigest: nil,
-                  configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: nil),
-            .init(ownership: .notObserved, connectionState: nil, acceptedConfigurationDigest: nil,
-                  configurationMatch: .same, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: nil)
-        ]
-        for claim in badClaims {
-            XCTAssertThrowsError(try NativeRuntimeCodec.validate(claim, saved: input.savedConfiguration))
-        }
-    }
 }

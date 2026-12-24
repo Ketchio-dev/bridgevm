@@ -52,16 +52,16 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         XCTAssertTrue(existing.operation === accepted.operation)
         let observedSession = await waitForSession(fixture, library: library, slug: config.slug)
         let session = try XCTUnwrap(observedSession)
-        XCTAssertEqual(try accepted.operation.observation().phase, .preparingSource)
+        XCTAssertEqual(accepted.operation.observation().phase, .preparingSource)
         XCTAssertEqual(fixture.made, 1)
 
         let status = request(.installStatus, config: config, library: handle.identity, app: app)
         XCTAssertEqual(try library.requestOwnedInstall(status, validateOwner: {}).disposition, .status)
         let cancel = request(.installCancel, config: config, library: handle.identity, app: app)
         XCTAssertEqual(try library.requestOwnedInstall(cancel, validateOwner: {}).disposition, .cancelAccepted)
-        XCTAssertEqual(try accepted.operation.observation().phase, .cancelling)
+        XCTAssertEqual(accepted.operation.observation().phase, .cancelling)
         await fixture.finishCancelled(session)
-        XCTAssertEqual(try accepted.operation.observation().phase, .cancelled)
+        XCTAssertEqual(accepted.operation.observation().phase, .cancelled)
     }
 
     /// Finalization saves installPending = false before the install reports done, and install-status then
@@ -112,7 +112,7 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         XCTAssertEqual(result.disposition, .status)
         XCTAssertTrue(result.operation === accepted.operation)
         XCTAssertFalse(result.operation.reservesWork)
-        let observation = try result.operation.observation()
+        let observation = result.operation.observation()
         XCTAssertEqual(observation.operationID, operationID.uuidString)
         XCTAssertEqual(observation.phase, .done)
         XCTAssertFalse(observation.canCancel)
@@ -153,7 +153,7 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         let adopted = try library.requestOwnedInstall(status, validateOwner: {}).operation
         let finished = try publishCompletion(session, config: config, fixture: fixture)
         XCTAssertTrue(try library.requestOwnedInstall(status, validateOwner: {}).operation === adopted)
-        XCTAssertEqual(try adopted.observation().phase, .done)
+        XCTAssertEqual(adopted.observation().phase, .done)
 
         // Leave vm.json and the done marker unchanged, but replace the bundle directory.
         let manager = FileManager.default
@@ -231,7 +231,7 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         let status = try library.requestOwnedInstall(request(.installStatus, config: config,
             library: handle.identity, app: app), validateOwner: {})
         XCTAssertEqual(status.disposition, .status)
-        XCTAssertEqual(try status.operation.observation().phase, .preparingSource)
+        XCTAssertEqual(status.operation.observation().phase, .preparingSource)
         let install = try library.requestOwnedInstall(request(.install, config: config,
             library: handle.identity, app: app, operationID: UUID()), validateOwner: {})
         XCTAssertEqual(install.disposition, .existing)
@@ -240,9 +240,9 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         let cancel = try library.requestOwnedInstall(request(.installCancel, config: config,
             library: handle.identity, app: app), validateOwner: {})
         XCTAssertEqual(cancel.disposition, .cancelAccepted)
-        XCTAssertEqual(try status.operation.observation().phase, .cancelling)
+        XCTAssertEqual(status.operation.observation().phase, .cancelling)
         await fixture.finishCancelled(session)
-        XCTAssertEqual(try status.operation.observation().phase, .cancelled)
+        XCTAssertEqual(status.operation.observation().phase, .cancelled)
     }
 
     func testConfigurationChangeDuringDetachedPreparationPreventsSessionCreation() async throws {
@@ -264,10 +264,10 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         library.reload()
         fixture.probe.release(1)
         for _ in 0..<200 {
-            if try accepted.operation.observation().phase == .failed { break }
+            if accepted.operation.observation().phase == .failed { break }
             try await Task.sleep(nanoseconds: 1_000_000)
         }
-        XCTAssertEqual(try accepted.operation.observation().phase, .failed)
+        XCTAssertEqual(accepted.operation.observation().phase, .failed)
         XCTAssertEqual(fixture.made, 0)
         await fixture.drain()
         fixture.clean()

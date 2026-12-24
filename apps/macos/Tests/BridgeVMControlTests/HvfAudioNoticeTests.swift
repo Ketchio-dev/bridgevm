@@ -24,7 +24,6 @@ final class HvfAudioNoticeTests: XCTestCase {
                 appInstanceID: UUID().uuidString, retainedModel: library)
             let bytes = try NativeRuntimeCodec.encode(status)
             let decoded = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: bytes, limit: 8192)
-            try NativeRuntimeCodec.validate(decoded, for: request)
             XCTAssertEqual(decoded, status)
             XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private diagnostic"))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -97,51 +96,6 @@ final class HvfAudioNoticeTests: XCTestCase {
         try f.gate.fileHandleForWriting.close()
         f.process.waitUntilExit()
         XCTAssertNil(try startup(), "An exited runner can still have a retained controller")
-    }
-
-    func testAudioStartupRequiresAnActiveOwnerAndOlderReportsOmitIt() throws {
-        let process = NativeRuntimeProcessObservation(token: UUID().uuidString, processID: 42)
-        let saved = NativeRuntimeSavedConfiguration(state: .missing, digest: nil)
-        var attached = NativeRuntimeSessionObservation(ownership: .attachedObservation, connectionState: "connected",
-            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: nil)
-        let old = try NativeRuntimeCodec.encode(attached)
-        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("audioOutputStartup"))
-        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("audioOutputReplacementFailed"))
-        let legacy = try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: old, limit: 8192)
-        XCTAssertNil(legacy.audioOutputStartup)
-        XCTAssertNil(legacy.audioOutputReplacementFailed)
-        attached.audioOutputStartup = .started
-        XCTAssertThrowsError(try NativeRuntimeCodec.validate(attached, saved: saved))
-        var exited = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
-            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: process,
-            lastOwnedExit: .init(process: process, reason: "exit", status: 0), graphicsMode: nil)
-        exited.audioOutputStartup = .requested
-        XCTAssertThrowsError(try NativeRuntimeCodec.validate(exited, saved: saved))
-    }
-
-    func testAudioReplacementWarningRequiresTrueAndStarted() throws {
-        let saved = NativeRuntimeSavedConfiguration(state: .missing, digest: nil)
-        let session = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
-            acceptedConfigurationDigest: nil, configurationMatch: .unknown,
-            ownedProcess: .init(token: UUID().uuidString, processID: 42), lastOwnedExit: nil, graphicsMode: nil)
-        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeRuntimeCodec.encode(session)) as? [String: Any])
-        func validate() throws {
-            let data = try JSONSerialization.data(withJSONObject: row)
-            let decoded = try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: data, limit: 8192)
-            try NativeRuntimeCodec.validate(decoded, saved: saved)
-        }
-        row["audioOutputReplacementFailed"] = true
-        XCTAssertThrowsError(try validate())
-        for startup in ["requested", "not-requested", "failed", "unknown"] {
-            row["audioOutputStartup"] = startup
-            XCTAssertThrowsError(try validate())
-        }
-        row["audioOutputStartup"] = "started"
-        try validate()
-        for invalid in [false, 1, "true"] as [Any] {
-            row["audioOutputReplacementFailed"] = invalid
-            XCTAssertThrowsError(try validate())
-        }
     }
 
     func testTheVMMsAudioFailureLinesBecomeANotice() throws {

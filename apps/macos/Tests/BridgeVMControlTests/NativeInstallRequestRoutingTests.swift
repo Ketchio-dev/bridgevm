@@ -25,19 +25,4 @@ final class NativeInstallRequestRoutingTests: XCTestCase {
             from: reply, limit: NativeRuntimeCodec.maximumResponseBytes)
         XCTAssertEqual(decoded.refusal, .targetUnavailable)
     }
-
-    func testInstallFrameWithoutHandlerFailsClosed() async throws {
-        let library = NativeRuntimeLibraryIdentity(canonicalPath: "/tmp/library", device: 1, inode: 2, uid: 3)
-        let request = NativeInstallControlRequest(schema: NativeInstallControlCodec.requestSchema,
-            operation: .installStatus, requestID: UUID().uuidString, library: library, vmID: "windows",
-            appInstanceID: UUID().uuidString, operationID: nil)
-        let router = NativeRuntimeRequestRouter(library: library, status: { _ in
-            throw NativeRuntimeError.invalidMessage
-        })
-        do {
-            _ = try await router.reply(to: NativeRuntimeCodec.encode(request),
-                context: .init(deadline: NativeRuntimeTransport.now + 1))
-            XCTFail("install request used another protocol handler")
-        } catch { XCTAssertEqual(error as? NativeRuntimeError, .invalidMessage) }
-    }
 }

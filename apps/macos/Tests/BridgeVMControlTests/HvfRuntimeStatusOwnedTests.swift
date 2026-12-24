@@ -137,7 +137,6 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
             let target = NativeRuntimeStopTarget(appInstanceID: owner, runToken: run, processID: process)
             let request = NativeRuntimeControlTestSupport.request(operation, target: target, vmID: f.config.slug)
             let response = try router.handle(request, context: .init(deadline: deadline))
-            try NativeRuntimeControlCodec.validate(response, for: request)
             return response
         }
         XCTAssertEqual(try send(.pause, owner: UUID().uuidString).refusal, .ownerChanged)
@@ -295,7 +294,6 @@ private final class HvfRuntimeStatusOwnedFixture {
         let values = try library.runtimeObservations(slug: config.slug, requestedConfigurationIdentity: digest)
         XCTAssertEqual(values.count, 1)
         let value = try XCTUnwrap(values.first)
-        try NativeRuntimeCodec.validate(value, saved: .init(state: .present, digest: digest))
         return value
     }
 

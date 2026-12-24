@@ -24,10 +24,10 @@ final class NativeInstallOperationTests: XCTestCase {
     func testPreparationIsRetainedAndCancellationBecomesTerminal() throws {
         let value = operation()
         XCTAssertTrue(value.reservesWork)
-        XCTAssertEqual(try value.observation().phase, .preparingPlan)
+        XCTAssertEqual(value.observation().phase, .preparingPlan)
         XCTAssertTrue(value.cancel())
         XCTAssertFalse(value.reservesWork)
-        XCTAssertEqual(try value.observation().phase, .cancelled)
+        XCTAssertEqual(value.observation().phase, .cancelled)
         XCTAssertFalse(value.cancel())
     }
 
@@ -35,10 +35,10 @@ final class NativeInstallOperationTests: XCTestCase {
         let value = operation(), late = session()
         value.fail(String(repeating: "실패", count: 3_000))
         value.adopt(late)
-        let observed = try value.observation()
+        let observed = value.observation()
         XCTAssertEqual(observed.phase, .failed)
         XCTAssertTrue(try XCTUnwrap(observed.failure).utf8.count <=
-            NativeInstallControlCodec.maximumFailureBytes)
+            NativeInstallOperation.maximumFailureBytes)
         XCTAssertFalse(value.reservesWork)
     }
 
@@ -48,15 +48,15 @@ final class NativeInstallOperationTests: XCTestCase {
         session.transition(to: .installing)
         for index in 0..<80 { session.appendLog("\(index)-" + String(repeating: "x", count: 5_000)) }
         value.adopt(session)
-        let active = try value.observation()
+        let active = value.observation()
         XCTAssertEqual(active.phase, .installing)
         XCTAssertTrue(active.sessionRunning)
         XCTAssertEqual(active.logTail.count, 8)
         XCTAssertTrue(active.logTail.last?.hasPrefix("79-") == true)
         XCTAssertTrue(active.logTail.reduce(0) { $0 + $1.utf8.count } <=
-            NativeInstallControlCodec.maximumLogBytes)
+            NativeInstallOperation.maximumLogBytes)
         session.finish(.done)
-        XCTAssertEqual(try value.observation().phase, .done)
+        XCTAssertEqual(value.observation().phase, .done)
         XCTAssertFalse(value.reservesWork)
     }
 
@@ -68,7 +68,7 @@ final class NativeInstallOperationTests: XCTestCase {
         session.transition(to: .recovering)
         XCTAssertTrue(session.canCancel)
         value.adopt(session)
-        let observed = try value.observation()
+        let observed = value.observation()
         XCTAssertEqual(observed.phase, .recovering)
         XCTAssertTrue(observed.canCancel)
     }
@@ -80,7 +80,7 @@ final class NativeInstallOperationTests: XCTestCase {
         value.adopt(session)
         XCTAssertTrue(value.cancel())
         XCTAssertEqual(session.stage, .cancelling)
-        let observed = try value.observation()
+        let observed = value.observation()
         XCTAssertEqual(observed.phase, .cancelling)
         XCTAssertFalse(observed.canCancel)
     }

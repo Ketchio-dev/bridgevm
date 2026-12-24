@@ -14,17 +14,17 @@ final class NativeInstallOperationAdmissionTests: XCTestCase {
             if retry { session.finish(.failed("previous attempt")) }
             session.workAdmission = { _ in
                 do {
-                    let admitted = try operation.observation()
+                    let admitted = operation.observation()
                     XCTAssertEqual(admitted.phase, .preparingPlan)
                     XCTAssertTrue(admitted.canCancel)
                     XCTAssertTrue(operation.cancel())
-                    XCTAssertEqual(try operation.observation().phase, .cancelled)
+                    XCTAssertEqual(operation.observation().phase, .cancelled)
                 } catch { XCTFail("Admission cancellation failed: \(error)") }
                 return nil
             }
             defer { session.workAdmission = nil }
             XCTAssertFalse(operation.start(session))
-            XCTAssertEqual(try operation.observation().phase, .cancelled)
+            XCTAssertEqual(operation.observation().phase, .cancelled)
             XCTAssertFalse(operation.reservesWork)
             XCTAssertFalse(session.isRunning)
             XCTAssertEqual(process.resets, 0)
@@ -48,7 +48,7 @@ final class NativeInstallOperationAdmissionTests: XCTestCase {
                 XCTAssertFalse(session.isRunning)
                 XCTAssertTrue(operation.reservesWork)
                 do {
-                    let observation = try operation.observation()
+                    let observation = operation.observation()
                     XCTAssertEqual(observation.phase, .preparingPlan)
                     XCTAssertTrue(observation.canCancel)
                 } catch { XCTFail("Admission observation must remain valid: \(error)") }
@@ -61,7 +61,7 @@ final class NativeInstallOperationAdmissionTests: XCTestCase {
             XCTAssertFalse(operation.start(session))
             XCTAssertEqual(callbacks, 1)
             operation.fail("synthetic start refusal")
-            XCTAssertEqual(try operation.observation().phase, .failed)
+            XCTAssertEqual(operation.observation().phase, .failed)
             XCTAssertFalse(operation.reservesWork)
             XCTAssertEqual(process.resets, 0)
             guard case .accepted = store.reserve(vmID: "windows", operationID: UUID()) else { return XCTFail("A refused start must permit a new reservation") }
