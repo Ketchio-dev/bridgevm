@@ -71,6 +71,11 @@ can come with actionable `launchBlockers`. An unavailable app or an unobserved s
 is not proof that a VM is off. If a tool isn't in `tools/list`, check startup options
 and refresh the client's tool list.
 
+Check `bridgevm_status` before using guest tools or screenshots. A session with
+`standardAutomationPaths: false` uses a different launch path than the saved VM.
+Use the VM window or start with the saved paths. Missing means unknown, not
+confirmation. Status and `bridgevm_wait_guest` do not use those files.
+
 If Guest Tools never starts, check `bridgevm_status` before waiting again. A session's
 `lastOwnedExit` reports the app-owned runner's exit code (`reason: "exit"`) or signal
 number (`reason: "uncaughtSignal"`) in `status`. If the reason is `unknown`, don't

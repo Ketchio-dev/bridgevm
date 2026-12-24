@@ -202,6 +202,12 @@ digest of later edits to runtime launch options. Missing or unreadable saved con
 but does not prevent an otherwise complete owner query. This keeps observations
 for removed registrations accessible.
 
+An owned session can also report `standardAutomationPaths`. This compares the
+launch paths for the disk, firmware variables, diagnostic evidence and guest
+control file with those derived from the source registration. Advanced Controls
+can override them even when `configurationMatch` is `same`. This is not a file
+identity check. Omitted means unknown.
+
 Ownership distinguishes `owned`, `attached-observation`, `owned-exit-observed`, and
 `not-observed`. Current-app owned sessions may add `graphicsMode` as `basic-3d-off` or `experimental-3d`; attached sessions report `unverified`, while older app responses omit it. An observed owned child
 exit does not prove guest shutdown, guest health, or descendant cleanup.
