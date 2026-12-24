@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use std::sync::Arc;
 
 pub(crate) fn is_local_scanout_resource(args: Create3dArgs) -> bool {
     let display_binds = VIRGL_BIND_DISPLAY_TARGET | VIRGL_BIND_SCANOUT;
@@ -42,7 +43,9 @@ impl VirtioGpu3d {
     }
 
     pub fn local_3d_backing(&self, resource_id: u32) -> Option<&[BlobMemEntry]> {
-        self.local_3d_backing.get(&resource_id).map(Vec::as_slice)
+        self.local_3d_backing
+            .get(&resource_id)
+            .map(|backing| backing.as_slice())
     }
 
     pub fn attach_3d_backing(
@@ -67,8 +70,7 @@ impl VirtioGpu3d {
             if u128::from(available) < required {
                 return false;
             }
-            local_backing.clear();
-            local_backing.extend_from_slice(backing);
+            *local_backing = Arc::new(backing.to_vec());
             return true;
         }
         let attached = self
@@ -81,7 +83,7 @@ impl VirtioGpu3d {
 
     pub fn detach_3d_backing(&mut self, resource_id: u32) -> bool {
         if let Some(backing) = self.local_3d_backing.get_mut(&resource_id) {
-            backing.clear();
+            *backing = Arc::default();
             return true;
         }
         self.resource_3d_ids.contains(&resource_id)

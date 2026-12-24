@@ -26,36 +26,7 @@ impl VirtioGpu3d {
         self.submits = self.submits.saturating_add(1);
         Ok(())
     }
-}
-// Guest-backed scanout copies answered without the renderer.
 
-impl VirtioGpu3d {
-    /// Local scanout copies short-circuit for BOTH live and pre-context
-    /// submits. The 2026 neptune-era KMD wraps its GDI shadow->primary blt in a
-    /// real virgl context (CTX_CREATE "virgl-gdi-blt" + SUBMIT
-    /// RESOURCE_COPY_REGION); the primary lives in guest backing as a local
-    /// scanout resource that virglrenderer has never seen, so forwarding the
-    /// copy yields "Illegal resource" (b1-kmd-094334). try_local_resource_copies
-    /// only claims buffers made entirely of copy commands whose resources are
-    /// all locally backed; venus and real 3D submits fall through unchanged.
-    fn dispatch_local_resource_copies(
-        &mut self,
-        mem: Option<&dyn GuestMemoryMut>,
-        cmdbuf: &[u8],
-    ) -> Option<Result<(), u32>> {
-        match self.try_local_resource_copies(mem?, cmdbuf) {
-            LocalResourceCopyResult::Copied { .. } => {
-                self.local_copy_submits = self.local_copy_submits.saturating_add(1);
-                self.submits = self.submits.saturating_add(1);
-                Some(Ok(()))
-            }
-            LocalResourceCopyResult::Invalid => Some(Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)),
-            LocalResourceCopyResult::NotApplicable => None,
-        }
-    }
-}
-
-impl VirtioGpu3d {
     pub(crate) fn submit_3d(
         &mut self,
         mem: Option<&dyn GuestMemoryMut>,
@@ -80,16 +51,31 @@ impl VirtioGpu3d {
             return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         }
         let cmdbuf = &request[SUBMIT_3D_LEN..SUBMIT_3D_LEN + size];
-        if let Some(result) = self.dispatch_local_resource_copies(mem, cmdbuf) {
-            return result;
+        // Copies between guest-backed surfaces never reach the renderer, with or
+        // without a live context. The 2026 neptune-era KMD wraps its GDI
+        // shadow->primary blt in a real virgl context (CTX_CREATE
+        // "virgl-gdi-blt" + SUBMIT RESOURCE_COPY_REGION); the primary lives in
+        // guest backing as a local scanout resource that virglrenderer has never
+        // seen, so forwarding the copy yields "Illegal resource" (b1-kmd-094334).
+        // Only buffers made entirely of such copies are claimed.
+        if let Some((mem, copy)) = mem.zip(self.plan_local_copy(cmdbuf)) {
+            self.start_local_copy(mem, copy?);
+            self.local_copy_submits = self.local_copy_submits.saturating_add(1);
+            self.submits = self.submits.saturating_add(1);
+            return Ok(());
         }
         if !self.live_contexts.contains_key(&hdr.ctx_id) {
             return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         }
-        match self.present_blob_to_local(mem, cmdbuf, hdr.ctx_id) {
-            Some(true) => Ok(()),
-            Some(false) => Err(VIRTIO_GPU_RESP_ERR_UNSPEC),
-            None => self.dispatch_submit(cmdbuf, hdr),
+        if self.set_blob_type(cmdbuf, hdr.ctx_id).is_some() {
+            return Ok(());
         }
+        if let Some(mem) = mem {
+            if let Some(copy) = self.plan_blob_present(cmdbuf, hdr.ctx_id) {
+                self.start_local_copy(mem, copy?);
+                return Ok(());
+            }
+        }
+        self.dispatch_submit(cmdbuf, hdr)
     }
 }

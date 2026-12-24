@@ -84,7 +84,7 @@ impl VirtPlatform {
 
     /// virtio-gpu frame copies run without the platform lock (live VMM only;
     /// virtio_gpu/unlocked_copy.rs): the 2D device's on the kicking vCPU, the
-    /// 3D device's blob flushes on its queue thread, so only after
+    /// 3D device's blob flushes and local copies on its queue thread, so only after
     /// [`Self::set_virtio_gpu_queue_wake`]. Returns whether it is on.
     pub fn set_virtio_gpu_unlocked_copy(&mut self, enabled: bool) -> bool {
         self.virtio_gpu
