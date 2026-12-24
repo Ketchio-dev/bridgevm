@@ -6,6 +6,7 @@ import json
 import os
 import select
 import stat
+import sys
 import time
 
 from vmctl_frame import CropError, capture, dimensions
@@ -75,7 +76,6 @@ class Console:
         self.control = files.enter_context(open(control, "ab", buffering=0, opener=create))
         self.power_attempted = False
         self.connected = True
-        os.set_blocking(1, False)
 
     def send(self, message):
         # One outstanding reply. If it cannot finish, never append another JSON
@@ -83,10 +83,13 @@ class Console:
         if not self.connected:
             return
         data = memoryview((json.dumps(message, separators=(",", ":")) + "\n").encode())
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 30
+        stalled = time.monotonic() + 2
+        blocking = os.get_blocking(1)
         try:
+            os.set_blocking(1, False)
             while data:
-                left = deadline - time.monotonic()
+                left = min(stalled, deadline) - time.monotonic()
                 if left <= 0 or not select.select([], [1], [], left)[1]:
                     break
                 try:
@@ -96,8 +99,11 @@ class Console:
                 if not count:
                     break
                 data = data[count:]
+                stalled = time.monotonic() + 2
         except OSError:
             pass
+        finally:
+            os.set_blocking(1, blocking)
         self.connected = not data
 
     def power_button(self, child):
@@ -153,4 +159,9 @@ class Console:
                     break
         except OSError:
             pass  # A lost input pipe, like EOF, detaches without stopping the VM.
+        if child.poll() is None:
+            try:
+                print("Control detached. The Linux VM is still running.", file=sys.stderr)
+            except OSError:
+                pass  # The client may have closed its diagnostic pipe too.
         return child.wait()

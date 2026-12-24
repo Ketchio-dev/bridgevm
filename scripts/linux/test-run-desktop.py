@@ -124,6 +124,9 @@ cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
         output, errors = child.communicate(timeout=10)
         self.assertEqual(child.returncode, 0, errors)
         self.assertEqual(json.loads(output), {"event": "exit", "probeExitCode": 0, "cleanPowerOff": True})
+        self.assertIn(f"Launcher PID: {child.pid}".encode(), errors)
+        self.assertIn(b"Logs: ", errors)
+        self.assertIn(b"detached", errors)
         run, = self.root.glob("linux.*")
         self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
         self.assertEqual((self.root / "disk").read_text(), "disk")
@@ -178,6 +181,22 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         self.assertEqual(control.read_bytes(), b"")
         (self.root / "done").touch()
         self.assertEqual(child.wait(timeout=5), 0)
+
+    def test_stdio_progress_keeps_a_large_screenshot_connected(self):
+        child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))
+        child.stdin.write(b'{"command":"screenshot"}\n')
+        reply = bytearray()
+        # Consume a large reply over more than two seconds without stalling.
+        for _ in range(5):
+            self.assertTrue(select.select([child.stdout], [], [], 3)[0])
+            reply.extend(child.stdout.read(16384))
+            time.sleep(0.45)
+        (self.root / "done").touch()
+        output, errors = child.communicate(timeout=6)
+        self.assertEqual(child.returncode, 0, errors)
+        image, event = (reply + output).splitlines()
+        self.assertTrue(json.loads(image)["ok"])
+        self.assertTrue(json.loads(event)["cleanPowerOff"])
 
     def test_stdio_blocked_screenshot_reader_does_not_hold_cleanup(self):
         child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))

@@ -130,6 +130,7 @@ def main():
                 sys.path.insert(0, str(SCRIPTS))
                 from desktop_stdio import Console
                 console = Console(files, display, control)
+                print(f"Launcher PID: {os.getpid()}\nLogs: {run}", file=sys.stderr, flush=True)
             else:
                 control.touch(mode=0o600)
                 print(f"Logs: {run}")

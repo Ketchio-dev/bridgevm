@@ -61,7 +61,8 @@ python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --stdio --
 
 Use separate pipes for stdin and stdout, not a terminal. Send one UTF-8 JSON object per line
 (up to 4096 bytes before LF), flush, then read one reply. There is no greeting.
-Diagnostics go to stderr. Only these requests are accepted, for this launcher's
+Keep stderr separate for the launcher PID, log directory and diagnostics.
+Use a separate process session to isolate terminal signals. Only these requests are accepted, for this launcher's
 own disposable session; no paths, PIDs, shell commands or extra fields:
 
 ```jsonl
@@ -80,7 +81,9 @@ own disposable session; no paths, PIDs, shell commands or extra fields:
   later for `frame-unavailable`.
 - `request-power-button` queues at most one ACPI button press per session.
   `{"ok":true,"requested":true}` confirms the write only. Linux may prompt,
-  suspend or ignore it. Do not retry an unconfirmed write.
+  suspend or ignore it. Wait for Linux to be ready: a press early in boot may
+  take effect later. A second press is refused even if the first was ignored.
+  Do not retry an unconfirmed write.
 
 Replies have `ok` and, on failure, `error`. The session can end instead of
 replying. Only a final `{"event":"exit","probeExitCode":0,"cleanPowerOff":true}`
@@ -88,8 +91,9 @@ confirms that the probe exited successfully and its terminal report showed
 PSCI SYSTEM_OFF. A nonzero launcher exit is not a clean power-off.
 
 Closing stdin discards any unfinished line and stops requests, **not the VM**.
-Keep draining stdout: a broken pipe or a reply blocked for two seconds detaches
-control, possibly leaving a partial line and no exit event. The launcher still
+Keep draining stdout: a broken pipe, two seconds without write progress, or
+30 seconds on one reply detaches control. A partial line is not a reply, and
+there may be no exit event. The launcher still
 waits for the probe and cleans up. Keep the launcher process handle to stop it
 explicitly if needed; SIGINT, SIGTERM and SIGHUP are not guest shutdown requests.
 
