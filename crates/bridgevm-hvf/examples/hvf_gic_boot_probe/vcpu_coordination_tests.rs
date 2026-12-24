@@ -10,20 +10,24 @@ pub(crate) fn controls(count: u64) -> Vec<Arc<VcpuControl>> {
     indexes.map(|index| Arc::new(VcpuControl::new(index))).collect()
 }
 
-fn set(count: u64) -> SecondaryVcpuSet {
+fn shared(count: u64) -> SecondaryShared {
     let platform = VirtPlatform::new(bridgevm_hvf::dtb::VirtFdtConfig::default());
+    SecondaryShared {
+        shutdown: AtomicBool::new(false),
+        terminal: SecondaryTerminalSignal::new(),
+        controls: controls(count),
+        primary_vcpu: 0,
+        ram_base: 0,
+        ram_size: 0,
+        platform: Arc::new(Mutex::new(platform)),
+        pre_run_drain_pending: AtomicBool::new(true),
+        max_exits: u64::MAX,
+    }
+}
+
+fn set(count: u64) -> SecondaryVcpuSet {
     SecondaryVcpuSet {
-        shared: Arc::new(SecondaryShared {
-            shutdown: AtomicBool::new(false),
-            terminal: SecondaryTerminalSignal::new(),
-            controls: controls(count),
-            primary_vcpu: 0,
-            ram_base: 0,
-            ram_size: 0,
-            platform: Arc::new(Mutex::new(platform)),
-            pre_run_drain_pending: AtomicBool::new(true),
-            max_exits: u64::MAX,
-        }),
+        shared: Arc::new(shared(count)),
         handles: Vec::new(),
     }
 }
@@ -114,8 +118,7 @@ fn a_shutdown_wake_waits_for_the_owners_state_lock() {
     assert!(!waited.timed_out());
 }
 
-/// A panicked owner is a fatal run error, not a panic of the stop path, and
-/// no owner is left running behind it.
+/// No owner is left running behind one that panicked.
 #[test]
 fn every_owner_is_joined_before_the_stop_result() {
     for panics in [&[false][..], &[true], &[false, true], &[true, true]] {
@@ -131,7 +134,6 @@ fn every_owner_is_joined_before_the_stop_result() {
         });
         let stopped = set.shutdown_and_join();
         assert!(finished.load(Ordering::SeqCst), "{panics:?}");
-        assert_eq!(stopped.run_error, panics.contains(&true), "{panics:?}");
         assert_eq!(stopped.exit_counts.len(), panics.len() + 1);
     }
 }
@@ -194,4 +196,37 @@ fn a_vcpu_thread_runs_at_user_initiated_qos() {
     });
     let expected = libc::qos_class_t::QOS_CLASS_USER_INITIATED as u32;
     assert_eq!(qos.join().unwrap(), expected);
+}
+
+/// A resume that fails after its secondaries reached the pause gate stops the
+/// VM: the gate must open, or the stop waits for them forever.
+#[test]
+fn stopping_the_vm_releases_a_secondary_held_at_the_pause_gate() {
+    use crate::pause_gate::GATE;
+    let mut set = set(1);
+    GATE.hold_secondaries();
+    set.handles.push(thread::spawn(|| {
+        let _in_run_loop = GATE.enter_run_loop();
+        let registers = || (1, Err(std::io::Error::other("no vCPU")));
+        GATE.before_run(&mut 0, |offset| offset, registers);
+    }));
+    let (stopped_tx, stopped_rx) = channel();
+    thread::spawn(move || stopped_tx.send(set.shutdown_and_join().run_error));
+    let stopped = stopped_rx.recv_timeout(WAIT);
+    GATE.release_secondaries();
+    assert_eq!(stopped, Ok(false), "the stop hung on the held secondary");
+}
+
+/// Without a VM the CPU's `hv_vcpu_create` fails, as on a Mac out of vCPUs:
+/// vCPU0 has to hear of it, or the guest waits for that CPU forever.
+#[test]
+fn a_secondary_that_panics_stops_the_vm_while_it_runs() {
+    let set = SecondaryVcpuSet::spawn(shared(1));
+    let control = &set.shared.controls;
+    assert_eq!(psci_cpu_on(control, machine::cpu_mpidr(1), 0, 0), PSCI_SUCCESS);
+    let end = Instant::now() + WAIT;
+    while set.failed_cpu().is_none() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(set.failed_cpu(), Some(1));
 }

@@ -162,11 +162,7 @@ impl BootGeneration {
                     started.elapsed().as_millis(),
                     path.display()
                 );
-                // The secondaries leave the gate only to end.
-                if let Some(set) = self.secondary_vcpus.as_ref() {
-                    set.shared.shutdown.store(true, Ordering::SeqCst);
-                }
-                crate::pause_gate::GATE.release_secondaries();
+                // The secondaries stay at the gate until the stop ends them.
                 Err("suspended to disk".into())
             }
             Err(error) => {

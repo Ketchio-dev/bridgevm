@@ -1,6 +1,7 @@
 //! Shared vCPU lifecycle, automation, and pre-run coordination.
 
 use crate::*;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 pub(crate) struct VcpuControl {
     pub(crate) state: Mutex<PsciState>,
@@ -85,11 +86,11 @@ impl VcpuControl {
         self.condvar.notify_all();
     }
 
-    /// Print why this vCPU stops for good, then stop the primary with it.
-    /// Published before the wake, so the primary's next exit sees it.
+    /// Say why this vCPU stops for good and stop the primary with it, which
+    /// sees `run_error` on its next exit.
     pub(crate) fn fail(&self, primary_vcpu: HvVcpuT, why: std::fmt::Arguments<'_>) {
-        println!("secondary vCPU{} {why}", self.index);
         self.run_error.store(true, Ordering::SeqCst);
+        bridgevm_hvf::host_log::out(format_args!("secondary vCPU{} {why}", self.index));
         // SAFETY: the primary owns this handle until all secondaries are joined.
         unsafe { hv_vcpus_exit(&primary_vcpu, 1) };
     }
@@ -186,7 +187,12 @@ impl SecondaryVcpuSet {
                 .spawn(move || {
                     raise_vcpu_qos();
                     let _membership = crate::frame_workgroup::join();
-                    secondary_vcpu_thread(&control, &shared)
+                    // The panic hook logs the message. Unless the primary
+                    // hears of it, the guest waits for this CPU forever.
+                    let run = AssertUnwindSafe(|| secondary_vcpu_thread(&control, &shared));
+                    if catch_unwind(run).is_err() {
+                        control.fail(shared.primary_vcpu, format_args!("thread panicked"));
+                    }
                 })
                 .expect("spawn secondary vCPU thread");
             set.handles.push(handle);
@@ -201,49 +207,40 @@ impl SecondaryVcpuSet {
         Some(failed.index)
     }
 
-    fn join_owners(&mut self) -> thread::Result<()> {
+    fn join_owners(&mut self) {
         if self.handles.is_empty() {
-            return Ok(());
+            return;
         }
         self.shared.shutdown.store(true, Ordering::SeqCst);
+        // One parked for a pause, a suspend or a failed resume leaves too.
+        crate::pause_gate::GATE.release_secondaries();
         for control in &self.shared.controls {
             control.notify_shutdown();
         }
         for control in &self.shared.controls {
             control.request_exit_if_published();
         }
-        // Interpret failures only after every owner is joined. An early panic
-        // must not detach later owners while the caller tears down guest RAM.
-        let mut outcome = Ok(());
+        // Every one, a panicked one too: the caller tears down guest RAM next.
         for handle in std::mem::take(&mut self.handles) {
-            outcome = outcome.and(handle.join());
+            let _ = handle.join();
         }
-        outcome
     }
 
-    /// A panicked owner is a fatal run error like any other, not a panic of
-    /// the stop path: the stop save (UEFI vars, final F_FULLFSYNC) still runs.
     pub(crate) fn shutdown_and_join(mut self) -> SecondaryVcpuStopResult {
-        let panicked = self.join_owners().is_err();
-        if panicked {
-            // The panic hook already logged the message.
-            println!("secondary vCPU thread panicked; stopping the VM");
-        }
+        self.join_owners();
         let controls = self.shared.controls.iter();
         SecondaryVcpuStopResult {
             exit_counts: controls
                 .map(|control| (control.index, control.exits.load(Ordering::SeqCst)))
                 .collect(),
-            run_error: panicked || self.failed_cpu().is_some(),
+            run_error: self.failed_cpu().is_some(),
         }
     }
 }
 
 impl Drop for SecondaryVcpuSet {
     fn drop(&mut self) {
-        // A primary panic may already be unwinding. Join every owner, but leave
-        // panic reporting to the explicit stop path rather than double-panicking.
-        let _ = self.join_owners();
+        self.join_owners();
     }
 }
 
