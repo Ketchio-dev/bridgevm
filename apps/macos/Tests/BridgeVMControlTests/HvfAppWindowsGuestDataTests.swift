@@ -63,7 +63,7 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
             XCTAssertTrue(session.attachToRunningVM())
             session.displayViewResized(to: CGSize(width: 1280, height: 800), scale: 2, settled: true)
             let desktop = HvfAppWindowsDesktop(visibleFrame: visibleFrame, backingScale: backingScale, retina: nil)
-            controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { _ in }
+            controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { _, hid in hid() }
             controller.onNotice = { [unowned self] in notices.append($0) }
         }
 

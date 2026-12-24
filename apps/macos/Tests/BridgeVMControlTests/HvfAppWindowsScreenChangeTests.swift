@@ -58,7 +58,7 @@ final class HvfAppWindowsScreenChangeTests: XCTestCase {
             // A 1440x900 screen with a 25 pt menu bar and the Dock hidden: the guest desktop asks for 1440x875.
             let desktop = HvfAppWindowsDesktop(visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875),
                                                backingScale: 2, retina: nil)
-            controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { _ in }
+            controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop) { _, hid in hid() }
         }
 
         static func lines(_ root: URL, _ name: String) -> [String] {

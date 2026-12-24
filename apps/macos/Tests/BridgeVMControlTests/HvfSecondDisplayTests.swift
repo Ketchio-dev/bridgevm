@@ -213,7 +213,7 @@ final class HvfSecondDisplayTests: XCTestCase {
         let input = root.appendingPathComponent("input.ctl")
         if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
         func desktop(_ frame: CGRect) -> HvfAppWindowsDesktop { .init(visibleFrame: frame, backingScale: 1, retina: nil) }
-        let controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop(Self.mainScreen)) { _ in }
+        let controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop(Self.mainScreen)) { _, hid in hid() }
         controller.secondDesktop = { second.map(desktop) }
         XCTAssertTrue(controller.enter())
         return controller

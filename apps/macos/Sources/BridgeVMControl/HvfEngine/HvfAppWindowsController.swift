@@ -72,7 +72,8 @@ final class HvfAppWindowsController {
     /// Where Windows has its second display on its desktop, from the last list.
     private var secondPlace: CGRect?
     private var previousSecond: (view: HvfDisplayResizeRequest.View?, open: Bool)?
-    private let showVMWindow: @MainActor (Bool) -> Void
+    /// Shows the VM window, or hides it and says when it has gone.
+    private let showVMWindow: @MainActor (Bool, @escaping @MainActor () -> Void) -> Void
     private var previousView: HvfDisplayResizeRequest.View?
     private var listed: [HvfAppWindow] = [] // every window of the last list, with the moves since
     private var windows: [HvfAppWindow] = [] // the shown ones (HvfAppWindows.shown)
@@ -118,7 +119,7 @@ final class HvfAppWindowsController {
     #endif
 
     init(session: HvfEngineSession, factory: any HvfAppWindowFactory, desktop: HvfAppWindowsDesktop,
-         showVMWindow: @escaping @MainActor (Bool) -> Void) {
+         showVMWindow: @escaping @MainActor (Bool, @escaping @MainActor () -> Void) -> Void) {
         self.session = session
         self.factory = factory
         self.desktop = desktop
@@ -150,16 +151,17 @@ final class HvfAppWindowsController {
         }
         session.sendCtl(shellBar)
         session.sendCtl(GuestWindowWire.watchOn)
-        showVMWindow(false)
-        #if canImport(AppKit)
-        // On the next turn, once the VM window's sheet has closed and the window hid (hideForAppWindows): made in this
-        // turn, the panel's hosting view left an open Settings sheet's draft behind, refusing Start.
-        DispatchQueue.main.async { [weak self] in
+        // The panel after the VM window's sheet has closed: made before, its hosting view left an open Settings sheet's
+        // draft behind, refusing Start.
+        showVMWindow(false) { [weak self] in
+            #if canImport(AppKit)
             guard let self, isActive, notices == nil, let session = self.session else { return }
             notices = HvfAppWindowsNoticePanel(session: session, visibleFrame: noticeFrame())
             notices?.showEmpty(isEmpty)
             notices?.cover(byFlyout: covered)
+            #endif
         }
+        #if canImport(AppKit)
         #endif
         // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged): the session
         // enters the mode again after a restart and drops the wait when the run ends.
@@ -311,7 +313,7 @@ final class HvfAppWindowsController {
         second = nil
         secondPlace = nil
         session?.secondDisplay.place = nil
-        showVMWindow(true)
+        showVMWindow(true) {}
         if let notice { onNotice?(notice) }
     }
 
@@ -592,10 +594,10 @@ extension HvfDisplayWindowState {
         }
         guard let desktop = screenDesktop() else { return nil }
         let controller = HvfAppWindowsController(session: session, factory: makeFactory(session), desktop: desktop) {
-            [weak self, weak session] shown in
+            [weak self, weak session] shown, hid in
             guard let session else { return }
             if shown { HvfDisplayWindowController.present(session: session, title: session.displayTitle) }
-            else { self?.hideForAppWindows() }
+            else { self?.hideForAppWindows(then: hid) }
         }
         controller.screenDesktop = screenDesktop
         // Another of the Mac's screens for the second display, else the same one.

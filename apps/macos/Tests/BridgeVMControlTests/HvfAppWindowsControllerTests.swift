@@ -93,7 +93,8 @@ final class HvfAppWindowsControllerTests: XCTestCase {
                                                retina: nil)
             let log = vmWindow, factory = factory, root = root
             let windows: any HvfAppWindowFactory = realWindows ? HvfAppWindowsFactory(session: session) : factory
-            return HvfAppWindowsController(session: session, factory: windows, desktop: desktop) { shown in
+            return HvfAppWindowsController(session: session, factory: windows, desktop: desktop) { shown, hid in
+                defer { hid() }
                 log.calls.append((shown, Rig.lines(root, "agent.ctl"), Rig.lines(root, "input.ctl"),
                                   factory.made.filter { !$0.closed }.count))
             }
@@ -1324,12 +1325,25 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         let vmWindow = try XCTUnwrap(controller.window)
         vmWindow.orderFront(nil)
         let display = controller.state
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(10)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
         display.show(.settings)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        settle { vmWindow.attachedSheet != nil && rig.session.openSettingsSheets.count == 1 }
         XCTAssertNotNil(vmWindow.attachedSheet)
 
-        display.toggleAppWindows() // as the mode entering by itself after a wait, through the same showVMWindow(false)
+        // Hidden with the sheet still on it, the window kept the sheet and its draft now and then, on a busy Mac.
+        var endedInSight: Bool?
+        let ended = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: vmWindow,
+                                                           queue: nil) { _ in
+            MainActor.assumeIsolated { endedInSight = vmWindow.isVisible }
+        }
+        defer { NotificationCenter.default.removeObserver(ended) }
+        display.toggleAppWindows() // as the mode entering by itself after a wait
+        settle { display.detachedSheet != nil }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(endedInSight, true, "the sheet closes before the VM window hides")
         XCTAssertFalse(vmWindow.isVisible)
         XCTAssertNil(vmWindow.attachedSheet, "no sheet left on the hidden VM window")
         XCTAssertEqual(display.detachedSheet?.title, "Settings")

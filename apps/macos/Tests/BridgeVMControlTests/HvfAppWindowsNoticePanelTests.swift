@@ -53,7 +53,7 @@ final class HvfAppWindowsNoticePanelTests: XCTestCase {
         // A 1440x900 screen with a 25 pt menu bar and a 60 pt Dock.
         let screen = CGRect(x: 0, y: 60, width: 1440, height: 815)
         let controller = HvfAppWindowsController(session: session, factory: NoWindows(),
-            desktop: HvfAppWindowsDesktop(visibleFrame: screen, backingScale: 2, retina: nil)) { _ in }
+            desktop: HvfAppWindowsDesktop(visibleFrame: screen, backingScale: 2, retina: nil)) { _, hid in hid() }
         defer { controller.leave() }
         func settle(_ done: () -> Bool) {
             let deadline = Date().addingTimeInterval(2)
