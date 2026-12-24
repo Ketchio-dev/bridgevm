@@ -61,7 +61,8 @@ enum HvfModifierChord {
         }
     }
 
-    private static func isCharacter(_ key: String) -> Bool {
+    /// A letter, digit or US punctuation key by name.
+    static func isCharacter(_ key: String) -> Bool {
         guard key.utf8.count == 1, let byte = key.utf8.first else { return punctuation.values.contains(key) }
         return (0x61...0x7a).contains(byte) || (0x30...0x39).contains(byte)
     }
@@ -81,6 +82,11 @@ enum HvfModifierChord {
         if !shift, position?.first?.isNumber != true,
            let name = punctuation[charactersIgnoringModifiers == "+" ? "=" : charactersIgnoringModifiers] { return name }
         return position
+    }
+
+    /// The key at this place on a US keyboard, whatever the Mac's layout: a game's WASD are places, not letters.
+    static func physicalName(keyCode: UInt16) -> String? {
+        namedKeyCodes[keyCode] ?? HvfControlChordKeys.letterPositions[keyCode] ?? characterKeyCodes[keyCode]
     }
 
     /// macOS virtual key codes (Carbon kVK_*) of the keys that never type text. A PC keyboard's Insert is kVK_Help.

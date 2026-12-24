@@ -47,7 +47,7 @@ namespace BridgeVM {
             else if (command != null && command.StartsWith("up:", StringComparison.Ordinal)) { phase = 2; command = command.Substring(3); }
             List<ushort> modifiers;
             bool extended;
-            ushort code = ParseKey(command, out modifiers, out extended);
+            ushort code = ParseKey(command, phase != 0, out modifiers, out extended);
             List<ushort> kept = phase == 2 ? HeldModifiers(held, command) : phase == 0 ? HeldModifiers(held, null) : new List<ushort>();
             List<Input> inputs = new List<Input>();
             if (phase != 2) {
@@ -69,15 +69,16 @@ namespace BridgeVM {
                 if (String.Equals(other, except, StringComparison.Ordinal)) { continue; }
                 List<ushort> its;
                 bool ignored;
-                ushort key = ParseKey(other, out its, out ignored);
+                ushort key = ParseKey(other, true, out its, out ignored);
                 kept.AddRange(its);
                 if (Array.IndexOf(ModifierKeys, key) >= 0) { kept.Add(key); }
             }
             return kept;
         }
 
-        // One generic chord's modifiers and key; anything else throws.
-        private static ushort ParseKey(string command, out List<ushort> modifiers, out bool extended) {
+        // One generic chord's modifiers and key; anything else throws. `half`: a `down:` or `up:`, where a character
+        // key may stand alone (down:w): a captured mouse's keyboard holds physical keys, for games.
+        private static ushort ParseKey(string command, bool half, out List<ushort> modifiers, out bool extended) {
             if (String.IsNullOrEmpty(command) || command.Length > 32) {
                 throw new ArgumentException("key-input-length");
             }
@@ -96,8 +97,8 @@ namespace BridgeVM {
             if (bare >= 0) {
                 code = ModifierKeys[bare];
             } else if (!NamedKeys.TryGetValue(key, out code)) {
-                // A character key alone or with only Shift is text, which has its own path.
-                bool chord = modifiers.Exists(delegate(ushort modifier) { return modifier != 0x10; });
+                // Otherwise a character key alone or with only Shift is text, which has its own path.
+                bool chord = half && parts.Length == 1 || modifiers.Exists(delegate(ushort modifier) { return modifier != 0x10; });
                 bool character = key.Length == 1 && (key[0] >= 'a' && key[0] <= 'z' || key[0] >= '0' && key[0] <= '9');
                 if (character) { code = (ushort)Char.ToUpperInvariant(key[0]); }
                 if (!chord || !character && !PunctuationKeys.TryGetValue(key, out code)) {
@@ -139,12 +140,20 @@ namespace BridgeVM {
             return inserted;
         }
 
+        [DllImport("user32.dll")]
+        private static extern uint MapVirtualKeyW(uint code, uint type);
+
         private static uint InsertEvents(Input[] inputs) {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT || IntPtr.Size != 8) {
                 throw new PlatformNotSupportedException("guest-input-requires-win64");
             }
             int size = Marshal.SizeOf(typeof(Input));
             if (size != 40) { throw new InvalidOperationException("guest-input-layout"); }
+            // Games read the scan code a real key would send (MAPVK_VK_TO_VSC). Typed text has no virtual key.
+            for (int i = 0; i < inputs.Length; i++) {
+                if (inputs[i].Type == 1 && inputs[i].Data.Keyboard.VirtualKey != 0)
+                    inputs[i].Data.Keyboard.Scan = (ushort)MapVirtualKeyW(inputs[i].Data.Keyboard.VirtualKey, 0);
+            }
             uint inserted = SendInput((uint)inputs.Length, inputs, size);
             RequireComplete(inserted, (uint)inputs.Length);
             return inserted;

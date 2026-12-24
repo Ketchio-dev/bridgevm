@@ -125,13 +125,14 @@ extension HvfEngineSession {
         guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale / windowsScale,
                                                  wholeNotches: !units, held: held,
                                                  inputGeneration: inputDriver.textInputGeneration) else { return false }
-        let at = "@\(point.x)x\(point.y)"
+        flushMouseLook()
+        let at = mouseCaptured ? "@here" : "@\(point.x)x\(point.y)"
         if units {
             _ = inputDriver.route(.pointer("scrollunits:\(scroll.vertical),\(scroll.horizontal)" + at + held), binding: inputBinding)
             return true
         }
         let command = "scroll:\(scroll.vertical / HvfScrollAccumulator.notch)" + at
-        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy { appendLiveInput("POINTER " + command) }
+        if inputDriver.route(.pointer(command + held), binding: inputBinding) == .legacy, !mouseCaptured { appendLiveInput("POINTER " + command) }
         return true
     }
 
@@ -143,9 +144,12 @@ extension HvfEngineSession {
         guard !pause.holdsInput || action.releasesButton else { return "paused" }
         guard let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return "unmapped" }
         if action.mayMoveGuestFocus { cancelPendingPaste("pointer pressed") }
-        let admission = inputDriver.route(.pointer("\(action.orderedVerb):\(point.x)x\(point.y)" + heldModifiers(modifiers)),
+        flushMouseLook()
+        let place = mouseCaptured ? "here" : "\(point.x)x\(point.y)"
+        let admission = inputDriver.route(.pointer("\(action.orderedVerb):" + place + heldModifiers(modifiers)),
                                           binding: inputBinding)
-        if admission != .legacy { return admission == .queued ? "queued" : "refused-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess) }
+        // The VMM's mouse has no `here`; a button the agent still holds goes up through its cleanup.
+        if admission != .legacy || mouseCaptured { return admission == .queued ? "queued" : "refused-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess) }
         guard appendLiveInput("POINTER \(action.legacyVerb):\(point.x)x\(point.y)") else { return "refused-write" }
         return "legacy-" + inputDriver.router.routeDiagnostic(attached: attachedToExistingProcess)
     }
@@ -153,7 +157,8 @@ extension HvfEngineSession {
     /// The `:<modifiers>` field for an agent that takes held modifiers on a pointer action, else nothing. Each
     /// request presses and releases them itself, so a drag's press and release carry their own.
     private func heldModifiers(_ modifiers: String) -> String {
-        modifiers.isEmpty || !inputDriver.router.takes(.pointerModifiers) ? "" : ":" + modifiers
+        // A captured mouse's keyboard holds the modifiers themselves.
+        modifiers.isEmpty || holdsPhysicalKeys || !inputDriver.router.takes(.pointerModifiers) ? "" : ":" + modifiers
     }
 
     private func mappedPointer(_ location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect?) -> (x: UInt16, y: UInt16)? {
