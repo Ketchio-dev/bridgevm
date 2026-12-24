@@ -81,21 +81,23 @@ pub(crate) fn composite_local_3d_to_scanout(
     let resource_stride = u64::from(info.width) * 4;
     let row_bytes = damage.width as usize * 4;
     let mut row_pixels = vec![0; row_bytes];
+    let mut cursor = BackingReadCursor::default();
     let mut copied_any = false;
     for row in 0..damage.height {
         let row_offset = u64::from(y + row) * resource_stride + u64::from(x) * 4;
         let dst = ((damage.y + row) as usize * scanout_width as usize + damage.x as usize) * 4;
         let target = &mut scanout[dst..dst + row_bytes];
         // A row (even a single pixel) may span guest memory entries.
-        if virtio_gpu_3d::read_scattered_backing_into(mem, backing, row_offset, &mut row_pixels) {
+        if read_from_backing_into_from(mem, backing, row_offset, &mut row_pixels, &mut cursor) {
             convert_row_to_xrgb(&row_pixels, target, info.format);
             copied_any = true;
             continue;
         }
+        let mut pixels = BackingReadCursor::default();
         for (col, out) in target.chunks_exact_mut(4).enumerate() {
             let offset = row_offset + col as u64 * 4;
             let mut pixel = [0u8; 4];
-            if !virtio_gpu_3d::read_scattered_backing_into(mem, backing, offset, &mut pixel) {
+            if !read_from_backing_into_from(mem, backing, offset, &mut pixel, &mut pixels) {
                 continue;
             }
             out.copy_from_slice(&to_xrgb8888(&pixel, info.format));

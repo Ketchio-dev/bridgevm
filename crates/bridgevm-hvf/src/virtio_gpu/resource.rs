@@ -1,6 +1,5 @@
 //! 2D resource lifecycle: create, unref, backing attach/detach, TRANSFER_TO_HOST_2D.
 
-use super::backing_copy_cursor::{read_from_backing_into_from, BackingReadCursor};
 use super::unlocked_copy::CopyWork;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;

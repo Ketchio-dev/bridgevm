@@ -334,7 +334,11 @@ fn a_guest_memory_primary_is_flushed_on_the_queue_thread() {
     assert!(!path.exists(), "published under the lock");
     // A vCPU's exit services the display while the scanout is out.
     dev.service_deferred_3d_scanout();
+    backing_copy_cursor::take_entry_visits();
     copy.run(&mem);
+    // Not a search from the first of 75 pages for each of 240 rows.
+    let visits = backing_copy_cursor::take_entry_visits();
+    assert!((1..1000).contains(&visits), "{visits} page visits");
     assert_eq!(std::fs::read(&path).unwrap()[64..68], [1, 2, 3, 0]);
     assert_eq!(used_idx(&mem), used, "the flush completes at the finish");
     dev.finish_copy(copy, &mut mem);
