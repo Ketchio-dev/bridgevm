@@ -290,7 +290,10 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         run, = self.root.glob("linux.*")
         control = run / "input.ctl"
         for key in ("", "Enter", "down:ctrl", "ctrl+alt+delete", "text-hex:61", "enter,tab", "enter\nRESET",
-                    "left*2", "a", "alt", "f1", "POWERBUTTON", None, True, 1, ["enter"], {}):
+                    "left*2", "a", "alt", "f1", "POWERBUTTON", None, True, 1, ["enter"], {},
+                    # Virtual terminals, session kill, SysRq, closing windows or shells, holds and other spellings.
+                    "ctrl+alt+f3", "ctrl+alt+backspace", "alt+printscreen", "printscreen", "win", "win+l", "alt+f4", "ctrl+d",
+                    "ctrl", "down:ctrl+c", "up:ctrl+c", "Ctrl+C", " ctrl+c", "ctrl+c,enter", "ctrl+shift+c", "ctrl+alt+c"):
             self.assertFalse(self.reply(child, json.dumps(dict(command="key", key=key)).encode())["ok"], key)
         for bad in (b'{"command":"key","key":"enter","repeat":2}', b'{"command":"key","key":"esc","key":"enter"}',
                     b'{"command":"key","key":"enter","path":"disk"}', b'{"command":"key","key":"enter","focus":true}',
@@ -301,13 +304,15 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             fcntl.flock(writer, fcntl.LOCK_EX)
             self.assertEqual(self.reply(child, tap)["error"], "control-unavailable")
         self.assertEqual(control.read_bytes(), b"")
-        for key in ("enter", "esc", "space", "tab", "left", "right", "up", "down"):
+        keys = ("enter", "esc", "space", "tab", "left", "right", "up", "down", "backspace", "delete", "home", "end",
+                "pageup", "pagedown", "ctrl+a", "ctrl+c", "ctrl+l", "ctrl+s", "ctrl+v", "ctrl+z", "alt+tab", "shift+tab")
+        for key in keys:
             self.assertEqual(self.reply(child, json.dumps(dict(command="key", key=key)).encode()),
                              {"ok": True, "queued": True})
         button = b'{"command":"request-power-button"}'
         self.assertTrue(self.reply(child, button)["requested"])
         self.assertEqual(self.reply(child, button)["error"], "already-requested")
-        expected = b"KEY enter\nKEY esc\nKEY space\nKEY tab\nKEY left\nKEY right\nKEY up\nKEY down\nPOWERBUTTON\n"
+        expected = "".join(f"KEY {key}\n" for key in keys).encode() + b"POWERBUTTON\n"
         self.assertEqual(control.read_bytes(), expected)
         control.rename(self.root / "original")
         control.touch()

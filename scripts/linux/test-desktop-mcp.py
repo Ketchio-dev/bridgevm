@@ -15,6 +15,7 @@ from mcp.client.stdio import StdioServerParameters
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop_socket import SocketConsole
+from desktop_stdio import KEY_TAPS
 
 
 SERVER = Path(__file__).with_name("desktop_mcp.py")
@@ -178,17 +179,21 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             tools = {t.name: t for t in (await client.list_tools()).tools}
             self.assertEqual(set(tools), {STATUS, key, TEXT})
             self.assertTrue(tools[key].annotations.destructive_hint)
+            names = tools[key].input_schema["properties"]["key"]["enum"]
+            self.assertEqual(names, list(KEY_TAPS))  # The launcher accepts exactly what the tool offers.
+            self.assertTrue({"backspace", "pagedown", "ctrl+c", "alt+tab"} <= set(names))
             await self.call(client, key, error=True, **args)  # launcher did not opt in
             self.console.allow_input = True
             await self.call(client, key, error=True, **dict(args, sessionId="0" * 32))
-            for bad in (dict(args, key="right\nRESET"), dict(args, repeat=2), dict(key="right")):
+            for bad in (dict(args, key="right\nRESET"), dict(args, key="ctrl+alt+delete"), dict(args, repeat=2), dict(key="right")):
                 await self.call(client, key, error=True, **bad)
             self.assertEqual(self.control.read_bytes(), b"")
             self.assertEqual(len(self.requests), 2)
             self.assertIs((await self.call(client, key, **args))["queued"], True)
+            args["key"] = "ctrl+c"
             self.malformed = b'{"ok":true,"queued":true}'
             self.assertIsNone((await self.call(client, key, error=True, **args))["queued"])
-            self.assertEqual(self.control.read_bytes(), b"KEY right\nKEY right\n")
+            self.assertEqual(self.control.read_bytes(), b"KEY right\nKEY ctrl+c\n")
             self.assertEqual(len(self.requests), 4)
 
     async def test_text_reports_queued_characters_and_never_replays(self):

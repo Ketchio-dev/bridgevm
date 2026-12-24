@@ -18,7 +18,10 @@ MAX_PNG = 8 * 1024 * 1024
 MAX_TEXT = 32  # The probe takes at most 32 keys per line, and takes a line as a unit.
 # Prebuild only named taps. Request text reaches a control line only as hex, see text_line().
 KEY_TAPS = {name: f"KEY {name}\n".encode("ascii")
-            for name in ("enter", "esc", "space", "tab", "left", "right", "up", "down")}
+            for name in ("enter", "esc", "space", "tab", "left", "right", "up", "down", "backspace", "delete",
+                         "home", "end", "pageup", "pagedown",
+                         # No chord that can switch consoles, end the session or close a window or shell.
+                         "ctrl+a", "ctrl+c", "ctrl+l", "ctrl+s", "ctrl+v", "ctrl+z", "alt+tab", "shift+tab")}
 POWER_BUTTON = b"POWERBUTTON\n"
 
 

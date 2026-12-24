@@ -98,8 +98,19 @@ PIDs, shell commands or extra fields:
 
 **Optional keyboard input:** Start with `--stdio --allow-input` to accept two
 additional request forms, `key` and `text`. For example `{"command":"key","key":"enter"}`.
-Use exactly one of `enter`, `esc`, `space`, `tab`, `left`, `right`, `up`, `down`.
-Each `key` request queues one tap, not a hold, repeat or chord.
+Use exactly one of these names:
+
+- `enter`, `esc`, `space`, `tab`, `backspace`, `delete`
+- `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`
+- `ctrl+a`, `ctrl+c`, `ctrl+l`, `ctrl+s`, `ctrl+v`, `ctrl+z`, `alt+tab`, `shift+tab`
+
+Each `key` request queues one tap, not a hold or repeat. A shortcut presses and
+releases its modifier with the key, so one `alt+tab` cannot step through a window
+list. The app decides what a shortcut does: in a terminal, `ctrl+c` interrupts
+instead of copying, `ctrl+z` suspends the program and `ctrl+s` can pause output.
+Letters are US key positions, as for text below. Other combinations are refused,
+including those that switch consoles, end the session or close windows.
+
 A queued key may arrive much later if Linux isn't reading input yet.
 Don't send a sequence of presses without checking the result of each one.
 
@@ -193,7 +204,7 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
 - Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
   `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
   apply. Treat all guest images as untrusted and potentially private.
-- To send one of the eight named keys above or short text, start the launcher with
+- To send one of the named keys above or short text, start the launcher with
   `--control-socket --allow-input` **and** add `--allow input` to MCP. Then call
   `bridgevm_linux_key` with `{"sessionId":"ID","key":"right"}`, or
   `bridgevm_linux_text` with `{"sessionId":"ID","text":"ls -l ~/Notes_1.txt"}`.
