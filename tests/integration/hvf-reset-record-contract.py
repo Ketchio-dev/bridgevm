@@ -52,7 +52,7 @@ def runtime() -> dict[str, str]:
                    PROBE / "probe_runtime.rs")
     limit = one(r'"(PSCI \{PSCI_SYSTEM_RESET:#x\} max reboot count \{\} reached)"', PROBE / "reboot_watchdog.rs")
     reboot = one(r'"(PSCI SYSTEM_RESET: reboot )\{reboot_count\}/\{\}"', PROBE / "probe_runtime.rs")
-    banner = one(r'"(PSCI SYSTEM_RESET max reboots: )\{\}"', PROBE / "reboot_watchdog/boot_progress.rs")
+    banner = one(r'"(PSCI SYSTEM_RESET max reboots: )\{\}"', PROBE / "probe_runtime.rs")
     limit_prefix, limit_suffix = ("stop: " + limit.replace("{PSCI_SYSTEM_RESET:#x}", reset)).split("{}")
     recreate = recreate.replace("{PSCI_SYSTEM_RESET:#x}", reset).replace("{RESET_EXIT_CODE}", code)
     return {"processRecreation": "stop: " + recreate, "inProcessRebootPrefix": reboot,
