@@ -257,6 +257,20 @@ print(json.dumps(report))
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_standard_automation_paths_are_only_a_retained_runner_observation(self):
+        active = dict(ownership="owned", connectionState="connected", standardAutomationPaths=False,
+                      ownedProcess=dict(token="private", processID=4242), evidenceDir="private")
+        sessions = [dict(active, connectionState=state) for state in ("booting", "connected", "stopping", "timedOut")]
+        sessions.extend(dict(active, **fields) for fields in (
+            dict(standardAutomationPaths="private"), dict(ownership="attached-observation"),
+            dict(connectionState="stopped"), dict(pendingStart=True), dict(lastOwnedExit=dict(process=active["ownedProcess"])),
+        ))
+        self.fixture.bridgevm.with_name("report").write_text(json.dumps(self.status_report(sessions)))
+        async with self.client() as client:
+            rows = (await self.call(client, "status", vm=self.vm))["sessions"]
+        self.assertNotIn("private", json.dumps(rows))
+        self.assertEqual([r.get("standardAutomationPaths") for r in rows], [False] * 4 + [None] * 5)
+
     async def test_custom_launch_paths_block_stale_captures_and_input_but_not_status(self):
         folder = self.fixture.library / self.vm
         state = folder / "state"
