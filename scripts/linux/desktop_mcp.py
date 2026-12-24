@@ -76,7 +76,7 @@ def tools(allow):
         available[TEXT] = tool(TEXT, f"Queue 1 to {MAX_TEXT} printable ASCII characters as guest key taps, in order. Linux must "
                                      "use a US keyboard layout with Caps Lock off, or other characters appear. No newline: check the "
                                      "text in a screenshot, then use bridgevm_linux_key enter. charactersQueued is not proof of "
-                                     "delivery. Takes about two seconds at full length, and clicks and scrolls do not wait for it: "
+                                     "delivery. Takes about two seconds at full length: "
                                      "take screenshots until all the text appears before clicking or scrolling. Never replay an "
                                      "uncertain request. Never send secrets.",
                                {"sessionId": session, "text": {"type": "string", "pattern": "^[ -~]+$",
@@ -96,7 +96,7 @@ def tools(allow):
                                 dict(sessionId=session, frameId=session, x=pixel, y=pixel), ["sessionId", "frameId", "x", "y"])
         rules = ("Same IDs, pixels, single-use target and --allow-click grant as bridgevm_linux_click. queued is not proof "
                  "of delivery: wait two seconds, then take a new screenshot. Send no keys, text or other "
-                 "input until it shows the result; they can arrive mid-gesture. Never replay an uncertain request.")
+                 "input until it shows the result. Never replay an uncertain request.")
         available[DOUBLE_CLICK] = tool(DOUBLE_CLICK, "Queue one left double-click at a point of the latest screenshot. " + rules,
                                        dict(sessionId=session, frameId=session, x=pixel, y=pixel),
                                        ["sessionId", "frameId", "x", "y"])
@@ -273,6 +273,8 @@ def response(name, sent, reply):
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
                          "already-requested", "stale-session", "stale-frame", "control-unavailable", "unconfirmed"):
             raise ValueError
+        if name == FRAME_SIZE and error == "invalid-request":
+            raise ValueError  # This fixed request is only invalid to a launcher without it.
         if name in (KEY, TEXT, *CLICKS, RESIZE, SCROLL):
             return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
