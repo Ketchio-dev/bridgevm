@@ -108,7 +108,7 @@ extension HvfEngineSession {
     /// Creates a blank disk and saves it in vm.json; returns a message only when something went wrong.
     func addDataDisk(gib: Int, publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
-        guard libraryPreferencesEditable else { return settingsWait(HvfDataDisks.stopFirst) }
+        guard machineSettingsEditable else { return isSuspended ? HvfSuspend.resumeFirst : settingsWait(HvfDataDisks.stopFirst) }
         guard HvfDataDisks.sizeRange.contains(gib) else {
             return "Enter a size from \(HvfDataDisks.sizeRange.lowerBound) to \(HvfDataDisks.sizeRange.upperBound) GiB."
         }
@@ -120,7 +120,7 @@ extension HvfEngineSession {
             NSLog("Data disk: couldn’t create %@: %@", url.path, String(describing: error))
             return "Couldn’t create the disk. Make sure the drive that holds this VM is connected and has free space, then try again."
         }
-        let message = saveLibraryPreference("Data disks", publish: publish) { $0.dataDisks = names + [name] }
+        let message = saveLibraryPreference("Data disks", machine: true, publish: publish) { $0.dataDisks = names + [name] }
         if !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) {
             try? FileManager.default.removeItem(at: url) // vm.json doesn't have it: nothing was written there
         }
@@ -131,9 +131,9 @@ extension HvfEngineSession {
     func removeDataDisk(_ name: String, publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
                         trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> String? {
         guard let saved = config.libraryContext?.config else { return nil }
-        guard libraryPreferencesEditable else { return settingsWait(HvfDataDisks.stopFirst) }
+        guard machineSettingsEditable else { return isSuspended ? HvfSuspend.resumeFirst : settingsWait(HvfDataDisks.stopFirst) }
         let left = HvfDataDisks.names(saved.dataDisks).filter { $0 != name }
-        let message = saveLibraryPreference("Data disks", publish: publish) { $0.dataDisks = left.isEmpty ? nil : left }
+        let message = saveLibraryPreference("Data disks", machine: true, publish: publish) { $0.dataDisks = left.isEmpty ? nil : left }
         guard !HvfDataDisks.names(config.libraryContext?.config.dataDisks).contains(name) else { return message }
         let url = HvfDataDisks.url(name, bundlePath: saved.bundlePath)
         guard FileManager.default.fileExists(atPath: url.path) else { return message }

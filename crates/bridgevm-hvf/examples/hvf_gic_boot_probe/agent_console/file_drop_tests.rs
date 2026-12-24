@@ -360,6 +360,22 @@ fn an_old_agent_only_copies_an_open_drop_and_a_plain_drop_never_opens() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// vmctl put-file: the copy keeps the agent's order (nothing opens) and the done line says where it is.
+#[test]
+fn a_named_drop_reports_the_name_the_guest_gave_the_file() {
+    let root = staging("named");
+    std::fs::write(root.join("a.txt"), b"").unwrap();
+    let mut wire = Wire::new();
+    wire.h.drops.submit(&format!("job-name {} name", b64(root.to_str().unwrap().as_bytes())));
+    wire.tick();
+    wire.reply("BVDROP_CAPS 1");
+    wire.reply(&format!("OK DROPBEG {}", b64(b"a (2).txt")));
+    assert_eq!(opened_field(wire.h.drops.active.as_ref().unwrap()), format!(" name={}", b64(b"a (2).txt")));
+    assert!(wire.reply(&format!("OK DROPEND 0 {}", b64(b"a (3).txt"))).is_empty());
+    assert!(wire.h.drops.active.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_bvdrop_line_opens_only_with_the_open_field_and_ignores_unknown_ones() {
     let path = b64(b"/tmp/staging");

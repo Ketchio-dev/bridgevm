@@ -8,6 +8,7 @@ use crate::xhci_hid_input::test_support::{
     new_platform_and_ram, program_xhci_bar0, read_bytes, write_dci3_normal_trb,
     write_dci5_normal_trb, DCI3_KEY_BUFFER, DCI3_RING, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
 };
+use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -170,6 +171,30 @@ fn a_key_waits_for_the_gesture_before_it() {
     assert_eq!(desktop.order(), expected);
 }
 
+/// Windows under load can take seconds to come back for its next key report.
+#[test]
+fn a_click_waits_for_text_a_slow_guest_is_still_reading() {
+    let mut desktop = Desktop::new(true, true);
+    desktop.run(&["KEY text-hex:6161", "POINTER click:1x2"], POLL_INTERVAL);
+    assert_eq!(desktop.order(), [LETTER]);
+    // The transfer posted after that report is taken back: the guest is busy.
+    let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
+    assert!(desktop.mem.write_bytes(next, &[0; TRB_SIZE as usize]));
+    desktop.run(&[], SECOND * 3);
+    assert_eq!(desktop.order(), [LETTER], "no click before the rest of the text");
+    desktop.post(0);
+    desktop.run(&[], SECOND);
+    assert_eq!(desktop.order(), [LETTER, KEYS_UP, LETTER, KEYS_UP, Pointer(1), Pointer(0)]);
+
+    // One that never comes back holds the click only for so long.
+    desktop.run(&["KEY text-hex:61"], POLL_INTERVAL);
+    desktop.polls[0] = false;
+    let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
+    assert!(desktop.mem.write_bytes(next, &[0; TRB_SIZE as usize]));
+    desktop.run(&["POINTER click:1x2"], SECOND * 6);
+    assert_eq!(desktop.order()[6..], [LETTER, Pointer(1), Pointer(0)]);
+}
+
 #[test]
 fn a_plain_move_does_not_wait_for_text() {
     let mut desktop = Desktop::new(true, true);
@@ -253,13 +278,33 @@ fn a_second_command_for_an_unread_endpoint_does_not_block_the_other() {
 }
 
 #[test]
-fn nothing_passes_a_resize() {
-    let mut desktop = Desktop::new(false, true);
+fn a_resize_does_not_wait_for_keys_but_keeps_its_place_among_clicks() {
+    let resizes = |input: &LiveInputController| {
+        let resize = |command: &&LiveInputCommand| matches!(command, LiveInputCommand::ResizeSecond(..));
+        input.pending.iter().filter(resize).count()
+    };
     let keys = ["KEY text-hex:61", "KEY text-hex:62"];
+    // An unread keyboard: the resize goes at once, then the click it was sent before.
+    let mut desktop = Desktop::new(false, true);
     let lines = [keys[0], keys[1], "RESIZE2 800x600", "POINTER click:1x2"];
+    desktop.run(&lines, POLL_INTERVAL);
+    assert_eq!((resizes(&desktop.input), desktop.order()), (0, vec![]));
+    desktop.run(&[], SECOND);
+    assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+
+    // A click before it was aimed at the old size, so it still goes first.
+    let mut desktop = Desktop::new(true, true);
+    let lines = [TEXT, "POINTER click:1x2", "RESIZE2 800x600"];
     desktop.run(&lines, SECOND);
-    assert_eq!(desktop.order(), [], "the click is meant for the new size");
-    assert_eq!(desktop.input.pending.len(), 3);
+    assert_eq!(resizes(&desktop.input), 1);
+    desktop.run(&[], SECOND);
+    assert_eq!(resizes(&desktop.input), 0);
+    assert_eq!(desktop.order()[40..], [Pointer(1), Pointer(0)]);
+
+    // Unless the guest reads nothing.
+    let mut desktop = Desktop::new(false, false);
+    desktop.run(&lines, SECOND);
+    assert_eq!(resizes(&desktop.input), 0);
 }
 
 #[test]

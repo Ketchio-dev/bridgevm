@@ -45,11 +45,6 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertEqual(ownedArguments(session.config), arguments)
         XCTAssertTrue(session.applyRetinaResolutionToggle(true) == (true, nil), "on again")
 
-        for (current, enabled, next) in [(nil, false, nil), (nil, true, true), (true, false, false),
-                                         (false, true, true), (false, false, false)] as [(Bool?, Bool, Bool?)] {
-            XCTAssertEqual(HvfRetinaResolutionToggle.saved(current, enabled: enabled), next)
-        }
-
         for (driver, allows3D, offered) in [(nil, nil, false), (true, true, false), (true, false, true)] as [(Bool?, Bool?, Bool)] {
             var other = saved; other.virtioDisplayDriverInstalled = driver; other.experimental3DAllowed = allows3D
             XCTAssertEqual(HvfEngineConfig.libraryVM(other, rootURL: fixture.root)?.offersRetinaResolution, offered)
@@ -65,10 +60,9 @@ final class HvfRetinaResolutionTests: XCTestCase {
         let url = fixture.registration(saved), original = try Data(contentsOf: url)
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
-        let toggle = HvfRetinaResolutionToggle(session: session, setting: .constant(nil))
-        XCTAssertFalse(toggle.isDisabled)
+        XCTAssertTrue(session.canChange(.live))
         session.connectionState = .connected(host: "fixture")
-        XCTAssertFalse(toggle.isDisabled)
+        XCTAssertTrue(session.canChange(.live))
         XCTAssertTrue(session.applyRetinaResolutionToggle(true) == (true, nil))
         XCTAssertTrue(session.config.requestsRetinaResolution, "applies to the running VM at once")
         XCTAssertEqual(try Data(contentsOf: url), original, "vm.json waits for the stop")
@@ -115,7 +109,7 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertEqual(session.config.retinaResolution, true, "The retained switch is still on")
         let off = session.applyRetinaResolutionToggle(false)
         XCTAssertNil(off.message)
-        session.config.retinaResolution = off.setting // the switch writes the returned value through its binding
+        XCTAssertEqual(off.setting, false)
         XCTAssertTrue(draft.finish())
         let latest = try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug)
         XCTAssertEqual(latest.name, "Work PC")
@@ -124,15 +118,6 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertEqual(library.selectedDetail?.config.retinaResolution, false)
         XCTAssertEqual(session.config.retinaResizeSetting, false)
         XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
-    }
-
-    func testHelpTextIsKoreanAndMarkedExperimental() {
-        let text = HvfRetinaResolutionToggle.helpText(persists: true)
-        for needle in ["Experimental", "native pixels", "200%", "CPU", "blurry", "standard resolution", "later turn it off", "100%",
-                       "overrides custom Windows scaling", "apply at once"] {
-            XCTAssertTrue(text.contains(needle), needle)
-        }
-        XCTAssertFalse(HvfRetinaResolutionToggle.helpText(persists: false).contains("apply at once"))
     }
 
     /// A desktop in points on a Retina screen is shown at twice its size: each pixel repeated, not

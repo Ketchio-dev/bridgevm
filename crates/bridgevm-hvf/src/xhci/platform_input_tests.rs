@@ -88,8 +88,8 @@ fn refused_input_sends_nothing() {
     assert_eq!(read_u64(&mem, EVENT_RING + TRB_SIZE), 0);
 }
 
-/// The boot key used up the ring before setup input was queued. Windows then posts at the ring's
-/// base again, and does not always ring the doorbell.
+/// The boot key used up the posted transfers before setup input was queued. The guest does not
+/// always ring the doorbell for the next ones.
 #[test]
 fn keys_wait_for_transfers_posted_later() {
     let ways_to_notice: [fn(&mut _, &mut _); 3] = [
@@ -108,20 +108,19 @@ fn keys_wait_for_transfers_posted_later() {
             ring_hid(&mut platform, &mut mem, DCI3);
         }
         assert_eq!(key_report(&mem, 0), [0, 0, 0x2c, 0, 0, 0, 0, 0]);
-        assert!(mem.write_bytes(DCI3_RING, &[0; 32]));
 
         platform
             .queue_xhci_setup_input_actions_with_mem(&[SetupInputAction::Enter], &mut mem)
             .unwrap();
         assert_eq!(platform.pending_keyboard_reports(), 2);
-        post_key_transfer(&mut mem, 0);
-        notice(&mut platform, &mut mem);
-        assert_eq!(key_report(&mem, 0), [0, 0, 0x28, 0, 0, 0, 0, 0]);
-        post_key_transfer(&mut mem, 1);
-        notice(&mut platform, &mut mem);
-        assert_eq!(key_report(&mem, 1), [0; 8]);
-
         post_key_transfer(&mut mem, 2);
+        notice(&mut platform, &mut mem);
+        assert_eq!(key_report(&mem, 2), [0, 0, 0x28, 0, 0, 0, 0, 0]);
+        post_key_transfer(&mut mem, 3);
+        notice(&mut platform, &mut mem);
+        assert_eq!(key_report(&mem, 3), [0; 8]);
+
+        post_key_transfer(&mut mem, 4);
         notice(&mut platform, &mut mem);
         assert_eq!(read_u64(&mem, EVENT_RING + 5 * TRB_SIZE), 0);
     }

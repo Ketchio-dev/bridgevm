@@ -1,6 +1,6 @@
 //! 3D scanout presentation: GL readback pacing, IOSurface blit and verify, deferred flush.
 
-use super::scanout_readback::{fnv1a64, full_frame_readback};
+use super::scanout_readback::{fnv1a64, full_frame_readback, readback_to_blue_first};
 use super::*;
 use crate::virtio_gpu_3d::ScanoutSource;
 use std::fmt::Write as _;
@@ -300,6 +300,9 @@ impl VirtioGpu {
         let transfer_ok = present.readback_ok.unwrap_or(false);
         let transfer_ns = present.readback_duration_ns;
         let composite_started = Instant::now();
+        if transfer_ok {
+            readback_to_blue_first(&mut self.scanout_readback_scratch, info.format);
+        }
         let damage = source.local_damage(rect);
         let swap_readback = transfer_ok
             && full_frame_readback(

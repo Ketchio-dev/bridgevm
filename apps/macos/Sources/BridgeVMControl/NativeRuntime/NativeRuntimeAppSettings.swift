@@ -54,7 +54,7 @@ extension LibraryModel {
             // Retrying a failed 3D enable will hide Retina. Keep its saved choice until then.
             pending = hostSettingPending || (driverPending?.use3D == true && (saved.retinaResolution ?? false) != on)
         case .toggle(.hardwareCursor, _):
-            guard HvfHardwareCursorToggle.isShown(saved) else { return .unsupportedTarget }
+            guard saved.virtioDisplayDriverInstalled == true else { return .unsupportedTarget }
             pending = hostSettingPending || driverPending != nil
         case .commandKey, .toggle(.autoStart, _): pending = hostSettingPending
         case .resolution, .toggle: break

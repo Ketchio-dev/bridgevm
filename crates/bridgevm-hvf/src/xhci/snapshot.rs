@@ -49,11 +49,8 @@ impl XhciController {
             slot1_ep0_dequeue,
             slot1_ep0_dcs,
             slot1_dci3_dequeue,
-            slot1_dci3_ring_base,
             slot1_dci3_dcs,
-            slot1_dci3_two_entry_queue_rearm,
             slot1_dci5_dequeue,
-            slot1_dci5_ring_base,
             slot1_dci5_dcs,
             boot_keyboard_report_queue: _, // queued_keyboard_reports
             hold_keyboard_reports: _,      // set only during a guest access
@@ -90,17 +87,18 @@ impl XhciController {
         out.write_u64(*slot1_ep0_dequeue);
         out.write_bool(*slot1_ep0_dcs);
         out.write_u64(*slot1_dci3_dequeue);
-        out.write_u64(*slot1_dci3_ring_base);
+        // Older versions kept each ring's base, and more of the keyboard's, to
+        // go back to completed transfers; restore skips them.
+        out.write_u64(0);
         out.write_bool(*slot1_dci3_dcs);
-        out.write_bool(*slot1_dci3_two_entry_queue_rearm);
-        // Older versions kept a second copy of the ring here; restore skips it.
-        out.write_u64(*slot1_dci3_dequeue);
-        out.write_bool(*slot1_dci3_dcs);
-        out.write_u64(*slot1_dci3_ring_base);
-        out.write_bool(*slot1_dci3_dcs);
-        out.write_bool(*slot1_dci3_dequeue != 0);
+        out.write_bool(false);
+        out.write_u64(0);
+        out.write_bool(false);
+        out.write_u64(0);
+        out.write_bool(false);
+        out.write_bool(false);
         out.write_u64(*slot1_dci5_dequeue);
-        out.write_u64(*slot1_dci5_ring_base);
+        out.write_u64(0);
         out.write_bool(*slot1_dci5_dcs);
         // The HID protocol the guest selected is kept with the counters.
         out.write_u8(hid_semantic_stats.current_protocol);
@@ -157,10 +155,12 @@ impl XhciController {
             slot1_ep0_dequeue: input.read_u64(),
             slot1_ep0_dcs: input.read_bool(),
             slot1_dci3_dequeue: input.read_u64(),
-            slot1_dci3_ring_base: input.read_u64(),
-            slot1_dci3_dcs: input.read_bool(),
-            slot1_dci3_two_entry_queue_rearm: input.read_bool(),
+            slot1_dci3_dcs: {
+                input.read_u64();
+                input.read_bool()
+            },
             slot1_dci5_dequeue: {
+                input.read_bool();
                 input.read_u64();
                 input.read_bool();
                 input.read_u64();
@@ -168,8 +168,10 @@ impl XhciController {
                 input.read_bool();
                 input.read_u64()
             },
-            slot1_dci5_ring_base: input.read_u64(),
-            slot1_dci5_dcs: input.read_bool(),
+            slot1_dci5_dcs: {
+                input.read_u64();
+                input.read_bool()
+            },
             boot_keyboard_report_queue: Default::default(),
             hold_keyboard_reports: false,
             setup_input_report_stats: Default::default(),
@@ -224,12 +226,9 @@ impl XhciController {
         let (single, pairs) = reports.split_at(reports.len() % 2);
         let mut taps: Vec<_> = single.iter().map(|report| tap(report, &[0; 8])).collect();
         taps.extend(pairs.chunks_exact(2).map(|pair| tap(&pair[0], &pair[1])));
-        let rearm = self.slot1_dci3_two_entry_queue_rearm;
         if !taps.is_empty() {
             self.queue_setup_input_actions(&taps)
                 .expect("restored keys fit the empty queue");
-            // Queueing arms the ring rearm; these reports had already been through that.
-            self.slot1_dci3_two_entry_queue_rearm = rearm;
         } else if held != [0; 8] {
             self.queue_setup_input_actions(&[NO_KEY])
                 .expect("a release fits the empty queue");

@@ -2,10 +2,11 @@
 use super::super::*;
 use super::helpers::*;
 use crate::virtio_gpu_3d::{
-    BlobMemEntry, MappedBlob, VIRTIO_GPU_BLOB_MEM_HOST3D, VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE,
-    VIRTIO_GPU_CMD_RESOURCE_CREATE_3D, VIRTIO_GPU_CMD_SUBMIT_3D,
-    VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D,
+    BlobMemEntry, MappedBlob, MockBackend, VIRTIO_GPU_BLOB_MEM_HOST3D,
+    VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE, VIRTIO_GPU_CMD_RESOURCE_CREATE_3D,
+    VIRTIO_GPU_CMD_SUBMIT_3D, VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D,
 };
+use std::sync::{Arc, Mutex};
 
 const W: u32 = 320;
 const H: u32 = 240;
@@ -106,13 +107,26 @@ fn a_half_float_legacy_present_is_converted_for_the_staging_surface() {
     );
 }
 
-/// `pixels` is one source frame; `bgr` is what one of its pixels must become.
-fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u8; 3]) {
-    let source_len = pixels(0).len();
+/// The staging surface's 75 pages, deliberately not contiguous.
+fn page(i: u64) -> u64 {
+    PAGES + (i * 37 % 75) * 4096
+}
+
+fn ok(dev: &mut VirtioPciGpu, mem: &mut TestMem, name: &str, request: &[u8]) {
+    let resp = submit_control(dev, mem, request, 24);
+    assert_eq!(
+        read_le_u32(&resp, 0),
+        Some(VIRTIO_GPU_RESP_OK_NODATA),
+        "{name}"
+    );
+}
+
+/// Context 84 with blob 59 over `host`, in `format`, and staging surface 62.
+fn guest(format: u32, host: &mut [u8]) -> (VirtioPciGpu, Arc<Mutex<MockBackend>>, TestMem) {
+    let source_len = host.len();
     let bytes = source_len as u32 / (W * H);
     let (mut dev, backend) = dev_with_mock();
     let mut mem = TestMem::new(0x4000_0000, 0x8_0000);
-    let mut host = vec![0u8; source_len];
     // What the real host answered: ret=22 for every submit in this context,
     // reported to the guest as OK by the threaded backend.
     backend.lock().unwrap().mapped.insert(
@@ -123,14 +137,6 @@ fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u
             map_info: 0,
         },
     );
-    let ok = |dev: &mut VirtioPciGpu, mem: &mut TestMem, name: &str, r: &[u8]| {
-        let resp = submit_control(dev, mem, r, 24);
-        assert_eq!(
-            read_le_u32(&resp, 0),
-            Some(VIRTIO_GPU_RESP_OK_NODATA),
-            "{name}"
-        );
-    };
     ok(
         &mut dev,
         &mut mem,
@@ -153,8 +159,6 @@ fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u
             &[62, 2, 2, 0x4008a, W, H, 1, 1, 0, 0, 0, 0],
         ),
     );
-    // 75 pages, deliberately not contiguous: entry i is page (i * 37) % 75.
-    let page = |i: u64| PAGES + (i * 37 % 75) * 4096;
     let entries: Vec<BlobMemEntry> = (0..75)
         .map(|i| BlobMemEntry {
             addr: page(i),
@@ -188,15 +192,21 @@ fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u
             0,
         ]),
     );
+    (dev, backend, mem)
+}
+
+/// The whole blob into the staging surface.
+const COPY: [u32; 14] = [0x000d_0011, 62, 0, 0, 0, 0, 59, 0, 0, 0, 0, W, H, 1];
+
+/// `pixels` is one source frame; `bgr` is what one of its pixels must become.
+fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u8; 3]) {
+    let mut host = pixels(0);
+    let bytes = host.len() as u32 / (W * H);
+    let (mut dev, backend, mut mem) = guest(format, &mut host);
     let mut lost = 0;
     for seed in [0x11u8, 0x62, 0xb3] {
         host.copy_from_slice(&pixels(seed));
-        ok(
-            &mut dev,
-            &mut mem,
-            "copy",
-            &submit(&[0x000d_0011, 62, 0, 0, 0, 0, 59, 0, 0, 0, 0, W, H, 1]),
-        );
+        ok(&mut dev, &mut mem, "copy", &submit(&COPY));
         ok(
             &mut dev,
             &mut mem,
@@ -252,6 +262,50 @@ fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u
             "({x}, {y})"
         );
     }
+}
+
+#[test]
+fn a_legacy_present_copies_on_the_queue_thread_and_fences_after_it() {
+    let mut host = pattern(0x11);
+    let (mut dev, backend, mut mem) = guest(1, &mut host);
+    assert!(dev.set_queue_wake(Arc::default()));
+    dev.set_unlocked_copy(true);
+    let used_idx = |mem: &TestMem| u16::from_le_bytes(mem.read(0x4000_3002, 2).try_into().unwrap());
+    let used = used_idx(&mem);
+    let mut present = submit(&COPY);
+    let fenced = ctrl_req_fenced(VIRTIO_GPU_CMD_SUBMIT_3D, 84, 0, 7);
+    present[..fenced.len()].copy_from_slice(&fenced);
+
+    submit_control_readable_descs(&mut dev, &mut mem, &[&present], 24);
+    dev.service_queue(&mut mem);
+    let mut copy = dev.take_copy().expect("a copy for the queue thread");
+    assert_eq!(mem.read(page(0), 4), [0; 4], "copied under the lock");
+    copy.run(&mem);
+    assert_eq!(mem.read(page(0), 4096), host[..4096]);
+    assert_eq!(mem.read(page(74), 4096), host[LEN - 4096..]);
+    assert!(backend.lock().unwrap().fences.is_empty());
+    assert!(backend.lock().unwrap().unmapped.is_empty());
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(backend.lock().unwrap().unmapped, [59]);
+    let fence = backend.lock().unwrap().fences[0];
+    assert_eq!((fence.ctx_id, fence.fence_id), (84, 7));
+    assert_eq!(used_idx(&mem), used, "the renderer's fence is still out");
+    backend.lock().unwrap().completed.push(fence);
+    dev.service_queue(&mut mem);
+    assert_eq!(used_idx(&mem), used + 1);
+
+    // A device reset between the take and the run frees the mapping.
+    submit_control_readable_descs(&mut dev, &mut mem, &[&present], 24);
+    dev.service_queue(&mut mem);
+    let mut copy = dev.take_copy().expect("the second copy");
+    pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
+    host.fill(0xee);
+    copy.run(&mem);
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(mem.read(page(0), 4), pattern(0x11)[..4], "nothing copied");
+    assert_eq!(used_idx(&mem), used + 1, "the old chain is not posted");
+    assert_eq!(backend.lock().unwrap().unmapped, [59]);
+    assert_eq!(backend.lock().unwrap().fences.len(), 1);
 }
 
 #[test]

@@ -1,7 +1,6 @@
 //! Host-time pacing of DCI3 reports against guests that ring after each one.
 
 use super::platform_test_support::*;
-use crate::fwcfg::GuestMemoryMut;
 use crate::platform_virt::{FlatGuestRam, VirtPlatform};
 use crate::xhci::SetupInputAction;
 use std::time::{Duration, Instant};
@@ -185,27 +184,4 @@ fn a_stopped_endpoint_keeps_the_held_release() {
     guest.ring();
     guest.handle_events();
     assert_eq!(guest.seen.last(), Some(&(INTERVAL, [0; 8])));
-}
-
-/// Windows reposts at the ring base. Only the doorbell may rewind DCI3 there
-/// after a single TD, so a held doorbell must still move the dequeue pointer.
-#[test]
-fn a_held_doorbell_still_rewinds_a_reposted_ring() {
-    let (mut platform, mut mem) = configured_platform();
-    platform.set_xhci_report_interval(INTERVAL);
-    let base = Instant::now();
-    platform.set_host_now(base);
-    post_key_transfer(&mut mem, 0);
-    platform
-        .queue_xhci_setup_input_actions_with_mem(&[SetupInputAction::Enter], &mut mem)
-        .unwrap();
-    assert_eq!(platform.pending_keyboard_reports(), 1);
-
-    post_key_transfer(&mut mem, 0);
-    assert!(mem.write_bytes(KEY_BUFFER, &[0xaa; 8]));
-    ring_hid(&mut platform, &mut mem, DCI3);
-    assert_eq!(key_report(&mem, 0), [0xaa; 8]);
-    platform.set_host_now(base + INTERVAL);
-    assert!(platform.drain_xhci_setup_input_reports(&mut mem));
-    assert_eq!(key_report(&mem, 0), [0; 8]);
 }

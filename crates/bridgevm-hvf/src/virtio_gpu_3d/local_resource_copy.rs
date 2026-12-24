@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use std::sync::LazyLock;
+use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
 pub(crate) fn parse_local_resource_copy_region(command: &[u8]) -> Option<LocalResourceCopyRegion> {
     if command.len() != VIRGL_RESOURCE_COPY_REGION_BYTES {
@@ -160,139 +161,166 @@ pub(crate) struct LocalResourceCopyRegion {
     pub(crate) height: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LocalResourceCopyResult {
-    NotApplicable,
-    Invalid,
-    Copied { regions: usize },
+/// RESOURCE_COPY_REGIONs into guest-backed surfaces, checked and ready to run
+/// with or without the platform lock. Its blobs stay mapped until
+/// [`VirtioGpu3d::finish_local_copy`].
+#[derive(Debug)]
+pub(crate) struct LocalCopy {
+    regions: Vec<RegionCopy>,
+    mapped: BTreeMap<u32, ScanoutMappedBlob>,
+}
+
+#[derive(Debug)]
+struct RegionCopy {
+    region: LocalResourceCopyRegion,
+    src: CopySource,
+    dst_width: u32,
+    dst: Arc<Vec<BlobMemEntry>>,
+}
+
+#[derive(Debug)]
+enum CopySource {
+    Guest {
+        width: u32,
+        backing: Arc<Vec<BlobMemEntry>>,
+    },
+    Blob {
+        mapped: ScanoutMappedBlob,
+        layout: TypedBlob,
+        conversion: RowConversion,
+    },
+}
+
+impl LocalCopy {
+    /// Copy the pixels. The blobs must still be mapped.
+    pub(crate) fn run(&self, mem: &dyn GuestMemoryMut) {
+        let mut scratch = Vec::new();
+        let copied = self.regions.iter().all(|copy| {
+            let mut cursor = BackingWriteCursor::default();
+            (0..copy.region.height)
+                .all(|y| copy.copy_row(mem, y, &mut cursor, &mut scratch).is_some())
+        });
+        debug_assert!(copied, "the regions were checked before the copy");
+    }
+}
+
+impl RegionCopy {
+    fn copy_row(
+        &self,
+        mem: &dyn GuestMemoryMut,
+        y: u32,
+        cursor: &mut BackingWriteCursor,
+        scratch: &mut Vec<u8>,
+    ) -> Option<()> {
+        let r = &self.region;
+        let row = match &self.src {
+            CopySource::Guest { width, backing } => {
+                scratch.resize(r.width as usize * 4, 0);
+                let from = resource_32bpp_offset(*width, r.src_x, r.src_y + y)?;
+                if !read_scattered_backing_into(mem, backing, from, scratch) {
+                    return None;
+                }
+                scratch.as_slice()
+            }
+            CopySource::Blob {
+                mapped,
+                layout,
+                conversion,
+            } => {
+                let bytes = conversion.source_bytes_per_pixel() as usize;
+                let at = layout.offset as usize
+                    + (r.src_y + y) as usize * layout.stride as usize
+                    + r.src_x as usize * bytes;
+                // SAFETY: the blob stays mapped until the copy is finished, and
+                // a device reset waits for a running copy (unlocked_copy.rs).
+                let pixels = unsafe { std::slice::from_raw_parts(mapped.host_ptr, mapped.size) };
+                conversion.apply(pixels.get(at..at + r.width as usize * bytes)?, scratch)
+            }
+        };
+        let to = resource_32bpp_offset(self.dst_width, r.dst_x, r.dst_y + y)?;
+        write_scattered_backing(mem, &self.dst, to, row, cursor).then_some(())
+    }
+}
+
+/// `cmdbuf` when it is nothing but RESOURCE_COPY_REGIONs.
+fn parse_copy_regions(cmdbuf: &[u8]) -> Option<Vec<LocalResourceCopyRegion>> {
+    if cmdbuf.is_empty() || cmdbuf.len() % VIRGL_RESOURCE_COPY_REGION_BYTES != 0 {
+        return None;
+    }
+    cmdbuf
+        .chunks_exact(VIRGL_RESOURCE_COPY_REGION_BYTES)
+        .map(parse_local_resource_copy_region)
+        .collect()
+}
+
+impl LocalResourceCopyRegion {
+    fn fits_src(&self, width: u32, height: u32) -> bool {
+        self.fits(self.src_x, self.src_y, width, height)
+    }
+
+    fn fits_dst(&self, width: u32, height: u32) -> bool {
+        self.fits(self.dst_x, self.dst_y, width, height)
+    }
+
+    fn fits(&self, x: u32, y: u32, width: u32, height: u32) -> bool {
+        let fits = |at: u32, len: u32, max: u32| {
+            len != 0 && at.checked_add(len).is_some_and(|end| end <= max)
+        };
+        fits(x, self.width, width) && fits(y, self.height, height)
+    }
 }
 
 impl VirtioGpu3d {
-    pub(crate) fn try_local_resource_copies(
-        &mut self,
-        mem: &dyn GuestMemoryMut,
-        cmdbuf: &[u8],
-    ) -> LocalResourceCopyResult {
-        if cmdbuf.is_empty() || cmdbuf.len() % VIRGL_RESOURCE_COPY_REGION_BYTES != 0 {
-            return LocalResourceCopyResult::NotApplicable;
-        }
-
-        let mut regions = 0usize;
-        for command in cmdbuf.chunks_exact(VIRGL_RESOURCE_COPY_REGION_BYTES) {
-            let Some(region) = parse_local_resource_copy_region(command) else {
-                return LocalResourceCopyResult::NotApplicable;
-            };
-            let Some(dst_info) = self.resource_3d_info.get(&region.dst_resource_id) else {
-                return LocalResourceCopyResult::NotApplicable;
-            };
-            let Some(src_info) = self.resource_3d_info.get(&region.src_resource_id) else {
-                return LocalResourceCopyResult::NotApplicable;
-            };
-            let Some(dst_backing) = self.local_3d_backing.get(&region.dst_resource_id) else {
-                return LocalResourceCopyResult::NotApplicable;
-            };
-            let Some(src_backing) = self.local_3d_backing.get(&region.src_resource_id) else {
-                return LocalResourceCopyResult::NotApplicable;
-            };
-
-            let compatible = region.dst_resource_id != region.src_resource_id
+    /// The copy `cmdbuf` asks for when it only copies between guest-backed
+    /// surfaces. `None`: not that.
+    pub(crate) fn plan_local_copy(&self, cmdbuf: &[u8]) -> Option<Result<LocalCopy, u32>> {
+        let mut regions = Vec::new();
+        let mut valid = true;
+        for region in parse_copy_regions(cmdbuf)? {
+            let dst_info = self.resource_3d_info.get(&region.dst_resource_id)?;
+            let src_info = self.resource_3d_info.get(&region.src_resource_id)?;
+            let dst = self.local_3d_backing.get(&region.dst_resource_id)?;
+            let src = self.local_3d_backing.get(&region.src_resource_id)?;
+            valid &= region.dst_resource_id != region.src_resource_id
                 && dst_info.format == src_info.format
-                && matches!(dst_info.format, 1..=4)
-                && dst_info.depth == 1
-                && src_info.depth == 1
-                && region.width != 0
-                && region.height != 0
-                && region
-                    .dst_x
-                    .checked_add(region.width)
-                    .is_some_and(|right| right <= dst_info.width)
-                && region
-                    .dst_y
-                    .checked_add(region.height)
-                    .is_some_and(|bottom| bottom <= dst_info.height)
-                && region
-                    .src_x
-                    .checked_add(region.width)
-                    .is_some_and(|right| right <= src_info.width)
-                && region
-                    .src_y
-                    .checked_add(region.height)
-                    .is_some_and(|bottom| bottom <= src_info.height)
-                && backing_covers_32bpp_resource(dst_backing, *dst_info)
-                && backing_covers_32bpp_resource(src_backing, *src_info);
-            if !compatible {
-                return LocalResourceCopyResult::Invalid;
-            }
-            regions = regions.saturating_add(1);
+                && region.fits_src(src_info.width, src_info.height)
+                && region.fits_dst(dst_info.width, dst_info.height)
+                && backing_covers_32bpp_resource(dst, *dst_info)
+                && backing_covers_32bpp_resource(src, *src_info);
+            regions.push(RegionCopy {
+                region,
+                src: CopySource::Guest {
+                    width: src_info.width,
+                    backing: Arc::clone(src),
+                },
+                dst_width: dst_info.width,
+                dst: Arc::clone(dst),
+            });
         }
-
-        for command in cmdbuf.chunks_exact(VIRGL_RESOURCE_COPY_REGION_BYTES) {
-            let region = parse_local_resource_copy_region(command)
-                .expect("local copy command was validated in the first pass");
-            if !self.copy_local_resource_region(mem, region) {
-                return LocalResourceCopyResult::Invalid;
-            }
-        }
-        LocalResourceCopyResult::Copied { regions }
+        Some(if valid {
+            Ok(LocalCopy {
+                regions,
+                mapped: BTreeMap::new(),
+            })
+        } else {
+            Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
+        })
     }
 
-    pub(crate) fn copy_local_resource_region(
-        &mut self,
-        mem: &dyn GuestMemoryMut,
-        region: LocalResourceCopyRegion,
-    ) -> bool {
-        let Some(dst_info) = self.resource_3d_info.get(&region.dst_resource_id).copied() else {
-            return false;
-        };
-        let Some(src_info) = self.resource_3d_info.get(&region.src_resource_id).copied() else {
-            return false;
-        };
-        let Some(dst_backing) = self.local_3d_backing.get(&region.dst_resource_id) else {
-            return false;
-        };
-        let Some(src_backing) = self.local_3d_backing.get(&region.src_resource_id) else {
-            return false;
-        };
-        let Some(row_bytes) = usize::try_from(region.width)
-            .ok()
-            .and_then(|width| width.checked_mul(4))
-        else {
-            return false;
-        };
-        self.local_copy_scratch.resize(row_bytes, 0);
-
-        let mut cursor = BackingWriteCursor::default();
-        for row in 0..region.height {
-            let Some(src_offset) = resource_32bpp_offset(
-                src_info.width,
-                region.src_x,
-                region.src_y.saturating_add(row),
-            ) else {
-                return false;
-            };
-            let Some(dst_offset) = resource_32bpp_offset(
-                dst_info.width,
-                region.dst_x,
-                region.dst_y.saturating_add(row),
-            ) else {
-                return false;
-            };
-            if !read_scattered_backing_into(
-                mem,
-                src_backing,
-                src_offset,
-                &mut self.local_copy_scratch,
-            ) || !write_scattered_backing(
-                mem,
-                dst_backing,
-                dst_offset,
-                &self.local_copy_scratch,
-                &mut cursor,
-            ) {
-                return false;
-            }
+    /// Run `copy` now, or leave it for the queue thread (`unlocked_copy`).
+    pub(crate) fn start_local_copy(&mut self, mem: &dyn GuestMemoryMut, copy: LocalCopy) {
+        if self.unlocked_copy {
+            self.queued_copy = Some(copy);
+        } else {
+            copy.run(mem);
+            self.finish_local_copy(copy);
         }
-        true
+    }
+
+    pub(crate) fn finish_local_copy(&mut self, copy: LocalCopy) {
+        for resource_id in copy.mapped.into_keys() {
+            self.scanout_unmap_blob(resource_id);
+        }
     }
 }
 
@@ -404,111 +432,104 @@ static HALF_FLOAT_TO_SRGB: LazyLock<Box<[u8; 1 << 16]>> = LazyLock::new(|| {
 });
 
 impl VirtioGpu3d {
-    /// The Windows KMD's redirected blt present: a HOST3D blob copied into a
-    /// guest-backed surface the renderer never saw. `None`: not that.
-    pub(crate) fn present_blob_to_local(
-        &mut self,
-        mem: Option<&dyn GuestMemoryMut>,
-        cmdbuf: &[u8],
-        ctx_id: u32,
-    ) -> Option<bool> {
+    /// Keep the layout `cmdbuf` gives a HOST3D blob. `None`: not that.
+    pub(crate) fn set_blob_type(&mut self, cmdbuf: &[u8], ctx_id: u32) -> Option<()> {
         let word = |at: usize| read_le_u32(cmdbuf, at * 4);
-        let attached = |gpu: &Self, id| {
-            gpu.ctx_resources
-                .get(&ctx_id)
-                .is_some_and(|ids| ids.contains(&id))
-        };
-        if cmdbuf.len() == 44 && word(0)? == SET_TYPE_ONE_PLANE {
-            let id = word(1)?;
-            let blob = self.blob_resources.get(&id)?;
-            if blob.blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D || !attached(self, id) {
-                return None;
-            }
-            let typed = TypedBlob {
-                format: word(2)?,
-                width: word(4)?,
-                height: word(5)?,
-                stride: word(9)?,
-                offset: word(10)?,
-            };
-            let bytes = row_conversion(typed.format, 2)?.source_bytes_per_pixel();
-            let row = u64::from(typed.width) * u64::from(bytes);
-            // Guest values: only this sum can exceed u64.
-            let end = (u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride))
-                .checked_add(u64::from(typed.offset) + row)?;
-            if row > u64::from(typed.stride) || end > blob.size {
-                return None;
-            }
-            self.typed_blobs.insert(id, typed);
-            return Some(true);
-        }
-        if cmdbuf.is_empty() || cmdbuf.len() % VIRGL_RESOURCE_COPY_REGION_BYTES != 0 {
+        if cmdbuf.len() != 44 || word(0)? != SET_TYPE_ONE_PLANE {
             return None;
         }
-        let mut regions = Vec::new();
-        for command in cmdbuf.chunks_exact(VIRGL_RESOURCE_COPY_REGION_BYTES) {
-            let r = parse_local_resource_copy_region(command)?;
-            let src = *self.typed_blobs.get(&r.src_resource_id)?;
-            self.local_3d_backing.get(&r.dst_resource_id)?;
-            if !attached(self, r.src_resource_id) || !attached(self, r.dst_resource_id) {
-                return None;
-            }
-            regions.push((r, src));
+        let id = word(1)?;
+        let blob = self.blob_resources.get(&id)?;
+        if blob.blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D || !self.ctx_has_resource(ctx_id, id) {
+            return None;
         }
-        Some(mem.is_some_and(|mem| {
-            regions
-                .iter()
-                .all(|(r, src)| self.copy_blob_region(mem, *r, *src))
-        }))
+        let typed = TypedBlob {
+            format: word(2)?,
+            width: word(4)?,
+            height: word(5)?,
+            stride: word(9)?,
+            offset: word(10)?,
+        };
+        let bytes = row_conversion(typed.format, 2)?.source_bytes_per_pixel();
+        let row = u64::from(typed.width) * u64::from(bytes);
+        // Guest values: only this sum can exceed u64.
+        let end = (u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride))
+            .checked_add(u64::from(typed.offset) + row)?;
+        if row > u64::from(typed.stride) || end > blob.size {
+            return None;
+        }
+        self.typed_blobs.insert(id, typed);
+        Some(())
     }
 
-    fn copy_blob_region(
+    /// The Windows KMD's redirected blt present: a HOST3D blob copied into a
+    /// guest-backed surface the renderer never saw. `None`: not that.
+    pub(crate) fn plan_blob_present(
         &mut self,
-        mem: &dyn GuestMemoryMut,
-        r: LocalResourceCopyRegion,
-        src: TypedBlob,
-    ) -> bool {
-        let Some(dst) = self.resource_3d_info.get(&r.dst_resource_id).copied() else {
-            return false;
-        };
-        let Some(conversion) = row_conversion(src.format, dst.format) else {
-            return false;
-        };
-        let fits = |at: u32, len: u32, max: u32| {
-            len != 0 && at.checked_add(len).is_some_and(|end| end <= max)
-        };
-        if !fits(r.src_x, r.width, src.width)
-            || !fits(r.src_y, r.height, src.height)
-            || !fits(r.dst_x, r.width, dst.width)
-            || !fits(r.dst_y, r.height, dst.height)
-        {
-            return false;
+        cmdbuf: &[u8],
+        ctx_id: u32,
+    ) -> Option<Result<LocalCopy, u32>> {
+        let parsed = parse_copy_regions(cmdbuf)?;
+        for r in &parsed {
+            if !self.typed_blobs.contains_key(&r.src_resource_id)
+                || !self.local_3d_backing.contains_key(&r.dst_resource_id)
+                || !self.ctx_has_resource(ctx_id, r.src_resource_id)
+                || !self.ctx_has_resource(ctx_id, r.dst_resource_id)
+            {
+                return None;
+            }
         }
-        let Some(mapped) = self.scanout_map_blob(r.src_resource_id) else {
-            return false;
+        let mut copy = LocalCopy {
+            regions: Vec::new(),
+            mapped: BTreeMap::new(),
         };
-        let bytes = conversion.source_bytes_per_pixel() as usize;
-        let row_bytes = r.width as usize * bytes;
-        let mut scratch = std::mem::take(&mut self.local_copy_scratch);
-        let mut cursor = BackingWriteCursor::default();
-        let backing = &self.local_3d_backing[&r.dst_resource_id];
-        let copied = !mapped.host_ptr.is_null() && {
-            // SAFETY: the mapping lives until the unmap below.
-            let pixels = unsafe { std::slice::from_raw_parts(mapped.host_ptr, mapped.size) };
-            (0..r.height).all(|y| {
-                let at = src.offset as usize
-                    + (r.src_y + y) as usize * src.stride as usize
-                    + r.src_x as usize * bytes;
-                let Some(row) = pixels.get(at..at + row_bytes) else {
-                    return false;
-                };
-                let row = conversion.apply(row, &mut scratch);
-                resource_32bpp_offset(dst.width, r.dst_x, r.dst_y + y)
-                    .is_some_and(|to| write_scattered_backing(mem, backing, to, row, &mut cursor))
-            })
+        for region in parsed {
+            let Some(planned) = self.plan_blob_region(region, &mut copy.mapped) else {
+                self.finish_local_copy(copy);
+                return Some(Err(VIRTIO_GPU_RESP_ERR_UNSPEC));
+            };
+            copy.regions.push(planned);
+        }
+        Some(Ok(copy))
+    }
+
+    fn plan_blob_region(
+        &mut self,
+        region: LocalResourceCopyRegion,
+        blobs: &mut BTreeMap<u32, ScanoutMappedBlob>,
+    ) -> Option<RegionCopy> {
+        let id = region.src_resource_id;
+        let layout = *self.typed_blobs.get(&id)?;
+        let dst_info = *self.resource_3d_info.get(&region.dst_resource_id)?;
+        let dst = Arc::clone(self.local_3d_backing.get(&region.dst_resource_id)?);
+        let conversion = row_conversion(layout.format, dst_info.format)?;
+        if !region.fits_src(layout.width, layout.height)
+            || !region.fits_dst(dst_info.width, dst_info.height)
+            || !backing_covers_32bpp_resource(&dst, dst_info)
+        {
+            return None;
+        }
+        let mapped = match blobs.get(&id) {
+            Some(mapped) => *mapped,
+            None => {
+                let mapped = self.scanout_map_blob(id)?;
+                blobs.insert(id, mapped);
+                mapped
+            }
         };
-        self.local_copy_scratch = scratch;
-        self.scanout_unmap_blob(r.src_resource_id);
-        copied
+        let end = u64::from(region.src_y + region.height - 1) * u64::from(layout.stride)
+            + u64::from(layout.offset)
+            + u64::from(region.src_x + region.width)
+                * u64::from(conversion.source_bytes_per_pixel());
+        (!mapped.host_ptr.is_null() && end <= mapped.size as u64).then_some(RegionCopy {
+            region,
+            src: CopySource::Blob {
+                mapped,
+                layout,
+                conversion,
+            },
+            dst_width: dst_info.width,
+            dst,
+        })
     }
 }

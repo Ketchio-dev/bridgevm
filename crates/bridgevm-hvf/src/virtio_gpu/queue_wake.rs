@@ -74,8 +74,8 @@ impl VirtioGpuQueueWake {
 impl VirtioPciGpu {
     /// Hand control-queue kicks to the thread `wake` unparks. Only the 3D
     /// device takes it; `false`, with nothing changed, on the 2D device.
-    /// With unlocked copies on (`set_unlocked_copy`), a pass can leave a blob
-    /// flush's copy for the thread to run unlocked (unlocked_copy.rs).
+    /// With unlocked copies on (`set_unlocked_copy`), a pass can leave a
+    /// copy for the thread to run unlocked (unlocked_copy.rs).
     pub fn set_queue_wake(&mut self, wake: Arc<VirtioGpuQueueWake>) -> bool {
         if !self.gpu.three_d.has_backend() {
             return false;

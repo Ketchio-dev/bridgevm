@@ -1,5 +1,4 @@
 use super::{
-    dci3_rearm::starts_with_plain_ioc_normal,
     hid_endpoint::{DCI5, EP_STATE_HALTED},
     pointer_input_report::HID_ABSOLUTE_POINTER_REPORT_LEN,
     trace::xhci_trace,
@@ -21,20 +20,12 @@ impl XhciController {
         if self.has_queued_pointer_input_report() {
             return false;
         }
-        self.process_dci5_interrupt_in_transfer(mem, false)
+        self.process_queued_dci5_pointer_input(mem)
     }
 
     pub(crate) fn process_queued_dci5_pointer_input(
         &mut self,
         mem: &mut dyn GuestMemoryMut,
-    ) -> bool {
-        self.process_dci5_interrupt_in_transfer(mem, true)
-    }
-
-    fn process_dci5_interrupt_in_transfer(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-        may_rearm: bool,
     ) -> bool {
         if self.hid_endpoints[1].state >= EP_STATE_HALTED || self.slot1_dci5_dequeue == 0 {
             return false;
@@ -47,9 +38,6 @@ impl XhciController {
                 return false;
             }
             if !trb.has_cycle(self.slot1_dci5_dcs) {
-                if may_rearm && self.rearm_slot1_dci5_to_ring_base_if_queued(mem) {
-                    continue;
-                }
                 if self.has_queued_pointer_input_report() {
                     xhci_trace!(
                         "DCI5 drain blocked dcs={} trb={trb:x?}",
@@ -113,23 +101,5 @@ impl XhciController {
         }
         self.write_output_dequeue(mem, DCI5);
         true
-    }
-
-    fn rearm_slot1_dci5_to_ring_base_if_queued(&mut self, mem: &dyn GuestMemoryMut) -> bool {
-        let base = self.slot1_dci5_ring_base;
-        if !self.has_queued_pointer_input_report()
-            || base == 0
-            || self.slot1_dci5_dequeue != base
-            || starts_with_plain_ioc_normal(mem, base)
-        {
-            return false;
-        }
-        match read_trb(mem, base) {
-            Some(trb) if matches!(trb_type(trb.control), TRB_TYPE_LINK | TRB_TYPE_NORMAL) => {
-                self.slot1_dci5_dcs = trb.has_cycle(true);
-                true
-            }
-            _ => false,
-        }
     }
 }

@@ -16,7 +16,8 @@
 //! - Wakes coalesce: a kick or fence while one is pending does not unpark
 //!   again, and a pass takes every chain the avail ring holds.
 //! - A RESOURCE_FLUSH of a HOST3D blob scanout leaves its frame copy (4 MB at
-//!   1280x800, ~300 us) to the thread: after the pass it unlocks, sends the
+//!   1280x800, ~300 us) to the thread, as does a legacy present or GDI blt
+//!   into a guest-backed surface: after the pass it unlocks, sends the
 //!   pass's MSI-X, copies in its own view of guest RAM, locks again to finish
 //!   the copy (which completes the flush and runs the queue on) and sends that
 //!   hold's MSI-X, until no copy is left (the library's unlocked_copy.rs).

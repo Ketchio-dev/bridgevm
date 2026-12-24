@@ -462,14 +462,14 @@ enum HvfDisplayDriverFlag {
         if !change.displayDriver { session.displayDriverFlagMessage = nil }
     }
 
-    /// Nil while the VM runs or once the change is in vm.json; otherwise why the save failed, which
+    /// Nil while the VM runs or is suspended, or once the change is in vm.json; otherwise why the save failed, which
     /// the session also keeps for the VM's view.
     @discardableResult
     static func saveIfStopped(_ session: HvfEngineSession,
                               publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let slug = session.config.libraryContext?.config.slug, let change = pending[slug],
-              session.libraryPreferencesEditable else { return nil }
-        let message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
+              session.machineSettingsEditable else { return nil }
+        let message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", machine: true, publish: publish) {
             if change.displayDriver { $0.virtioDisplayDriverInstalled = true }
             if let use3D = change.use3D { $0.experimental3DAllowed = use3D }
         }

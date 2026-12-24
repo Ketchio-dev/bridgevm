@@ -54,7 +54,7 @@ final class HvfClipboardSyncPreferenceSaveTests: XCTestCase {
         var edited = session.config; edited.virtioNet = false; edited.ramMiB = 8192
         XCTAssertTrue(session.acceptStartConfiguration(edited)) // options held for the next view Start
 
-        XCTAssertNil(session.saveClipboardSyncPreference(false))
+        XCTAssertNil(session.applyClipboardSyncToggle(false).message)
         let after = try detail(library)
         XCTAssertTrue(after.view.session === session, "The view keeps its identity and @State edits")
         XCTAssertTrue(after.ids.contains(ObjectIdentifier(session)))
@@ -97,12 +97,12 @@ final class HvfClipboardSyncPreferenceSaveTests: XCTestCase {
         let saved = fixture.config(); fixture.save(saved)
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
-        XCTAssertNil(session.saveClipboardSyncPreference(false, publish: { data, url in
+        XCTAssertNil(session.applyClipboardSyncToggle(false, publish: { data, url in
             guard var raced = try? JSONDecoder().decode(VMConfig.self, from: data) else { return .notPublished(CocoaError(.coderReadCorrupt)) }
             raced.memMiB = 8192
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             return VMRegistrationWriter.commit((try? encoder.encode(raced)) ?? data, to: url)
-        }))
+        }).message)
         XCTAssertTrue(library.showsSettingsReloadNotice)
         XCTAssertNil(library.operationError)
         let current = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
@@ -152,10 +152,9 @@ final class HvfClipboardSyncPreferenceSaveTests: XCTestCase {
         let session = library.experimentalHvfRuntimeSession()
         XCTAssertFalse(session.persistsLibraryPreferences)
         session.connectionState = .booting
-        XCTAssertFalse(HvfClipboardSyncToggle(session: session, isOn: .constant(true)).isDisabled)
-        XCTAssertNil(session.saveClipboardSyncPreference(false))
+        XCTAssertTrue(session.canChange(.live))
         XCTAssertTrue(session.applyClipboardSyncToggle(false) == (false, nil))
-        XCTAssertTrue(session.config.clipboardSync)
+        XCTAssertFalse(session.config.clipboardSync, "the choice holds for this session only")
         XCTAssertTrue(library.vms.isEmpty)
         session.connectionState = .stopped
     }

@@ -56,7 +56,11 @@ impl VirtioGpu {
                         self.release_scanout_blob(resource_id);
                     }
                 }
-                self.three_d.execute(Some(mem), request, hdr, out)
+                let result = self.three_d.execute(Some(mem), request, hdr, out);
+                if let Some(copy) = self.three_d.queued_copy.take() {
+                    self.queue_local_copy(copy);
+                }
+                result
             }
         };
         if let Err(error) = result {

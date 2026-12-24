@@ -61,4 +61,25 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertFalse(library.canDiscardSuspendedState(saved))
         XCTAssertNotNil(library.requestWindowsClone(saved))
     }
+
+    /// Each of these made the suspended Windows' next start fail with "the VM's settings changed", and the
+    /// display driver's own flag could not even be changed back.
+    func testChangesToTheMachineWaitForASuspendedWindows() throws {
+        let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
+        let file = fixture.registration(saved), before = try Data(contentsOf: file)
+        XCTAssertEqual(session.applyResources(memMiB: 2048, cpus: 1).message, HvfSuspend.resumeFirst)
+        XCTAssertEqual(session.applyNetworkToggle(false).message, HvfSuspend.resumeFirst)
+        XCTAssertEqual(session.applyGuestResolution("1920x1080").message, HvfSuspend.resumeFirst)
+        XCTAssertEqual(session.applyExperimental3DToggle(true).message, HvfSuspend.resumeFirst)
+        XCTAssertEqual(session.addDataDisk(gib: 1), HvfSuspend.resumeFirst)
+        XCTAssertNil(HvfDisplayDriverFlag.record(session), "installed before Suspend: waits for the next full stop")
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        XCTAssertEqual(HvfVMSettingsSheet(session: session).runningNoticeText, HvfSuspend.resumeFirst)
+        XCTAssertNil(session.applyClipboardSyncToggle(false).message, "not part of the machine")
+
+        try FileManager.default.removeItem(at: state)
+        XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session))
+        XCTAssertEqual(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled, true)
+        XCTAssertNil(session.applyNetworkToggle(false).message)
+    }
 }

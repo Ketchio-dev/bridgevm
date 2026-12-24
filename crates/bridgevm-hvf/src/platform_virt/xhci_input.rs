@@ -213,6 +213,11 @@ impl VirtPlatform {
         self.xhci.has_queued_pointer_input_report()
     }
 
+    /// Whether the guest has the keyboard and the pointer endpoint started.
+    pub fn xhci_hid_endpoints_running(&self) -> [bool; 2] {
+        self.xhci.hid_endpoints_running()
+    }
+
     pub fn xhci_setup_input_report_stats(&self) -> XhciSetupInputReportStats {
         self.xhci.setup_input_report_stats()
     }

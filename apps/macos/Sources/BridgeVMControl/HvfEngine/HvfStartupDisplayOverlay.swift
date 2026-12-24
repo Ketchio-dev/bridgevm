@@ -22,20 +22,9 @@ struct HvfStartupDisplayOverlay: View {
                     if let startRefusal {
                         Text(startRefusal).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center)
                     }
-                    HStack {
-                        Button("Close Window") { window.window?.performClose(nil) }
-                            .keyboardShortcut(.cancelAction)
-                        if let library = session.library, let vm = session.config.libraryContext?.config {
-                            if session.guiStartFailureText == nil {
-                                Button("Open Library") { ControlLibraryWindow.show(vm, in: library) }
-                                    .accessibilityIdentifier("bridgevm.display.stopped.open-library")
-                            }
-                            // A shutdown from Windows, or a failed start, leaves this window open: start again here.
-                            Button(session.isSuspended ? "Resume Windows" : "Start Windows") { startRefusal = session.startFromStoppedWindow(vm, in: library) }
-                                .buttonStyle(.borderedProminent)
-                                .keyboardShortcut(.defaultAction)
-                                .accessibilityIdentifier("bridgevm.display.stopped.start")
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack { stoppedActions }
+                        VStack { stoppedActions }
                     }
                 }
             }
@@ -43,6 +32,26 @@ struct HvfStartupDisplayOverlay: View {
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .padding(.horizontal, 16)
         }
+    }
+
+    /// Whole titles, one above the other in a small window.
+    @ViewBuilder private var stoppedActions: some View {
+        Group {
+            Button("Close Window") { window.window?.performClose(nil) }
+                .keyboardShortcut(.cancelAction)
+            if let library = session.library, let vm = session.config.libraryContext?.config {
+                if session.guiStartFailureText == nil {
+                    Button("Open Library") { ControlLibraryWindow.show(vm, in: library) }
+                        .accessibilityIdentifier("bridgevm.display.stopped.open-library")
+                }
+                // A shutdown from Windows, or a failed start, leaves this window open: start again here.
+                Button(session.isSuspended ? "Resume Windows" : "Start Windows") { startRefusal = session.startFromStoppedWindow(vm, in: library) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("bridgevm.display.stopped.start")
+            }
+        }
+        .fixedSize()
     }
 }
 
