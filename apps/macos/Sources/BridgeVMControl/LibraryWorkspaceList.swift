@@ -204,8 +204,9 @@ struct LibraryWorkspaceRow: View {
     private var resourceText: String { Self.resourceText(config) }
 
     nonisolated static func resourceText(_ config: VMConfig) -> String {
-        let cpu = config.cpuCount.map(VMResourceLimits.cpuText) ?? "CPUs: Automatic"
-        let memory = config.memMiB.map { "\(VMResourceLimits.memoryText(mib: $0)) memory" } ?? "Memory: Automatic"
+        // What a start uses, also when vm.json leaves them out, as Settings and the dashboard show it.
+        let cpu = VMResourceLimits.cpuText(config.hvfCPUs)
+        let memory = "\(VMResourceLimits.memoryText(mib: config.hvfRAMMiB)) memory"
         // Only one engine ships, so the row names it only when the VM can't use it.
         return "\(cpu) · \(memory)" + (config.engineKind == .hvfEngine ? "" : " · \(config.engineDetailLabel)")
     }

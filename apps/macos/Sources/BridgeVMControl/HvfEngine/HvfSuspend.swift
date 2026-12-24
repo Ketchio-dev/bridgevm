@@ -33,7 +33,7 @@ enum HvfSuspend {
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
             else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
             else { "from its saved state. Try again" }
-        return "Windows couldn’t continue \(cause), or choose Discard Suspended State in the VM’s menu to start Windows as after a power loss."
+        return "Windows couldn’t continue \(cause), or choose Discard Suspended State to start Windows as after a power loss."
     }
 }
 
@@ -82,6 +82,20 @@ struct HvfSuspendMenuItem: View {
         if session.suspendAvailable {
             Button("Suspend", systemImage: "moon.zzz") { HvfPauseControl<EmptyView>.tell(session.requestSuspend().message) }
                 .accessibilityIdentifier("bridgevm.library.vm.suspend")
+        }
+    }
+}
+
+/// Shown with a refused resume: trying again fails the same way, and discarding was only in the library's menus.
+struct HvfDiscardSuspendedStateButton: View {
+    @ObservedObject var session: HvfEngineSession
+    let library: LibraryModel
+    let config: VMConfig
+
+    var body: some View {
+        if session.startRefusal != nil, library.canDiscardSuspendedState(config) {
+            Button("Discard Suspended State…") { library.confirmDiscardSuspendedState(config) }
+                .accessibilityIdentifier("bridgevm.runtime.discard-suspended")
         }
     }
 }

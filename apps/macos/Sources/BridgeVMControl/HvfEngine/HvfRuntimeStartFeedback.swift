@@ -15,8 +15,12 @@ extension HvfEngineSession {
             return "BridgeVM couldn’t finish saving the Windows disk at shutdown. Check your Mac’s free space and drive connection."
         }
         if guiStartFailureText == nil, let runEndedText { return runEndedText }
-        guard !runnerDiedWithoutCleanup, ownedController?.supervisionLost == true else { return nil }
-        return "BridgeVM lost contact with Windows, so choose Force Stop to stop the VM."
+        guard !runnerDiedWithoutCleanup, let controller = ownedController, controller.failure != nil,
+              !controller.teardownConfirmed else { return nil }
+        // Without Force Stop (its deadline passed, say) the controls are all off; quitting still ends the run.
+        return controller.supervisionLost && controller.forceStopTarget != nil
+            ? "BridgeVM lost contact with Windows, so choose Force Stop to stop the VM."
+            : "This VM hasn’t finished stopping. Wait a minute. If nothing changes, quit and reopen BridgeVM."
     }
 
     /// A run that ended by itself with a failure: the VM process crashed or was killed, a restart

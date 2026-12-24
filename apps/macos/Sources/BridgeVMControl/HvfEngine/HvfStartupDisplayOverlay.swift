@@ -49,6 +49,7 @@ struct HvfStartupDisplayOverlay: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("bridgevm.display.stopped.start")
+                HvfDiscardSuspendedStateButton(session: session, library: library, config: library.latestConfiguration(for: vm))
             }
         }
         .fixedSize()

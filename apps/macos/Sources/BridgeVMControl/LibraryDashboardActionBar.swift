@@ -62,7 +62,8 @@ struct LibraryDashboardActionBar: View {
     }
 
     private var primary: some View {
-        Button(lifecycleBusy ? "Working…" : (runtimeActive ? "Open Display" : "Start"),
+        Button(lifecycleBusy ? "Working…" : runtimeActive ? "Open Display"
+                   : HvfSuspend.isSuspended(bundlePath: config.bundlePath) ? "Resume" : "Start",
                systemImage: runtimeActive ? "macwindow" : "play.fill", action: open)
             .buttonStyle(.borderedProminent)
             .fontWeight(.semibold)
