@@ -15,6 +15,10 @@ from vmctl_frame import CropError, capture, dimensions
 MAX_LINE = 4096
 MAX_PIXELS = 4096 * 2160
 MAX_PNG = 8 * 1024 * 1024
+# Prebuild only named taps. Never format a control line from request data.
+KEY_TAPS = {name: f"KEY {name}\n".encode("ascii")
+            for name in ("enter", "esc", "space", "tab", "left", "right", "up", "down")}
+POWER_BUTTON = b"POWERBUTTON\n"
 
 
 def unique_object(pairs):
@@ -66,7 +70,7 @@ def screenshot(source, crop):
 
 
 class Console:
-    def __init__(self, files, display, control):
+    def __init__(self, files, display, control, *, allow_input=False):
         # The BVFB writer opens an existing file and grows it in place. Pin both
         # inodes before spawning, never follow a replacement or create on request.
         def create(path, flags):
@@ -74,6 +78,8 @@ class Console:
 
         self.display = files.enter_context(open(display, "rb", buffering=0, opener=create))
         self.control = files.enter_context(open(control, "ab", buffering=0, opener=create))
+        self.allow_input = allow_input
+        self.write_uncertain = False
         self.power_attempted = False
         self.connected = True
 
@@ -106,9 +112,9 @@ class Console:
             os.set_blocking(1, blocking)
         self.connected = not data
 
-    def power_button(self, child):
-        if self.power_attempted:
-            return {"ok": False, "error": "already-requested"}
+    def _queue(self, child, press):
+        if self.write_uncertain:
+            return {"ok": False, "error": "unconfirmed"}
         fd = self.control.fileno()
         try:
             # The probe can compact input.ctl under this lock. Never wait for it.
@@ -117,15 +123,18 @@ class Console:
                 check_file(self.control)
                 if child.poll() is not None:
                     return {"ok": False, "error": "exited"}
-                self.power_attempted = True  # Never replay an ambiguous write.
-                press = b"POWERBUTTON\n"
+                # A short append could leave a partial command. Never replay or append to it.
+                self.write_uncertain = True
+                if press == POWER_BUTTON:
+                    self.power_attempted = True
                 if os.write(fd, press) != len(press):
                     return {"ok": False, "error": "unconfirmed"}
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
         except (OSError, ValueError):
-            return {"ok": False, "error": "unconfirmed" if self.power_attempted else "control-unavailable"}
-        return {"ok": True, "requested": True}
+            return {"ok": False, "error": "unconfirmed" if self.write_uncertain else "control-unavailable"}
+        self.write_uncertain = False
+        return {"ok": True, "requested": True} if press == POWER_BUTTON else {"ok": True, "queued": True}
 
     def reply(self, child, line):
         try:
@@ -135,7 +144,12 @@ class Console:
         if request == {"command": "status"}:
             return {"ok": True, "running": child.poll() is None}
         if request == {"command": "request-power-button"}:
-            return self.power_button(child)
+            if self.power_attempted:
+                return {"ok": False, "error": "already-requested"}
+            return self._queue(child, POWER_BUTTON)
+        if (self.allow_input and isinstance(request, dict) and request.keys() == {"command", "key"}
+                and request["command"] == "key" and isinstance(request["key"], str) and request["key"] in KEY_TAPS):
+            return self._queue(child, KEY_TAPS[request["key"]])
         if (isinstance(request, dict) and request.get("command") == "screenshot"
                 and request.keys() <= {"command", "crop"}):
             crop = request.get("crop")

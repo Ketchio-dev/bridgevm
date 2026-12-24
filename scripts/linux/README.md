@@ -62,8 +62,9 @@ python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --stdio --
 Use separate pipes for stdin and stdout, not a terminal. Send one UTF-8 JSON object per line
 (up to 4096 bytes before LF), flush, then read one reply. There is no greeting.
 Keep stderr separate for the launcher PID, log directory and diagnostics.
-Use a separate process session to isolate terminal signals. Only these requests are accepted, for this launcher's
-own disposable session; no paths, PIDs, shell commands or extra fields:
+Use a separate process session to isolate terminal signals. By default only these
+requests are accepted, for this launcher's own disposable session; no paths,
+PIDs, shell commands or extra fields:
 
 ```jsonl
 {"command":"status"}
@@ -84,6 +85,21 @@ own disposable session; no paths, PIDs, shell commands or extra fields:
   suspend or ignore it. Wait for Linux to be ready: a press early in boot may
   take effect later. A second press is refused even if the first was ignored.
   Do not retry an unconfirmed write.
+
+**Optional keyboard taps:** Start with `--stdio --allow-input` to accept one
+additional request form, for example `{"command":"key","key":"enter"}`.
+Use exactly one of `enter`, `esc`, `space`, `tab`, `left`, `right`, `up`, `down`.
+Each request queues one tap, not a hold, repeat, chord or text string.
+A queued key may arrive much later if Linux isn't reading input yet.
+Don't send a sequence of presses without checking the result of each one.
+
+`{"ok":true,"queued":true}` means only that the launcher appended the tap
+to the probe's control file. It does not confirm guest delivery, focus or an
+application action. The tap goes to the guest virtual keyboard, not the Mac.
+It can affect firmware or a different focused control, including confirming a
+dialog. Check a screenshot before each tap and verify the result. Never replay
+an unconfirmed request. After an ambiguous write (`unconfirmed`), the launcher
+refuses further key and power-button writes rather than risk joining a partial line.
 
 Replies have `ok` and, on failure, `error`. The session can end instead of
 replying. Only a final `{"event":"exit","probeExitCode":0,"cleanPowerOff":true}`
