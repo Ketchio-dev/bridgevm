@@ -322,6 +322,13 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
                 written += lines[name]
                 self.assertEqual((await self.call(client, name, error=True, **args))["error"], "stale-frame")
                 self.assertEqual(self.control.read_bytes(), written)
+            # Both ends of a drag count from the crop, not from the source.
+            header = struct.pack("<6IQ32x", 0x42564642, 1, 4, 1, 16, 0x34325258, 90)
+            (self.path.parent / "display.fb").write_bytes(header + bytes(range(16)))
+            shot = await self.call(client, SCREEN, crop=dict(x=2, y=0, width=2, height=1))
+            self.assertTrue((await self.call(client, DRAG, x=0, y=0, toX=1, toY=0, sessionId=shot["sessionId"],
+                                             frameId=shot["frameId"]))["queued"])
+            self.assertEqual(self.control.read_bytes(), written + b"POINTER drag:20480x16384:28672x16384\n")
 
     async def test_repaint_must_preserve_the_whole_returned_region(self):
         self.console.allow_click = self.console.allow_scroll = True

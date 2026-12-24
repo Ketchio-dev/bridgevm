@@ -91,12 +91,13 @@ def tools(allow):
                                 "launcher. Can confirm dialogs. Not proof of delivery. Never replay a lost click.",
                                 dict(sessionId=session, frameId=session, x=pixel, y=pixel), ["sessionId", "frameId", "x", "y"])
         rules = ("Same IDs, pixels, single-use target and --allow-click grant as bridgevm_linux_click. queued is not proof "
-                 "of delivery: wait a second, then take a new screenshot. Never replay an uncertain request.")
+                 "of delivery: wait two seconds, then take a new screenshot. Send no keys, text or other "
+                 "input until it shows the result; they can arrive mid-gesture. Never replay an uncertain request.")
         available[DOUBLE_CLICK] = tool(DOUBLE_CLICK, "Queue one left double-click at a point of the latest screenshot. " + rules,
                                        dict(sessionId=session, frameId=session, x=pixel, y=pixel),
                                        ["sessionId", "frameId", "x", "y"])
         available[DRAG] = tool(DRAG, "Queue one left-button drag from x,y to toX,toY, both in the latest screenshot. Takes "
-                               "about half a second and ends with a release. Can move or drop items. " + rules,
+                               "up to two seconds and ends with a release. Can move or drop items. " + rules,
                                dict(sessionId=session, frameId=session, x=pixel, y=pixel, toX=pixel, toY=pixel),
                                ["sessionId", "frameId", "x", "y", "toX", "toY"])
     if "screen" in allow and "resize" in allow:
