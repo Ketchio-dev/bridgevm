@@ -44,8 +44,11 @@ impl FbSink {
     /// Publish `damage` with `fill` writing the pixels straight into the file:
     /// `fill(frame, rect)` writes `rect` of the `stride`-pitched frame. `rect`
     /// is `damage` clipped to the frame when the file's newest frame is this
-    /// writer's with the same layout, else the whole frame. Returns that
-    /// `rect` (empty: nothing changed), or `None` when nothing was published.
+    /// writer's with the same layout, else the whole frame. Rows of a clipped
+    /// `rect` that the file already shows (`shows(row, y)`) are dropped from its
+    /// top and, 16 at a time, its bottom; with none left the newest frame stays the newest and
+    /// nothing is published. Returns that `rect` (empty: nothing changed), or
+    /// `None` when the frame was not taken.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn write_damage_with(
         &mut self,
@@ -54,6 +57,7 @@ impl FbSink {
         stride: u32,
         fourcc: u32,
         damage: Rect,
+        shows: impl FnMut(&[u8], u32) -> bool,
         fill: impl FnOnce(&mut [u8], Rect),
     ) -> Option<Rect> {
         let mut written = None;
@@ -68,6 +72,7 @@ impl FbSink {
             fourcc,
             Some(damage),
             Duration::ZERO,
+            Some(shows),
             fill,
         );
         match result {
@@ -115,7 +120,8 @@ impl FbSink {
                 frame[offset..offset + row_len].copy_from_slice(&bytes[offset..offset + row_len]);
             }
         };
-        self.write_frame(width, height, stride, fourcc, damage, hold, copy)
+        let shows = None::<fn(&[u8], u32) -> bool>;
+        self.write_frame(width, height, stride, fourcc, damage, hold, shows, copy)
     }
 
     /// `write_inner` with the pixels written by `fill` (see `write_damage_with`).
@@ -128,6 +134,7 @@ impl FbSink {
         fourcc: u32,
         damage: Option<Rect>,
         hold: Duration,
+        shows: Option<impl FnMut(&[u8], u32) -> bool>,
         fill: impl FnOnce(&mut [u8], Rect),
     ) -> std::io::Result<Wrote> {
         let Some(frame_len) = (height as usize).checked_mul(stride as usize) else {
@@ -147,11 +154,36 @@ impl FbSink {
             && ours
             && !new_mapping
             && self.layout_matches(width, height, stride, fourcc);
-        self.begin_frame(&mut shared.seq, width, height, stride, fourcc);
-        let changed = match damage.filter(|_| can_apply_damage) {
+        let mut changed = match damage.filter(|_| can_apply_damage) {
             Some(rect) => clip_to_frame(rect, width, height),
             None => full_frame(width, height),
         };
+        if let Some(mut shows) = shows.filter(|_| can_apply_damage) {
+            // SAFETY: as for `fill` below; only this process writes the pixels,
+            // under the shared lock.
+            let frame = unsafe { std::slice::from_raw_parts(self.map.add(HEADER_LEN), frame_len) };
+            let mut shows =
+                |y: u32| shows(&frame[y as usize * stride as usize..][..stride as usize], y);
+            while changed.height > 0 && shows(changed.y) {
+                changed.y += 1;
+                changed.height -= 1;
+            }
+            // From the bottom in blocks: reading memory backwards is slow.
+            while changed.height > 0 {
+                let block = changed.height.min(16);
+                let end = changed.y + changed.height;
+                if !(end - block..end).all(&mut shows) {
+                    break;
+                }
+                changed.height -= block;
+            }
+            if changed.height == 0 {
+                shared.newest = Some((self.writer, Instant::now()));
+                crate::display_fb::activity::note_frame();
+                return Ok(Wrote::Frame);
+            }
+        }
+        self.begin_frame(&mut shared.seq, width, height, stride, fourcc);
         if changed.width > 0 && changed.height > 0 {
             // SAFETY: the mapping holds the header and `frame_len` pixel bytes.
             let frame =
