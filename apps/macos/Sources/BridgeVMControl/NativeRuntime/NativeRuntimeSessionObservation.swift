@@ -18,6 +18,10 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     }
     enum ConfigurationMatch: String, Codable, Sendable { case same, different, unknown }
     enum GraphicsMode: String, Codable, Sendable { case basic3DOff = "basic-3d-off", experimental3D = "experimental-3d", unverified }
+    enum AudioOutputStartup: String, Codable, Sendable {
+        case notRequested = "not-requested"
+        case requested, started, failed
+    }
     let ownership: Ownership
     /// Retained connection state only; nil when there is no process observation.
     let connectionState: String?
@@ -36,6 +40,13 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var suspending: Bool? = nil
     /// Guest Tools reached the current boot's command service. Older apps omit this observation.
     var guestServiceStarted: Bool? = nil
+    /// The current owned helper's output startup, not device health or evidence of playback.
+    var audioOutputStartup: AudioOutputStartup? = nil
+
+    var canReportAudioStartup: Bool {
+        ownership == .owned && ownedProcess != nil && ownedProcess != lastOwnedExit?.process
+            && pendingStart != true && (connectionState == "booting" || connectionState == "connected")
+    }
 
     var canReportPause: Bool {
         guard pendingStart != true, connectionState == "connected" || connectionState == "booting" else { return false }

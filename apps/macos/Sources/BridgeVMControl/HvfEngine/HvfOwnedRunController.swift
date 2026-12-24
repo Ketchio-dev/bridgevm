@@ -218,6 +218,13 @@ final class HvfOwnedRunController {
         tick()
     }
 
+    /// A live helper confirmed by this runner's event stream, not just a retained PID.
+    var activeHelperGeneration: UInt64? {
+        guard !outputEnded, failure == nil, operation == nil, runnerExit == nil,
+              process.isRunning, process.processIdentifier == identity.processID else { return nil }
+        return ledger.liveHelperGeneration
+    }
+
     var supervisionLost: Bool { failure == .channelFailed || failure == .protocolInvalid }
     var canForceAfterSupervisionLoss: Bool {
         supervisionLost && !forceRequested && runnerExit == nil && process.isRunning

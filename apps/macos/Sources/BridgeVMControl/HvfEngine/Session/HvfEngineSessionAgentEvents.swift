@@ -69,7 +69,7 @@ extension HvfEngineSession {
             // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again.
             if recreated {
                 disc = nil
-                audioNotice.reset()
+                audioNotice.reset(recreated: true)
                 portForwardNotice.reset()
                 graphics3DStatus = .requested
                 graphics3DNoticeDismissedRun = nil
