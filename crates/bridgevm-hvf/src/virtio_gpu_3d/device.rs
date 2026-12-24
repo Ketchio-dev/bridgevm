@@ -21,8 +21,6 @@ impl std::fmt::Debug for VirtioGpu3d {
             .field("local_3d_backing", &self.local_3d_backing.keys())
             .field("blob_resources", &self.blob_resources)
             .field("local_copy_submits", &self.local_copy_submits)
-            .field("submits", &self.submits)
-            .field("fences_completed", &self.fences_completed)
             .finish()
     }
 }
@@ -48,16 +46,13 @@ impl VirtioGpu3d {
         self.blob_resources.clear();
         self.mapped_intervals.clear();
         self.local_copy_submits = 0;
-        self.submits = 0;
     }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct VirtioGpu3dStats {
     pub ctx_active: usize,
-    pub submits: u64,
     pub fences_pending: usize,
-    pub fences_completed: u64,
 }
 
 #[derive(Default)]
@@ -82,8 +77,6 @@ pub struct VirtioGpu3d {
     /// (virtio_gpu/unlocked_copy.rs).
     pub(crate) queued_copy: Option<LocalCopy>,
     pub(crate) local_copy_submits: u64,
-    pub(crate) submits: u64,
-    pub(crate) fences_completed: u64,
 }
 
 impl VirtioGpu3d {
@@ -110,9 +103,7 @@ impl VirtioGpu3d {
     pub fn stats(&self, fences_pending: usize) -> VirtioGpu3dStats {
         VirtioGpu3dStats {
             ctx_active: self.live_contexts.len(),
-            submits: self.submits,
             fences_pending,
-            fences_completed: self.fences_completed,
         }
     }
 }
