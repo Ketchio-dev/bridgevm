@@ -6,9 +6,9 @@ final class T17OwnDriverChoiceTests: XCTestCase {
         let ui = DriverUI(folderVisible: false)
         try T17OwnDriverChoice.choose(folder: "/drivers", manifest: "/drivers.tsv", ui: ui)
         XCTAssertEqual(ui.events, [
-            "wait bridgevm.create.windows.guest-payload 1.0", "expand bridgevm.create.windows.own-drivers 10.0",
-            "choose /drivers bridgevm.create.windows.guest-payload 15.0",
-            "choose /drivers.tsv bridgevm.create.windows.guest-manifest 15.0",
+            "wait bridgevm.create.windows.guest-payload.choose 1.0", "expand bridgevm.create.windows.own-drivers 10.0",
+            "choose /drivers bridgevm.create.windows.guest-payload.choose 15.0",
+            "choose /drivers.tsv bridgevm.create.windows.guest-manifest.choose 15.0",
         ])
     }
 
@@ -16,7 +16,7 @@ final class T17OwnDriverChoiceTests: XCTestCase {
         let ui = DriverUI(folderVisible: true)
         try T17OwnDriverChoice.choose(folder: "/drivers", manifest: "/drivers.tsv", ui: ui)
         XCTAssertFalse(ui.events.contains { $0.hasPrefix("expand ") })
-        XCTAssertEqual(ui.events.last, "choose /drivers.tsv bridgevm.create.windows.guest-manifest 15.0")
+        XCTAssertEqual(ui.events.last, "choose /drivers.tsv bridgevm.create.windows.guest-manifest.choose 15.0")
     }
 }
 

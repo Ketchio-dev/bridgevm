@@ -26,6 +26,8 @@ const NAMED: &[(&str, u8)] = &[
     ("left", 0x50),
     ("down", 0x51),
     ("up", 0x52),
+    // Left of Z on a European keyboard: the app types <, > and | with it at a sign-in screen.
+    ("isobackslash", 0x64),
 ];
 
 /// HID usages of the punctuation keys, named by their US-layout position.
@@ -128,6 +130,8 @@ mod tests {
             ("alt+s", 0x04, 0x16),
             ("alt+shift+f", 0x06, 0x09),
             ("alt+space", 0x04, 0x2c),
+            ("shift+isobackslash", 0x02, 0x64),
+            ("ctrl+alt+isobackslash", 0x05, 0x64),
             ("ctrl+shift+a", 0x03, 0x04),
             ("ctrl+1", 0x01, 0x1e),
             ("ctrl+9", 0x01, 0x26),

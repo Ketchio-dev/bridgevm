@@ -27,6 +27,12 @@ final class LibraryFileFieldTests: XCTestCase {
         XCTAssertTrue(LibraryFileField.selectDrop([folder], directory: true, path: selection))
         XCTAssertFalse(LibraryFileField.selectDrop([disk], directory: true, path: selection))
         XCTAssertEqual(path, folder.path)
+
+        let iso = folder.appendingPathComponent("Win11.ISO")
+        try Data([0]).write(to: iso)
+        XCTAssertTrue(LibraryFileField.selectDrop([iso], directory: false, extensions: ["iso"], path: selection))
+        XCTAssertFalse(LibraryFileField.selectDrop([disk], directory: false, extensions: ["iso"], path: selection))
+        XCTAssertEqual(path, iso.path)
     }
 
     func testChooserReturnsBeforeTheUserChoosesAndCancelKeepsThePath() {

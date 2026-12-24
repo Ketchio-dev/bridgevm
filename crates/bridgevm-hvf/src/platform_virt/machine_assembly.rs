@@ -84,7 +84,6 @@ pub struct VirtPlatform {
     pub(crate) pending_msix: Vec<MsixMessage>,
     pub(crate) pending_spi_levels: Vec<(u32, bool)>,
     pub(crate) nvme_completion_scratch: Vec<NvmeCompletionEvent>,
-    pub(crate) xhci_hid_boot_key_report_stats: XhciHidBootKeyReportStats,
     pub(crate) nvme_ecam_touched: bool,
     pub(crate) nvme_mmio_reached: bool,
     pub(crate) nvme_cc_enabled: bool,
@@ -237,7 +236,6 @@ impl VirtPlatform {
             pending_msix: Vec::new(),
             pending_spi_levels: Vec::new(),
             nvme_completion_scratch: Vec::new(),
-            xhci_hid_boot_key_report_stats: XhciHidBootKeyReportStats::default(),
             nvme_ecam_touched: false,
             nvme_mmio_reached: false,
             nvme_cc_enabled: false,
@@ -323,7 +321,6 @@ impl VirtPlatform {
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), false));
         }
         self.acpi_ged.reset(&mut self.pending_spi_levels);
-        self.xhci_hid_boot_key_report_stats = XhciHidBootKeyReportStats::default();
         self.nvme_ecam_touched = false;
         self.nvme_mmio_reached = false;
         self.nvme_cc_enabled = false;

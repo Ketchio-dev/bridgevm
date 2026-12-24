@@ -101,6 +101,7 @@ pub struct NatBackend<H = QueuedOutboundIpv4Handler> {
     pub(crate) reply_queue: VecDeque<Vec<u8>>,
     pub(crate) outbound_ipv4: H,
     pub(crate) stats: NatStats,
+    pub(crate) udp_fragments: UdpFragments,
 }
 
 impl Default for NatBackend<QueuedOutboundIpv4Handler> {
@@ -130,6 +131,7 @@ impl<H> NatBackend<H> {
             reply_queue: VecDeque::new(),
             outbound_ipv4,
             stats: NatStats::default(),
+            udp_fragments: UdpFragments::default(),
         }
     }
 
@@ -245,10 +247,27 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
             return;
         };
         if packet.flags_fragment & IPV4_FRAGMENT_MASK != 0 {
-            self.stats.dropped_ipv4_fragments += 1;
+            let dropped = &mut self.stats.dropped_ipv4_fragments;
+            if packet.protocol != IPV4_PROTOCOL_UDP {
+                *dropped += 1;
+                return;
+            }
+            let now = crate::vm_clock::active_now();
+            if let Some(datagram) = self.udp_fragments.push(&packet, now, dropped) {
+                self.handle_ipv4_packet(&Ipv4Packet {
+                    flags_fragment: 0,
+                    payload: &datagram,
+                    ..packet
+                });
+            }
             return;
         }
+        self.handle_ipv4_packet(&packet);
+    }
 
+    /// A whole packet; one put together from fragments has only its `payload`
+    /// and addresses to go by.
+    fn handle_ipv4_packet(&mut self, packet: &Ipv4Packet<'_>) {
         if packet.protocol == IPV4_PROTOCOL_UDP {
             let Some(udp) = UdpDatagram::parse(packet.payload) else {
                 self.stats.dropped_malformed_frames += 1;
@@ -266,7 +285,7 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
             if (packet.dst == DNS_IP && udp.dst_port == 53)
                 || is_non_local_ipv4_destination(packet.dst)
             {
-                self.outbound_ipv4.handle_outbound_ipv4(&packet);
+                self.outbound_ipv4.handle_outbound_ipv4(packet);
             } else {
                 self.stats.other += 1;
             }
@@ -274,7 +293,7 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
         }
 
         if packet.protocol == IPV4_PROTOCOL_ICMP {
-            self.handle_icmp(&packet);
+            self.handle_icmp(packet);
             return;
         }
 
@@ -288,7 +307,7 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
                 || packet.dst == DNS_IP)
         {
             self.stats.tcp_segments += 1;
-            self.outbound_ipv4.handle_outbound_ipv4(&packet);
+            self.outbound_ipv4.handle_outbound_ipv4(packet);
         } else {
             self.stats.other += 1;
         }

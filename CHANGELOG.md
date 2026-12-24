@@ -129,6 +129,11 @@ All notable changes to BridgeVM are documented in this file.
 - A slow disk write or TRIM no longer holds back later reads from the same
   virtual CPU, and Windows' disk health queries no longer stop the VM until
   running disk work ends.
+- UDP packets larger than about 1,470 bytes sent by the VM now leave the Mac.
+  They were dropped, which could keep a VPN that signs in with a certificate
+  from connecting.
+- Linux can go to sleep and wake up with its keyboard and mouse working. Not
+  yet release-verified.
 - Linux can use the installer ISO's drive; its driver refused the drive before.
   Not yet release-verified.
 - Reading an inserted disc image from a slow drive no longer holds up Windows

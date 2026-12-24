@@ -21,9 +21,11 @@ final class CreateVMDriverSelectionTests: XCTestCase {
         XCTAssertFalse(selection.fetchInFlight)
 
         XCTAssertTrue(selection.beginFetch())
-        selection.choosePayload("previous")
+        selection.payload = "previous"
+        XCTAssertEqual(selection.status, .preparing, "a field writing back its own text chose nothing")
+        selection.payload = "other"
         selection.finishFetch(.failure(failure))
-        XCTAssertEqual(selection.status, .manual, "Reselecting the same file is still a newer choice")
+        XCTAssertEqual(selection.status, .manual)
         XCTAssertTrue(selection.ready)
     }
 

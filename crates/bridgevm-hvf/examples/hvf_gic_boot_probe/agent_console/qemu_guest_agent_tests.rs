@@ -42,7 +42,12 @@ impl Rig {
     }
 
     fn exec(&self, id: &str, script: &str) {
-        let line = format!("BVQGA exec {id} 60 {}\n", base64_encode(script.as_bytes()));
+        self.ask("exec", id, &[script]);
+    }
+
+    fn ask(&self, verb: &str, id: &str, fields: &[&str]) {
+        let fields: Vec<_> = fields.iter().map(|field| base64_encode(field.as_bytes())).collect();
+        let line = format!("BVQGA {verb} {id} 60 {}\n", fields.join(" "));
         let old = std::fs::read(&self.ctl).unwrap();
         std::fs::write(&self.ctl, [old, line.into_bytes()].concat()).unwrap();
     }
@@ -89,7 +94,7 @@ fn a_lost_reply_never_runs_a_script_twice() {
     assert_eq!(sync["execute"], "guest-sync-delimited");
     let reply = [b"\xff".to_vec(), rig.sync_reply()].concat();
     assert_eq!(rig.step(TICK, &reply), None);
-    assert!(rig.agent.exec.is_none() && rig.agent.in_flight.is_none());
+    assert!(rig.agent.job.is_none() && rig.agent.in_flight.is_none());
     for _ in 0..50 {
         assert_eq!(rig.step(TICK, b""), None);
     }
@@ -124,4 +129,120 @@ fn the_clock_is_set_after_a_resume_or_a_pause_only() {
     assert_eq!(rig.step(TICK, b"{\"return\": {}}\n"), None);
     rig.agent.note_vm_pause(Duration::from_secs(9));
     assert_eq!(rig.step(TICK, b"").unwrap()["execute"], "guest-set-time");
+}
+
+/// A Linux with one file system: what the guest-file-* calls do to it.
+#[derive(Default)]
+struct Files {
+    files: std::collections::BTreeMap<String, Vec<u8>>,
+    open: std::collections::BTreeMap<i64, (String, usize)>,
+    next: i64,
+}
+
+impl Files {
+    fn answer(&mut self, request: &Value) -> Vec<u8> {
+        let arguments = &request["arguments"];
+        let handle = arguments["handle"].as_i64().unwrap_or(-1);
+        let value = match request["execute"].as_str().unwrap() {
+            "guest-file-open" => {
+                let path = arguments["path"].as_str().unwrap().to_string();
+                match arguments["mode"].as_str().unwrap() {
+                    "r" | "rb" if !self.files.contains_key(&path) => {
+                        return b"{\"error\": {\"class\": \"GenericError\", \"desc\": \"No such file\"}}\n".to_vec();
+                    }
+                    "ab" => drop(self.files.entry(path.clone()).or_default()),
+                    "r" | "rb" => {}
+                    mode => panic!("{mode} can lose what is there"),
+                }
+                self.next += 1;
+                self.open.insert(self.next, (path, 0));
+                json!(self.next)
+            }
+            "guest-file-close" => {
+                self.open.remove(&handle).unwrap();
+                json!({})
+            }
+            call => {
+                let (path, at) = self.open.get_mut(&handle).unwrap();
+                let file = self.files.get_mut(path).unwrap();
+                match call {
+                    "guest-file-seek" => json!({"position": file.len(), "eof": false}),
+                    "guest-file-write" => {
+                        let data = base64_decode(arguments["buf-b64"].as_str().unwrap()).unwrap();
+                        file.extend(&data);
+                        json!({"count": data.len(), "eof": false})
+                    }
+                    "guest-file-read" => {
+                        let end = file.len().min(*at + arguments["count"].as_u64().unwrap() as usize);
+                        let data = &file[std::mem::replace(at, end)..end];
+                        json!({"count": data.len(), "buf-b64": base64_encode(data), "eof": end == file.len()})
+                    }
+                    call => panic!("{call}"),
+                }
+            }
+        };
+        format!("{}\n", json!({"return": value})).into_bytes()
+    }
+
+    /// Answer until the agent has nothing more to ask.
+    fn serve(&mut self, rig: &mut Rig) {
+        let mut request = rig.step(TICK, b"");
+        while let Some(call) = request {
+            let answer = self.answer(&call);
+            request = rig.step(TICK, &answer);
+        }
+        assert!(rig.agent.job.is_none() && self.open.is_empty(), "every file is closed");
+    }
+}
+
+#[test]
+fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
+    let mut rig = Rig::new("copy", false);
+    rig.connect();
+    let folder = std::env::temp_dir().join(format!("bridgevm-qga-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = |name: &str| folder.join(name).display().to_string();
+    let mut linux = Files::default();
+    // Whole chunks, a part of one, and nothing.
+    for (name, len) in [("two", 512 << 10), ("part", 300_001), ("empty", 0)] {
+        let data: Vec<u8> = (0..len).map(|at| (at * 7 % 251) as u8).collect();
+        std::fs::write(path(name), &data).unwrap();
+        let (there, back) = (format!("/x/{name}"), path(&format!("{name}.back")));
+        rig.ask("put", name, &[&path(name), &there]);
+        linux.serve(&mut rig);
+        assert!(linux.files[&there] == data, "{name}");
+        rig.ask("get", name, &[&there, &back]);
+        linux.serve(&mut rig);
+        assert!(std::fs::read(&back).unwrap() == data, "{name}");
+    }
+
+    let kept = linux.files.clone();
+    rig.ask("put", "again", &[&path("part"), "/x/two"]);
+    linux.serve(&mut rig);
+    assert!(linux.files == kept);
+    let writes = rig.count("guest-file-write");
+    rig.ask("get", "again", &["/x/two", &path("part")]);
+    linux.serve(&mut rig);
+    assert_eq!(std::fs::metadata(path("part")).unwrap().len(), 300_001);
+    // Not absolute, a folder, a symbolic link: Linux is not asked.
+    std::os::unix::fs::symlink(path("part"), path("link")).unwrap();
+    let asked = rig.sent.len();
+    for (mac, there) in [(path("part"), "x"), (path("."), "/x/new"), (path("link"), "/x/new")] {
+        rig.ask("put", "bad", &[&mac, there]);
+        assert_eq!(rig.step(TICK, b""), None);
+    }
+    assert_eq!((rig.sent.len(), rig.count("guest-file-write")), (asked, writes));
+
+    // The time limit ends a get halfway: no part stays, and Linux's file is closed.
+    rig.ask("get", "late", &["/x/two", &path("late")]);
+    let open = rig.step(TICK, b"").unwrap();
+    let answer = linux.answer(&open);
+    let read = rig.step(TICK, &answer).unwrap();
+    assert!(folder.join("late").exists());
+    let answer = linux.answer(&read);
+    let close = rig.step(Duration::from_secs(60), &answer).unwrap();
+    linux.answer(&close);
+    assert!(linux.open.is_empty() && !folder.join("late").exists());
+    std::fs::remove_dir_all(&folder).unwrap();
 }

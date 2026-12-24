@@ -70,7 +70,7 @@ impl XhciController {
         self.write_output_ep_state(mem, EP0, EP_STATE_RUNNING);
         if !self.capture_hid_input_context(mem, input_context, DCI3)
             && !block_set_address_request
-            && self.slot1_dci3_dequeue != 0
+            && self.hid(DCI3).dequeue != 0
         {
             self.write_output_dequeue(mem, DCI3);
         }
@@ -88,16 +88,13 @@ impl XhciController {
         }
         let input_context = input_context & CONTEXT_POINTER_MASK;
         let drop_context = read_mem_u32(mem, input_context).unwrap_or(0);
-        if drop_context & (1 << DCI3) != 0 {
-            self.invalidate_slot1_dci3_endpoint_state();
-            self.disable_output_endpoint(mem, DCI3);
+        for ep in [DCI3, DCI5] {
+            if drop_context & (1 << ep) != 0 {
+                *self.hid(ep) = Default::default();
+                self.disable_output_endpoint(mem, ep);
+            }
+            self.capture_hid_input_context(mem, input_context, ep);
         }
-        if drop_context & (1 << DCI5) != 0 {
-            self.invalidate_slot1_dci5_endpoint_state();
-            self.disable_output_endpoint(mem, DCI5);
-        }
-        self.capture_hid_input_context(mem, input_context, DCI3);
-        self.capture_hid_input_context(mem, input_context, DCI5);
     }
 
     pub(super) fn write_slot1_ep0_output_stopped(&mut self, mem: &mut dyn GuestMemoryMut) {
@@ -108,8 +105,7 @@ impl XhciController {
     pub(super) fn disable_slot1_context(&mut self, mem: &mut dyn GuestMemoryMut) {
         self.slot1_ep0_dequeue = 0;
         self.slot1_ep0_dcs = false;
-        self.invalidate_slot1_dci3_endpoint_state();
-        self.invalidate_slot1_dci5_endpoint_state();
+        self.hid_endpoints = Default::default();
         for ep in [EP0, DCI3, DCI5] {
             self.disable_output_endpoint(mem, ep);
         }

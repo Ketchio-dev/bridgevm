@@ -254,6 +254,32 @@ extension HvfDisplayWindowState {
     }
 }
 
+/// The Virtual Machine menu while the library is in front: the selected VM's Start or Open Display, Shut Down, and the
+/// actions of its "…" menu, which without this needed a mouse or macOS's Keyboard navigation setting.
+struct LibraryVirtualMachineMenuItems: View {
+    @ObservedObject var library: LibraryModel
+    let config: VMConfig
+    let presentation: Binding<LibraryWindowPresentation>
+
+    var body: some View {
+        ForEach(library.selectedPaletteCommands(dismiss: {})) { command in
+            Button(command.title, action: command.action)
+                .keyboardShortcut(command.id.hasPrefix("run.") ? KeyboardShortcut("r", modifiers: .command) : nil)
+        }
+        LibraryVMContextMenu(library: library, config: config,
+                             running: library.cachedControlModels[config.slug]?.running == true, menuBar: presentation)
+    }
+}
+
+private struct LibraryVMMenuKey: FocusedValueKey { typealias Value = LibraryVirtualMachineMenuItems }
+extension FocusedValues {
+    /// Unset while the library shows no VM or has a sheet open.
+    var libraryVMMenu: LibraryVirtualMachineMenuItems? {
+        get { self[LibraryVMMenuKey.self] }
+        set { self[LibraryVMMenuKey.self] = newValue }
+    }
+}
+
 /// The menu bar's Virtual Machine menu. Cmd+, opens this VM's settings.
 struct HvfVirtualMachineCommands: Commands {
     var body: some Commands {
@@ -266,6 +292,7 @@ struct HvfVirtualMachineCommands: Commands {
 struct HvfVirtualMachineMenuContent: View {
     @ObservedObject var target = HvfVirtualMachineMenuTarget.shared
     @FocusedValue(\.hvfVMSettings) private var showSettings
+    @FocusedValue(\.libraryVMMenu) private var libraryVM
 
     var body: some View {
         Button("Settings…") {
@@ -277,6 +304,8 @@ struct HvfVirtualMachineMenuContent: View {
         Divider()
         if let display = target.display {
             HvfVirtualMachineSessionMenuItems(display: display, session: display.session)
+        } else if let libraryVM {
+            libraryVM
         } else {
             HvfVirtualMachineMenuItems(state: HvfVirtualMachineMenuState(session: nil), startApps: nil) { _ in }
         }

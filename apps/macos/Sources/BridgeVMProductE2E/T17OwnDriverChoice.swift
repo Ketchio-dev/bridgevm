@@ -4,8 +4,8 @@ import Foundation
 /// "Use drivers you already have" group, which SwiftUI omits from the
 /// accessibility tree until it is opened.
 enum T17OwnDriverChoice {
-    static let folder = "bridgevm.create.windows.guest-payload"
-    static let manifest = "bridgevm.create.windows.guest-manifest"
+    static let folder = "bridgevm.create.windows.guest-payload.choose"
+    static let manifest = "bridgevm.create.windows.guest-manifest.choose"
     static let opener = "bridgevm.create.windows.own-drivers"
 
     static func choose(folder folderPath: String, manifest manifestPath: String, ui: T17UIControlling) throws {

@@ -1,9 +1,9 @@
-//! Host-side block backing store: in-memory and raw-file with COW overlay, range validation, flush, export.
+//! Host-side block backing store: in-memory and raw-file with COW overlay, range validation, flush.
 
 use super::*;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 // Positional I/O: seek mutates the description's shared offset, so two paths
 // on the same File race even when each is correct. *_at carry it per call.
 use std::os::unix::fs::FileExt;
@@ -20,8 +20,6 @@ pub(crate) const FILE_OVERLAY_CHUNK_SIZE: u64 = PAGE_SIZE_U64;
 /// practice (tens of megabytes) and far below a run's host RAM, so hitting it
 /// means something is wrong rather than merely busy.
 const DEFAULT_OVERLAY_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-
-pub(crate) const EXPORT_CHUNK_SIZE: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum DiskBackend {
@@ -101,6 +99,7 @@ impl DiskBackend {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
         let mut out = vec![0u8; len];
         self.read_at_into(offset, &mut out)?;
@@ -137,19 +136,6 @@ impl DiskBackend {
             Self::RawFile(disk) => disk.write_at(offset, data),
             Self::Iso(_) => Err(io::ErrorKind::ReadOnlyFilesystem.into()),
         }
-    }
-
-    /// Write the current image, overlay included, to `out`.
-    pub(crate) fn export_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        let len = self.byte_len();
-        let mut offset = 0u64;
-        while offset < len {
-            let chunk_len = (len - offset).min(EXPORT_CHUNK_SIZE as u64) as usize;
-            let chunk = self.read_at(offset, chunk_len)?;
-            out.write_all(&chunk)?;
-            offset += chunk_len as u64;
-        }
-        Ok(len)
     }
 
     /// Sync for a guest FLUSH or FUA write run inline: durable unless the

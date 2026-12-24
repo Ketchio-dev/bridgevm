@@ -122,6 +122,7 @@ struct HvfVMSettingsSheet: View {
             TextField("Search settings", text: $query)
                 .textFieldStyle(.plain)
                 .focused($searching)
+                .accessibilityLabel("Search settings")
                 .accessibilityIdentifier("bridgevm.runtime.settings.search")
                 .onChange(of: query) { _, value in
                     guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

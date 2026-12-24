@@ -49,6 +49,25 @@ final class HvfCommandKeyModeTests: XCTestCase {
         XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
     }
 
+    /// Guest Tools reports a German sign-in keyboard while Windows runs. The next start types with it before Guest Tools
+    /// is there; a later report of a US one forgets it.
+    func testTheReportedWindowsKeyboardIsRememberedForTheNextSignIn() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        let saved = fixture.config(); fixture.save(saved)
+        let library = fixture.library(probe: probe)
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        for (report, kept) in [(" y-z z-y", " y-z z-y" as String?), (" ", nil)] {
+            session.connectionState = .booting
+            session.rememberGuestKeyboard(lines: ["| BVINPUT_LAYOUT 1 " + Data(report.utf8).base64EncodedString()])
+            session.connectionState = .stopped
+            session.markStopped()
+            XCTAssertEqual(library.latestConfiguration(for: saved).windowsKeyboard, kept)
+            XCTAssertEqual(session.config.libraryContext?.config.windowsKeyboard, kept)
+        }
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
+    }
+
     /// A mode chosen while Windows ran whose save at the stop failed is shown, and a choice made later
     /// while stopped replaces it: the old change can't come back at the next stop.
     func testAFailedSaveAtStopIsShownAndALaterChoiceReplacesIt() throws {

@@ -102,7 +102,7 @@ A file goes to the desktop or home folder of the user at the screen, or to
 `/var/tmp/bridgevm` if there is none; `file.folder` says where.
 Text is typed as keys: only the characters of a US keyboard, with that layout selected
 in Linux. Linux never confirms input, so check the screen. The separate
-[server for standalone Linux runs](../scripts/linux/README.md#connect-an-ai-client-to-this-linux-session)
+[server for standalone Linux runs](../scripts/linux/README.md#control-a-running-desktop-from-scripts-or-an-ai-client)
 is for Linux started outside the app.
 
 ## If something fails

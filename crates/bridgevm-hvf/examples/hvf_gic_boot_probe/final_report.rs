@@ -123,3 +123,7 @@ fn print_gpu_stats(platform: &VirtPlatform) {
         ratio.is_some_and(|ratio| ratio <= 0.10)
     );
 }
+
+#[cfg(test)]
+#[path = "final_report_tests.rs"]
+mod tests;
