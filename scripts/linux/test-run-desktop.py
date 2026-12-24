@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import select
 import shlex
+import socket
 import stat
 import struct
 import subprocess
@@ -55,7 +56,8 @@ serial raw bytes: 0 output bytes: 0
 @unittest.skipUnless(sys.platform == "darwin", "requires macOS clonefile")
 class Desktop(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(prefix="linux test ")
+        # A long Darwin TMPDIR can exceed sockaddr_un.sun_path with two random components.
+        scratch = tempfile.TemporaryDirectory(prefix="lnx ")
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
         for name in ("disk", "vars"):
@@ -249,6 +251,27 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         (self.root / "done").touch()
         self.assertEqual(child.wait(timeout=5), 0)
 
+    def test_screenshot_discards_pixels_if_probe_exits_during_capture(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_stdio import Console
+            from vmctl_frame import capture
+            display = self.root / "display.fb"
+            console = Console(files, display, self.root / "input.ctl")
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+            child = files.enter_context(subprocess.Popen(
+                [sys.executable, "-B", "-c", "import sys; sys.stdin.read(); sys.exit(23)"], stdin=subprocess.PIPE))
+            shot = b'{"command":"screenshot"}'
+            self.assertTrue(console.reply(child, shot)["ok"])
+
+            def exit_during_capture(*args, **kwargs):
+                image = capture(*args, **kwargs)
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=5), 23)
+                return image
+
+            with patch("desktop_stdio.capture", exit_during_capture):
+                self.assertEqual(console.reply(child, shot), {"ok": False, "error": "exited"})
+
     def test_stdio_progress_keeps_a_large_screenshot_connected(self):
         child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))
         child.stdin.write(b'{"command":"screenshot"}\n')
@@ -305,6 +328,69 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         self.assertIn(b"--viewer", errors)
         self.assertFalse(output)
         self.assertFalse(list(self.root.glob("linux.*")))
+
+    def test_control_socket_is_scoped_to_one_launch_and_survives_detach(self):
+        probe = self.root / "probe"
+        probe.write_text(PROBE + '''
+touch ready
+while [[ ! -e done && $SECONDS -lt 10 ]]; do sleep 0.05; done
+[[ -e done ]]
+cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
+''' + REPORT)
+        probe.chmod(0o700)
+        child = subprocess.Popen(
+            [sys.executable, "-B", LAUNCHER.resolve(), "disk", "probe", ".", "--vars", "vars", "--control-socket"],
+            cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            for _ in range(250):
+                if (self.root / "ready").exists() or child.poll() is not None:
+                    break
+                time.sleep(.02)
+            self.assertIsNone(child.poll(), "Launcher exited before the probe was ready")
+            run, = self.root.glob("linux.*")
+            path = run / "control.sock"
+            self.assertEqual(stat.S_IMODE(run.stat().st_mode), 0o700)
+            self.assertTrue(path.is_socket())
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+            def exchange(raw):
+                with socket.socket(socket.AF_UNIX) as conn:
+                    conn.settimeout(4)
+                    conn.connect(str(path))
+                    conn.sendall(raw)
+                    conn.shutdown(socket.SHUT_WR)
+                    with conn.makefile('rb') as stream:
+                        return stream.read()
+
+            def request(command, **extra):
+                line = json.dumps(dict(command=command, **extra)).encode() + b"\n"
+                return json.loads(exchange(line))
+
+            status = request("status")
+            self.assertTrue(status["running"])
+            session = status["sessionId"]
+            self.assertRegex(session, r"^[a-f0-9]{32}$")
+            button = "request-power-button"
+            # Losing a client halfway through a line cannot commit an operation.
+            exchange(json.dumps(dict(command=button, sessionId=session)).encode())
+            self.assertFalse(request(button)["ok"])
+            self.assertEqual(request(button, sessionId="wrong")["error"], "stale-session")
+            self.assertFalse(request(button, sessionId=session, path="/tmp")["ok"])
+            self.assertFalse(request("screenshot", path="/tmp")["ok"])
+            self.assertEqual(request("status"), status)
+            self.assertEqual((run / "input.ctl").read_bytes(), b"")
+            self.assertTrue(request(button, sessionId=session)["requested"])
+            self.assertEqual(request(button, sessionId=session)["error"], "already-requested")
+            self.assertEqual(request("status"), status)
+            (self.root / "done").touch()
+            out, errors = child.communicate(timeout=8)
+            self.assertEqual(child.returncode, 0, errors)
+            self.assertIn(str(path).encode(), out)
+            self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
+        finally:
+            if child.poll() is None:
+                child.terminate()
+            child.communicate(timeout=10)
 
     def test_resource_selection_and_network_device(self):
         self.launch('''[[ $BRIDGEVM_SMP_CPUS == 2 && $BRIDGEVM_RAM_MIB == 3072 ]] || exit 91

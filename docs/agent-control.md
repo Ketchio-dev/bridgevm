@@ -4,7 +4,8 @@ Use the local **stdio** MCP server to give a client typed tools instead of a Mac
 shell. It uses the existing [native app CLI](app-cli.md) and [Windows guest CLI](vmctl.md).
 It does not listen on a port, change macOS privacy settings or capture the Mac screen.
 This source-checkout integration targets Windows VMs in the native BridgeVM library,
-not standalone Linux runs or macOS restore images.
+not standalone Linux runs or macOS restore images. For a running experimental
+Linux desktop, use its [separate local server](../scripts/linux/README.md#connect-an-ai-client-to-this-linux-session).
 
 ## Connect read-only first
 

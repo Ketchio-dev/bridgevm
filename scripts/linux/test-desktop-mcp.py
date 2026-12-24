@@ -1,0 +1,125 @@
+"""Use the MCP SDK and a private Unix socket; no VM, firmware or guest media."""
+import asyncio
+import base64
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+from mcp import Client
+from mcp.client.stdio import StdioServerParameters
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from desktop_socket import SocketConsole
+
+
+SERVER = Path(__file__).with_name("desktop_mcp.py")
+STATUS = "bridgevm_linux_status"
+SCREEN = "bridgevm_linux_screenshot"
+POWER = "bridgevm_linux_request_power_button"
+
+
+class Probe:
+    def poll(self):
+        return None
+
+
+class DesktopMCP(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        files = ExitStack()
+        self.addCleanup(files.close)
+        root = Path(files.enter_context(tempfile.TemporaryDirectory(prefix="b.", dir="/tmp"))).resolve()
+        self.path = root / "control.sock"
+        self.control = root / "input.ctl"
+        # Use the real launcher command implementation behind a replaceable test transport.
+        self.console = SocketConsole(files, root / "display.fb", self.control)
+        header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
+        (root / "display.fb").write_bytes(header + bytes(range(8)))
+        self.requests = []
+        self.malformed = None
+        server = await asyncio.start_unix_server(self.respond, sock=self.console.listener)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+
+    async def respond(self, reader, writer):
+        try:
+            line = await reader.readline()
+            if not line:
+                return
+            request = json.loads(line)
+            self.requests.append(request.copy())
+            reply = self.console.exchange(Probe(), request)
+            data = json.dumps(dict(reply, sessionId=self.console.session)).encode() + b"\n"
+            writer.write(data if self.malformed is None else self.malformed)
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    def client(self, *groups):
+        args = ["-B", str(SERVER.resolve()), "--socket", str(self.path)]
+        for group in groups:
+            args.extend(["--allow", group])
+        return Client(StdioServerParameters(command=sys.executable, args=args), read_timeout_seconds=18)
+
+    async def call(self, client, name, *, error=False, **args):
+        reply = await client.call_tool(name, args)
+        self.assertEqual(reply.is_error, error)
+        data = reply.structured_content
+        self.assertEqual(json.loads(reply.content[0].text), data)
+        self.assertNotIn(str(self.path.parent), str(data))
+        self.assertNotIn("pngBase64", data)
+        if name == SCREEN and not error:
+            self.assertEqual(reply.content[1].mime_type, "image/png")
+            self.assertTrue(base64.b64decode(reply.content[1].data, validate=True).startswith(b"\x89PNG"))
+        else:
+            self.assertEqual(len(reply.content), 1)
+        return data
+
+    async def test_read_only_and_independent_grants_across_reconnections(self):
+        async with self.client() as client:
+            self.assertEqual([t.name for t in (await client.list_tools()).tools], [STATUS])
+            status = await self.call(client, STATUS)
+            self.assertTrue(status["running"])
+            await self.call(client, STATUS, path="/tmp", error=True)
+            await self.call(client, SCREEN, error=True)
+            await self.call(client, POWER, sessionId=status["sessionId"], error=True)
+            self.assertEqual(self.requests, [{"command": "status"}])
+        async with self.client("screen") as client:
+            self.assertEqual(await self.call(client, STATUS), status)
+            crop = dict(x=1, y=0, width=1, height=1)
+            await self.call(client, SCREEN, crop=dict(crop, x=True), error=True)
+            await self.call(client, SCREEN, path="/tmp", error=True)
+            await self.call(client, POWER, sessionId=status["sessionId"], error=True)
+            self.assertEqual(len(self.requests), 2)
+            shot = await self.call(client, SCREEN, crop=crop)
+            self.assertEqual(shot["metadata"]["cropX"], 1)
+            self.assertEqual(shot["sessionId"], status["sessionId"])
+        async with self.client("power") as client:
+            self.assertNotIn(SCREEN, [t.name for t in (await client.list_tools()).tools])
+            await self.call(client, POWER, sessionId="0" * 32, error=True)
+            self.assertEqual(self.control.read_bytes(), b"")
+            self.malformed = b'{"ok":true,"requested":true}'  # Lost end of the reply.
+            unknown = await self.call(client, POWER, sessionId=status["sessionId"], error=True)
+            self.assertIsNone(unknown["requested"])
+            self.assertEqual(self.control.read_bytes(), b"POWERBUTTON\n")
+            self.assertEqual(len(self.requests), 5, "Never replay an ambiguous write")
+
+    async def test_replacement_is_not_enough_to_authorize_another_launch(self):
+        async with self.client("power") as client:
+            session = (await self.call(client, STATUS))["sessionId"]
+            self.path.rename(self.path.with_name("old.sock"))
+            replacement = await asyncio.start_unix_server(self.respond, path=self.path)
+            async with replacement:
+                os.chmod(self.path, 0o600)
+                await self.call(client, POWER, sessionId=session, error=True)
+                self.assertEqual(self.requests, [{"command": "status"}])
+                self.assertEqual(self.control.read_bytes(), b"")
+
+
+if __name__ == "__main__":
+    unittest.main()

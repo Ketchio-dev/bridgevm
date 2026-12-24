@@ -141,6 +141,9 @@ class Console:
             request = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
         except (ValueError, RecursionError):
             request = None
+        return self.answer(child, request)
+
+    def answer(self, child, request):
         if request == {"command": "status"}:
             return {"ok": True, "running": child.poll() is None}
         if request == {"command": "request-power-button"}:
@@ -158,7 +161,11 @@ class Console:
                                           and crop[2] and crop[3]):
                 return {"ok": False, "error": "invalid-crop"}
             try:
-                return screenshot(self.display, crop)
+                reply = screenshot(self.display, crop)
+                # The pinned framebuffer outlives its writer, including during PNG encoding.
+                if reply["ok"] and child.poll() is not None:
+                    return {"ok": False, "error": "exited"}
+                return reply
             except CropError:
                 return {"ok": False, "error": "invalid-crop"}
             except (OSError, ValueError):

@@ -107,6 +107,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
     mode.add_argument("--stdio", action="store_true", help="headless JSON lines on stdin/stdout (see scripts/linux/README.md)")
+    mode.add_argument("--control-socket", action="store_true", help="print a private session socket for local tools")
     parser.add_argument("--allow-input", action="store_true", help="allow single named guest key taps with --stdio only")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
@@ -129,10 +130,14 @@ def main():
             clone_disk(args.disk, disk)
             shutil.copyfile(args.vars, nvram)
             console = viewer = None
-            if args.stdio:
+            if args.stdio or args.control_socket:
                 sys.path.insert(0, str(SCRIPTS))
-                from desktop_stdio import Console
-                console = Console(files, display, control, allow_input=args.allow_input)
+                if args.control_socket:
+                    from desktop_socket import SocketConsole
+                    console = SocketConsole(files, display, control)
+                else:
+                    from desktop_stdio import Console
+                    console = Console(files, display, control, allow_input=args.allow_input)
                 print(f"Launcher PID: {os.getpid()}\nLogs: {run}", file=sys.stderr, flush=True)
             else:
                 control.touch(mode=0o600)
@@ -169,8 +174,10 @@ def main():
             run.rmdir()
     report = [SCRIPTS / "hvf-terminal-report.sh", "--require-system-off", log]
     clean = status == 0 and subprocess.run(report, stdout=subprocess.DEVNULL if console else None).returncode == 0
-    if console:
+    if args.stdio:
         console.send({"event": "exit", "probeExitCode": status, "cleanPowerOff": clean})
+    if clean and args.control_socket:
+        print("Linux powered off (SYSTEM_OFF).")
     if not clean:
         print(f"No clean Linux power-off confirmed. Check {log}.", file=sys.stderr)
         return status or 1
