@@ -90,6 +90,10 @@ clipboard, microphone and disk-write preferences before starting a run. A missin
 optional value is not a saved `false`. These preferences do not say which settings
 a running VM applied or whether the guest supports them.
 
+`sharedFolderConfigured` tells you whether both sides of a shared folder are
+saved. It doesn't return either path or check that the folder exists or is
+syncing. Older versions omit this field; omission means unknown.
+
 To change both values, shut down Windows and keep the app open on the same library:
 
 ```sh

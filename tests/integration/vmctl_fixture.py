@@ -53,6 +53,7 @@ def native(root, args):
     if command == "settings":
         return dict(schema="bridgevm.app-settings.v1", vmID=vm, scope="saved-configuration", backendKind="hvf-engine",
                     displayWidth=1280, displayHeight=800, networkEnabled=False, hardwareCursor=True,
+                    sharedFolderConfigured=True, sharedFolderHostPath="/private/share", sharedFolderGuestPath=r"C:\private",
                     configPath=str(folder / vm / "vm.json"))  # Unknown host fields must not leak through MCP.
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
