@@ -22,6 +22,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const CPU_TIMEOUT: Duration = Duration::from_secs(10);
+const LINK_DOWN: Duration = Duration::from_secs(1);
 
 /// Whether the saved VM has no console device.
 pub(crate) fn saved_without_console(path: &Path) -> bool {
@@ -306,6 +307,7 @@ impl Resume {
         // Every vCPU takes the offset at the gate, before its first run.
         crate::pause_gate::GATE.continue_from(self.state.guest_count, crate::host_time_ticks());
         crate::pause_gate::GATE.release_secondaries();
+        replug_network(platform);
         println!(
             "BVSUSPEND resumed ms={} cpus={}",
             self.started.elapsed().as_millis(),
@@ -313,6 +315,21 @@ impl Resume {
         );
         Ok(())
     }
+}
+
+/// The host ends of the guest's connections ended with the old process. The guest's network link
+/// goes down for a second, so its apps can notice and connect again.
+fn replug_network(platform: &Arc<Mutex<VirtPlatform>>) {
+    lock_platform(platform, HoldSite::Automation).set_virtio_net_link(false);
+    let platform = Arc::clone(platform);
+    std::thread::spawn(move || {
+        std::thread::sleep(LINK_DOWN);
+        lock_platform(&platform, HoldSite::Automation).set_virtio_net_link(true);
+        // vCPU0 delivers the interrupt; an idle guest may not leave on its own.
+        if let Some(wake) = bridgevm_hvf::net_nat::NET_RX_HOOK.get() {
+            wake();
+        }
+    });
 }
 
 #[cfg(test)]

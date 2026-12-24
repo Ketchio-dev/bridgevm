@@ -14,6 +14,9 @@ pub struct VirtioNet<B: NetBackend> {
     pub(crate) rx_frame_scratch: Vec<u8>,
     /// One log line for the first frame dropped as larger than the guest's receive buffer.
     pub(crate) rx_oversize_reported: bool,
+    /// The network cable, as the guest sees it.
+    pub(crate) link_up: bool,
+    pub(crate) pending_config_change: bool,
 }
 
 pub(crate) type VirtioNetQueue = VirtioPciQueue;
@@ -57,6 +60,8 @@ impl<B: NetBackend> VirtioNet<B> {
             tx_packet_scratch: Vec::new(),
             rx_frame_scratch: Vec::new(),
             rx_oversize_reported: false,
+            link_up: true,
+            pending_config_change: false,
         }
     }
 
@@ -90,6 +95,14 @@ impl<B: NetBackend> VirtioNet<B> {
         stats
     }
 
+    pub fn set_link(&mut self, up: bool) {
+        self.link_up = up;
+        if self.pci.status & DRIVER_OK != 0 {
+            self.pending_config_change = true;
+            self.pci.interrupt_status |= 2;
+        }
+    }
+
     pub fn interrupt_line_level(&self) -> bool {
         self.pci.interrupt_status != 0
     }
@@ -97,6 +110,7 @@ impl<B: NetBackend> VirtioNet<B> {
     pub fn reset_runtime_state(&mut self) {
         self.stats = VirtioNetStats::default();
         self.pci.reset();
+        self.pending_config_change = false;
         self.pending_rx_frame = None;
         self.descriptor_scratch.clear();
         self.tx_packet_scratch.clear();

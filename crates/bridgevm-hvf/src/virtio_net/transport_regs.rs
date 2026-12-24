@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use crate::msix::{MsixMessage, MsixTable};
 
 impl<B: NetBackend> VirtioPciDevice<(), QUEUE_COUNT> for VirtioNet<B> {
     const DEVICE_ID: u32 = DEVICE_ID_NET;
@@ -34,7 +35,31 @@ impl<B: NetBackend> VirtioPciDevice<(), QUEUE_COUNT> for VirtioNet<B> {
     fn config_read(&self, offset: u64, size: u8) -> u64 {
         let mut config = [0u8; 0x40];
         config[0..6].copy_from_slice(&self.mac);
-        config[6..8].copy_from_slice(&VIRTIO_NET_S_LINK_UP.to_le_bytes());
+        if self.link_up {
+            config[6..8].copy_from_slice(&VIRTIO_NET_S_LINK_UP.to_le_bytes());
+        }
         read_le_from_bytes(&config, offset, size).unwrap_or(0)
+    }
+
+    fn raise_config_msix(
+        &mut self,
+        msix: &mut MsixTable,
+        function_enabled: bool,
+        function_masked: bool,
+        out: &mut Vec<MsixMessage>,
+    ) {
+        let vector = self.pci.config_msix_vector;
+        if self.pending_config_change && vector != VIRTIO_MSI_NO_VECTOR {
+            if let Some(message) = msix.raise(vector, function_enabled, function_masked) {
+                self.pending_config_change = false;
+                out.push(message);
+            }
+        }
+    }
+
+    fn msix_delivered(&mut self, vector: u16) {
+        if vector == self.pci.config_msix_vector {
+            self.pending_config_change = false;
+        }
     }
 }

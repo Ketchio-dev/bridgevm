@@ -6,6 +6,8 @@ pub(crate) const VIRTIO_NET_F_MAC: u32 = 1 << 5;
 
 pub(crate) const VIRTIO_NET_F_STATUS: u32 = 1 << 16;
 
+pub(crate) const DRIVER_OK: u32 = 4;
+
 pub(crate) const VIRTIO_NET_S_LINK_UP: u16 = 1;
 
 pub(crate) const QUEUE_RX: usize = 0;
