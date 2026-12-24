@@ -14,8 +14,8 @@ for state in ("running", "done"):
 job = "queued-handoff-fixture"
 output = queue / "running" / job
 output.mkdir(mode=0o700)
-subprocess.run([str(root / "scripts/live-gates/run-special-tier.sh"),
-                "t17-windows-hvf-product-e2e", str(output), job, str(manifest)], check=True)
+subprocess.run([str(root / "scripts/live-gates/run-tier.sh"), "t17-windows-hvf-product-e2e",
+                "--out", str(output), "--job-id", job, "--input-manifest", str(manifest)], check=True)
 status = output / "private/t19-source-handoff.json"
 raw = status.read_bytes()
 value = json.loads(raw)

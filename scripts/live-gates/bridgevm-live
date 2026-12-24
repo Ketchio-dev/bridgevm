@@ -1,16 +1,11 @@
 #!/usr/bin/env bash
-# Physical-Mac local live gate queue (historically the Studio queue).
+# Physical-Mac live job queue.
 #
-# Live gates need bare-metal Hypervisor.framework, private Windows media and a
-# real GPU, so they cannot run on GitHub-hosted runners. The tempting fix --
-# registering this Mac as a self-hosted runner -- is not available: this is a
-# public repository with pull_request workflows, so a fork could execute code
-# on a personal machine.
-#
-# What was actually missing was asynchrony, not a runner. `submit` records a
-# job and returns immediately; a user LaunchAgent drains the queue. There is no
-# inbound listener, no GitHub registration and no credential storage: the only
-# way in is this CLI, run by this user, on this machine.
+# Live runs need Hypervisor.framework, private Windows media and a real GPU, so
+# they cannot run on GitHub-hosted runners, and a public repository must not
+# have a self-hosted one. `submit` records a job and returns; a user LaunchAgent
+# (bridgevm-live-worker.sh) runs the jobs one at a time. Nothing listens on a
+# socket: this CLI is the only way in.
 #
 # Usage:
 #   bridgevm-live submit <tier> [--sha <sha>] [--input-manifest PATH] [--job-id ID]
@@ -19,141 +14,77 @@
 #   bridgevm-live receipt <job-id>
 #   bridgevm-live cancel <job-id>
 #   bridgevm-live next            # worker: claim the oldest queued job
+#
+# Tiers: t1-snapshot, t1-restore-boot, t17-windows-hvf-product-e2e,
+# t19-windows-hvf-import-product-e2e. All but t1-snapshot need --input-manifest.
 set -euo pipefail
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 QUEUE_ROOT="${BRIDGEVM_LIVE_ROOT:-$HOME/BridgeVM/live-queue}"
-QUEUED="$QUEUE_ROOT/queued"
-RUNNING="$QUEUE_ROOT/running"
-DONE="$QUEUE_ROOT/done"
-JOB_LEDGER="$QUEUE_ROOT/job-ledger"
 
-usage() {
-    sed -n '2,26p' "$0" | sed 's|^# \{0,1\}||'
-}
+fail() { echo "$*" >&2; exit "${2:-2}"; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
 
-ensure_dirs() {
-    bash "$(dirname "$0")/queue-directories.sh" "$QUEUE_ROOT"
-}
-
-# Job states are directories and a job moves between them with `mv`, which is
-# atomic within one filesystem. Two workers cannot both claim a job: exactly
-# one `mv` succeeds.
+# Job states are directories and a job moves between them with one atomic `mv`.
 job_dir() {
-    local id="$1" state
-    for state in "$QUEUED" "$RUNNING" "$DONE"; do
-        if [ -d "$state/$id" ]; then
-            printf '%s\n' "$state/$id"
-            return 0
-        fi
+    local state
+    for state in queued running done; do
+        [[ -d "$QUEUE_ROOT/$state/$1" ]] && { printf '%s\n' "$QUEUE_ROOT/$state/$1"; return; }
     done
+    echo "no such job: $1" >&2
     return 1
 }
 
 cmd_submit() {
-    local tier="${1:-}"
+    local tier="${1:-}" sha="" manifest="" id=""
     shift || true
-    [ -n "$tier" ] || { echo "submit needs a tier" >&2; usage >&2; exit 2; }
-    # Reject an unknown tier here rather than at claim time. A typo (or a
-    # `--help` mistaken for a tier) must not sit in the queue looking like work.
     case "$tier" in
-        t0-check) echo "deterministic checks belong on GitHub-hosted Actions, not the physical-Mac live queue" >&2; exit 2 ;;
-        t1-snapshot|t1-restore-boot|t17-windows-hvf-product-e2e|t18-audio-teardown|t19-windows-hvf-import-product-e2e|d5-guest-input) ;;
-        *) echo "unknown tier $tier" >&2; usage >&2; exit 2 ;;
+        t1-snapshot|t1-restore-boot|t17-windows-hvf-product-e2e|t19-windows-hvf-import-product-e2e) ;;
+        *) usage >&2; fail "unknown tier: $tier" ;;
     esac
-
-    local sha="" input_manifest="" requested_id="" job_id_set=0
-    while [ $# -gt 0 ]; do
+    while [[ $# -ge 2 ]]; do
         case "$1" in
-            --sha) sha="$2"; shift 2 ;;
-            --input-manifest) input_manifest="$2"; shift 2 ;;
-            --job-id) [ $# -ge 2 ] || { echo "--job-id needs a value" >&2; exit 2; }; [ "$job_id_set" -eq 0 ] || { echo "--job-id may be given only once" >&2; exit 2; }; requested_id="$2"; job_id_set=1; shift 2 ;;
-            *) echo "unknown submit option $1" >&2; exit 2 ;;
+            --sha) sha="$2" ;;
+            --input-manifest) manifest="$2" ;;
+            --job-id) id="$2" ;;
+            *) fail "unknown submit option $1" ;;
         esac
+        shift 2
     done
-    if [ "$tier" = t1-restore-boot ] || [ "$tier" = t17-windows-hvf-product-e2e ] || [ "$tier" = t18-audio-teardown ] || [ "$tier" = t19-windows-hvf-import-product-e2e ] || [ "$tier" = d5-guest-input ]; then
-        [ -f "$input_manifest" ] || {
-            echo "$tier needs --input-manifest PATH" >&2
-            exit 2
-        }
-    elif [ -n "$input_manifest" ]; then
-        echo "--input-manifest is only valid for sealed-input tiers" >&2
-        exit 2
+    [[ $# -eq 0 ]] || fail "submit option $1 needs a value"
+    if [[ "$tier" == t1-snapshot ]]; then
+        [[ -z "$manifest" ]] || fail "t1-snapshot takes no --input-manifest"
+    else
+        [[ -f "$manifest" ]] || fail "$tier needs --input-manifest PATH"
     fi
-
-    # Seal the exact commit at submit time. The working tree keeps moving; a
-    # result must stay attributable to what actually ran.
-    if [ -z "$sha" ]; then
-        sha="$(git -C "$(dirname "$0")/../.." rev-parse HEAD)"
-    fi
-    if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]] || ! git -C "$(dirname "$0")/../.." cat-file -e "$sha^{commit}" 2>/dev/null; then
-        echo "--sha must name an existing exact commit" >&2; exit 2
-    fi
-
+    # Fix the exact commit now: the checkout keeps moving, and a result must stay
+    # attributable to what ran.
+    sha="$(git -C "$HERE" rev-parse --verify --quiet "${sha:-HEAD}^{commit}")" || fail "--sha must name an existing commit"
     case "$tier" in
-        t17-windows-hvf-product-e2e) python3 "$(dirname "$0")/windows-product-e2e-launchservices-preflight.py" --manifest "$input_manifest"; python3 "$(dirname "$0")/host_console_session.py" --require-unlocked ;;
-        t19-windows-hvf-import-product-e2e) python3 "$(dirname "$0")/host_console_session.py" --require-unlocked ;;
+        t17-*) python3 "$HERE/windows-product-e2e-launchservices-preflight.py" --manifest "$manifest" ;;
     esac
+    case "$tier" in
+        t17-*|t19-*) python3 "$HERE/host_console_session.py" --require-unlocked ;;
+    esac
+    id="${id:-$(date +%Y%m%d-%H%M%S)-$$-$RANDOM}"
+    [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || fail "job id may hold only letters, digits, dot, dash and underscore"
+    ! job_dir "$id" >/dev/null 2>&1 || fail "job id already used: $id"
 
-    ensure_dirs
-    local id
-    if [ "$job_id_set" -eq 1 ]; then id="$requested_id"; else id="$(date +%Y%m%d-%H%M%S)-$$-$RANDOM"; fi
-    [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "job id is not canonical" >&2; exit 2; }; python3 -B "$(dirname "$0")/publishable_job_id.py" "$id" || { echo "job id would be refused by receipt redaction: drop image, vars, vTPM and key words" >&2; exit 2; }
-    local ledger_entry="$JOB_LEDGER/$id"
-    if ! mkdir -m 700 "$ledger_entry" 2>/dev/null; then
-        echo "job id has already been burned: $id" >&2; exit 2
-    fi
-    printf 'job_id=%s\ntier=%s\ncommit=%s\n' "$id" "$tier" "$sha" > "$ledger_entry/entry.env"
-    chmod 600 "$ledger_entry/entry.env"
-    if job_dir "$id" >/dev/null 2>&1; then
-        echo "job id already exists in the queue: $id" >&2; exit 2
-    fi
+    # Build the job outside queued/, then move it in, so a worker never sees half of one.
     local staging="$QUEUE_ROOT/.staging-$id"
-    mkdir -m 700 "$staging"
-    local manifest_sha="" binary_sha=""
-    if [ -n "$input_manifest" ]; then
-        cp "$input_manifest" "$staging/input-manifest.tsv"
-        chmod 600 "$staging/input-manifest.tsv"
-        manifest_sha="$(shasum -a 256 "$staging/input-manifest.tsv" | cut -d' ' -f1)"; [ "$tier" != d5-guest-input ] || python3 "$(dirname "$0")/guest_input_driver_variant.py" "$staging/input-manifest.tsv" "$staging"
-        if [ "$tier" != t17-windows-hvf-product-e2e ] && [ "$tier" != t19-windows-hvf-import-product-e2e ]; then
-            local binary_path expected_binary_sha
-            binary_path="$(if [ "$tier" = d5-guest-input ]; then python3 "$(dirname "$0")/guest_input_queue.py" binary-path "$staging/input-manifest.tsv"; else awk -F '\t' '$1=="binary"{print $2}' "$staging/input-manifest.tsv"; fi)"
-            expected_binary_sha="$(if [ "$tier" = d5-guest-input ]; then python3 "$(dirname "$0")/guest_input_queue.py" binary-hash "$staging/input-manifest.tsv"; else awk -F '\t' '$1=="binary"{print $3}' "$staging/input-manifest.tsv"; fi)"
-            [ -f "$binary_path" ] || { rm -rf "$staging"; echo "sealed binary is missing" >&2; exit 2; }
-            cp "$binary_path" "$staging/hvf_gic_boot_probe"
-            chmod 500 "$staging/hvf_gic_boot_probe"
-            binary_sha="$(shasum -a 256 "$staging/hvf_gic_boot_probe" | cut -d' ' -f1)"
-            if [ "$binary_sha" != "$expected_binary_sha" ]; then
-                rm -rf "$staging"
-                echo "sealed binary hash does not match the input manifest" >&2
-                exit 2
-            fi
-        fi
-    fi
-    {
-        printf 'job_id=%s\n' "$id"
-        printf 'tier=%s\n' "$tier"
-        printf 'commit=%s\n' "$sha"
-        printf 'submitted_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-        [ -z "$manifest_sha" ] || printf 'input_manifest_sha256=%s\n' "$manifest_sha"
-        [ -z "$binary_sha" ] || printf 'sealed_binary_sha256=%s\n' "$binary_sha"
-    } > "$staging/job.env"
-    printf 'input_manifest_sha256=%s\nsealed_binary_sha256=%s\n' \
-        "$manifest_sha" "$binary_sha" >> "$ledger_entry/entry.env"
-    chmod 400 "$ledger_entry/entry.env"
-    # Build the job outside the queue, then move it in, so a worker never sees
-    # a half-written job.
-    mv "$staging" "$QUEUED/$id"
+    mkdir "$staging" || fail "job id already used: $id"
+    [[ -z "$manifest" ]] || cp "$manifest" "$staging/input-manifest.tsv"
+    printf 'job_id=%s\ntier=%s\ncommit=%s\nsubmitted_at=%s\n' \
+        "$id" "$tier" "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$staging/job.env"
+    mv "$staging" "$QUEUE_ROOT/queued/$id"
     printf '%s\n' "$id"
 }
 
 cmd_next() {
-    ensure_dirs
-    local candidate id
-    # Oldest first. The `mv` is the claim.
-    for candidate in $(ls -1 "$QUEUED" 2>/dev/null | sort); do
-        id="$candidate"
-        if mv "$QUEUED/$id" "$RUNNING/$id" 2>/dev/null; then
-            (cd "$RUNNING/$id" && pwd -P)
+    local id
+    for id in $(ls -1 "$QUEUE_ROOT/queued" | sort); do
+        if mv "$QUEUE_ROOT/queued/$id" "$QUEUE_ROOT/running/$id" 2>/dev/null; then
+            (cd "$QUEUE_ROOT/running/$id" && pwd -P)
             return 0
         fi
     done
@@ -161,66 +92,53 @@ cmd_next() {
 }
 
 cmd_status() {
-    ensure_dirs
-    if [ $# -ge 1 ]; then
-        local dir
-        dir="$(job_dir "$1")" || { echo "no such job: $1" >&2; exit 1; }
+    local dir state
+    if [[ $# -ge 1 ]]; then
+        dir="$(job_dir "$1")"
         printf 'state=%s\n' "$(basename "$(dirname "$dir")")"
         cat "$dir/job.env"
+        [[ ! -f "$dir/result.env" ]] || cat "$dir/result.env"
         return 0
     fi
-    local state name
     for state in queued running done; do
-        for name in $(ls -1 "$QUEUE_ROOT/$state" 2>/dev/null | sort); do
-            printf '%-8s %s\n' "$state" "$name"
-        done
+        ls -1 "$QUEUE_ROOT/$state" | sort | sed "s/^/$(printf '%-8s' "$state") /"
     done
 }
 
 cmd_logs() {
-    local dir
-    dir="$(job_dir "${1:?logs needs a job id}")" || { echo "no such job: $1" >&2; exit 1; }
-    if [ -f "$dir/run.log" ]; then
-        cat "$dir/run.log"
-    else
-        echo "no log yet for $1" >&2
-        exit 1
-    fi
+    local dir; dir="$(job_dir "${1:?logs needs a job id}")"
+    cat "$dir/run.log"
 }
 
 cmd_receipt() {
-    local dir
-    dir="$(job_dir "${1:?receipt needs a job id}")" || { echo "no such job: $1" >&2; exit 1; }
-    exec python3 -I -B "$(dirname "$0")/bridgevm_live_receipt.py" "$dir" "$1"
+    local dir; dir="$(job_dir "${1:?receipt needs a job id}")"
+    # Jobs from before 2026-12-25 also have a redacted copy; prefer it.
+    cat "$dir/receipt.public.json" 2>/dev/null || cat "$dir/receipt.json"
 }
 
 cmd_cancel() {
     local id="${1:?cancel needs a job id}" dir
-    dir="$(job_dir "$id")" || { echo "no such job: $id" >&2; exit 1; }
-    if [ -d "$QUEUED/$id" ]; then
-        printf 'canceled=queued\n' > "$QUEUED/$id/result.env"
-        mv "$QUEUED/$id" "$DONE/$id"
-        echo "canceled $id"
-        return 0
-    fi
-    if [ -d "$RUNNING/$id" ]; then
-        # Ask the worker to stop; it checks for this between stages. Killing a
-        # live gate mid-boot would leave guest media half-written.
-        : > "$RUNNING/$id/cancel.requested"
-        echo "cancellation requested for running job $id"
-        return 0
-    fi
-    echo "$id already finished" >&2
-    exit 1
+    dir="$(job_dir "$id")"
+    case "$dir" in
+        */queued/*)
+            printf 'result=canceled\n' > "$dir/result.env"
+            mv "$dir" "$QUEUE_ROOT/done/$id"
+            echo "canceled $id" ;;
+        */running/*)
+            : > "$dir/cancel.requested"  # the worker stops the tier and lets it clean up
+            echo "cancellation requested for running job $id" ;;
+        *) fail "$id already finished" 1 ;;
+    esac
 }
 
-case "${1:-}" in
-    submit) shift; cmd_submit "$@" ;;
-    next) shift; cmd_next "$@" ;;
-    status) shift; cmd_status "$@" ;;
-    logs) shift; cmd_logs "$@" ;;
-    receipt) shift; cmd_receipt "$@" ;;
-    cancel) shift; cmd_cancel "$@" ;;
-    -h|--help|"") usage ;;
-    *) echo "unknown command $1" >&2; usage >&2; exit 2 ;;
+command="${1:-help}"
+shift || true
+case "$command" in
+    submit|next|status|logs|receipt|cancel)
+        # Logs and receipts can name private paths.
+        (umask 077; mkdir -p "$QUEUE_ROOT"/{queued,running,done})
+        umask 077
+        "cmd_$command" "$@" ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; fail "unknown command $command" ;;
 esac

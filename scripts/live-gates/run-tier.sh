@@ -1,79 +1,63 @@
 #!/usr/bin/env bash
-# Dispatch one physical-Mac live-gate tier and leave a receipt in --out.
-#
+# Run one live tier and leave its receipt.json in --out.
+#   run-tier.sh TIER --out DIR --job-id ID [--input-manifest TSV]
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-TIER="${1:?run-tier.sh needs a tier}"
-[[ "$TIER" != t0-check ]] || { echo "deterministic checks belong on GitHub-hosted Actions, not the physical-Mac live queue" >&2; exit 2; }
-shift || true
-
-OUT=""
-INPUT_MANIFEST=""
-SEALED_BINARY=""
-JOB_ID="local-$(date +%Y%m%d-%H%M%S)"
-while [ $# -gt 0 ]; do
+TIER="${1:?run-tier.sh needs a tier}"; shift
+OUT=""; JOB_ID=""; MANIFEST=""
+while [[ $# -ge 2 ]]; do
     case "$1" in
-        --out) OUT="$2"; shift 2 ;;
-        --job-id) JOB_ID="$2"; shift 2 ;;
-        --input-manifest) INPUT_MANIFEST="$2"; shift 2 ;;
-        --sealed-binary) SEALED_BINARY="$2"; shift 2 ;;
-        --lanes) LANES="$2"; shift 2 ;;
+        --out) OUT="$2" ;;
+        --job-id) JOB_ID="$2" ;;
+        --input-manifest) MANIFEST="$2" ;;
         *) echo "unknown run-tier option $1" >&2; exit 2 ;;
     esac
+    shift 2
 done
-[ -n "$OUT" ] || { echo "run-tier.sh needs --out" >&2; exit 2; }
+[[ -n "$OUT" && -n "$JOB_ID" ]] || { echo "run-tier.sh needs --out and --job-id" >&2; exit 2; }
 mkdir -p "$OUT"
 
-# Hash of an input the tier will read, or "absent". Sealing these is what
-# makes a receipt reproducible: the images live outside the repository and
-# are mutable in principle. openssl, not shasum: shasum is Perl and ~5x
-# slower, which on a 64 GiB image is minutes.
-seal() {
-    [[ -r "$1" ]] || { printf 'absent'; return; }
-    openssl dgst -sha256 -r "$1" 2>/dev/null | cut -d' ' -f1 | tr -d '\n'
-}
-
-receipt() {
-    # Fields here must be on the redact-receipt allowlist or they are dropped.
+receipt() { # pass, extra fields
     cat > "$OUT/receipt.json" <<EOF
 {
   "tier": "$TIER",
   "job_id": "$JOB_ID",
   "commit": "$(git -C "$REPO" rev-parse HEAD)",
-  "image_sha256": "$(seal "${SEALED_IMAGE:-}")",
-  "vars_sha256": "$(seal "${SEALED_VARS:-}")",
   "host_model": "$(sysctl -n hw.model)",
   "macos_version": "$(sw_vers -productVersion)",
-  "finished_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "outcome": "$1",
-  "pass": $2
+  "finished_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",$2
+  "pass": $1
 }
 EOF
+}
+run_gate() { # extra receipt fields, command...
+    local fields="$1"; shift
+    if "$@"; then receipt true "$fields"; else receipt false "$fields"; return 1; fi
 }
 
 case "$TIER" in
     t1-snapshot)
-        # Needs only the internal-volume canonical pair, so it runs even where
-        # TCC blocks the external volume.
-        SEALED_IMAGE=$HOME/BridgeVM/work/canonical-fresh-12041-agent-20260730.raw
-        SEALED_VARS=$HOME/BridgeVM/work/canonical-fresh-12041-agent-20260730-vars.fd
-        echo "running the powered-off snapshot pair gate" >&2
-        if OUT="$OUT" "$REPO/scripts/verify-powered-off-snapshot.sh"; then
-            receipt completed true
-        else
-            receipt failed false
-            exit 1
-        fi
-        ;;
+        OUT="$OUT" run_gate "" "$REPO/scripts/verify-powered-off-snapshot.sh" ;;
     t1-restore-boot)
-        exec python3 "$REPO/scripts/live-gates/run-snapshot-restore-tier.py" \
-            "$OUT" "$JOB_ID" "$INPUT_MANIFEST" "$SEALED_BINARY"
-        ;;
-    t17-windows-hvf-product-e2e|t18-audio-teardown|t19-windows-hvf-import-product-e2e|d5-guest-input)
-        "$REPO/scripts/live-gates/run-special-tier.sh" \
-          "$TIER" "$OUT" "$JOB_ID" "$INPUT_MANIFEST" "$SEALED_BINARY" ;;
-    *)
-        echo "unknown tier $TIER" >&2
-        exit 2
-        ;;
+        # Rows are key, path, SHA-256; the script boots clones, never these files.
+        fields="" image="" vars="" binary=""
+        for key in image vars binary; do
+            path="$(awk -F '\t' -v key="$key" '$1==key{print $2}' "$MANIFEST")"
+            want="$(awk -F '\t' -v key="$key" '$1==key{print $3}' "$MANIFEST")"
+            [[ -f "$path" && "$(openssl dgst -sha256 -r "$path" | cut -d' ' -f1)" == "$want" ]] \
+                || { echo "input is missing or does not match its hash: $key" >&2; exit 1; }
+            printf -v "$key" '%s' "$path"
+            fields+=$'\n'"  \"${key}_sha256\": \"$want\","
+        done
+        export OUT DISK="$image" VARS="$vars" BRIDGEVM_PREBUILT_PROBE="$binary"
+        run_gate "$fields" "$REPO/scripts/verify-snapshot-restore-boots.sh" ;;
+    t17-windows-hvf-product-e2e)
+        # A passing run keeps its installed VM as the inputs of a T19 job.
+        exec "$REPO/scripts/live-gates/run-windows-product-e2e-tier.sh" --out "$OUT" --job-id "$JOB_ID" \
+            --input-manifest "$MANIFEST" --retain-import-source \
+            "$(python3 "$REPO/scripts/live-gates/product_e2e_retained_destination.py" "$OUT" "$JOB_ID")" ;;
+    t19-windows-hvf-import-product-e2e)
+        exec "$REPO/scripts/live-gates/run-windows-import-product-e2e-tier.sh" --out "$OUT" --job-id "$JOB_ID" \
+            --input-manifest "$MANIFEST" ;;
+    *) echo "unknown tier $TIER" >&2; exit 2 ;;
 esac

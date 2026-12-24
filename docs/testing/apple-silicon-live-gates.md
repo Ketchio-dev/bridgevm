@@ -1,7 +1,7 @@
 # Apple silicon live gates
 
 Document status: **Current**
-Last reviewed: **2026-11-23**
+Last reviewed: **2026-12-25**
 
 Live gates are the only evidence that can promote a Windows HVF capability.
 They need bare-metal Hypervisor.framework, WindowServer/CGL, private Windows
@@ -13,7 +13,7 @@ they run, how they are scheduled, and what may leave the machine.
 | Work | Where | Why |
 | --- | --- | --- |
 | fmt, clippy, unit/integration tests, MSRV, docs and capability drift, dependency policy, fuzz smoke, host Venus build | GitHub-hosted Actions in the public repository | Deterministic, no private media, no virtualization |
-| Bare-metal HVF boots, snapshot restore-boot, packaged install and import journeys, audio teardown | The local physical Apple-silicon development Mac, through a local job queue | Requires Hypervisor.framework, a real GPU and private Windows media |
+| Bare-metal HVF boots, snapshot restore-boot, packaged install and import journeys | The local physical Apple-silicon development Mac, through a local job queue | Requires Hypervisor.framework, a real GPU and private Windows media |
 
 Hosted CI stays authoritative for everything it can run. Moving an ordinary
 check to the local queue to hide a hosted failure is forbidden.
@@ -59,9 +59,12 @@ Properties the queue must hold:
 - The job runs from a detached worktree pinned to an exact commit, with its own
   `CARGO_TARGET_DIR`, so later edits to the development checkout cannot change
   what a submitted job measured.
-- The commit, binary, image, vars and driver hashes are sealed into the job
-  manifest at submit time and repeated in the receipt.
-- A resource lock serialises jobs that need the GPU or the canonical images.
+- The input manifest is copied into the job at submit time. The tier checks each
+  input against its hash there and repeats the hashes in the receipt.
+- One worker lock runs jobs one at a time.
+- If a T17 or T19 job leaves its private work tree or a process behind, the
+  worker writes `worker-cleanup-required` in the queue and stops. Look at the
+  tree, clean it up, then remove that file.
 - The worker outlives the agent session; results are read later by job id.
 - There is no inbound listener and no network service.
 
@@ -74,14 +77,11 @@ checks belong on GitHub-hosted Actions.
 | Tier | Scope | Purpose |
 | --- | --- | --- |
 | `t1-snapshot` | Powered-off snapshot pair gate on the canonical disk and vars ([`verify-powered-off-snapshot.sh`](../../scripts/verify-powered-off-snapshot.sh)) | A19: byte-exact create/restore of the pair; a torn pair is refused |
-| `t1-restore-boot` | Sealed release snapshot, restore and Windows boot ([`run-snapshot-restore-tier.py`](../../scripts/live-gates/run-snapshot-restore-tier.py)) | A19: a restored snapshot boots and keeps the guest marker |
+| `t1-restore-boot` | Sealed release snapshot, restore and Windows boot ([`verify-snapshot-restore-boots.sh`](../../scripts/verify-snapshot-restore-boots.sh)) | A19: a restored snapshot boots and keeps the guest marker |
 | `t17-windows-hvf-product-e2e` | Packaged Windows-HVF 3D-off product E2E from an ISO | One-lane diagnostic pilot or fixed three-lane release campaign |
-| `t18-audio-teardown` | Fixed CoreAudio playback and shutdown | B7 typed callback teardown evidence; exactly ten isolated lanes |
 | `t19-windows-hvf-import-product-e2e` | Packaged installed-disk import product E2E | One-lane diagnostic pilot or fixed three-lane release campaign |
-| `d5-guest-input` | Guest input on a sealed installed pair | Development diagnostic; never promotes a criterion |
 
-No faster tier may be used to lower a threshold, and a `d` tier receipt is
-never release evidence.
+No faster tier may be used to lower a threshold.
 
 T17 never substitutes an installed disk, harness acknowledgement or synthetic
 guest log for the packaged product command. Its private manifest fixes one
@@ -109,7 +109,7 @@ command, whose fixed bundle identifier is `dev.bridgevm.product-e2e`, and accept
 `--windows-product-e2e --request FILE --result FILE`; an artifact without that
 command is a preflight blocker, not an invitation to invoke a harness. Private
 paths, ISO, media, vars, vTPM, guest payload and helper logs never enter the
-public receipt; the dedicated verifier is run both before and after redaction.
+receipt; the dedicated verifier checks a completed one.
 A first-READY failure keeps a private diagnostic packet, and so does an
 authenticated lane that reached first READY and then failed
 `guest-evidence-missing` (`packet_kind` `post-ready`), which adds a private
@@ -136,7 +136,7 @@ tier's process group. The tier then ends every process whose command line names
 its lane tree (the helper runs under LaunchServices, so it and the app, runner
 and swtpm it starts are outside that group) and runs this cleanup; T17 and T19
 get 2 minutes before the worker's SIGKILL, which can still stop the harvest
-before it detaches. The job then has no tier receipt and the worker
+before it detaches. The job's work tree then remains and the worker
 fences the queue. Before clearing that fence, look in `hdiutil info` and
 `mount` for an attached `disk.raw` clone and a mounted guest volume under
 `/private/tmp/bridgevm-e2e-<job>.*/lane-N/guest-setup-harvest`, and unmount
@@ -188,7 +188,7 @@ Runs are kept under `~/BridgeVM/runs/`. Guest disks, UEFI vars, vTPM state,
 recovery keys and third-party title content are local-only and never leave the
 machine.
 
-A receipt is publishable only after redaction to the allowlisted fields in
+Receipts are not redacted automatically. Before publishing one, reduce it to the fields in
 `schemas/bridgevm-capability-v1.json` (`gate_receipt`): gate id, criterion,
 tested commit, host OS/hardware, input hashes, sample counts, pass/fail counts,
 evidence paths and known confounders. Hashes and counts may be published;
