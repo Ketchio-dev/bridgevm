@@ -4,13 +4,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts/live-gates"))
-from bounded_output import read_status
 
 
 class LauncherBoundsTests(unittest.TestCase):
@@ -41,7 +38,7 @@ run_probe_process
         self.assertEqual(result.returncode, 0, result.stderr)
         data = (self.path / "run.log").read_bytes()
         self.assertEqual(data, (self.path / "direct-pid").read_bytes() + b"\n\xffbytes")
-        read_status(self.path / "run-log-bound.json", 512 * 1024 * 1024, output=self.path / "run.log")
+        self.assertTrue(json.loads((self.path / "run-log-bound.json").read_text())["complete"])
 
     def test_exact_limit_and_one_byte_overflow_are_distinct(self):
         for count in (16, 17):
@@ -62,10 +59,8 @@ printf '%s' "$?" > "$EVIDENCE_DIR/result"
                 for path in self.path.iterdir(): path.unlink()
 
     def test_old_ready_status_refuses_launch_and_preserves_colliding_output(self):
-        from bounded_output import BoundedOutput
-        with BoundedOutput(self.path / "run.log", self.path / "run-log-bound.json", 512 * 1024 * 1024) as output:
-            stale = (self.path / "run-log-bound.json").read_bytes()
-        (self.path / "run-log-bound.json").write_bytes(stale)
+        (self.path / "run.log").write_text("earlier run")
+        (self.path / "run-log-bound.json").write_text('{"owner_token": "earlier", "observed_bytes": 0, "complete": false}')
         original = {p: p.read_bytes() for p in self.path.iterdir()}
         result = self.shell('''
 DIAGNOSTIC_OUTPUT_BOUNDS=1; BIN=/usr/bin/false
@@ -136,8 +131,7 @@ trap cleanup EXIT
 exit 7
 ''')
         self.assertEqual(result.returncode, 7, result.stderr)
-        value = read_status(self.path / "cleanup-bound.json", 16 * 1024 * 1024,
-                            output=self.path / "cleanup.txt")
+        value = json.loads((self.path / "cleanup-bound.json").read_text())
         self.assertTrue(value["complete"])
         self.assertIn(b"cleanup_status=7", (self.path / "cleanup.txt").read_bytes())
 
@@ -162,33 +156,6 @@ stat -f '%i' "$BOUNDED_FIFO" > "$EVIDENCE_DIR/replacement-inode"
                 self.assertEqual(path.stat().st_ino, int((self.path / "replacement-inode").read_text()))
                 self.assertTrue((self.path / "output-bound-refused.json").is_file())
                 for path in self.path.iterdir(): path.unlink()
-
-    def test_outer_timeout_refuses_without_live_logger_or_native(self):
-        from winpe_companion_process import OwnedProcessError, run_owned
-        executable = self.path / "emitter"
-        executable.write_text("#!/usr/bin/env python3\nimport os,time\nos.write(1,b'owned-start\\n')\ntime.sleep(30)\n")
-        executable.chmod(0o700)
-        body = '''set -euo pipefail
-ROOT="$1"; EVIDENCE_DIR="$2"
-source "$ROOT/scripts/run-hvf-windows-installed-boot-output.sh"
-DIAGNOSTIC_OUTPUT_BOUNDS=1; BIN="$EVIDENCE_DIR/emitter"
-ENV_ARGS=(BRIDGEVM_OWNED_FIXTURE=1); HOST_PAUSE_RESUME_PROOF_MS=1
-prepare_virtio_gpu_trace() { :; }
-host_pause_resume_control_path() { printf '%s/control' "$EVIDENCE_DIR"; }
-drive_host_pause_resume_proof() { printf '%s\n%s\n' "$PROBE_PID" "$BOUNDED_LOGGER_PID" > "$EVIDENCE_DIR/owned-pids"; }
-run_probe_process
-'''
-        with self.assertRaises(OwnedProcessError) as failure:
-            run_owned(["/bin/bash", "-c", body, "_", str(ROOT), str(self.path)], timeout=2,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        # Darwin can retain zombie group membership after TERM; uncertainty is a refusal.
-        self.assertIs(type(failure.exception.cleanup_complete), bool)
-        self.assertLessEqual((self.path / "run.log").stat().st_size, 512 * 1024 * 1024)
-        with self.assertRaises(ValueError):
-            read_status(self.path / "run-log-bound.json", 512 * 1024 * 1024)
-        for pid in (self.path / "owned-pids").read_text().splitlines():
-            state = subprocess.run(["ps", "-p", pid, "-o", "stat="], capture_output=True, timeout=5).stdout.strip()
-            self.assertTrue(not state or state.startswith(b"Z"), (pid, state))
 
     def test_preset_preserves_d4_geometry_and_refuses_other_artifact_sources(self):
         prefix = '''

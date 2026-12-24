@@ -4,10 +4,8 @@ native_snapshot_export_and_select() { # cli, vm id, library, work, retained outp
   "$cli" app snapshot-export "$vm_id" "$export" --library "$library" --json \
     > "$output/export.json" 2> "$output/export.stderr" \
     || { echo "native snapshot export failed; see $output/export.stderr" >&2; return 1; }
-  python3 "$REPO/scripts/live-gates/native_snapshot_export_evidence.py" \
-    "$output/export.json" "$export" "$vm_id" "$library" \
-    > "$output/export-evidence.json" \
-    || { echo "native snapshot export evidence is invalid" >&2; return 1; }
+  python3 "$REPO/scripts/live-gates/native_snapshot_result.py" \
+    "$output/export.json" "" "$vm_id" export "$export" >/dev/null || return 1
   WORK_DISK=$export/disk.raw
   WORK_VARS=$export/vars.fd
 }

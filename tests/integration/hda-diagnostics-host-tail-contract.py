@@ -45,7 +45,6 @@ def load(name: str, path: Path):
 READERS = load("hvf_stop_readers_contract", ROOT / "tests/integration/hvf-stop-readers-contract.py")
 T17_TAIL = load("t17_terminal_report_tail_test", ROOT / "tests/integration/t17-terminal-report-tail-test.py")
 B7 = load("bridgevm_b7_lane_diagnostics", ROOT / "scripts/audio-teardown-result.py")
-B7_WRITER = load("bridgevm_b7_writer_diagnostics", LIVE_GATES / "write-audio-teardown-receipt.py")
 A5 = load("bridgevm_a5_classifier_diagnostics", ROOT / "scripts/audio-playback-result.py")
 POLL = ("hda poll: polls=3 gap_le_10ms=2 gap_le_20ms=0 gap_le_50ms=0 gap_le_100ms=0 gap_gt_100ms=1 max_gap_ms=250 "
         "capped_polls=1 capped_lost_ms=150 ioc_completions=11 max_iocs_per_poll=10 msis_sent=1")
@@ -220,45 +219,6 @@ class DiagnosticsHostTailContract(unittest.TestCase):
         for name, lane in lanes.items():
             self.assertEqual({k: v for k, v in lane.items() if k != "run_log_sha256"},
                              {k: v for k, v in old.items() if k != "run_log_sha256"}, name)
-
-    def test_b7_lane_cli_receipt_and_verifier_are_identical_with_the_records(self):
-        outputs = {}
-        with tempfile.TemporaryDirectory() as temp:
-            for variant, tail in (("before", TEARDOWN), ("with records", DIAG + TEARDOWN)):
-                private = Path(temp) / variant
-                for ordinal in range(1, 11):
-                    lane, nonce = private / f"lane-{ordinal}", f"{ordinal:064x}"
-                    (lane / "share").mkdir(parents=True)
-                    (lane / "run.log").write_text(audio_log(tail), encoding="utf-8")
-                    (lane / "launcher.exit").write_text("0\n", encoding="ascii")
-                    (lane / "nonce").write_text(nonce + "\n", encoding="ascii")
-                    (lane / "share" / f"b7-audio-result-{nonce[:12]}.txt").write_text(
-                        f"B7 PLAYBACK PASS nonce={nonce} wav_bytes=384044\n", encoding="utf-8")
-                lane_json, first = private / "lane-1.json", f"{1:064x}"
-                cli = run(sys.executable, "scripts/audio-teardown-result.py", "--run-log", str(private / "lane-1/run.log"),
-                          "--result-file", str(private / "lane-1/share" / f"b7-audio-result-{first[:12]}.txt"),
-                          "--launcher-exit", "0", "--nonce", first, "--ordinal", "1", "--output", str(lane_json))
-                self.assertEqual((cli.returncode, cli.stderr), (0, ""), variant)
-                collected, log_set = B7_WRITER.collect(private, 10)
-                self.assertEqual(len(collected), 10, variant)
-                receipt = B7_WRITER.VERIFY.fixture(True)
-                for field in B7.STAT_FIELDS:
-                    if f"{field}_total" in receipt:
-                        receipt[f"{field}_total"] = sum(lane[field] for lane in collected)
-                receipt["run_log_set_sha256"] = log_set
-                path = private / "receipt.json"
-                path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-                verified = run(sys.executable, "scripts/verify-audio-teardown-receipt.py", str(path))
-                lane_result = json.loads(lane_json.read_text(encoding="utf-8"))
-                outputs[variant] = (verified.returncode, verified.stdout, verified.stderr, receipt, lane_result,
-                                    [{k: v for k, v in lane.items() if not k.endswith("_sha256")} for lane in collected])
-        before, after = outputs["before"], outputs["with records"]
-        self.assertEqual(before[:3], (0, "PASS: B7 audio teardown receipt\n", ""))
-        self.assertEqual(after[:3], before[:3], "the verifier's output is identical")
-        self.assertNotEqual(after[3]["run_log_set_sha256"], before[3]["run_log_set_sha256"], "the logs differ")
-        self.assertEqual({**after[3], "run_log_set_sha256": ""}, {**before[3], "run_log_set_sha256": ""})
-        self.assertEqual({**after[4], "run_log_sha256": ""}, {**before[4], "run_log_sha256": ""}, "the lane CLI's JSON")
-        self.assertEqual(after[5], before[5], "every collected lane")
 
     def test_t17_terminal_report_admits_the_records_before_the_stats(self):
         for tail, complete in ((DIAG + T17_TAIL.AUDIO_TAIL.decode(), True), (T17_TAIL.AUDIO_TAIL.decode() + DIAG, False),

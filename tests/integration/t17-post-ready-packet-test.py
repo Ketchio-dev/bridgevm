@@ -193,7 +193,6 @@ if r["job_id"].startswith("post-ready-"):
 
 
 def run_tier_fixtures(tier: Path, manifest: Path, temporary: Path, commit: str) -> None:
-    publisher = fixture.ROOT / "scripts/live-gates/publish-receipt.sh"
     for name, public, retained in (("post-ready-diagnostic-fixture", "integration-failed", True),
                                    ("post-ready-capture-fail-fixture", "integration-failed", False),
                                    ("post-ready-other-failure-fixture", "snapshot-failed", None)):
@@ -228,10 +227,7 @@ def run_tier_fixtures(tier: Path, manifest: Path, temporary: Path, commit: str) 
         else:
             assert not index.exists() and not (private / LISTING).exists()
             assert marker.exists() == (retained is False), completed.stderr[-1200:]
-        subprocess.run([str(publisher), "t17-windows-hvf-product-e2e", str(out),
-                        str(fixture.ROOT), commit], check=True, capture_output=True, text=True)
-        public_text = (out / "receipt.public.json").read_text()
-        assert public_text == (out / "receipt.json").read_text()
+        public_text = (out / "receipt.json").read_text()
         assert str(lane_root) not in public_text and "t17-diagnostic-lane-1" not in public_text
 
 

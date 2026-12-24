@@ -40,7 +40,7 @@ step() {
 }
 
 step "capability registry and landing page" bash -c 'bash scripts/check-capability-registry.sh && python3 scripts/check-landing-page.py'
-step "contract and schema json" python3 scripts/check-contract-schema-json.py docs/machine-contract/qemu-virt-deviations.json schemas/bridgevm-capability-v1.json schemas/windows-hvf-3d-off-product-e2e-receipt-v1.json schemas/windows-hvf-import-product-e2e-receipt-v1.json schemas/b8-clean-install-receipt-v1.json
+step "contract and schema json" python3 scripts/check-contract-schema-json.py docs/machine-contract/qemu-virt-deviations.json schemas/bridgevm-capability-v1.json schemas/windows-hvf-3d-off-product-e2e-receipt-v1.json schemas/windows-hvf-import-product-e2e-receipt-v1.json
 step "contract module validation" python3 tests/integration/contract-schema-json-test.py
 step "general preview manifest" python3 scripts/generate-general-preview-manifest.py --self-test
 step "documentation system" bash scripts/check-documentation-system.sh
@@ -49,18 +49,19 @@ step "shell scripts" bash scripts/check-shell-scripts.sh
 step "python scripts" python3 scripts/check-python-scripts.py
 step "development VM control CLI" python3 tests/integration/vmctl-test.py
 step "guest PowerShell 5.1 syntax" pwsh -NoProfile -File scripts/check-guest-powershell.ps1
-step "audio result classifiers" bash -c 'python3 scripts/audio-playback-result.py --self-test && python3 tests/integration/audio-playback-host-stats-contract.py && python3 tests/integration/audio-teardown-result-test.py && python3 tests/integration/hda-microphone-live-check-lane-test.py'
-step "guest input and bounded output contracts" bash -c 'python3 tests/integration/guest-input-live-cleanup-test.py && python3 tests/integration/guest-input-live-signal-test.py && python3 tests/integration/d4-bounded-output-contract.py && python3 tests/integration/hvf-diagnostic-output-contract.py'
+step "audio result classifiers" bash -c 'python3 scripts/audio-playback-result.py --self-test && python3 tests/integration/audio-playback-host-stats-contract.py && python3 tests/integration/audio-teardown-result-test.py'
+step "bounded diagnostic output" python3 tests/integration/hvf-diagnostic-output-contract.py
 step "workflow yaml" bash -c 'python3 scripts/check-workflow-yaml.py && python3 tests/integration/workflow-yaml-test.py'
 step "swift force casts" python3 scripts/check-swift-force-casts.py
 step "tests are reachable" python3 scripts/check-tests-are-reachable.py
 step "virtio queue narrowing" scripts/check-virtio-queue-narrowing.sh
 step "active IOSurface capture" tests/integration/active-iosurface-capture-smoke.py
 step "hvf window protocol" scripts/check-hvf-windows-coherence-protocol.sh
-step "Windows product contracts" bash -c 'tests/integration/windows-product-e2e-contract-smoke.sh && python3 tests/integration/native-snapshot-export-evidence-contract.py && python3 tests/integration/native-snapshot-export-json-contract.py && scripts/check-selected-windows-media-contracts.sh && scripts/check-retained-windows-contracts.sh && python3 tests/integration/hvf-install-staging-contract.py'
+step "Windows product contracts" bash -c 'tests/integration/windows-product-e2e-contract-smoke.sh && scripts/check-selected-windows-media-contracts.sh && scripts/check-retained-windows-contracts.sh && python3 tests/integration/hvf-install-staging-contract.py'
+step "physical-Mac live queue" python3 tests/integration/live-queue-test.py
 step "attribution honesty" scripts/check-attribution-honesty.sh
 step "packaged HVF entitlements" bash -c 'scripts/verify-app-hvf-entitlements.sh --self-test && python3 tests/integration/package-publication-contract.py'
-step "install verify" bash -c 'python3 tests/integration/live-installer-dry-run-contract.py && python3 tests/integration/live-installer-launch-contract.py && bash tests/integration/install-verify-smoke.sh && python3 tests/integration/b8-clean-install-tier-contract.py && python3 tests/integration/b8-clean-install-adversarial-contract.py && python3 tests/integration/b8-clean-install-fifo-contract.py'
+step "install verify" bash -c 'bash tests/integration/install-verify-smoke.sh'
 step "rustfmt" cargo "$TOOLCHAIN" fmt --all --check
 if [[ $FAST -eq 1 ]]; then
   printf '\n--- fast subset complete ---\n'

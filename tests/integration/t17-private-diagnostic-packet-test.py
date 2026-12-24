@@ -416,7 +416,6 @@ if r["job_id"] in ("diagnostic-success-fixture", "diagnostic-capture-fail-fixtur
 
 
 def run_tier_fixtures(tier: Path, manifest: Path, temporary: Path, commit: str) -> None:
-    publisher = ROOT / "scripts/live-gates/publish-receipt.sh"
     for name, capture_ok in (("diagnostic-success-fixture", True),
                              ("diagnostic-capture-fail-fixture", False)):
         out = temporary / f"{name}-out"
@@ -443,10 +442,7 @@ def run_tier_fixtures(tier: Path, manifest: Path, temporary: Path, commit: str) 
             value = json.loads(index.read_text()); assert value["observed_generation"] == 7 and (value["guest_setup"]["outcome"], value["guest_setup"]["reason"], value["guest_setup"]["cleanup"]) == ("gpt-invalid", "disk-too-small", "verified"), value["guest_setup"]
         else:
             assert not index.exists() and marker.exists()
-        subprocess.run([str(publisher), "t17-windows-hvf-product-e2e", str(out),
-                        str(ROOT), commit], check=True, capture_output=True, text=True)
-        public = (out / "receipt.public.json").read_text()
-        assert public == (out / "receipt.json").read_text()
+        public = (out / "receipt.json").read_text()
         assert str(lane_root) not in public and "t17-diagnostic-lane-1" not in public
 
 

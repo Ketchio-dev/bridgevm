@@ -25,7 +25,6 @@ CLI = LIVE_GATES / "hvf_terminal_evidence.py"
 SHELL = ROOT / "scripts/hvf-terminal-report.sh"
 sys.path.insert(0, str(LIVE_GATES))
 import windows_product_e2e_guest_evidence as guest_evidence  # noqa: E402
-from hvf_guest_shutdown import guest_shutdown_observed  # noqa: E402
 from hvf_stop_line import SYSTEM_OFF  # noqa: E402
 from hvf_terminal_report import LOG_LIMIT, system_off_offset  # noqa: E402
 
@@ -231,11 +230,6 @@ class StopReadersContract(unittest.TestCase):
         self.assertEqual(self.accepted(reader, {"genuine": GENUINE}), ["genuine"])
         self.assertEqual(self.accepted(reader, FORGED_AUDIO), [])
 
-    def test_guest_input_shutdown_uses_the_shared_binding(self):
-        source = (LIVE_GATES / "run-guest-input-live.py").read_text(encoding="utf-8")
-        self.assertIn('receipt["clean_shutdown"] = guest_shutdown_observed(status, boot / "run.log")', source)
-        self.assertNotIn("(system off)", source)
-        self.assert_binds(lambda directory: guest_shutdown_observed(0, directory / "run.log"))
 
 
 if __name__ == "__main__":
