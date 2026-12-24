@@ -92,6 +92,7 @@ PowerShell, keyboard input or shutdown.
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
 | `resolution` | `bridgevm_set_resolution` (`guestResolution`: a startup mode or `auto`). With Windows shut down and BridgeVM open, save a startup choice. No live resizing or input permission. |
+| `retina` | `bridgevm_set_retina` (`retinaEnabled`: boolean). Save the experimental Retina preference for a shut-down Windows VM. No live display or input access. |
 | `command-key` | `bridgevm_set_command_key` (`commandKeyMode`: `mac` or `windows`). Save the Mac Command key mapping for the next start. This does not grant input control. |
 | `auto-start` | `bridgevm_set_auto_start` (`startWithBridgeVM`: boolean). Save whether this VM starts when BridgeVM opens. The VM must be shut down and BridgeVM open. |
 | `durability` | `bridgevm_set_durable_disk_writes` (`durableDiskWritesEnabled`: boolean). Choose whether each flush waits for Mac storage on the next boot. Shut down Windows and keep BridgeVM open. |
@@ -191,6 +192,19 @@ outside that list. Only `complete: true` confirms the save. Check `bridgevm_sett
 an uncertain result. The `auto` choice removes the saved override; it doesn't
 reset firmware. The window may determine the actual display size. Use screenshot
 metadata for coordinates, not the saved mode or registration dimensions.
+
+With `--vm dev-vm --allow retina`, call `bridgevm_set_retina` with
+`{"vm":"dev-vm","retinaEnabled":true}`. Keep BridgeVM open and shut Windows down
+fully, not suspended. This requires the signed 2D display driver and 3D off. On an
+eligible Retina resize, `true` requests native pixels and 200% scaling, with a
+100% fallback. This can increase CPU use. `false` leaves an unset preference
+omitted, preserving custom Windows scaling. **Once enabled, turning it off
+requests 100% on resize**, overriding custom scaling. There is no clear option.
+
+`retinaEnabled` echoes the request, not the saved value or live Windows DPI.
+Only `complete: true` confirms the choice. After an uncertain result, read
+`retinaResolution` in `bridgevm_settings` (omitted, `true` or `false`) rather
+than repeating the write. This permission does not start or resize the VM.
 
 With `--vm dev-vm --allow command-key`, call `bridgevm_set_command_key` with
 `{"vm":"dev-vm","commandKeyMode":"windows"}` to map Command to the Windows
