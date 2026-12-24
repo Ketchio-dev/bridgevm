@@ -15,7 +15,7 @@
 use crate::probe_config::ProbeConfig;
 use crate::*;
 use bridgevm_hvf::checkpoint::{self, DiskStamp, SavedVm, SavedVmFile, VcpuRegisterBundle};
-use bridgevm_hvf::snapshot_pair::managed::runtime::{RuntimeLease, RuntimeMediaSlot};
+use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -107,7 +107,7 @@ pub(crate) unsafe fn save(
     owner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .persist(RuntimeMediaSlot::Vars, platform.flash_vars_image())?;
+        .persist_vars(platform.flash_vars_image())?;
     // Last: the TPM process keeps running, so nothing may fail after this
     // but the file write, and a guest that runs on keeps using it.
     platform.save_tpm_volatile()?;

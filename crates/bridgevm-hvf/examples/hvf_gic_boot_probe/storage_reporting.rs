@@ -1,4 +1,4 @@
-//! NVMe persistence and the run's media and network records.
+//! The run's serial log file and network records.
 
 use crate::*;
 
@@ -6,21 +6,6 @@ pub(crate) fn write_named_bytes(path: &str, bytes: &[u8], label: &str) {
     std::fs::write(path, bytes).unwrap_or_else(|e| panic!("{label} to {path}: {e}"));
     println!("{label}: {path} ({} bytes)", bytes.len());
 }
-
-pub(crate) fn print_media_writes(subject: &str, writes: &[MediaWrite]) {
-    for write in writes {
-        println!(
-            "{}: {} ({} bytes)",
-            write.kind.label(subject),
-            write.path.display(),
-            write.bytes
-        );
-    }
-}
-
-#[path = "storage_persistence.rs"]
-mod persistence;
-pub(crate) use persistence::*;
 
 pub(crate) fn print_net_nat_stats(stats: NatStats) {
     println!(

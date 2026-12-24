@@ -32,7 +32,7 @@
 //! touches no guest RAM.
 //!
 //! Every wait for the flushes in flight covers these jobs too: a reset,
-//! shutdown, queue deletion, write-cache change, restore or export waits
+//! shutdown, queue deletion, write-cache change or restore waits
 //! under the lock, and the thread running the transfer publishes without it,
 //! so nothing deadlocks, and a reset returns only after any READ has written
 //! guest RAM. Completions exist only in `finished`, which those paths post or

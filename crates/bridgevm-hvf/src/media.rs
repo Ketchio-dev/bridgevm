@@ -1,17 +1,14 @@
 //! Host-file media plumbing for the Path A `virt` platform.
 //!
 //! The live probes and the eventual engine-facing VM configuration both need the
-//! same boring but important behavior: load bounded firmware/media files and
-//! persist writable guest state (UEFI vars, raw disks) either to an explicit
-//! snapshot path or back to the input file.
+//! same boring but important behavior: load bounded firmware/media files, and
+//! say which of them the guest's writes go back to.
 
 #[path = "bounded_read.rs"] // input-side size bound, the counterpart to atomic writes
 mod bounded_read;
 #[path = "media_lock.rs"] // exclusive writer leases for the media declared here
 pub mod lock;
 pub use bounded_read::{read_bounded_file, read_file_into};
-#[path = "media_persist.rs"]
-mod persistence;
 use std::{
     io::{self},
     path::PathBuf,
@@ -36,33 +33,10 @@ pub const DEFAULT_RAM_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 pub const VIRTIO_GPU_3D_DRIVER_PCI_DEVICE_ID: u16 = 0x10f7;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MediaWriteKind {
-    Snapshot,
-    WriteBack,
-}
-
-impl MediaWriteKind {
-    pub fn label(self, subject: &str) -> String {
-        match self {
-            Self::Snapshot => format!("{subject} snapshot written"),
-            Self::WriteBack => format!("{subject} written back"),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MediaWrite {
-    pub kind: MediaWriteKind,
-    pub path: PathBuf,
-    pub bytes: usize,
-}
-
-/// A writable host-file media slot with optional snapshot/writeback policy.
+/// A host media file, and whether the guest's writes go back to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WritableMedia {
     pub path: PathBuf,
-    pub snapshot_path: Option<PathBuf>,
     pub write_back: bool,
 }
 
@@ -70,14 +44,8 @@ impl WritableMedia {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
-            snapshot_path: None,
             write_back: false,
         }
-    }
-
-    pub fn with_snapshot_path(mut self, path: Option<impl Into<PathBuf>>) -> Self {
-        self.snapshot_path = path.map(Into::into);
-        self
     }
 
     pub fn with_write_back(mut self, write_back: bool) -> Self {
@@ -163,29 +131,6 @@ mod tests {
         let err = read_file_into(&path, &mut [0; 3]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         fs::remove_file(path).ok();
-    }
-
-    #[test]
-    fn writable_media_persists_snapshot_and_writeback() {
-        let source = temp_path("source");
-        let snapshot = temp_path("snapshot");
-        fs::write(&source, [0xaa, 0xbb]).unwrap();
-
-        let media = WritableMedia::new(&source)
-            .with_snapshot_path(Some(&snapshot))
-            .with_write_back(true);
-        let writes = media.persist(&[0x11, 0x22, 0x33]).unwrap();
-        assert_eq!(writes.len(), 2);
-        assert_eq!(writes[0].kind, MediaWriteKind::Snapshot);
-        assert_eq!(writes[0].path, snapshot);
-        assert_eq!(writes[0].bytes, 3);
-        assert_eq!(writes[1].kind, MediaWriteKind::WriteBack);
-        assert_eq!(writes[1].path, source);
-        assert_eq!(fs::read(&writes[0].path).unwrap(), [0x11, 0x22, 0x33]);
-        assert_eq!(fs::read(&writes[1].path).unwrap(), [0x11, 0x22, 0x33]);
-
-        fs::remove_file(&writes[0].path).ok();
-        fs::remove_file(&writes[1].path).ok();
     }
 
     #[test]
