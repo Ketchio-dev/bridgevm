@@ -1,6 +1,7 @@
 //! Producer-side PCM framing, fed by the CoreAudio sink's HdaPcmSink entry
 //! points. The callback never observes partial frames.
 
+use super::hda_coreaudio_atomic_ring::PcmQueue;
 use super::hda_coreaudio_frames::{PcmFrames, Publication};
 use super::hda_coreaudio_stats::Shared;
 use super::{CoreAudioPcmSink, BITS_PER_CHANNEL, CHANNELS, RING_CAPACITY_BYTES, SAMPLE_RATE};
@@ -47,6 +48,25 @@ impl PcmProducer {
         Self::record(shared, result);
     }
 
+    pub(super) fn stream_stopped(&self, shared: &Shared) {
+        // RUN pause resumes at the saved DMA cursor, including any partial frame.
+        shared.continuity.note_stream_stopped();
+        Self::request_drain(shared);
+    }
+
+    pub(super) fn stream_reset(&mut self, shared: &Shared) {
+        self.finish(shared, RING_CAPACITY_BYTES);
+        Self::request_drain(shared);
+    }
+
+    // A VM pause can idle the output with PCM still below prefill. On resume the
+    // guest may stop or reset before another DMA write wakes the supervisor.
+    fn request_drain(shared: &Shared) {
+        if shared.ring.producer().len() != 0 {
+            shared.output.note_pcm();
+        }
+    }
+
     fn record(shared: &Shared, result: Publication) {
         if result.dropped_bytes != 0 {
             // One rejected publication batch, counted in real source bytes.
@@ -77,12 +97,11 @@ impl HdaPcmSink for CoreAudioPcmSink {
     }
 
     fn stream_stopped(&mut self) {
-        // RUN pause resumes at the saved DMA cursor, including any partial frame.
-        self.shared.continuity.note_stream_stopped();
+        self.producer.stream_stopped(&self.shared);
     }
 
     fn stream_reset(&mut self) {
-        self.producer.finish(&self.shared, RING_CAPACITY_BYTES);
+        self.producer.stream_reset(&self.shared);
     }
 }
 
