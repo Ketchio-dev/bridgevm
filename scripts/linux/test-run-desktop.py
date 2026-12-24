@@ -1,6 +1,7 @@
 """python3 scripts/linux/test-run-desktop.py — real APFS clones, no VM or guest media."""
 
 import base64
+from contextlib import ExitStack
 import fcntl
 import json
 import os
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 import zlib
 
 
@@ -113,7 +115,8 @@ sleep 0.25
 cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
 ''' + REPORT)
         self.assertTrue(self.reply(child, b'{"command":"status"}')["running"])
-        for bad in [b'not-json', b'\xff', b'[]', b'{"command":"RESET"}', b'{"command":"screenshot","path":"/tmp"}',
+        for bad in [b'{"command":"key","key":"enter"}', b'{"command":"key","key":"enter","allowInput":true}',
+                    b'not-json', b'\xff', b'[]', b'{"command":"RESET"}', b'{"command":"screenshot","path":"/tmp"}',
                     b'{"command":"request-power-button","pid":1}', b'{"command":"status","command":"request-power-button"}',
                     b'{"command":"screenshot","crop":[0,0,true,1]}', b' ' * 5000 + b'{"command":"request-power-button"}']:
             self.assertFalse(self.reply(child, bad)["ok"], bad[:80])
@@ -132,7 +135,7 @@ cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
         self.assertEqual((self.root / "disk").read_text(), "disk")
         self.assertEqual((self.root / "vars").read_text(), "vars")
 
-    def with_frame(self, width=2, height=1, pixels=b"\x01\x02\x03\0\x04\x05\x06\0"):
+    def with_frame(self, width=2, height=1, pixels=b"\x01\x02\x03\0\x04\x05\x06\0", *, args=()):
         header = struct.pack("<6IQ32x", 0x42564642, 1, width, height, width * 4, 0x34325258, 2)
         (self.root / "frame").write_bytes(header + pixels)
         child = self.stdio('''
@@ -140,13 +143,78 @@ cat frame > "$run/display.fb"
 touch ready
 while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
 [[ -e done ]]
-''' + REPORT)
+''' + REPORT, *args)
         deadline = time.monotonic() + 5
         while not (self.root / "ready").exists():
             if child.poll() is not None or time.monotonic() > deadline:
                 self.fail("Synthetic display not published")
             time.sleep(0.01)
         return child
+
+    def test_allow_input_requires_explicit_stdio_before_clone(self):
+        for flags in [("--allow-input",), ("--viewer", "viewer", "--allow-input"), ("--stdio", "--allow-in")]:
+            result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", *flags],
+                                    cwd=self.root, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 2, result)
+            self.assertIn(b"--allow-in", result.stderr)
+            self.assertFalse(list(self.root.glob("linux.*")))
+
+    def test_stdio_key_only_queues_one_named_tap_per_request(self):
+        child = self.with_frame(args=("--allow-input",))
+        run, = self.root.glob("linux.*")
+        control = run / "input.ctl"
+        for key in ("", "Enter", "down:ctrl", "ctrl+alt+delete", "text-hex:61", "enter,tab", "enter\nRESET",
+                    "left*2", "a", "alt", "f1", "POWERBUTTON", None, True, 1, ["enter"], {}):
+            self.assertFalse(self.reply(child, json.dumps(dict(command="key", key=key)).encode())["ok"], key)
+        for bad in (b'{"command":"key","key":"enter","repeat":2}', b'{"command":"key","key":"esc","key":"enter"}',
+                    b'{"command":"key","key":"enter","path":"disk"}', b'{"command":"key","key":"enter","focus":true}',
+                    b'[{"command":"key","key":"enter"}]', b' ' * 5000 + b'{"command":"key","key":"enter"}'):
+            self.assertFalse(self.reply(child, bad)["ok"], bad[:80])
+        tap = b'{"command":"key","key":"enter"}'
+        with control.open("ab") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            self.assertEqual(self.reply(child, tap)["error"], "control-unavailable")
+        self.assertEqual(control.read_bytes(), b"")
+        for key in ("enter", "esc", "space", "tab", "left", "right", "up", "down"):
+            self.assertEqual(self.reply(child, json.dumps(dict(command="key", key=key)).encode()),
+                             {"ok": True, "queued": True})
+        button = b'{"command":"request-power-button"}'
+        self.assertTrue(self.reply(child, button)["requested"])
+        self.assertEqual(self.reply(child, button)["error"], "already-requested")
+        expected = b"KEY enter\nKEY esc\nKEY space\nKEY tab\nKEY left\nKEY right\nKEY up\nKEY down\nPOWERBUTTON\n"
+        self.assertEqual(control.read_bytes(), expected)
+        control.rename(self.root / "original")
+        control.touch()
+        self.assertEqual(self.reply(child, tap)["error"], "control-unavailable")
+        self.assertEqual(control.read_bytes(), b"")
+        self.assertEqual((self.root / "original").read_bytes(), expected)
+        (self.root / "done").touch()
+        self.assertEqual(child.wait(timeout=5), 0)
+
+    def test_stdio_short_tap_write_is_not_replayed_or_joined_to_another_command(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_stdio import Console
+            console = Console(files, self.root / "display.fb", self.root / "input.ctl", allow_input=True)
+            child = Mock()
+            child.poll.return_value = None
+            tap = b'{"command":"key","key":"enter"}'
+            with patch("os.write", return_value=3) as write:
+                for request in (tap, tap, b'{"command":"request-power-button"}'):
+                    self.assertEqual(console.reply(child, request), {"ok": False, "error": "unconfirmed"})
+                write.assert_called_once_with(console.control.fileno(), b"KEY enter\n")
+            self.assertTrue(console.reply(child, b'{"command":"status"}')["running"])
+
+    def test_stdio_tap_limit_does_not_consume_the_power_button(self):
+        child = self.with_frame(args=("--allow-input",))
+        tap = b'{"command":"key","key":"left"}'
+        for _ in range(64):
+            self.assertTrue(self.reply(child, tap)["queued"])
+        self.assertEqual(self.reply(child, tap)["error"], "input-limit")
+        self.assertTrue(self.reply(child, b'{"command":"request-power-button"}')["requested"])
+        run, = self.root.glob("linux.*")
+        self.assertEqual((run / "input.ctl").read_bytes(), b"KEY left\n" * 64 + b"POWERBUTTON\n")
+        (self.root / "done").touch()
+        self.assertEqual(child.wait(timeout=5), 0)
 
     def test_stdio_live_frame_and_pinned_channels(self):
         child = self.with_frame()
@@ -217,15 +285,18 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertFalse(json.loads(child.stdout.read())["cleanPowerOff"])
 
     def test_stdio_signal_after_eof_still_stops_and_reaps(self):
-        child = self.with_frame()
+        child = self.with_frame(args=("--allow-input",))
+        self.assertEqual(self.reply(child, b'{"command":"key","key":"tab"}'), {"ok": True, "queued": True})
+        child.stdin.write(b'{"command":"key","key":"enter"}')  # No LF: EOF must discard it.
         child.stdin.close()
         child.stdin = None  # Python 3.9 communicate() would flush the closed pipe in cleanup.
         with self.assertRaises(subprocess.TimeoutExpired):
             child.wait(timeout=0.25)
+        run, = self.root.glob("linux.*")
+        self.assertEqual((run / "input.ctl").read_bytes(), b"KEY tab\n")
         child.terminate()
         self.assertEqual(child.wait(timeout=5), 143)
         self.assertEqual(child.stdout.read(), b"")
-        run, = self.root.glob("linux.*")
         self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
 
     def test_stdio_and_viewer_are_exclusive_before_launch(self):
