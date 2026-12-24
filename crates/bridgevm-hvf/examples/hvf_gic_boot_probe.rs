@@ -86,12 +86,9 @@ probe_modules!(
     "hvf_gic_boot_probe/arm64_trace.rs" => arm64_trace,
     "hvf_gic_boot_probe/suspend.rs" => suspend,
     "hvf_gic_boot_probe/device_shape.rs" => device_shape,
-    "hvf_gic_boot_probe/mmio_trace.rs" => mmio_trace,
     "hvf_gic_boot_probe/nvme_trace.rs" => nvme_trace,
     "hvf_gic_boot_probe/nvme_storage_effect.rs" => nvme_storage_effect,
-    "hvf_gic_boot_probe/pcie_mmio_trace.rs" => pcie_mmio_trace,
     "hvf_gic_boot_probe/storage_effect_receipt.rs" => storage_effect_receipt,
-    "hvf_gic_boot_probe/pcie_ecam_trace.rs" => pcie_ecam_trace,
     "hvf_gic_boot_probe/pe_trace.rs" => pe_trace,
     "hvf_gic_boot_probe/ramfb_dump.rs" => ramfb_dump,
     "hvf_gic_boot_probe/ramfb_sample_loop.rs" => ramfb_sample_loop,
@@ -101,7 +98,6 @@ probe_modules!(
     "hvf_gic_boot_probe/kd_serial_bridge.rs" => kd_serial_bridge,
     "hvf_gic_boot_probe/serial_input.rs" => serial_input,
     "hvf_gic_boot_probe/xhci_hid_input.rs" => xhci_hid_input,
-    "hvf_gic_boot_probe/xhci_trace.rs" => xhci_trace,
     "hvf_gic_boot_probe/boot_telemetry.rs" => boot_telemetry,
     "hvf_gic_boot_probe/exception_trace.rs" => exception_trace,
     "hvf_gic_boot_probe/gic_snapshot.rs" => gic_snapshot,
@@ -152,12 +148,7 @@ use agent_console::AgentConsoleHarness;
 use arm64_trace::print_translated_instruction_words;
 use live_display_export::LiveDisplayExporter;
 use live_display_export::RamfbDisplayThread;
-use mmio_trace::{print_mmio_traces, record_mmio_trace, MmioTrace};
 use nvme_trace::print_nvme_command_trace;
-use pcie_ecam_trace::{PcieEcamAccess, RecentPcieEcam};
-use pcie_mmio_trace::{
-    targetless_xhci_trace_context, PcieMmioEventInput, PcieTraceTarget, RecentMmio,
-};
 use pe_trace::{print_frame_chain, print_pe_owner, print_translated_pe_owner, translated_ipa};
 use ramfb_sample_loop::{RamfbSampleLoop, RamfbSampleShellAction};
 
@@ -168,7 +159,6 @@ use xhci_hid_input::{
     print_hid_semantic_summary, print_pointer_input_rejection, print_setup_input_rejection,
     SetupInputHostWake, XhciHidBootKeyTrigger, XhciPointerInputTrigger, XhciSetupInputTrigger,
 };
-use xhci_trace::XhciBringupTrace;
 
 pub(crate) use boot_telemetry::*;
 pub(crate) use exception_trace::*;

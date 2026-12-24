@@ -5,8 +5,7 @@
 mod service_wake_interval;
 
 use super::{
-    input_control_wake, preload_uart, BootAutomation, BootGeneration, BootTriggers, ExitTraces,
-    Probe,
+    input_control_wake, preload_uart, BootAutomation, BootGeneration, BootTriggers, Probe,
 };
 use crate::*;
 use service_wake_interval::service_wake_interval;
@@ -56,7 +55,6 @@ impl BootGeneration {
         }
         preload_uart(probe.platform, smp_trace.as_deref());
         let triggers = BootTriggers::from_env();
-        let traces = ExitTraces::from_env(config.trace_xhci_bringup);
         let drain_stats = RunLoopDrainStats::new(config.trace_run_loop);
         let automation = BootAutomation::start(probe, triggers, pointer_deadline_wake);
         Self {
@@ -67,7 +65,7 @@ impl BootGeneration {
             wake_coordinator,
             wake_cancel_claims: ClaimTally::default(),
             automation,
-            traces,
+            unimpl: BTreeMap::new(),
             drain_stats,
             exits: 0,
             vtimer_exits: 0,

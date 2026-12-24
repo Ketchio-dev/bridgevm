@@ -12,11 +12,9 @@ pub(crate) struct ProbeConfig {
     pub(crate) watchdog_ms: u64,
     pub(crate) watchdog_enabled: bool,
     pub(crate) max_exits: u64,
-    pub(crate) trace_fwcfg: bool,
     pub(crate) trace_msix: bool,
     pub(crate) trace_spi: bool,
     pub(crate) trace_run_loop: bool,
-    pub(crate) trace_xhci_bringup: bool,
     pub(crate) smp_trace_enabled: bool,
     pub(crate) stop_on_linux: bool,
 }
@@ -59,11 +57,9 @@ impl ProbeConfig {
         } else {
             println!("Boot watchdog: disabled; guest/user shutdown required");
         }
-        let trace_fwcfg = env_flag("BRIDGEVM_TRACE_FWCFG");
         let trace_msix = env_flag("BRIDGEVM_TRACE_MSIX");
         let trace_spi = env_flag("BRIDGEVM_TRACE_SPI");
         let trace_run_loop = env_flag("BRIDGEVM_TRACE_RUN_LOOP");
-        let trace_xhci_bringup = env_flag("BRIDGEVM_TRACE_XHCI_BRINGUP");
         let smp_trace_enabled = env_flag("BRIDGEVM_SMP_TRACE");
         let stop_on_linux = env_flag_default("BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX", true);
         Self {
@@ -77,11 +73,9 @@ impl ProbeConfig {
             watchdog_ms,
             watchdog_enabled,
             max_exits,
-            trace_fwcfg,
             trace_msix,
             trace_spi,
             trace_run_loop,
-            trace_xhci_bringup,
             smp_trace_enabled,
             stop_on_linux,
         }

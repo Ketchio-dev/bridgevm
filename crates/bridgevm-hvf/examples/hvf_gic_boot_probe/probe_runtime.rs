@@ -40,7 +40,7 @@ use crate::probe_config::ProbeConfig;
 use crate::probe_setup::prepare_platform;
 use crate::vars_autosave::{stop_before_final_save, VarsAutosaveThread};
 use crate::wake_coordinator::ClaimTally;
-use boot_env::{BootTriggers, ExitTraces};
+use boot_env::BootTriggers;
 use bridgevm_hvf::nvme::NvmeIoWorker;
 use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 use bridgevm_hvf::virtio_gpu::VblankWakeState;
@@ -419,7 +419,8 @@ struct BootGeneration {
     wake_coordinator: Arc<WakeCoordinator>,
     wake_cancel_claims: ClaimTally,
     automation: BootAutomation,
-    traces: ExitTraces,
+    /// Unmodelled MMIO by device.
+    unimpl: BTreeMap<&'static str, u64>,
     drain_stats: RunLoopDrainStats,
     exits: u64,
     vtimer_exits: u64,
@@ -658,7 +659,7 @@ unsafe fn run_boots(
                     boot_timer,
                     ..
                 },
-            traces,
+            unimpl,
             drain_stats,
             exits,
             vtimer_exits,
@@ -671,17 +672,6 @@ unsafe fn run_boots(
             stop_reason_code,
             ..
         } = generation;
-        let ExitTraces {
-            mmio_traces,
-            recent_pcie_mmio,
-            recent_pcie_pio,
-            recent_pcie_ecam,
-            recent_xhci,
-            unimpl,
-            redist_lo,
-            redist_hi,
-            ..
-        } = traces;
         let BootTriggers {
             uart: uart_triggers,
             xhci_hid_boot_key: xhci_hid_boot_key_triggers,
@@ -711,17 +701,10 @@ unsafe fn run_boots(
             secondary_stop,
             drain_stats,
             unimpl,
-            mmio_traces,
-            recent_pcie_ecam,
-            recent_pcie_mmio,
-            recent_pcie_pio,
-            recent_xhci,
             uart_triggers,
             xhci_hid_boot_key_triggers,
             xhci_setup_input_triggers,
             xhci_pointer_input_triggers,
-            redist_lo,
-            redist_hi,
             smp_trace,
         );
         break 'reboot;

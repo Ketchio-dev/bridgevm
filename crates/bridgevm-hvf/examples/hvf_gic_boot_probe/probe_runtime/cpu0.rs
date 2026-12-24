@@ -404,7 +404,7 @@ impl BootGeneration {
         hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut self.last_pc);
         let last_pc = self.last_pc;
         match ec {
-            EC_DATA_ABORT => return self.on_data_abort(probe, esr, ec),
+            EC_DATA_ABORT => return self.on_data_abort(probe, esr),
             EC_HVC => self.on_hvc(vcpu)?,
             EC_SYS_REG_TRAP => self.on_sys_reg_trap(vcpu, esr)?,
             EC_WATCHPOINT_LOWER | EC_WATCHPOINT_SAME => self.on_watchpoint(vcpu),
