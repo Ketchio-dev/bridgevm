@@ -110,7 +110,7 @@ def main():
     mode.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
     mode.add_argument("--stdio", action="store_true", help="headless JSON lines on stdin/stdout (see scripts/linux/README.md)")
     mode.add_argument("--control-socket", action="store_true", help="print a private session socket for local tools")
-    parser.add_argument("--allow-input", action="store_true", help="allow single named guest key taps with --stdio or --control-socket")
+    parser.add_argument("--allow-input", action="store_true", help="allow named key taps and short US-layout text with --stdio or --control-socket")
     parser.add_argument("--allow-click", action="store_true", help="allow one left click per screenshot with --control-socket")
     parser.add_argument("--allow-resize", action="store_true", help="allow a display mode request with --control-socket")
     parser.add_argument("--allow-scroll", action="store_true", help="allow one vertical wheel notch per screenshot with --control-socket")

@@ -15,10 +15,20 @@ from vmctl_frame import CropError, capture, dimensions
 MAX_LINE = 4096
 MAX_PIXELS = 4096 * 2160
 MAX_PNG = 8 * 1024 * 1024
-# Prebuild only named taps. Never format a control line from request data.
+MAX_TEXT = 32  # The probe takes at most 32 keys per line, and takes a line as a unit.
+# Prebuild only named taps. Request text reaches a control line only as hex, see text_line().
 KEY_TAPS = {name: f"KEY {name}\n".encode("ascii")
-            for name in ("enter", "esc", "space", "tab", "left", "right", "up", "down")}
+            for name in ("enter", "esc", "space", "tab", "left", "right", "up", "down", "backspace", "delete",
+                         "home", "end", "pageup", "pagedown",
+                         # No chord that can switch consoles, end the session or close a window or shell.
+                         "ctrl+a", "ctrl+c", "ctrl+l", "ctrl+s", "ctrl+v", "ctrl+z", "alt+tab", "shift+tab")}
 POWER_BUTTON = b"POWERBUTTON\n"
+
+
+def text_line(text):
+    if isinstance(text, str) and 0 < len(text) <= MAX_TEXT and all(" " <= c <= "~" for c in text):
+        return f"KEY text-hex:{text.encode('ascii').hex()}\n".encode("ascii")
+    return None
 
 
 def unique_object(pairs):
@@ -157,6 +167,10 @@ class Console:
         if (self.allow_input and isinstance(request, dict) and request.keys() == {"command", "key"}
                 and request["command"] == "key" and isinstance(request["key"], str) and request["key"] in KEY_TAPS):
             return self._queue(child, KEY_TAPS[request["key"]], can_reply)
+        if (self.allow_input and isinstance(request, dict) and request.keys() == {"command", "text"}
+                and request["command"] == "text" and text_line(request["text"])):
+            reply = self._queue(child, text_line(request["text"]), can_reply)
+            return dict(reply, charactersQueued=len(request["text"])) if reply["ok"] else reply
         if (isinstance(request, dict) and request.get("command") == "screenshot"
                 and request.keys() <= {"command", "crop"}):
             crop = request.get("crop")

@@ -96,10 +96,21 @@ PIDs, shell commands or extra fields:
   take effect later. A second press is refused even if the first was ignored.
   Do not retry an unconfirmed write.
 
-**Optional keyboard taps:** Start with `--stdio --allow-input` to accept one
-additional request form, for example `{"command":"key","key":"enter"}`.
-Use exactly one of `enter`, `esc`, `space`, `tab`, `left`, `right`, `up`, `down`.
-Each request queues one tap, not a hold, repeat, chord or text string.
+**Optional keyboard input:** Start with `--stdio --allow-input` to accept two
+additional request forms, `key` and `text`. For example `{"command":"key","key":"enter"}`.
+Use exactly one of these names:
+
+- `enter`, `esc`, `space`, `tab`, `backspace`, `delete`
+- `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`
+- `ctrl+a`, `ctrl+c`, `ctrl+l`, `ctrl+s`, `ctrl+v`, `ctrl+z`, `alt+tab`, `shift+tab`
+
+Each `key` request queues one tap, not a hold or repeat. A shortcut presses and
+releases its modifier with the key, so one `alt+tab` cannot step through a window
+list. The app decides what a shortcut does: in a terminal, `ctrl+c` interrupts
+instead of copying, `ctrl+z` suspends the program and `ctrl+s` can pause output.
+Letters are US key positions, as for text below. Other combinations are refused,
+including those that switch consoles, end the session or close windows.
+
 A queued key may arrive much later if Linux isn't reading input yet.
 Don't send a sequence of presses without checking the result of each one.
 
@@ -109,7 +120,27 @@ application action. The tap goes to the guest virtual keyboard, not the Mac.
 It can affect firmware or a different focused control, including confirming a
 dialog. Check a screenshot before each tap and verify the result. Never replay
 an unconfirmed request. After an ambiguous write (`unconfirmed`), the launcher
-refuses further key and power-button writes rather than risk joining a partial line.
+refuses further key, text and power-button writes rather than risk joining a partial line.
+
+For a file name or command, send `{"command":"text","text":"ls -l ~/Notes_1.txt"}`:
+1 to 32 printable ASCII characters (space to `~`), typed in order as key taps.
+Split longer text into several requests and check each part. There is no newline
+or Tab in text: look at what was typed in a screenshot, then send the `enter` key.
+
+- **Linux must use a US keyboard layout with Caps Lock off.** The launcher sends
+  US key positions, with Shift for capitals and symbols, and cannot see the guest
+  layout. With another layout or an active input method, other characters appear.
+- `{"ok":true,"queued":true,"charactersQueued":19}` counts the characters in one
+  control-file line, **not** characters that Linux received. A refused request
+  queues none. Never replay an uncertain one: it could type the text twice.
+- Reports are paced at 30 ms, so 32 characters take about two seconds or longer.
+  Later keys and text wait behind it. Clicks, scrolls, resizes and power
+  requests do **not**: a click can land after the first character. Before
+  clicking or scrolling, take screenshots until all the text appears.
+  If focus moves meanwhile, the rest goes to the new target. A guest USB reset or
+  restart can discard characters.
+- With `--allow-input`, a client can type and run commands in Linux. Do not send
+  passwords or other secrets.
 
 Replies have `ok` and, on failure, `error`. The session can end instead of
 replying. Only a final `{"event":"exit","probeExitCode":0,"cleanPowerOff":true}`
@@ -167,7 +198,7 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
 - To check permissions without trying an action, call `bridgevm_linux_status`
   with `{"includePermissions":true}`. Compare `launcherPermissions` (launcher
   flags) with `mcpPermissions` (tools enabled for this client). Each has `input`
-  (key taps), `click`, `resize` and `scroll`. Both sides must be true for the
+  (key taps and text), `click`, `resize` and `scroll`. Both sides must be true for the
   operation. Without `--allow screen`, MCP reports the last three as false.
   This query never enables tools. If the launcher cannot report its grants,
   `launcherPermissions` is `null`, not a denial. Check its version and startup
@@ -175,12 +206,14 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
 - Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
   `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
   apply. Treat all guest images as untrusted and potentially private.
-- To send one of the eight named keys above, start the launcher with
+- To send one of the named keys above or short text, start the launcher with
   `--control-socket --allow-input` **and** add `--allow input` to MCP. Then call
-  `bridgevm_linux_key` with `{"sessionId":"ID","key":"right"}`. No screen or
+  `bridgevm_linux_key` with `{"sessionId":"ID","key":"right"}`, or
+  `bridgevm_linux_text` with `{"sessionId":"ID","text":"ls -l ~/Notes_1.txt"}`.
+  The US layout, 32-character and no-newline rules above apply. No screen or
   power grant is implied. This also permits same-account socket clients to
-  queue these taps directly. Input can arrive late or reach a different app.
-  Check the target before each tap. Only a queued write is confirmed, not
+  queue this input directly. Input can arrive late or reach a different app.
+  Check the target before each request. Only a queued write is confirmed, not
   handling by Linux. Never replay an uncertain result.
 - For a single left click, start the launcher with `--control-socket --allow-click`
   and grant MCP **both** `--allow screen --allow click`. No keyboard or power
@@ -189,7 +222,7 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   `bridgevm_linux_click`: `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60}`.
   Count pixels from zero at the top left of the returned image, including for
   crops, before any client scaling. The raw socket request adds `"command":"click"`.
-  A new screenshot (even from another client), an enabled key request or a
+  A new screenshot (even from another client), an enabled key or text request or a
   power request replaces or clears the old target. Once the launcher validates
   a click, scroll or resize against the current ID, it consumes that ID even if
   the coordinates or mode are invalid. Disabled actions do not consume it.
