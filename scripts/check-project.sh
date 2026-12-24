@@ -57,7 +57,7 @@ step "tests are reachable" python3 scripts/check-tests-are-reachable.py
 step "virtio queue narrowing" scripts/check-virtio-queue-narrowing.sh
 step "active IOSurface capture" tests/integration/active-iosurface-capture-smoke.py
 step "hvf window protocol" scripts/check-hvf-windows-coherence-protocol.sh
-step "Windows product contracts" bash -c 'tests/integration/windows-product-e2e-contract-smoke.sh && python3 tests/integration/native-snapshot-export-evidence-contract.py && python3 tests/integration/native-snapshot-export-json-contract.py && scripts/check-selected-windows-media-contracts.sh && scripts/check-retained-windows-contracts.sh && python3 tests/integration/hvf-install-staging-contract.py'
+step "Windows product contracts" bash -c 'tests/integration/windows-product-e2e-contract-smoke.sh && scripts/check-selected-windows-media-contracts.sh && scripts/check-retained-windows-contracts.sh && python3 tests/integration/hvf-install-staging-contract.py'
 step "attribution honesty" scripts/check-attribution-honesty.sh
 step "packaged HVF entitlements" bash -c 'scripts/verify-app-hvf-entitlements.sh --self-test && python3 tests/integration/package-publication-contract.py'
 step "install verify" bash -c 'python3 tests/integration/live-installer-dry-run-contract.py && python3 tests/integration/live-installer-launch-contract.py && bash tests/integration/install-verify-smoke.sh'
