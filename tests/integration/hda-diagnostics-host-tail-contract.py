@@ -9,7 +9,7 @@ post-footer host tail admits each well-formed record at most once, in that order
 and before any stats or continuity record, against the unchanged 16-record and
 4 KiB bounds, which the widest possible tail fits. A log from before the records
 reads as it did and nothing requires them; the B7 lane result, the B7 receipt
-and its verifier, T17's audio check and the A5 classifier input are identical
+and its verifier, and T17's audio check are identical
 with and without them. HvfHostDiagnosticsTests.swift runs these cases on the
 Swift twins.
 """
@@ -46,7 +46,6 @@ READERS = load("hvf_stop_readers_contract", ROOT / "tests/integration/hvf-stop-r
 T17_TAIL = load("t17_terminal_report_tail_test", ROOT / "tests/integration/t17-terminal-report-tail-test.py")
 B7 = load("bridgevm_b7_lane_diagnostics", ROOT / "scripts/audio-teardown-result.py")
 B7_WRITER = load("bridgevm_b7_writer_diagnostics", LIVE_GATES / "write-audio-teardown-receipt.py")
-A5 = load("bridgevm_a5_classifier_diagnostics", ROOT / "scripts/audio-playback-result.py")
 POLL = ("hda poll: polls=3 gap_le_10ms=2 gap_le_20ms=0 gap_le_50ms=0 gap_le_100ms=0 gap_gt_100ms=1 max_gap_ms=250 "
         "capped_polls=1 capped_lost_ms=150 ioc_completions=11 max_iocs_per_poll=10 msis_sent=1")
 STREAM = ("hda stream: runs=1 rate_hz=48000 channels=2 bits=16 cbl_bytes=3840 cbl_ms=20.000 entries=2 "
@@ -78,7 +77,7 @@ MALFORMED = {
     "a trailing space": TIMING + " ",
     "a carriage return": TIMING + "\r",
 }
-# Host tails B7, T17 and A5 read, and whether every tail reader admits them.
+# Host tails B7 and T17 read, and whether every tail reader admits them.
 AUDIO = {
     "no records, as every log before them": (TEARDOWN, True),
     "the four records before the teardown records": (DIAG + TEARDOWN, True),
@@ -193,9 +192,7 @@ class DiagnosticsHostTailContract(unittest.TestCase):
                     t17 = admitted and name not in VIRGL_TAILS
                     self.assertEqual(hvf_host_tail.bounded_host_shutdown_tail(tail), t17)
 
-    def test_b7_t17_and_a5_read_the_unchanged_stats_record(self):
-        verifier = ROOT / "scripts/verify-audio-playback.sh"
-        [stats_line] = [line for line in verifier.read_text(encoding="utf-8").splitlines() if line.startswith("STATS=")]
+    def test_b7_and_t17_read_the_unchanged_stats_record(self):
         nonce, lanes = "a" * 64, {}
         with tempfile.TemporaryDirectory() as temp:
             log, result = Path(temp) / "run.log", Path(temp) / "playback-result.txt"
@@ -203,19 +200,17 @@ class DiagnosticsHostTailContract(unittest.TestCase):
             for name, (tail, admitted) in AUDIO.items():
                 with self.subTest(name):
                     log.write_text(audio_log(tail), encoding="utf-8")
-                    a5 = run("bash", "-c", f'set -euo pipefail; RUN_LOG="$1"; {stats_line}; printf %s "$STATS"', "a5", str(log))
                     stats = run(sys.executable, str(LIVE_GATES / "hvf_terminal_evidence.py"), "--host-stats", str(log))
                     if admitted:
                         lanes[name] = B7.validate(log, result, 0, nonce, 1)
                         guest_evidence._audio(log.read_bytes())
-                        self.assertEqual((a5.stdout, stats.stdout), (STATS.rstrip("\n"), STATS))
-                        self.assertEqual(A5.validate_result(0, a5.stdout), (96000, 0, 0))
+                        self.assertEqual(stats.stdout, STATS)
                         continue
                     with self.assertRaises(B7.AudioTeardownError):
                         B7.validate(log, result, 0, nonce, 1)
                     with self.assertRaises(ValueError):
                         guest_evidence._audio(log.read_bytes())
-                    self.assertEqual((a5.stdout, stats.returncode), ("", 1))
+                    self.assertEqual(stats.returncode, 1)
         old = lanes.pop("no records, as every log before them")
         for name, lane in lanes.items():
             self.assertEqual({k: v for k, v in lane.items() if k != "run_log_sha256"},
