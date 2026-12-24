@@ -72,6 +72,59 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
 
+    async def test_status_distinguishes_runner_exits_without_exposing_process_identity(self):
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+import json, sys
+from pathlib import Path
+root = Path(__file__).parent
+report = json.loads((root / 'report').read_text())
+assert sys.argv[1:] == ['app', 'status', report['vmID'], '--library', str(root / 'library'), '--json']
+with (root / 'calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(report))
+''')
+        process = dict(token="11111111-2222-3333-4444-555555555555", processID=4242)
+        stopped = dict(ownership="owned-exit-observed", configurationMatch="same", connectionState="stopped")
+        session = dict(stopped, acceptedConfigurationDigest="a" * 64)
+        report = dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=self.vm,
+                      libraryPath=str(self.fixture.library), complete=True, runtimeState="observed",
+                      savedConfiguration=dict(state="present", digest="a" * 64), observedAt=1,
+                      appInstanceID="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", sessions=[session])
+
+        async with self.client("--vm", self.vm) as client:
+            async def observe():
+                self.fixture.bridgevm.with_name("report").write_text(json.dumps(report))
+                before = len(self.fixture.calls)
+                data = await self.call(client, "status", vm=self.vm)
+                self.assertEqual(len(self.fixture.calls), before + 1)
+                for private in (process["token"], "4242", report["appInstanceID"], "a" * 64, str(self.fixture.library)):
+                    self.assertNotIn(private, json.dumps(data))
+                return data["sessions"][0]
+
+            for reason, status in (("exit", 0), ("exit", 23), ("uncaughtSignal", 15)):
+                outcome = dict(reason=reason, status=status)
+                session["lastOwnedExit"] = dict(outcome, process=process, logPath=str(self.fixture.library))
+                self.assertEqual(await observe(), dict(stopped, lastOwnedExit=outcome))
+            for reason, status in ((str(self.fixture.library), 1), ("exit", process["token"]), ("exit", True)):
+                session["lastOwnedExit"] = dict(process=process, reason=reason, status=status)
+                self.assertNotIn("lastOwnedExit", await observe())
+            # A retained exit can predate a pending start or an attachment.
+            signal = dict(reason="uncaughtSignal", status=15)
+            session["lastOwnedExit"] = dict(signal, process=process)
+            session["pendingStart"] = True
+            self.assertNotIn("lastOwnedExit", await observe())
+            del session["pendingStart"]
+            session.update(ownership="attached-observation", connectionState="booting", graphicsMode="unverified")
+            self.assertNotIn("lastOwnedExit", await observe())
+            # The owned runner can exit before teardown finishes. PID alone is not identity.
+            session.update(ownership="owned", connectionState="timedOut", graphicsMode="basic-3d-off", ownedProcess=process)
+            self.assertEqual((await observe())["lastOwnedExit"], signal)
+            session["ownedProcess"] = dict(process, token="22222222-2222-3333-4444-555555555555")
+            self.assertNotIn("lastOwnedExit", await observe())
+            del session["lastOwnedExit"]
+            self.assertNotIn("lastOwnedExit", await observe())
+        self.assertEqual(self.fixture.commands, [])
+
     async def test_input_info_queries_only_guest_tools(self):
         async with self.client("--vm", self.vm, "--allow", "input-info") as client:
             tools = (await client.list_tools()).tools
