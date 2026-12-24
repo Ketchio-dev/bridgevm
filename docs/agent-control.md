@@ -111,7 +111,18 @@ stay there. This can bring a corresponding Mac app window forward and changes
 where typing goes. Windows may refuse. If `requested` is null, check the list
 again; don't repeat the action. Take a new screenshot after a focus request.
 
-With **both** `--allow screen` and `--allow input`, a screenshot includes
+With `screen`, a full screenshot or fixed crop returns `metadata.changeId`.
+If read-only captures overlap, only the latest one started can return an ID.
+After an action, call `bridgevm_screenshot` with
+`{"vm":"dev-vm","waitForChangeSince":"CHANGE_ID"}`, using that latest ID on
+the same connection, without `crop` or `window`. It checks the same area for
+different RGB pixels, including an already-visible difference, up to the
+server timeout. An unchanged observation returns an error with `changed: false`,
+not a reason to resend input. A clock, hover or caret can trigger a change;
+inspect the returned image. A wait invalidates the old click target and never
+returns click permission. Take an ordinary screenshot before the next click.
+
+With **both** `--allow screen` and `--allow input`, an ordinary screenshot includes
 `metadata.frameId`. For a single primary Windows display, call
 `bridgevm_pointer_pixel` with `vm`, that `frameId`, a pointer `action` and integer
 `x`, `y` from the top left of **the returned image**. For crops, the tool adds

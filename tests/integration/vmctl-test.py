@@ -130,6 +130,21 @@ class FrameTests(unittest.TestCase):
                 self.assertLess(now, 2.1)
                 check.assert_called_with()
 
+    def test_writer_busy_after_matching_sample_is_not_no_change(self):
+        source = io.BytesIO(frame())
+        ref = capture(source, include_digest=True)[1]["rgbDigest"]
+        now = 0
+
+        def writing(delay):
+            nonlocal now
+            now += delay
+            struct.pack_into("<Q", source.getbuffer(), 24, 3)
+
+        with patch("vmctl_frame.time.monotonic", side_effect=lambda: now), patch("vmctl_frame.time.sleep", side_effect=writing):
+            with self.assertRaises(CropError) as error:
+                capture(source, 0.02, after_digest=ref)
+            self.assertNotIsInstance(error.exception, NoChange)
+
     def test_wait_without_a_stable_sample_is_not_no_change(self):
         with patch("vmctl_frame.time.monotonic", side_effect=[0, 0, 1, 1, 1]):
             with self.assertRaises(CropError) as error:

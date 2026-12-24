@@ -17,7 +17,7 @@ import time
 import unicodedata
 import uuid
 
-from vmctl_frame import CropError, capture, dimensions
+from vmctl_frame import CropError, NoChange, capture, dimensions
 from vmctl_windows import WindowError, focus_window, guest_restarted, windows
 
 
@@ -126,6 +126,8 @@ class Guest:
         if (getattr(options, "command", None) == "focus-window" or getattr(options, "window", None) is not None
                 or getattr(options, "expect_window", None) is not None):
             self.deadline = time.monotonic() + options.timeout
+        if getattr(options, "with_change_ref", False) or getattr(options, "after_change", None) is not None:
+            self.deadline = time.monotonic() + options.timeout
         self.identity = self.current()
         inventory = native(options, "inspect", options.vm, query=True, timeout=self.remaining())
         records = inventory["records"]
@@ -140,7 +142,7 @@ class Guest:
             return None
         left = self.deadline - time.monotonic()
         if left <= 0:
-            raise ControlError("Window check timed out. Check Windows before trying again.")
+            raise ControlError("The operation timed out. Check Windows before trying again.")
         return left
 
     def run_reference(self, log, offset):
@@ -443,6 +445,73 @@ def window_bounds(guest, target):
     raise ControlError("Check the foreground window, its process and its position in Windows.")
 
 
+def change_capture(guest, options, crop):
+    """A fixed 2D region on one framebuffer and VM run. Never write guest commands."""
+    if options.output.exists():
+        raise ControlError("The screenshot file already exists. Choose a new path.")
+    path = guest.evidence / "display.fb"
+    log_path = guest.evidence / "run.log"
+    previous = options.after_change
+    if options.window is not None or (previous is not None and crop is not None):
+        raise ControlError("Start with a fixed crop or full frame, then use --after-change without a region.")
+    with regular(path, os.O_RDONLY) as source, regular(log_path, os.O_RDONLY) as log:
+        fb = os.fstat(source.fileno())
+
+        def check():
+            try:
+                os.kill(guest.identity[2], 0)
+            except ProcessLookupError:
+                raise ControlError("The VM stopped. Check its status in BridgeVM.") from None
+            if not os.path.samestat(fb, path.lstat()) or not os.path.samestat(os.fstat(log.fileno()), log_path.lstat()):
+                raise ControlError("The framebuffer or run log changed. Take a new screenshot.")
+
+        def context(run, size, area, digest):
+            fields = [*guest.identity, fb.st_dev, fb.st_ino, run, size, area, digest]
+            return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+        end = log.seek(0, os.SEEK_END)
+        start = log.seek(max(0, end - 4096))
+        ref = guest.run_reference(log, start + log.read(end - start).rfind(b"\n") + 1)
+        expected = digest = None
+        if previous is not None:
+            match = re.fullmatch(r"([0-9a-f]{1,16}[.][0-9a-f]{64}):([1-9][0-9]{0,4})x([1-9][0-9]{0,4}):"
+                                 r"(full|[0-9]{1,5}(?:,[0-9]{1,5}){3}):([0-9a-f]{64}):([0-9a-f]{64})", previous)
+            if not match:
+                raise ControlError("Use changeRef from a previous screenshot of this VM.")
+            old, w, h, region, identity, digest = match.groups()
+            guest.check_reference(log, old)
+            expected = int(w), int(h)
+            crop = None if region == "full" else tuple(map(int, region.split(",")))
+            if context(old, expected, crop, digest) != identity:
+                raise ControlError("The framebuffer or region changed. Take a new screenshot.")
+        # Keep even a one-pixel crop's digest specific to this private VM run.
+        check()
+        try:
+            timeout = guest.remaining() if previous is not None else min(guest.remaining(), 5)
+            png, meta = capture(source, timeout, crop=crop, include_digest=True,
+                                after_digest=digest, expected_size=expected, check=check,
+                                digest_prefix=json.dumps(guest.identity).encode())
+        except NoChange:
+            png = None
+        guest.deadline = max(guest.deadline, time.monotonic() + 5)  # Check ownership even on an unchanged timeout.
+        guest.check()
+        check()
+        if previous is not None:
+            log.seek(0, os.SEEK_END)
+            guest.check_reference(log, old)
+        if png is None:
+            return report(options, 1, changed=False, error="No RGB change observed before the deadline.")
+        size = meta.get("sourceWidth", meta["width"]), meta.get("sourceHeight", meta["height"])
+        region = "full" if crop is None else ",".join(map(str, crop))
+        digest = meta.pop("rgbDigest")
+        meta["changeRef"] = f"{ref}:{size[0]}x{size[1]}:{region}:{context(ref, size, crop, digest)}:{digest}"
+        if options.with_run_ref:
+            meta["runRef"] = ref
+    with options.output.open("xb") as output:
+        output.write(png)
+    return report(options, 0, output=str(options.output), metadata=meta, **({"changed": True} if previous is not None else {}))
+
+
 def pixel_pointer(value, size):
     match = re.fullmatch(r"(move|click|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
     if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
@@ -629,6 +698,10 @@ def parser():
     screenshot = guest_command("screenshot")
     screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
     screenshot.add_argument("--with-run-ref", action="store_true", help="Include an opaque runRef for pointer --expect-run")
+    change = screenshot.add_mutually_exclusive_group()
+    change.add_argument("--with-change-ref", action="store_true", help="Include a changeRef for a full frame or fixed crop")
+    change.add_argument("--after-change", metavar="REF", action=SingleOption,
+                        help="Wait for different RGB pixels in the same region; use a previous changeRef")
     region = screenshot.add_mutually_exclusive_group()
     region.add_argument("--window", metavar="HWND:PID", action=SingleOption,
                         help="Crop a foreground app on a single primary display (requires Guest Tools; includes overlays)")
@@ -707,6 +780,8 @@ def main(argv=None):
             code, output = send_text(guest, stdin_text() if options.stdin else options.value, progress=progress)
             return report(options, code, output=output, **progress)
         if options.command == "screenshot":
+            if options.with_change_ref or options.after_change is not None:
+                return change_capture(guest, options, crop)
             if options.with_run_ref or options.window is not None:
                 with regular(guest.evidence / "run.log", os.O_RDONLY) as log:
                     # Include an unfinished record: a READY/reset line can straddle capture.

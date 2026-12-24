@@ -161,7 +161,9 @@ def capture(source, timeout=5, *, crop=None, include_digest=False, after_digest=
         _check_deadline(read_deadline)
         return png, {"width": width, "height": height, **metadata}
     if previous is not None:
-        raise NoChange("Timed out waiting for visible pixels to change. Check Windows before trying again.")
+        source.seek(24)
+        if source.read(8) == struct.pack("<Q", previous):
+            raise NoChange("Timed out waiting for visible pixels to change. Check Windows before trying again.")
     if waiting:
         raise CropError("Framebuffer stayed busy. Take a new screenshot.")
     raise ValueError("Framebuffer stayed busy; no capture was saved.")
