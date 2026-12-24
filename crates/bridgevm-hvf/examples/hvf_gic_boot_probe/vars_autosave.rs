@@ -19,9 +19,8 @@
 //!   or the new complete bank. The owner's lease keeps snapshot creation and
 //!   restore out for the whole run, so the selected path cannot change.
 //! - Off the vCPUs and outside the platform lock: under the lock the thread
-//!   only reads the count and copies the bank (about 3 ms). The write
-//!   (measured for 64 MiB: about 20 ms on a Mac's internal SSD, 0.4-2 s on
-//!   an external USB SSD) runs unlocked on this thread, so no vCPU waits.
+//!   only reads the count and copies the bank (about 3 ms). The write leaves
+//!   out the bank's zero tail and runs unlocked on this thread, so no vCPU waits.
 //! - The copy has pages of its own, unmapped after the save: macOS malloc
 //!   keeps a freed 64 MiB block resident (probe_setup.rs).
 //! - A failed save keeps the VM running: one line on stderr (run.log) the
@@ -91,10 +90,11 @@ impl VarsAutosave {
             }
             Err(error) => {
                 if !std::mem::replace(&mut self.failure_reported, true) {
-                    eprintln!(
+                    // run.log is on the same full or missing volume.
+                    bridgevm_hvf::host_log::err(format_args!(
                         "UEFI vars could not be saved while the VM runs; BridgeVM keeps \
                          retrying and saves them again at stop: {error}"
-                    );
+                    ));
                 }
                 self.due = Some(now + RETRY);
                 false
