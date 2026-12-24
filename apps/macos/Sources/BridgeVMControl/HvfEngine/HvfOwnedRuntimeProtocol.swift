@@ -24,13 +24,11 @@ struct HvfOwnedRuntimeEvent: Codable, Equatable, Sendable {
     let runnerPID: Int32
     let sequence: UInt64
     let ready: HvfOwnedRuntimeReady?
-    let stopAck: HvfOwnedRuntimeStopAck?
     let child: HvfOwnedRuntimeChild?
     let unconfirmed: HvfOwnedRuntimeUnconfirmed?
     let complete: HvfOwnedRuntimeComplete?
 }
 
 enum HvfOwnedRuntimeProtocolError: String, Error, Sendable {
-    case invalidFrame, invalidMessage, invalidIdentity, invalidSequence, invalidLifecycle
-    case timedOut, channelClosed, writeClosed, ioFailure
+    case invalidFrame, invalidMessage, channelClosed, ioFailure
 }

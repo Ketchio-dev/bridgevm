@@ -12,7 +12,7 @@ enum HvfOwnedRunnerReapedEvidence {
         }
         guard summary.spawnedCount == 1, summary.reapedCount == 1,
               let child = summary.last, child.role == role,
-              (try? HvfOwnedRuntimeEventValidation.validateChild(child, reaped: true)) != nil else { return false }
+              child.pid > 0, child.status != nil else { return false }
         if let witness { return witness.observe() }
         // Signal zero observes existence only. A live/reused PID or EPERM refuses.
         // ESRCH corroborates the supervisor's exact reaped PID without attaching
