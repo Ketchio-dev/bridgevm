@@ -132,6 +132,43 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.control.read_bytes(), b"KEY right\nKEY right\n")
             self.assertEqual(len(self.requests), 4)
 
+    async def test_one_click_uses_the_last_unchanged_crop_once(self):
+        click = "bridgevm_linux_click"
+        self.console.allow_click = True
+        async with self.client("screen", "input") as client:
+            self.assertNotIn(click, [t.name for t in (await client.list_tools()).tools])
+            self.assertNotIn("frameId", await self.call(client, SCREEN))
+        async with self.client("click") as client:
+            self.assertEqual([t.name for t in (await client.list_tools()).tools], [STATUS])
+        async with self.client("click", "screen") as client:
+            self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, SCREEN, click})
+            self.console.allow_click = False
+            self.assertNotIn("frameId", await self.call(client, SCREEN))
+            self.console.allow_click = True
+            async def target():
+                shot = await self.call(client, SCREEN, crop=dict(x=1, y=0, width=1, height=1))
+                return dict(x=0, y=0, sessionId=shot["sessionId"], frameId=shot["frameId"])
+            old = await target()
+            args = await target()
+            for bad in (old, dict(args, sessionId="0"*32), dict(args, x=True), dict(args, x=1)):
+                await self.call(client, click, error=True, **bad)
+            args = await target()
+            with (self.path.parent / "display.fb").open("r+b") as fb:
+                fb.seek(24)
+                fb.write(struct.pack("<Q", 4))
+            await self.call(client, click, error=True, **args)
+            self.assertEqual(self.control.read_bytes(), b"")
+            args = await target()
+            self.assertTrue((await self.call(client, click, **args))["queued"])
+            await self.call(client, click, error=True, **args)
+            self.assertEqual(self.control.read_bytes(), b"POINTER click:24576x16384\n")
+            args = await target()
+            self.malformed = b'{"ok":true,"queued":true}'
+            self.assertIsNone((await self.call(client, click, error=True, **args))["queued"])
+            self.malformed = None
+            await self.call(client, click, error=True, **args)
+            self.assertEqual(self.control.read_bytes(), b"POINTER click:24576x16384\n" * 2)
+
     async def test_replacement_is_not_enough_to_authorize_another_launch(self):
         async with self.client("power") as client:
             session = (await self.call(client, STATUS))["sessionId"]

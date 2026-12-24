@@ -160,6 +160,20 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   queue these taps directly. Input can arrive late or reach a different app.
   Check the target before each tap. Only a queued write is confirmed, not
   handling by Linux. Never replay an uncertain result.
+- For a single left click, start the launcher with `--control-socket --allow-click`
+  and grant MCP **both** `--allow screen --allow click`. No keyboard or power
+  permission is implied. The launcher then allows same-account socket clients to
+  click too. Call `bridgevm_linux_screenshot` and use that result's IDs with
+  `bridgevm_linux_click`: `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60}`.
+  Count pixels from zero at the top left of the returned image, including for
+  crops, before any client scaling. The raw socket request adds `"command":"click"`.
+  A new screenshot (even from another client), key or power request replaces or
+  clears the old target. One click attempt consumes it. A changed publication
+  sequence or size also requires a new screenshot; moving desktops may be too
+  busy. These checks are not atomic with delivery. The frame may be stale, and
+  input can reach firmware, another control or a dialog. Confirm the target and
+  check the result visually: `queued: true` means only a control-file write.
+  Never repeat an unconfirmed click.
 - Separately, `--allow power` enables `bridgevm_linux_request_power_button`.
   Supply `{"sessionId":"ID"}` from status only after checking the target and
   confirming you intend to press the button. It can discard unsaved work.
