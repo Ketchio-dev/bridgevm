@@ -309,6 +309,81 @@ fn a_legacy_present_copies_on_the_queue_thread_and_fences_after_it() {
 }
 
 #[test]
+fn a_guest_memory_primary_is_flushed_on_the_queue_thread() {
+    let mut host = pattern(0x11);
+    let (mut dev, _backend, mut mem) = guest(1, &mut host);
+    let path = trace_test_path("primary-flush").with_extension("fb");
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    ok(&mut dev, &mut mem, "set", &set_scanout_req(62, W, H));
+    assert!(dev.set_queue_wake(Arc::default()));
+    dev.set_unlocked_copy(true);
+    let used_idx = |mem: &TestMem| u16::from_le_bytes(mem.read(0x4000_3002, 2).try_into().unwrap());
+    let used = used_idx(&mem);
+    let whole = Rect {
+        x: 0,
+        y: 0,
+        width: W,
+        height: H,
+    };
+    let flush = flush_req(62, whole);
+    mem.write(page(0), &[1, 2, 3, 0xff]);
+
+    submit_control_readable_descs(&mut dev, &mut mem, &[&flush], 24);
+    dev.service_queue(&mut mem);
+    let mut copy = dev.take_copy().expect("a copy for the queue thread");
+    assert!(!path.exists(), "published under the lock");
+    // A vCPU's exit services the display while the scanout is out.
+    dev.service_deferred_3d_scanout();
+    backing_copy_cursor::take_entry_visits();
+    copy.run(&mem);
+    // Not a search from the first of 75 pages for each of 240 rows.
+    let visits = backing_copy_cursor::take_entry_visits();
+    assert!((1..1000).contains(&visits), "{visits} page visits");
+    assert_eq!(std::fs::read(&path).unwrap()[64..68], [1, 2, 3, 0]);
+    assert_eq!(used_idx(&mem), used, "the flush completes at the finish");
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(used_idx(&mem), used + 1);
+    assert_eq!(dev.scanout().unwrap().bytes[..4], [1, 2, 3, 0]);
+    let stats = dev.stats();
+    assert_eq!(stats.scanout_readbacks, 1);
+    assert_eq!(stats.scanout_readback_bytes, LEN as u64);
+
+    // A tiny blt and its flush stay in the pass.
+    mem.write(page(0), &[4, 5, 6, 0xff]);
+    let corner = Rect {
+        width: 7,
+        height: 5,
+        ..whole
+    };
+    submit_control_readable_descs(&mut dev, &mut mem, &[&flush_req(62, corner)], 24);
+    dev.service_queue(&mut mem);
+    assert!(dev.take_copy().is_none(), "an unlock for 140 bytes");
+    assert_eq!(used_idx(&mem), used + 2);
+    assert_eq!(std::fs::read(&path).unwrap()[64..68], [4, 5, 6, 0]);
+    let mut blt = COPY;
+    (blt[11], blt[12]) = (7, 5);
+    submit_control_readable_descs(&mut dev, &mut mem, &[&submit(&blt)], 24);
+    dev.service_queue(&mut mem);
+    assert!(dev.take_copy().is_none(), "an unlock for 140 bytes");
+    assert_eq!(used_idx(&mem), used + 3);
+    assert_eq!(mem.read(page(0), 4), host[..4]);
+
+    // A device reset before the run: the pages are the guest's again.
+    submit_control_readable_descs(&mut dev, &mut mem, &[&flush], 24);
+    dev.service_queue(&mut mem);
+    let mut copy = dev.take_copy().expect("the second flush's copy");
+    pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
+    mem.write(page(0), &[9; 4]);
+    copy.run(&mem);
+    dev.finish_copy(copy, &mut mem);
+    assert_eq!(std::fs::read(&path).unwrap()[64..68], [4, 5, 6, 0]);
+    assert_eq!(used_idx(&mem), used + 3, "the old chain is not posted");
+    assert!(dev.gpu.fb_sink.is_some());
+    assert_eq!(dev.gpu.scanout, vec![0; 1280 * 800 * 4]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn an_overflowing_blob_layout_is_left_to_the_renderer() {
     let (mut dev, backend) = dev_with_mock();
     let mut mem = TestMem::new(0x4000_0000, 0x8_0000);

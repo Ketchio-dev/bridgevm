@@ -1,6 +1,6 @@
 //! 2D resource lifecycle: create, unref, backing attach/detach, TRANSFER_TO_HOST_2D.
 
-use super::backing_copy_cursor::{read_from_backing_into_from, BackingReadCursor};
+use super::unlocked_copy::CopyWork;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::virtio_gpu_3d::read_mem_entries;
@@ -209,13 +209,15 @@ impl VirtioGpu {
         });
         let offset = read_le_u64(request, 40).unwrap_or(0);
         let resource_id = read_le_u32(request, 48).unwrap_or(0);
-        if self.queue_transfer(resource_id, rect, offset) {
-            return Ok(());
-        }
-        let Some(resource) = self.resources.get_mut(&resource_id) else {
+        let Some(resource) = self.resources.remove(&resource_id) else {
             return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
-        copy_backing_to_resource(mem, resource, rect, offset);
+        let work = CopyWork::Transfer {
+            resource_id,
+            resource,
+            offset,
+        };
+        self.start_copy(rect, work, mem);
         Ok(())
     }
 }
