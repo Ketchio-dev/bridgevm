@@ -50,6 +50,11 @@ final class HvfGuestResolutionTests: XCTestCase {
         XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "1600 × 900 at startup")
         config.virtioDisplayDriverInstalled = true
         XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "Retina · Fit to window")
+        config.retinaResolution = false
+        XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "100% scaling · Fit to window")
+        config.retinaResolution = nil
+        XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "Fit to window")
+        config.retinaResolution = true
         config.experimental3DAllowed = true
         XCTAssertEqual(LibraryDashboardDetail.displayText(for: config), "1600 × 900 at startup")
         config.guestResolution = "3840x2160"

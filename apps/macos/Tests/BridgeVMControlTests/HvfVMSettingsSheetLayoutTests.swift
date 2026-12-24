@@ -64,7 +64,8 @@ final class HvfVMSettingsSheetLayoutTests: XCTestCase {
     func testMenusLineUpAtTheTrailingEdge() async throws {
         let f = try HvfRuntimeSessionStoreFixture()
         defer { f.clean() }
-        let saved = f.config()
+        var saved = f.config()
+        saved.virtioDisplayDriverInstalled = true
         f.save(saved)
         let session = try XCTUnwrap(f.library().hvfRuntimeDetailSession(for: saved))
         var sheet = HvfVMSettingsSheet(session: session)
@@ -82,6 +83,15 @@ final class HvfVMSettingsSheetLayoutTests: XCTestCase {
         defer { enhanced(false) }
         await FirstRunOptionalRecoveryFixture.settle(host)
 
+        // Both nil and false show the switch as off. The nearby text distinguishes
+        // unmanaged scaling from an explicit request for 100% on every window resize.
+        for (value, phrase) in [(nil, "keeps its own scaling"), (true, "native pixels"), (false, "requests 100% scaling")] as [(Bool?, String)] {
+            session.config.retinaResolution = value
+            await FirstRunOptionalRecoveryFixture.settle(host)
+            let display = try XCTUnwrap(Self.group(containing: "bridgevm.runtime.retina-resolution", in: host))
+            let text = display.compactMap { $0.role == "AXStaticText" ? $0.value : nil }
+            XCTAssertTrue(text.contains { $0.contains(phrase) }, "Expected \(phrase) in \(text)")
+        }
         let menus = Self.elements(in: host).filter { $0.role == "AXPopUpButton" }
             .map { ($0.label ?? "?", $0.frame.maxX) }
         XCTAssertGreaterThanOrEqual(menus.count, 3, "\(menus)")
