@@ -81,6 +81,19 @@ class SocketConsole(Console):
     def exchange(self, child, request, *, can_reply=None):
         if not isinstance(request, dict):
             return {"ok": False, "error": "invalid-request"}
+        if request == {"command": "frame-size"}:
+            # Observe the pinned publication without creating or spending a frame ID.
+            if child.poll() is not None:
+                return {"ok": False, "error": "exited"}
+            try:
+                check_file(self.display)
+                width, height = dimensions(self.display, timeout=0.5, require_published=True)
+                check_file(self.display)
+            except (ValueError, OSError):
+                return {"ok": False, "error": "frame-unavailable"}
+            if child.poll() is not None:
+                return {"ok": False, "error": "exited"}
+            return dict(ok=True, metadata=dict(scope="last-published-2d-frame", width=width, height=height))
         command = request.get("command")
         permissions = dict(input=self.allow_input, click=self.allow_click,
                            resize=self.allow_resize, scroll=self.allow_scroll)

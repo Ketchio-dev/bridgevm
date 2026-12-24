@@ -170,6 +170,14 @@ press the guest power button. Don't share the socket or expose it over a network
 
 Send one JSON line per Unix socket connection. The `status` and `screenshot`
 requests above work unchanged. Responses include a per-launch `sessionId`.
+On the socket only, `{"command":"frame-size"}` reads the published framebuffer
+header without reading pixels or sending a guest command. No additional launcher
+flag is needed. A successful reply looks like this:
+
+```json
+{"ok":true,"sessionId":"ID","metadata":{"scope":"last-published-2d-frame","width":1440,"height":900}}
+```
+
 For the launcher's optional grants, send `{"command":"status","includePermissions":true}`.
 Omit `includePermissions` or set it to `false` for plain status without `launcherPermissions`.
 For a power press, send `{"command":"request-power-button","sessionId":"ID"}`
@@ -203,6 +211,11 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   This query never enables tools. If the launcher cannot report its grants,
   `launcherPermissions` is `null`, not a denial. Check its version and startup
   flags. A screenshot’s `frameId` does not tell you which actions are enabled.
+- Add `--allow frame-info` to call `bridgevm_linux_frame_size` with `{}` for
+  the width and height in pixels shown in the socket example above. The last
+  published 2D frame can be stale. This is not display count, DPI or physical
+  screen size. The grant does not enable screenshots or input, and the query
+  neither issues nor consumes a screenshot ID.
 - Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
   `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
   apply. Treat all guest images as untrusted and potentially private.
