@@ -98,26 +98,67 @@ def _lines(log, path, guest, deadline):
     raise WindowError("Timed out waiting for a complete window list. Check Guest Tools and VM status.")
 
 
-def focus_window(guest, target):
-    """Request at most one focus change. An OK only means the request was accepted."""
+def window_target(target):
     if not re.fullmatch(r"[1-9][0-9]{0,18}:[1-9][0-9]{0,9}", target):
         raise WindowError("Use HWND:PID from windows --json.")
     hwnd, pid = target.split(":")
     if int(hwnd) >= 2**63 or int(pid) >= 2**32:
         raise WindowError("Use HWND:PID from windows --json.")
+    return hwnd, int(pid)
+
+
+def track_session(guest, log):
+    # Keep the last partial line: a reboot or Tools restart can straddle lists.
+    end = log.seek(0, os.SEEK_END)
+    start = log.seek(max(0, end - 4096))
+    guest.previous_reply = os.fstat(log.fileno()), start + log.read(end - start).rfind(b"\n") + 1
+
+
+def _button_label(field):
+    if field == "-":
+        return ""
+    raw = base64.b64decode(field, validate=True)
+    if not 0 < len(raw) <= 512 or base64.b64encode(raw).decode("ascii") != field:
+        raise ValueError
+    return raw.decode("utf-8")
+
+
+def parse_buttons(payload, request, bounds):
+    """Accept only the entire reply to this request and this exact physical window frame."""
+    try:
+        if len(payload) > 24576 or not payload.isascii():
+            raise ValueError
+        header, *rows = payload.split("\n")
+        left, top, width, height = bounds
+        if len(rows) > 128 or header != f"{request} {left} {top} {width} {height} {len(rows)}":
+            raise ValueError
+        buttons = []
+        for row in rows:
+            verb, *coords, name, aid = row.split(" ")
+            if verb != "BUTTON" or len(coords) != 4 or not all(re.fullmatch(r"0|[1-9][0-9]{0,4}", n) for n in coords):
+                raise ValueError
+            x, y, w, h = map(int, coords)
+            if not (left <= x < x + w <= left + width and top <= y < y + h <= top + height):
+                raise ValueError
+            buttons.append(dict(x=x, y=y, width=w, height=h, name=_button_label(name), automationId=_button_label(aid)))
+        return buttons
+    except ValueError:
+        raise WindowError("Invalid or incomplete button list. Check the window and update Guest Tools.") from None
+
+
+def focus_window(guest, target):
+    """Request at most one focus change. An OK only means the request was accepted."""
+    hwnd, pid = window_target(target)
     path = guest.evidence / "run.log"
     with _regular(path, os.O_RDONLY) as log:
-        # Keep the last partial line: a reboot or Tools restart can straddle lists.
-        end = log.seek(0, os.SEEK_END)
-        start = log.seek(max(0, end - 4096))
-        guest.previous_reply = os.fstat(log.fileno()), start + log.read(end - start).rfind(b"\n") + 1
+        track_session(guest, log)
 
         def observed(deadline, *, initial=False):
             rows = windows(guest, deadline=deadline)
             guest.check_continuation(log, path)
             guest.remaining()
             for row in rows:
-                if row["hwnd"] == hwnd and row["pid"] == int(pid) and not row["taskbar"] and not row["popup"]:
+                if row["hwnd"] == hwnd and row["pid"] == pid and not row["taskbar"] and not row["popup"]:
                     return row["foreground"] and not row["minimized"] and sum(w["foreground"] for w in rows) == 1
             if initial:
                 raise WindowError("Check the app window and its process in windows --json.")

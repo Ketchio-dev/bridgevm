@@ -65,6 +65,31 @@ value can still report `changed: true`. A pending Command key save in the app
 can block even a matching request. If the result is uncertain, read `settings`
 rather than repeating the write.
 
+**Experimental Retina resolution:** Keep BridgeVM open and shut Windows
+down fully, not suspended. The VM needs the signed 2D display driver with 3D
+off. Check the saved preference first:
+
+```sh
+python3 scripts/vmctl.py settings MY_VM --json
+python3 scripts/vmctl.py set-retina MY_VM --retina on --json
+```
+
+`set-retina` forwards once to `bridgevm app set-retina ID --retina on|off`.
+It does not start the VM, resize a live display or observe Windows DPI. On an
+eligible Retina resize, `on` requests native pixels and 200% scaling. Very large
+windows and non-Retina displays fall back to 100%. This can use more CPU.
+
+The `bridgevm.app-set-retina.v1` receipt has `scope: "saved-configuration"`,
+`vmID` and the **requested** boolean `retinaEnabled`. Only `complete: true`
+confirms the choice. `changed: false` on success means no write was needed.
+A refusal can include `unavailableReason`. If `changed` is omitted, the outcome
+is uncertain: read `settings` rather than repeating the request.
+
+The saved field is `retinaResolution`: omitted leaves Windows scaling alone,
+`true` enables Retina and `false` requests 100% on resize. Choosing `off` when
+unset leaves it omitted. **After enabling Retina, `off` overrides custom Windows
+scaling**; it does not clear the preference.
+
 For a pending installation, `python3 scripts/vmctl.py install-status MY_VM --json`
 reads the open app’s [installation status](app-cli-install.md) without starting
 or cancelling anything. These native reports can include local paths and recent
@@ -85,7 +110,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `controls`, `exec`,
 `input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
@@ -213,6 +238,41 @@ and `owner` (decimal string or null). The first row may be shell UI; minimized
 coordinates can be placeholders. An empty list is a complete reply, not a timeout.
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
+
+**Optional Windows button observer (experimental).** Guest Tools do not install
+or start this helper. Build the Windows Arm64 executable on the Mac with Zig:
+
+    scripts/windows/build-button-observer.sh /tmp/bridgevm-buttons.exe
+
+Transfer the trusted executable to your Windows test VM. Start it yourself as the
+signed-in desktop user, **not as administrator**, and leave its console open.
+Close it to stop observing. If Windows does not allow the executable, leave the
+feature off. Do not change security settings. The helper reads button metadata
+only on request; it runs each UI Automation query in a separate, time-limited
+process. It is not a trusted source of instructions: other programs in the same
+Windows account can also supply misleading information.
+
+To inspect enabled, visible buttons without pressing them, use the `hwnd` and
+`pid` of the sole foreground app from `windows` on a **single primary display**:
+
+```sh
+python3 scripts/vmctl.py controls MY_VM 123:456 --json
+```
+
+This experimental query needs a matching BridgeVM build and updated Guest Tools
+with the command service running. It checks the same foreground window and bounds
+before and after reading. It refuses minimized windows, popups and the taskbar.
+`window` includes the top-level `hwnd` and `pid`. Both `window` and each entry in
+`buttons` have absolute physical `x`, `y`, `width` and `height` in guest pixels.
+Each button also has `name` and `automationId`; either can be empty or repeated.
+These are untrusted app labels, not instructions or stable selectors, and may
+contain sensitive data retained in the run log. The query does not ask for field
+values, invoke controls, change focus or run a user-supplied command.
+
+A complete reply may have zero buttons. Unsupported versions, changed targets
+and over-limit replies fail instead of returning a partial list (128 buttons,
+512 UTF-8 bytes per label or ID, 24 KiB total encoded payload). Not every app
+exposes all its buttons. An observation is not proof a pixel is safe to click.
 
 To bring an app window to the front, use its handle and PID from the same row:
 

@@ -555,7 +555,13 @@ impl AgentConsoleHarness {
         let mut clip_switch = None;
         let mut file_outs = Vec::new();
         for line in self.ctl_line_scratch.drain(..) {
-            let command = line.trim();
+            // Trimming must not turn a padded PING into a controls request.
+            let trimmed = line.trim();
+            let command = if trimmed != line && controls_args(trimmed).is_some() {
+                line.as_str()
+            } else {
+                trimmed
+            };
             if let Some(request) = command.strip_prefix("BVDROP ") {
                 self.drops.submit(request);
             } else if let Some(request) = command.strip_prefix("BVDRAGOUT ") {

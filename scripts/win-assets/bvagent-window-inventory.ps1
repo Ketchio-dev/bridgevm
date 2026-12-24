@@ -79,6 +79,77 @@ function Invoke-BvWindowFocus([string]$Request) {
     $inventory = Get-BvWindowInventoryType
     return $inventory::FocusListed($target, $wpid)
 }
+# The resident never loads the desktop user's code. It offers a single request
+# to a separately started, unprivileged observer in this interactive session.
+function Read-BvButtonBytes($Pipe, [int]$Count, $Clock) {
+    $buffer = [byte[]]::new($Count)
+    $offset = 0
+    while ($offset -lt $Count) {
+        $remaining = 8500 - [int]$Clock.ElapsedMilliseconds
+        if ($remaining -le 0) { throw 'timeout' }
+        $read = $Pipe.ReadAsync($buffer, $offset, $Count - $offset)
+        if (!$read.Wait($remaining) -or $read.Result -le 0) { throw 'incomplete' }
+        if ($Clock.ElapsedMilliseconds -ge 8500) { throw 'timeout' }
+        $offset += $read.Result
+    }
+    return ,$buffer
+}
+function Read-BvButtonReply($Pipe, $Clock) {
+    $length = [BitConverter]::ToUInt32((Read-BvButtonBytes $Pipe 4 $Clock), 0)
+    if ($length -lt 1 -or $length -gt 24576) { throw 'size' }
+    $data = Read-BvButtonBytes $Pipe $length $Clock
+    $text = [Text.Encoding]::ASCII.GetString($data)
+    if ($text -cmatch '[^A-Za-z0-9+/= \n-]') { throw 'wire' }
+    return $text
+}
+function Request-BvButtonRows([string]$Request) {
+    $ErrorActionPreference = 'Stop'
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($session -le 0) { throw 'desktop' }
+    $acl = [IO.Pipes.PipeSecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    $network = [Security.Principal.SecurityIdentifier]::new('S-1-5-2')
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new($network, 'FullControl', 'Deny'))
+    $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new($user, 'ReadWrite, ReadPermissions', 'Allow'))
+    $pipe = [IO.Pipes.NamedPipeServerStream]::new(('BridgeVM.Buttons.v1.' + $session),
+        'InOut', 1, 'Byte', 'Asynchronous', 4096, 4096, $acl)
+    try {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        if (!$pipe.WaitForConnectionAsync().Wait(1200) -or
+            ![BridgeVM.NativeWindowInventory]::LocalObserver($pipe.SafePipeHandle, $session)) { throw 'observer' }
+        $line = [Text.Encoding]::ASCII.GetBytes($Request + [char]10)
+        if (!$pipe.WriteAsync($line, 0, $line.Length).Wait(500)) { throw 'write' }
+        return Read-BvButtonReply $pipe $clock
+    } finally { $pipe.Dispose() }
+}
+function Get-BvButtonFrame([string]$Handle, [uint32]$Owner) {
+    $inventory = Get-BvWindowInventoryType
+    $front = @($inventory::Enumerate() | Where-Object Foreground)
+    if ($front.Count -ne 1) { throw 'foreground' }
+    $row = $front[0]
+    if ($row.Handle -cne $Handle -or $row.ProcessId -ne $Owner -or $row.Minimized -or $row.Popup -or $row.Bar) { throw 'target' }
+    if (!('BridgeVM.SecondDisplay' -as [type])) { [void](Get-InputCapabilities ([string][guid]::NewGuid())) }
+    $primary = [BridgeVM.SecondDisplay]::CurrentPrimary()
+    if (!$primary -or $primary[0] -ne 1 -or $row.X -lt 0 -or $row.Y -lt 0 -or
+        $row.X + $row.Width -gt $primary[1] -or $row.Y + $row.Height -gt $primary[2]) { throw 'display' }
+    return (@($row.X, $row.Y, $row.Width, $row.Height) -join ' ')
+}
+function Get-BvButtons([string]$Request) {
+    $ErrorActionPreference = 'Stop'
+    try {
+        [long]$target = 0; [uint32]$owner = 0
+        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ([1-9][0-9]{0,18}) ([1-9][0-9]{0,9})\z' -or
+            ![long]::TryParse($Matches[1], [ref]$target) -or ![uint32]::TryParse($Matches[2], [ref]$owner)) { throw 'request' }
+        $before = Get-BvButtonFrame $target $owner
+        $reply = Request-BvButtonRows $Request
+        if ($reply -isnot [string] -or !$reply.StartsWith("BVCONTROLS1 $Request $before ", [StringComparison]::Ordinal) -or
+            (Get-BvButtonFrame $target $owner) -cne $before) { throw 'changed' }
+        # The host independently validates every row before recording or exposing any of them.
+        return @{ Exit = 0; Out = $reply }
+    } catch { return @{ Exit = 1; Out = 'BVCONTROLS1 unavailable' } }
+}
+
 function Get-BvWindowInventoryLines {
     $ErrorActionPreference = 'Stop'
     $inventory = Get-BvWindowInventoryType
