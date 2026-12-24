@@ -221,6 +221,11 @@ Ownership distinguishes `owned`, `attached-observation`, `owned-exit-observed`, 
 `not-observed`. Current-app owned sessions may add `graphicsMode` as `basic-3d-off` or `experimental-3d`; attached sessions report `unverified`, while older app responses omit it. An observed owned child
 exit does not prove guest shutdown, guest health, or descendant cleanup.
 
+An owned session's optional `virtioGPUDevicePresent` reports whether the current
+helper offered the primary VirtIO GPU PCI device. Both values are possible with
+`graphicsMode: "basic-3d-off"`. Omission means unknown. This is not evidence of
+a bound Windows driver, active scanout, hardware acceleration or resize support.
+
 During an app-owned run, `audioOutputStartup` may report `not-requested`,
 `requested` (no startup result observed yet), `started` (the host output opened)
 or `failed` (the output didn't start for this run). An omitted field means

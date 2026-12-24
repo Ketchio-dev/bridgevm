@@ -14,8 +14,6 @@ final class HvfAudioNotice: ObservableObject {
     /// plays and says when sound plays again (hda_coreaudio_output.rs OUTPUT_NOT_OPEN, OUTPUT_MOVED).
     static let outputNotOpenPrefix = "HDA CoreAudio output: the Mac's current default output did not open"
     static let outputMovedPrefix = "HDA CoreAudio output: sound now plays on the Mac's current default output"
-    // The runner's child events and the log can arrive in either order across a restart.
-    private(set) var helperGeneration: UInt64 = 0
     private(set) var outputStarted = false
     @Published private(set) var soundOff = false
     @Published private(set) var soundNotMoved = false
@@ -30,8 +28,7 @@ final class HvfAudioNotice: ObservableObject {
         if line.hasPrefix(Self.microphoneOnPrefix), microphoneOff { microphoneOff = false }
     }
 
-    func reset(recreated: Bool = false) {
-        helperGeneration = recreated ? helperGeneration + 1 : 0
+    func reset() {
         outputStarted = false
         if soundOff { soundOff = false }
         if soundNotMoved { soundNotMoved = false }

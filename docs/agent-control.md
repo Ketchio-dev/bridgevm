@@ -82,6 +82,11 @@ number (`reason: "uncaughtSignal"`) in `status`. If the reason is `unknown`, don
 interpret the number. The runner can exit while teardown is still in progress.
 Even exit code 0 does not prove Windows shut down cleanly or that it's safe to restart.
 
+Before requesting a live resize, check `virtioGPUDevicePresent` in `bridgevm_status`.
+If false, the VM has no primary VirtIO GPU. Use a saved startup resolution instead
+with Windows shut down. True does not confirm a working driver or that Windows
+will accept a mode. Missing means unknown. Neither value establishes 3D support.
+
 For an active app-owned session, check `audioOutputStartup` in `bridgevm_status`.
 `requested` means no startup result has been observed. `started` and `failed`
 describe host output startup, not whether you can hear sound now. If output
