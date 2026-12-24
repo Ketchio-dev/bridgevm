@@ -186,7 +186,7 @@ pub(crate) fn composite_host_blob_to_scanout(
     }
 }
 
-fn convert_row_to_xrgb(source: &[u8], target: &mut [u8], format: u32) {
+pub(super) fn convert_row_to_xrgb(source: &[u8], target: &mut [u8], format: u32) {
     if matches!(format, FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM) {
         compositor_bgr::convert_bgr_row_to_xrgb(source, target);
     } else {

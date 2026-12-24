@@ -365,14 +365,16 @@ impl VirtioGpu {
                 return;
             }
             if let Some(resource) = self.resources.get(&resource_id) {
-                composite_resource_to_scanout(
+                if let Some(damage) = composite_resource_to_scanout(
                     &mut self.scanout,
                     self.width,
                     self.height,
                     resource,
+                    self.last_set_scanout_rect,
                     rect,
-                );
-                self.publish_scanout_fb_damage(rect);
+                ) {
+                    self.publish_scanout_fb_damage(damage);
+                }
                 response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
                 return;
             } else if self.three_d.is_3d_resource(resource_id) {
