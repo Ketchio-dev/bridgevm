@@ -72,8 +72,7 @@ fn neptune_capset_is_last_and_only_when_initialized_with_it() {
 
 #[test]
 fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
-    let venus = VirtioGpuRendererProtocol::Venus;
-    let flags = venus.init_flags_for(8);
+    let flags = init_flags(8);
     let status = |neptune| {
         windows_renderer_status(
             false,
@@ -81,14 +80,14 @@ fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
             &advertised_capsets(neptune, renderer(NEPTUNE_RENDERER)),
         )
     };
-    let started = init_with_retry(venus, flags, |_| 0).unwrap();
+    let started = init_with_retry(flags, |_| 0).unwrap();
     assert_eq!(
         status(started).unwrap(),
         Some("virtio-gpu: D3D11 forwarding advertised")
     );
 
     let mut attempts = Vec::new();
-    let retried = init_with_retry(venus, flags, |attempt| {
+    let retried = init_with_retry(flags, |attempt| {
         attempts.push(attempt);
         if attempt == flags {
             -1
@@ -97,10 +96,10 @@ fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
         }
     })
     .unwrap();
-    assert_eq!(attempts, [flags, venus.init_flags()]);
+    assert_eq!(attempts, [flags, init_flags(0)]);
     let vulkan_only = Some("virtio-gpu: D3D11 forwarding not advertised; Vulkan only");
     assert_eq!(status(retried).unwrap(), vulkan_only);
-    assert!(init_with_retry(venus, flags, |_| -1).is_err());
+    assert!(init_with_retry(flags, |_| -1).is_err());
 
     let plain = advertised_capsets(false, renderer(OLD_RENDERER));
     assert_eq!(
@@ -114,7 +113,6 @@ fn windows_status_follows_the_final_capsets_not_the_initial_neptune_probe() {
 
 #[test]
 fn old_renderer_keeps_todays_flags_and_capsets() {
-    let venus = VirtioGpuRendererProtocol::Venus;
     // THREAD_SYNC | ASYNC_FENCE_CB: proxy fences retire on the renderer's
     // per-context sync threads, not in a poll.
     let todays_flags = VIRGL_RENDERER_USE_EXTERNAL_BLOB
@@ -123,7 +121,7 @@ fn old_renderer_keeps_todays_flags_and_capsets() {
         | VIRGL_RENDERER_USE_GUEST_VRAM
         | VIRGL_RENDERER_THREAD_SYNC
         | VIRGL_RENDERER_ASYNC_FENCE_CB;
-    assert_eq!(venus.init_flags_for(0), todays_flags);
+    assert_eq!(init_flags(0), todays_flags);
     assert_eq!(
         ids(&advertised_capsets(false, renderer(OLD_RENDERER))),
         [
@@ -133,10 +131,7 @@ fn old_renderer_keeps_todays_flags_and_capsets() {
         ]
     );
     // A renderer with capset 7 adds exactly the Neptune flag.
-    assert_eq!(
-        venus.init_flags_for(8),
-        todays_flags | VIRGL_RENDERER_NEPTUNE
-    );
+    assert_eq!(init_flags(8), todays_flags | VIRGL_RENDERER_NEPTUNE);
 }
 
 #[test]
@@ -338,12 +333,4 @@ fn virgl_reads_the_selected_scanout_box() {
         }
         backend.destroy_resource(resource);
     }
-}
-
-#[test]
-fn venus_renderer_keeps_virgl_enabled_for_wddm_present() {
-    let flags = VirtioGpuRendererProtocol::Venus.init_flags();
-    assert_ne!(flags & VIRGL_RENDERER_VENUS, 0);
-    assert_ne!(flags & VIRGL_RENDERER_RENDER_SERVER, 0);
-    assert_eq!(flags & VIRGL_RENDERER_NO_VIRGL, 0);
 }

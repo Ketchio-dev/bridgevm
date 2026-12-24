@@ -159,11 +159,4 @@ impl PcieEcam {
         let merged = insert(old, addr.reg, size, value);
         func.write_dword(dword_reg, merged);
     }
-
-    /// True if `00:00.0` answers as the modelled host bridge (i.e. its vendor id
-    /// read is not all-ones). Used by callers / tests as a presence check.
-    pub fn host_bridge_present(&self) -> bool {
-        let vid = self.cfg_read(0, 2);
-        vid != u64::from(0xFFFFu16) && vid == u64::from(HOST_BRIDGE_VENDOR_ID)
-    }
 }

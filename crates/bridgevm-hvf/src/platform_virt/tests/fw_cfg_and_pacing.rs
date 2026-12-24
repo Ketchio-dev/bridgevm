@@ -120,30 +120,6 @@ fn default_fw_cfg_bootorder_targets_the_virtio_blk_pci_installer() {
 }
 
 #[test]
-fn acpi_and_smbios_tables_register_into_fw_cfg() {
-    let mut p = platform();
-    p.set_acpi_tables(vec![0xAA; 36], vec![0xBB; 100], vec![0xCC; 40]);
-    p.set_smbios(vec![0x5F; 24], vec![0x01; 80]);
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-    // Read the FILE_DIR through fw_cfg and confirm the names are present.
-    p.fw_cfg.select(crate::fwcfg::KEY_FILE_DIR);
-    let dir = p.fw_cfg.read_data(p.fw_cfg.file_dir_bytes().len());
-    let blob = String::from_utf8_lossy(&dir);
-    for name in [
-        "etc/acpi/rsdp",
-        "etc/acpi/tables",
-        "etc/table-loader",
-        "etc/smbios/smbios-anchor",
-        "etc/smbios/smbios-tables",
-        "bootorder",
-    ] {
-        assert!(blob.contains(name), "fw_cfg dir missing {name}");
-    }
-    // Suppress unused-variable warning for `mem` in this assertion-only test.
-    let _ = &mut mem;
-}
-
-#[test]
 fn report_pacing_first_emission_allowed_then_gated_until_interval_elapses() {
     let base = Instant::now();
     let interval = Duration::from_millis(30);

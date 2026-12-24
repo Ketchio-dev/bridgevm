@@ -431,12 +431,11 @@ fn main() {
 
 #[cfg(feature = "venus")]
 fn threaded_reset_smoke() {
-    use bridgevm_hvf::venus_backend::{ThreadedVenusBackend, VirtioGpuRendererProtocol};
+    use bridgevm_hvf::venus_backend::ThreadedVenusBackend;
     use bridgevm_hvf::virtio_gpu_3d::{CompletedFence, VirtioGpu3dBackend};
     use std::time::{Duration, Instant};
 
-    let mut backend = ThreadedVenusBackend::new_for_protocol(VirtioGpuRendererProtocol::Venus)
-        .expect("initialize threaded Venus");
+    let mut backend = ThreadedVenusBackend::new().expect("initialize threaded Venus");
     fn wait_for_one(backend: &mut ThreadedVenusBackend, expected: CompletedFence) {
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut completed = Vec::new();

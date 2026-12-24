@@ -54,15 +54,11 @@ impl VirtioGpu3dBackend for VenusBackend {
 
     fn ctx_create(&mut self, ctx_id: u32, context_init: u32, name: &[u8]) -> bool {
         host_gl::rebind_last_context();
-        let default_name = format!("bridgevm-{}", self.protocol.label());
-        let name = CString::new(name).unwrap_or_else(|_| CString::new(default_name).unwrap());
+        let name = CString::new(name).unwrap_or_else(|_| c"bridgevm-venus".to_owned());
         let flags = context_init & VIRGL_RENDERER_CONTEXT_FLAG_CAPSET_ID_MASK;
         let neptune = flags == VIRTIO_GPU_CAPSET_NEPTUNE;
         if neptune && self.advertised_capset(VIRTIO_GPU_CAPSET_NEPTUNE).is_none() {
-            eprintln!(
-                "{}: rejecting Neptune context ctx={ctx_id}: capset 7 is not advertised",
-                self.protocol.label()
-            );
+            eprintln!("venus: rejecting Neptune context ctx={ctx_id}: capset 7 is not advertised");
             return false;
         }
         let ret = unsafe {
@@ -84,10 +80,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             self.outstanding_fences.entry(ctx_id).or_default();
             true
         } else {
-            eprintln!(
-                "{}: context_create_with_flags ctx={ctx_id} ret={ret}",
-                self.protocol.label()
-            );
+            eprintln!("venus: context_create_with_flags ctx={ctx_id} ret={ret}");
             false
         }
     }
@@ -148,8 +141,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             self.resources.insert(args.resource_id);
         } else {
             eprintln!(
-                "{}: resource_create_3d res={} target={} format={} bind={:#x} size={}x{}x{} ret={ret}",
-                self.protocol.label(),
+                "venus: resource_create_3d res={} target={} format={} bind={:#x} size={}x{}x{} ret={ret}",
                 args.resource_id,
                 args.target,
                 args.format,
@@ -193,8 +185,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         if ret != 0 {
             self.resource_iovecs.remove(&resource_id);
             eprintln!(
-                "{}: resource_attach_iov res={resource_id} count={} ret={ret}",
-                self.protocol.label(),
+                "venus: resource_attach_iov res={resource_id} count={} ret={ret}",
                 host_iovecs.len()
             );
         }
@@ -254,8 +245,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         };
         if ret != 0 {
             eprintln!(
-                "{}: transfer_3d direction={} ctx={} res={} level={} box={}x{}x{}@{},{},{} ret={ret}",
-                self.protocol.label(),
+                "venus: transfer_3d direction={} ctx={} res={} level={} box={}x{}x{}@{},{},{} ret={ret}",
                 if to_host { "to-host" } else { "from-host" },
                 args.ctx_id,
                 args.resource_id,
@@ -308,8 +298,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         if ret != 0 {
             self.resource_iovecs.remove(&args.resource_id);
             eprintln!(
-                "{}: resource_create_blob ctx={} res={} blob_mem={} blob_id={} size={} ret={ret}",
-                self.protocol.label(),
+                "venus: resource_create_blob ctx={} res={} blob_mem={} blob_id={} size={} ret={ret}",
                 args.ctx_id,
                 args.resource_id,
                 args.blob_mem,
@@ -330,10 +319,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             Ok(info) => info,
             Err(error) => {
                 self.unmap_resource_ref(resource_id);
-                eprintln!(
-                    "{}: resource_get_map_info res={resource_id} ret={error}",
-                    self.protocol.label()
-                );
+                eprintln!("venus: resource_get_map_info res={resource_id} ret={error}");
                 return None;
             }
         };
@@ -412,10 +398,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             )
         };
         if ret != 0 {
-            eprintln!(
-                "{}: scanout_read res={resource_id} size={width}x{height} ret={ret}",
-                self.protocol.label()
-            );
+            eprintln!("venus: scanout_read res={resource_id} size={width}x{height} ret={ret}");
         }
         ret == 0
     }
@@ -474,8 +457,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         let capset = self.fence_capsets.get(&ctx_id).copied().unwrap_or_default();
         if !fence_ring_allowed(ring_idx, capset) {
             eprintln!(
-                "{}: rejecting unbound fence ring ctx={ctx_id} ring={ring_idx} fence={fence_id}",
-                self.protocol.label()
+                "venus: rejecting unbound fence ring ctx={ctx_id} ring={ring_idx} fence={fence_id}"
             );
             return false;
         }
@@ -491,9 +473,7 @@ impl VirtioGpu3dBackend for VenusBackend {
             unsafe { virgl_renderer_context_create_fence(ctx_id, 0, ring_idx.into(), fence_id) };
         if ret != 0 {
             eprintln!(
-                "{}: context_create_fence ctx={ctx_id} ring={ring_idx} fence={fence_id} ret={ret}",
-                self.protocol.label()
-            );
+                "venus: context_create_fence ctx={ctx_id} ring={ring_idx} fence={fence_id} ret={ret}");
         }
         if ret == 0 {
             *self.outstanding_fences.entry(ctx_id).or_default() += 1;

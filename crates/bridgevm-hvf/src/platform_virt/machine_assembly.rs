@@ -54,7 +54,6 @@ pub(crate) const VIRTIO_BLK_PCI_BOOTORDER: &[u8] = b"/pci@i0cf8/scsi@3/disk@0,0\
 /// The assembled Path A platform.
 #[derive(Debug)]
 pub struct VirtPlatform {
-    pub(crate) cfg: VirtFdtConfig,
     pub(crate) devices: VirtPlatformDeviceConfig,
     pub(crate) fw_cfg: FwCfg,
     pub(crate) uart: Pl011,
@@ -194,7 +193,6 @@ impl VirtPlatform {
         nvme.set_direct_dma_enabled(!env_flag("BRIDGEVM_NVME_BUFFERED_IO"));
         let virtio_gpu = config.devices.virtio_gpu_present.then(make_virtio_gpu);
         Self {
-            cfg: config.fdt,
             devices: config.devices,
             fw_cfg,
             uart: Pl011::new(),

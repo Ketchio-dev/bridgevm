@@ -571,7 +571,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
                 pci.queues[queue_index].pending_msix = false;
                 pci.pending_msix_queue_bits &= !(1u8 << queue_index);
                 out.push(message);
-            } else {
             }
             pending &= !(1u8 << queue_index);
         }

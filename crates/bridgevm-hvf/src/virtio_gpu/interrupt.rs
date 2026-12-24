@@ -42,7 +42,6 @@ impl VirtioGpu {
         if let Some(message) = msix.raise(vector, function_enabled, function_masked) {
             self.pending_config_change = false;
             out.push(message);
-        } else {
         }
     }
 }

@@ -36,8 +36,7 @@ impl VenusBackend {
         let ret = unsafe { virgl_renderer_resource_map(resource_id, &mut ptr_out, &mut size) };
         if ret != 0 || ptr_out.is_null() {
             eprintln!(
-                "{}: resource_map res={resource_id} ret={ret} ptr={ptr_out:p} size={size}",
-                self.protocol.label()
+                "venus: resource_map res={resource_id} ret={ret} ptr={ptr_out:p} size={size}"
             );
             return None;
         }
@@ -71,10 +70,7 @@ impl VenusBackend {
         self.mapped_resources.remove(&resource_id);
         let ret = unsafe { virgl_renderer_resource_unmap(resource_id) };
         if ret != 0 {
-            eprintln!(
-                "{}: resource_unmap res={resource_id} ret={ret}",
-                self.protocol.label()
-            );
+            eprintln!("venus: resource_unmap res={resource_id} ret={ret}");
         }
     }
 }
@@ -115,10 +111,7 @@ pub(crate) extern "C" fn write_context_fence(
 }
 
 /// Returns whether Neptune (capset 7) came up with the renderer.
-pub(crate) fn init_renderer(
-    shared: Arc<Mutex<VenusShared>>,
-    protocol: VirtioGpuRendererProtocol,
-) -> Result<bool, String> {
+pub(crate) fn init_renderer(shared: Arc<Mutex<VenusShared>>) -> Result<bool, String> {
     // virglrenderer stores the callback cookie process-globally. Leak one Arc
     // clone so the raw cookie remains stable for callbacks until process exit.
     let cookie = Arc::into_raw(shared) as *mut c_void;
@@ -150,20 +143,19 @@ pub(crate) fn init_renderer(
         get_server_fd: None,
         get_egl_display: None,
     }));
-    let mut flags = protocol.init_flags_for(renderer_cap_set(VIRTIO_GPU_CAPSET_NEPTUNE).1);
+    let mut flags = init_flags(renderer_cap_set(VIRTIO_GPU_CAPSET_NEPTUNE).1);
     // Stock Mesa on Linux honors use_guest_vram by importing a blob before
     // VkDeviceMemory exists. The pinned macOS renderer supports the reverse
     // order (allocate, then export). Leave the Windows driver contract alone.
     if linux_venus() {
         flags &= !VIRGL_RENDERER_USE_GUEST_VRAM;
     }
-    init_with_retry(protocol, flags, |flags| unsafe {
+    init_with_retry(flags, |flags| unsafe {
         virgl_renderer_init(cookie, flags, callbacks)
     })
 }
 
 pub(super) fn init_with_retry(
-    protocol: VirtioGpuRendererProtocol,
     mut flags: c_int,
     mut init: impl FnMut(c_int) -> c_int,
 ) -> Result<bool, String> {
@@ -181,8 +173,7 @@ pub(super) fn init_with_retry(
         Ok(flags & VIRGL_RENDERER_NEPTUNE != 0)
     } else {
         Err(format!(
-            "virgl_renderer_init protocol={} flags=0x{flags:x} failed ret={ret}; resp_err={VIRTIO_GPU_RESP_ERR_UNSPEC:#x}",
-            protocol.label()
+            "virgl_renderer_init flags=0x{flags:x} failed ret={ret}; resp_err={VIRTIO_GPU_RESP_ERR_UNSPEC:#x}",
         ))
     }
 }
