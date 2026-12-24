@@ -51,13 +51,7 @@ struct CreateVMSheet: View {
                 Text(VMLibrary.vmNameRule).font(.caption).foregroundColor(.red)
             }
             if draft.kind == .installWindows {
-                CreateWindowsInstallFields(isoPath: draft.isoPath, drivers: $draft.drivers,
-                    pickISO: { FileSelection.choose(directories: false, extensions: ["iso", "img", "dmg"]) { draft.isoPath = $0.path } },
-                    pickGuestPayload: { FileSelection.choose(directories: true) { draft.drivers.choosePayload($0.path) } },
-                    pickGuestPayloadManifest: {
-                        FileSelection.choose(directories: false, extensions: ["tsv"]) { draft.drivers.chooseManifest($0.path) }
-                    },
-                    fetchDrivers: fetchGuestDrivers)
+                CreateWindowsInstallFields(isoPath: $draft.isoPath, drivers: $draft.drivers, fetchDrivers: fetchGuestDrivers)
             } else {
                 NewVMImportFields(draft: $draft)
             }

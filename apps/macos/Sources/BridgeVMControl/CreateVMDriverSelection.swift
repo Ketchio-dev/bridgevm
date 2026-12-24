@@ -23,6 +23,16 @@ struct CreateVMDriverSelection {
         return showsOwnDrivers ? "Download drivers or choose a folder and manifest." : "Choose Download Drivers to continue."
     }
 
+    /// The form's fields. A field that writes back what it already shows chooses nothing.
+    var payload: String {
+        get { payloadPath }
+        set { if newValue != payloadPath { choosePayload(newValue) } }
+    }
+    var manifest: String {
+        get { manifestPath }
+        set { if newValue != manifestPath { chooseManifest(newValue) } }
+    }
+
     mutating func choosePayload(_ path: String) {
         payloadPath = path
         status = .manual

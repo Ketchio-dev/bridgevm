@@ -7,6 +7,8 @@ struct LibraryFileField: View {
     var chooseDirectory = false
     /// A Parallels disk is a folder, dropped where other disks are files.
     var acceptsParallelsDisk = false
+    /// The file kinds the chooser offers and a drop accepts; nil takes any file.
+    var extensions: [String]?
     @State private var isDropTarget = false
     @State private var dropRejected = false
 
@@ -21,7 +23,7 @@ struct LibraryFileField: View {
                     .help(path.isEmpty ? detail : path)
                 Button(Self.chooseTitle(directory: chooseDirectory)) {
                     dropRejected = false
-                    Self.choose(with: NSOpenPanel(), directory: chooseDirectory, path: $path)
+                    Self.choose(with: NSOpenPanel(), directory: chooseDirectory, extensions: extensions, path: $path)
                 }
                 .fixedSize()
                 // Starts with the visible title so Voice Control finds the button by what it shows.
@@ -38,7 +40,7 @@ struct LibraryFileField: View {
                 }
             }
             if dropRejected {
-                Label(chooseDirectory ? "Drop one folder here from Finder." : "Drop one file here from Finder.",
+                Label(rejection,
                       systemImage: "exclamationmark.circle")
                     .font(.caption).foregroundStyle(.red)
             } else {
@@ -48,11 +50,17 @@ struct LibraryFileField: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
-            let accepted = Self.selectDrop(urls, directory: chooseDirectory, parallelsDisk: acceptsParallelsDisk, path: $path)
+            let accepted = Self.selectDrop(urls, directory: chooseDirectory, parallelsDisk: acceptsParallelsDisk, extensions: extensions, path: $path)
             dropRejected = !accepted
             return accepted
         } isTargeted: { isDropTarget = $0 }
         .onChange(of: path) { _, _ in dropRejected = false }
+    }
+
+    private var rejection: String {
+        if chooseDirectory { return "Drop one folder here from Finder." }
+        guard let kind = extensions?.first else { return "Drop one file here from Finder." }
+        return "Drop one \(kind.uppercased()) file here from Finder."
     }
 
     static func chooseTitle(directory: Bool) -> String {
@@ -64,8 +72,10 @@ struct LibraryFileField: View {
         "\(chooseTitle(directory: directory).dropLast()): \(title)"
     }
 
-    static func selectDrop(_ urls: [URL], directory: Bool, parallelsDisk: Bool = false, path: Binding<String>) -> Bool {
-        guard let url = FileSelection.singleLocalURL(urls) else { return false }
+    static func selectDrop(_ urls: [URL], directory: Bool, parallelsDisk: Bool = false, extensions: [String]? = nil,
+                           path: Binding<String>) -> Bool {
+        guard let url = FileSelection.singleLocalURL(urls),
+              extensions?.contains(url.pathExtension.lowercased()) != false else { return false }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
               isDirectory.boolValue == directory || (parallelsDisk && HvfParallelsDisk.isNamed(by: url.path)) else { return false }
@@ -76,7 +86,7 @@ struct LibraryFileField: View {
     /// T19 presses these choosers through Accessibility; like the create sheet, they must not hold
     /// that request in a modal loop (FileSelection). Cancel keeps the typed or earlier path.
     @MainActor
-    static func choose(with panel: FileSelectionPanel, directory: Bool, path: Binding<String>) {
-        FileSelection.present(panel, directories: directory) { path.wrappedValue = $0.path }
+    static func choose(with panel: FileSelectionPanel, directory: Bool, extensions: [String]? = nil, path: Binding<String>) {
+        FileSelection.present(panel, directories: directory, extensions: extensions) { path.wrappedValue = $0.path }
     }
 }
