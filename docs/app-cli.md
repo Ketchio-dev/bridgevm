@@ -117,6 +117,17 @@ The `bridgevm.app-set-network.v1` report gives the requested `networkEnabled`
 and the same `complete` and `changed` meanings as above. If the reply is lost,
 check `settings`; a missing network preference defaults to on.
 
+With Windows shut down and the app open, run
+`bridgevm app set-durable-disk-writes dev-vm --durable-disk-writes on --json`
+to wait for each guest disk flush to reach Mac storage on the next boot. This
+can slow down Windows. `off` restores the default ordered flushes: a host power
+loss can lose about the last second of writes. Neither choice starts the VM.
+The `bridgevm.app-set-durable-disk-writes.v1` report gives the requested
+`durableDiskWritesEnabled` and the same `complete` and `changed` meanings as
+above. If the save is unconfirmed, check `settings` before trying again. A
+missing durable disk writes preference defaults to off. After updating the app,
+quit and reopen it so it recognizes the new command.
+
 `readiness` uses `bridgevm.app-readiness.v1` and checks launch inputs without
 starting a VM. Release capability limitations remain separate from these launch
 prerequisites. A ready result does not prove a guest boot or close a release gate.

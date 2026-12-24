@@ -98,6 +98,14 @@ final class NativeCLISetDurableDiskWritesTests: XCTestCase {
                 appInstanceID: instance, retainedModel: model)
         }
         let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: saved))
+        func checkNextBoot(_ enabled: Bool) throws {
+            let stored = try NativeLibraryReader.readConfig(rootURL: root, id: id)
+            let config = try XCTUnwrap(HvfEngineConfig.libraryVM(stored, rootURL: root))
+            let arguments = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f",
+                                                   probePath: "p", ownedRuntime: true)
+            XCTAssertEqual(arguments.contains("--nvme-durable-flush"), enabled)
+            XCTAssertEqual(config.wrapperArguments().contains("--nvme-durable-flush"), enabled)
+        }
         let ordered = await command(false)
         XCTAssertTrue(ordered.complete, ordered.text)
         XCTAssertEqual(ordered.durableDiskWritesEnabled, false)
@@ -108,7 +116,7 @@ final class NativeCLISetDurableDiskWritesTests: XCTestCase {
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(on)) as? NSDictionary
         XCTAssertEqual(json, ["schema": "bridgevm.app-set-durable-disk-writes.v1", "scope": "saved-configuration",
                               "vmID": id, "durableDiskWritesEnabled": true, "complete": true, "changed": true] as NSDictionary)
-        XCTAssertTrue(session.config.wrapperArguments().contains("--nvme-durable-flush"))
+        try checkNextBoot(true)
         XCTAssertEqual(try NativeCLISettings(rootURL: root, id: id).durableDiskWritesEnabled, true)
         let same = await command(true)
         XCTAssertTrue(same.complete, same.text)
@@ -117,6 +125,7 @@ final class NativeCLISetDurableDiskWritesTests: XCTestCase {
             NativeCLI.run(arguments: ["set-durable-disk-writes", id, "--durable-disk-writes", "off", "--library", root.path])
         }.value
         XCTAssertEqual(exit, 0)
+        try checkNextBoot(false)
         XCTAssertFalse(session.config.durableDiskWrites)
         XCTAssertTrue(model.hvfRuntimeDetailSession(for: saved) === session)
         XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: root, id: id), saved)

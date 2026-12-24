@@ -151,14 +151,15 @@ class NativeCommandTests(unittest.TestCase):
         literal = vmctl.parser().parse_args(["text", "--json", "work", "--", "--stdin"])
         self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
 
-    def test_network_selection_is_explicit_and_never_replayed(self):
-        args = ["set-network", "개발-vm", "--network", "off", "--json"]
-        with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
-            self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
-            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
-                vmctl.main([*args, "--network", "on"])
-            self.assertEqual(raised.exception.code, 2)
-            run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
+    def test_toggle_selection_is_explicit_and_never_replayed(self):
+        for name in ("network", "durable-disk-writes"):
+            args = ["set-" + name, "개발-vm", "--" + name, "off", "--json"]
+            with self.subTest(name=name), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
+                self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
+                with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    vmctl.main([*args, "--" + name, "on"])
+                self.assertEqual(raised.exception.code, 2)
+                run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
 
     def test_set_resources_rejects_duplicate_values_before_dispatch(self):
         args = ["set-resources", "work", "--cpus", "2", "--memory-mib", "4096"]

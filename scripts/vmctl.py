@@ -22,8 +22,9 @@ from vmctl_windows import WindowError, guest_restarted, windows
 
 
 NO_VM = ("doctor", "list")
+TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-network")
+                           "start", "pause", "resume", "suspend", "stop", "set-resources", *TOGGLES)
 
 
 def private_diagnostics(options):
@@ -587,8 +588,8 @@ def parser():
                                       description=description)
         if name not in NO_VM:
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
-        if name == "set-network":
-            command.add_argument("--network", choices=("on", "off"), required=True, action=SingleOption)
+        if name in TOGGLES:
+            command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)
         if name == "set-resources":
             command.add_argument("--cpus", required=True, type=int, action=SingleOption)
             command.add_argument("--memory-mib", required=True, type=int, action=SingleOption)
@@ -660,8 +661,8 @@ def main(argv=None):
             raise ControlError("--timeout must be between 0 and 900 seconds.")
         if options.command in NATIVE_COMMANDS:
             operands = [] if options.command in NO_VM else [options.vm]
-            if options.command == "set-network":
-                operands += ["--network", options.network]
+            if options.command in TOGGLES:
+                operands += [TOGGLES[options.command], options.toggle]
             if options.command == "set-resources":
                 operands += ["--cpus", str(options.cpus), "--memory-mib", str(options.memory_mib)]
             if options.json:
