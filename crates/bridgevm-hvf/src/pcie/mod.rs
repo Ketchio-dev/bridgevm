@@ -15,7 +15,6 @@ mod function;
 mod function_builders;
 mod msix_capability;
 pub(crate) mod snapshot;
-mod trace;
 
 pub(crate) use bar::*;
 pub use bar_routing::*;
@@ -27,4 +26,3 @@ pub use endpoint_ids::*;
 pub use endpoint_queries::*;
 pub(crate) use function::*;
 pub use msix_capability::*;
-pub(crate) use trace::*;

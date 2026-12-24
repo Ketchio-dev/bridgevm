@@ -32,13 +32,13 @@ fn host3d_blob_maps_through_shm_port_then_unmaps_before_unref() {
     let create = create_blob_req(7, VIRTIO_GPU_BLOB_MEM_HOST3D, 0, 0x1_0000, 1);
     let hdr = CtrlHdr3d::parse(&create).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&create, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &create, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
     let map = map_blob_req(7, 0x4000);
     let hdr = CtrlHdr3d::parse(&map).unwrap();
-    let response = gpu.handle(&map, hdr).unwrap();
+    let response = gpu.handle(None, &map, hdr);
     assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_MAP_INFO));
     assert_eq!(read_le_u32(&response, 24), Some(0x3));
     assert_eq!(
@@ -49,7 +49,7 @@ fn host3d_blob_maps_through_shm_port_then_unmaps_before_unref() {
     let unmap = unmap_blob_req(7);
     let hdr = CtrlHdr3d::parse(&unmap).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&unmap, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &unmap, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
     assert_eq!(port.lock().unwrap().unmaps, vec![(0x4000, 0x1_0000)]);
@@ -59,7 +59,7 @@ fn host3d_blob_maps_through_shm_port_then_unmaps_before_unref() {
 }
 
 #[test]
-fn unmap_blob_rejects_classify_destroyed_and_unknown_resources() {
+fn unmap_blob_rejects_destroyed_and_unknown_resources() {
     let backend = Arc::new(Mutex::new(MockBackend::new_venus()));
     let port = Arc::new(Mutex::new(MockMapPort::default()));
     let layout = Layout::from_size_align(0x1_0000, GpuShmPageSize::KiB16.bytes()).unwrap();
@@ -84,13 +84,13 @@ fn unmap_blob_rejects_classify_destroyed_and_unknown_resources() {
         let create = create_blob_req(resource_id, VIRTIO_GPU_BLOB_MEM_HOST3D, 0, 0x1_0000, 1);
         let hdr = CtrlHdr3d::parse(&create).unwrap();
         assert_eq!(
-            read_le_u32(&gpu.handle(&create, hdr).unwrap(), 0),
+            read_le_u32(&gpu.handle(None, &create, hdr), 0),
             Some(VIRTIO_GPU_RESP_OK_NODATA)
         );
         let map = map_blob_req(resource_id, offset);
         let hdr = CtrlHdr3d::parse(&map).unwrap();
         assert_eq!(
-            read_le_u32(&gpu.handle(&map, hdr).unwrap(), 0),
+            read_le_u32(&gpu.handle(None, &map, hdr), 0),
             Some(VIRTIO_GPU_RESP_OK_MAP_INFO)
         );
     }
@@ -100,57 +100,19 @@ fn unmap_blob_rejects_classify_destroyed_and_unknown_resources() {
     let unmap = unmap_blob_req(8);
     let hdr = CtrlHdr3d::parse(&unmap).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&unmap, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &unmap, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
     gpu.unref_resource(8);
 
-    for (resource_id, expected) in [
-        (7u32, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER),
-        (8, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER),
-        (99, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER),
-    ] {
+    for resource_id in [7, 8, 99] {
         let unmap = unmap_blob_req(resource_id);
         let hdr = CtrlHdr3d::parse(&unmap).unwrap();
         assert_eq!(
-            read_le_u32(&gpu.handle(&unmap, hdr).unwrap(), 0),
-            Some(expected)
+            read_le_u32(&gpu.handle(None, &unmap, hdr), 0),
+            Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
         );
     }
-    let counts = gpu.unmap_blob_reject_counts();
-    assert_eq!(counts.destroyed_while_mapped, 1);
-    assert_eq!(counts.destroyed_after_unmap, 1);
-    assert_eq!(counts.never_created, 1);
-    assert_eq!(counts.short_request, 0);
-    assert_eq!(counts.total(), 3);
-
-    // Recreating an id starts a new lifecycle: the stale destroyed
-    // classification must not survive into the reused id.
-    backend.lock().unwrap().mapped.insert(
-        7,
-        MappedBlob {
-            host_ptr: ptr_a,
-            size: 0x1_0000,
-            map_info: 0x13,
-        },
-    );
-    let create = create_blob_req(7, VIRTIO_GPU_BLOB_MEM_HOST3D, 0, 0x1_0000, 1);
-    let hdr = CtrlHdr3d::parse(&create).unwrap();
-    assert_eq!(
-        read_le_u32(&gpu.handle(&create, hdr).unwrap(), 0),
-        Some(VIRTIO_GPU_RESP_OK_NODATA)
-    );
-    gpu.unref_resource(7);
-    let unmap = unmap_blob_req(7);
-    let hdr = CtrlHdr3d::parse(&unmap).unwrap();
-    assert_eq!(
-        read_le_u32(&gpu.handle(&unmap, hdr).unwrap(), 0),
-        Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
-    );
-    let counts = gpu.unmap_blob_reject_counts();
-    assert_eq!(counts.destroyed_while_mapped, 1);
-    assert_eq!(counts.destroyed_after_unmap, 2);
-    assert_eq!(counts.total(), 4);
 }
 
 #[test]
@@ -161,14 +123,14 @@ fn host3d_blob_map_rejects_zero_shm_window_without_shm_port() {
     let create = create_blob_req(7, VIRTIO_GPU_BLOB_MEM_HOST3D, 0, 0x4000, 1);
     let hdr = CtrlHdr3d::parse(&create).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&create, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &create, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
     let map = map_blob_req(7, 0);
     let hdr = CtrlHdr3d::parse(&map).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&map, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &map, hdr), 0),
         Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
     );
     assert!(backend.lock().unwrap().unmapped.is_empty());
@@ -178,29 +140,9 @@ fn host3d_blob_map_rejects_zero_shm_window_without_shm_port() {
     info.extend_from_slice(&0u32.to_le_bytes());
     let hdr = CtrlHdr3d::parse(&info).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&info, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &info, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_CAPSET_INFO)
     );
-}
-
-#[test]
-fn get_capset_uses_backend_capset_into_without_cloning_capset_vec() {
-    let backend = Arc::new(Mutex::new(MockBackend::new_venus()));
-    let mut gpu = VirtioGpu3d::with_backend(Box::new(backend.clone()));
-    let mut get = ctrl_req(VIRTIO_GPU_CMD_GET_CAPSET, 0);
-    get.extend_from_slice(&4u32.to_le_bytes());
-    get.extend_from_slice(&1u32.to_le_bytes());
-    let hdr = CtrlHdr3d::parse(&get).unwrap();
-
-    let mut out = Vec::with_capacity(24 + 160);
-    let response_ptr = out.as_ptr();
-    assert!(gpu.handle_with_mem_into(None, &get, hdr, &mut out));
-
-    assert_eq!(out.len(), 24 + 160);
-    assert_eq!(read_le_u32(&out, 0), Some(VIRTIO_GPU_RESP_OK_CAPSET));
-    assert_eq!(read_le_u32(&out, 24), Some(1));
-    assert_eq!(out.as_ptr(), response_ptr);
-    assert_eq!(backend.lock().unwrap().capset_calls, 0);
 }
 
 #[test]
@@ -212,64 +154,12 @@ fn invalid_capset_returns_one_header_instead_of_appending_it_to_ok_response() {
     get.extend_from_slice(&1u32.to_le_bytes());
     let hdr = CtrlHdr3d::parse(&get).unwrap();
 
-    let response = gpu.handle(&get, hdr).unwrap();
+    let response = gpu.handle(None, &get, hdr);
     assert_eq!(response.len(), 24);
     assert_eq!(
         read_le_u32(&response, 0),
         Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
     );
-}
-
-#[test]
-fn drain_completed_fences_into_reuses_caller_storage_and_counts() {
-    let backend = Arc::new(Mutex::new(MockBackend::new_venus()));
-    let mut gpu = VirtioGpu3d::with_backend(Box::new(backend.clone()));
-    let sentinel = CompletedFence {
-        ctx_id: 99,
-        ring_idx: 0,
-        fence_id: 1,
-    };
-    let completed = [
-        CompletedFence {
-            ctx_id: 1,
-            ring_idx: 2,
-            fence_id: 3,
-        },
-        CompletedFence {
-            ctx_id: 4,
-            ring_idx: 5,
-            fence_id: 6,
-        },
-    ];
-    backend.lock().unwrap().completed.extend(completed);
-
-    let mut out = Vec::with_capacity(4);
-    out.push(sentinel);
-    let out_ptr = out.as_ptr();
-    let out_capacity = out.capacity();
-
-    gpu.drain_completed_fences_into(&mut out);
-
-    assert_eq!(out.as_ptr(), out_ptr);
-    assert_eq!(out.capacity(), out_capacity);
-    assert_eq!(out, vec![sentinel, completed[0], completed[1]]);
-    assert_eq!(gpu.stats(0).fences_completed, 2);
-    assert!(backend.lock().unwrap().completed.is_empty());
-    assert_eq!(backend.lock().unwrap().fence_polls, 1);
-    assert_eq!(backend.lock().unwrap().fence_after_queue_polls, 0);
-
-    gpu.drain_completed_fences_after_queue_into(&mut out);
-    assert_eq!(backend.lock().unwrap().fence_polls, 1);
-    assert_eq!(backend.lock().unwrap().fence_after_queue_polls, 1);
-
-    let wrapper_fence = CompletedFence {
-        ctx_id: 7,
-        ring_idx: 8,
-        fence_id: 9,
-    };
-    backend.lock().unwrap().completed.push(wrapper_fence);
-    assert_eq!(gpu.drain_completed_fences(), vec![wrapper_fence]);
-    assert_eq!(gpu.stats(0).fences_completed, 3);
 }
 
 #[test]
@@ -280,21 +170,21 @@ fn ctx_attach_detach_blob_resource_without_live_context_forwards_to_backend() {
     let create = create_blob_req(11, VIRTIO_GPU_BLOB_MEM_HOST3D, 44, 0x4000, 9);
     let hdr = CtrlHdr3d::parse(&create).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&create, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &create, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
     let attach = ctx_resource_req(VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE, 27, 11);
     let hdr = CtrlHdr3d::parse(&attach).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&attach, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &attach, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
     let detach = ctx_resource_req(VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE, 27, 11);
     let hdr = CtrlHdr3d::parse(&detach).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&detach, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &detach, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
@@ -311,7 +201,7 @@ fn ctx_attach_unknown_resource_errors_without_forwarding() {
     let attach = ctx_resource_req(VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE, 27, 99);
     let hdr = CtrlHdr3d::parse(&attach).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&attach, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &attach, hdr), 0),
         Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
     );
 
@@ -327,7 +217,7 @@ fn ctx_attach_registered_2d_resource_forwards_to_backend() {
     let attach = ctx_resource_req(VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE, 31, 5);
     let hdr = CtrlHdr3d::parse(&attach).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&attach, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &attach, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
@@ -360,7 +250,7 @@ fn guest_blob_create_forwards_resolved_iovecs_to_backend() {
     let hdr = CtrlHdr3d::parse(&create).unwrap();
 
     assert_eq!(
-        read_le_u32(&gpu.handle_with_mem(Some(&mem), &create, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(Some(&mem), &create, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
@@ -370,55 +260,6 @@ fn guest_blob_create_forwards_resolved_iovecs_to_backend() {
         vec![(19, VIRTIO_GPU_BLOB_MEM_GUEST, 77, 0x3000)]
     );
     assert_eq!(backend.blob_iovecs, vec![(19, 2, 0x3000)]);
-}
-
-#[test]
-fn guest_blob_create_reuses_host_iovec_scratch() {
-    let backend = Arc::new(Mutex::new(MockBackend::new_venus()));
-    let mut gpu = VirtioGpu3d::with_backend(Box::new(backend.clone()));
-    let mem = TestMem::new(0x8000_0000, 0x20_000);
-    let entries = [
-        BlobMemEntry {
-            addr: 0x8000_1000,
-            len: 0x1000,
-        },
-        BlobMemEntry {
-            addr: 0x8000_4000,
-            len: 0x2000,
-        },
-    ];
-
-    let mut previous_scratch = None;
-    for resource_id in [29, 30] {
-        let create = create_blob_req_with_entries(
-            resource_id,
-            VIRTIO_GPU_BLOB_MEM_GUEST,
-            77,
-            0x3000,
-            3,
-            &entries,
-        );
-        let hdr = CtrlHdr3d::parse(&create).unwrap();
-        assert_eq!(
-            read_le_u32(&gpu.handle_with_mem(Some(&mem), &create, hdr).unwrap(), 0),
-            Some(VIRTIO_GPU_RESP_OK_NODATA)
-        );
-        assert!(gpu.host_iovecs_scratch.is_empty());
-        let scratch = (
-            gpu.host_iovecs_scratch.as_ptr() as usize,
-            gpu.host_iovecs_scratch.capacity(),
-        );
-        assert!(scratch.1 >= entries.len());
-        if let Some(previous) = previous_scratch {
-            assert_eq!(scratch, previous);
-        }
-        previous_scratch = Some(scratch);
-    }
-
-    assert_eq!(
-        backend.lock().unwrap().blob_iovecs,
-        vec![(29, 2, 0x3000), (30, 2, 0x3000)]
-    );
 }
 
 #[test]
@@ -458,7 +299,7 @@ fn legacy_virgl_resource_backing_and_bidirectional_transfers_reach_backend() {
         create.extend_from_slice(&field.to_le_bytes());
     }
     let hdr = CtrlHdr3d::parse(&create).unwrap();
-    let response = gpu.handle(&create, hdr).unwrap();
+    let response = gpu.handle(None, &create, hdr);
     assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
     assert!(gpu.is_3d_resource(41));
 
@@ -490,7 +331,7 @@ fn legacy_virgl_resource_backing_and_bidirectional_transfers_reach_backend() {
             transfer.extend_from_slice(&field.to_le_bytes());
         }
         let hdr = CtrlHdr3d::parse(&transfer).unwrap();
-        let response = gpu.handle(&transfer, hdr).unwrap();
+        let response = gpu.handle(None, &transfer, hdr);
         assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
         assert_eq!(
             backend.lock().unwrap().transfers_3d.last().unwrap().1,
@@ -519,7 +360,7 @@ fn empty_context_zero_submit_is_an_immediate_noop() {
     submit.extend_from_slice(&0u32.to_le_bytes());
     submit.extend_from_slice(&0u32.to_le_bytes());
     let hdr = CtrlHdr3d::parse(&submit).unwrap();
-    let response = gpu.handle(&submit, hdr).unwrap();
+    let response = gpu.handle(None, &submit, hdr);
     assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
     assert!(backend.lock().unwrap().submits.is_empty());
 }
@@ -534,7 +375,7 @@ fn pre_context_wddm_copy_region_updates_scattered_local_scanout_backing() {
         let create = local_scanout_create_req(resource_id, 4, 3);
         let hdr = CtrlHdr3d::parse(&create).unwrap();
         assert_eq!(
-            read_le_u32(&gpu.handle(&create, hdr).unwrap(), 0),
+            read_le_u32(&gpu.handle(None, &create, hdr), 0),
             Some(VIRTIO_GPU_RESP_OK_NODATA)
         );
     }
@@ -569,7 +410,7 @@ fn pre_context_wddm_copy_region_updates_scattered_local_scanout_backing() {
     let submit = resource_copy_submit_req(4, 1, 0, 0, 2, 1, 1, 2, 2);
     let hdr = CtrlHdr3d::parse(&submit).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle_with_mem(Some(&mem), &submit, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(Some(&mem), &submit, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
@@ -602,7 +443,7 @@ fn pre_context_non_copy_submit_remains_rejected() {
     submit.extend_from_slice(&0x1234_5678u32.to_le_bytes());
     let hdr = CtrlHdr3d::parse(&submit).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle_with_mem(Some(&mem), &submit, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(Some(&mem), &submit, hdr), 0),
         Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
     );
     assert_eq!(gpu.local_copy_submits, 0);

@@ -1,9 +1,9 @@
 //! The virtio-console control protocol: encoding, control-TX handling, port open/name.
 
 pub(crate) use super::control_message::*;
-use super::queue_pending::pending_entries;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use crate::virtio_queue::pending_entries;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Control {

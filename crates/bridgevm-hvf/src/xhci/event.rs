@@ -1,7 +1,8 @@
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
-    trace::{self, EventPostStateTrace, EventPostTrace, EventRingTrace},
+    trace::xhci_trace,
+    trb::{trb_type, COMPLETION_CODE_SUCCESS, TRB_CYCLE, TRB_SIZE, TRB_TYPE_TRANSFER_EVENT},
     XhciController, USB_CMD_RS, USB_STS_HCH,
 };
 
@@ -16,14 +17,7 @@ const ERDP_EHB: u32 = 1 << 3;
 pub(super) const IMAN_INTERRUPT_ENABLE: u32 = 1 << 1;
 const PORT_STATUS_CHANGE_EVENT_PORT_ID: u64 = 1 << 24;
 const TRB_TYPE_PORT_STATUS_CHANGE_EVENT: u32 = 34;
-const COMPLETION_CODE_SUCCESS: u32 = 1;
-const TRB_TYPE_TRANSFER_EVENT: u32 = 32;
-const TRB_TYPE_COMMAND_COMPLETION_EVENT: u32 = 33;
-const TRB_TYPE_SHIFT: u32 = 10;
-const TRB_TYPE_MASK: u32 = 0x3f;
-const TRB_SIZE: usize = 16;
-const TRB_SIZE_BYTES: u64 = 16;
-const TRB_CYCLE: u32 = 1;
+pub(super) const TRB_TYPE_COMMAND_COMPLETION_EVENT: u32 = 33;
 const EVENT_RING_PROGRAMMING_START: u64 = 0x1028;
 const EVENT_RING_PROGRAMMING_END: u64 = 0x1038;
 const ERSTBA_LOW: u64 = 0x1030;
@@ -92,26 +86,12 @@ impl XhciController {
         }
     }
 
-    pub(super) fn interrupt_pending_and_enabled(&self) -> bool {
-        self.pending_enabled_interrupter_bits != 0
-    }
-
-    pub(super) fn pending_enabled_interrupter_bits(&self) -> u32 {
-        self.pending_enabled_interrupter_bits
-    }
-
     pub(super) fn set_interrupter_pending(&mut self, index: usize) {
-        if index >= XHCI_INTERRUPTER_COUNT {
-            return;
-        }
         self.interrupters[index].iman |= IMAN_INTERRUPT_PENDING;
         self.refresh_interrupter_pending_bits(index);
     }
 
     pub(super) fn clear_interrupter_pending(&mut self, index: usize) {
-        if index >= XHCI_INTERRUPTER_COUNT {
-            return;
-        }
         self.interrupters[index].iman &= !IMAN_INTERRUPT_PENDING;
         self.refresh_interrupter_pending_bits(index);
     }
@@ -125,9 +105,7 @@ impl XhciController {
     }
 
     fn refresh_interrupter_pending_bits(&mut self, index: usize) {
-        let Some(bit) = interrupter_bit(index) else {
-            return;
-        };
+        let bit = 1 << index;
         let iman = self.interrupters[index].iman;
         if iman & IMAN_INTERRUPT_PENDING != 0 {
             self.pending_interrupter_bits |= bit;
@@ -189,22 +167,10 @@ impl XhciController {
             (self.interrupters[index].erdp & !0xffff_ffff) | u64::from(value & !ERDP_EHB);
         self.record_erdp_update(next_erdp);
         if value & ERDP_EHB != 0 {
-            self.event_lifecycle_stats.erdp_ehb_consumed = self
-                .event_lifecycle_stats
-                .erdp_ehb_consumed
-                .saturating_add(1);
+            self.event_lifecycle_stats.erdp_ehb_consumed += 1;
             self.interrupters[index].event_handler_busy = false;
             self.clear_interrupter_pending(index);
-            trace::erdp_ehb_consumed(
-                next_erdp,
-                index,
-                EventPostStateTrace {
-                    event_handler_busy: self.interrupters[index].event_handler_busy,
-                    iman_interrupt_pending: self.interrupters[index].iman & IMAN_INTERRUPT_PENDING
-                        != 0,
-                    usb_sts_eint: self.usb_status() & USB_STS_EINT != 0,
-                },
-            );
+            xhci_trace!("ERDP EHB consumed erdp{index}={next_erdp:#x}");
         }
         self.interrupters[index].erdp = next_erdp;
     }
@@ -246,72 +212,34 @@ impl XhciController {
         } else {
             PRIMARY_INTERRUPTER
         };
-        self.record_event_post_attempt();
+        self.event_lifecycle_stats.event_post_attempts += 1;
         let interrupter = self.interrupters[index];
-        if interrupter.erstsz == 0 {
-            trace::event_post_reject("erst_size_zero");
-            self.record_event_post_failure();
+        let mut erst = [0u8; 16];
+        if interrupter.erstsz == 0 || !mem.read_into(interrupter.erstba, &mut erst) {
+            xhci_trace!("event not posted, no segment table: {interrupter:x?}");
+            self.event_lifecycle_stats.event_post_failures += 1;
             return false;
         }
-        let mut raw_erst = [0u8; 16];
-        if !mem.read_into(interrupter.erstba, &mut raw_erst) {
-            trace::event_post_reject_with_gpa("erst_read_failed", interrupter.erstba);
-            self.record_event_post_failure();
-            return false;
-        }
-        let Some(segment_base) = read_u64(&raw_erst, 0) else {
-            trace::event_post_reject_with_gpa(
-                "erst_segment_base_decode_failed",
-                interrupter.erstba,
+        let erst = u128::from_le_bytes(erst);
+        let (segment_base, segment_trbs) = (erst as u64, (erst >> 64) as u32);
+        let enqueue_offset = u64::from(interrupter.event_enqueue) * TRB_SIZE;
+        let Some(event_gpa) = segment_base
+            .checked_add(enqueue_offset)
+            .filter(|_| segment_base != 0 && interrupter.event_enqueue < segment_trbs)
+        else {
+            xhci_trace!(
+                "event not posted, segment {segment_base:#x}+{segment_trbs}: {interrupter:x?}"
             );
-            self.record_event_post_failure();
+            self.event_lifecycle_stats.event_post_failures += 1;
             return false;
         };
-        let Some(segment_trbs) = read_u32(&raw_erst, 8) else {
-            trace::event_post_reject_with_gpa(
-                "erst_segment_size_decode_failed",
-                interrupter.erstba,
-            );
-            self.record_event_post_failure();
-            return false;
-        };
-        let enqueue_offset = u64::from(interrupter.event_enqueue) * TRB_SIZE_BYTES;
-        let Some(event_gpa) = segment_base.checked_add(enqueue_offset).filter(|_| {
-            segment_base != 0 && segment_trbs != 0 && interrupter.event_enqueue < segment_trbs
-        }) else {
-            trace::event_post_reject_with_ring(
-                "invalid_event_segment",
-                EventRingTrace {
-                    segment_base,
-                    segment_trbs,
-                    enqueue: interrupter.event_enqueue,
-                    cycle: interrupter.event_cycle,
-                    interrupter: index,
-                },
-            );
-            self.record_event_post_failure();
-            return false;
-        };
-        let cycle = if interrupter.event_cycle {
-            TRB_CYCLE
-        } else {
-            0
-        };
-        let control = control_without_cycle | cycle;
-        let trace = EventPostTrace {
-            ring: EventRingTrace {
-                segment_base,
-                segment_trbs,
-                enqueue: interrupter.event_enqueue,
-                cycle: interrupter.event_cycle,
-                interrupter: index,
-            },
-            parameter,
-            status,
-            control,
-            event_gpa,
-        };
-        let mut event = [0u8; TRB_SIZE];
+        let control = control_without_cycle
+            | if interrupter.event_cycle {
+                TRB_CYCLE
+            } else {
+                0
+            };
+        let mut event = [0u8; TRB_SIZE as usize];
         event[0..8].copy_from_slice(&parameter.to_le_bytes());
         event[8..12].copy_from_slice(&status.to_le_bytes());
         event[12..16].copy_from_slice(&control.to_le_bytes());
@@ -324,8 +252,8 @@ impl XhciController {
             mem.write_bytes(event_gpa + 12, &event[12..])
         };
         if !stored {
-            trace::event_post_reject_with_event("event_write_failed", trace);
-            self.record_event_post_failure();
+            xhci_trace!("event not posted, write to {event_gpa:#x} failed");
+            self.event_lifecycle_stats.event_post_failures += 1;
             return false;
         }
         let interrupter = &mut self.interrupters[index];
@@ -336,15 +264,21 @@ impl XhciController {
         }
         interrupter.event_handler_busy = true;
         self.set_interrupter_pending(index);
-        self.record_event_post_success(trace);
-        trace::event_post_success(
-            trace,
-            EventPostStateTrace {
-                event_handler_busy: self.interrupters[index].event_handler_busy,
-                iman_interrupt_pending: self.interrupters[index].iman & IMAN_INTERRUPT_PENDING != 0,
-                usb_sts_eint: self.usb_status() & USB_STS_EINT != 0,
-            },
+        xhci_trace!(
+            "event interrupter={index} gpa={event_gpa:#x} parameter={parameter:#x} status={status:#010x} control={control:#010x}"
         );
+        let stats = &mut self.event_lifecycle_stats;
+        stats.event_post_successes += 1;
+        match trb_type(control) {
+            TRB_TYPE_TRANSFER_EVENT => stats.transfer_event_posts += 1,
+            TRB_TYPE_COMMAND_COMPLETION_EVENT => stats.command_completion_event_posts += 1,
+            _ => stats.port_status_change_event_posts += 1,
+        }
+        stats.last_event_interrupter = index;
+        stats.last_event_gpa = event_gpa;
+        stats.last_event_parameter = parameter;
+        stats.last_event_status = status;
+        stats.last_event_control = control;
         true
     }
 
@@ -353,75 +287,7 @@ impl XhciController {
     }
 
     fn record_erdp_update(&mut self, erdp: u64) {
-        self.event_lifecycle_stats.erdp_updates =
-            self.event_lifecycle_stats.erdp_updates.saturating_add(1);
+        self.event_lifecycle_stats.erdp_updates += 1;
         self.event_lifecycle_stats.last_erdp = erdp;
     }
-
-    fn record_event_post_attempt(&mut self) {
-        self.event_lifecycle_stats.event_post_attempts = self
-            .event_lifecycle_stats
-            .event_post_attempts
-            .saturating_add(1);
-    }
-
-    fn record_event_post_failure(&mut self) {
-        self.event_lifecycle_stats.event_post_failures = self
-            .event_lifecycle_stats
-            .event_post_failures
-            .saturating_add(1);
-    }
-
-    fn record_event_post_success(&mut self, trace: EventPostTrace) {
-        self.event_lifecycle_stats.event_post_successes = self
-            .event_lifecycle_stats
-            .event_post_successes
-            .saturating_add(1);
-        match event_type(trace.control) {
-            TRB_TYPE_TRANSFER_EVENT => {
-                self.event_lifecycle_stats.transfer_event_posts = self
-                    .event_lifecycle_stats
-                    .transfer_event_posts
-                    .saturating_add(1);
-            }
-            TRB_TYPE_COMMAND_COMPLETION_EVENT => {
-                self.event_lifecycle_stats.command_completion_event_posts = self
-                    .event_lifecycle_stats
-                    .command_completion_event_posts
-                    .saturating_add(1);
-            }
-            TRB_TYPE_PORT_STATUS_CHANGE_EVENT => {
-                self.event_lifecycle_stats.port_status_change_event_posts = self
-                    .event_lifecycle_stats
-                    .port_status_change_event_posts
-                    .saturating_add(1);
-            }
-            _ => {}
-        }
-        self.event_lifecycle_stats.last_event_interrupter = trace.ring.interrupter;
-        self.event_lifecycle_stats.last_event_gpa = trace.event_gpa;
-        self.event_lifecycle_stats.last_event_parameter = trace.parameter;
-        self.event_lifecycle_stats.last_event_status = trace.status;
-        self.event_lifecycle_stats.last_event_control = trace.control;
-    }
-}
-
-fn event_type(control: u32) -> u32 {
-    (control >> TRB_TYPE_SHIFT) & TRB_TYPE_MASK
-}
-
-fn interrupter_bit(index: usize) -> Option<u32> {
-    (index < u32::BITS as usize).then(|| 1u32 << index)
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let raw = bytes.get(offset..offset + 4)?;
-    let array: [u8; 4] = raw.try_into().ok()?;
-    Some(u32::from_le_bytes(array))
-}
-
-fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    let raw = bytes.get(offset..offset + 8)?;
-    let array: [u8; 8] = raw.try_into().ok()?;
-    Some(u64::from_le_bytes(array))
 }

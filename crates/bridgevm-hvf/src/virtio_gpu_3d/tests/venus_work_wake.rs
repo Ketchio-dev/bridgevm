@@ -15,7 +15,7 @@ fn renderer_accepted_venus_payload_arms_the_wake_until_reset() {
     context[28..32].copy_from_slice(&VIRTIO_GPU_CAPSET_VENUS.to_le_bytes());
     let hdr = CtrlHdr3d::parse(&context).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&context, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &context, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
     assert!(wake.remaining(start).is_none());
@@ -27,14 +27,14 @@ fn renderer_accepted_venus_payload_arms_the_wake_until_reset() {
     let hdr = CtrlHdr3d::parse(&submit).unwrap();
     backend.lock().unwrap().submit_result = Some(Submit3dResult::rejected(-1));
     assert_eq!(
-        read_le_u32(&gpu.handle(&submit, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &submit, hdr), 0),
         Some(VIRTIO_GPU_RESP_ERR_UNSPEC)
     );
     assert!(wake.remaining(start).is_none());
 
     backend.lock().unwrap().submit_result = None;
     assert_eq!(
-        read_le_u32(&gpu.handle(&submit, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &submit, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
     assert!(wake.remaining(start).is_some());
@@ -63,7 +63,7 @@ fn neptune_work_arms_the_wake_and_virgl_work_does_not() {
         for request in [&context, &submit] {
             let hdr = CtrlHdr3d::parse(request).unwrap();
             assert_eq!(
-                read_le_u32(&gpu.handle(request, hdr).unwrap(), 0),
+                read_le_u32(&gpu.handle(None, request, hdr), 0),
                 Some(VIRTIO_GPU_RESP_OK_NODATA)
             );
         }

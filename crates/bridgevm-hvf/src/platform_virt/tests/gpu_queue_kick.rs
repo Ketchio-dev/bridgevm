@@ -3,7 +3,7 @@
 //! decodes BAR4 there, and no other write counts as a kick.
 
 use super::super::*;
-use super::helpers::{pcie_cfg_gpa, platform_with_devices};
+use super::helpers::{cfg_gpa, platform_with_devices};
 use crate::machine;
 use crate::pcie;
 use crate::virtio_gpu::{VirtioGpuQueueWake, VirtioPciGpu};
@@ -17,7 +17,7 @@ const NOTIFY: u64 = 0x3000;
 fn cfg_write(platform: &mut VirtPlatform, mem: &mut FlatGuestRam, reg: u16, size: u8, value: u64) {
     let (_, device, function) = pcie::VIRTIO_GPU_BDF;
     let op = MmioOp::Write { size, value };
-    let at = pcie_cfg_gpa(device, function, reg);
+    let at = cfg_gpa((0, device, function), reg);
     assert_eq!(platform.on_mmio(at, op, mem), MmioOutcome::WriteAck);
 }
 

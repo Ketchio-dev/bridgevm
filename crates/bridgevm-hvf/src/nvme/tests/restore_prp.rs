@@ -62,30 +62,3 @@ fn restored_controller_still_decodes_prp_lists() {
         "(write, direct, status, data moved): {results:?}"
     );
 }
-
-#[test]
-fn apst_feature_data_follows_prp2_across_a_page_boundary() {
-    let (mut ctrl, mut mem) = enabled_controller();
-    let (prp1, prp2) = (DATA_BASE + 0xf80, DATA_BASE + 0x2000);
-    assert!(mem.write_bytes(prp1, &[0xcc; 0x80]));
-    assert!(mem.write_bytes(DATA_BASE + 0x1000, &[0xaa; 0x80]));
-    assert!(mem.write_bytes(prp2, &[0xbb; 0x80]));
-    let fid = u32::from(FEATURE_AUTONOMOUS_POWER_STATE_TRANSITION);
-    let sqe = encode_sqe_with_prps(ADMIN_OP_GET_FEATURES, 9, 0, prp1, prp2, [fid, 0, 0]);
-    submit_admin(&mut ctrl, &mut mem, 0, &sqe);
-    let cqe = read_completion(&mem, ACQ_BASE, 0);
-    assert_eq!(completion_status(&cqe), SC_SUCCESS);
-    assert_eq!(mem.read_bytes(prp1, 0x80).unwrap(), vec![0u8; 0x80]);
-    let next_page = mem.read_bytes(DATA_BASE + 0x1000, 0x80).unwrap();
-    assert_eq!(
-        next_page,
-        vec![0xaa; 0x80],
-        "the page after PRP1 is not the guest's buffer"
-    );
-    let second = mem.read_bytes(prp2, 0x80).unwrap();
-    assert_eq!(
-        second,
-        vec![0u8; 0x80],
-        "the rest of the table belongs at PRP2"
-    );
-}

@@ -1,7 +1,7 @@
 //! CORB memory-error masking through guest PCI configuration and BAR accesses.
 
 use super::super::*;
-use super::helpers::{pcie_cfg_gpa, platform_with_devices};
+use super::helpers::{cfg_gpa, platform_with_devices};
 use crate::fwcfg::GuestMemoryMut;
 use crate::hda::*;
 use crate::machine;
@@ -49,11 +49,7 @@ impl Fixture {
             (msi + 12, 2, u64::from(MESSAGE_DATA)),
             (msi + 2, 2, 1),
         ] {
-            fixture.write_at(
-                pcie_cfg_gpa(pcie::HDA_BDF.1, pcie::HDA_BDF.2, reg),
-                size,
-                value,
-            );
+            fixture.write_at(cfg_gpa(pcie::HDA_BDF, reg), size, value);
         }
         assert!(fixture.mem.write_bytes(RIRB, &[0xa5; 256 * 8]));
         fixture

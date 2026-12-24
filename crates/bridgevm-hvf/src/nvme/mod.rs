@@ -2,8 +2,6 @@
 //! BAR registers, queues, admin command families, the I/O data path,
 //! namespaces and their backing store, and diagnostics.
 mod admin;
-mod admin_data;
-mod completion_capacity;
 mod configuration;
 mod controller;
 mod dataset_management;
@@ -12,14 +10,12 @@ mod disk;
 mod disk_full;
 mod doorbell;
 mod features;
-mod features_apst;
-mod features_get;
 mod flush_mode;
 mod flush_worker;
 mod identify;
-mod identify_command;
 mod interrupts;
 mod io;
+mod io_queues;
 mod io_worker;
 mod io_write;
 mod iso_volume;
@@ -29,12 +25,8 @@ mod protocol;
 mod prp;
 mod punch_order;
 mod queue;
-mod queue_create;
-mod queue_geometry;
-mod queue_lifecycle;
 mod registers;
 mod snapshot;
-mod stream;
 mod trace;
 mod unlocked_io;
 

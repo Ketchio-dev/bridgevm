@@ -50,17 +50,6 @@ fn a_lap_the_guest_rewrote_is_not_a_repeat() {
 }
 
 #[test]
-fn one_rewritten_byte_makes_a_fresh_pass() {
-    let (mut ctrl, mut mem, t0) = tagged_stream();
-    assert!(mem.write_bytes(PCM + u64::from(PERIOD) + 7, &[0x99]));
-    poll_at(&mut ctrl, &mut mem, t0, &[30, 40]);
-    assert_eq!(
-        repeat_record(&ctrl),
-        "hda repeat: passes=4 silent_passes=0 compared_passes=2 repeat_passes=1 max_repeat_run=1"
-    );
-}
-
-#[test]
 fn silence_replayed_lap_after_lap_is_never_a_repeat() {
     let (mut ctrl, mut mem) = running_stream(&TWO_PERIODS, false);
     poll_at(

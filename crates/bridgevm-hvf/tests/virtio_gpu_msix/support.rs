@@ -1,9 +1,10 @@
+use bridgevm_hvf::platform_virt::{MmioOp, MmioOutcome};
 use bridgevm_hvf::{
     fwcfg::GuestMemoryMut,
     msix::MsixMessage,
     pcie::{VIRTIO_GPU_MSIX_PBA_OFFSET, VIRTIO_GPU_MSIX_TABLE_OFFSET},
     platform_virt::FlatGuestRam,
-    virtio_gpu::{VirtioGpuResult, VirtioPciGpu, VirtioPciGpuOp},
+    virtio_gpu::VirtioPciGpu,
 };
 
 pub fn message(vector: u16) -> MsixMessage {
@@ -32,17 +33,17 @@ impl Gpu {
     pub fn write(&mut self, offset: u64, size: u8, value: u64) {
         assert_eq!(
             self.dev
-                .access(offset, VirtioPciGpuOp::Write { size, value }, &mut self.mem),
-            VirtioGpuResult::WriteAck
+                .access(offset, MmioOp::Write { size, value }, &mut self.mem),
+            MmioOutcome::WriteAck
         );
     }
 
     pub fn read(&mut self, offset: u64, size: u8) -> u64 {
         match self
             .dev
-            .access(offset, VirtioPciGpuOp::Read { size }, &mut self.mem)
+            .access(offset, MmioOp::Read { size }, &mut self.mem)
         {
-            VirtioGpuResult::ReadValue(value) => value,
+            MmioOutcome::ReadValue(value) => value,
             other => panic!("register read returned {other:?}"),
         }
     }
@@ -54,14 +55,14 @@ impl Gpu {
             let message = message(vector);
             self.dev.msix_bar_access(
                 table,
-                VirtioPciGpuOp::Write {
+                MmioOp::Write {
                     size: 8,
                     value: message.address,
                 },
             );
             self.dev.msix_bar_access(
                 table + 8,
-                VirtioPciGpuOp::Write {
+                MmioOp::Write {
                     size: 4,
                     value: u64::from(message.data),
                 },
@@ -75,21 +76,21 @@ impl Gpu {
         assert_eq!(
             self.dev.msix_bar_access(
                 offset,
-                VirtioPciGpuOp::Write {
+                MmioOp::Write {
                     size: 4,
                     value: u64::from(masked)
                 }
             ),
-            VirtioGpuResult::WriteAck
+            MmioOutcome::WriteAck
         );
     }
 
     pub fn pba(&mut self) -> u64 {
         match self.dev.msix_bar_access(
             u64::from(VIRTIO_GPU_MSIX_PBA_OFFSET),
-            VirtioPciGpuOp::Read { size: 8 },
+            MmioOp::Read { size: 8 },
         ) {
-            VirtioGpuResult::ReadValue(value) => value,
+            MmioOutcome::ReadValue(value) => value,
             other => panic!("PBA read returned {other:?}"),
         }
     }

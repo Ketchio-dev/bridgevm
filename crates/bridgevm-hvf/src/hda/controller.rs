@@ -1,46 +1,7 @@
 use super::*;
 
-#[path = "capture_dma.rs"]
-mod capture_dma;
-#[path = "command_dma.rs"]
-mod command_dma;
-#[path = "controller_debug.rs"]
-mod controller_debug;
-#[path = "diagnostics.rs"]
-mod diagnostics;
-#[path = "file_pcm_sink.rs"]
-mod file_pcm_sink;
-#[path = "interrupt_sources.rs"]
-mod interrupt_sources;
-#[path = "layout.rs"]
-mod layout;
-#[path = "pcm_sink.rs"]
-mod pcm_sink;
-#[path = "pcm_source.rs"]
-mod pcm_source;
-#[path = "playback_descriptor.rs"]
-mod playback_descriptor;
-#[path = "playback_dma.rs"]
-mod playback_dma;
-#[path = "playback_entry.rs"]
-mod playback_entry;
-#[path = "repeat_detector.rs"]
-mod repeat_detector;
-#[path = "stream_activity.rs"]
-mod stream_activity;
-#[path = "stream_control.rs"]
-mod stream_control;
-#[path = "stream_lifecycle.rs"]
-mod stream_lifecycle;
-#[path = "stream_run_trace.rs"]
-mod stream_run_trace;
 use diagnostics::HdaDiagnostics;
-pub use diagnostics::HdaHostRecords;
-pub use file_pcm_sink::FilePcmSink;
-pub use pcm_sink::HdaPcmSink;
-pub use pcm_source::HdaPcmSource;
 use std::sync::Arc;
-pub use stream_activity::HdaStreamActivity;
 
 use std::{
     path::Path,
@@ -118,6 +79,7 @@ pub const INTCTL_PLAYBACK_STREAM: u32 = 1 << 1;
 pub(crate) const INTSTS_GIS: u32 = 1 << 31;
 pub(crate) const INTSTS_CIS: u32 = 1 << 30;
 pub(crate) const CORBCTL_RUN: u8 = 1 << 1;
+pub(crate) const CORBCTL_CMEIE: u8 = 1;
 pub(crate) const CORBSTS_CMEI: u8 = 1;
 pub(crate) const RIRBCTL_RINTCTL: u8 = 1;
 pub(crate) const RIRBCTL_DMA: u8 = 1 << 1;
@@ -278,6 +240,25 @@ pub struct HdaController {
     pub(crate) stream_activity: Arc<HdaStreamActivity>,
 }
 
+impl std::fmt::Debug for HdaController {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HdaController")
+            .field("gctl", &self.gctl)
+            .field("statests", &self.statests)
+            .field("intctl", &self.intctl)
+            .field("corb_base", &self.corb_base)
+            .field("corb_wp", &self.corb_wp)
+            .field("corb_rp", &self.corb_rp)
+            .field("rirb_base", &self.rirb_base)
+            .field("rirb_wp", &self.rirb_wp)
+            .field("stream", &self.stream)
+            .field("pcm_sink", &self.pcm_sink.is_some())
+            .field("interrupt_asserted", &self.interrupt_asserted)
+            .field("interrupt_pending", &self.interrupt_pending)
+            .finish()
+    }
+}
+
 /// Register bytes below the stream descriptors' end that MMIO writes reach.
 const REGISTER_WRITE_BYTES: usize = 0xc0;
 
@@ -297,6 +278,25 @@ impl RegisterWrite {
             }
         }
         touched.then_some(u64::from_le_bytes(raw))
+    }
+
+    /// Merge into the 64-bit address whose low half is at `offset`; its
+    /// `reserved` bits stay clear.
+    fn address(&self, offset: u64, address: &mut u64, reserved: u64) {
+        if let Some(next) = self.merge(offset, 8, *address) {
+            *address = next & !reserved;
+        }
+    }
+
+    /// The buffer registers of the stream at `base`, but for its format.
+    fn stream_buffer(&self, base: u64, stream: &mut StreamDescriptor) {
+        if let Some(next) = self.merge(base + 0x08, 4, stream.cbl) {
+            stream.cbl = next as u32;
+        }
+        if let Some(next) = self.merge(base + 0x0c, 2, stream.lvi) {
+            stream.lvi = next as u16;
+        }
+        self.address(base + 0x18, &mut stream.bdl, 0x7f);
     }
 }
 
@@ -386,6 +386,34 @@ impl HdaController {
         self.intctl & INTCTL_GIE != 0 && self.interrupt_sources() != 0
     }
 
+    pub(crate) fn interrupt_sources(&self) -> u32 {
+        let mut sources = 0;
+        let controller_pending = self.controller_interrupt_pending();
+        if controller_pending && self.intctl & INTCTL_CIE != 0 {
+            sources |= INTSTS_CIS;
+        }
+        let stream_pending = (self.stream.sts & SDSTS_BCIS != 0
+            && self.stream.ctl & SDCTL_IOCE != 0)
+            || (self.stream.sts & SDSTS_FIFOE != 0 && self.stream.ctl & SDCTL_FEIE != 0)
+            || (self.stream.sts & SDSTS_DESE != 0 && self.stream.ctl & SDCTL_DEIE != 0);
+        if stream_pending && self.intctl & INTCTL_PLAYBACK_STREAM != 0 {
+            sources |= INTCTL_PLAYBACK_STREAM;
+        }
+        if self.capture_interrupt_pending() && self.intctl & INTCTL_CAPTURE_STREAM != 0 {
+            sources |= INTCTL_CAPTURE_STREAM;
+        }
+        sources
+    }
+
+    /// Enabled controller events (HDA 1.0a sections 3.3.8-3.3.9), codec State
+    /// Changes among them.
+    pub(super) fn controller_interrupt_pending(&self) -> bool {
+        (self.statests & self.wakeen != 0)
+            || (self.rirb_sts & RIRBSTS_RINTFL != 0 && self.rirb_ctl & RIRBCTL_RINTCTL != 0)
+            || (self.rirb_sts & RIRBSTS_OIS != 0 && self.rirb_ctl & RIRBCTL_OIC != 0)
+            || (self.corb_sts & CORBSTS_CMEI != 0 && self.corb_ctl & CORBCTL_CMEIE != 0)
+    }
+
     /// Latch a message when an interrupt source rises and, when the enclosing
     /// PCI function has standard MSI enabled, emit one message using the
     /// address/data programmed in PCI config space. A source rising while
@@ -448,16 +476,10 @@ impl HdaController {
                 .map_or(0, |internal| self.read_byte(internal));
             value |= u64::from(byte_value) << (byte * 8);
         }
-        if hda_trace_enabled() {
-            println!("hda: mmio read off={offset:#x} size={size} value={value:#x}");
-        }
         value
     }
 
     pub fn mmio_write(&mut self, offset: u64, size: u8, value: u64, mem: &mut dyn GuestMemoryMut) {
-        if hda_trace_enabled() {
-            println!("hda: mmio write off={offset:#x} size={size} value={value:#x}");
-        }
         let write = self.register_write(offset, size.min(8), value);
         self.write_global_registers(&write);
         self.write_corb_registers(&write);
@@ -504,12 +526,7 @@ impl HdaController {
     }
 
     fn write_corb_registers(&mut self, write: &RegisterWrite) {
-        if let Some(next) = write.merge(REG_CORBLBASE, 4, self.corb_base as u32) {
-            self.corb_base = (self.corb_base & !0xffff_ffff) | (next as u32 as u64 & !0x7f);
-        }
-        if let Some(next) = write.merge(REG_CORBUBASE, 4, self.corb_base >> 32) {
-            self.corb_base = (self.corb_base & 0xffff_ffff) | ((next as u32 as u64) << 32);
-        }
+        write.address(REG_CORBLBASE, &mut self.corb_base, 0x7f);
         if let Some(next) = write.merge(REG_CORBWP, 2, self.corb_wp) {
             self.corb_wp = next as u16 & self.corb_pointer_mask();
         }
@@ -537,12 +554,7 @@ impl HdaController {
     }
 
     fn write_rirb_registers(&mut self, write: &RegisterWrite) {
-        if let Some(next) = write.merge(REG_RIRBLBASE, 4, self.rirb_base as u32) {
-            self.rirb_base = (self.rirb_base & !0xffff_ffff) | (next as u32 as u64 & !0x7f);
-        }
-        if let Some(next) = write.merge(REG_RIRBUBASE, 4, self.rirb_base >> 32) {
-            self.rirb_base = (self.rirb_base & 0xffff_ffff) | ((next as u32 as u64) << 32);
-        }
+        write.address(REG_RIRBLBASE, &mut self.rirb_base, 0x7f);
         if let Some(next) = write.merge(REG_RIRBWP, 2, self.rirb_wp) {
             if next & 0x8000 != 0 {
                 self.rirb_wp = 0;
@@ -583,12 +595,7 @@ impl HdaController {
     }
 
     fn write_dma_position_registers(&mut self, write: &RegisterWrite) {
-        if let Some(next) = write.merge(REG_DPLBASE, 4, self.dp_base as u32) {
-            self.dp_base = (self.dp_base & !0xffff_ffff) | (next as u32 as u64 & !0x7e);
-        }
-        if let Some(next) = write.merge(REG_DPUBASE, 4, self.dp_base >> 32) {
-            self.dp_base = (self.dp_base & 0xffff_ffff) | ((next as u32 as u64) << 32);
-        }
+        write.address(REG_DPLBASE, &mut self.dp_base, 0x7e);
     }
 
     fn write_capture_stream_registers(&mut self, write: &RegisterWrite) {
@@ -602,20 +609,9 @@ impl HdaController {
         if self.capture.ctl & SDCTL_RUN != 0 {
             return;
         }
-        if let Some(next) = write.merge(REG_CAPTURE_SD_CBL, 4, self.capture.cbl) {
-            self.capture.cbl = next as u32;
-        }
-        if let Some(next) = write.merge(REG_CAPTURE_SD_LVI, 2, self.capture.lvi) {
-            self.capture.lvi = next as u16;
-        }
+        write.stream_buffer(REG_CAPTURE_SD_CTL, &mut self.capture);
         if let Some(next) = write.merge(REG_CAPTURE_SD_FMT, 2, self.capture.fmt) {
             self.capture.fmt = next as u16 & 0x7fff;
-        }
-        if let Some(next) = write.merge(REG_CAPTURE_SD_BDPL, 4, self.capture.bdl as u32) {
-            self.capture.bdl = (self.capture.bdl & !0xffff_ffff) | (next as u32 as u64 & !0x7f);
-        }
-        if let Some(next) = write.merge(REG_CAPTURE_SD_BDPU, 4, self.capture.bdl >> 32) {
-            self.capture.bdl = (self.capture.bdl & 0xffff_ffff) | ((next as u32 as u64) << 32);
         }
     }
 
@@ -631,20 +627,9 @@ impl HdaController {
         if self.stream.ctl & SDCTL_RUN != 0 {
             return;
         }
-        if let Some(next) = write.merge(REG_SD_CBL, 4, self.stream.cbl) {
-            self.stream.cbl = next as u32;
-        }
-        if let Some(next) = write.merge(REG_SD_LVI, 2, self.stream.lvi) {
-            self.stream.lvi = next as u16;
-        }
+        write.stream_buffer(REG_SD_CTL, &mut self.stream);
         if let Some(next) = write.merge(REG_SD_FMT, 2, self.stream.fmt) {
             self.write_stream_format(next as u16);
-        }
-        if let Some(next) = write.merge(REG_SD_BDPL, 4, self.stream.bdl as u32) {
-            self.stream.bdl = (self.stream.bdl & !0xffff_ffff) | (next as u32 as u64 & !0x7f);
-        }
-        if let Some(next) = write.merge(REG_SD_BDPU, 4, self.stream.bdl >> 32) {
-            self.stream.bdl = (self.stream.bdl & 0xffff_ffff) | ((next as u32 as u64) << 32);
         }
     }
 
@@ -699,9 +684,6 @@ impl HdaController {
             self.statests |= 1;
             // VM time: the guest's audio wall clock does not jump by a pause.
             self.wallclk_base = Some(crate::vm_clock::active_now());
-            if hda_trace_enabled() {
-                println!("hda: controller reset released, codec 0 present");
-            }
         }
         self.gctl = (self.gctl & GCTL_CRST) | (next & 0x0000_0102);
     }
@@ -722,7 +704,7 @@ impl HdaController {
         let payload8 = payload20 as u8;
         let verb4 = ((payload20 >> 16) & 0x0f) as u8;
         let payload16 = payload20 as u16;
-        let response = match verb4 {
+        match verb4 {
             0x2 => {
                 if nid == CODEC_DAC {
                     self.codec.converter_format = payload16;
@@ -751,11 +733,7 @@ impl HdaController {
             }
             0xb => 0,
             _ => self.codec_12bit_verb(nid, verb12, payload8),
-        };
-        if hda_trace_enabled() {
-            println!("hda: verb={command:#010x} nid={nid} response={response:#010x}");
         }
-        response
     }
 
     /// The verbs with a 12-bit identifier and an 8-bit payload.

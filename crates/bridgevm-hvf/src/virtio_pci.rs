@@ -16,21 +16,8 @@ pub(crate) use registers::*;
 
 use crate::fwcfg::GuestMemoryMut;
 use crate::msix::{MsixMessage, MsixTable};
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::virtio_queue::clamp_u16;
-
-/// Result of one BAR access; each device re-exports it under its own name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VirtioPciResult {
-    ReadValue(u64),
-    WriteAck,
-}
-
-/// One BAR access; each device re-exports it under its own name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VirtioPciOp {
-    Read { size: u8 },
-    Write { size: u8, value: u64 },
-}
 
 /// Driver-programmed registers of one virtqueue. `C` carries per-device extras
 /// (virtio-console's delivery counters); the other devices use `()`.
@@ -173,37 +160,17 @@ pub(crate) fn msix_bar_access(
     table_base: u32,
     pba_base: u32,
     offset: u64,
-    op: VirtioPciOp,
-) -> VirtioPciResult {
-    let within = |base: u32, len: u64| {
-        let rel = offset.checked_sub(u64::from(base))?;
-        (rel < len).then_some(rel)
-    };
-    if let Some(table_offset) = within(table_base, msix.table_byte_len()) {
-        return match op {
-            VirtioPciOp::Read { size } => {
-                VirtioPciResult::ReadValue(msix.table_read(table_offset, size))
-            }
-            VirtioPciOp::Write { size, value } => {
-                msix.table_write(table_offset, size, value);
-                VirtioPciResult::WriteAck
-            }
-        };
-    }
-    if let Some(pba_offset) = within(pba_base, msix.pba_byte_len()) {
-        return match op {
-            VirtioPciOp::Read { size } => {
-                VirtioPciResult::ReadValue(msix.pba_read(pba_offset, size))
-            }
-            VirtioPciOp::Write { size, value } => {
-                msix.pba_write(pba_offset, size, value);
-                VirtioPciResult::WriteAck
-            }
-        };
-    }
+    op: MmioOp,
+) -> MmioOutcome {
     match op {
-        VirtioPciOp::Read { .. } => VirtioPciResult::ReadValue(0),
-        VirtioPciOp::Write { .. } => VirtioPciResult::WriteAck,
+        MmioOp::Read { size } => MmioOutcome::ReadValue(
+            msix.bar_read(table_base, pba_base, offset, size)
+                .unwrap_or(0),
+        ),
+        MmioOp::Write { size, value } => {
+            msix.bar_write(table_base, pba_base, offset, size, value);
+            MmioOutcome::WriteAck
+        }
     }
 }
 
@@ -238,9 +205,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
     fn after_common_write(&mut self, _mem: &mut dyn GuestMemoryMut) {}
     fn before_status_write(&mut self, _value: u64) {}
     fn after_driver_features_write(&mut self, _value: u64) {}
-    /// `queue` is `None` for the config vector.
-    fn after_msix_vector_write(&self, _queue: Option<u32>, _raw: u16) {}
-    fn after_queue_enable_write(&self, _enable: u64) {}
     /// Raised before the queue vectors on every MSI-X raise.
     fn raise_config_msix(
         &mut self,
@@ -252,21 +216,13 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
     }
     /// A pending vector the MSI-X table delivered.
     fn msix_delivered(&mut self, _vector: u16) {}
-    fn trace_queue_msix(&self, _what: &str, _queue_index: usize, _vector: u16) {}
 
     /// Access to the common, ISR, device-config and notify windows.
-    fn pci_access(
-        &mut self,
-        offset: u64,
-        op: VirtioPciOp,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioPciResult {
+    fn pci_access(&mut self, offset: u64, op: MmioOp, mem: &mut dyn GuestMemoryMut) -> MmioOutcome {
         if let Some(common_offset) = common_cfg_offset(offset) {
             return match op {
-                VirtioPciOp::Read { size } => {
-                    self.access_common(common_offset, false, size, 0, mem)
-                }
-                VirtioPciOp::Write { size, value } => {
+                MmioOp::Read { size } => self.access_common(common_offset, false, size, 0, mem),
+                MmioOp::Write { size, value } => {
                     let result = self.access_common(common_offset, true, size, value, mem);
                     self.after_common_write(mem);
                     result
@@ -275,45 +231,45 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
         }
         if let Some(device_offset) = device_cfg_offset(offset) {
             return match op {
-                VirtioPciOp::Read { size } => {
-                    VirtioPciResult::ReadValue(self.config_read(device_offset, size))
+                MmioOp::Read { size } => {
+                    MmioOutcome::ReadValue(self.config_read(device_offset, size))
                 }
-                VirtioPciOp::Write { size, value } => {
+                MmioOp::Write { size, value } => {
                     self.config_write(device_offset, size, value);
-                    VirtioPciResult::WriteAck
+                    MmioOutcome::WriteAck
                 }
             };
         }
         if let Some(queue_index) = notify_queue_index(offset) {
             return match op {
-                VirtioPciOp::Read { .. } => VirtioPciResult::ReadValue(0),
-                VirtioPciOp::Write { value, .. } => {
+                MmioOp::Read { .. } => MmioOutcome::ReadValue(0),
+                MmioOp::Write { value, .. } => {
                     let queue = if offset == PCI_NOTIFY_CFG_OFFSET {
                         value as u16
                     } else {
                         queue_index
                     };
                     self.notify(queue, mem);
-                    VirtioPciResult::WriteAck
+                    MmioOutcome::WriteAck
                 }
             };
         }
         if offset == PCI_ISR_CFG_OFFSET {
             let interrupt_status = &mut self.pci_mut().interrupt_status;
             return match op {
-                VirtioPciOp::Read { size } => VirtioPciResult::ReadValue(mask_to_size(
+                MmioOp::Read { size } => MmioOutcome::ReadValue(mask_to_size(
                     u64::from(std::mem::take(interrupt_status)),
                     size,
                 )),
-                VirtioPciOp::Write { value, .. } => {
+                MmioOp::Write { value, .. } => {
                     *interrupt_status &= !(value as u32);
-                    VirtioPciResult::WriteAck
+                    MmioOutcome::WriteAck
                 }
             };
         }
         match op {
-            VirtioPciOp::Read { .. } => VirtioPciResult::ReadValue(0),
-            VirtioPciOp::Write { .. } => VirtioPciResult::WriteAck,
+            MmioOp::Read { .. } => MmioOutcome::ReadValue(0),
+            MmioOp::Write { .. } => MmioOutcome::WriteAck,
         }
     }
 
@@ -324,14 +280,14 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
         size: u8,
         value: u64,
         mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioPciResult {
+    ) -> MmioOutcome {
         if !is_write {
             let value = self.read_common(offset, size);
             self.after_common_read(offset, size, value);
-            return VirtioPciResult::ReadValue(value);
+            return MmioOutcome::ReadValue(value);
         }
         self.write_common(offset, size, value, mem);
-        VirtioPciResult::WriteAck
+        MmioOutcome::WriteAck
     }
 
     fn read_common(&self, offset: u64, size: u8) -> u64 {
@@ -535,7 +491,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
         if common_access_touches(COMMON_CONFIG_MSIX_VECTOR, 2, offset, size) {
             let vector = merge(pci.config_msix_vector.into(), COMMON_CONFIG_MSIX_VECTOR, 2) as u16;
             self.pci_mut().config_msix_vector = self.accept_msix_vector(vector);
-            self.after_msix_vector_write(None, vector);
             return true;
         }
         if common_access_touches(COMMON_DEVICE_STATUS, 1, offset, size) {
@@ -560,7 +515,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
             let vector = merge(u64::from(queue.msix_vector), COMMON_QUEUE_MSIX_VECTOR, 2) as u16;
             let accepted = self.accept_msix_vector(vector);
             self.pci_mut().queues[queue_sel as usize].msix_vector = accepted;
-            self.after_msix_vector_write(Some(queue_sel), vector);
             return true;
         }
         if common_access_touches(COMMON_QUEUE_ENABLE, 2, offset, size) {
@@ -569,7 +523,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
             if !queue.ready {
                 queue.last_avail_idx = 0;
             }
-            self.after_queue_enable_write(enable);
             return true;
         }
         if common_access_touches(COMMON_QUEUE_DESC, 8, offset, size) {
@@ -610,7 +563,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
             let queue_index = pending.trailing_zeros() as usize;
             let vector = self.pci().queues[queue_index].msix_vector;
             if vector == VIRTIO_MSI_NO_VECTOR {
-                self.trace_queue_msix("no-vector (ISR path)", queue_index, vector);
                 pending &= !(1u8 << queue_index);
                 continue;
             }
@@ -618,10 +570,7 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
                 let pci = self.pci_mut();
                 pci.queues[queue_index].pending_msix = false;
                 pci.pending_msix_queue_bits &= !(1u8 << queue_index);
-                self.trace_queue_msix("raised", queue_index, vector);
                 out.push(message);
-            } else {
-                self.trace_queue_msix("held (disabled/masked)", queue_index, vector);
             }
             pending &= !(1u8 << queue_index);
         }

@@ -37,15 +37,9 @@ impl XhciController {
             slot1_dci3_ring_base: 0,
             slot1_dci3_dcs: false,
             slot1_dci3_two_entry_queue_rearm: false,
-            slot1_dci3_last_dequeue: 0,
-            slot1_dci3_last_dcs: false,
-            slot1_dci3_last_ring_base: 0,
-            slot1_dci3_last_ring_dcs: false,
-            slot1_dci3_last_reusable: false,
             slot1_dci5_dequeue: 0,
             slot1_dci5_ring_base: 0,
             slot1_dci5_dcs: false,
-            slot1_dci5_last_drain_blocked: None,
             boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue::default(),
             hold_keyboard_reports: false,
             setup_input_report_stats: XhciSetupInputReportStats::default(),
@@ -55,5 +49,29 @@ impl XhciController {
             hid_semantic_stats: XhciHidSemanticStats::default(),
             usb_configuration: 0,
         }
+    }
+
+    /// Host-controller reset: everything a driver programmed. MSI-X and the ports are not part of it.
+    pub(super) fn reset_programmed_state(&mut self) {
+        self.dnctrl = 0;
+        self.crcr = 0;
+        self.command_dequeue = 0;
+        self.command_cycle = false;
+        self.dcbaap = 0;
+        self.config = 0;
+        self.port_status_change_pending = false;
+        self.slot1_ep0_dequeue = 0;
+        self.slot1_ep0_dcs = false;
+        self.invalidate_slot1_dci3_endpoint_state();
+        self.invalidate_slot1_dci5_endpoint_state();
+        self.boot_keyboard_report_queue.clear();
+        self.pointer_input_report_queue.clear();
+        self.setup_input_report_stats.controller_reset_generation += 1;
+        self.pointer_input_report_stats.controller_reset_generation += 1;
+        self.usb_configuration = 0;
+        self.interrupters = [Interrupter::new(); XHCI_INTERRUPTER_COUNT];
+        self.pending_interrupter_bits = 0;
+        self.pending_enabled_interrupter_bits = 0;
+        self.event_interrupt = false;
     }
 }

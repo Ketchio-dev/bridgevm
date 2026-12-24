@@ -2,8 +2,6 @@ use super::usb::SetupPacket;
 use super::XhciController;
 
 pub const XHCI_HID_INTERFACE_COUNT: usize = 2;
-pub const XHCI_HID_KEYBOARD_INTERFACE_INDEX: u16 = 0;
-pub const XHCI_HID_POINTER_INTERFACE_INDEX: u16 = 1;
 pub const XHCI_HID_PROTOCOL_BOOT: u8 = 0;
 pub const XHCI_HID_PROTOCOL_REPORT: u8 = 1;
 pub const XHCI_HID_BOOT_KEYBOARD_REPORT_BYTES: u8 = 8;
@@ -123,141 +121,74 @@ impl XhciController {
     }
 
     pub(super) fn record_ep0_setup_packet(&mut self, packet: SetupPacket) {
-        self.hid_semantic_stats.total_setup_packets = self
-            .hid_semantic_stats
-            .total_setup_packets
-            .saturating_add(1);
-        self.hid_semantic_stats.last_setup_bm_request_type = packet.bm_request_type;
-        self.hid_semantic_stats.last_setup_request = packet.request;
-        self.hid_semantic_stats.last_setup_value = packet.value;
-        self.hid_semantic_stats.last_setup_index = packet.index;
-        self.hid_semantic_stats.last_setup_length = packet.length;
+        let stats = &mut self.hid_semantic_stats;
+        stats.total_setup_packets += 1;
+        stats.last_setup_bm_request_type = packet.bm_request_type;
+        stats.last_setup_request = packet.request;
+        stats.last_setup_value = packet.value;
+        stats.last_setup_index = packet.index;
+        stats.last_setup_length = packet.length;
     }
 
-    pub(super) fn record_hid_report_descriptor_get(&mut self, interface_index: u16, length: u16) {
-        self.hid_semantic_stats.hid_report_descriptor_gets = self
-            .hid_semantic_stats
-            .hid_report_descriptor_gets
-            .saturating_add(1);
-        self.hid_semantic_stats.last_hid_report_descriptor_length = length;
-        if let Some(index) = hid_interface_stat_index(interface_index) {
-            self.hid_semantic_stats
-                .hid_report_descriptor_gets_by_interface[index] = self
-                .hid_semantic_stats
-                .hid_report_descriptor_gets_by_interface[index]
-                .saturating_add(1);
-            self.hid_semantic_stats
-                .last_hid_report_descriptor_length_by_interface[index] = length;
-        }
+    // `interface` is 0 or 1 in every recorder but the last: usb.rs answers no other.
+
+    pub(super) fn record_hid_report_descriptor_get(&mut self, interface: u16, length: u16) {
+        let stats = &mut self.hid_semantic_stats;
+        let interface = usize::from(interface);
+        stats.hid_report_descriptor_gets += 1;
+        stats.last_hid_report_descriptor_length = length;
+        stats.hid_report_descriptor_gets_by_interface[interface] += 1;
+        stats.last_hid_report_descriptor_length_by_interface[interface] = length;
     }
 
-    pub(super) fn record_hid_class_descriptor_get(&mut self, interface_index: u16, length: u16) {
-        self.hid_semantic_stats.hid_class_descriptor_gets = self
-            .hid_semantic_stats
-            .hid_class_descriptor_gets
-            .saturating_add(1);
-        self.hid_semantic_stats.last_hid_class_descriptor_length = length;
-        if let Some(index) = hid_interface_stat_index(interface_index) {
-            self.hid_semantic_stats
-                .hid_class_descriptor_gets_by_interface[index] = self
-                .hid_semantic_stats
-                .hid_class_descriptor_gets_by_interface[index]
-                .saturating_add(1);
-            self.hid_semantic_stats
-                .last_hid_class_descriptor_length_by_interface[index] = length;
-        }
+    pub(super) fn record_hid_class_descriptor_get(&mut self, interface: u16, length: u16) {
+        let stats = &mut self.hid_semantic_stats;
+        let interface = usize::from(interface);
+        stats.hid_class_descriptor_gets += 1;
+        stats.last_hid_class_descriptor_length = length;
+        stats.hid_class_descriptor_gets_by_interface[interface] += 1;
+        stats.last_hid_class_descriptor_length_by_interface[interface] = length;
     }
 
-    pub(super) fn record_hid_set_protocol(&mut self, interface_index: u16, protocol: u16) {
-        match protocol {
-            value if value == u16::from(XHCI_HID_PROTOCOL_BOOT) => {
-                self.hid_semantic_stats.hid_set_protocol_boot = self
-                    .hid_semantic_stats
-                    .hid_set_protocol_boot
-                    .saturating_add(1);
-                self.hid_semantic_stats.current_protocol = XHCI_HID_PROTOCOL_BOOT;
-                if let Some(index) = hid_interface_stat_index(interface_index) {
-                    self.hid_semantic_stats.hid_set_protocol_boot_by_interface[index] =
-                        self.hid_semantic_stats.hid_set_protocol_boot_by_interface[index]
-                            .saturating_add(1);
-                    self.hid_semantic_stats.current_protocol_by_interface[index] =
-                        XHCI_HID_PROTOCOL_BOOT;
-                }
-            }
-            value if value == u16::from(XHCI_HID_PROTOCOL_REPORT) => {
-                self.hid_semantic_stats.hid_set_protocol_report = self
-                    .hid_semantic_stats
-                    .hid_set_protocol_report
-                    .saturating_add(1);
-                self.hid_semantic_stats.current_protocol = XHCI_HID_PROTOCOL_REPORT;
-                if let Some(index) = hid_interface_stat_index(interface_index) {
-                    self.hid_semantic_stats.hid_set_protocol_report_by_interface[index] =
-                        self.hid_semantic_stats.hid_set_protocol_report_by_interface[index]
-                            .saturating_add(1);
-                    self.hid_semantic_stats.current_protocol_by_interface[index] =
-                        XHCI_HID_PROTOCOL_REPORT;
-                }
-            }
-            _ => {}
+    pub(super) fn record_hid_set_protocol(&mut self, interface: u16, protocol: u16) {
+        let stats = &mut self.hid_semantic_stats;
+        let interface = usize::from(interface);
+        if protocol == u16::from(XHCI_HID_PROTOCOL_BOOT) {
+            stats.hid_set_protocol_boot += 1;
+            stats.hid_set_protocol_boot_by_interface[interface] += 1;
+        } else {
+            stats.hid_set_protocol_report += 1;
+            stats.hid_set_protocol_report_by_interface[interface] += 1;
         }
+        stats.current_protocol = protocol as u8;
+        stats.current_protocol_by_interface[interface] = protocol as u8;
     }
 
-    pub(super) fn record_hid_set_idle(&mut self, interface_index: u16) {
-        self.hid_semantic_stats.hid_set_idle =
-            self.hid_semantic_stats.hid_set_idle.saturating_add(1);
-        if let Some(index) = hid_interface_stat_index(interface_index) {
-            self.hid_semantic_stats.hid_set_idle_by_interface[index] =
-                self.hid_semantic_stats.hid_set_idle_by_interface[index].saturating_add(1);
-        }
+    pub(super) fn record_hid_set_idle(&mut self, interface: u16) {
+        self.hid_semantic_stats.hid_set_idle += 1;
+        self.hid_semantic_stats.hid_set_idle_by_interface[usize::from(interface)] += 1;
     }
 
-    pub(super) fn record_hid_set_report(&mut self, interface_index: u16) {
-        self.hid_semantic_stats.hid_set_report =
-            self.hid_semantic_stats.hid_set_report.saturating_add(1);
-        if let Some(index) = hid_interface_stat_index(interface_index) {
-            self.hid_semantic_stats.hid_set_report_by_interface[index] =
-                self.hid_semantic_stats.hid_set_report_by_interface[index].saturating_add(1);
-        }
+    pub(super) fn record_hid_set_report(&mut self, interface: u16) {
+        self.hid_semantic_stats.hid_set_report += 1;
+        self.hid_semantic_stats.hid_set_report_by_interface[usize::from(interface)] += 1;
     }
 
     pub(super) fn record_clear_endpoint_halt(&mut self) {
-        self.hid_semantic_stats.clear_endpoint_halt = self
-            .hid_semantic_stats
-            .clear_endpoint_halt
-            .saturating_add(1);
+        self.hid_semantic_stats.clear_endpoint_halt += 1;
     }
 
     pub(super) fn record_unsupported_setup_packet(&mut self, packet: SetupPacket) {
-        self.hid_semantic_stats.unsupported_setup_packets = self
-            .hid_semantic_stats
-            .unsupported_setup_packets
-            .saturating_add(1);
-        if setup_packet_has_interface_recipient(packet) {
-            if let Some(index) = hid_interface_stat_index(packet.index) {
-                self.hid_semantic_stats
-                    .unsupported_setup_packets_by_interface[index] = self
-                    .hid_semantic_stats
-                    .unsupported_setup_packets_by_interface[index]
-                    .saturating_add(1);
-            }
+        let stats = &mut self.hid_semantic_stats;
+        stats.unsupported_setup_packets += 1;
+        let interface = usize::from(packet.index);
+        if packet.bm_request_type & 0x1f == 1 && interface < XHCI_HID_INTERFACE_COUNT {
+            stats.unsupported_setup_packets_by_interface[interface] += 1;
         }
-        self.hid_semantic_stats
-            .last_unsupported_setup_bm_request_type = packet.bm_request_type;
-        self.hid_semantic_stats.last_unsupported_setup_request = packet.request;
-        self.hid_semantic_stats.last_unsupported_setup_value = packet.value;
-        self.hid_semantic_stats.last_unsupported_setup_index = packet.index;
-        self.hid_semantic_stats.last_unsupported_setup_length = packet.length;
+        stats.last_unsupported_setup_bm_request_type = packet.bm_request_type;
+        stats.last_unsupported_setup_request = packet.request;
+        stats.last_unsupported_setup_value = packet.value;
+        stats.last_unsupported_setup_index = packet.index;
+        stats.last_unsupported_setup_length = packet.length;
     }
-}
-
-fn hid_interface_stat_index(interface_index: u16) -> Option<usize> {
-    match interface_index {
-        XHCI_HID_KEYBOARD_INTERFACE_INDEX => Some(0),
-        XHCI_HID_POINTER_INTERFACE_INDEX => Some(1),
-        _ => None,
-    }
-}
-
-const fn setup_packet_has_interface_recipient(packet: SetupPacket) -> bool {
-    packet.bm_request_type & 0x1f == 1
 }

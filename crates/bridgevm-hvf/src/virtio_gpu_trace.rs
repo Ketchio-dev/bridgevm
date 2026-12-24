@@ -6,14 +6,9 @@ use std::{
 };
 
 pub(crate) struct VirtioGpuTraceRecorder {
-    sink: Option<TraceSink>,
+    sink: Option<File>,
     seq: u64,
     line_scratch: String,
-}
-
-enum TraceSink {
-    Stdout,
-    File(File),
 }
 
 impl fmt::Debug for VirtioGpuTraceRecorder {
@@ -39,15 +34,7 @@ impl VirtioGpuTraceRecorder {
             }
         }
 
-        match std::env::var("BRIDGEVM_VIRTIO_GPU_TRACE") {
-            Ok(value) if trace_truthy(&value) => Self {
-                sink: Some(TraceSink::Stdout),
-                seq: 0,
-                line_scratch: String::new(),
-            },
-            Ok(value) if !value.trim().is_empty() && !trace_falsey(&value) => Self::file(value),
-            _ => Self::disabled(),
-        }
+        Self::disabled()
     }
 
     pub(crate) fn disabled() -> Self {
@@ -65,7 +52,7 @@ impl VirtioGpuTraceRecorder {
             .open(path.as_ref())
         {
             Ok(file) => Self {
-                sink: Some(TraceSink::File(file)),
+                sink: Some(file),
                 seq: 0,
                 line_scratch: String::new(),
             },
@@ -89,9 +76,9 @@ impl VirtioGpuTraceRecorder {
     }
 
     pub(crate) fn record(&mut self, event: &str, fields: impl AsRef<str>) {
-        if self.sink.is_none() {
+        let Some(sink) = self.sink.as_mut() else {
             return;
-        }
+        };
         self.seq = self.seq.saturating_add(1);
         self.line_scratch.clear();
         let _ = fmt::write(
@@ -101,15 +88,7 @@ impl VirtioGpuTraceRecorder {
         write_json_string(&mut self.line_scratch, event);
         self.line_scratch.push_str(fields.as_ref());
         self.line_scratch.push_str(" }\n");
-        match self.sink.as_mut().unwrap() {
-            TraceSink::Stdout => {
-                print!("{}", self.line_scratch);
-            }
-            TraceSink::File(file) => {
-                let _ = file.write_all(self.line_scratch.as_bytes());
-                let _ = file.flush();
-            }
-        }
+        let _ = sink.write_all(self.line_scratch.as_bytes());
     }
 }
 
@@ -138,31 +117,6 @@ pub(crate) fn write_json_string(out: &mut String, value: &str) {
         }
     }
     out.push('"');
-}
-
-/// Env gate for the venus KMD start-path stdout trace. The Windows venus
-/// WDDM miniport crashes during DxgkDdiStartDevice with no bugcheck, so the
-/// only forensic record is the host-side log of every device access the KMD
-/// made and what we returned; `BRIDGEVM_TRACE_VENUS_START=1` prints those as
-/// `venus-start:` lines on stdout (run.log) alongside the JSONL recorder.
-pub(crate) fn venus_start_trace_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("BRIDGEVM_TRACE_VENUS_START")
-            .ok()
-            .is_some_and(|value| matches!(value.trim(), "1" | "true" | "yes" | "on"))
-    })
-}
-
-fn trace_truthy(value: &str) -> bool {
-    matches!(
-        value.trim(),
-        "1" | "true" | "TRUE" | "yes" | "YES" | "stdout" | "STDOUT"
-    )
-}
-
-fn trace_falsey(value: &str) -> bool {
-    matches!(value.trim(), "0" | "false" | "FALSE" | "no" | "NO")
 }
 
 #[cfg(test)]
@@ -194,29 +148,6 @@ mod tests {
         assert!(contents.contains("\"event\":\"command\""));
         assert!(contents.contains("\"typ\":256"));
         assert!(contents.ends_with('\n'));
-    }
-
-    #[test]
-    fn file_recorder_reuses_line_scratch_across_records() {
-        let path = std::env::temp_dir().join(format!(
-            "bridgevm-virtio-gpu-trace-reuse-{}-{}.jsonl",
-            std::process::id(),
-            unique_suffix()
-        ));
-        let mut recorder = VirtioGpuTraceRecorder::test_file(&path);
-        recorder.record("first", ",\"payload\":\"abcdefghijklmnopqrstuvwxyz\"");
-        let cap = recorder.line_scratch.capacity();
-        let ptr = recorder.line_scratch.as_ptr();
-
-        recorder.record("second", ",\"payload\":\"x\"");
-
-        assert_eq!(recorder.line_scratch.capacity(), cap);
-        assert_eq!(recorder.line_scratch.as_ptr(), ptr);
-        drop(recorder);
-        let contents = std::fs::read_to_string(&path).unwrap();
-        let _ = std::fs::remove_file(path);
-        assert_eq!(contents.lines().count(), 2);
-        assert!(contents.contains("\"event\":\"second\""));
     }
 
     fn unique_suffix() -> u128 {

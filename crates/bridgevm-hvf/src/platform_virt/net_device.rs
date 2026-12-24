@@ -3,10 +3,8 @@
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::net_nat::NatStats;
-use crate::virtio_net::VirtioNetResult;
 use crate::virtio_net::VirtioNetStats;
 use crate::virtio_net::VirtioPciNet;
-use crate::virtio_net::VirtioPciNetOp;
 
 impl VirtPlatform {
     pub fn virtio_net_stats(&self) -> Option<VirtioNetStats> {
@@ -53,20 +51,9 @@ impl VirtPlatform {
         let Some(dev) = self.virtio_net.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-net-pci");
         };
-        let is_write = matches!(op, MmioOp::Write { .. });
-        let result = match op {
-            MmioOp::Read { size } => dev.msix_bar_access(offset, VirtioPciNetOp::Read { size }),
-            MmioOp::Write { size, value } => {
-                dev.msix_bar_access(offset, VirtioPciNetOp::Write { size, value })
-            }
-        };
-        if is_write {
-            self.flush_virtio_net_pending_msix();
-        }
-        match result {
-            VirtioNetResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioNetResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        let result = dev.msix_bar_access(offset, op);
+        self.flush_virtio_net_pending_msix();
+        result
     }
 
     pub(crate) fn virtio_net_access(
@@ -78,16 +65,8 @@ impl VirtPlatform {
         let Some(dev) = self.virtio_net.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-net-pci");
         };
-        let result = match op {
-            MmioOp::Read { size } => dev.access(offset, VirtioPciNetOp::Read { size }, mem),
-            MmioOp::Write { size, value } => {
-                dev.access(offset, VirtioPciNetOp::Write { size, value }, mem)
-            }
-        };
+        let result = dev.access(offset, op, mem);
         self.flush_virtio_net_pending_msix();
-        match result {
-            VirtioNetResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioNetResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        result
     }
 }

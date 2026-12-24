@@ -1,7 +1,7 @@
 //! The Mac's battery reaches the guest through the host power page and GED.
 
 use super::super::*;
-use super::helpers::{platform, platform_with_devices};
+use super::helpers::{platform, platform_with_devices, read};
 use crate::acpi::ACPI_TABLE_FILE;
 use crate::acpi_ged::GED_EVENT_BATTERY_STATUS;
 use crate::host_power::{HostBattery, HostPower, REG_FLAGS, REG_REMAINING_MWH};
@@ -79,8 +79,8 @@ fn a_new_reading_raises_the_ged_event_and_survives_a_guest_reset() {
     p.set_host_power(on_battery(79));
     assert_eq!(p.take_pending_spi_levels(), [(GED_INTID, true)]);
     assert_eq!(
-        p.on_mmio(machine::ACPI_GED.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(u64::from(GED_EVENT_BATTERY_STATUS))
+        read(&mut p, &mut mem, machine::ACPI_GED.base, 4),
+        u64::from(GED_EVENT_BATTERY_STATUS)
     );
     assert_eq!(p.take_pending_spi_levels(), [(GED_INTID, false)]);
     assert_eq!(

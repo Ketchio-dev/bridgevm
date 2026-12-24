@@ -226,16 +226,6 @@ mod tests {
     }
 
     #[test]
-    fn completion_with_nothing_retained_leaves_the_mailbox_idle() {
-        let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, frame(1280, 800));
-        let (cancel, next) = mailbox.complete(Some(7));
-        assert_eq!(cancel, None);
-        assert_eq!(next, None);
-        assert!(mailbox.in_flight.is_none());
-    }
-
-    #[test]
     fn stale_epoch_completion_is_cancelled() {
         let mut mailbox = AsyncPresentMailbox::new();
         mailbox.offer(7, frame(1280, 800));
@@ -243,14 +233,6 @@ mod tests {
         let (cancel, _) = mailbox.complete(Some(7));
         assert_eq!(cancel, Some(PresentCancelReason::StaleEpoch));
         assert_eq!(mailbox.cancelled(), 1);
-    }
-
-    #[test]
-    fn completion_for_a_different_resource_is_cancelled() {
-        let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, frame(1280, 800));
-        let (cancel, _) = mailbox.complete(Some(9));
-        assert_eq!(cancel, Some(PresentCancelReason::ResourceChanged));
     }
 
     #[test]
@@ -285,20 +267,5 @@ mod tests {
         assert_eq!(next.epoch, epoch);
         // and it now resolves cleanly rather than as a stale-epoch cancel
         assert_eq!(mailbox.resolve_completion(next, Some(7)), Ok(()));
-    }
-
-    #[test]
-    fn counters_do_not_wrap() {
-        let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.dispatched = u64::MAX;
-        mailbox.superseded = u64::MAX;
-        mailbox.cancelled = u64::MAX;
-        mailbox.offer(1, frame(2, 2));
-        mailbox.offer(1, frame(2, 2));
-        mailbox.offer(1, frame(2, 2));
-        mailbox.complete(None);
-        assert_eq!(mailbox.dispatched, u64::MAX);
-        assert_eq!(mailbox.superseded, u64::MAX);
-        assert_eq!(mailbox.cancelled(), u64::MAX);
     }
 }

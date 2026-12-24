@@ -76,6 +76,13 @@ pub(super) struct Shared {
 }
 
 impl Shared {
+    /// The finished jobs, once there are `count` of them.
+    fn finished(&self, count: usize) -> std::sync::MutexGuard<'_, Vec<Finished>> {
+        self.changed
+            .wait_while(lock(&self.finished), |finished| finished.len() < count)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Queue finished jobs for `complete_flushes` and wake the waiters. Never
     /// takes the platform lock, which a waiter may hold.
     pub(super) fn publish(&self, done: impl IntoIterator<Item = Finished>) {
@@ -379,30 +386,13 @@ impl NvmeController {
         } else {
             (false, None)
         };
-        self.record_command_trace(NvmeCommandTrace {
-            sqid,
-            cqid,
-            sq_head: 0,
-            sq_tail: 0,
-            sq_entry_gpa: 0,
-            opcode: cmd.opcode,
-            command_id: cmd.command_id,
-            nsid: cmd.nsid,
-            prp1: cmd.prp1,
-            prp2: cmd.prp2,
-            cdw10: cmd.cdw10,
-            cdw11: cmd.cdw11,
-            cdw12: cmd.cdw12,
-            cdw13: cmd.cdw13,
-            cdw14: cmd.cdw14,
-            cdw15: cmd.cdw15,
+        self.record_command_trace(NvmeCommandTrace::new(
+            (sqid, cqid),
+            cmd,
             status,
-            completion_posted: posted,
-            completion: completion.map(|c| NvmeCompletionTrace {
-                cqid: c.cqid,
-                vector: c.vector,
-            }),
-        });
+            posted,
+            completion,
+        ));
         completion
     }
 
@@ -410,16 +400,8 @@ impl NvmeController {
     /// stay queued for `complete_flushes`.
     pub(crate) fn wait_for_flushes(&mut self) {
         self.fail_untaken_io();
-        let Some(worker) = self.flush_worker.as_ref() else {
-            return;
-        };
-        let mut queue = lock(&worker.shared.finished);
-        while queue.len() < worker.in_flight {
-            queue = worker
-                .shared
-                .changed
-                .wait(queue)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(worker) = self.flush_worker.as_ref() {
+            drop(worker.shared.finished(worker.in_flight));
         }
     }
 
@@ -437,22 +419,15 @@ impl NvmeController {
         let Some(worker) = self.flush_worker.as_mut() else {
             return Vec::new();
         };
-        let mut queue = lock(&worker.shared.finished);
-        while wait && queue.len() < worker.in_flight {
-            queue = worker
-                .shared
-                .changed
-                .wait(queue)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
+        let mut queue = worker
+            .shared
+            .finished(if wait { worker.in_flight } else { 0 });
         let taken = std::mem::take(&mut *queue);
         worker.shared.ready.store(0, Ordering::Release);
         drop(queue);
         worker.in_flight -= taken.len();
         for done in &taken {
-            if let Some(slot) = self.flush_reserved.get_mut(usize::from(done.job.cqid)) {
-                *slot = slot.saturating_sub(1);
-            }
+            self.flush_reserved[usize::from(done.job.cqid)] -= 1;
         }
         if !self.punches.is_empty() {
             self.forget_finished_punches();

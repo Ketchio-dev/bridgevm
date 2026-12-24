@@ -3,6 +3,7 @@ use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::pcie::VIRTIO_BLK_MSIX_PBA_OFFSET;
 use crate::pcie::VIRTIO_BLK_MSIX_TABLE_OFFSET;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -127,27 +128,27 @@ pub(super) fn identity_and_capacity_registers_are_exposed() {
 
     assert_eq!(
         dev.access(REG_MAGIC, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(u64::from(MAGIC_VALUE))
+        MmioOutcome::ReadValue(u64::from(MAGIC_VALUE))
     );
     assert_eq!(
         dev.access(REG_VERSION, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(u64::from(VERSION_LEGACY))
+        MmioOutcome::ReadValue(u64::from(VERSION_LEGACY))
     );
     assert_eq!(
         dev.access(REG_DEVICE_ID, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(u64::from(DEVICE_ID_BLOCK))
+        MmioOutcome::ReadValue(u64::from(DEVICE_ID_BLOCK))
     );
     assert_eq!(
         dev.access(REG_DEVICE_FEATURES, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
+        MmioOutcome::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
     );
     assert_eq!(
         dev.access(REG_CONFIG, false, 8, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(3)
+        MmioOutcome::ReadValue(3)
     );
     assert_eq!(
         dev.access(REG_CONFIG + 0x14, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(SECTOR_SIZE)
+        MmioOutcome::ReadValue(SECTOR_SIZE)
     );
 
     fs::remove_file(path).ok();
@@ -311,7 +312,7 @@ pub(super) fn legacy_read_request_copies_media_to_guest_and_posts_used_element()
     );
     assert_eq!(
         dev.access(REG_INTERRUPT_STATUS, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(1)
+        MmioOutcome::ReadValue(1)
     );
 
     fs::remove_file(path).ok();
@@ -327,18 +328,14 @@ fn pci_read_only_block_media_reports_capacity_and_ro_features() {
     assert_eq!(
         dev.access(
             PCI_COMMON_CFG_OFFSET + REG_DEVICE_FEATURES,
-            VirtioPciBlockOp::Read { size: 4 },
+            MmioOp::Read { size: 4 },
             &mut mem
         ),
-        VirtioMmioBlockResult::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
+        MmioOutcome::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
     );
     assert_eq!(
-        dev.access(
-            PCI_DEVICE_CFG_OFFSET,
-            VirtioPciBlockOp::Read { size: 8 },
-            &mut mem
-        ),
-        VirtioMmioBlockResult::ReadValue(3)
+        dev.access(PCI_DEVICE_CFG_OFFSET, MmioOp::Read { size: 8 }, &mut mem),
+        MmioOutcome::ReadValue(3)
     );
 
     fs::remove_file(path).ok();
@@ -353,43 +350,43 @@ fn pci_msix_bar_table_round_trips_and_pba_is_read_only() {
     assert_eq!(
         dev.msix_bar_access(
             u64::from(VIRTIO_BLK_MSIX_TABLE_OFFSET) + 12,
-            VirtioPciBlockOp::Read { size: 4 },
+            MmioOp::Read { size: 4 },
         ),
-        VirtioMmioBlockResult::ReadValue(1)
+        MmioOutcome::ReadValue(1)
     );
     assert_eq!(
         dev.msix_bar_access(
             u64::from(VIRTIO_BLK_MSIX_TABLE_OFFSET),
-            VirtioPciBlockOp::Write {
+            MmioOp::Write {
                 size: 8,
                 value: 0x0000_0001_fee0_0000,
             },
         ),
-        VirtioMmioBlockResult::WriteAck
+        MmioOutcome::WriteAck
     );
     assert_eq!(
         dev.msix_bar_access(
             u64::from(VIRTIO_BLK_MSIX_TABLE_OFFSET),
-            VirtioPciBlockOp::Read { size: 8 },
+            MmioOp::Read { size: 8 },
         ),
-        VirtioMmioBlockResult::ReadValue(0x0000_0001_fee0_0000)
+        MmioOutcome::ReadValue(0x0000_0001_fee0_0000)
     );
     assert_eq!(
         dev.msix_bar_access(
             u64::from(VIRTIO_BLK_MSIX_PBA_OFFSET),
-            VirtioPciBlockOp::Write {
+            MmioOp::Write {
                 size: 8,
                 value: u64::MAX,
             },
         ),
-        VirtioMmioBlockResult::WriteAck
+        MmioOutcome::WriteAck
     );
     assert_eq!(
         dev.msix_bar_access(
             u64::from(VIRTIO_BLK_MSIX_PBA_OFFSET),
-            VirtioPciBlockOp::Read { size: 8 },
+            MmioOp::Read { size: 8 },
         ),
-        VirtioMmioBlockResult::ReadValue(0)
+        MmioOutcome::ReadValue(0)
     );
 
     fs::remove_file(path).ok();
@@ -459,46 +456,38 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
 
     // Given: EDK2 sees the transitional virtio-blk legacy PIO surface.
     assert_eq!(
-        dev.legacy_io_access(
-            LEGACY_DEVICE_FEATURES,
-            VirtioPciBlockOp::Read { size: 4 },
-            &mut mem
-        ),
-        VirtioMmioBlockResult::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
+        dev.legacy_io_access(LEGACY_DEVICE_FEATURES, MmioOp::Read { size: 4 }, &mut mem),
+        MmioOutcome::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
     );
     assert_eq!(
-        dev.legacy_io_access(
-            LEGACY_QUEUE_NUM,
-            VirtioPciBlockOp::Read { size: 2 },
-            &mut mem
-        ),
-        VirtioMmioBlockResult::ReadValue(u64::from(QUEUE_MAX))
+        dev.legacy_io_access(LEGACY_QUEUE_NUM, MmioOp::Read { size: 2 }, &mut mem),
+        MmioOutcome::ReadValue(u64::from(QUEUE_MAX))
     );
 
     // When: firmware performs the legacy queue-select, PFN, status, and notify sequence.
     dev.legacy_io_access(
         LEGACY_DEVICE_STATUS,
-        VirtioPciBlockOp::Write { size: 1, value: 0 },
+        MmioOp::Write { size: 1, value: 0 },
         &mut mem,
     );
     dev.legacy_io_access(
         LEGACY_DEVICE_STATUS,
-        VirtioPciBlockOp::Write { size: 1, value: 1 },
+        MmioOp::Write { size: 1, value: 1 },
         &mut mem,
     );
     dev.legacy_io_access(
         LEGACY_DEVICE_STATUS,
-        VirtioPciBlockOp::Write { size: 1, value: 3 },
+        MmioOp::Write { size: 1, value: 3 },
         &mut mem,
     );
     dev.legacy_io_access(
         LEGACY_QUEUE_SEL,
-        VirtioPciBlockOp::Write { size: 2, value: 0 },
+        MmioOp::Write { size: 2, value: 0 },
         &mut mem,
     );
     dev.legacy_io_access(
         LEGACY_DRIVER_FEATURES,
-        VirtioPciBlockOp::Write {
+        MmioOp::Write {
             size: 4,
             value: u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE),
         },
@@ -506,7 +495,7 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
     );
     dev.legacy_io_access(
         LEGACY_QUEUE_PFN,
-        VirtioPciBlockOp::Write {
+        MmioOp::Write {
             size: 4,
             value: desc >> 12,
         },
@@ -514,12 +503,12 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
     );
     dev.legacy_io_access(
         LEGACY_DEVICE_STATUS,
-        VirtioPciBlockOp::Write { size: 1, value: 7 },
+        MmioOp::Write { size: 1, value: 7 },
         &mut mem,
     );
     dev.legacy_io_access(
         LEGACY_QUEUE_NOTIFY,
-        VirtioPciBlockOp::Write { size: 2, value: 0 },
+        MmioOp::Write { size: 2, value: 0 },
         &mut mem,
     );
 
@@ -560,85 +549,26 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
 }
 
 #[test]
-fn pci_legacy_pio_read_records_recent_request_trace() {
-    const LEGACY_QUEUE_PFN: u64 = 0x08;
-    const LEGACY_QUEUE_NOTIFY: u64 = 0x10;
-
-    let path = temp_path("pci-legacy-pio-trace");
-    let mut media = vec![0u8; 4096];
-    media[1024..1032].copy_from_slice(b"BOOTSECT");
-    fs::write(&path, media).unwrap();
-    let mut dev = VirtioPciBlock::open_read_only(&path).unwrap();
+fn process_queue_caps_malformed_avail_delta_at_queue_size() {
+    let path = temp_path("avail-bound");
+    fs::write(&path, vec![0u8; SECTOR_SIZE as usize]).unwrap();
+    let mut dev = VirtioMmioBlock::open_read_only_modern(&path).unwrap();
     let mut mem = TestMem::new(0x4000_0000, 0x10000);
-
     let desc = 0x4000_1000;
-    let avail = desc + u64::from(QUEUE_MAX) * DESC_SIZE;
-    let header = 0x4000_4000;
-    let data = 0x4000_5000;
-    let status = 0x4000_6000;
+    let avail = 0x4000_2000;
+    let used = 0x4000_3000;
+    let queue_num = 8u16;
 
-    mem.write(header, &VIRTIO_BLK_T_IN.to_le_bytes());
-    mem.write(header + 8, &2u64.to_le_bytes());
-    write_desc(
-        &mut mem,
-        desc,
-        0,
-        Descriptor {
-            addr: header,
-            len: 16,
-            flags: DESC_F_NEXT,
-            next: 1,
-        },
-    );
-    write_desc(
-        &mut mem,
-        desc,
-        1,
-        Descriptor {
-            addr: data,
-            len: 1024,
-            flags: DESC_F_NEXT | DESC_F_WRITE,
-            next: 2,
-        },
-    );
-    write_desc(
-        &mut mem,
-        desc,
-        2,
-        Descriptor {
-            addr: status,
-            len: 1,
-            flags: DESC_F_WRITE,
-            next: 0,
-        },
-    );
-    mem.write(avail + 2, &1u16.to_le_bytes());
-    mem.write(avail + 4, &0u16.to_le_bytes());
+    dev.queue_num = queue_num;
+    dev.queue_desc = desc;
+    dev.queue_driver = avail;
+    dev.queue_device = used;
+    dev.queue_ready = true;
+    mem.write(avail + 2, &queue_num.wrapping_add(1).to_le_bytes());
 
-    dev.legacy_io_access(
-        LEGACY_QUEUE_PFN,
-        VirtioPciBlockOp::Write {
-            size: 4,
-            value: desc >> 12,
-        },
-        &mut mem,
-    );
-    dev.legacy_io_access(
-        LEGACY_QUEUE_NOTIFY,
-        VirtioPciBlockOp::Write { size: 2, value: 0 },
-        &mut mem,
-    );
+    dev.process_queue(&mut mem);
 
-    assert_eq!(
-        dev.recent_request_trace().last().copied(),
-        Some(VirtioBlockRequestTrace {
-            sequence: 1,
-            request_type: VIRTIO_BLK_T_IN,
-            sector: 2,
-            data_len: 1024,
-            status: VIRTIO_BLK_S_OK,
-        })
-    );
-
+    assert_eq!(dev.last_avail_idx, queue_num);
+    assert_eq!(read_u16(&mem, used + 2), Some(queue_num));
     fs::remove_file(path).ok();
 }

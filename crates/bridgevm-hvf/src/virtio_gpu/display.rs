@@ -42,8 +42,8 @@ impl VirtioGpu {
         true
     }
 
-    pub(crate) fn response_display_info_into(&self, hdr: Option<CtrlHdr>, out: &mut Vec<u8>) {
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_DISPLAY_INFO, hdr);
+    pub(crate) fn response_display_info_into(&self, hdr: CtrlHdr, out: &mut Vec<u8>) {
+        response_hdr_into(out, VIRTIO_GPU_RESP_OK_DISPLAY_INFO, Some(hdr));
         for scanout in 0..16 {
             if scanout == 0 {
                 push_rect(
@@ -63,8 +63,8 @@ impl VirtioGpu {
         }
     }
 
-    pub(crate) fn response_edid_into(&self, hdr: Option<CtrlHdr>, out: &mut Vec<u8>) {
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_EDID, hdr);
+    pub(crate) fn response_edid_into(&self, hdr: CtrlHdr, out: &mut Vec<u8>) {
+        response_hdr_into(out, VIRTIO_GPU_RESP_OK_EDID, Some(hdr));
         let mut edid = build_edid(self.requested_width, self.requested_height, self.refresh_hz);
         if self.second_display {
             edid[10] = 2; // product BVM0002; the base block's sum stays 0

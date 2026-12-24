@@ -43,8 +43,7 @@ impl VenusBackend {
         }
 
         eprintln!(
-            "{}: submit_cmd ctx={ctx_id} bytes={} ret={ret}",
-            self.protocol.label(),
+            "venus: submit_cmd ctx={ctx_id} bytes={} ret={ret}",
             cmdbuf.len()
         );
         Submit3dResult {
@@ -143,13 +142,12 @@ fn wait_for_venus_worker(receiver: &Receiver<VenusWorkerMessage>) -> VenusWorker
 }
 
 fn run_venus_worker(
-    protocol: VirtioGpuRendererProtocol,
     receiver: Receiver<VenusWorkerMessage>,
     wake: Sender<VenusWorkerMessage>,
     init_sender: mpsc::SyncSender<Result<(), String>>,
     fence_tx: Sender<CompletedFence>,
 ) {
-    let mut backend = match VenusBackend::new_for_protocol(protocol) {
+    let mut backend = match VenusBackend::new() {
         Ok(backend) => backend,
         Err(error) => {
             let _ = init_sender.send(Err(error));
@@ -185,8 +183,6 @@ fn serve_venus_worker(
                 forward_fences(backend.drain_completed_fences(), fence_tx, fence_done);
             }
             VenusWorkerWake::Message(VenusWorkerMessage::Shutdown) => {
-                // Shutdown quiet is not a stall.
-                backend.poll_watchdog.disarm();
                 backend.reset();
                 return;
             }
@@ -237,7 +233,6 @@ mod threaded_worker_tests {
     /// No contexts, so the worker never calls into virglrenderer.
     fn renderer_free_backend(shared: Arc<Mutex<VenusShared>>) -> VenusBackend {
         VenusBackend {
-            protocol: VirtioGpuRendererProtocol::Venus,
             shared,
             capsets: Vec::new(),
             contexts: Vec::new(),
@@ -247,9 +242,6 @@ mod threaded_worker_tests {
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
             resource_ids_scratch: Vec::new(),
-            poll_stall: PollStallDetector::new(),
-            last_poll_at: None,
-            poll_watchdog: Arc::new(PollWatchdog::new()),
         }
     }
 
@@ -311,7 +303,6 @@ mod threaded_worker_tests {
         let (sender, _busy_worker) = mpsc::channel();
         let (_fence_tx, fence_rx) = mpsc::channel();
         let mut backend = ThreadedVenusBackend {
-            protocol: VirtioGpuRendererProtocol::Venus,
             sender,
             worker: None,
             fence_rx,
@@ -332,7 +323,6 @@ mod threaded_worker_tests {
         let (sender, busy_worker) = mpsc::channel();
         let (_fence_tx, fence_rx) = mpsc::channel();
         let mut backend = ThreadedVenusBackend {
-            protocol: VirtioGpuRendererProtocol::Venus,
             sender,
             worker: None,
             fence_rx,
@@ -365,7 +355,6 @@ mod threaded_worker_tests {
             serve_venus_worker(&mut backend, &receiver, &fence_tx, &|| {});
         });
         let mut backend = ThreadedVenusBackend {
-            protocol: VirtioGpuRendererProtocol::Venus,
             sender,
             worker: Some(worker),
             fence_rx,
@@ -449,9 +438,6 @@ pub(crate) const VIRGL_RENDERER_USE_EXTERNAL_BLOB: c_int = 1 << 5;
 pub(crate) const VIRGL_RENDERER_THREAD_SYNC: c_int = 2;
 pub(crate) const VIRGL_RENDERER_VENUS: c_int = 1 << 6;
 pub(crate) const VIRGL_RENDERER_ASYNC_FENCE_CB: c_int = 1 << 8;
-/// Only the init-flag test names it: BridgeVM keeps virgl on.
-#[cfg(test)]
-pub(crate) const VIRGL_RENDERER_NO_VIRGL: c_int = 1 << 7;
 pub(crate) const VIRGL_RENDERER_RENDER_SERVER: c_int = 1 << 9;
 pub(crate) const VIRGL_RENDERER_USE_GUEST_VRAM: c_int = 1 << 14;
 pub(crate) const VIRGL_RENDERER_NEPTUNE: c_int = 1 << 15;
@@ -677,58 +663,28 @@ pub(crate) struct VenusShared {
 pub(crate) static INIT: OnceLock<Result<bool, String>> = OnceLock::new();
 pub(crate) static SHARED: OnceLock<Arc<Mutex<VenusShared>>> = OnceLock::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VirtioGpuRendererProtocol {
-    Venus,
-}
-
-impl VirtioGpuRendererProtocol {
-    pub fn from_env() -> Result<Self, String> {
-        let value =
-            env::var("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL").unwrap_or_else(|_| "venus".to_string());
-        Self::parse(&value)
-            .ok_or_else(|| format!("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL must be 'venus', got: {value}"))
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "" | "venus" => Some(Self::Venus),
-            _ => None,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        "venus"
-    }
-
-    /// Init flags for a renderer that reports `neptune_capset_size` for
-    /// capset 7. Neptune runs in the Venus render server; a renderer without
-    /// Neptune reports size 0 and gets the plain Venus flags.
-    pub(crate) fn init_flags_for(self, neptune_capset_size: u32) -> c_int {
-        if neptune_capset_size == 0 {
-            self.init_flags()
-        } else {
-            self.init_flags() | VIRGL_RENDERER_NEPTUNE
-        }
-    }
-
-    pub(crate) fn init_flags(self) -> c_int {
-        // THREAD_SYNC | ASYNC_FENCE_CB: every render-server context gets a
-        // sync thread that waits on its fence channel (a nonblocking pipe on
-        // macOS, which has no eventfd) and calls write_context_fence as soon
-        // as a fence retires, as QEMU does. virgl_renderer_poll() then skips
-        // those contexts and retires only VirGL (vrend) fences.
-        VIRGL_RENDERER_USE_EXTERNAL_BLOB
-            | VIRGL_RENDERER_VENUS
-            | VIRGL_RENDERER_RENDER_SERVER
-            | VIRGL_RENDERER_USE_GUEST_VRAM
-            | VIRGL_RENDERER_THREAD_SYNC
-            | VIRGL_RENDERER_ASYNC_FENCE_CB
+/// Init flags for a renderer that reports `neptune_capset_size` for capset 7.
+/// Neptune runs in the Venus render server; size 0 means there is none.
+pub(crate) fn init_flags(neptune_capset_size: u32) -> c_int {
+    // THREAD_SYNC | ASYNC_FENCE_CB: every render-server context gets a
+    // sync thread that waits on its fence channel (a nonblocking pipe on
+    // macOS, which has no eventfd) and calls write_context_fence as soon
+    // as a fence retires, as QEMU does. virgl_renderer_poll() then skips
+    // those contexts and retires only VirGL (vrend) fences.
+    let venus = VIRGL_RENDERER_USE_EXTERNAL_BLOB
+        | VIRGL_RENDERER_VENUS
+        | VIRGL_RENDERER_RENDER_SERVER
+        | VIRGL_RENDERER_USE_GUEST_VRAM
+        | VIRGL_RENDERER_THREAD_SYNC
+        | VIRGL_RENDERER_ASYNC_FENCE_CB;
+    if neptune_capset_size == 0 {
+        venus
+    } else {
+        venus | VIRGL_RENDERER_NEPTUNE
     }
 }
 
 pub struct VenusBackend {
-    pub(crate) protocol: VirtioGpuRendererProtocol,
     pub(crate) shared: Arc<Mutex<VenusShared>>,
     /// Fixed after renderer init; both capset_count and capset_info read it.
     pub(crate) capsets: Vec<CapsetInfo>,
@@ -745,56 +701,21 @@ pub struct VenusBackend {
     // reusable scratch vector.
     pub(crate) resource_iovecs: BTreeMap<u32, Vec<iovec>>,
     pub(crate) resource_ids_scratch: Vec<u32>,
-    pub(crate) poll_stall: PollStallDetector,
-    pub(crate) last_poll_at: Option<std::time::Instant>,
-    /// Timer-sampled companion to `poll_stall`, which can only judge a gap
-    /// when the *next* poll arrives and so cannot see polling stopping.
-    pub(crate) poll_watchdog: Arc<PollWatchdog>,
-}
-
-impl Clone for VenusBackend {
-    fn clone(&self) -> Self {
-        Self {
-            protocol: self.protocol,
-            shared: self.shared.clone(),
-            capsets: self.capsets.clone(),
-            contexts: self.contexts.clone(),
-            fence_capsets: self.fence_capsets.clone(),
-            outstanding_fences: self.outstanding_fences.clone(),
-            mapped_resources: self.mapped_resources.clone(),
-            resources: BTreeSet::new(),
-            resource_iovecs: BTreeMap::new(),
-            resource_ids_scratch: Vec::new(),
-            poll_stall: PollStallDetector::new(),
-            last_poll_at: None,
-            poll_watchdog: Arc::new(PollWatchdog::new()),
-        }
-    }
 }
 
 impl VenusBackend {
     pub fn new() -> Result<Self, String> {
-        Self::new_for_protocol(VirtioGpuRendererProtocol::from_env()?)
-    }
-
-    pub fn new_for_protocol(protocol: VirtioGpuRendererProtocol) -> Result<Self, String> {
         set_env_defaults();
         let shared = SHARED
             .get_or_init(|| Arc::new(Mutex::new(VenusShared::default())))
             .clone();
-        let neptune = INIT
-            .get_or_init(|| init_renderer(shared.clone(), protocol))
-            .clone()?;
+        let neptune = INIT.get_or_init(|| init_renderer(shared.clone())).clone()?;
         let capsets = advertised_capsets(neptune, renderer_cap_set);
         let dxmt_requested = env::var_os("NPT_D3D11_LIBRARY_PATH").is_some_and(|p| !p.is_empty());
         if let Some(status) = windows_renderer_status(linux_venus(), dxmt_requested, &capsets)? {
             eprintln!("{status}");
         }
-        if crate::virtio_gpu_trace::venus_start_trace_enabled() {
-            println!("venus-start: advertised capsets {capsets:?}");
-        }
         Ok(Self {
-            protocol,
             shared,
             capsets,
             contexts: Vec::new(),
@@ -804,14 +725,7 @@ impl VenusBackend {
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
             resource_ids_scratch: Vec::new(),
-            poll_stall: PollStallDetector::new(),
-            last_poll_at: None,
-            poll_watchdog: armed_poll_watchdog(protocol.label()),
         })
-    }
-
-    pub fn protocol(&self) -> VirtioGpuRendererProtocol {
-        self.protocol
     }
 
     pub(crate) fn advertised_capset(&self, capset_id: u32) -> Option<CapsetInfo> {
@@ -849,7 +763,6 @@ pub(crate) enum VenusWorkerMessage {
 /// subsequent FFI call on this worker so multi-vCPU guests cannot migrate a
 /// Venus context between host threads.
 pub struct ThreadedVenusBackend {
-    pub(crate) protocol: VirtioGpuRendererProtocol,
     pub(crate) sender: Sender<VenusWorkerMessage>,
     pub(crate) worker: Option<JoinHandle<()>>,
     /// Completed fences streamed back from the worker. The vCPU exit path
@@ -861,22 +774,17 @@ pub struct ThreadedVenusBackend {
 
 impl ThreadedVenusBackend {
     pub fn new() -> Result<Self, String> {
-        Self::new_for_protocol(VirtioGpuRendererProtocol::from_env()?)
-    }
-
-    pub fn new_for_protocol(protocol: VirtioGpuRendererProtocol) -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel::<VenusWorkerMessage>();
         let (init_sender, init_receiver) = mpsc::sync_channel(1);
         let (fence_tx, fence_rx) = mpsc::channel();
         let wake = sender.clone();
         let worker = thread::Builder::new()
             .name("bridgevm-venus-renderer".to_string())
-            .spawn(move || run_venus_worker(protocol, receiver, wake, init_sender, fence_tx))
+            .spawn(move || run_venus_worker(receiver, wake, init_sender, fence_tx))
             .map_err(|error| format!("failed to spawn Venus renderer thread: {error}"))?;
 
         match init_receiver.recv() {
             Ok(Ok(())) => Ok(Self {
-                protocol,
                 sender,
                 worker: Some(worker),
                 fence_rx,
@@ -894,22 +802,12 @@ impl ThreadedVenusBackend {
         }
     }
 
-    pub fn protocol(&self) -> VirtioGpuRendererProtocol {
-        self.protocol
-    }
-
     pub(crate) fn call<R, F>(&self, operation: F) -> R
     where
         R: Send + 'static,
         F: FnOnce(&mut VenusBackend) -> R + Send + 'static,
     {
-        let (result_sender, result_receiver) = mpsc::sync_channel(1);
-        self.sender
-            .send(VenusWorkerMessage::Run(Box::new(move |backend| {
-                let _ = result_sender.send(operation(backend));
-            })))
-            .expect("Venus renderer thread stopped before request dispatch");
-        result_receiver
+        self.dispatch(operation)
             .recv()
             .expect("Venus renderer thread stopped before request completion")
     }

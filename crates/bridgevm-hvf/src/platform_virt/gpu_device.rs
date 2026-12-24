@@ -9,11 +9,9 @@ use crate::msix::MsixMessage;
 use crate::virtio_gpu::GpuCopy;
 use crate::virtio_gpu::VblankWakeState;
 use crate::virtio_gpu::VirtioGpuQueueWake;
-use crate::virtio_gpu::VirtioGpuResult;
 use crate::virtio_gpu::VirtioGpuScanout;
 use crate::virtio_gpu::VirtioGpuStats;
 use crate::virtio_gpu::VirtioPciGpu;
-use crate::virtio_gpu::VirtioPciGpuOp;
 use crate::virtio_gpu_3d::GpuShmMapPort;
 use std::sync::Arc;
 
@@ -164,7 +162,7 @@ impl VirtPlatform {
         mem: &mut dyn GuestMemoryMut,
         out: &mut Vec<MsixMessage>,
     ) -> Option<GpuCopy> {
-        let control = self.pcie.virtio_gpu_msix_control();
+        let control = self.pcie.msix_control(crate::pcie::VIRTIO_GPU_BDF);
         let dev = self.virtio_gpu.as_mut()?;
         dev.service_queue(mem);
         dev.drain_pending_msix_into(control.enabled, control.function_masked, out);
@@ -179,7 +177,7 @@ impl VirtPlatform {
         mem: &mut dyn GuestMemoryMut,
         out: &mut Vec<MsixMessage>,
     ) -> Option<GpuCopy> {
-        let control = self.pcie.virtio_gpu_msix_control();
+        let control = self.pcie.msix_control(crate::pcie::VIRTIO_GPU_BDF);
         let dev = self.virtio_gpu.as_mut()?;
         dev.finish_copy(copy, mem);
         dev.drain_pending_msix_into(control.enabled, control.function_masked, out);
@@ -253,20 +251,9 @@ impl VirtPlatform {
         let Some(dev) = self.virtio_gpu.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-gpu-pci");
         };
-        let is_write = matches!(op, MmioOp::Write { .. });
-        let result = match op {
-            MmioOp::Read { size } => dev.msix_bar_access(offset, VirtioPciGpuOp::Read { size }),
-            MmioOp::Write { size, value } => {
-                dev.msix_bar_access(offset, VirtioPciGpuOp::Write { size, value })
-            }
-        };
-        if is_write {
-            self.flush_virtio_gpu_pending_msix();
-        }
-        match result {
-            VirtioGpuResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioGpuResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        let result = dev.msix_bar_access(offset, op);
+        self.flush_virtio_gpu_pending_msix();
+        result
     }
 
     pub(crate) fn virtio_gpu_access(
@@ -278,18 +265,10 @@ impl VirtPlatform {
         let Some(dev) = self.virtio_gpu.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-gpu-pci");
         };
-        let result = match op {
-            MmioOp::Read { size } => dev.access(offset, VirtioPciGpuOp::Read { size }, mem),
-            MmioOp::Write { size, value } => {
-                dev.access(offset, VirtioPciGpuOp::Write { size, value }, mem)
-            }
-        };
+        let result = dev.access(offset, op, mem);
         dev.drain_completed_fences(mem);
         self.flush_virtio_gpu_pending_msix();
-        match result {
-            VirtioGpuResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioGpuResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        result
     }
 
     pub(crate) fn second_display_access(
@@ -302,19 +281,12 @@ impl VirtPlatform {
         let Some(dev) = self.second_display.as_mut() else {
             return MmioOutcome::KnownUnimplemented("second-display-pci");
         };
-        let op = match op {
-            MmioOp::Read { size } => VirtioPciGpuOp::Read { size },
-            MmioOp::Write { size, value } => VirtioPciGpuOp::Write { size, value },
-        };
         let result = match bar {
             1 => dev.msix_bar_access(offset, op),
             _ => dev.access(offset, op, mem),
         };
         self.flush_second_display_pending_msix();
-        match result {
-            VirtioGpuResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioGpuResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        result
     }
 
     /// [`Self::request_virtio_gpu_resolution`] for the second display.

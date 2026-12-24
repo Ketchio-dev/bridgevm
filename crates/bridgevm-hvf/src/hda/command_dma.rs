@@ -65,9 +65,6 @@ impl HdaController {
             self.rirb_sts |= RIRBSTS_RINTFL;
             self.responses_since_irq = 0;
         }
-        if hda_trace_enabled() {
-            println!("hda: verb response codec={codec} response={response:#010x} rirb_wp={next}");
-        }
         true
     }
 }

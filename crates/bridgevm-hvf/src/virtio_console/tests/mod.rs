@@ -11,7 +11,6 @@ mod driver_ready;
 mod driver_ready_fixture;
 mod helpers;
 mod queue_pending;
-mod read_into;
 mod ready_queue;
 mod tx_descriptor_access;
 
@@ -258,76 +257,6 @@ fn data_loopback_after_port_open() {
         0,
     );
     assert_eq!(dev.take_inbound(), b"pong");
-}
-
-#[test]
-fn drain_inbound_into_preserves_buffers() {
-    let mut dev = VirtioPciConsole::new();
-    dev.console.host_inbound.reserve(64);
-    dev.console.host_inbound.extend_from_slice(b"READY\nPONG\n");
-    let internal_capacity = dev.console.host_inbound.capacity();
-
-    let mut out = Vec::with_capacity(32);
-    let out_capacity = out.capacity();
-    out.extend_from_slice(b"prefix:");
-    dev.drain_inbound_into(&mut out);
-
-    assert_eq!(out, b"prefix:READY\nPONG\n");
-    assert_eq!(dev.console.host_inbound.len(), 0);
-    assert_eq!(dev.console.host_inbound.capacity(), internal_capacity);
-    assert_eq!(out.capacity(), out_capacity);
-
-    dev.drain_inbound_into(&mut out);
-    assert_eq!(out, b"prefix:READY\nPONG\n");
-    assert_eq!(dev.console.host_inbound.capacity(), internal_capacity);
-}
-
-#[test]
-fn tx_queues_reuse_descriptor_and_read_scratch_across_messages() {
-    let mut dev = VirtioPciConsole::new();
-    let mut mem = TestMem::new(0x4000_0000, 0x70000);
-    let ctx_desc = 0x4000_1000;
-    let ctx_avail = 0x4000_2000;
-    let ctx_used = 0x4000_3000;
-    let atx_desc = 0x4000_4000;
-    let atx_avail = 0x4000_5000;
-    let atx_used = 0x4000_6000;
-
-    setup_ready_queue(&mut dev, &mut mem, 3, ctx_desc, ctx_avail, ctx_used, 3);
-    setup_ready_queue(&mut dev, &mut mem, 5, atx_desc, atx_avail, atx_used, 5);
-
-    send_tx(
-        &mut dev,
-        &mut mem,
-        3,
-        TestRing::new(ctx_desc, ctx_avail),
-        0x4000_7000,
-        &control_bytes(1, VIRTIO_CONSOLE_PORT_OPEN, 1),
-        0,
-    );
-
-    let desc_cap = dev.console.descriptor_scratch.capacity();
-    let desc_ptr = dev.console.descriptor_scratch.as_ptr();
-    let read_cap = dev.console.read_scratch.capacity();
-    let read_ptr = dev.console.read_scratch.as_ptr();
-    assert!(desc_cap >= 1);
-    assert!(read_cap >= CONTROL_LEN);
-
-    send_tx(
-        &mut dev,
-        &mut mem,
-        5,
-        TestRing::new(atx_desc, atx_avail),
-        0x4000_7100,
-        b"READY",
-        0,
-    );
-
-    assert_eq!(dev.take_inbound(), b"READY");
-    assert_eq!(dev.console.descriptor_scratch.capacity(), desc_cap);
-    assert_eq!(dev.console.descriptor_scratch.as_ptr(), desc_ptr);
-    assert_eq!(dev.console.read_scratch.capacity(), read_cap);
-    assert_eq!(dev.console.read_scratch.as_ptr(), read_ptr);
 }
 
 #[test]

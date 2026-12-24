@@ -12,13 +12,16 @@ mod mmio_regs;
 mod notify;
 mod pci_transport;
 mod protocol;
-mod queue_pending;
 pub(crate) mod snapshot;
 mod virtqueue;
 
+use crate::virtio_pci::*;
+#[cfg(test)]
+use crate::virtio_queue::DESC_F_NEXT;
+use crate::virtio_queue::{descriptor_chain_into, Descriptor, DESC_F_WRITE, DESC_SIZE};
 pub use device_state::*;
 pub(crate) use media_backend::*;
-pub use mmio_regs::*;
 pub use pci_transport::*;
 pub use protocol::*;
+#[cfg(test)]
 pub(crate) use virtqueue::*;

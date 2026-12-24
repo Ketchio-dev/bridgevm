@@ -133,18 +133,10 @@ struct Fields {
     vars_sha256: String,
 }
 
-// Flatten forces an object at the document root. Deserializing Fields directly
-// also accepts a positional JSON array, which is not the manifest format.
-#[derive(Deserialize)]
-struct Document {
-    #[serde(flatten)]
-    fields: Fields,
-}
-
 fn parse_manifest(text: &str) -> Result<SnapshotManifest, SnapshotError> {
     // Additional fields remain compatible with v1; all six known fields are
     // required at the top level and duplicate known names are refused.
-    let Document { fields } = serde_json::from_str(text)
+    let fields: Fields = serde_json::from_str(text)
         .map_err(|error| SnapshotError::BadManifest(error.to_string()))?;
     if fields.format_version != u64::from(SNAPSHOT_FORMAT_VERSION) {
         return Err(SnapshotError::BadManifest(format!(

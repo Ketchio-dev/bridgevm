@@ -223,122 +223,84 @@ impl DhcpRequest {
     }
 }
 
-pub fn build_ipv4_packet(src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, payload: &[u8]) -> Vec<u8> {
-    build_ipv4_packet_with_id(src, dst, protocol, payload, 0)
-}
-
-pub(crate) fn build_ipv4_packet_with_id(
-    src: Ipv4Addr,
-    dst: Ipv4Addr,
+/// The Ethernet and IPv4 headers for `payload_len` bytes to follow, with room
+/// for them; `None` when that is more than an IPv4 packet holds.
+#[allow(clippy::too_many_arguments)]
+fn ipv4_frame(
+    dst_mac: MacAddr,
+    src_mac: MacAddr,
+    src_ip: Ipv4Addr,
+    dst_ip: Ipv4Addr,
     protocol: u8,
-    payload: &[u8],
     identification: u16,
-) -> Vec<u8> {
-    let total_len = 20usize
-        .checked_add(payload.len())
-        .and_then(|len| u16::try_from(len).ok())
-        .expect("IPv4 payload is too large");
-
-    let mut packet = Vec::with_capacity(usize::from(total_len));
-    packet.push(0x45);
-    packet.push(0);
-    packet.extend_from_slice(&total_len.to_be_bytes());
-    packet.extend_from_slice(&identification.to_be_bytes());
-    packet.extend_from_slice(&0u16.to_be_bytes());
-    packet.push(64);
-    packet.push(protocol);
-    packet.extend_from_slice(&0u16.to_be_bytes());
-    packet.extend_from_slice(&src);
-    packet.extend_from_slice(&dst);
-    let checksum = ipv4_header_checksum(&packet);
-    packet[10..12].copy_from_slice(&checksum.to_be_bytes());
-    packet.extend_from_slice(payload);
-    packet
+    payload_len: usize,
+) -> Option<Vec<u8>> {
+    let total_len = u16::try_from(20 + payload_len).ok()?;
+    let mut frame = Vec::with_capacity(IPV4_PAYLOAD_START + payload_len);
+    frame.extend_from_slice(&dst_mac);
+    frame.extend_from_slice(&src_mac);
+    frame.extend_from_slice(&ETHERTYPE_IPV4.to_be_bytes());
+    frame.extend_from_slice(&[0x45, 0]);
+    frame.extend_from_slice(&total_len.to_be_bytes());
+    frame.extend_from_slice(&identification.to_be_bytes());
+    frame.extend_from_slice(&[0, 0, 64, protocol, 0, 0]);
+    frame.extend_from_slice(&src_ip);
+    frame.extend_from_slice(&dst_ip);
+    let checksum = internet_checksum(&frame[14..]);
+    put_u16(&mut frame, 14 + 10, checksum);
+    Some(frame)
 }
 
+/// Where the IPv4 payload of a frame built here starts.
+const IPV4_PAYLOAD_START: usize = 14 + 20;
+
+fn put_u16(bytes: &mut [u8], at: usize, value: u16) {
+    bytes[at..at + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+/// An echo reply to the guest with `icmp`'s body, identifier included.
 pub(crate) fn build_icmp_echo_reply_frame(
     dst_mac: MacAddr,
     src_mac: MacAddr,
     src_ip: Ipv4Addr,
     dst_ip: Ipv4Addr,
-    request_payload: &[u8],
+    icmp: &[u8],
     identification: u16,
 ) -> Option<Vec<u8>> {
-    if request_payload.len() < 8 {
-        return None;
-    }
-    let ipv4_len = 20usize.checked_add(request_payload.len())?;
-    let total_len = u16::try_from(ipv4_len).ok()?;
-    let mut frame = Vec::with_capacity(14 + ipv4_len);
-    frame.extend_from_slice(&dst_mac);
-    frame.extend_from_slice(&src_mac);
-    frame.extend_from_slice(&ETHERTYPE_IPV4.to_be_bytes());
-    frame.push(0x45);
-    frame.push(0);
-    frame.extend_from_slice(&total_len.to_be_bytes());
-    frame.extend_from_slice(&identification.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.push(64);
-    frame.push(IPV4_PROTOCOL_ICMP);
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&src_ip);
-    frame.extend_from_slice(&dst_ip);
-    let ipv4_header_start = 14;
-    let ipv4_payload_start = ipv4_header_start + 20;
-    let checksum = ipv4_header_checksum(&frame[ipv4_header_start..ipv4_payload_start]);
-    frame[ipv4_header_start + 10..ipv4_header_start + 12].copy_from_slice(&checksum.to_be_bytes());
-
-    frame.extend_from_slice(request_payload);
-    frame[ipv4_payload_start] = 0;
-    frame[ipv4_payload_start + 2] = 0;
-    frame[ipv4_payload_start + 3] = 0;
-    let checksum = icmp_checksum(&frame[ipv4_payload_start..]);
-    frame[ipv4_payload_start + 2..ipv4_payload_start + 4].copy_from_slice(&checksum.to_be_bytes());
+    let mut frame = ipv4_frame(
+        dst_mac,
+        src_mac,
+        src_ip,
+        dst_ip,
+        IPV4_PROTOCOL_ICMP,
+        identification,
+        icmp.len(),
+    )?;
+    frame.extend_from_slice(icmp);
+    let reply = &mut frame[IPV4_PAYLOAD_START..];
+    reply.get_mut(..8)?[..4].fill(0);
+    let checksum = internet_checksum(reply);
+    put_u16(reply, 2, checksum);
     Some(frame)
 }
 
+/// The guest's copy of an echo reply the host socket received, which carries
+/// the host's identifier; `None` for anything but an echo reply.
 pub(crate) fn build_rewritten_icmp_echo_reply_frame(
     dst_mac: MacAddr,
     src_mac: MacAddr,
     src_ip: Ipv4Addr,
     dst_ip: Ipv4Addr,
-    reply: &[u8],
+    reply: &mut [u8],
     guest_identifier: u16,
 ) -> Option<Vec<u8>> {
     let offset = icmp_reply_payload_offset(reply)?;
-    let icmp = &reply[offset..];
-    if icmp[0] != 0 || icmp[1] != 0 {
+    let icmp = &mut reply[offset..];
+    if icmp[..2] != [0, 0] {
         return None;
     }
-    let ipv4_len = 20usize.checked_add(icmp.len())?;
-    let total_len = u16::try_from(ipv4_len).ok()?;
-    let mut frame = Vec::with_capacity(14 + ipv4_len);
-    frame.extend_from_slice(&dst_mac);
-    frame.extend_from_slice(&src_mac);
-    frame.extend_from_slice(&ETHERTYPE_IPV4.to_be_bytes());
-    frame.push(0x45);
-    frame.push(0);
-    frame.extend_from_slice(&total_len.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.push(64);
-    frame.push(IPV4_PROTOCOL_ICMP);
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&src_ip);
-    frame.extend_from_slice(&dst_ip);
-    let ipv4_header_start = 14;
-    let ipv4_payload_start = ipv4_header_start + 20;
-    let checksum = ipv4_header_checksum(&frame[ipv4_header_start..ipv4_payload_start]);
-    frame[ipv4_header_start + 10..ipv4_header_start + 12].copy_from_slice(&checksum.to_be_bytes());
-
-    frame.extend_from_slice(icmp);
-    frame[ipv4_payload_start + 2] = 0;
-    frame[ipv4_payload_start + 3] = 0;
-    frame[ipv4_payload_start + 4..ipv4_payload_start + 6]
-        .copy_from_slice(&guest_identifier.to_be_bytes());
-    let checksum = icmp_checksum(&frame[ipv4_payload_start..]);
-    frame[ipv4_payload_start + 2..ipv4_payload_start + 4].copy_from_slice(&checksum.to_be_bytes());
-    Some(frame)
+    put_u16(icmp, 4, guest_identifier);
+    build_icmp_echo_reply_frame(dst_mac, src_mac, src_ip, dst_ip, icmp, 0)
 }
 
 pub(crate) fn build_udp_reply_frame(
@@ -350,39 +312,19 @@ pub(crate) fn build_udp_reply_frame(
     dst_port: u16,
     payload: &[u8],
 ) -> Option<Vec<u8>> {
-    let udp_len = 8usize.checked_add(payload.len())?;
-    let udp_len_u16 = u16::try_from(udp_len).ok()?;
-    let ipv4_len = 20usize.checked_add(udp_len)?;
-    let total_len = u16::try_from(ipv4_len).ok()?;
-    let mut frame = Vec::with_capacity(14 + ipv4_len);
-    frame.extend_from_slice(&dst_mac);
-    frame.extend_from_slice(&src_mac);
-    frame.extend_from_slice(&ETHERTYPE_IPV4.to_be_bytes());
-    frame.push(0x45);
-    frame.push(0);
-    frame.extend_from_slice(&total_len.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.push(64);
-    frame.push(IPV4_PROTOCOL_UDP);
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&src_ip);
-    frame.extend_from_slice(&dst_ip);
-    let ipv4_header_start = 14;
-    let ipv4_payload_start = ipv4_header_start + 20;
-    let checksum = ipv4_header_checksum(&frame[ipv4_header_start..ipv4_payload_start]);
-    frame[ipv4_header_start + 10..ipv4_header_start + 12].copy_from_slice(&checksum.to_be_bytes());
-
-    frame.extend_from_slice(&src_port.to_be_bytes());
-    frame.extend_from_slice(&dst_port.to_be_bytes());
-    frame.extend_from_slice(&udp_len_u16.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
+    let len = 8 + payload.len();
+    let protocol = IPV4_PROTOCOL_UDP;
+    let mut frame = ipv4_frame(dst_mac, src_mac, src_ip, dst_ip, protocol, 0, len)?;
+    for field in [src_port, dst_port, len as u16, 0] {
+        frame.extend_from_slice(&field.to_be_bytes());
+    }
     frame.extend_from_slice(payload);
-    let checksum = match udp_checksum(src_ip, dst_ip, &frame[ipv4_payload_start..]) {
+    // Zero would mean "no checksum".
+    let checksum = match udp_checksum(src_ip, dst_ip, &frame[IPV4_PAYLOAD_START..]) {
         0 => 0xffff,
         checksum => checksum,
     };
-    frame[ipv4_payload_start + 6..ipv4_payload_start + 8].copy_from_slice(&checksum.to_be_bytes());
+    put_u16(&mut frame, IPV4_PAYLOAD_START + 6, checksum);
     Some(frame)
 }
 
@@ -409,7 +351,7 @@ pub(crate) fn fragment_ipv4_frame(frame: &[u8], id: u16) -> Vec<Vec<u8>> {
             let offset = (index * DATA_PER_FRAGMENT / 8) as u16;
             ip[6..8].copy_from_slice(&(more | offset).to_be_bytes());
             ip[10..12].copy_from_slice(&[0, 0]);
-            let checksum = ipv4_header_checksum(ip);
+            let checksum = internet_checksum(ip);
             ip[10..12].copy_from_slice(&checksum.to_be_bytes());
             fragment
         })
@@ -422,66 +364,33 @@ pub(crate) fn build_dhcp_reply_frame(
     dst_ip: Ipv4Addr,
     request: &DhcpRequest,
     message_type: u8,
-    identification: u16,
 ) -> Option<Vec<u8>> {
-    let udp_len = 8usize.checked_add(DHCP_REPLY_PAYLOAD_LEN)?;
-    let udp_len_u16 = u16::try_from(udp_len).ok()?;
-    let ipv4_len = 20usize.checked_add(udp_len)?;
-    let total_len = u16::try_from(ipv4_len).ok()?;
-    let mut frame = Vec::with_capacity(14 + ipv4_len);
-    frame.extend_from_slice(&dst_mac);
-    frame.extend_from_slice(&src_mac);
-    frame.extend_from_slice(&ETHERTYPE_IPV4.to_be_bytes());
-    frame.push(0x45);
-    frame.push(0);
-    frame.extend_from_slice(&total_len.to_be_bytes());
-    frame.extend_from_slice(&identification.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.push(64);
-    frame.push(IPV4_PROTOCOL_UDP);
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&DHCP_SERVER_IP);
-    frame.extend_from_slice(&dst_ip);
-    let ipv4_header_start = 14;
-    let ipv4_payload_start = ipv4_header_start + 20;
-    let checksum = ipv4_header_checksum(&frame[ipv4_header_start..ipv4_payload_start]);
-    frame[ipv4_header_start + 10..ipv4_header_start + 12].copy_from_slice(&checksum.to_be_bytes());
-
-    frame.extend_from_slice(&DHCP_SERVER_PORT.to_be_bytes());
-    frame.extend_from_slice(&DHCP_CLIENT_PORT.to_be_bytes());
-    frame.extend_from_slice(&udp_len_u16.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-
-    let dhcp_start = frame.len();
-    frame.resize(dhcp_start + DHCP_REPLY_FIXED_LEN, 0);
-    frame[dhcp_start] = 2;
-    frame[dhcp_start + 1] = request.htype;
-    frame[dhcp_start + 2] = request.hlen;
-    frame[dhcp_start + 4..dhcp_start + 8].copy_from_slice(&request.xid);
-    frame[dhcp_start + 10..dhcp_start + 12].copy_from_slice(&request.flags.to_be_bytes());
-    frame[dhcp_start + 16..dhcp_start + 20].copy_from_slice(&GUEST_IP);
-    frame[dhcp_start + 20..dhcp_start + 24].copy_from_slice(&DHCP_SERVER_IP);
-    frame[dhcp_start + 28..dhcp_start + 44].copy_from_slice(&request.chaddr);
-    frame[dhcp_start + 236..dhcp_start + 240].copy_from_slice(&DHCP_MAGIC_COOKIE);
-    push_dhcp_option(&mut frame, DHCP_OPT_MESSAGE_TYPE, &[message_type]);
-    push_dhcp_option(&mut frame, DHCP_OPT_SERVER_ID, &DHCP_SERVER_IP);
-    push_dhcp_option(
-        &mut frame,
-        DHCP_OPT_LEASE_TIME,
-        &DHCP_LEASE_SECONDS.to_be_bytes(),
-    );
-    push_dhcp_option(&mut frame, DHCP_OPT_SUBNET_MASK, &SUBNET_MASK);
-    push_dhcp_option(&mut frame, DHCP_OPT_ROUTER, &GATEWAY_IP);
-    push_dhcp_option(&mut frame, DHCP_OPT_DNS, &DNS_IP);
-    frame.push(DHCP_OPT_END);
-    assert_eq!(frame.len(), 14 + ipv4_len, "DHCP frame vs IPv4 header");
-
-    let checksum = match udp_checksum(DHCP_SERVER_IP, dst_ip, &frame[ipv4_payload_start..]) {
-        0 => 0xffff,
-        checksum => checksum,
-    };
-    frame[ipv4_payload_start + 6..ipv4_payload_start + 8].copy_from_slice(&checksum.to_be_bytes());
-    Some(frame)
+    let mut dhcp = vec![0; 240];
+    dhcp[..3].copy_from_slice(&[2, request.htype, request.hlen]);
+    dhcp[4..8].copy_from_slice(&request.xid);
+    put_u16(&mut dhcp, 10, request.flags);
+    dhcp[16..20].copy_from_slice(&GUEST_IP);
+    dhcp[20..24].copy_from_slice(&DHCP_SERVER_IP);
+    dhcp[28..44].copy_from_slice(&request.chaddr);
+    dhcp[236..240].copy_from_slice(&DHCP_MAGIC_COOKIE);
+    push_dhcp_option(&mut dhcp, DHCP_OPT_MESSAGE_TYPE, &[message_type]);
+    push_dhcp_option(&mut dhcp, DHCP_OPT_SERVER_ID, &DHCP_SERVER_IP);
+    let lease = DHCP_LEASE_SECONDS.to_be_bytes();
+    push_dhcp_option(&mut dhcp, DHCP_OPT_LEASE_TIME, &lease);
+    push_dhcp_option(&mut dhcp, DHCP_OPT_SUBNET_MASK, &SUBNET_MASK);
+    push_dhcp_option(&mut dhcp, DHCP_OPT_ROUTER, &GATEWAY_IP);
+    push_dhcp_option(&mut dhcp, DHCP_OPT_DNS, &DNS_IP);
+    dhcp.push(DHCP_OPT_END);
+    let (server, client) = (DHCP_SERVER_PORT, DHCP_CLIENT_PORT);
+    build_udp_reply_frame(
+        dst_mac,
+        src_mac,
+        DHCP_SERVER_IP,
+        dst_ip,
+        server,
+        client,
+        &dhcp,
+    )
 }
 
 /// `options` is whole 32-bit words of TCP options.
@@ -498,124 +407,47 @@ pub(crate) fn build_tcp_reply_frame(
 ) -> Option<Vec<u8>> {
     debug_assert_eq!(options.len() % 4, 0);
     let header_len = 20 + options.len();
-    let tcp_len = header_len.checked_add(payload.len())?;
-    let ipv4_len = 20usize.checked_add(tcp_len)?;
-    let total_len = u16::try_from(ipv4_len).ok()?;
-    let mut frame = Vec::with_capacity(14 + ipv4_len);
-    frame.extend_from_slice(&destination.mac);
-    frame.extend_from_slice(&source.mac);
-    frame.extend_from_slice(&ETHERTYPE_IPV4.to_be_bytes());
-    frame.push(0x45);
-    frame.push(0);
-    frame.extend_from_slice(&total_len.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.push(64);
-    frame.push(IPV4_PROTOCOL_TCP);
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&source.network.address);
-    frame.extend_from_slice(&destination.network.address);
-    let ipv4_header_start = 14;
-    let ipv4_payload_start = ipv4_header_start + 20;
-    let checksum = ipv4_header_checksum(&frame[ipv4_header_start..ipv4_payload_start]);
-    frame[ipv4_header_start + 10..ipv4_header_start + 12].copy_from_slice(&checksum.to_be_bytes());
-
+    let mut frame = ipv4_frame(
+        destination.mac,
+        source.mac,
+        source.network.address,
+        destination.network.address,
+        IPV4_PROTOCOL_TCP,
+        0,
+        header_len + payload.len(),
+    )?;
     frame.extend_from_slice(&source.network.port.to_be_bytes());
     frame.extend_from_slice(&destination.network.port.to_be_bytes());
     frame.extend_from_slice(&seq.to_be_bytes());
     frame.extend_from_slice(&ack.to_be_bytes());
-    frame.push(((header_len / 4) as u8) << 4);
-    frame.push(flags);
+    frame.extend_from_slice(&[((header_len / 4) as u8) << 4, flags]);
     frame.extend_from_slice(&window.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
-    frame.extend_from_slice(&0u16.to_be_bytes());
+    frame.extend_from_slice(&[0; 4]);
     frame.extend_from_slice(options);
     frame.extend_from_slice(payload);
     let checksum = tcp_checksum(
         source.network.address,
         destination.network.address,
-        &frame[ipv4_payload_start..],
+        &frame[IPV4_PAYLOAD_START..],
     );
-    frame[ipv4_payload_start + 16..ipv4_payload_start + 18]
-        .copy_from_slice(&checksum.to_be_bytes());
+    put_u16(&mut frame, IPV4_PAYLOAD_START + 16, checksum);
     Some(frame)
 }
 
-pub fn build_udp_datagram(
-    src_ip: Ipv4Addr,
-    dst_ip: Ipv4Addr,
-    src_port: u16,
-    dst_port: u16,
-    payload: &[u8],
-) -> Vec<u8> {
-    let length = 8usize
-        .checked_add(payload.len())
-        .and_then(|len| u16::try_from(len).ok())
-        .expect("UDP payload is too large");
-    let mut segment = Vec::with_capacity(usize::from(length));
-    segment.extend_from_slice(&src_port.to_be_bytes());
-    segment.extend_from_slice(&dst_port.to_be_bytes());
-    segment.extend_from_slice(&length.to_be_bytes());
-    segment.extend_from_slice(&0u16.to_be_bytes());
-    segment.extend_from_slice(payload);
-    let checksum = match udp_checksum(src_ip, dst_ip, &segment) {
-        0 => 0xffff,
-        checksum => checksum,
-    };
-    segment[6..8].copy_from_slice(&checksum.to_be_bytes());
-    segment
+pub fn udp_checksum(src_ip: Ipv4Addr, dst_ip: Ipv4Addr, segment: &[u8]) -> u16 {
+    transport_checksum(src_ip, dst_ip, IPV4_PROTOCOL_UDP, segment)
 }
 
-pub fn build_tcp_segment(
-    source: Ipv4Endpoint,
-    destination: Ipv4Endpoint,
-    seq: u32,
-    ack: u32,
-    flags: u8,
-    payload: &[u8],
-) -> Vec<u8> {
-    let mut segment = Vec::with_capacity(20 + payload.len());
-    segment.extend_from_slice(&source.port.to_be_bytes());
-    segment.extend_from_slice(&destination.port.to_be_bytes());
-    segment.extend_from_slice(&seq.to_be_bytes());
-    segment.extend_from_slice(&ack.to_be_bytes());
-    segment.push(5 << 4);
-    segment.push(flags);
-    segment.extend_from_slice(&65535u16.to_be_bytes());
-    segment.extend_from_slice(&0u16.to_be_bytes());
-    segment.extend_from_slice(&0u16.to_be_bytes());
-    segment.extend_from_slice(payload);
-    let checksum = tcp_checksum(source.address, destination.address, &segment);
-    segment[16..18].copy_from_slice(&checksum.to_be_bytes());
-    segment
+pub fn tcp_checksum(src_ip: Ipv4Addr, dst_ip: Ipv4Addr, segment: &[u8]) -> u16 {
+    transport_checksum(src_ip, dst_ip, IPV4_PROTOCOL_TCP, segment)
 }
 
-pub fn ipv4_header_checksum(header: &[u8]) -> u16 {
-    internet_checksum(header)
-}
-
-pub fn udp_checksum(src_ip: Ipv4Addr, dst_ip: Ipv4Addr, udp_segment: &[u8]) -> u16 {
-    let mut sum = 0u32;
-    sum = checksum_add_bytes(sum, &src_ip);
-    sum = checksum_add_bytes(sum, &dst_ip);
-    sum = checksum_add_bytes(sum, &[0, IPV4_PROTOCOL_UDP]);
-    sum = checksum_add_bytes(sum, &(udp_segment.len() as u16).to_be_bytes());
-    sum = checksum_add_bytes(sum, udp_segment);
-    checksum_finalize(sum)
-}
-
-pub fn tcp_checksum(src_ip: Ipv4Addr, dst_ip: Ipv4Addr, tcp_segment: &[u8]) -> u16 {
-    let mut sum = 0u32;
-    sum = checksum_add_bytes(sum, &src_ip);
-    sum = checksum_add_bytes(sum, &dst_ip);
-    sum = checksum_add_bytes(sum, &[0, IPV4_PROTOCOL_TCP]);
-    sum = checksum_add_bytes(sum, &(tcp_segment.len() as u16).to_be_bytes());
-    sum = checksum_add_bytes(sum, tcp_segment);
-    checksum_finalize(sum)
-}
-
-pub fn icmp_checksum(message: &[u8]) -> u16 {
-    internet_checksum(message)
+fn transport_checksum(src: Ipv4Addr, dst: Ipv4Addr, protocol: u8, segment: &[u8]) -> u16 {
+    let mut sum = checksum_add_bytes(0, &src);
+    sum = checksum_add_bytes(sum, &dst);
+    sum = checksum_add_bytes(sum, &[0, protocol]);
+    sum = checksum_add_bytes(sum, &(segment.len() as u16).to_be_bytes());
+    checksum_finalize(checksum_add_bytes(sum, segment))
 }
 
 pub fn internet_checksum(bytes: &[u8]) -> u16 {
@@ -724,25 +556,6 @@ pub(crate) fn icmp_reply_payload_offset(buf: &[u8]) -> Option<usize> {
         return None;
     }
     Some(header_len)
-}
-
-#[cfg(test)]
-pub(crate) fn rewrite_icmp_echo_reply_identifier(
-    reply: &[u8],
-    guest_identifier: u16,
-) -> Option<Vec<u8>> {
-    let offset = icmp_reply_payload_offset(reply)?;
-    let icmp = &reply[offset..];
-    if icmp[0] != 0 || icmp[1] != 0 {
-        return None;
-    }
-    let mut rewritten = icmp.to_vec();
-    rewritten[2] = 0;
-    rewritten[3] = 0;
-    rewritten[4..6].copy_from_slice(&guest_identifier.to_be_bytes());
-    let checksum = icmp_checksum(&rewritten);
-    rewritten[2..4].copy_from_slice(&checksum.to_be_bytes());
-    Some(rewritten)
 }
 
 pub(crate) fn read_u16_be(bytes: &[u8], offset: usize) -> Option<u16> {

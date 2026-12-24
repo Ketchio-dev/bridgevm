@@ -233,24 +233,21 @@ impl NvmeController {
         let Some((offset, len)) = transfer_range(cmd, byte_len) else {
             return false;
         };
-        let mut spans = std::mem::take(&mut self.prp_spans_scratch);
-        let mut segments = std::mem::take(&mut self.io_segments_scratch);
-        spans.clear();
-        segments.clear();
-        let resolved = prp_spans_into(cmd, len, mem, &mut spans, &mut self.io_scratch) && {
-            coalesce_spans_into(&spans, &mut segments);
-            segments
-                .iter()
-                .all(|&(gpa, len)| mem.host_ptr(gpa, len).is_some())
-        };
-        let job_segments = resolved.then(|| segments.clone());
-        spans.clear();
-        segments.clear();
-        self.prp_spans_scratch = spans;
-        self.io_segments_scratch = segments;
-        let Some(segments) = job_segments else {
+        let Some(scratch) = self.guest_segments(cmd, len, mem) else {
             return false;
         };
+        let resolved = scratch
+            .iter()
+            .all(|&(gpa, len)| mem.host_ptr(gpa, len).is_some());
+        let segments = if resolved {
+            scratch.clone()
+        } else {
+            Vec::new()
+        };
+        self.io_segments_scratch = scratch;
+        if !resolved {
+            return false;
+        }
         let kind = if !write {
             Kind::Read
         } else if self.punches.is_empty() {

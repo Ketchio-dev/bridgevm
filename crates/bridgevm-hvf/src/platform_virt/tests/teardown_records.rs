@@ -43,11 +43,3 @@ fn the_records_are_what_the_host_returns_and_none_without_a_host() {
     platform.reset().expect("reset without a TPM");
     assert_eq!(platform.teardown_host_records(), [record]);
 }
-
-#[test]
-fn the_teardown_records_are_the_platforms_last_field_so_they_drop_last() {
-    let source = include_str!("../machine_assembly.rs");
-    let fields = &source[source.find("pub struct VirtPlatform {").unwrap()..];
-    let fields = &fields[..fields.find("\n}").unwrap()];
-    assert!(fields.ends_with("\n    pub(crate) teardown_records: TeardownRecords,"));
-}

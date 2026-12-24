@@ -1,5 +1,5 @@
 use super::super::{DiskBackend, NvmeController, EXPORT_CHUNK_SIZE};
-use super::export_staging::Fixture;
+use super::helpers::temp_path;
 use std::{fs, io};
 
 struct ShortWriter {
@@ -23,8 +23,7 @@ impl io::Write for ShortWriter {
 
 #[test]
 fn streamed_image_has_complete_chunks_tail_and_cross_chunk_overlay() {
-    let f = Fixture::new();
-    let source = f.0.join("source.raw");
+    let source = temp_path("export-stream");
     let mut expected = vec![0x31; EXPORT_CHUNK_SIZE + 512];
     fs::write(&source, &expected).unwrap();
     let mut disk = DiskBackend::raw_file(&source, false).unwrap();
@@ -45,8 +44,7 @@ fn streamed_image_has_complete_chunks_tail_and_cross_chunk_overlay() {
 
 #[test]
 fn stream_propagates_reader_and_writer_failures() {
-    let f = Fixture::new();
-    let source = f.0.join("source.raw");
+    let source = temp_path("export-stream");
     fs::write(&source, vec![0x41; EXPORT_CHUNK_SIZE + 512]).unwrap();
     let mut disk = DiskBackend::raw_file(&source, false).unwrap();
     let mut writer = ShortWriter {

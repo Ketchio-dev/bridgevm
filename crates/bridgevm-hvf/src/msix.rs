@@ -44,11 +44,36 @@ impl MsixTable {
         self.entries.len() as u16
     }
 
-    pub fn table_byte_len(&self) -> u64 {
+    /// BAR read at `offset`, or `None` outside the table and the PBA.
+    pub(crate) fn bar_read(&self, table: u32, pba: u32, offset: u64, size: u8) -> Option<u64> {
+        if let Some(offset) = window(offset, table, self.table_byte_len()) {
+            return Some(self.table_read(offset, size));
+        }
+        window(offset, pba, self.pba_byte_len()).map(|offset| self.pba_read(offset, size))
+    }
+
+    /// BAR write at `offset`; the guest cannot write the PBA. Returns whether
+    /// `offset` is in either.
+    pub(crate) fn bar_write(
+        &mut self,
+        table: u32,
+        pba: u32,
+        offset: u64,
+        size: u8,
+        value: u64,
+    ) -> bool {
+        if let Some(offset) = window(offset, table, self.table_byte_len()) {
+            self.table_write(offset, size, value);
+            return true;
+        }
+        window(offset, pba, self.pba_byte_len()).is_some()
+    }
+
+    fn table_byte_len(&self) -> u64 {
         self.entries.len() as u64 * Self::ENTRY_BYTES
     }
 
-    pub fn pba_byte_len(&self) -> u64 {
+    fn pba_byte_len(&self) -> u64 {
         self.pending_bits.len() as u64 * 8
     }
 
@@ -60,7 +85,7 @@ impl MsixTable {
             };
             value |= u64::from(b) << (byte * 8);
         }
-        mask_to_size(value, size)
+        value
     }
 
     pub fn table_write(&mut self, offset: u64, size: u8, value: u64) {
@@ -87,11 +112,8 @@ impl MsixTable {
             let word_byte = (absolute % 8) as usize;
             value |= ((self.pending_bits[word_idx] >> (word_byte * 8)) & 0xff) << (byte * 8);
         }
-        mask_to_size(value, size)
+        value
     }
-
-    /// PBA is read-only from the guest's perspective.
-    pub fn pba_write(&mut self, _offset: u64, _size: u8, _value: u64) {}
 
     /// Raise one vector. If MSI-X is disabled, nothing is recorded; while MSI-X
     /// is enabled, function/vector masks defer delivery by setting the PBA bit.
@@ -108,11 +130,11 @@ impl MsixTable {
             self.set_pending(vector);
             return None;
         }
-        let Some(message) = self.message(vector) else {
+        let message = self.message(vector);
+        if message.is_none() {
             self.set_pending(vector);
-            return None;
-        };
-        Some(message)
+        }
+        message
     }
 
     /// Deliver any pending vectors that became unmasked after a table/config
@@ -263,13 +285,9 @@ impl MsixTable {
     }
 }
 
-fn mask_to_size(value: u64, size: u8) -> u64 {
-    match size {
-        1 => value & 0xff,
-        2 => value & 0xffff,
-        4 => value & 0xffff_ffff,
-        _ => value,
-    }
+fn window(offset: u64, base: u32, len: u64) -> Option<u64> {
+    let offset = offset.checked_sub(u64::from(base))?;
+    (offset < len).then_some(offset)
 }
 
 #[cfg(test)]

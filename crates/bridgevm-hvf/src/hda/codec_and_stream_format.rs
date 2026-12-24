@@ -1,7 +1,5 @@
 use super::*;
 
-use std::sync::OnceLock;
-
 pub(crate) fn codec_parameter(nid: u8, parameter: u8, microphone: bool) -> u32 {
     if nid == CODEC_AFG {
         if parameter == 0x04 && !microphone {
@@ -95,13 +93,4 @@ pub(crate) fn stream_pcm_format(fmt: u16) -> Option<(u32, u8, u8)> {
 
 pub(crate) fn stream_bytes_per_second(fmt: u16) -> Option<u64> {
     Some(u64::from(stream_sample_rate(fmt)?) * u64::from(stream_frame_bytes(fmt)?))
-}
-
-pub(crate) fn hda_trace_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("BRIDGEVM_TRACE_HDA")
-            .ok()
-            .is_some_and(|value| matches!(value.trim(), "1" | "true" | "yes" | "on"))
-    })
 }

@@ -38,7 +38,7 @@ pub(crate) struct IcmpFlowKey {
 
 #[derive(Debug)]
 pub(crate) struct IcmpFlow {
-    pub(crate) socket: RawIcmpSocket,
+    pub(crate) socket: UdpSocket,
     pub(crate) guest_ip: Ipv4Addr,
     pub(crate) last_activity: u64,
 }

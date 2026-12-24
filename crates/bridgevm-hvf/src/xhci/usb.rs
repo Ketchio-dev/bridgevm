@@ -45,31 +45,24 @@ pub(super) fn parse_setup_packet(parameter: u64) -> SetupPacket {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum ControlInData {
-    Static(&'static [u8]),
-    Byte(u8),
-}
-
-impl ControlInData {
-    pub(super) const fn len(self) -> usize {
-        match self {
-            Self::Static(bytes) => bytes.len(),
-            Self::Byte(_) => 1,
-        }
-    }
-}
-
+/// The data stage's bytes for a request the keyboard and pointer answer.
 pub(super) fn data_in_for_setup_packet(
     packet: SetupPacket,
-    current_configuration: u8,
-) -> Option<ControlInData> {
+    current_configuration: &u8,
+) -> Option<&[u8]> {
+    let get_configuration = packet.bm_request_type
+        == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE
+        && packet.request == USB_REQUEST_GET_CONFIGURATION
+        && packet.value == 0
+        && packet.index == 0
+        && packet.length == 1;
+    if get_configuration {
+        return Some(std::slice::from_ref(current_configuration));
+    }
     descriptor_for_setup_packet(packet)
-        .map(ControlInData::Static)
-        .or_else(|| get_configuration_for_setup_packet(packet, current_configuration))
 }
 
-pub(super) fn is_supported_setup_packet(packet: SetupPacket, current_configuration: u8) -> bool {
+pub(super) fn is_supported_setup_packet(packet: SetupPacket, current_configuration: &u8) -> bool {
     set_configuration_value(packet).is_some()
         || is_hid_set_protocol_request(packet)
         || is_hid_set_idle_request(packet)
@@ -101,56 +94,20 @@ fn descriptor_for_setup_packet(packet: SetupPacket) -> Option<&'static [u8]> {
     if packet.request != USB_REQUEST_GET_DESCRIPTOR || descriptor_index != 0 {
         return None;
     }
-    match (packet.bm_request_type, descriptor_type) {
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE, USB_DESCRIPTOR_TYPE_DEVICE)
-            if packet.index == 0 =>
-        {
-            Some(&DEVICE_DESCRIPTOR)
-        }
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE, USB_DESCRIPTOR_TYPE_CONFIGURATION)
-            if packet.index == 0 =>
-        {
-            Some(&CONFIGURATION_DESCRIPTOR)
-        }
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE, USB_DESCRIPTOR_TYPE_STRING)
-            if packet.index == 0 =>
-        {
-            Some(&STRING0_DESCRIPTOR)
-        }
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT)
-            if packet.index == 0 =>
-        {
-            Some(&HID_REPORT_DESCRIPTOR)
-        }
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT)
-            if packet.index == 1 =>
-        {
-            Some(&HID_POINTER_REPORT_DESCRIPTOR)
-        }
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE, USB_DESCRIPTOR_TYPE_HID)
-            if packet.index == 0 =>
-        {
-            Some(&HID_KEYBOARD_CLASS_DESCRIPTOR)
-        }
-        (USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE, USB_DESCRIPTOR_TYPE_HID)
-            if packet.index == 1 =>
-        {
-            Some(&HID_POINTER_CLASS_DESCRIPTOR)
-        }
-        _ => None,
-    }
-}
-
-fn get_configuration_for_setup_packet(
-    packet: SetupPacket,
-    current_configuration: u8,
-) -> Option<ControlInData> {
-    (packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE
-        && packet.request == USB_REQUEST_GET_CONFIGURATION
-        && packet.value == 0
-        && packet.index == 0
-        && packet.length == 1)
-        .then_some(ControlInData::Byte(current_configuration))
+    const DEVICE: u8 = USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE;
+    const INTERFACE: u8 = USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE;
+    Some(
+        match (packet.bm_request_type, descriptor_type, packet.index) {
+            (DEVICE, USB_DESCRIPTOR_TYPE_DEVICE, 0) => &DEVICE_DESCRIPTOR,
+            (DEVICE, USB_DESCRIPTOR_TYPE_CONFIGURATION, 0) => &CONFIGURATION_DESCRIPTOR,
+            (DEVICE, USB_DESCRIPTOR_TYPE_STRING, 0) => &STRING0_DESCRIPTOR,
+            (INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT, 0) => &HID_REPORT_DESCRIPTOR,
+            (INTERFACE, USB_DESCRIPTOR_TYPE_HID_REPORT, 1) => &HID_POINTER_REPORT_DESCRIPTOR,
+            (INTERFACE, USB_DESCRIPTOR_TYPE_HID, 0) => &HID_KEYBOARD_CLASS_DESCRIPTOR,
+            (INTERFACE, USB_DESCRIPTOR_TYPE_HID, 1) => &HID_POINTER_CLASS_DESCRIPTOR,
+            _ => return None,
+        },
+    )
 }
 
 pub(super) fn set_configuration_value(packet: SetupPacket) -> Option<u8> {
@@ -161,11 +118,7 @@ pub(super) fn set_configuration_value(packet: SetupPacket) -> Option<u8> {
     {
         return None;
     }
-    match packet.value {
-        0 => Some(0),
-        1 => Some(1),
-        _ => None,
-    }
+    (packet.value <= 1).then_some(packet.value as u8)
 }
 
 pub(super) fn is_hid_set_protocol_request(packet: SetupPacket) -> bool {

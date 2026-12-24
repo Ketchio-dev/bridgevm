@@ -1,5 +1,6 @@
 //! The exposed BAR MMIO-register aliases, not full modern PCI initialization.
 use super::*;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use std::io::Write;
 
 struct MediaFile(PathBuf);
@@ -11,8 +12,8 @@ impl Drop for MediaFile {
 
 fn write(dev: &mut VirtioPciBlock, mem: &mut TestMem, offset: u64, value: u64) {
     assert_eq!(
-        dev.access(offset, VirtioPciBlockOp::Write { size: 4, value }, mem),
-        VirtioMmioBlockResult::WriteAck
+        dev.access(offset, MmioOp::Write { size: 4, value }, mem),
+        MmioOutcome::WriteAck
     );
 }
 
@@ -41,7 +42,7 @@ fn fixture(label: &str, legacy: bool) -> (VirtioPciBlock, TestMem, MediaFile, u6
             (0x0e, 2, 0),
             (0x08, 4, desc / 4096),
         ] {
-            dev.legacy_io_access(offset, VirtioPciBlockOp::Write { size, value }, &mut mem);
+            dev.legacy_io_access(offset, MmioOp::Write { size, value }, &mut mem);
         }
     } else {
         for value in [0, 1, 3] {
@@ -52,12 +53,8 @@ fn fixture(label: &str, legacy: bool) -> (VirtioPciBlock, TestMem, MediaFile, u6
             (1, 1),
         ] {
             write(&mut dev, &mut mem, REG_DEVICE_FEATURES_SEL, selector);
-            let offered = dev.access(
-                REG_DEVICE_FEATURES,
-                VirtioPciBlockOp::Read { size: 4 },
-                &mut mem,
-            );
-            assert_eq!(offered, VirtioMmioBlockResult::ReadValue(accepted));
+            let offered = dev.access(REG_DEVICE_FEATURES, MmioOp::Read { size: 4 }, &mut mem);
+            assert_eq!(offered, MmioOutcome::ReadValue(accepted));
             write(&mut dev, &mut mem, REG_DRIVER_FEATURES_SEL, selector);
             write(&mut dev, &mut mem, REG_DRIVER_FEATURES, accepted);
         }
@@ -101,7 +98,7 @@ fn fixture(label: &str, legacy: bool) -> (VirtioPciBlock, TestMem, MediaFile, u6
 fn notify(dev: &mut VirtioPciBlock, mem: &mut TestMem) {
     dev.access(
         PCI_NOTIFY_CFG_OFFSET,
-        VirtioPciBlockOp::Write { size: 2, value: 0 },
+        MmioOp::Write { size: 2, value: 0 },
         mem,
     );
 }
@@ -145,10 +142,6 @@ fn modern_alias_ready_queue_completes_once() {
 fn legacy_pio_queue_may_complete_before_driver_ok() {
     let (mut dev, mut mem, _media, used) = fixture("legacy-ready-exception", true);
     assert_eq!(dev.stats().status & 4, 0);
-    dev.legacy_io_access(
-        0x10,
-        VirtioPciBlockOp::Write { size: 2, value: 0 },
-        &mut mem,
-    );
+    dev.legacy_io_access(0x10, MmioOp::Write { size: 2, value: 0 }, &mut mem);
     complete(&dev, &mem, used);
 }

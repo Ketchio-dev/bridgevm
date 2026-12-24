@@ -1,6 +1,7 @@
 //! Modern MMIO request fixtures.
 
 use super::*;
+use crate::platform_virt::MmioOutcome;
 
 #[test]
 pub(super) fn modern_read_request_copies_media_to_guest_and_posts_used_element() {
@@ -72,7 +73,7 @@ pub(super) fn modern_read_request_copies_media_to_guest_and_posts_used_element()
     );
     assert_eq!(
         dev.access(REG_INTERRUPT_STATUS, false, 4, 0, &mut mem),
-        VirtioMmioBlockResult::ReadValue(1)
+        MmioOutcome::ReadValue(1)
     );
 
     fs::remove_file(path).ok();

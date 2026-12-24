@@ -33,14 +33,11 @@ const PM_CAP_D2: u16 = 1 << 10;
 impl Function {
     /// Read a dword out of the sparse capability bytes (zero-filled).
     pub(crate) fn read_capability_dword(&self, reg: u16) -> u32 {
-        let mut dword = 0u32;
-        for byte in 0..4 {
-            let off = reg + byte;
-            if let Some(&(_, v)) = self.cap_bytes.iter().find(|&&(o, _)| o == off) {
-                dword |= u32::from(v) << (byte * 8);
-            }
-        }
-        dword
+        u32::from_le_bytes([0, 1, 2, 3].map(|byte| self.capability_byte(reg + byte)))
+    }
+
+    fn capability_word(&self, off: u16) -> u16 {
+        u16::from_le_bytes([self.capability_byte(off), self.capability_byte(off + 1)])
     }
 
     pub(crate) fn capability_byte(&self, off: u16) -> u8 {
@@ -75,29 +72,13 @@ impl Function {
             return false;
         }
 
-        let control_off = cap + 2;
-        let mut requested = u16::from_le_bytes([
-            self.capability_byte(control_off),
-            self.capability_byte(control_off + 1),
-        ]);
-        let bytes = value.to_le_bytes();
-        for (byte, incoming) in bytes.iter().enumerate() {
-            let off = reg + byte as u16;
-            if off == control_off {
-                requested = (requested & !0x00ff) | u16::from(*incoming);
-            } else if off == control_off + 1 {
-                requested = (requested & !0xff00) | (u16::from(*incoming) << 8);
-            }
+        // Only Enable and Function Mask, the top bits of Message Control.
+        let control_high = cap + 3;
+        if let Some(byte) = control_high.checked_sub(reg).filter(|byte| *byte < 4) {
+            let incoming = value.to_le_bytes()[usize::from(byte)];
+            let current = self.capability_byte(control_high);
+            self.set_capability_byte(control_high, (current & !0xc0) | (incoming & 0xc0));
         }
-
-        let current = u16::from_le_bytes([
-            self.capability_byte(control_off),
-            self.capability_byte(control_off + 1),
-        ]);
-        let next = (current & !0xc000) | (requested & 0xc000);
-        let [lo, hi] = next.to_le_bytes();
-        self.set_capability_byte(control_off, lo);
-        self.set_capability_byte(control_off + 1, hi);
         true
     }
 
@@ -113,8 +94,7 @@ impl Function {
         if reg != pmcsr {
             return false;
         }
-        let pmc =
-            u16::from_le_bytes([self.capability_byte(cap + 2), self.capability_byte(cap + 3)]);
+        let pmc = self.capability_word(cap + 2);
         let current = self.capability_byte(pmcsr);
         let old = current & 0x03;
         let requested = (value & 0x03) as u8;
@@ -153,37 +133,17 @@ impl Function {
 
     pub(crate) fn msi_config(&self) -> Option<HdaMsiConfig> {
         let cap = self.capability_offset(CAP_ID_MSI)?;
-        let control =
-            u16::from_le_bytes([self.capability_byte(cap + 2), self.capability_byte(cap + 3)]);
-        let address_low = u32::from_le_bytes([
-            self.capability_byte(cap + 4),
-            self.capability_byte(cap + 5),
-            self.capability_byte(cap + 6),
-            self.capability_byte(cap + 7),
-        ]);
-        let address_high = u32::from_le_bytes([
-            self.capability_byte(cap + 8),
-            self.capability_byte(cap + 9),
-            self.capability_byte(cap + 10),
-            self.capability_byte(cap + 11),
-        ]);
-        let data = u16::from_le_bytes([
-            self.capability_byte(cap + 12),
-            self.capability_byte(cap + 13),
-        ]);
+        let low = self.read_capability_dword(cap + 4);
+        let high = self.read_capability_dword(cap + 8);
         Some(HdaMsiConfig {
-            enabled: control & 0x0001 != 0,
-            address: (u64::from(address_high) << 32) | u64::from(address_low),
-            data: u32::from(data),
+            enabled: self.capability_word(cap + 2) & 0x0001 != 0,
+            address: (u64::from(high) << 32) | u64::from(low),
+            data: u32::from(self.capability_word(cap + 12)),
         })
     }
 
     pub(crate) fn msix_control(&self) -> Option<MsixFunctionControl> {
-        let control_off = self.msix_capability_offset()? + 2;
-        let control = u16::from_le_bytes([
-            self.capability_byte(control_off),
-            self.capability_byte(control_off + 1),
-        ]);
+        let control = self.capability_word(self.msix_capability_offset()? + 2);
         Some(MsixFunctionControl {
             enabled: control & 0x8000 != 0,
             function_masked: control & 0x4000 != 0,

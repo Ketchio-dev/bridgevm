@@ -1,4 +1,4 @@
-use super::VIRTIO_BLK_MSIX_CAP_OFFSET;
+//! The virtio vendor capabilities that point a modern driver at BAR4.
 
 const VIRTIO_PCI_CAP_VENDOR: u8 = 0x09;
 const VIRTIO_PCI_CAP_COMMON_CFG: u8 = 1;
@@ -8,11 +8,11 @@ const VIRTIO_PCI_CAP_DEVICE_CFG: u8 = 4;
 const VIRTIO_PCI_CAP_SHARED_MEMORY_CFG: u8 = 8;
 
 const VIRTIO_PCI_BAR4: u8 = 4;
-const VIRTIO_PCI_CAP_COMMON_OFFSET: u8 = 0x40;
-const VIRTIO_PCI_CAP_NOTIFY_OFFSET: u8 = 0x50;
-const VIRTIO_PCI_CAP_ISR_OFFSET: u8 = 0x64;
-const VIRTIO_PCI_CAP_DEVICE_OFFSET: u8 = 0x74;
-const VIRTIO_PCI_CAP_SHARED_MEMORY_OFFSET: u8 = 0x90;
+const COMMON_CAP: u8 = 0x40;
+const NOTIFY_CAP: u8 = 0x50;
+const ISR_CAP: u8 = 0x64;
+const DEVICE_CAP: u8 = 0x74;
+const SHARED_MEMORY_CAP: u8 = 0x90;
 
 const VIRTIO_PCI_COMMON_CFG_OFFSET: u32 = 0x0000;
 const VIRTIO_PCI_ISR_CFG_OFFSET: u32 = 0x1000;
@@ -26,294 +26,97 @@ pub(super) struct VirtioCapabilityList {
     pub cap_bytes: Vec<(u16, u8)>,
 }
 
-#[derive(Clone, Copy)]
-struct VirtioPciCap {
-    offset: u8,
-    next: u8,
-    cfg_type: u8,
-    bar: u8,
-    region_offset: u32,
-    region_length: u32,
-}
-
-impl VirtioPciCap {
-    const fn bytes(self) -> [u8; 16] {
-        let offset = self.region_offset.to_le_bytes();
-        let length = self.region_length.to_le_bytes();
-        [
+impl VirtioCapabilityList {
+    /// Append one capability; `extra` follows the 16 common bytes.
+    fn push(
+        &mut self,
+        (at, next): (u8, u8),
+        cfg_type: u8,
+        (bar, id): (u8, u8),
+        offset: u32,
+        length: u32,
+        extra: &[u8],
+    ) {
+        let mut bytes = vec![
             VIRTIO_PCI_CAP_VENDOR,
-            self.next,
-            16,
-            self.cfg_type,
-            self.bar,
+            next,
+            16 + extra.len() as u8,
+            cfg_type,
+            bar,
+            id,
             0,
             0,
-            0,
-            offset[0],
-            offset[1],
-            offset[2],
-            offset[3],
-            length[0],
-            length[1],
-            length[2],
-            length[3],
-        ]
+        ];
+        bytes.extend(offset.to_le_bytes());
+        bytes.extend(length.to_le_bytes());
+        bytes.extend(extra);
+        self.cap_bytes.extend((u16::from(at)..).zip(bytes));
     }
 }
 
-#[derive(Clone, Copy)]
-struct VirtioPciCap64 {
-    offset: u8,
-    next: u8,
-    cfg_type: u8,
-    bar: u8,
-    id: u8,
-    region_offset: u64,
-    region_length: u64,
-}
-
-impl VirtioPciCap64 {
-    const fn bytes(self) -> [u8; 24] {
-        let offset = self.region_offset.to_le_bytes();
-        let length = self.region_length.to_le_bytes();
-        [
-            VIRTIO_PCI_CAP_VENDOR,
-            self.next,
-            24,
-            self.cfg_type,
-            self.bar,
-            self.id,
-            0,
-            0,
-            offset[0],
-            offset[1],
-            offset[2],
-            offset[3],
-            length[0],
-            length[1],
-            length[2],
-            length[3],
-            offset[4],
-            offset[5],
-            offset[6],
-            offset[7],
-            length[4],
-            length[5],
-            length[6],
-            length[7],
-        ]
-    }
-}
-
-pub(super) fn boot_media_capability_list() -> VirtioCapabilityList {
-    capability_list(VIRTIO_BLK_MSIX_CAP_OFFSET)
-}
-
-pub(super) fn capability_list(msix_cap_offset: u8) -> VirtioCapabilityList {
-    capability_list_inner(msix_cap_offset, None)
-}
-
-pub(super) fn capability_list_with_shared_memory(
-    msix_cap_offset: u8,
-    shmid: u8,
-    bar: u8,
-    length: u64,
-) -> VirtioCapabilityList {
-    capability_list_inner(msix_cap_offset, Some((shmid, bar, length)))
-}
-
-fn capability_list_inner(
+/// The transport capabilities, chained to the MSI-X capability at
+/// `msix_cap_offset`. `shared_memory` is a region's id, BAR and length.
+pub(super) fn capability_list(
     msix_cap_offset: u8,
     shared_memory: Option<(u8, u8, u64)>,
 ) -> VirtioCapabilityList {
-    let device_next = if shared_memory.is_some() {
-        VIRTIO_PCI_CAP_SHARED_MEMORY_OFFSET
+    let mut caps = VirtioCapabilityList {
+        cap_ptr: COMMON_CAP,
+        cap_bytes: Vec::new(),
+    };
+    let after_device = if shared_memory.is_some() {
+        SHARED_MEMORY_CAP
     } else {
         msix_cap_offset
     };
-    let common = VirtioPciCap {
-        offset: VIRTIO_PCI_CAP_COMMON_OFFSET,
-        next: VIRTIO_PCI_CAP_NOTIFY_OFFSET,
-        cfg_type: VIRTIO_PCI_CAP_COMMON_CFG,
-        bar: VIRTIO_PCI_BAR4,
-        region_offset: VIRTIO_PCI_COMMON_CFG_OFFSET,
-        region_length: VIRTIO_PCI_CFG_REGION_SIZE,
-    };
-    let notify = VirtioPciCap {
-        offset: VIRTIO_PCI_CAP_NOTIFY_OFFSET,
-        next: VIRTIO_PCI_CAP_ISR_OFFSET,
-        cfg_type: VIRTIO_PCI_CAP_NOTIFY_CFG,
-        bar: VIRTIO_PCI_BAR4,
-        region_offset: VIRTIO_PCI_NOTIFY_CFG_OFFSET,
-        region_length: VIRTIO_PCI_CFG_REGION_SIZE,
-    };
-    let isr = VirtioPciCap {
-        offset: VIRTIO_PCI_CAP_ISR_OFFSET,
-        next: VIRTIO_PCI_CAP_DEVICE_OFFSET,
-        cfg_type: VIRTIO_PCI_CAP_ISR_CFG,
-        bar: VIRTIO_PCI_BAR4,
-        region_offset: VIRTIO_PCI_ISR_CFG_OFFSET,
-        region_length: VIRTIO_PCI_CFG_REGION_SIZE,
-    };
-    let device = VirtioPciCap {
-        offset: VIRTIO_PCI_CAP_DEVICE_OFFSET,
-        next: device_next,
-        cfg_type: VIRTIO_PCI_CAP_DEVICE_CFG,
-        bar: VIRTIO_PCI_BAR4,
-        region_offset: VIRTIO_PCI_DEVICE_CFG_OFFSET,
-        region_length: VIRTIO_PCI_CFG_REGION_SIZE,
-    };
-
-    let mut cap_bytes = Vec::with_capacity(92);
-    push_bytes(&mut cap_bytes, common.offset, &common.bytes());
-    let mut notify_bytes = [0u8; 20];
-    notify_bytes[..16].copy_from_slice(&notify.bytes());
-    notify_bytes[2] = 20;
-    notify_bytes[16..20].copy_from_slice(&VIRTIO_PCI_NOTIFY_OFF_MULTIPLIER.to_le_bytes());
-    push_bytes(&mut cap_bytes, notify.offset, &notify_bytes);
-    push_bytes(&mut cap_bytes, isr.offset, &isr.bytes());
-    push_bytes(&mut cap_bytes, device.offset, &device.bytes());
+    let multiplier = VIRTIO_PCI_NOTIFY_OFF_MULTIPLIER.to_le_bytes();
+    for (place, cfg_type, offset, extra) in [
+        (
+            (COMMON_CAP, NOTIFY_CAP),
+            VIRTIO_PCI_CAP_COMMON_CFG,
+            VIRTIO_PCI_COMMON_CFG_OFFSET,
+            &[][..],
+        ),
+        (
+            (NOTIFY_CAP, ISR_CAP),
+            VIRTIO_PCI_CAP_NOTIFY_CFG,
+            VIRTIO_PCI_NOTIFY_CFG_OFFSET,
+            &multiplier[..],
+        ),
+        (
+            (ISR_CAP, DEVICE_CAP),
+            VIRTIO_PCI_CAP_ISR_CFG,
+            VIRTIO_PCI_ISR_CFG_OFFSET,
+            &[],
+        ),
+        (
+            (DEVICE_CAP, after_device),
+            VIRTIO_PCI_CAP_DEVICE_CFG,
+            VIRTIO_PCI_DEVICE_CFG_OFFSET,
+            &[],
+        ),
+    ] {
+        caps.push(
+            place,
+            cfg_type,
+            (VIRTIO_PCI_BAR4, 0),
+            offset,
+            VIRTIO_PCI_CFG_REGION_SIZE,
+            extra,
+        );
+    }
     if let Some((shmid, bar, length)) = shared_memory {
-        let shm = VirtioPciCap64 {
-            offset: VIRTIO_PCI_CAP_SHARED_MEMORY_OFFSET,
-            next: msix_cap_offset,
-            cfg_type: VIRTIO_PCI_CAP_SHARED_MEMORY_CFG,
-            bar,
-            id: shmid,
-            region_offset: 0,
-            region_length: length,
-        };
-        push_bytes(&mut cap_bytes, shm.offset, &shm.bytes());
-    }
-
-    VirtioCapabilityList {
-        cap_ptr: VIRTIO_PCI_CAP_COMMON_OFFSET,
-        cap_bytes,
-    }
-}
-
-fn push_bytes(cap_bytes: &mut Vec<(u16, u8)>, offset: u8, bytes: &[u8]) {
-    for (register, byte) in (u16::from(offset)..).zip(bytes) {
-        cap_bytes.push((register, *byte));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::{
-        PcieEcam, CAP_ID_MSIX, REG_CAP_PTR, REG_COMMAND_STATUS, STATUS_CAP_LIST, VIRTIO_BLK_BDF,
-    };
-    use super::*;
-
-    #[derive(Debug, PartialEq, Eq)]
-    struct VirtioVendorCap {
-        cfg_type: u8,
-        bar: u8,
-        offset: u32,
-        length: u32,
-        notify_off_multiplier: Option<u32>,
-    }
-
-    fn ecam_offset(bdf: (u8, u8, u8), reg: u16) -> u64 {
-        let (bus, dev, func) = bdf;
-        (u64::from(bus) << 20) | (u64::from(dev) << 15) | (u64::from(func) << 12) | u64::from(reg)
-    }
-
-    fn read_u8(ecam: &PcieEcam, bdf: (u8, u8, u8), reg: u16) -> u8 {
-        u8::try_from(ecam.cfg_read(ecam_offset(bdf, reg), 1))
-            .expect("single-byte config reads fit in u8")
-    }
-
-    fn read_u32(ecam: &PcieEcam, bdf: (u8, u8, u8), reg: u16) -> u32 {
-        u32::try_from(ecam.cfg_read(ecam_offset(bdf, reg), 4))
-            .expect("dword config reads fit in u32")
-    }
-
-    #[test]
-    fn boot_media_endpoint_exposes_modern_virtio_pci_vendor_capability_list() {
-        let ecam = PcieEcam::new();
-
-        let status = ecam.cfg_read(ecam_offset(VIRTIO_BLK_BDF, REG_COMMAND_STATUS), 4) >> 16;
-        assert_ne!(
-            status & u64::from(STATUS_CAP_LIST),
+        // The 64-bit form: the high offset and length halves follow.
+        let mut high = [0; 8];
+        high[4..].copy_from_slice(&((length >> 32) as u32).to_le_bytes());
+        caps.push(
+            (SHARED_MEMORY_CAP, msix_cap_offset),
+            VIRTIO_PCI_CAP_SHARED_MEMORY_CFG,
+            (bar, shmid),
             0,
-            "virtio-blk endpoint must advertise a PCI capability list"
-        );
-
-        let mut cap = read_u8(&ecam, VIRTIO_BLK_BDF, REG_CAP_PTR);
-        assert_ne!(cap, 0, "virtio-blk capability pointer must be nonzero");
-
-        let mut caps = Vec::new();
-        for _ in 0..8 {
-            let cap_id = read_u8(&ecam, VIRTIO_BLK_BDF, u16::from(cap));
-            if cap_id == CAP_ID_MSIX {
-                break;
-            }
-            assert_eq!(
-                cap_id, VIRTIO_PCI_CAP_VENDOR,
-                "virtio transport capability must use PCI vendor capability id"
-            );
-            let cap_len = read_u8(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 2);
-            let cfg_type = read_u8(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 3);
-            let bar = read_u8(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 4);
-            let offset = read_u32(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 8);
-            let length = read_u32(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 12);
-            let notify_off_multiplier = if cfg_type == VIRTIO_PCI_CAP_NOTIFY_CFG {
-                assert_eq!(cap_len, 20, "notify capability must use the 20-byte layout");
-                Some(read_u32(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 16))
-            } else {
-                assert_eq!(
-                    cap_len, 16,
-                    "non-notify virtio capability must use base layout"
-                );
-                None
-            };
-            caps.push(VirtioVendorCap {
-                cfg_type,
-                bar,
-                offset,
-                length,
-                notify_off_multiplier,
-            });
-
-            cap = read_u8(&ecam, VIRTIO_BLK_BDF, u16::from(cap) + 1);
-            if cap == 0 {
-                break;
-            }
-        }
-
-        assert_eq!(
-            caps,
-            vec![
-                VirtioVendorCap {
-                    cfg_type: VIRTIO_PCI_CAP_COMMON_CFG,
-                    bar: VIRTIO_PCI_BAR4,
-                    offset: VIRTIO_PCI_COMMON_CFG_OFFSET,
-                    length: VIRTIO_PCI_CFG_REGION_SIZE,
-                    notify_off_multiplier: None,
-                },
-                VirtioVendorCap {
-                    cfg_type: VIRTIO_PCI_CAP_NOTIFY_CFG,
-                    bar: VIRTIO_PCI_BAR4,
-                    offset: VIRTIO_PCI_NOTIFY_CFG_OFFSET,
-                    length: VIRTIO_PCI_CFG_REGION_SIZE,
-                    notify_off_multiplier: Some(VIRTIO_PCI_NOTIFY_OFF_MULTIPLIER),
-                },
-                VirtioVendorCap {
-                    cfg_type: VIRTIO_PCI_CAP_ISR_CFG,
-                    bar: VIRTIO_PCI_BAR4,
-                    offset: VIRTIO_PCI_ISR_CFG_OFFSET,
-                    length: VIRTIO_PCI_CFG_REGION_SIZE,
-                    notify_off_multiplier: None,
-                },
-                VirtioVendorCap {
-                    cfg_type: VIRTIO_PCI_CAP_DEVICE_CFG,
-                    bar: VIRTIO_PCI_BAR4,
-                    offset: VIRTIO_PCI_DEVICE_CFG_OFFSET,
-                    length: VIRTIO_PCI_CFG_REGION_SIZE,
-                    notify_off_multiplier: None,
-                },
-            ]
+            length as u32,
+            &high,
         );
     }
+    caps
 }

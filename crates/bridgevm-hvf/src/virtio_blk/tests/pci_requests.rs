@@ -1,6 +1,7 @@
 //! Request fixtures for the modeled PCI BAR MMIO-register aliases.
 
 use super::*;
+use crate::platform_virt::MmioOp;
 
 #[test]
 fn pci_read_request_copies_iso_sector_to_guest() {
@@ -64,7 +65,7 @@ fn pci_read_request_copies_iso_sector_to_guest() {
     pci_write(&mut dev, REG_STATUS, 0x0f, &mut mem);
     dev.access(
         PCI_NOTIFY_CFG_OFFSET,
-        VirtioPciBlockOp::Write { size: 4, value: 0 },
+        MmioOp::Write { size: 4, value: 0 },
         &mut mem,
     );
 
@@ -136,7 +137,7 @@ fn pci_write_request_is_rejected_for_read_only_iso() {
     pci_write(&mut dev, REG_STATUS, 0x0f, &mut mem);
     dev.access(
         PCI_NOTIFY_CFG_OFFSET,
-        VirtioPciBlockOp::Write { size: 4, value: 0 },
+        MmioOp::Write { size: 4, value: 0 },
         &mut mem,
     );
 
@@ -149,7 +150,7 @@ fn pci_write_request_is_rejected_for_read_only_iso() {
 fn pci_write(dev: &mut VirtioPciBlock, reg: u64, value: u64, mem: &mut TestMem) {
     dev.access(
         PCI_COMMON_CFG_OFFSET + reg,
-        VirtioPciBlockOp::Write { size: 4, value },
+        MmioOp::Write { size: 4, value },
         mem,
     );
 }

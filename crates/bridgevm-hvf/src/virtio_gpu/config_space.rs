@@ -8,10 +8,7 @@ use crate::msix::{MsixMessage, MsixTable};
 use crate::virtio_gpu_3d::VIRTIO_GPU_F_CONTEXT_INIT;
 use crate::virtio_gpu_3d::VIRTIO_GPU_F_RESOURCE_BLOB;
 use crate::virtio_gpu_3d::VIRTIO_GPU_F_VIRGL;
-use crate::virtio_gpu_trace::venus_start_trace_enabled;
 use std::fmt::Write as _;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 impl VirtioPciDevice<(), QUEUE_COUNT> for VirtioGpu {
     const DEVICE_ID: u32 = DEVICE_ID_GPU;
@@ -60,17 +57,7 @@ impl VirtioPciDevice<(), QUEUE_COUNT> for VirtioGpu {
         config[8..12].copy_from_slice(&1u32.to_le_bytes());
         let num_capsets = self.three_d.capset_count();
         config[12..16].copy_from_slice(&num_capsets.to_le_bytes());
-        let value = read_le_from_bytes(&config, offset, size).unwrap_or(0);
-        if venus_start_trace_enabled() {
-            static COUNT: AtomicU64 = AtomicU64::new(0);
-            let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-            if trace_sample(n) {
-                println!(
-                    "venus-start: config_read n={n} off={offset:#x} size={size} value={value:#x} num_capsets={num_capsets}"
-                );
-            }
-        }
-        value
+        read_le_from_bytes(&config, offset, size).unwrap_or(0)
     }
 
     fn config_write(&mut self, offset: u64, size: u8, value: u64) {
@@ -104,9 +91,6 @@ impl VirtioPciDevice<(), QUEUE_COUNT> for VirtioGpu {
         let driver_features_word1 = self.pci.driver_features[1];
         let resources = self.resources.len();
         let scanout_active = self.scanout_resource.is_some() || self.blob_scanout.is_some();
-        if venus_start_trace_enabled() {
-            println!("venus-start: device_status write {raw:#x}");
-        }
         self.record_trace_fields("device_status", |fields| {
             let _ = write!(
                 fields,
@@ -130,12 +114,6 @@ impl VirtioPciDevice<(), QUEUE_COUNT> for VirtioGpu {
         let select = self.pci.driver_features_sel;
         let raw = value as u32;
         let accepted = self.pci.driver_features[select as usize];
-        if venus_start_trace_enabled() {
-            println!(
-                "venus-start: driver_features select={select} raw={raw:#x} accepted={accepted:#x} offered={:#x}",
-                self.offered_features_word(select)
-            );
-        }
         self.record_trace_fields("driver_features", |fields| {
             let _ = write!(
                 fields,
@@ -143,35 +121,6 @@ impl VirtioPciDevice<(), QUEUE_COUNT> for VirtioGpu {
                 select, raw, accepted, accepted
             );
         });
-    }
-
-    fn after_msix_vector_write(&self, queue: Option<u32>, vector: u16) {
-        if !venus_start_trace_enabled() {
-            return;
-        }
-        match queue {
-            None => println!(
-                "venus-start: config_msix_vector write raw={vector} accepted={}",
-                self.pci.config_msix_vector
-            ),
-            Some(queue_sel) => println!(
-                "venus-start: queue={} msix_vector write raw={vector} accepted={}",
-                queue_sel, self.pci.queues[queue_sel as usize].msix_vector
-            ),
-        }
-    }
-
-    fn after_queue_enable_write(&self, enable: u64) {
-        if !venus_start_trace_enabled() {
-            return;
-        }
-        let Some(queue) = self.pci.selected_queue() else {
-            return;
-        };
-        println!(
-            "venus-start: queue={} enable write {} size={} desc={:#x} driver={:#x} device={:#x} msix_vector={}",
-            self.pci.queue_sel, enable, queue.size, queue.desc, queue.driver, queue.device, queue.msix_vector
-        );
     }
 
     fn raise_config_msix(
@@ -188,9 +137,5 @@ impl VirtioPciDevice<(), QUEUE_COUNT> for VirtioGpu {
         if vector == self.pci.config_msix_vector {
             self.pending_config_change = false;
         }
-    }
-
-    fn trace_queue_msix(&self, what: &str, queue_index: usize, vector: u16) {
-        venus_start_trace_msix_queue(what, queue_index, vector);
     }
 }

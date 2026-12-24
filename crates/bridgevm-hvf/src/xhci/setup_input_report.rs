@@ -1,17 +1,10 @@
-use super::{trace, XhciController};
+use std::collections::VecDeque;
 
-#[cfg(test)]
-#[path = "setup_input_report/hold_tests.rs"]
-mod hold_tests;
-#[path = "setup_input_report/kind.rs"]
-mod kind;
-
-use kind::SetupInputReportKind;
+use super::{trace::xhci_trace, XhciController};
 
 pub(super) const HID_BOOT_KEYBOARD_REPORT_LEN: u32 = 8;
 pub(super) const HID_BOOT_KEYBOARD_NO_KEY_REPORT: [u8; 8] = [0; 8];
 const MAX_SETUP_INPUT_ACTIONS: usize = 32;
-const MAX_SETUP_INPUT_REPORTS: usize = MAX_SETUP_INPUT_ACTIONS * 2;
 /// Keys held down between a `down` and its `up` (`queue_setup_input_hold`): the six key slots of a
 /// boot-keyboard report.
 const MAX_HELD_SETUP_INPUT_KEYS: usize = 6;
@@ -53,10 +46,6 @@ impl SetupInputAction {
             Self::Tab | Self::Enter | Self::Space => 0,
         }
     }
-
-    const fn key_report(self) -> [u8; 8] {
-        [self.modifier(), 0, self.usage(), 0, 0, 0, 0, 0]
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,74 +67,46 @@ pub struct XhciSetupInputReportStats {
     pub busy_rejections: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SetupInputReportKind {
+    Key,
+    Release,
+}
+
 /// One queued report; its bytes are fixed when it is queued, with the keys held at that point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SetupInputReport {
-    action: SetupInputAction,
     kind: SetupInputReportKind,
     report: [u8; 8],
 }
 
 impl SetupInputReport {
-    const EMPTY: Self = Self {
-        action: SetupInputAction::Space,
-        kind: SetupInputReportKind::Release,
-        report: HID_BOOT_KEYBOARD_NO_KEY_REPORT,
-    };
-
     pub(super) const fn bytes(self) -> [u8; 8] {
         self.report
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct BootKeyboardReportQueue {
-    reports: [SetupInputReport; MAX_SETUP_INPUT_REPORTS],
-    head: usize,
-    len: usize,
+    reports: VecDeque<SetupInputReport>,
     /// Held keys as (modifier, usage), in press order. Every report carries them until their `up`,
     /// so Windows sees one continuous press and repeats it itself (kbdhid's typematic).
-    held: [(u8, u8); MAX_HELD_SETUP_INPUT_KEYS],
-    held_len: usize,
-}
-
-impl Default for BootKeyboardReportQueue {
-    fn default() -> Self {
-        Self {
-            reports: [SetupInputReport::EMPTY; MAX_SETUP_INPUT_REPORTS],
-            head: 0,
-            len: 0,
-            held: [(0, 0); MAX_HELD_SETUP_INPUT_KEYS],
-            held_len: 0,
-        }
-    }
+    held: Vec<(u8, u8)>,
 }
 
 impl BootKeyboardReportQueue {
-    fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     pub(super) fn peek(&self) -> Option<SetupInputReport> {
-        (!self.is_empty()).then_some(self.reports[self.head])
+        self.reports.front().copied()
     }
 
     pub(super) fn pop_front(&mut self) {
-        if self.len == 0 {
-            return;
-        }
-        self.head = (self.head + 1) % self.reports.len();
-        self.len -= 1;
-        if self.len == 0 {
-            self.head = 0;
-        }
+        self.reports.pop_front();
     }
 
     /// A controller reset: the guest re-enumerates the keyboard, so nothing stays held either.
     pub(super) fn clear(&mut self) {
-        self.head = 0;
-        self.len = 0;
-        self.held_len = 0;
+        self.reports.clear();
+        self.held.clear();
     }
 
     /// The held keys' report, plus `extra` (a tap's modifier and usage) when given. A tap with every
@@ -153,7 +114,7 @@ impl BootKeyboardReportQueue {
     fn held_report(&self, extra: Option<(u8, u8)>) -> [u8; 8] {
         let mut report = HID_BOOT_KEYBOARD_NO_KEY_REPORT;
         let mut slot = 2;
-        for (modifier, usage) in self.held[..self.held_len].iter().copied().chain(extra) {
+        for (modifier, usage) in self.held.iter().copied().chain(extra) {
             report[0] |= modifier;
             if usage == 0 || report[2..slot].contains(&usage) {
                 continue;
@@ -164,7 +125,7 @@ impl BootKeyboardReportQueue {
         report
     }
 
-    fn queue_actions(
+    pub(super) fn queue_actions(
         &mut self,
         actions: &[SetupInputAction],
     ) -> Result<usize, XhciSetupInputQueueError> {
@@ -177,18 +138,16 @@ impl BootKeyboardReportQueue {
                 max: MAX_SETUP_INPUT_ACTIONS,
             });
         }
-        if !self.is_empty() {
+        if !self.reports.is_empty() {
             return Err(XhciSetupInputQueueError::Busy);
         }
         let release = self.held_report(None);
         for action in actions {
-            self.push_back(SetupInputReport {
-                action: *action,
+            self.reports.push_back(SetupInputReport {
                 kind: SetupInputReportKind::Key,
                 report: self.held_report(Some((action.modifier(), action.usage()))),
             });
-            self.push_back(SetupInputReport {
-                action: *action,
+            self.reports.push_back(SetupInputReport {
                 kind: SetupInputReportKind::Release,
                 report: release,
             });
@@ -198,33 +157,29 @@ impl BootKeyboardReportQueue {
 
     /// Presses (`down`) or releases one key and queues the one report that changes. A key already
     /// down, or released while not down, changes nothing and queues none.
-    fn queue_hold(
+    pub(super) fn queue_hold(
         &mut self,
         action: SetupInputAction,
         down: bool,
     ) -> Result<usize, XhciSetupInputQueueError> {
-        if !self.is_empty() {
+        if !self.reports.is_empty() {
             return Err(XhciSetupInputQueueError::Busy);
         }
         let key = (action.modifier(), action.usage());
-        let index = self.held[..self.held_len]
-            .iter()
-            .position(|held| *held == key);
+        let index = self.held.iter().position(|held| *held == key);
         match (down, index) {
             (true, Some(_)) | (false, None) => return Ok(0),
             (true, None) => {
-                if self.held_len == MAX_HELD_SETUP_INPUT_KEYS {
+                if self.held.len() == MAX_HELD_SETUP_INPUT_KEYS {
                     return Err(XhciSetupInputQueueError::TooManyActions {
-                        requested: self.held_len + 1,
+                        requested: self.held.len() + 1,
                         max: MAX_HELD_SETUP_INPUT_KEYS,
                     });
                 }
-                self.held[self.held_len] = key;
-                self.held_len += 1;
+                self.held.push(key);
             }
             (false, Some(index)) => {
-                self.held.copy_within(index + 1..self.held_len, index);
-                self.held_len -= 1;
+                self.held.remove(index);
             }
         }
         let kind = if down {
@@ -232,18 +187,11 @@ impl BootKeyboardReportQueue {
         } else {
             SetupInputReportKind::Release
         };
-        self.push_back(SetupInputReport {
-            action,
+        self.reports.push_back(SetupInputReport {
             kind,
             report: self.held_report(None),
         });
         Ok(1)
-    }
-
-    fn push_back(&mut self, report: SetupInputReport) {
-        let index = (self.head + self.len) % self.reports.len();
-        self.reports[index] = report;
-        self.len += 1;
     }
 }
 
@@ -260,24 +208,9 @@ impl XhciController {
         match self.boot_keyboard_report_queue.queue_actions(actions) {
             Ok(queued_reports) => {
                 self.arm_two_entry_dci3_queue_rearm_if_consumed();
-                self.setup_input_report_stats.queued_actions = self
-                    .setup_input_report_stats
-                    .queued_actions
-                    .saturating_add(actions.len() as u64);
-                self.setup_input_report_stats.queued_reports = self
-                    .setup_input_report_stats
-                    .queued_reports
-                    .saturating_add(queued_reports as u64);
-                for action in actions {
-                    trace::setup_input_action_queued(
-                        action.name(),
-                        action.usage(),
-                        action.key_report(),
-                        HID_BOOT_KEYBOARD_NO_KEY_REPORT,
-                        self.setup_input_report_stats.queued_actions,
-                        self.setup_input_report_stats.queued_reports,
-                    );
-                }
+                self.setup_input_report_stats.queued_actions += actions.len() as u64;
+                self.setup_input_report_stats.queued_reports += queued_reports as u64;
+                xhci_trace!("setup input queued {actions:?}");
                 Ok(())
             }
             Err(error) => {
@@ -300,8 +233,8 @@ impl XhciController {
                     self.arm_two_entry_dci3_queue_rearm_if_consumed();
                 }
                 let stats = &mut self.setup_input_report_stats;
-                stats.queued_actions = stats.queued_actions.saturating_add(1);
-                stats.queued_reports = stats.queued_reports.saturating_add(queued_reports as u64);
+                stats.queued_actions += 1;
+                stats.queued_reports += queued_reports as u64;
                 Ok(())
             }
             Err(error) => {
@@ -316,66 +249,31 @@ impl XhciController {
     }
 
     pub(crate) fn pending_keyboard_reports(&self) -> usize {
-        self.boot_keyboard_report_queue.len
+        self.boot_keyboard_report_queue.reports.len()
     }
 
     pub(super) fn has_queued_setup_input_report(&self) -> bool {
-        !self.boot_keyboard_report_queue.is_empty()
+        !self.boot_keyboard_report_queue.reports.is_empty()
     }
 
-    pub(super) fn record_setup_input_report_emitted(
-        &mut self,
-        queued_report: SetupInputReport,
-        report: [u8; 8],
-        trb_gpa: u64,
-        buffer_gpa: u64,
-    ) {
-        match queued_report.kind {
-            SetupInputReportKind::Key => {
-                self.setup_input_report_stats.emitted_key_reports = self
-                    .setup_input_report_stats
-                    .emitted_key_reports
-                    .saturating_add(1);
-            }
+    pub(super) fn record_setup_input_report_emitted(&mut self, report: SetupInputReport) {
+        match report.kind {
+            SetupInputReportKind::Key => self.setup_input_report_stats.emitted_key_reports += 1,
             SetupInputReportKind::Release => {
-                self.setup_input_report_stats.emitted_release_reports = self
-                    .setup_input_report_stats
-                    .emitted_release_reports
-                    .saturating_add(1);
+                self.setup_input_report_stats.emitted_release_reports += 1;
             }
         }
-        trace::setup_input_report_emitted(trace::SetupInputReportEmittedTrace {
-            action: queued_report.action.name(),
-            usage: queued_report.action.usage(),
-            report_kind: queued_report.kind.name(),
-            report,
-            dci3_trb_gpa: trb_gpa,
-            buffer_gpa,
-            emitted_key_reports: self.setup_input_report_stats.emitted_key_reports,
-            emitted_release_reports: self.setup_input_report_stats.emitted_release_reports,
-        });
+        xhci_trace!("setup input emitted {report:x?}");
     }
 
     fn record_setup_input_queue_rejection(&mut self, error: XhciSetupInputQueueError) {
+        let stats = &mut self.setup_input_report_stats;
         match error {
-            XhciSetupInputQueueError::EmptySequence => {
-                self.setup_input_report_stats.empty_sequence_rejections = self
-                    .setup_input_report_stats
-                    .empty_sequence_rejections
-                    .saturating_add(1);
-            }
+            XhciSetupInputQueueError::EmptySequence => stats.empty_sequence_rejections += 1,
             XhciSetupInputQueueError::TooManyActions { .. } => {
-                self.setup_input_report_stats.too_many_action_rejections = self
-                    .setup_input_report_stats
-                    .too_many_action_rejections
-                    .saturating_add(1);
+                stats.too_many_action_rejections += 1
             }
-            XhciSetupInputQueueError::Busy => {
-                self.setup_input_report_stats.busy_rejections = self
-                    .setup_input_report_stats
-                    .busy_rejections
-                    .saturating_add(1);
-            }
+            XhciSetupInputQueueError::Busy => stats.busy_rejections += 1,
         }
     }
 }

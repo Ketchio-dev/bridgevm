@@ -24,6 +24,16 @@ pub(crate) fn read_le_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     ))
 }
 
+/// The little-endian words at `offset`, or the error for a request too short for them.
+pub(crate) fn read_words<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u32; N], u32> {
+    let bytes = bytes
+        .get(offset..offset + N * 4)
+        .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
+    Ok(std::array::from_fn(|index| {
+        u32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap())
+    }))
+}
+
 pub(crate) fn read_le_u64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(
         bytes.get(offset..offset + 8)?.try_into().ok()?,
@@ -97,19 +107,9 @@ pub(crate) const CTRL_HDR_LEN: usize = 24;
 
 pub(crate) const CTX_CREATE_LEN: usize = 24 + 4 + 4 + 64;
 
-pub(crate) const CTX_RESOURCE_LEN: usize = 24 + 4 + 4;
-
-pub(crate) const RESOURCE_CREATE_3D_LEN: usize = 24 + 12 * 4;
-
-pub(crate) const TRANSFER_3D_LEN: usize = 24 + 6 * 4 + 8 + 4 * 4;
-
 pub(crate) const SUBMIT_3D_LEN: usize = 24 + 4 + 4;
 
 pub(crate) const RESOURCE_CREATE_BLOB_LEN: usize = 24 + 4 + 4 + 4 + 4 + 8 + 8;
-
-pub(crate) const RESOURCE_MAP_BLOB_LEN: usize = 24 + 4 + 4 + 8;
-
-pub(crate) const RESOURCE_UNMAP_BLOB_LEN: usize = 24 + 4 + 4;
 
 pub(crate) const MEM_ENTRY_LEN: usize = 16;
 

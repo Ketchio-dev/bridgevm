@@ -6,10 +6,7 @@ use crate::msix::{MsixMessage, MsixTable};
 use crate::pcie::VIRTIO_NET_MSIX_PBA_OFFSET;
 use crate::pcie::VIRTIO_NET_MSIX_TABLE_OFFSET;
 use crate::pcie::VIRTIO_NET_MSIX_VECTOR_COUNT;
-
-pub type VirtioNetResult = VirtioPciResult;
-
-pub type VirtioPciNetOp = VirtioPciOp;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 
 #[derive(Debug)]
 pub struct VirtioPciNet<B: NetBackend = LoopbackTestBackend> {
@@ -64,16 +61,11 @@ impl<B: NetBackend> VirtioPciNet<B> {
         self.net.backend_mut().poll_host_sockets();
     }
 
-    pub fn access(
-        &mut self,
-        offset: u64,
-        op: VirtioPciNetOp,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioNetResult {
+    pub fn access(&mut self, offset: u64, op: MmioOp, mem: &mut dyn GuestMemoryMut) -> MmioOutcome {
         self.net.pci_access(offset, op, mem)
     }
 
-    pub fn msix_bar_access(&mut self, offset: u64, op: VirtioPciNetOp) -> VirtioNetResult {
+    pub fn msix_bar_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
         msix_bar_access(
             &mut self.msix,
             VIRTIO_NET_MSIX_TABLE_OFFSET,

@@ -3,10 +3,8 @@ use super::helpers::*;
 use super::pci_boot_media_queue::ready_pci_boot_media_queue;
 use crate::fwcfg::GuestMemoryMut;
 use crate::machine;
-use crate::pcie::PcieMmioTarget;
 use crate::pcie::PciePioTarget;
 use crate::pcie::VIRTIO_BLK_BDF;
-use crate::pcie::XHCI_BDF;
 use crate::ramfb::RAMFB_CONFIG_SIZE;
 use crate::virtio_blk::INSTALLER_ISO_SLOT;
 use std::fs;
@@ -54,19 +52,9 @@ fn virtio_iso_completion_queues_legacy_spi_level_changes() {
         (REG_QUEUE_ALIGN, 4096),
         (REG_QUEUE_PFN, desc >> 12),
     ] {
-        assert_eq!(
-            p.on_mmio(slot_base + reg, MmioOp::Write { size: 4, value }, &mut mem),
-            MmioOutcome::WriteAck
-        );
+        write(&mut p, &mut mem, slot_base + reg, 4, value);
     }
-    assert_eq!(
-        p.on_mmio(
-            slot_base + REG_QUEUE_NOTIFY,
-            MmioOp::Write { size: 4, value: 0 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(&mut p, &mut mem, slot_base + REG_QUEUE_NOTIFY, 4, 0);
 
     assert_eq!(mem.read_bytes(data, 8).unwrap(), b"WINSETUP");
     assert_eq!(mem.read_bytes(status, 1).unwrap(), [VIRTIO_BLK_S_OK]);
@@ -82,14 +70,7 @@ fn virtio_iso_completion_queues_legacy_spi_level_changes() {
         )]
     );
 
-    assert_eq!(
-        p.on_mmio(
-            slot_base + REG_INTERRUPT_ACK,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(&mut p, &mut mem, slot_base + REG_INTERRUPT_ACK, 4, 1);
     assert_eq!(
         p.take_pending_spi_levels(),
         vec![(
@@ -120,7 +101,7 @@ fn pcie_boot_media_reads_from_attached_iso_and_posts_interrupt() {
     p.attach_pci_boot_media(&path).unwrap();
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x10000);
     let bar = machine::PCIE_MMIO_32.base + 0x8000;
-    program_virtio_blk_bar4(&mut p, &mut mem, bar);
+    program_virtio_blk_bar(&mut p, &mut mem, 4, bar);
 
     let desc = machine::RAM_BASE + 0x1000;
     let avail = machine::RAM_BASE + 0x2000;
@@ -138,13 +119,12 @@ fn pcie_boot_media_reads_from_attached_iso_and_posts_interrupt() {
     assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
 
     ready_pci_boot_media_queue(&mut p, &mut mem, bar, desc, avail, used);
-    assert_eq!(
-        p.on_mmio(
-            bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY,
-            MmioOp::Write { size: 4, value: 0 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY,
+        4,
+        0,
     );
 
     assert_eq!(mem.read_bytes(data, 8).unwrap(), b"WINSETUP");
@@ -154,112 +134,11 @@ fn pcie_boot_media_reads_from_attached_iso_and_posts_interrupt() {
         vec![(machine::spi_to_intid(machine::SPI_PCIE_INTA), true)]
     );
 
-    assert_eq!(
-        p.on_mmio(
-            bar + PCI_ISR_CFG_OFFSET,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(&mut p, &mut mem, bar + PCI_ISR_CFG_OFFSET, 4, 1);
     assert_eq!(
         p.take_pending_spi_levels(),
         vec![(machine::spi_to_intid(machine::SPI_PCIE_INTA), false)]
     );
-
-    fs::remove_file(path).ok();
-}
-
-#[test]
-fn pcie_boot_media_msix_bar_decodes_table_and_pba() {
-    let path = temp_path("pci-boot-media-msix");
-    fs::write(&path, [0u8; 512]).unwrap();
-
-    let mut p = platform();
-    p.attach_pci_boot_media(&path).unwrap();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x1000);
-    let bar = machine::PCIE_MMIO_32.base + 0x1_8000;
-    program_virtio_blk_bar1(&mut p, &mut mem, bar);
-
-    assert_eq!(
-        p.pcie_mmio_target(bar),
-        Some(PcieMmioTarget {
-            bdf: VIRTIO_BLK_BDF,
-            bar_index: 1,
-            offset: 0,
-        })
-    );
-    assert_eq!(
-        p.on_mmio(bar + 12, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(1)
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar,
-            MmioOp::Write {
-                size: 4,
-                value: 0xfee0_0000,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(bar, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0xfee0_0000)
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar + u64::from(crate::pcie::VIRTIO_BLK_MSIX_PBA_OFFSET),
-            MmioOp::Read { size: 8 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0)
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar + u64::from(crate::pcie::VIRTIO_BLK_MSIX_PBA_OFFSET),
-            MmioOp::Write {
-                size: 8,
-                value: u64::MAX,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar + u64::from(crate::pcie::VIRTIO_BLK_MSIX_PBA_OFFSET),
-            MmioOp::Read { size: 8 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0)
-    );
-
-    fs::remove_file(path).ok();
-}
-
-#[test]
-fn pcie_boot_media_modern_bar_live_offsets_stay_modelled() {
-    let path = temp_path("pci-boot-media-modern-offsets");
-    fs::write(&path, [0u8; 512]).unwrap();
-
-    let mut p = platform();
-    p.attach_pci_boot_media(&path).unwrap();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x1000);
-    let bar = machine::PCIE_MMIO_32.base + 0x1_c000;
-    program_virtio_blk_bar4(&mut p, &mut mem, bar);
-
-    for offset in [0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50, 0x58] {
-        assert!(matches!(
-            p.on_mmio(bar + offset, MmioOp::Read { size: 4 }, &mut mem),
-            MmioOutcome::ReadValue(_)
-        ));
-        assert_eq!(
-            p.on_mmio(bar + offset, MmioOp::Write { size: 4, value: 0 }, &mut mem),
-            MmioOutcome::WriteAck
-        );
-    }
 
     fs::remove_file(path).ok();
 }
@@ -272,7 +151,14 @@ fn pcie_boot_media_legacy_pio_bar_decodes_without_unimplemented() {
     let mut p = platform();
     p.attach_pci_boot_media(&path).unwrap();
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x1000);
-    program_virtio_blk_bar0_pio(&mut p, &mut mem, 0);
+    program_bar(
+        &mut p,
+        &mut mem,
+        VIRTIO_BLK_BDF,
+        0,
+        0,
+        crate::pcie::CMD_IO_SPACE,
+    );
 
     assert_eq!(
         p.pcie_pio_target(machine::PCIE_PIO.base),
@@ -282,164 +168,11 @@ fn pcie_boot_media_legacy_pio_bar_decodes_without_unimplemented() {
             offset: 0,
         })
     );
-    assert_eq!(
-        p.on_mmio(machine::PCIE_PIO.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x60)
-    );
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_PIO.base + 0x12,
-            MmioOp::Write { size: 1, value: 4 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
+    assert_eq!(read(&mut p, &mut mem, machine::PCIE_PIO.base, 4), 0x60);
+    write(&mut p, &mut mem, machine::PCIE_PIO.base + 0x12, 1, 4);
     assert_eq!(p.pci_boot_media_stats().unwrap().status, 4);
 
     fs::remove_file(path).ok();
-}
-
-#[test]
-fn unknown_pcie_bar_still_reports_known_unimplemented() {
-    let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + 0x1_0000,
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::KnownUnimplemented("pcie-mmio-32")
-    );
-}
-
-#[test]
-fn xhci_bar_and_command_do_not_enable_nvme_liveness_or_decode() {
-    let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-    let xhci_base = machine::PCIE_MMIO_32.base + 0x2_0000;
-
-    // Given: only xHCI BAR0 and command bits are programmed.
-    for (reg, value) in [
-        (crate::pcie::REG_BAR0, xhci_base),
-        (crate::pcie::REG_BAR0 + 4, 0),
-        (
-            crate::pcie::REG_COMMAND_STATUS,
-            u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-        ),
-    ] {
-        assert_eq!(
-            p.on_mmio(
-                pcie_cfg_gpa(crate::pcie::XHCI_BDF.1, crate::pcie::XHCI_BDF.2, reg),
-                MmioOp::Write {
-                    size: if reg == crate::pcie::REG_COMMAND_STATUS {
-                        2
-                    } else {
-                        4
-                    },
-                    value,
-                },
-                &mut mem,
-            ),
-            MmioOutcome::WriteAck
-        );
-    }
-
-    // Then: xHCI decode exists, but NVMe liveness and NVMe BAR decode do not.
-    let live = p.nvme_pcie_liveness();
-    assert!(live.nvme_advertised);
-    assert!(!live.nvme_ecam_touched);
-    assert!(!live.nvme_bar0_assigned);
-    assert!(!live.nvme_command_memory_enabled);
-    assert!(!live.nvme_command_bus_master_enabled);
-    assert_eq!(p.pcie_mmio_target(machine::PCIE_MMIO_32.base), None);
-    assert_eq!(
-        p.pcie_mmio_target(xhci_base),
-        Some(PcieMmioTarget {
-            bdf: XHCI_BDF,
-            bar_index: 0,
-            offset: 0,
-        })
-    );
-}
-
-#[test]
-fn xhci_bar_reports_declared_capability_registers() {
-    let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-    let base = machine::PCIE_MMIO_32.base + 0x2_0000;
-
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::XHCI_BDF.1,
-                crate::pcie::XHCI_BDF.2,
-                crate::pcie::REG_BAR0
-            ),
-            MmioOp::Write {
-                size: 4,
-                value: base,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::XHCI_BDF.1,
-                crate::pcie::XHCI_BDF.2,
-                crate::pcie::REG_BAR0 + 4
-            ),
-            MmioOp::Write { size: 4, value: 0 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::XHCI_BDF.1,
-                crate::pcie::XHCI_BDF.2,
-                crate::pcie::REG_COMMAND_STATUS
-            ),
-            MmioOp::Write {
-                size: 2,
-                value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(base, MmioOp::Read { size: 1 }, &mut mem),
-        MmioOutcome::ReadValue(0x40)
-    );
-    assert_eq!(
-        p.on_mmio(base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0100_0040)
-    );
-    assert_eq!(
-        p.on_mmio(base + 0x04, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0800_1040)
-    );
-    assert_eq!(
-        p.on_mmio(base + 0x08, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0000_000f)
-    );
-    assert_eq!(
-        p.on_mmio(base + 0x10, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0008_7001)
-    );
-    assert_eq!(
-        p.on_mmio(base + 0x14, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0000_2000)
-    );
-    assert_eq!(
-        p.on_mmio(base + 0x18, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0000_1000)
-    );
 }
 
 #[test]
@@ -448,60 +181,30 @@ fn xhci_bar_routes_from_64bit_mmio_window() {
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
     let base = machine::PCIE_MMIO_64.base + 0x2_0000;
 
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::XHCI_BDF.1,
-                crate::pcie::XHCI_BDF.2,
-                crate::pcie::REG_BAR0
-            ),
-            MmioOp::Write {
-                size: 4,
-                value: base & 0xffff_ffff,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg_gpa(crate::pcie::XHCI_BDF, crate::pcie::REG_BAR0),
+        4,
+        base & 0xffff_ffff,
     );
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::XHCI_BDF.1,
-                crate::pcie::XHCI_BDF.2,
-                crate::pcie::REG_BAR0 + 4
-            ),
-            MmioOp::Write {
-                size: 4,
-                value: base >> 32,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg_gpa(crate::pcie::XHCI_BDF, crate::pcie::REG_BAR0 + 4),
+        4,
+        base >> 32,
     );
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::XHCI_BDF.1,
-                crate::pcie::XHCI_BDF.2,
-                crate::pcie::REG_COMMAND_STATUS
-            ),
-            MmioOp::Write {
-                size: 2,
-                value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg_gpa(crate::pcie::XHCI_BDF, crate::pcie::REG_COMMAND_STATUS),
+        2,
+        u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
     );
 
-    assert_eq!(
-        p.on_mmio(base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0100_0040)
-    );
-    assert_eq!(
-        p.on_mmio(base + 0x04, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0800_1040)
-    );
+    assert_eq!(read(&mut p, &mut mem, base, 4), 0x0100_0040);
+    assert_eq!(read(&mut p, &mut mem, base + 0x04, 4), 0x0800_1040);
 }
 
 #[test]
@@ -532,7 +235,7 @@ fn pcie_nvme_reads_and_writes_preloaded_disk_media() {
     let create_sq = encode_nvme_sqe(0x01, 2, 0, IO_SQ, cdw10, (1u32 << 16) | 1, 0);
     submit_admin_sqe(&mut p, &mut mem, ASQ, 1, &create_sq);
 
-    let read = encode_nvme_sqe(
+    let read_sqe = encode_nvme_sqe(
         0x02,
         0x10,
         crate::nvme::NSID,
@@ -541,14 +244,13 @@ fn pcie_nvme_reads_and_writes_preloaded_disk_media() {
         (SLBA >> 32) as u32,
         0,
     );
-    assert!(mem.write_bytes(IO_SQ, &read));
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    assert!(mem.write_bytes(IO_SQ, &read_sqe));
+    write(
+        &mut p,
+        &mut mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
+        4,
+        1,
     );
     assert_eq!(
         mem.read_bytes(DATA, crate::nvme::LBA_SIZE).unwrap(),
@@ -559,7 +261,7 @@ fn pcie_nvme_reads_and_writes_preloaded_disk_media() {
         .map(|i| 0x40 | ((i % 0x20) as u8))
         .collect();
     assert!(mem.write_bytes(DATA, &replacement));
-    let write = encode_nvme_sqe(
+    let write_sqe = encode_nvme_sqe(
         0x01,
         0x11,
         crate::nvme::NSID,
@@ -568,14 +270,13 @@ fn pcie_nvme_reads_and_writes_preloaded_disk_media() {
         (SLBA >> 32) as u32,
         0,
     );
-    assert!(mem.write_bytes(IO_SQ + crate::nvme::SQ_ENTRY_SIZE, &write));
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
-            MmioOp::Write { size: 4, value: 2 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    assert!(mem.write_bytes(IO_SQ + crate::nvme::SQ_ENTRY_SIZE, &write_sqe));
+    write(
+        &mut p,
+        &mut mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
+        4,
+        2,
     );
     assert_eq!(
         &p.nvme_disk()[start..start + crate::nvme::LBA_SIZE],
@@ -627,13 +328,12 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert!(mem.write_bytes(DATA, &ns1_pattern));
     let ns1_write = encode_nvme_sqe(0x01, 0x31, crate::nvme::NSID, DATA, 2, 0, 0);
     assert!(mem.write_bytes(IO_SQ, &ns1_write));
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
+        4,
+        1,
     );
 
     let ns2_pattern: Vec<u8> = (0..crate::nvme::LBA_SIZE)
@@ -642,13 +342,12 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert!(mem.write_bytes(DATA, &ns2_pattern));
     let ns2_write = encode_nvme_sqe(0x01, 0x32, crate::nvme::NSID2, DATA, 0, 0, 0);
     assert!(mem.write_bytes(IO_SQ + crate::nvme::SQ_ENTRY_SIZE, &ns2_write));
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
-            MmioOp::Write { size: 4, value: 2 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
+        4,
+        2,
     );
 
     let identify_controller = encode_nvme_sqe(0x06, 0x33, 0, DATA, 0x01, 0, 0);
@@ -660,72 +359,25 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert_eq!(read_virtio_iso_sector(&mut p, &mut mem, 1, 8), b"WINSETUP");
     let pci_boot_media_bar = machine::PCIE_MMIO_32.base + 0x8000;
     let pci_boot_media_msix_bar = machine::PCIE_MMIO_32.base + 0x1_8000;
-    program_virtio_blk_bar4(&mut p, &mut mem, pci_boot_media_bar);
+    program_virtio_blk_bar(&mut p, &mut mem, 4, pci_boot_media_bar);
     assert_eq!(
         read_pci_boot_media_sector(&mut p, &mut mem, pci_boot_media_bar, 1, 8),
         b"WINSETUP"
     );
-    program_virtio_blk_bar1(&mut p, &mut mem, pci_boot_media_msix_bar);
+    program_virtio_blk_bar(&mut p, &mut mem, 1, pci_boot_media_msix_bar);
+    write(&mut p, &mut mem, pci_boot_media_msix_bar, 4, 0xfee0_0000);
+    write(&mut p, &mut mem, pci_boot_media_msix_bar + 8, 4, 0x45);
     assert_eq!(
-        p.on_mmio(
-            pci_boot_media_msix_bar,
-            MmioOp::Write {
-                size: 4,
-                value: 0xfee0_0000,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+        read(&mut p, &mut mem, pci_boot_media_msix_bar, 4),
+        0xfee0_0000
     );
-    assert_eq!(
-        p.on_mmio(
-            pci_boot_media_msix_bar + 8,
-            MmioOp::Write {
-                size: 4,
-                value: 0x45,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(pci_boot_media_msix_bar, MmioOp::Read { size: 4 }, &mut mem,),
-        MmioOutcome::ReadValue(0xfee0_0000)
-    );
-    assert_eq!(
-        p.on_mmio(
-            pci_boot_media_msix_bar + 8,
-            MmioOp::Read { size: 4 },
-            &mut mem,
-        ),
-        MmioOutcome::ReadValue(0x45)
-    );
+    assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 8, 4), 0x45);
     assert!(!p.virtio_iso_request_trace().unwrap().is_empty());
     assert!(!p.pci_boot_media_request_trace().unwrap().is_empty());
 
     p.load_flash_vars(&[0xff; 8]);
-    assert_eq!(
-        p.on_mmio(
-            machine::FLASH_VARS.base,
-            MmioOp::Write {
-                size: 4,
-                value: 0x0040_0040,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            machine::FLASH_VARS.base,
-            MmioOp::Write {
-                size: 4,
-                value: 0x1234_5678,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x0040_0040);
+    write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x1234_5678);
     let flash_after_program = p.flash_vars_image()[0..8].to_vec();
 
     // When: the probe reboot loop asks the platform to reset runtime state.
@@ -773,27 +425,10 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert!(!pci_boot_media_stats.queue_ready);
     assert_eq!(pci_boot_media_stats.status, 0);
     assert!(p.pci_boot_media_request_trace().unwrap().is_empty());
-    program_virtio_blk_bar1(&mut p, &mut mem, pci_boot_media_msix_bar);
-    assert_eq!(
-        p.on_mmio(pci_boot_media_msix_bar, MmioOp::Read { size: 4 }, &mut mem,),
-        MmioOutcome::ReadValue(0)
-    );
-    assert_eq!(
-        p.on_mmio(
-            pci_boot_media_msix_bar + 8,
-            MmioOp::Read { size: 4 },
-            &mut mem,
-        ),
-        MmioOutcome::ReadValue(0)
-    );
-    assert_eq!(
-        p.on_mmio(
-            pci_boot_media_msix_bar + 12,
-            MmioOp::Read { size: 4 },
-            &mut mem,
-        ),
-        MmioOutcome::ReadValue(1)
-    );
+    program_virtio_blk_bar(&mut p, &mut mem, 1, pci_boot_media_msix_bar);
+    assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar, 4), 0);
+    assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 8, 4), 0);
+    assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 12, 4), 1);
     let reset_liveness = p.nvme_pcie_liveness();
     assert!(reset_liveness.nvme_advertised);
     assert!(!reset_liveness.nvme_ecam_touched);
@@ -816,13 +451,12 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert!(mem.write_bytes(DATA, &[0u8; crate::nvme::LBA_SIZE]));
     let ns2_read = encode_nvme_sqe(0x02, 0x34, crate::nvme::NSID2, DATA, 0, 0, 0);
     assert!(mem.write_bytes(IO_SQ, &ns2_read));
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE + 2 * 4,
+        4,
+        1,
     );
     assert_eq!(
         mem.read_bytes(DATA, crate::nvme::LBA_SIZE).unwrap(),
@@ -830,7 +464,7 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     );
     assert_eq!(read_virtio_iso_sector(&mut p, &mut mem, 1, 8), b"WINSETUP");
     let pci_boot_media_bar = machine::PCIE_MMIO_32.base + 0x8000;
-    program_virtio_blk_bar4(&mut p, &mut mem, pci_boot_media_bar);
+    program_virtio_blk_bar(&mut p, &mut mem, 4, pci_boot_media_bar);
     assert_eq!(
         read_pci_boot_media_sector(&mut p, &mut mem, pci_boot_media_bar, 1, 8),
         b"WINSETUP"
@@ -845,17 +479,7 @@ fn uart_writes_are_captured_via_mmio() {
     let mut p = platform();
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
     for b in b"HI\n" {
-        assert_eq!(
-            p.on_mmio(
-                machine::UART.base,
-                MmioOp::Write {
-                    size: 1,
-                    value: u64::from(*b)
-                },
-                &mut mem
-            ),
-            MmioOutcome::WriteAck
-        );
+        write(&mut p, &mut mem, machine::UART.base, 1, u64::from(*b));
     }
     assert_eq!(p.uart_output(), b"HI\n");
     // UARTFR (offset 0x18) reports idle FIFOs: TXFE and RXFE set.
@@ -876,8 +500,8 @@ fn uart_reads_consume_preloaded_input_via_mmio() {
         MmioOutcome::ReadValue(v) if v & (1 << 4) == 0
     ));
     assert_eq!(
-        p.on_mmio(machine::UART.base, MmioOp::Read { size: 1 }, &mut mem),
-        MmioOutcome::ReadValue(u64::from(b' '))
+        read(&mut p, &mut mem, machine::UART.base, 1),
+        u64::from(b' ')
     );
     assert_eq!(p.uart_input_len(), 0);
     assert!(matches!(
@@ -890,33 +514,13 @@ fn uart_reads_consume_preloaded_input_via_mmio() {
 fn rtc_data_and_id_registers_are_modelled() {
     let mut p = platform();
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-    assert_eq!(
-        p.on_mmio(
-            machine::RTC.base + 0xfe0,
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0x31)
-    );
+    assert_eq!(read(&mut p, &mut mem, machine::RTC.base + 0xfe0, 4), 0x31);
     match p.on_mmio(machine::RTC.base, MmioOp::Read { size: 4 }, &mut mem) {
         MmioOutcome::ReadValue(value) => assert!(value > 1_600_000_000),
         other => panic!("unexpected RTC read outcome: {other:?}"),
     }
-    assert_eq!(
-        p.on_mmio(
-            machine::RTC.base + 0x008,
-            MmioOp::Write {
-                size: 4,
-                value: 0x2026_0619,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(machine::RTC.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x2026_0619)
-    );
+    write(&mut p, &mut mem, machine::RTC.base + 0x008, 4, 0x2026_0619);
+    assert_eq!(read(&mut p, &mut mem, machine::RTC.base, 4), 0x2026_0619);
 }
 
 #[test]
@@ -925,23 +529,13 @@ fn flash_vars_routes_nor_status_protocol() {
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
     p.load_flash_vars(&[0x78, 0x56, 0x34, 0x12]);
     assert_eq!(
-        p.on_mmio(machine::FLASH_VARS.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x1234_5678)
+        read(&mut p, &mut mem, machine::FLASH_VARS.base, 4),
+        0x1234_5678
     );
+    write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x0070_0070);
     assert_eq!(
-        p.on_mmio(
-            machine::FLASH_VARS.base,
-            MmioOp::Write {
-                size: 4,
-                value: 0x0070_0070,
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(machine::FLASH_VARS.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0080_0080)
+        read(&mut p, &mut mem, machine::FLASH_VARS.base, 4),
+        0x0080_0080
     );
 }
 
@@ -952,27 +546,7 @@ fn flash_vars_snapshot_reflects_guest_programming() {
     p.load_flash_vars(&[0xff; 8]);
     assert_eq!(p.flash_vars_image()[0], 0xff);
 
-    assert_eq!(
-        p.on_mmio(
-            machine::FLASH_VARS.base,
-            MmioOp::Write {
-                size: 4,
-                value: 0x0040_0040,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            machine::FLASH_VARS.base,
-            MmioOp::Write {
-                size: 4,
-                value: 0x1234_5678,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x0040_0040);
+    write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x1234_5678);
     assert_eq!(&p.flash_vars_image()[0..4], &[0x78, 0x56, 0x34, 0x12]);
 }

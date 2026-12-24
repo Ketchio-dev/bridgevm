@@ -1,10 +1,4 @@
-use super::configure_endpoint_pointer_tests::{
-    setup_configure_endpoint_with_pointer, DCI5, DCI5_RING,
-};
-use super::configure_endpoint_tests::{
-    assert_success_dci3_transfer_event, write_dci3_normal_trb, DCI3, DCI3_BUFFER, DCI3_RING,
-    DCI3_WRAP_BUFFER,
-};
+use super::hid_test_support::*;
 use super::pointer_input_report::MAX_POINTER_INPUT_ACTIONS;
 use super::test_support::{
     assert_success_completion, command_control, setup_secondary_event_ring, TestRam, CMD_RING,
@@ -66,7 +60,7 @@ fn continue_guest(
     let mut messages = Vec::new();
     for _ in 0..2 {
         assert!(xhci.process_queued_dci3_input(mem));
-        messages.push(xhci.raise_pending_interrupter_msix(true, false));
+        messages.push(xhci.sent_messages());
     }
     assert!(!xhci.process_queued_dci3_input(mem), "both reports are out");
     mem.write_u32(
@@ -74,7 +68,7 @@ fn continue_guest(
         command_control(TRB_TYPE_STOP_ENDPOINT, ENABLE_SLOT_ID) | (DCI5 << 16),
     );
     assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, mem));
-    messages.push(xhci.raise_pending_interrupter_msix(true, false));
+    messages.push(xhci.sent_messages());
     (messages, mem.read_bytes(0, RAM_BYTES).unwrap())
 }
 
@@ -93,13 +87,9 @@ fn restored_controller_delivers_the_queued_key_and_continues_like_the_original()
     setup_configure_endpoint_with_pointer(&mut xhci, &mut mem);
     setup_secondary_event_ring(&mut xhci, &mut mem);
     xhci.mmio_write(0x1024, 4, 4000);
-    write_dci3_normal_trb(&mut mem, DCI3_RING + TRB_SIZE, DCI3_WRAP_BUFFER, true);
+    write_normal_trb(&mut mem, DCI3_RING + TRB_SIZE, DCI3_WRAP_BUFFER, true);
     assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
-    assert_eq!(
-        xhci.raise_pending_interrupter_msix(true, false),
-        [MESSAGE],
-        "the command completion"
-    );
+    assert_eq!(xhci.sent_messages(), [MESSAGE], "the command completion");
     assert!(!xhci.mmio_write_with_mem(DOORBELL_BASE + 4, 4, u64::from(DCI5), &mut mem));
     assert!(xhci.queue_boot_keyboard_space());
 
@@ -142,7 +132,7 @@ fn a_key_held_at_the_snapshot_is_released_after_the_restore() {
     let mut xhci = XhciController::new();
     let mut mem = TestRam::new(RAM_BYTES);
     setup_configure_endpoint_with_pointer(&mut xhci, &mut mem);
-    write_dci3_normal_trb(&mut mem, DCI3_RING + TRB_SIZE, DCI3_WRAP_BUFFER, true);
+    write_normal_trb(&mut mem, DCI3_RING + TRB_SIZE, DCI3_WRAP_BUFFER, true);
     assert!(mem.write_bytes(DCI3_WRAP_BUFFER, &[0xbb; 8]));
     assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
     xhci.queue_setup_input_hold(key(0x50, 0), true).unwrap();

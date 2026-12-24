@@ -111,11 +111,7 @@ unsafe fn run_vm(
     let use_4k_ipa = platform_cfg.devices.virtio_gpu_present
         && platform_cfg.devices.virtio_gpu_pci_device_id
             == bridgevm_hvf::pcie::VIRTIO_GPU_DEVICE_ID
-        && env_flag("BRIDGEVM_VIRTIO_GPU_3D")
-        && matches!(
-            bridgevm_hvf::venus_backend::VirtioGpuRendererProtocol::from_env(),
-            Ok(bridgevm_hvf::venus_backend::VirtioGpuRendererProtocol::Venus)
-        );
+        && env_flag("BRIDGEVM_VIRTIO_GPU_3D");
     #[cfg(not(feature = "venus"))]
     let use_4k_ipa = false;
     let shm_page_size = create_vm(use_4k_ipa);
