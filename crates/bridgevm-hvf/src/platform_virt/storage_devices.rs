@@ -83,6 +83,14 @@ impl VirtPlatform {
         Ok(())
     }
 
+    /// The firmware starts the NVMe disk before the boot media, which it starts
+    /// only while the disk has nothing to start. Not part of the device config:
+    /// a suspended VM's file compares that text (the probe's suspend.rs).
+    pub fn boot_disk_before_media(&mut self) {
+        self.fw_cfg
+            .add_file("bootorder", DISK_FIRST_BOOTORDER.to_vec());
+    }
+
     pub fn attach_pci_boot_media(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         if !self.devices.virtio_boot_media_present {
             return Ok(());
