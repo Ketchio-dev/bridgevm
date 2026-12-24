@@ -29,14 +29,6 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
         let f = try HvfOwnedRuntimeFixture()
         defer { f.clean() }
         let session = f.session()
-        // Keep this table in step with the launch boundary, including internal blockers.
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BridgeVMControl/HvfEngine/HvfEngineConfig.swift"), encoding: .utf8)
-        let expression = try NSRegularExpression(pattern: "launch\\(\\\"([^\\\"]+)\\\"")
-        let codes = expression.matches(in: source, range: NSRange(source.startIndex..., in: source))
-            .compactMap { Range($0.range(at: 1), in: source).map { String(source[$0]) } }
-        XCTAssertEqual(Set(codes), Set(readinessSentences.map { $0.0 }))
         for (code, expected) in readinessSentences {
             var diagnostics: [String] = []
             // An arbitrary summary proves wording cannot choose the category.

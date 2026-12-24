@@ -29,7 +29,7 @@ enum HvfHostKeyCommand: Equatable {
         case "\r", "\n", "\u{3}": return .key("enter")
         // NSEvent reports F1..F12 as private-use scalars F704..F70F. The guest
         // side already understands the "f1".."f12" tokens
-        // (xhci_hid_input/setup_input/actions.rs:118-174); only this mapping
+        // (xhci_hid_input); only this mapping
         // was missing, so the keys silently fell through to .ignored.
         case "\u{f704}": return .key("f1")
         case "\u{f705}": return .key("f2")

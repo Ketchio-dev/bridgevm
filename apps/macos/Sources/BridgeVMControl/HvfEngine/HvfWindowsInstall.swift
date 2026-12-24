@@ -21,9 +21,11 @@ struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
     static let doneFileName = "metadata/hvf-install-done.json"
 
     static func load(bundlePath: String) -> HvfWindowsInstallRequest? {
+        try? read(bundlePath: bundlePath)
+    }
+    static func read(bundlePath: String) throws -> HvfWindowsInstallRequest {
         let url = URL(fileURLWithPath: bundlePath).appendingPathComponent(fileName)
-        guard let data = try? HvfWindowsInstallDurability.readRegularFile(url, maximumBytes: VMLibrary.maximumConfigBytes) else { return nil }
-        return try? JSONDecoder().decode(HvfWindowsInstallRequest.self, from: data)
+        return try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: DurableFile.read(url))
     }
     @discardableResult
     func save(bundlePath: String) -> Bool {
@@ -62,8 +64,11 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         self.bundlePath = bundlePath
         self.slug = slug
         self.request = request
-        sealedISOSHA256 = request.isoSHA256
-            ?? HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) ?? "absent"
+        // Requests from before ISOs were copied into the VM have no digest: the file’s own identity tells their ISOs apart.
+        sealedISOSHA256 = request.isoSHA256 ?? {
+            let file = try? FileManager.default.attributesOfItem(atPath: request.isoPath)
+            return "unsealed \(request.isoPath) \(file?[.size] ?? 0) \(file?[.modificationDate] ?? 0) \(file?[.systemFileNumber] ?? 0)"
+        }()
         sealedGuestPayloadIdentity = request.guestPayloadIdentity ?? "absent"
         sealedUnattendedIdentity = request.unattendedIdentity ?? "default"
         sourceCacheKey = HvfWindowsInstallCacheIdentity.key(
@@ -84,6 +89,12 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         HvfWindowsCatalogVerifier.resolve(repoRoot: repoRoot)
     }
     var fileComparePath: String { repoRoot.appendingPathComponent("helpers/bv-file-compare.exe").path }
+
+    var files: HvfWindowsInstallFiles { HvfWindowsInstallFiles(bundlePath: bundlePath) }
+    var stagingDirectory: String { files.staging.path }
+    var stagingTargetPath: String { files.stagedDisk.path }
+    var stagingVarsPath: String { files.stagedVars.path }
+    var stagingEvidenceDir: String { files.evidence.path }
 
     // MARK: commands
 
@@ -127,30 +138,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
     // MARK: validation
 
-    static func whitespaceFree(_ path: String) -> Bool {
-        path.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
-    }
-
-    static func driverPackageError(_ directory: String) -> String? {
-        let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return "Choose the folder containing the viogpu3d driver package."
-        }
-        guard whitespaceFree(directory) else {
-            return "Choose a driver package folder with no spaces in its path."
-        }
-        let entries = (try? fm.contentsOfDirectory(atPath: directory)) ?? []
-        let lowered = entries.map { $0.lowercased() }
-        guard lowered.contains(where: { $0.hasSuffix(".inf") }) else {
-            return "The driver package folder is missing an .inf file."
-        }
-        guard lowered.contains(where: { $0.hasSuffix(".sys") }) else {
-            return "The driver package folder is missing a .sys file."
-        }
-        return HvfWindowsDriverPreflight.inspect(packageDirectory: directory).userMessage
-    }
-
     private var isoRecoveryHint: String {
         let relativePath = WindowsHVFProductPolicy.installerISO
         let location = request.isoPath == bundlePath + "/" + relativePath ? "\(relativePath) in the VM’s folder" : "its original location"
@@ -165,15 +152,9 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         guard fm.isReadableFile(atPath: request.isoPath) else {
             return "BridgeVM can’t read the Windows installation ISO. \(isoRecoveryHint)"
         }
-        guard HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) == sealedISOSHA256 else {
+        if let sealed = request.isoSHA256, HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) != sealed {
             return "The Windows installation ISO has changed since this VM was created. \(isoRecoveryHint)"
         }
-        guard HvfWindowsInstallCacheIdentity.key(
-                isoSHA256: sealedISOSHA256,
-                guestPayloadIdentity: sealedGuestPayloadIdentity,
-                unattendedIdentity: sealedUnattendedIdentity,
-                repoRoot: repoRoot)
-                == sourceCacheKey else { return "The Windows installation tools changed. Reopen BridgeVM and retry." }
         let requiredResources = Self.installResourcePaths
         if let missing = requiredResources.first(where: {
             !fm.isReadableFile(atPath: repoRoot.appendingPathComponent($0).path)

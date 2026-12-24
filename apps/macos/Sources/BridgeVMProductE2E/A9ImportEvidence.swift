@@ -15,20 +15,6 @@ enum A9ImportStage: String, CaseIterable {
     case snapshotRestore = "snapshot_restore"
     case secondReady = "second_ready"
     case secondShutdown = "second_shutdown"
-
-    init(guest: T17GuestStage) {
-        switch guest {
-        case .keyboardPointer: self = .keyboardPointer
-        case .clipboard: self = .clipboard
-        case .folderShare: self = .folderShare
-        case .network: self = .network
-        case .audio: self = .audio
-        case .firstShutdown: self = .firstShutdown
-        case .snapshotRestore: self = .snapshotRestore
-        case .secondReady: self = .secondReady
-        case .secondShutdown: self = .secondShutdown
-        }
-    }
 }
 
 struct A9ImportEvidence {

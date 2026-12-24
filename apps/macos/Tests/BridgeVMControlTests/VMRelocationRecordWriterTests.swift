@@ -15,7 +15,7 @@ final class VMRelocationRecordWriterTests: XCTestCase {
         let file = root.appendingPathComponent("record")
         let original = Data("original".utf8)
         try VMRelocationRecordWriter.write(original, to: file)
-        XCTAssertEqual(VMRelocationRecordReader.read(file), original)
+        XCTAssertEqual(try? DurableFile.read(file), original)
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         XCTAssertThrowsError(try VMRelocationRecordWriter.write(Data("replacement".utf8), to: file))

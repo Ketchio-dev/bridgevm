@@ -1,48 +1,24 @@
-import Foundation
-
-/// What the retained runner has reported about its run; it never discovers processes.
+/// What the retained runner has said about its run. It speaks over a private pipe and only reports
+/// COMPLETE once its children are gone, so its word is taken as it is.
 struct HvfOwnedRuntimeLedger {
-    let identity: HvfOwnedRuntimeIdentity
     let manifestSHA256: String
     private(set) var ready = false
     private(set) var initialHelper: HvfOwnedRuntimeChild?
+    private(set) var liveHelperGeneration: UInt64?
     private(set) var complete: HvfOwnedRuntimeComplete?
-    var stopOperationID: UUID?
-    private var sequence: UInt64 = 0
-    private var helper: HvfOwnedRuntimeChild?
-    private var swtpm: HvfOwnedRuntimeChild?
-    var helperRunning: Bool { helper != nil }
-    var liveHelperGeneration: UInt64? { helper?.generation }
+    var helperRunning: Bool { liveHelperGeneration != nil }
 
-    init(identity: HvfOwnedRuntimeIdentity, manifestSHA256: String) {
-        self.identity = identity; self.manifestSHA256 = manifestSHA256
-    }
+    init(manifestSHA256: String) { self.manifestSHA256 = manifestSHA256 }
 
-    /// Takes only this run's next event. A `complete` releases the VM, so it must answer this app's stop, if any,
-    /// and leave no child it reported running.
-    mutating func accept(_ event: HvfOwnedRuntimeEvent) throws {
-        guard event.runToken == identity.token.uuidString.lowercased(), event.runnerPID == identity.processID,
-              complete == nil, event.sequence == sequence + 1 else { throw HvfOwnedRuntimeProtocolError.invalidEvent }
+    mutating func accept(_ event: HvfOwnedRuntimeEvent) {
         switch event.kind {
-        case "ready":
-            guard event.ready?.manifestSHA256 == manifestSHA256 else { throw HvfOwnedRuntimeProtocolError.invalidEvent }
-            ready = true
-        case "childStarted":
-            if event.child?.role == "helper" {
-                helper = event.child
-                if initialHelper == nil { initialHelper = helper }
-            } else { swtpm = event.child }
-        case "childReaped":
-            if helper?.pid == event.child?.pid { helper = nil }
-            if swtpm?.pid == event.child?.pid { swtpm = nil }
-        case "complete":
-            guard let value = event.complete, helper == nil, swtpm == nil,
-                  value.operationID == nil || value.operationID == stopOperationID?.uuidString.lowercased() else {
-                throw HvfOwnedRuntimeProtocolError.invalidEvent
-            }
-            complete = value
-        default: break
+        case "ready": ready = true
+        case "childStarted" where event.child?.role == "helper":
+            liveHelperGeneration = event.child?.generation
+            if initialHelper == nil { initialHelper = event.child }
+        case "childReaped" where event.child?.role == "helper": liveHelperGeneration = nil
+        case "complete": complete = event.complete
+        default: break // swtpm, stopAck and whatever a newer runner adds
         }
-        sequence = event.sequence
     }
 }

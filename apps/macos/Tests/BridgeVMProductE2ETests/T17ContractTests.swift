@@ -50,31 +50,19 @@ final class T17ContractTests: XCTestCase {
         XCTAssertNotEqual(first.hashes["final_disk_sha256"], second.hashes["final_disk_sha256"])
     }
 
-    func testCLIRequiresExactModeAndAbsentResult() throws {
-        let fixture = try makeFixture()
-        let result = fixture.root.appendingPathComponent("result.json")
-        XCTAssertNoThrow(try T17CLI.parse([
-            "--windows-product-e2e", "--request", fixture.request.path, "--result", result.path,
-        ]))
-        XCTAssertThrowsError(try T17CLI.parse(["--request", fixture.request.path, "--result", result.path]))
-        try Data().write(to: result)
-        XCTAssertThrowsError(try T17CLI.parse([
-            "--windows-product-e2e", "--request", fixture.request.path, "--result", result.path,
-        ]))
-    }
-
     func testLaneResultRecordsWhetherAXFrontendStarted() throws {
         let fixture = try makeFixture()
         let request = try T17Request.load(fixture.request)
         var evidence = T17Evidence(nonce: request.nonce)
         try evidence.prove(.artifactPreflight)
         let result = evidence.result(
-            request: request, failureCode: "accessibility-untrusted", cleanupVerified: true,
+            request: request, failureCode: "accessibility-untrusted", failureDetail: "caller", cleanupVerified: true,
             installerSourcePath: "absent", uiFrontendAutomated: false)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(
             with: JSONEncoder().encode(result)) as? [String: Any])
         XCTAssertEqual(object["ui_frontend_automated"] as? Bool, false)
         XCTAssertEqual(object["failure_code"] as? String, "accessibility-untrusted")
+        XCTAssertEqual(object["failure_detail"] as? String, "caller")
         XCTAssertEqual(Set(object.keys).count, 32)
     }
 

@@ -11,7 +11,6 @@ final class HvfRuntimeSessionStoreFixture {
     var installCount = 0
     var processLookups = 0
     var installJobs: [@MainActor () async -> Void] = []
-    var preserveForUnsettledPreparation = false
 
     init() throws {
         let helpers = repoRoot.appendingPathComponent("helpers")
@@ -37,7 +36,7 @@ final class HvfRuntimeSessionStoreFixture {
             self.runtimeConfigs.append(config)
             return HvfEngineSession(config: config, repoRoot: self.root,
                 processIsRunning: { _ in self.processLookups += 1; return false })
-        }, installPreparation: .init(repoRoot: repoRoot), modelFactory: { ControlModel(config: $0, startsAutomatically: false) })
+        }, installRepoRoot: repoRoot, modelFactory: { ControlModel(config: $0, startsAutomatically: false) })
     }
 
     func config(_ slug: String = "windows") -> VMConfig {
@@ -61,6 +60,6 @@ final class HvfRuntimeSessionStoreFixture {
     func clean() {
         XCTAssertEqual(processLookups, 0, "Constructing detail values must not attach or launch")
         installJobs.removeAll() // No queued install work is ever executed.
-        if !preserveForUnsettledPreparation { try? FileManager.default.removeItem(at: root) }
+        try? FileManager.default.removeItem(at: root)
     }
 }

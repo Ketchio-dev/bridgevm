@@ -502,7 +502,7 @@
       "evidence_paths": [
         "docs/security/model.md",
         "scripts/check-release-overrides.sh",
-        "crates/bridgevm-hvf/src/nvme/positional_io_tests.rs"
+        "crates/bridgevm-hvf/src/nvme/tests/disk.rs"
       ]
     },
     {

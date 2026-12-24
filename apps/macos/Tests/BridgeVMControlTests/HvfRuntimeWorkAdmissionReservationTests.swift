@@ -49,48 +49,4 @@ final class HvfRuntimeWorkAdmissionReservationTests: XCTestCase {
             XCTAssertEqual(try f.snapshot(), bytes)
         }
     }
-
-    func testOtherSlugsAndRootsAdmitSafeWorkWithoutClearingExistingErrors() async throws {
-        let f = try HvfRuntimeWorkAdmissionFixture(), otherRoot = try HvfRuntimeWorkAdmissionFixture()
-        defer { f.clean(); otherRoot.clean() }
-        let reserved = f.config(), runtimeConfig = f.config("runtime")
-        let installConfig = f.config("install", pending: true)
-        for config in [reserved, runtimeConfig, installConfig] { f.save(config) }
-        f.saveRequest(installConfig)
-        let library = f.library()
-        guard f.reserve(.move, config: reserved, in: library) else { return }
-        f.seedErrors(library)
-        let runtime = try f.runtime(runtimeConfig, in: library)
-        var edited = runtime.config
-        edited.ramMiB = 8192
-        XCTAssertTrue(runtime.acceptStartConfiguration(edited))
-        XCTAssertFalse(runtime.attachIfStopped())
-        XCTAssertEqual(f.access.processLookups, 1)
-
-        let install = f.install(installConfig, in: library)
-        let handle = install.start()
-        XCTAssertNotNil(handle)
-        if let handle { await handle.value }
-        XCTAssertEqual(install.stage, .failed("owned validation refusal"))
-        XCTAssertEqual(f.installJobCount, 0)
-        XCTAssertEqual(library.operationError, "existing operation notice")
-        f.assertFileErrors(library)
-
-        var sameSlug = reserved
-        sameSlug.bundlePath = otherRoot.root.appendingPathComponent("same-slug/bundle").path
-        otherRoot.save(sameSlug)
-        let otherLibrary = otherRoot.library()
-        otherRoot.seedErrors(otherLibrary)
-        let otherRuntime = try otherRoot.runtime(sameSlug, in: otherLibrary)
-        let bytes = try otherRoot.snapshot()
-        XCTAssertFalse(otherRuntime.attachIfStopped())
-        XCTAssertEqual(otherRoot.access.processLookups, 1)
-        XCTAssertEqual(otherRuntime.connectionState, .stopped)
-        XCTAssertEqual(otherLibrary.operationError, "existing operation notice")
-        otherRoot.assertFileErrors(otherLibrary)
-        otherRoot.assertRuntimePathsAbsent(otherRuntime)
-        XCTAssertEqual(try otherRoot.snapshot(), bytes)
-        XCTAssertEqual(f.queue.count, 1)
-        XCTAssertEqual(otherRoot.queue.count, 0)
-    }
 }

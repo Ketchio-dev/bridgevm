@@ -48,7 +48,7 @@ def venus(prefix):
         return {}
     return dict(
         BRIDGEVM_LINUX_VENUS="1", BRIDGEVM_VIRTIO_GPU_3D="1",
-        BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL="venus", BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB="512",
+        BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB="512",
         DYLD_FALLBACK_LIBRARY_PATH=lib,
         VK_ICD_FILENAMES=icd, RENDER_SERVER_EXEC_PATH=server,
     )

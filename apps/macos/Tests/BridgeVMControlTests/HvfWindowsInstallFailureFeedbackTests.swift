@@ -11,14 +11,9 @@ final class HvfWindowsInstallFailureFeedbackTests: XCTestCase {
             HvfWindowsBootSeed.SeedError.secureBootManifestMissing,
             HvfWindowsBootSeed.SeedError.secureBootManifestInvalid("raw detail"),
             HvfWindowsBootSeed.SeedError.secureBootConflict("raw detail"),
-            HvfWindowsInstallFinalizationError.invalidState("raw detail"),
-            HvfWindowsInstallFinalizationError.unsafePath("/private/test"),
-            HvfWindowsInstallFinalizationError.unsupportedJournal,
-            HvfWindowsInstallFinalizationError.missingArtifact("/private/test"),
-            HvfWindowsInstallFinalizationError.transactionBusy,
+            HvfWindowsInstallStaging.Failure("raw detail"),
             VTPMStateSecurityError.keychainRead(-25308),
             VTPMImportedRecoveryError.destinationIdentityExists("test"),
-            HvfWindowsInstallSourceLock.LockError.unavailable,
             CocoaError(.fileWriteNoPermission), NSError(domain: NSPOSIXErrorDomain, code: 13),
             FirstRunImport.ValidationError.emptyName
         ]

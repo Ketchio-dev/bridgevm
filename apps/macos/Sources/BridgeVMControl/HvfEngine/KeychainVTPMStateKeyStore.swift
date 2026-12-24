@@ -1,29 +1,15 @@
 import Foundation
 import Security
 
-/// Existing account and store scope are shared by GUI custody and noninteractive launch.
 /// Only data-protection items implement the ThisDeviceOnly accessibility class.
-final class KeychainVTPMStateKeyStore: VTPMStateKeyManaging, VTPMExistingStateKeyReading, @unchecked Sendable {
+final class KeychainVTPMStateKeyStore: VTPMStateKeyManaging, @unchecked Sendable {
     static let service = "com.bridgevm.vtpm-state-key.v1"
     static let keyLength = 32
     private let access: VTPMKeychainAccess
-    // Accessed only under the shared operation gate. A read-only candidate is not a write probe result.
+    // Accessed only under the shared operation gate.
     private var resolvedBackend: VTPMKeychainBackend?
 
     init(access: VTPMKeychainAccess = .shared) { self.access = access }
-
-    func existingStateKey(for stableVMID: String) throws -> Data {
-        let account = try VTPMExistingKeyLookup.account(stableVMID)
-        return try access.exclusively {
-            let backend = try resolvedBackend ?? VTPMKeychainBackend.candidate(from: access.api.entitlements())
-            let forms = VTPMExistingKeyLookup.forms(account)
-            for (index, form) in forms.enumerated() {
-                do { return try VTPMExistingKeyLookup.read(account: form, backend: backend, access: access) }
-                catch VTPMExistingKeyError.missingKey where index + 1 < forms.count { continue }
-            }
-            throw VTPMExistingKeyError.missingKey(backend)
-        }
-    }
 
     func stateKey(for stableVMID: String, allowCreation: Bool) throws -> Data {
         let account = try VTPMExistingKeyLookup.account(stableVMID)
@@ -95,8 +81,7 @@ final class KeychainVTPMStateKeyStore: VTPMStateKeyManaging, VTPMExistingStateKe
         return attributes as CFDictionary
     }
 
-    /// Preserve the existing interactive probe/fallback, now serialized with every key operation.
-    /// Existing-only lookup never invokes this method or caches a speculative write capability.
+    /// Only an app with the entitlement can add to the data-protection keychain, so adding is the test.
     private func interactiveBackend() -> VTPMKeychainBackend {
         if let resolvedBackend { return resolvedBackend }
         let account = "bridgevm-entitlement-probe"
@@ -123,4 +108,44 @@ final class KeychainVTPMStateKeyStore: VTPMStateKeyManaging, VTPMExistingStateKe
         if result.status == errSecSuccess && result.data == nil { return (nil, errSecDecode) }
         return result
     }
+}
+
+struct VTPMKeychainAPI {
+    typealias Read = (data: Data?, status: OSStatus)
+    var copy: (CFDictionary) -> Read
+    var add: (CFDictionary) -> OSStatus
+    var update: (CFDictionary, CFDictionary) -> OSStatus
+    var delete: (CFDictionary) -> OSStatus
+    var random: (inout Data) -> OSStatus
+
+    static let live = Self(
+        copy: { query in
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(query, &item)
+            guard status == errSecSuccess else { return (nil, status) }
+            guard let data = item as? Data else { return (nil, errSecDecode) }
+            return (data, status)
+        },
+        add: { SecItemAdd($0, nil) }, update: { SecItemUpdate($0, $1) }, delete: { SecItemDelete($0) },
+        random: { data in data.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) } })
+}
+
+/// All BridgeVM Keychain operations share this gate. Busy callers never wait on MainActor.
+/// Security calls remain synchronous and owned until return; this is not a cancellation API.
+final class VTPMKeychainAccess: @unchecked Sendable {
+    static let shared = VTPMKeychainAccess(api: .live)
+    let api: VTPMKeychainAPI
+    private let lock = NSLock()
+
+    init(api: VTPMKeychainAPI) { self.api = api }
+
+    func exclusively<T>(_ body: () throws -> T) throws -> T {
+        guard lock.try() else { throw VTPMKeychainBusy() }
+        defer { lock.unlock() }
+        return try body()
+    }
+}
+
+struct VTPMKeychainBusy: LocalizedError {
+    var errorDescription: String? { "Another Keychain operation is in progress. Try again in a moment." }
 }

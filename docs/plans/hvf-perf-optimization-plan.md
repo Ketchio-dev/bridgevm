@@ -88,9 +88,8 @@ bridgevm-hvf` must stay green at every stage boundary.
   `Cargo.toml` `[profile.release]`
   has opt-level=3, lto="thin", **codegen-units=1**, **overflow-checks=true**,
   debug=1, and panic stays unwind. Windows/Linux boot wrappers accept
-  `--release` while defaulting to debug
-  (`scripts/run-hvf-windows-installed-boot-args.sh:58,280`); `--daily` implies
-  release unless `--skip-build` is also given (same file, `:298-300`). The
+  `--release` while defaulting to debug; `--daily` implied
+  release unless `--skip-build` was also given. The
   2026-07-11 release/daily matrix at 6144 MiB used the
   agent oracle, periodic shutdown command, round-robin order, fresh APFS clones,
   and produced 9/9 valid READY+SYSTEM_OFF runs:

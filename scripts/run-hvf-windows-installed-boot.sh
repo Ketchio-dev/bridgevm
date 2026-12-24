@@ -210,7 +210,7 @@ build_probe_env() {
   if [[ "$VIRTIO_GPU_3D" == 1 ]]; then
     # The Venus renderer needs its render server and a BAR2 small enough for EDK2 to assign.
     local server="${RENDER_SERVER_EXEC_PATH:-${BRIDGEVM_VENUS_PREFIX:-${BRIDGEVM_3D_DIR:-$HOME/BridgeVM/3d}/prefix}/libexec/virgl_render_server}"
-    PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU=1 BRIDGEVM_VIRTIO_GPU_3D=1 BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=venus
+    PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU=1 BRIDGEVM_VIRTIO_GPU_3D=1
       "BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB=${BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB:-512}")
     [[ ! -x "$server" ]] || PROBE_ENV+=("RENDER_SERVER_EXEC_PATH=$server")
     [[ -z "$GPU_TRACE" ]] || PROBE_ENV+=("BRIDGEVM_VIRTIO_GPU_TRACE_JSONL=$GPU_TRACE")

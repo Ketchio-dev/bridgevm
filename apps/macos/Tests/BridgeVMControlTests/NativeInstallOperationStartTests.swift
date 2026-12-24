@@ -10,7 +10,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
         let operation = NativeInstallOperation(operationID: UUID())
         let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan(),
             validate: { [probe = fixture.validator] in probe.validate($0) }, schedule: fixture.queue.enqueue,
-            execution: .init(process: fixture.process), recovery: .init(inspect: { _ in .fresh }))
+            execution: .init(process: fixture.process))
         fixture.session = session
         var publications = 0
         let subscription = session.$stage.sink { stage in
@@ -38,7 +38,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             let operation = NativeInstallOperation(operationID: UUID())
             let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan(),
                 validate: { [probe = fixture.validator] in probe.validate($0) }, schedule: fixture.queue.enqueue,
-                execution: .init(process: fixture.process), recovery: .init(inspect: { _ in .fresh }))
+                execution: .init(process: fixture.process))
             fixture.session = session
             if retry { session.finish(.failed("previous synthetic attempt")) }
             var publications = 0
@@ -70,7 +70,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             execution: .init(process: process))
         session.attemptActive = true
         session.commitStarted = true
-        session.transition(to: .finalizing)
+        session.stage = .finalizing
         operation.adopt(session)
         XCTAssertFalse(operation.cancel())
         XCTAssertFalse(session.cancelled)

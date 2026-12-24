@@ -100,8 +100,7 @@ extension VMConfig {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(self)
-        guard let previous = try? HvfWindowsInstallDurability.readRegularFile(
-                  existing, maximumBytes: VMLibrary.maximumConfigBytes),
+        guard let previous = try? DurableFile.read(existing),
               let saved = (try? JSONSerialization.jsonObject(with: previous)) as? [String: Any] else { return data }
         let unknown = saved.filter { CodingKeys(stringValue: $0.key) == nil }
         guard !unknown.isEmpty, var merged = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -340,4 +339,15 @@ protocol VMBackend: AnyObject {
 
 extension VMBackend {
     func diskHelperIsRunning() -> Bool { false }
+}
+
+/// A VM saved with a removed engine (Fast VZ or QEMU). It stays in the library so
+/// the user can see it and delete it, but nothing here starts, stops or writes
+/// anything: its files are never touched automatically.
+final class UnsupportedEngineBackend: VMBackend {
+    let config: VMConfig
+    init(_ config: VMConfig) { self.config = config }
+
+    func isRunning() -> Bool { false }
+    func resources() -> (memMiB: Int, cpu: Int) { (config.memMiB ?? 0, config.cpuCount ?? 0) }
 }

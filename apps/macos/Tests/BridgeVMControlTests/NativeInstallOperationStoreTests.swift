@@ -36,9 +36,9 @@ final class NativeInstallOperationStoreTests: XCTestCase {
               case let .accepted(completed) = store.reserve(vmID: "done", operationID: UUID(), now: 2)
         else { return XCTFail("expected two admissions") }
         let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan())
-        session.transition(to: .preparingSource)
+        session.stage = .preparingSource
         completed.adopt(session)
-        session.completeInstallation()
+        session.finish(.done); session.onCompleted?()
         store.complete(vmID: "done", session: session)
         XCTAssertEqual(completed.observation().phase, .done)
 

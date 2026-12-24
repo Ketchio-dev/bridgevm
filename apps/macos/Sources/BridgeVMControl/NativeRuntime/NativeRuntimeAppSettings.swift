@@ -60,7 +60,6 @@ extension LibraryModel {
         case .resolution, .toggle: break
         }
         guard libraryActionRefusal(for: saved) == nil,
-              !HvfWindowsInstallTransactionResidue.isPresent(saved, rootURL: rootURL),
               let session = hvfRuntimeDetailSession(for: saved), session.libraryPreferencesEditable,
               session.openSettingsSheets.isEmpty, session.config.libraryContext?.config == saved else { return .busy }
         guard !session.isSuspended else { return .suspended }

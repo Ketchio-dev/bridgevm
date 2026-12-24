@@ -72,22 +72,4 @@ final class HvfOwnedRuntimeChannelTests: XCTestCase {
         channel.close(); await reader.value
         XCTAssertEqual(failure, .invalidFrame)
     }
-
-    func testIncompleteFrameUsesItsOriginalTwoSecondDeadline() async throws {
-        let channel = try HvfOwnedRuntimeChannel()
-        let input = try peer(channel.input.fileHandleForReading)
-        let output = try peer(channel.output.fileHandleForWriting)
-        defer { try? input.close(); try? output.close(); channel.close() }
-        let finished = HvfOwnedRuntimeChannelTestWait("partial frame deadline")
-        var failure: HvfOwnedRuntimeProtocolError?
-        let reader = Task {
-            for await event in channel.events { if case let .failed(error) = event { failure = error } }
-            finished.complete()
-        }
-        try start(channel); try hello(input)
-        try output.write(contentsOf: Data([0]))
-        try await finished.wait()
-        channel.close(); await reader.value
-        XCTAssertEqual(failure, .timedOut)
-    }
 }

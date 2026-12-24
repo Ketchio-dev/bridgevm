@@ -45,7 +45,7 @@ final class NativeInstallOperationTests: XCTestCase {
     func testAdoptedSessionMapsStagesAndBoundsNewestLogs() throws {
         let value = operation(), session = session()
         session.attemptActive = true
-        session.transition(to: .installing)
+        session.stage = .installing
         for index in 0..<80 { session.appendLog("\(index)-" + String(repeating: "x", count: 5_000)) }
         value.adopt(session)
         let active = value.observation()
@@ -65,7 +65,7 @@ final class NativeInstallOperationTests: XCTestCase {
     func testRecoveryNotYetCommittingIsReportedAndCancellable() throws {
         let value = operation(), session = session()
         session.attemptActive = true
-        session.transition(to: .recovering)
+        session.stage = .recovering
         XCTAssertTrue(session.canCancel)
         value.adopt(session)
         let observed = value.observation()
@@ -76,7 +76,7 @@ final class NativeInstallOperationTests: XCTestCase {
     func testAdoptedCancellationUsesTheExistingSession() throws {
         let value = operation(), session = session()
         session.attemptActive = true
-        session.transition(to: .validating)
+        session.stage = .validating
         value.adopt(session)
         XCTAssertTrue(value.cancel())
         XCTAssertEqual(session.stage, .cancelling)

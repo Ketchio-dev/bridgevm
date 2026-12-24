@@ -13,19 +13,20 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
         let validator = HvfWindowsInstallValidationProbe(error: "Synthetic first-attempt failure")
-        let process = HvfWindowsInstallRecoveryProcess(originalDisk: Data(repeating: 0x41, count: 4096))
+        let process = HvfWindowsInstallCancellationProcess(gate: .init(), holdProcess: false)
         let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false, installSessionFactory: { plan in
             HvfWindowsInstallSession(plan: plan, validate: { validator.validate($0) }, schedule: queue.enqueue,
                 execution: HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
                     prepareMedia: { plan in
                         try FileManager.default.createDirectory(atPath: plan.stagingDirectory,
                             withIntermediateDirectories: true)
+                        try Data(repeating: 0x41, count: 4096).write(to: URL(fileURLWithPath: plan.stagingTargetPath))
                         try Data(repeating: 0x31, count: 8192).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
                     }, finalize: { plan in
                         try HvfWindowsInstallFinalization.finalize(plan: plan,
-                            secureBootSeeder: HvfWindowsInstallRecoveryFixture.syntheticSeeder)
+                            secureBootSeeder: HvfWindowsInstallStagingFixture.seeder)
                     }))
-        }, installPreparation: .init(repoRoot: fixture.root), startsModelsAutomatically: false)
+        }, installRepoRoot: fixture.root, startsModelsAutomatically: false)
         let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.root, create: false)
         let app = UUID()
         let router = NativeRuntimeAppInstallRouter(appInstanceID: app.uuidString, library: handle.identity,
@@ -36,13 +37,7 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
                 appInstanceID: app.uuidString, operationID: nil))
         }
 
-        // The view acquires the installer through the preparation handle.
-        let preparation = library.windowsInstallPreparation(for: config)
-        for _ in 0..<1000 {
-            if case .preparing = preparation.state { try await Task.sleep(nanoseconds: 1_000_000) }
-            else { break }
-        }
-        guard case let .ready(session) = preparation.state else { return XCTFail("Expected prepared GUI session") }
+        let session = library.windowsInstallSession(for: config)
         let originalIdentity = try XCTUnwrap(NativeRuntimeFileIdentity(directoryAt: config.bundlePath))
         let first = try XCTUnwrap(session.start())
         await first.value
@@ -59,7 +54,7 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         XCTAssertEqual(try NativeCLIStatusConfigReader.read(library: handle, id: config.slug), config)
         let retryIdentity = try XCTUnwrap(NativeRuntimeFileIdentity(directoryAt: config.bundlePath))
         XCTAssertNotEqual(originalIdentity, retryIdentity)
-        XCTAssertTrue(library.windowsInstallPreparation(for: config) === preparation)
+        XCTAssertTrue(library.windowsInstallSession(for: config) === session)
         validator.setError(nil)
 
         var publishedStages: [HvfWindowsInstallStage] = []

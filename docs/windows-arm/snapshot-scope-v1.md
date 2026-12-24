@@ -125,7 +125,7 @@ were not on disk when it returned. Both now write to a temp file, fsync,
 rename, and fsync the parent.
 
 The byte quota named in the criterion is implemented as a ceiling on the
-copy-on-write overlay (`crates/bridgevm-hvf/src/nvme/disk_export.rs`), which
+copy-on-write overlay (`crates/bridgevm-hvf/src/nvme/disk.rs`), which
 was previously unbounded: a guest writing across a 64 GiB read-only image
 could consume 64 GiB of host RAM.
 

@@ -46,7 +46,7 @@ final class HvfWindowsInstallPreparationResponsiveTests: XCTestCase {
         let processGate = HvfWindowsInstallCancellationGate()
         let process = HvfWindowsInstallCancellationProcess(gate: processGate, holdProcess: false)
         let execution = HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
-            preparationWorker: { try gate.prepare($0) }, finalize: { _ in XCTFail("cancelled preparation must not finalize") })
+            prepareMedia: { plan in try await Task.detached { try gate.prepare(plan) }.value }, finalize: { _ in XCTFail("cancelled preparation must not finalize") })
         let session = HvfWindowsInstallSession(plan: plan, execution: execution)
         session.attemptActive = true
         let work = Task { await session.run() }

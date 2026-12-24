@@ -192,7 +192,6 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     // Input present means xHCI stays ON: no BRIDGEVM_DISABLE_XHCI.
     assert_eq!(get("BRIDGEVM_INPUT_CONTROL"), "/ev/input.ctl");
     assert!(!env.iter().any(|(k, _)| *k == "BRIDGEVM_DISABLE_XHCI"));
-    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL"), "venus");
     assert_eq!(get("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB"), "512");
     // Clipboard, share, net, audio: the wrapper's exact contract.
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC"), "1");
@@ -356,7 +355,6 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
             .unwrap_or_else(|| panic!("{k} missing"))
     };
     let app = "/Applications/BridgeVM.app/Contents";
-    assert_eq!(get("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL"), "venus");
     assert_eq!(get("BRIDGEVM_VIRTIO_GPU_PCI_DEVICE_ID"), "0x1050");
     assert_eq!(
         get("RENDER_SERVER_EXEC_PATH"),

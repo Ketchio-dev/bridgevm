@@ -9,7 +9,7 @@
 //! stream reset (SRST, both stream_control.rs), a DMA halt on a descriptor or
 //! memory fault (`halt_stream_dma`, from playback_dma.rs), and every controller
 //! replacement (`replace_keeping_diagnostics`), which a controller reset
-//! (stream_lifecycle.rs) and a platform reset make. Only the controller writes
+//! and a platform reset make. Only the controller writes
 //! it, always under the platform lock; a reader needs no lock. A rise unparks
 //! the registered waiter, so a parked thread wakes without polling the flag.
 //! A replacement keeps the same handle, so a host takes it once per process.

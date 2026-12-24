@@ -110,9 +110,7 @@ struct NativeLibraryRecord: Codable, Equatable {
         if VMRelocationJournal.isPending(config, rootURL: rootURL) {
             observations.append("relocation-record-present-or-unreadable")
         }
-        let journal = HvfWindowsInstallFinalizationPaths(
-            libraryRoot: rootURL, bundle: URL(fileURLWithPath: config.bundlePath), slug: directoryID).journal
-        if NativeLibraryReader.entryMayExist(journal) {
+        if NativeLibraryReader.entryMayExist(HvfWindowsInstallFiles(bundlePath: config.bundlePath).installed) {
             observations.append("install-finalization-record-present-or-unreadable")
         }
         recoveryObservations = observations

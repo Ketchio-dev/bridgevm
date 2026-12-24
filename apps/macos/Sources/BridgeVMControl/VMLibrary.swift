@@ -307,7 +307,6 @@ extension VMLibrary {
         let destination = destinationParent.standardizedFileURL
             .appendingPathComponent(source.lastPathComponent, isDirectory: true)
         guard VMRelocationPaths.isSafe(source: source, destination: destination),
-              !HvfWindowsInstallTransactionResidue.isPresent(config, rootURL: rootURL),
               (try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]).isDirectory) == true,
               (try? source.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
               !fm.fileExists(atPath: destination.path) else { return nil }
@@ -364,6 +363,53 @@ extension VMLibrary {
             recoverWindowsHVFMove(original: config, moved: moved, pending: pending,
                                   rootURL: rootURL, fileManager: fm)
             return nil
+        }
+    }
+}
+
+enum VMRelocationDiskPath {
+    /// Capture the selected target before moving. An external alias can point
+    /// into the bundle even when its saved spelling has no bundle prefix.
+    static func rebased(_ path: String, source: URL, destination: URL) -> String? {
+        guard !path.isEmpty else { return nil }
+        let sourceParts = source.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let selectedParts = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard selectedParts.starts(with: sourceParts) else { return nil }
+        return selectedParts.dropFirst(sourceParts.count).reduce(destination) {
+            $0.appendingPathComponent($1)
+        }.path
+    }
+}
+
+enum VMRelocationRecovery {
+    private enum Location { case directory, absent, uncertain }
+
+    /// Observe location only. A present directory does not prove complete media.
+    static func configuration(original: VMConfig, moved: VMConfig,
+                              fileManager: FileManager = .default) -> VMConfig? {
+        switch (location(original.bundlePath, fileManager), location(moved.bundlePath, fileManager)) {
+        case (.directory, .absent): return original
+        case (.absent, .directory): return moved
+        default: return nil
+        }
+    }
+
+    /// Nothing at the path: not a directory, not something BridgeVM couldn't read.
+    static func isAbsent(_ path: String, fileManager: FileManager = .default) -> Bool {
+        location(path, fileManager) == .absent
+    }
+
+    private static func location(_ path: String, _ fileManager: FileManager) -> Location {
+        do {
+            let attributes = try fileManager.attributesOfItem(atPath: path)
+            return attributes[.type] as? FileAttributeType == .typeDirectory ? .directory : .uncertain
+        } catch {
+            let error = error as NSError
+            if error.domain == NSCocoaErrorDomain,
+               error.code == CocoaError.fileNoSuchFile.rawValue || error.code == CocoaError.fileReadNoSuchFile.rawValue {
+                return .absent
+            }
+            return .uncertain
         }
     }
 }

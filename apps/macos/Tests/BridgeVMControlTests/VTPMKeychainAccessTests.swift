@@ -24,12 +24,9 @@ final class VTPMKeychainAccessTests: XCTestCase {
                 .filter { $0 != "bridgevm-entitlement-probe" }.map { Array($0.utf8) }
         }
         for (asked, stored) in [(composed, decomposed), (decomposed, composed)] {
-            let existing = VTPMKeychainFixture(); existing.reads = [(nil, errSecItemNotFound), (key, errSecSuccess)]
-            XCTAssertEqual(try existing.store.existingStateKey(for: asked), key)
-            XCTAssertEqual(accounts(existing), [Array(asked.utf8), Array(stored.utf8)])
-
             let interactive = VTPMKeychainFixture(); interactive.reads = [(nil, errSecItemNotFound), (key, errSecSuccess)]
             XCTAssertEqual(try interactive.store.stateKey(for: asked, allowCreation: true), key)
+            XCTAssertEqual(accounts(interactive), [Array(asked.utf8), Array(stored.utf8)])
             XCTAssertFalse(interactive.calls.contains("random"), "a second key was created")
 
             let deleting = VTPMKeychainFixture()
@@ -38,8 +35,8 @@ final class VTPMKeychainAccessTests: XCTestCase {
         }
         // Neither form present: still a missing key, and an ASCII ID is looked up once.
         let missing = VTPMKeychainFixture(); missing.read = (nil, errSecItemNotFound)
-        XCTAssertThrowsError(try missing.store.existingStateKey(for: composed)) {
-            XCTAssertEqual($0 as? VTPMExistingKeyError, .missingKey(.legacySearchList))
+        XCTAssertThrowsError(try missing.store.stateKey(for: composed, allowCreation: false)) {
+            XCTAssertEqual($0 as? VTPMStateSecurityError, .missingKeyForExistingState)
         }
         XCTAssertEqual(VTPMExistingKeyLookup.forms("win11-typed"), ["win11-typed"])
     }
@@ -56,100 +53,21 @@ final class VTPMKeychainAccessTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(runtime.vtpmKeyID).utf8.count, 255)
         let keychain = VTPMKeychainFixture()
         let expected = Data(repeating: 0x5a, count: KeychainVTPMStateKeyStore.keyLength)
-        try VTPMExistingRuntimeKey.withExistingKey(for: runtime, provider: keychain.store) { key in
+        try VTPMRuntimeKey.withKey(for: runtime, provider: keychain.store) { key in
             XCTAssertEqual(key, expected)
         }
-        let account = try XCTUnwrap(keychain.queries.first?[kSecAttrAccount as String] as? String)
+        let account = try XCTUnwrap(keychain.queries.last?[kSecAttrAccount as String] as? String)
         XCTAssertEqual(Array(account.utf8), Array(name.utf8))
-        XCTAssertFalse(keychain.calls.contains("add"))
         XCTAssertThrowsError(try VTPMExistingKeyLookup.account(String(repeating: "한", count: 86)))
     }
 
-    func testLegacyRestoresBothInitialPolicyStatesOnReadFailure() {
-        for allowed in [false, true] {
-            let fixture = VTPMKeychainFixture(); fixture.allowed = allowed; fixture.read = (nil, errSecAuthFailed)
-            XCTAssertThrowsError(try fixture.store.existingStateKey(for: "vm")) {
-                XCTAssertEqual($0 as? VTPMStateSecurityError, .keychainRead(errSecAuthFailed))
-            }
-            XCTAssertEqual(fixture.allowed, allowed)
-            XCTAssertEqual(fixture.calls, ["entitlements", "get", "set:false", "copy", "set:\(allowed)"])
-        }
-    }
-
-    func testPolicyReadAndDisableFailuresNeverReadAKey() {
-        let unavailable = VTPMKeychainFixture(); unavailable.getStatus = errSecNotAvailable
-        XCTAssertThrowsError(try unavailable.store.existingStateKey(for: "vm")) {
-            XCTAssertEqual($0 as? VTPMExistingKeyError, .interactionPolicy(operation: "read", status: errSecNotAvailable))
-        }
-        XCTAssertEqual(unavailable.calls, ["entitlements", "get"])
-        let failed = VTPMKeychainFixture(); failed.setStatuses = [errSecAuthFailed, errSecSuccess]
-        failed.setMutatesOnFailure = true
-        XCTAssertThrowsError(try failed.store.existingStateKey(for: "vm")) {
-            XCTAssertEqual($0 as? VTPMExistingKeyError, .interactionPolicy(operation: "disable", status: errSecAuthFailed))
-        }
-        XCTAssertEqual(failed.calls, ["entitlements", "get", "set:false", "set:true"])
-        XCTAssertTrue(failed.allowed)
-    }
-
-    func testRestoreFailureDiscardsResultAndDisablesEveryStoreSharingAccess() {
-        for primary in [errSecSuccess, errSecAuthFailed] {
-            let fixture = VTPMKeychainFixture(); fixture.read.status = primary
-            fixture.setStatuses = [errSecSuccess, errSecNotAvailable]
-            XCTAssertThrowsError(try fixture.store.existingStateKey(for: "vm")) {
-                XCTAssertEqual($0 as? VTPMExistingKeyError, .interactionRestore(primary: primary, restore: errSecNotAvailable))
-            }
-            fixture.clearHistory()
-            let other = KeychainVTPMStateKeyStore(access: fixture.access)
-            assertUnavailable { _ = try other.existingStateKey(for: "other") }
-            assertUnavailable { _ = try other.stateKey(for: "other", allowCreation: true) }
-            assertUnavailable { try other.replaceStateKey(Data(count: 32), for: "other") }
-            assertUnavailable { try other.deleteStateKey(for: "other") }
-            XCTAssertTrue(fixture.calls.isEmpty)
-        }
-    }
-
-    func testDisableAndRestoreFailurePreserveBothStatuses() {
-        let fixture = VTPMKeychainFixture(); fixture.setStatuses = [errSecAuthFailed, errSecNotAvailable]
-        XCTAssertThrowsError(try fixture.store.existingStateKey(for: "vm")) {
-            XCTAssertEqual($0 as? VTPMExistingKeyError, .interactionRestore(primary: errSecAuthFailed, restore: errSecNotAvailable))
-        }
-        XCTAssertFalse(fixture.calls.contains("copy"))
-        assertUnavailable { _ = try fixture.store.existingStateKey(for: "vm") }
-    }
-
-    func testAllStoreMethodsRefuseReentryWhileReadOwnsGlobalPolicy() throws {
+    func testASecondOperationIsRefusedInsteadOfWaiting() throws {
         let fixture = VTPMKeychainFixture()
         let other = KeychainVTPMStateKeyStore(access: fixture.access)
-        fixture.onCopy = {
-            XCTAssertFalse(fixture.allowed)
-            let before = fixture.calls
-            self.assertBusy { _ = try other.existingStateKey(for: "other") }
-            self.assertBusy { _ = try other.stateKey(for: "other", allowCreation: true) }
-            self.assertBusy { try other.replaceStateKey(Data(count: 32), for: "other") }
-            self.assertBusy { try other.deleteStateKey(for: "other") }
-            XCTAssertEqual(fixture.calls, before)
+        try fixture.access.exclusively {
+            XCTAssertThrowsError(try other.stateKey(for: "vm", allowCreation: true)) { XCTAssertTrue($0 is VTPMKeychainBusy) }
         }
-        _ = try fixture.store.existingStateKey(for: "vm")
-        XCTAssertTrue(fixture.allowed)
-    }
-
-    func testBusyCallerDoesNotWaitForOwnedBackgroundRead() throws {
-        let fixture = VTPMKeychainFixture()
-        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
-        let completed = DispatchSemaphore(value: 0)
-        fixture.onCopy = { entered.signal(); XCTAssertEqual(release.wait(timeout: .now() + 2), .success) }
-        let store = fixture.store
-        DispatchQueue.global().async {
-            defer { completed.signal() }
-            do { _ = try store.existingStateKey(for: "worker") }
-            catch { XCTFail("Synthetic worker failed: \(error)") }
-        }
-        XCTAssertEqual(entered.wait(timeout: .now() + 1), .success)
-        let began = ProcessInfo.processInfo.systemUptime
-        assertBusy { _ = try store.stateKey(for: "ui", allowCreation: true) }
-        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - began, 0.5)
-        release.signal(); XCTAssertEqual(completed.wait(timeout: .now() + 2), .success)
-        XCTAssertTrue(fixture.allowed); XCTAssertTrue(fixture.writes.isEmpty)
+        XCTAssertTrue(fixture.calls.isEmpty)
     }
 
     func testInteractiveDuplicateWinnerAndReplacementSemanticsRemain() throws {
@@ -162,12 +80,5 @@ final class VTPMKeychainAccessTests: XCTestCase {
         try fixture.store.replaceStateKey(Data(count: 32), for: "vm")
         try fixture.store.deleteStateKey(for: "vm")
         XCTAssertEqual(fixture.calls, ["update", "add", "delete"])
-    }
-
-    private func assertBusy(_ body: () throws -> Void) {
-        XCTAssertThrowsError(try body()) { XCTAssertEqual($0 as? VTPMExistingKeyError, .busy) }
-    }
-    private func assertUnavailable(_ body: () throws -> Void) {
-        XCTAssertThrowsError(try body()) { XCTAssertEqual($0 as? VTPMExistingKeyError, .serviceUnavailable) }
     }
 }

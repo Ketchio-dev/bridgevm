@@ -3,15 +3,14 @@ import Foundation
 struct T17GuestJourney {
     let request: any T17JourneyRequest
     let ui: T17UIControlling
-    let fileManager: FileManager; let tpm: T17TPMEvidenceLog
+    let fileManager: FileManager
 
-    func run(firstReady: String, prove: (T17GuestStage) throws -> Void) throws {
+    func run(firstReady: String, prove: (T17Stage) throws -> Void) throws {
         guard currentLogText().contains(firstReady) else {
             throw T17Blocker(code: "guest-evidence-missing", detail: "first READY record changed before the product journey")
         }
-        let pacing = T17FirstRunAppPacing.mark(bundle: bundle) // the app's records of this first session
         try waitForSharedAssets()
-        try keyboardAndPointer(); try prove(.keyboardPointer); readTPM(.first)
+        try keyboardAndPointer(); try prove(.keyboardPointer)
         try clipboard(); try prove(.clipboard)
         try workload("Share", output: "t17-guest-\(prefix).txt"); try prove(.folderShare)
         try workload("Network", output: "t17-network-\(prefix).txt"); try prove(.network)
@@ -22,15 +21,14 @@ struct T17GuestJourney {
             throw T17Blocker(code: "guest-evidence-missing", detail: "guest audio lacked successful host CoreAudio counters")
         }
         try prove(.audio); try prove(.firstShutdown)
-        let first = try archiveLog(named: T17FirstRunHostRecords.archive, ready: "first-ready", shutdown: "first-shutdown")
-        T17FirstRunAppPacing.archive(since: pacing, bundle: bundle)
+        let first = try archiveLog(named: "first-run.log", ready: "first-ready", shutdown: "first-shutdown")
         try createSnapshot(); try verifySnapshot(restored: false)
-        _ = try bootReady(); try waitForSharedAssets(); readTPM(.mutation)
+        _ = try bootReady(); try waitForSharedAssets()
         try workload("MarkerB", output: "t17-snapshot-b-\(prefix).txt")
         try shutdown()
         let mutation = try archiveLog(named: "mutation-run.log", ready: "mutation-ready", shutdown: "mutation-shutdown")
         try restoreSnapshot(); try verifySnapshot(restored: true)
-        _ = try bootReady(); try waitForSharedAssets(); readTPM(.final)
+        _ = try bootReady(); try waitForSharedAssets()
         try workload("MarkerRestoredA", output: "t17-snapshot-restored-a-\(prefix).txt")
         try workload("AgentResult", output: "t17-agent-result-\(prefix).json", includeIdentity: true)
         let artifacts = try T17GuestArtifacts.collect(request: request, fileManager: fileManager)
@@ -78,7 +76,7 @@ struct T17GuestJourney {
         let before = (try? Data(contentsOf: runLog).count) ?? 0
         try T17RuntimeControlInput.enter(command, ui: ui)
         var reply = T17ControlReply.Outcome.pending
-        guard wait(timeout: 120, predicate: {
+        guard T17Wait.until(timeout: 120, {
             guard let data = try? Data(contentsOf: self.runLog), data.count > before else { return false }
             let tail = String(decoding: data.suffix(from: before), as: UTF8.self)
             reply = T17ControlReply.outcome(tail: tail, command: command, marker: marker)
@@ -94,7 +92,7 @@ struct T17GuestJourney {
     private func shutdown() throws {
         let before = (try? Data(contentsOf: runLog).count) ?? 0
         try T17RuntimeControlInput.enter("shutdown.exe /s /t 0 /f", ui: ui)
-        guard wait(timeout: 180, predicate: {
+        guard T17Wait.until(timeout: 180, {
             guard let data = try? Data(contentsOf: self.runLog), data.count > before, let stop = HvfTerminalReport.stop(in: data) else { return false }
             return stop.offset >= before && stop.line == HvfStopLine.systemOff
         }), waitForStableLog() else {
@@ -108,9 +106,8 @@ struct T17GuestJourney {
         }
         try ui.press("bridgevm.windows.runtime.start", timeout: 30)
         var ready: String?
-        guard wait(timeout: 600, predicate: {
-            ready = self.currentLogText().split(whereSeparator: \.isNewline)
-                .map(String.init).first(where: { $0.hasPrefix("BVAGENT READY") || $0.hasPrefix("BVAGENT PONG (proactive)") })
+        guard T17Wait.until(timeout: 600, {
+            ready = T17BoundedLog.firstReady(self.runLog)
             return ready != nil
         }), let ready else {
             throw T17Blocker(code: "guest-evidence-missing", detail: "boot did not produce a new BVAGENT READY/PONG record")
@@ -130,7 +127,7 @@ struct T17GuestJourney {
     func createSnapshot() throws {
         try T17SettingsSheet.edit(ui, section: T17SettingsSheet.snapshots) {
             try ui.press("bridgevm.runtime.snapshot.create", timeout: 15)
-            guard wait(timeout: 900, predicate: {
+            guard T17Wait.until(timeout: 900, {
                 snapshotShows("Snapshot created", fromOlderApp: "스냅샷 생성 완료")
             }) else { throw T17Blocker(code: "snapshot-unavailable", detail: "product UI did not complete snapshot creation") }
         }
@@ -140,7 +137,7 @@ struct T17GuestJourney {
         try T17SettingsSheet.edit(ui, section: T17SettingsSheet.snapshots) {
             try ui.press("bridgevm.runtime.snapshot.restore", timeout: 15)
             try ui.press("bridgevm.runtime.snapshot.confirm", timeout: 15) // the product asks before it restores
-            guard wait(timeout: 900, predicate: {
+            guard T17Wait.until(timeout: 900, {
                 snapshotShows("Snapshot restored", fromOlderApp: "스냅샷 복원 완료")
             }) else { throw T17Blocker(code: "snapshot-unavailable", detail: "product UI did not complete snapshot restore") }
         }
@@ -160,7 +157,7 @@ struct T17GuestJourney {
 
     private func waitForStableLog() -> Bool {
         var prior = -1, unchanged = 0
-        return wait(timeout: 30, predicate: {
+        return T17Wait.until(timeout: 30, {
             let size = (try? Data(contentsOf: self.runLog).count) ?? -2
             unchanged = size == prior ? unchanged + 1 : 0
             prior = size
@@ -172,19 +169,10 @@ struct T17GuestJourney {
         try T17GuestWorkloadOutput.await(share: URL(fileURLWithPath: request.sharePath), name: name, prefix: prefix, timeout: timeout)
     }
 
-    private var prefix: String { String(request.nonce.prefix(12)) }
-    private var bundle: URL { URL(fileURLWithPath: request.bundlePath, isDirectory: true) }
-    private var runLog: URL { bundle.appendingPathComponent("logs/hvf/run.log") }
-    private var evidenceRoot: URL { bundle.appendingPathComponent("metadata/product-e2e", isDirectory: true) }
+    private var prefix: String { request.prefix }
+    private var runLog: URL { request.runLog }
+    private var evidenceRoot: URL { request.bundle.appendingPathComponent("metadata/product-e2e", isDirectory: true) }
     private func currentLogText() -> String { (try? String(contentsOf: runLog, encoding: .utf8)) ?? "" }
-    private func wait(timeout: TimeInterval, predicate: () -> Bool) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
-            if predicate() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        } while Date() < deadline
-        return predicate()
-    }
 }
 
 extension T17GuestJourney {

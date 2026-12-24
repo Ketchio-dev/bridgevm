@@ -25,7 +25,7 @@ final class HvfGUIStartWorkerTests: XCTestCase {
                 guard case .failed(.processLaunch, _) = output.result else { throw CocoaError(.executableRuntimeMismatch) }
                 XCTAssertEqual(f.effects.snapshot.keyCreation, [!populated])
                 XCTAssertEqual(f.effects.snapshot.keyIDs, [try XCTUnwrap(f.base.config.vtpmKeyID)])
-                XCTAssertEqual(f.effects.snapshot.existingReads, 0); XCTAssertEqual(f.effects.snapshot.launches, 1)
+                XCTAssertEqual(f.effects.snapshot.launches, 1)
                 XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
                 XCTAssertEqual(f.effects.snapshot.executable, f.root.appendingPathComponent("target/release/hvf-runner").path)
                 XCTAssertNil(f.effects.snapshot.child)
@@ -48,7 +48,7 @@ final class HvfGUIStartWorkerTests: XCTestCase {
         let request = input(f)
         let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
         if case .failed(.processLaunch, _) = output.result {} else { XCTFail("Expected injected launch refusal") }
-        XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty); XCTAssertEqual(f.effects.snapshot.existingReads, 0)
+        XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty)
         XCTAssertEqual(f.effects.snapshot.launches, 1)
         await f.clean()
     }

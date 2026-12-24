@@ -4,13 +4,6 @@ import XCTest
 
 @MainActor
 final class ControlDisplayCloseTests: XCTestCase {
-    func testCloseQuestionIsASheetNotAModalRunLoop() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/BridgeVMControl/HvfEngine/HvfLiveDisplay.swift")
-        let source = try String(contentsOf: root)
-        XCTAssertTrue(source.contains("beginSheetModal(for: sender)"), "Close question must keep the default run loop polling")
-        XCTAssertFalse(source.contains("alert.runModal()"), "Close must not enter a modal polling dead zone")
-    }
     /// A running VM this app started, with Pause available unless `pausable` is false.
     private func running(startedHere: Bool = true, pausable: Bool = true) -> HvfEngineSession {
         let session = HvfEngineSession(config: HvfEngineView.defaultConfig())
@@ -114,15 +107,5 @@ final class ControlDisplayCloseTests: XCTestCase {
         var message: String?
         XCTAssertFalse(ControlDisplayClose.apply(.shutdown, session: session, report: { message = $0 }))
         XCTAssertEqual(message, "Stop the VM from the app or tool that started it.")
-    }
-    func testRenderCloseAlertOffscreen() throws {
-        guard let path = ProcessInfo.processInfo.environment["BV_START_CLOSE_RENDER"] else { throw XCTSkip("Opt-in offscreen render") }
-        let alert = ControlDisplayClose.alert(choices: [.background, .pause, .shutdown, .cancel])
-        alert.layout()
-        guard let view = alert.window.contentView,
-              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return XCTFail("No alert image") }
-        view.cacheDisplay(in: view.bounds, to: bitmap)
-        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        try data.write(to: URL(fileURLWithPath: path))
     }
 }

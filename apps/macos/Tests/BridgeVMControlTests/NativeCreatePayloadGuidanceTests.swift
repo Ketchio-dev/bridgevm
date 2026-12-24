@@ -35,9 +35,8 @@ final class NativeCreatePayloadGuidanceTests: XCTestCase {
         XCTAssertEqual(view.installerForNewVM?.path, request.isoPath)
         XCTAssertEqual(try Data(contentsOf: XCTUnwrap(view.installerForNewVM)), try Data(contentsOf: iso))
 
-        let paths = HvfWindowsInstallFinalization.paths(slug: config.slug, libraryRoot: library,
-                                                        bundlePath: config.bundlePath)
-        try fm.createDirectory(at: paths.transaction, withIntermediateDirectories: false)
+        try fm.createDirectory(at: plan.files.staging, withIntermediateDirectories: false)
+        try Data().write(to: plan.files.installed)
         XCTAssertNil(view.installerForNewVM, "An interrupted install can recover without the original driver payload.")
         XCTAssertFalse(result.text.contains("Next: bridgevm app install"))
         XCTAssertTrue(result.text.contains("can’t install Windows"))
@@ -77,7 +76,7 @@ final class NativeCreatePayloadGuidanceTests: XCTestCase {
         }
         let plan = HvfWindowsInstallPlan(repoRoot: repository, libraryRoot: library,
             bundlePath: config.bundlePath, slug: config.slug, request: request)
-        let session = HvfWindowsInstallSession(plan: plan, recovery: .init(inspect: { _ in .fresh }))
+        let session = HvfWindowsInstallSession(plan: plan)
         await (try XCTUnwrap(session.start())).value
         XCTAssertEqual(session.stage, .failed(HvfWindowsInstallPlan.missingDriverFiles))
         let model = LibraryModel(rootURL: library, migrateLegacy: false, startsModelsAutomatically: false)

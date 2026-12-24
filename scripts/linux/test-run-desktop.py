@@ -39,7 +39,7 @@ echo cursor > "$run/display.cursor"
 echo serial > "$BRIDGEVM_BOOT_PROBE_SERIAL_OUT"
 if [[ -n ${BRIDGEVM_VIRTIO_GPU_3D:-} ]]; then
     [[ $BRIDGEVM_VIRTIO_GPU_3D == 1 && $BRIDGEVM_LINUX_VENUS == 1 ]] || exit 91
-    [[ $BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL == venus && $BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB == 512 ]] || exit 91
+    [[ $BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB == 512 ]] || exit 91
     echo "$RENDER_SERVER_EXEC_PATH $VK_ICD_FILENAMES"
 fi
 '''

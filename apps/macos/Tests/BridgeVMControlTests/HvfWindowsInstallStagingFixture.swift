@@ -29,12 +29,7 @@ struct HvfWindowsInstallStagingFixture {
                                      slug: slug, request: request)
     }
 
-    // The names an earlier build used; they may only be admitted from its journals.
-    var legacyTarget: URL { URL(fileURLWithPath: "/tmp/bridgevm-appinstall-\(plan.slug)-target.raw") }
-    var legacyVars: URL { URL(fileURLWithPath: "/tmp/bridgevm-appinstall-\(plan.slug)-vars.fd") }
-    var legacyEvidence: URL { URL(fileURLWithPath: "/tmp/bridgevm-appinstall-\(plan.slug)-evidence") }
     var configURL: URL { library.appendingPathComponent(plan.slug).appendingPathComponent("vm.json") }
-    var journalURL: URL { bundle.appendingPathComponent("metadata/hvf-install-finalization/journal.json") }
     var finalDisk: URL { bundle.appendingPathComponent("disks/hvf-target.raw") }
 
     func argument(_ flag: String) throws -> String {
@@ -81,37 +76,16 @@ struct HvfWindowsInstallStagingFixture {
         return media
     }
 
-    func finalize(stoppingAt boundary: HvfWindowsInstallFinalizationBoundary) throws {
-        try HvfWindowsInstallFinalization.finalize(plan: plan, faultInjector: {
-            if $0 == boundary { throw InjectedCrash() }
-        }, secureBootSeeder: Self.seeder)
+    /// Crashes at the given checkpoint; 0 is right after the staged pair was sealed.
+    func finalize(crashingAt crash: Int? = nil) throws {
+        var checkpoint = 0
+        try HvfWindowsInstallFinalization.finalize(plan: plan, secureBootSeeder: Self.seeder) {
+            defer { checkpoint += 1 }
+            if checkpoint == crash { throw InjectedCrash() }
+        }
     }
 
-    /// A prepared journal as an earlier build sealed it, over the fixed shared-/tmp names.
-    func makeLegacyJournal() throws {
-        try register()
-        let media = try writeInstallerOutputs(log: Data())
-        XCTAssertThrowsError(try finalize(stoppingAt: .prepared))
-        guard media.target.path != legacyTarget.path else { return }
-        try FileManager.default.copyItem(at: media.target, to: legacyTarget)
-        try FileManager.default.copyItem(at: media.vars, to: legacyVars)
-        try FileManager.default.removeItem(at: media.target)
-        try FileManager.default.removeItem(at: media.vars)
-        var journal = try readJournal()
-        journal.sourceDiskPath = legacyTarget.path
-        journal.sourceVarsPath = legacyVars.path
-        try writeJournal(journal)
-    }
-
-    func readJournal() throws -> HvfWindowsInstallFinalizationJournal {
-        try JSONDecoder().decode(HvfWindowsInstallFinalizationJournal.self, from: Data(contentsOf: journalURL))
-    }
-
-    func writeJournal(_ journal: HvfWindowsInstallFinalizationJournal) throws {
-        try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
-    }
-
-    func reconcile() throws -> HvfWindowsInstallFinalization.ReconcileResult {
+    func reconcile() throws -> (config: VMConfig, issue: String?) {
         let saved = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: configURL))
         return HvfWindowsInstallFinalization.reconcile(config: saved, libraryRoot: library,
                                                        secureBootSeeder: Self.seeder)
@@ -119,7 +93,6 @@ struct HvfWindowsInstallStagingFixture {
 
     func remove() {
         try? FileManager.default.removeItem(at: root)
-        for url in [legacyTarget, legacyVars, legacyEvidence] { try? FileManager.default.removeItem(at: url) }
     }
 
     static func isSharedTemporary(_ path: String) -> Bool {

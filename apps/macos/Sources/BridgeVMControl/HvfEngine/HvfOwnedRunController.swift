@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// What a guest-grace stop does when the grace ends and Windows is still running.
@@ -42,18 +43,18 @@ final class HvfOwnedRunController {
     private var restartedBootAt: TimeInterval?
     private var guestEffectsPending = 0
     private var outputEnded = false
-    private var protocolValid = true
+    private var channelValid = true
     private var teardownConfirmedAt: TimeInterval?
     var onChange: (() -> Void)?
     var onDiagnostic: ((String) -> Void)?
-    var teardownConfirmed: Bool { protocolValid && outputEnded && guestEffectsPending == 0 && ledger.complete != nil && runnerExit != nil }
+    var teardownConfirmed: Bool { channelValid && outputEnded && guestEffectsPending == 0 && ledger.complete != nil && runnerExit != nil }
 
     init(identity: HvfOwnedRuntimeIdentity, config: HvfEngineConfig, process: Process,
          manifestSHA256: String, channel: HvfOwnedRuntimeChannel,
          guestShutdown: HvfOwnedGuestShutdown,
          now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.identity = identity; self.config = config; self.process = process
-        ledger = .init(identity: identity, manifestSHA256: manifestSHA256)
+        ledger = .init(manifestSHA256: manifestSHA256)
         self.channel = channel; self.guestShutdown = guestShutdown; self.now = now
         typedInput = HvfTypedInputFiles(config: config)
     }
@@ -77,7 +78,6 @@ final class HvfOwnedRunController {
             deadline: time + (useGrace ? Self.guestGrace : 0) + Self.completionObservation, phase: phase)
         operation = ticket // Publish admission before invoking any effect or callback.
         holdsAfterGrace = useGrace && afterGrace == .offerForceStop
-        ledger.stopOperationID = operationID
         if ledger.complete != nil { refresh() }
         else if useGrace {
             graceDeadline = time + Self.guestGrace
@@ -201,18 +201,13 @@ final class HvfOwnedRunController {
     func receive(_ event: HvfOwnedRuntimeChannelEvent) {
         switch event {
         case let .message(message):
-            do {
-                try ledger.accept(message)
-                if message.kind == "cleanupUnconfirmed" { recordFailure(.cleanupUnconfirmed) }
-                if ledger.complete != nil { graceDeadline = nil; forceDeadline = nil; guestShutdown.close() }
-            } catch {
-                protocolValid = false; recordFailure(.protocolInvalid); channel.close(); guestShutdown.close()
-                onDiagnostic?("Owned runtime protocol rejected; cleanup remains unconfirmed")
-            }
+            ledger.accept(message)
+            if message.kind == "cleanupUnconfirmed" { recordFailure(.cleanupUnconfirmed) }
+            if ledger.complete != nil { graceDeadline = nil; forceDeadline = nil; guestShutdown.close() }
         case .eof:
             outputEnded = true
         case let .failed(error):
-            outputEnded = true; protocolValid = false; recordFailure(.channelFailed)
+            outputEnded = true; channelValid = false; recordFailure(.channelFailed)
             onDiagnostic?("Owned runtime channel failed (\(error)); cleanup remains unconfirmed")
         }
         tick()
@@ -225,7 +220,7 @@ final class HvfOwnedRunController {
         return ledger.liveHelperGeneration
     }
 
-    var supervisionLost: Bool { failure == .channelFailed || failure == .protocolInvalid }
+    var supervisionLost: Bool { failure == .channelFailed }
     var canForceAfterSupervisionLoss: Bool {
         supervisionLost && !forceRequested && runnerExit == nil && process.isRunning
             && process.processIdentifier == identity.processID
@@ -322,4 +317,35 @@ final class HvfOwnedRunController {
 
     func closeOwnerChannel() { channel.close(); guestShutdown.close() }
     deinit { eventTask?.cancel(); channel.close(); guestShutdown.close() }
+}
+
+/// The files a run's typing went through: `input.ctl` (the VMM keyboard, which takes a Windows password at the
+/// sign-in screen as `KEY text-hex:`) and the guest control file (Guest Tools typing as base64 `TEXTINPUT`).
+/// Taken as they were at launch; once the run has ended they are emptied, and only those same files: a path the
+/// settings point at since, or a file that replaced one, is someone else's.
+struct HvfTypedInputFiles {
+    private let files: [(path: String, device: dev_t, inode: ino_t)]
+
+    init(config: HvfEngineConfig) {
+        let input = URL(fileURLWithPath: config.evidenceDir).appendingPathComponent("input.ctl").path
+        files = [input, config.ctlFilePath].compactMap { path in
+            var value = stat()
+            guard lstat(path, &value) == 0, value.st_mode & S_IFMT == S_IFREG else { return nil }
+            return (path, value.st_dev, value.st_ino)
+        }
+    }
+
+    /// After the runner and its helper are gone; emptied in place.
+    func forget() {
+        for file in files {
+            let descriptor = open(file.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard descriptor >= 0 else { continue }
+            defer { close(descriptor) }
+            var actual = stat()
+            guard fstat(descriptor, &actual) == 0, actual.st_dev == file.device, actual.st_ino == file.inode,
+                  actual.st_mode & S_IFMT == S_IFREG, actual.st_uid == geteuid(), actual.st_nlink == 1,
+                  actual.st_size > 0 else { continue }
+            _ = ftruncate(descriptor, 0)
+        }
+    }
 }

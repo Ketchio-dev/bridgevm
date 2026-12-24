@@ -72,7 +72,7 @@ if (( desktop )); then
 fi
 if [[ -n $prefix ]]; then
     prefix=$(cd "$prefix" && pwd)
-    gpu=(BRIDGEVM_LINUX_VENUS=1 BRIDGEVM_VIRTIO_GPU_3D=1 BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL=venus
+    gpu=(BRIDGEVM_LINUX_VENUS=1 BRIDGEVM_VIRTIO_GPU_3D=1
          BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB=512
          "DYLD_FALLBACK_LIBRARY_PATH=$prefix/lib"
          "VK_ICD_FILENAMES=$prefix/share/vulkan/icd.d/MoltenVK_icd.json"

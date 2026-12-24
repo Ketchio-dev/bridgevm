@@ -45,7 +45,7 @@ final class HvfGUIStartTests: XCTestCase {
             XCTAssertEqual(f.effects.snapshot.launches, 0)
             XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
             gate.release(); try await f.wait { !ticket.workerPending }
-            XCTAssertEqual(f.effects.snapshot.keyCreation, [true]); XCTAssertEqual(f.effects.snapshot.existingReads, 0)
+            XCTAssertEqual(f.effects.snapshot.keyCreation, [true])
         } catch { await f.clean(); throw error }
         await f.clean()
     }

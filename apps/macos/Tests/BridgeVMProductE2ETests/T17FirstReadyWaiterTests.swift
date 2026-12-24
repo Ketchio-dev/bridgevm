@@ -80,7 +80,8 @@ private final class RuntimeCardUI: T17UIControlling {
     let nodes: [(id: String, text: String)]
     init(_ nodes: [(id: String, text: String)]) { self.nodes = nodes }
     func optionalTexts(_ identifiers: Set<String>) throws -> [String: String] {
-        try T17OptionalTextSnapshot.project(identifiers, in: nodes, identifier: { $0.id }, text: { $0.text })
+        Dictionary(nodes.map { (T17CodedIdentifier.base($0.id), T17CodedIdentifier.code($0.id) ?? $0.text) }) { first, _ in first }
+            .filter { identifiers.contains($0.key) }
     }
     private func missing(_ id: String) -> T17Blocker { T17Blocker(code: "ui-element-missing", detail: id) }
     func press(_ identifier: String, timeout: TimeInterval) throws { throw missing(identifier) }
@@ -92,5 +93,5 @@ private final class RuntimeCardUI: T17UIControlling {
     func waitFor(_ identifier: String, timeout: TimeInterval) throws { throw missing(identifier) }
     func text(_ identifier: String, timeout: TimeInterval) throws -> String { throw missing(identifier) }
     func clickDisplaySurface(at spot: CGPoint, timeout: TimeInterval) throws { throw missing("display") }
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

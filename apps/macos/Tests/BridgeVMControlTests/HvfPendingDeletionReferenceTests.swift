@@ -25,7 +25,7 @@ final class HvfPendingDeletionReferenceTests: XCTestCase {
             let bytes = try Data(contentsOf: source)
             let requestURL = URL(fileURLWithPath: sibling.bundlePath)
                 .appendingPathComponent(HvfWindowsInstallRequest.fileName)
-            var request = try HvfWindowsInstallRequestSnapshot.load(requestURL).request
+            var request = try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: requestURL))
             request.isoPath = source.path
             XCTAssertTrue(request.save(bundlePath: sibling.bundlePath))
             XCTAssertEqual(try NativeLibraryReader.readConfig(rootURL: f.library, id: sibling.slug), sibling)
@@ -59,8 +59,8 @@ final class HvfPendingDeletionReferenceTests: XCTestCase {
         for field in fields {
             let f = try HvfPendingDeletionFixture()
             let sibling = try createSibling(in: f)
-            var request = try HvfWindowsInstallRequestSnapshot.load(URL(fileURLWithPath: sibling.bundlePath)
-                .appendingPathComponent(HvfWindowsInstallRequest.fileName)).request
+            var request = try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: URL(fileURLWithPath: sibling.bundlePath)
+                .appendingPathComponent(HvfWindowsInstallRequest.fileName)))
             request[keyPath: field] = f.entry.appendingPathComponent("source-input").path
             XCTAssertTrue(request.save(bundlePath: sibling.bundlePath))
             try f.assertRefused()
@@ -121,7 +121,7 @@ final class HvfPendingDeletionReferenceTests: XCTestCase {
             if requestOnly {
                 destination = URL(fileURLWithPath: sibling.bundlePath)
                     .appendingPathComponent(HvfWindowsInstallRequest.fileName)
-                var request = try HvfWindowsInstallRequestSnapshot.load(destination).request
+                var request = try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: destination))
                 request.isoPath = f.bundle.appendingPathComponent("disks/installer.iso").path
                 try JSONEncoder().encode(request).write(to: replacement)
             } else {
@@ -141,11 +141,11 @@ final class HvfPendingDeletionReferenceTests: XCTestCase {
         let sibling = try createSibling(in: f)
         let requestURL = URL(fileURLWithPath: sibling.bundlePath)
             .appendingPathComponent(HvfWindowsInstallRequest.fileName)
-        var request = try HvfWindowsInstallRequestSnapshot.load(requestURL).request
+        var request = try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: requestURL))
         request.isoPath = f.bundle.appendingPathComponent("disks/installer.iso").path
         XCTAssertFalse(HvfPendingDeletionReferences.references(config: sibling, removedEntry: f.entry))
         XCTAssertTrue(HvfPendingDeletionReferences.references(config: sibling, request: request, removedEntry: f.entry))
-        XCTAssertNotEqual(try HvfWindowsInstallRequestSnapshot.load(requestURL).request, request)
+        XCTAssertNotEqual(try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: requestURL)), request)
     }
 
     private func save(_ config: VMConfig, in f: HvfPendingDeletionFixture) throws {

@@ -87,24 +87,6 @@ final class HvfWindowsBootSeedTests: XCTestCase {
         XCTAssertEqual(esp.partitionNumber, 1)
     }
 
-    /// Opt-in live fixture: explicit inputs and a fresh output retain the seeded image for a subsequent boot.
-    func testSeedRealInstalledDiskWhenStaged() throws {
-        let (disk, out) = try HvfBootSeedLiveFixture.prepare()
-        try HvfWindowsBootSeed.seedFile(varsPath: out, diskPath: disk)
-        let seeded = try XCTUnwrap(FileManager.default.contents(atPath: out))
-        // seedFile prefers the bundled seed and patches the ESP GUID into it,
-        // so assert the boot-manager entry and the patched GUID are present.
-        var wbm = Data()
-        for scalar in "Windows Boot Manager".utf16 {
-            wbm.append(UInt8(scalar & 0xff)); wbm.append(UInt8(scalar >> 8))
-        }
-        XCTAssertNotNil(seeded.range(of: wbm))
-        let esp = try HvfWindowsBootSeed.readESP(diskPath: disk)
-        XCTAssertNotNil(seeded.range(of: esp.partitionGUID))
-        XCTAssertNil(seeded.range(of: HvfWindowsBootSeed.sentinelGUID),
-                     "sentinel GUID must be fully replaced")
-    }
-
     func testBundledSeedDecompressesAndCarriesSentinel() throws {
         let seed = try HvfWindowsBootSeed.bundledSeed()
         XCTAssertGreaterThan(seed.count, 1024)

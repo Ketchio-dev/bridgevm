@@ -11,7 +11,7 @@ struct T17RunOutcome {
 }
 
 final class T17ProductRunner {
-    let request: T17Request; let tpm = T17TPMEvidenceLog()
+    let request: T17Request
     private let fileManager: FileManager
     private(set) var application: Process?
     private(set) var ui: T17UIControlling?
@@ -29,8 +29,9 @@ final class T17ProductRunner {
         var uiFrontendAutomated = false, afterReady = false
         do {
             try evidence.prove(.artifactPreflight)
-            try prepareLane()
-            let process = try launchApplication()
+            try request.prepareLane(fileManager: fileManager)
+            try T17PrivateUnattend.write(to: privateUnattend, nonce: request.nonce, fileManager: fileManager)
+            let process = try request.launchApplication(log: "product-app.log", arguments: ["--e2e-unattend-path", privateUnattend.path])
             application = process; _ = T17Activation.bringToFront(pid: process.processIdentifier)
             let control = try T17Accessibility(pid: process.processIdentifier)
             ui = control
@@ -51,8 +52,8 @@ final class T17ProductRunner {
             try evidence.prove(.secureBootProvisioned)
             let readyLine = try bootToFirstReady(control)
             try evidence.prove(.firstReady); afterReady = true
-            try T17GuestJourney(request: request, ui: control, fileManager: fileManager, tpm: tpm)
-                .run(firstReady: readyLine) { try evidence.prove($0.installStage) }
+            try T17GuestJourney(request: request, ui: control, fileManager: fileManager)
+                .run(firstReady: readyLine) { try evidence.prove($0) }
             try evidence.authenticateSelectedMedia(disk: request.diskPath, vars: request.varsPath)
             try evidence.authenticate("guest_evidence_sha256", file: URL(fileURLWithPath: request.guestEvidencePath))
             failure = "none"
@@ -67,46 +68,8 @@ final class T17ProductRunner {
                              uiFrontendAutomated: uiFrontendAutomated)
     }
 
-    private func prepareLane() throws {
-        try fileManager.createDirectory(atPath: request.libraryRootPath, withIntermediateDirectories: false)
-        try fileManager.createDirectory(atPath: request.sharePath, withIntermediateDirectories: false); T17TPMGuestAssets.stage(appBundlePath: request.appBundlePath, sharePath: request.sharePath, fileManager: fileManager)
-        try T17PrivateUnattend.write(to: privateUnattend, nonce: request.nonce, fileManager: fileManager)
-        let shareProbe = URL(fileURLWithPath: request.sharePath).appendingPathComponent("t17-\(request.nonce.prefix(12)).txt")
-        try Data("bridgevm-t17-share-v1\n\(request.nonce)\n".utf8).write(to: shareProbe, options: [.withoutOverwriting])
-        let clipboardProbe = URL(fileURLWithPath: request.sharePath)
-            .appendingPathComponent("t17-clipboard-host-\(request.nonce.prefix(12)).txt")
-        try Data("브리지VM T17 클립보드 왕복 v1\n\(request.nonce)\n".utf8)
-            .write(to: clipboardProbe, options: [.withoutOverwriting])
-        for name in ["bv-product-e2e-launch.ps1", "bv-product-e2e.ps1"] {
-            let asset = URL(fileURLWithPath: request.appBundlePath)
-                .appendingPathComponent("Contents/Resources/scripts/win-assets/\(name)")
-            guard regularFile(asset), (try asset.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) < 8 * 1024 * 1024 else {
-                throw T17Blocker(code: "app-launch-failed", detail: "packaged product E2E guest asset is missing or oversized")
-            }
-            try fileManager.copyItem(at: asset, to: URL(fileURLWithPath: request.sharePath).appendingPathComponent(name))
-        }
-    }
-
-    private func launchApplication() throws -> Process {
-        let log = URL(fileURLWithPath: request.laneRoot).appendingPathComponent("product-app.log")
-        guard fileManager.createFile(atPath: log.path, contents: nil),
-              let handle = FileHandle(forWritingAtPath: log.path) else {
-            throw T17Blocker(code: "app-launch-failed", detail: "private app log could not be created")
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: request.appExecutablePath)
-        process.arguments = ["--e2e-library-root", request.libraryRootPath,
-                             "--e2e-unattend-path", privateUnattend.path]
-        process.standardOutput = handle; process.standardError = handle
-        do { try process.run() } catch {
-            try? handle.close()
-            throw T17Blocker(code: "app-launch-failed", detail: "packaged app did not launch")
-        }
-        return process
-    }
-
     private func createVM(_ ui: T17UIControlling) throws {
-        try ui.press(T17UIContract.initialCreateControlIdentifier, timeout: 30)
+        try ui.press("bridgevm.first-run.create", timeout: 30)
         try ui.press("bridgevm.create.windows.install", timeout: 10)
         try ui.setText(request.vmName, identifier: "bridgevm.create.name", timeout: 10)
         try ui.choose(path: request.isoPath, from: "bridgevm.create.windows.iso", timeout: 15)
@@ -118,13 +81,13 @@ final class T17ProductRunner {
     private func installWindows(_ ui: T17UIControlling) throws {
         installationPending = true
         try ui.press("bridgevm.install.start", timeout: 20)
-        let sampler = T17InstallEnvironmentSampler(bundlePath: request.bundlePath)
-        try T17InstallTimeoutDiagnostic.wait(
+        try T17InstallMonitor.wait(
             applicationIsRunning: { self.application?.isRunning == true },
-            runtimeView: { try ui.waitFor($0, timeout: 1) },
-            stage: { try ui.text(T17InstallMonitor.stageIdentifier, timeout: 1) },
-            failure: { try ui.text(T17InstallMonitor.failureIdentifier, timeout: 1) },
-            sample: { sampler.capture() }, markers: { sampler.markers() })
+            installedRuntimeVisible: {
+                ["bridgevm.windows.runtime.view", "bridgevm.dashboard.advanced"].contains { (try? ui.waitFor($0, timeout: 1)) != nil }
+            },
+            stage: { try? ui.text(T17InstallMonitor.stageIdentifier, timeout: 1) },
+            failure: { try? ui.text(T17InstallMonitor.failureIdentifier, timeout: 1) })
         installationPending = false
     }
 
@@ -185,17 +148,16 @@ final class T17ProductRunner {
     }
 
     private func stopOwnedApplication() -> Bool {
-        let log = bundle.appendingPathComponent("logs/hvf/run.log")
         return T17OwnedApplicationCleanup.stop(installationPending: installationPending,
             press: { try self.ui?.press($0, timeout: $1) },
             installStage: { try self.ui?.text(T17InstallMonitor.stageIdentifier, timeout: 1) },
-            systemOffObserved: { HvfStopLine.systemOffObserved(in: T17BoundedLog.text(log, whole: true)) },
+            systemOffObserved: { HvfStopLine.systemOffObserved(in: T17BoundedLog.text(self.request.runLog, whole: true)) },
             applicationIsRunning: { self.application?.isRunning == true },
             terminate: { self.application?.terminate() }, interrupt: { self.application?.interrupt() })
     }
 
     private var vmRoot: URL { URL(fileURLWithPath: request.libraryRootPath).appendingPathComponent(request.vmSlug) }
-    var bundle: URL { vmRoot.appendingPathComponent("bundle.vmbridge", isDirectory: true) }
+    var bundle: URL { request.bundle }
     private var privateUnattend: URL { URL(fileURLWithPath: request.laneRoot).appendingPathComponent("e2e-unattend.xml") }
 
     private func regularFile(_ url: URL) -> Bool { T17BoundedLog.regularFile(url) }

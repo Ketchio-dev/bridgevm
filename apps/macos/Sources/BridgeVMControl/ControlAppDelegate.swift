@@ -10,13 +10,15 @@ final class ControlAppDelegate: NSObject, NSApplicationDelegate {
         }, preparationLibrary: { NativeRuntimeAppOwner.retainedLibrary },
         retryQuit: { NSApp.terminate(nil) })
 
+    static func activate() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        ControlAppActivation.activate()
+        Self.activate()
         HvfDriveDisconnect.watch { NativeRuntimeAppOwner.sessions }
         HvfAppWindowsController.makeFactory = { HvfAppWindowsFactory(session: $0) }
-        #if DEBUG && BRIDGEVM_APP_UI_HOST
-        AppUIHost.prepared?.applicationDidFinishLaunching(notification)
-        #endif
     }
     /// Cmd+Q, the Dock, a Mac logout/restart/shutdown and the last window all ask here first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

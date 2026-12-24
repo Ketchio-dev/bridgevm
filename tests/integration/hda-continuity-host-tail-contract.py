@@ -6,10 +6,8 @@ record whose exact field set B7 and T17 parse. Every reader of the final
 report's post-footer host tail admits at most one well-formed record there,
 after a stats record, counted against the unchanged 16-record and 4 KiB
 bounds. A log from before the record reads as it did and nothing requires
-one; the stats record, and the B7 receipt are
-unchanged. hda_continuity.py reports the record and refuses one whose
-counters do not reconcile. HvfHostTailTests.swift runs these cases on the
-Swift twins.
+one; the stats record is unchanged. hda_continuity.py reports the record and refuses one whose
+counters do not reconcile.
 """
 
 from __future__ import annotations
@@ -116,10 +114,6 @@ class ContinuityHostTailContract(unittest.TestCase):
         teardown = (PROBE / "hda_coreaudio_teardown.rs").read_text(encoding="utf-8")
         stat_fields = re.search(r'"hda CoreAudio stats: ([^"]*)"', teardown)[1]
         self.assertEqual(tuple(re.findall(r"([a-z_]+)=\{", stat_fields)), B7.STAT_FIELDS, "the stats record is unchanged")
-        swift = (ROOT / "apps/macos/Sources/BridgeVMProductE2E/HvfHostTail.swift").read_text(encoding="utf-8")
-        fields = re.search(r"static let continuityFields = \[(.*?)\]", swift, re.S)[1]
-        self.assertEqual(tuple(re.findall(r'"([a-z_]+)"', fields)), hvf_host_tail.CONTINUITY_FIELDS)
-        self.assertIn('" \\($0)=(0|[1-9][0-9]{0,19})"', swift)
         shell = (ROOT / "scripts/hvf-terminal-report.sh").read_text(encoding="utf-8")
         value = re.search(r" n='([^']*)'\n", shell)[1]
         [pattern] = re.findall(r'-e "(hda CoreAudio continuity:[^"]*)"', shell)

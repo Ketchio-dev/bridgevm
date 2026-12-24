@@ -3,11 +3,7 @@
 
     app_pacing_diagnostics.py [--json] FILE
 
-FILE is an app-pacing.log the app wrote as a runtime session ended (logs/hvf in the VM bundle, or the T17 journey's
-copy of its first run, metadata/product-e2e/first-run-app-pacing.log), or a private T17 or T19 lane result whose
-first_run_host_records carry the records (hvf_app_pacing.py defines both). A lane result's `ramfb display timing:`
-record, when present, is summarised beside them, so the exporter's publish cadence and what the window assigned to its layer read
-together. The file is read once through a no-follow descriptor (a missing, linked, irregular or oversized file reads
+FILE is an app-pacing.log the app wrote as a runtime session ended (logs/hvf in the VM bundle). The file is read once through a no-follow descriptor (a missing, linked, irregular or oversized file reads
 as empty). It refuses records whose counters do not reconcile and prints the records with a summary, or with --json
 their fields by prefix.
 
@@ -24,34 +20,12 @@ import sys
 
 import hvf_app_pacing as APP
 from hvf_app_pacing import DISPLAY_PREFIX, INPUT_PREFIX, PacingError
-import hvf_host_display as EXPORTER
 from hvf_run_log import read_run_log
 
-LANE_LIMIT = 1 << 20
-EXPORTER_NAME = APP.lane_name(EXPORTER.DISPLAY_PREFIX)
-
-
-def from_lane(value: object) -> dict[str, dict]:
-    """The app records, and the exporter's when present, of a lane result's first_run_host_records."""
-    records = value.get("first_run_host_records") if isinstance(value, dict) else None
-    if not isinstance(records, dict) or not all(APP.lane_name(prefix) in records for prefix in APP.RECORDS):
-        raise PacingError("the lane result carries no app pacing records")
-    found = {prefix: APP.reconcile(prefix, records[APP.lane_name(prefix)]) for prefix in APP.RECORDS}
-    exporter = records.get(EXPORTER_NAME)
-    if exporter is not None:
-        if (not isinstance(exporter, dict) or set(exporter) != set(EXPORTER.DISPLAY_FIELDS)
-                or not all(type(value) is int and 0 <= value < 1 << 64 for value in exporter.values())):
-            raise PacingError(f"{EXPORTER.DISPLAY_PREFIX} record is malformed")
-        found[EXPORTER.DISPLAY_PREFIX] = {field: exporter[field] for field in EXPORTER.DISPLAY_FIELDS}
-    return found
+LIMIT = 1 << 20
 
 
 def records(raw: bytes) -> dict[str, dict]:
-    if raw.lstrip()[:1] == b"{":
-        try:
-            return from_lane(json.loads(raw))
-        except ValueError as error:
-            raise PacingError(str(error) if isinstance(error, PacingError) else "the lane result is not JSON") from None
     if not raw:
         raise PacingError("no app pacing records (missing, linked, irregular or oversized file)")
     return APP.read_file(raw)
@@ -92,13 +66,6 @@ def summary(found: dict[str, dict]) -> list[str]:
         "ordered input round trip: " + spread(("<=10ms", "<=20ms", "<=50ms", "<=100ms", "<=250ms", ">250ms"), rtts)
         + f", longest {i['max_rtt_ms']} ms",
     ]
-    exporter = found.get(EXPORTER.DISPLAY_PREFIX)
-    if exporter is not None:
-        # The exporter counts its whole boot; the app counts only while its display window was open.
-        intervals = [exporter[field] for field in EXPORTER.DISPLAY_FIELDS[8:12]]
-        lines.append(f"exporter (whole boot): {exporter['ticks']} ticks, {share(exporter['late_le_1ms'], exporter['ticks'])}"
-                     f" woke within 1 ms; {exporter['published']} published, intervals "
-                     + spread(("<=20ms", "<=40ms", "<=70ms", ">70ms"), intervals))
     return lines
 
 
@@ -108,7 +75,7 @@ def main(argv: list[str]) -> int:
         print("usage: app_pacing_diagnostics.py [--json] FILE", file=sys.stderr)
         return 2
     try:
-        found = records(read_run_log(Path(argv[-1]), LANE_LIMIT))
+        found = records(read_run_log(Path(argv[-1]), LIMIT))
     except PacingError as error:
         print(f"app pacing diagnostics: {error}", file=sys.stderr)
         return 1

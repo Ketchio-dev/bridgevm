@@ -55,10 +55,13 @@ struct HvfOwnedRuntimeComplete: Codable, Equatable, Sendable {
     let swtpm: HvfOwnedRuntimeRoleSummary
     let mediaLeaseDisposition: String
     let runtimeDirectoryDisposition: String
-    /// A failure code, a failed outcome or a kept runtime directory, whatever the runner names it.
-    var failed: Bool { failureCode != nil || outcome == "failed" || runtimeDirectoryDisposition == "removeFailed" }
+    /// A failure code, a failed outcome, a child left running or a kept runtime directory, whatever the runner names it.
+    var failed: Bool {
+        failureCode != nil || outcome == "failed" || runtimeDirectoryDisposition == "removeFailed"
+            || helper.spawnedCount != helper.reapedCount || swtpm.spawnedCount != swtpm.reapedCount
+    }
 }
 
 enum HvfOwnedRuntimeProtocolError: Error {
-    case invalidFrame, invalidEvent, timedOut, channelClosed, writeClosed, ioFailure
+    case invalidFrame, invalidEvent, channelClosed, ioFailure
 }

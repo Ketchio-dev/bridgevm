@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The app pacing reader accepts the app's two lines or lane records, reconciles their counters and gates nothing.
-The Swift writer, T17 reader and Python grammar share the fields and sample records pinned here."""
+"""The app pacing reader accepts the app's two lines, reconciles their counters and gates nothing.
+The Swift writer and Python grammar share the fields and sample records pinned here."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ LIVE_GATES = ROOT / "scripts/live-gates"
 sys.path.insert(0, str(LIVE_GATES))
 import app_pacing_diagnostics as READER  # noqa: E402
 import hvf_app_pacing as APP  # noqa: E402
-import hvf_host_display as EXPORTER  # noqa: E402
 
 HELPER = str(LIVE_GATES / "app_pacing_diagnostics.py")
 ENGINE = ROOT / "apps/macos/Sources/BridgeVMControl/HvfEngine"
@@ -100,11 +99,6 @@ class AppPacingReader(unittest.TestCase):
     def test_the_swift_writer_and_the_grammar_name_the_same_fields(self):
         self.assertEqual(swift_fields(ENGINE / "HvfDisplayPacingRecord.swift"), (APP.DISPLAY_PREFIX, list(APP.DISPLAY_FIELDS)))
         self.assertEqual(swift_fields(ENGINE / "HvfOrderedInputRecord.swift"), (APP.INPUT_PREFIX, list(APP.INPUT_FIELDS)))
-        reader = (ROOT / "apps/macos/Sources/BridgeVMProductE2E/T17FirstRunAppPacing.swift").read_text(encoding="utf-8")
-        block = re.search(r"static let records[^=]*= \[(.*?)\n    \]", reader, re.S).group(1)
-        listed = {prefix: re.findall(r'"([a-z0-9_]+)"', body)
-                  for prefix, body in re.findall(r'\("([^"]+)", \[(.*?)\]\)', block, re.S)}
-        self.assertEqual(listed, {prefix: list(fields) for prefix, fields in APP.RECORDS.items()})
 
     def test_every_sample_reconciles_and_prints_back(self):
         for line in (DISPLAY, INPUT, BUSY, BUSY_INPUT):
@@ -149,38 +143,15 @@ class AppPacingReader(unittest.TestCase):
         self.assertEqual({prefix: list(values) for prefix, values in fields.items()},
                          {prefix: list(names) for prefix, names in APP.RECORDS.items()})
 
-    def test_a_lane_result_reads_beside_the_exporter_record(self):
-        records = {APP.lane_name(prefix): APP.parse(prefix, line) for prefix, line in zip(APP.RECORDS, (DISPLAY, INPUT))}
-        timing = dict.fromkeys(EXPORTER.DISPLAY_FIELDS, 0) | {"ticks": 200, "late_le_1ms": 197, "published": 100,
-                                                               "interval_le_40ms": 99}
-        lane = {"schema_version": "fixture", "first_run_host_records": {**records, "hda_poll": {}, "ramfb_display_timing": timing}}
-        reported = run(self.write("lane.json", json.dumps(lane)))
-        self.assertEqual((reported.returncode, reported.stderr), (0, ""))
-        self.assertEqual(reported.stdout.splitlines()[:2], [DISPLAY, INPUT])
-        self.assertIn("exporter (whole boot): 200 ticks, 98.5% woke within 1 ms; 100 published, intervals <=20ms:0.0% "
-                      "<=40ms:100.0% <=70ms:0.0% >70ms:0.0% of 99", reported.stdout.splitlines())
-        alone = run("--json", self.write("alone.json", json.dumps({"first_run_host_records": records})))
-        self.assertEqual(list(json.loads(alone.stdout)), list(APP.RECORDS))
-
     def test_nothing_else_reads_as_records(self):
         good = self.write("good.log", FILE)
         link = self.root / "link.log"
         link.symlink_to(good)
         fifo = self.root / "fifo"
         os.mkfifo(fifo)
-        lanes = {"no records": {"first_run_host_records": {"hda_poll": {}}}, "no key": {"lane": 1},
-                 "a malformed record": {"first_run_host_records": {APP.lane_name(APP.DISPLAY_PREFIX): {"ticks": 1},
-                                                                    APP.lane_name(APP.INPUT_PREFIX): {}}},
-                 "a malformed exporter record": {"first_run_host_records": {
-                     **{APP.lane_name(p): dict.fromkeys(f, 0) for p, f in APP.RECORDS.items()},
-                     "ramfb_display_timing": {"ticks": "1"}}}}
-        lanes.update({f"{prefix} invalid shape {index}": {"first_run_host_records": {
-            APP.lane_name(p): value if p == prefix else dict.fromkeys(f, 0) for p, f in APP.RECORDS.items()}}
-            for prefix in APP.RECORDS for index, value in enumerate((None, 7, True, [], list(APP.RECORDS[prefix])))})
         cases = {"missing": str(self.root / "missing.log"), "a link": str(link), "a fifo": str(fifo),
                  "an old run": self.write("old.log", "boot\n"), "not json": self.write("bad.json", "{nope"),
-                 "unreconciled": self.write("bad.log", FILE.replace("sent=2", "sent=1")),
-                 **{name: self.write(name.replace(" ", "-") + ".json", json.dumps(lane)) for name, lane in lanes.items()}}
+                 "unreconciled": self.write("bad.log", FILE.replace("sent=2", "sent=1"))}
         for name, path in cases.items():
             with self.subTest(name):
                 refused = run(path)

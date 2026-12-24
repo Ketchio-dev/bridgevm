@@ -10,8 +10,7 @@ and before any stats or continuity record, against the unchanged 16-record and
 4 KiB bounds, which the widest possible tail fits. A log from before the records
 reads as it did and nothing requires them; the B7 lane result, the B7 receipt
 and its verifier, and T17's audio check are identical
-with and without them. HvfHostDiagnosticsTests.swift runs these cases on the
-Swift twins.
+with and without them.
 """
 
 from __future__ import annotations
@@ -158,12 +157,6 @@ class DiagnosticsHostTailContract(unittest.TestCase):
         self.assertIn("u8::from(s.position_buffer)", rust)
         self.assertRegex(rust, r"diagnostics\.poll_record\(\),\s+diagnostics\.stream_record\(\),\s+"
                                r"diagnostics\.repeats\.record\(\),\s+\];\s+if let Some\(host_records\)")
-        swift = (ROOT / "apps/macos/Sources/BridgeVMProductE2E/HvfHostDiagnostics.swift").read_text(encoding="utf-8")
-        entries = re.findall(r'\("([^"]+:)", \[(.*?)\]\)', swift, re.S)
-        self.assertEqual({prefix: tuple(re.findall(r'"([a-z0-9_]+)"', fields)) for prefix, fields in entries},
-                         diagnostics.RECORDS)
-        self.assertIn(f'static let diagnosticValue = "{diagnostics.VALUE}"', swift)
-        self.assertEqual(swift.count('diagnosticValue + #"\\.[0-9]{3}"#'), 3)
         shell = (ROOT / "scripts/hvf-terminal-report.sh").read_text(encoding="utf-8")
         values = dict(re.findall(r" (ms|n)='([^']*)'", shell))
         for prefix, grammar in diagnostics.GRAMMARS.items():

@@ -5,7 +5,7 @@ import Foundation
 /// A USB HID keyboard transmits physical key usages, not characters. There is
 /// no usage code for "한", so the HID path can carry printable ASCII and
 /// nothing else — the guest decoder rejects any other byte outright
-/// (`xhci_hid_input/setup_input/actions.rs:75`, `ascii_text_action`).
+/// (`xhci_hid_input` in the probe).
 ///
 /// The previous behaviour filtered the string down to `0x20...0x7e` and threw
 /// the rest away, so typing Korean produced nothing at all and no diagnostic.

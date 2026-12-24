@@ -112,7 +112,6 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         let stack = &gpu.stack;
         env.push(("BRIDGEVM_VIRTIO_GPU", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_GPU_3D", "1".to_string()));
-        env.push(("BRIDGEVM_VIRTIO_GPU_3D_PROTOCOL", "venus".to_string()));
         env.push(("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB", "512".to_string()));
         env.push(("RENDER_SERVER_EXEC_PATH", path(&stack.render_server)));
         env.push(("VK_ICD_FILENAMES", path(&stack.icd)));

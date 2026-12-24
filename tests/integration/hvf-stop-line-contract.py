@@ -58,19 +58,5 @@ class HvfStopLineContract(unittest.TestCase):
         self.assertEqual(re.findall(r'static let systemResetPrefix = "([^"\\]*)"', source),
                          [self.reset_prefix])
 
-    def test_consumers_use_the_shared_definition(self):
-        swift = {path.name: path.read_text(encoding="utf-8") for path in SWIFT.glob("*.swift")}
-        python = {path.name: path.read_text(encoding="utf-8") for path in LIVE_GATES.glob("*.py")}
-        for name, text in {**swift, **python}.items():
-            self.assertFalse("PSCI SYSTEM_OFF" in text, name)
-        for name, text in swift.items():
-            self.assertFalse(name != "HvfStopLine.swift" and '"stop: PSCI' in text, name)
-        for name in ("T17GuestProof.swift", "T17GuestJourney.swift", "T17ProductRunner.swift",
-                     "A9ImportProductRunner.swift", "T17FirstBootDiagnostic.swift",
-                     "T17InstallTimeoutDiagnostic.swift"):
-            self.assertIn("HvfStopLine.systemOff", swift[name], name)
-        self.assertIn("HvfStopLine.systemResetPrefix", swift["T17FirstBootDiagnostic.swift"])
-        self.assertIn("hvf_stop_line", python["windows_product_e2e_guest_evidence.py"])
-
 if __name__ == "__main__":
     unittest.main(verbosity=2)

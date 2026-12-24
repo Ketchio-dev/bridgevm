@@ -36,6 +36,7 @@ final class LibraryModel: ObservableObject {
     private let actionScheduler: LibraryActionScheduler
     private let deletionOperation: LibraryDeletionOperation
     let windowsInstallSessions: HvfWindowsInstallSessionStore
+    let installRepoRoot: URL
     let hvfRuntimeSessions: HvfRuntimeSessionStore
     let retainedControlStore = LibraryRetainedControlStore()
     var rootURL: URL { libraryRoot }
@@ -49,7 +50,7 @@ final class LibraryModel: ObservableObject {
         initialScan: VMLibraryScan? = nil,
         installSessionFactory: @escaping HvfWindowsInstallSessionStore.Factory = { HvfWindowsInstallSession(plan: $0) },
         runtimeSessionFactory: @escaping HvfRuntimeSessionStore.Factory = { HvfEngineSession(config: $0) },
-        installPreparation: HvfWindowsInstallPreparationOptions = .init(),
+        installRepoRoot: URL = HvfEngineSession.defaultRepoRoot(),
         actionScheduler: @escaping LibraryActionScheduler = { job in _ = Task.detached(operation: job) },
         deletionOperation: @escaping LibraryDeletionOperation = LibraryDeletionKeyArchive.live,
         startsModelsAutomatically: Bool = true,
@@ -61,8 +62,8 @@ final class LibraryModel: ObservableObject {
         self.actionScheduler = actionScheduler; self.deletionOperation = deletionOperation
         self.modelFactory = modelFactory ?? LibraryControlModelFactory.make(
             rootURL: rootURL, startsAutomatically: startsModelsAutomatically)
-        windowsInstallSessions = HvfWindowsInstallSessionStore(
-            makeSession: installSessionFactory, preparation: installPreparation)
+        self.installRepoRoot = installRepoRoot
+        windowsInstallSessions = HvfWindowsInstallSessionStore(makeSession: installSessionFactory)
         hvfRuntimeSessions = HvfRuntimeSessionStore(makeSession: runtimeSessionFactory)
         applyScan(initialScan ?? LibraryInitialScan.perform(rootURL: rootURL, migrateLegacy: migrateLegacy))
         configureLibraryNavigation()
@@ -283,7 +284,7 @@ extension LibraryModel {
 extension LibraryModel {
     func admitLibraryAction(_ cfg: VMConfig, action: LibraryFileAction) -> Bool {
         let source = cloneSourceRefusal(for: cfg, action: action)
-        let pending = action == .deletion ? pendingDeletionReferenceRefusal(for: cfg) : transactionResidueRefusal(for: cfg, action: action)
+        let pending = action == .deletion ? pendingDeletionReferenceRefusal(for: cfg) : nil
         // A copy, or a disk whose dates a move changed, no longer fits the saved state.
         let suspended = action != .deletion && HvfSuspend.isSuspended(bundlePath: cfg.bundlePath) ? HvfSuspend.resumeFirst : nil
         guard let refusal = libraryActionRefusal(for: cfg) ?? suspended ?? source ?? pending else { return true }
@@ -689,57 +690,17 @@ extension LibraryModel {
 }
 
 extension LibraryModel {
-    func beginOwnedInstallPreparation(saved: VMConfig,
-        library: NativeRuntimeLibraryHandle, operation: NativeInstallOperation,
-        validateOwner: @escaping () throws -> Void
-    ) {
-        let options = windowsInstallSessions.preparation.options
-        guard let input = currentWindowsInstallPreparationInput(slug: saved.slug,
-            repoRoot: options.repoRoot), input.config == saved else {
-            operation.fail(HvfWindowsInstallPreparation.staleMessage); return
-        }
-        let expected = windowsInstallSessions.record(for: saved.slug)?.session
-        let task = Task { [weak self, weak operation] in
-            let plan = await HvfWindowsInstallPlanWorker.build(input, using: options.builder)
-            guard !Task.isCancelled, let self, let operation else { return }
-            finishOwnedInstallPreparation(plan, input: input, expected: expected,
-                saved: saved, library: library, operation: operation, validateOwner: validateOwner)
-        }
-        operation.attach(task)
-    }
-
-    private func finishOwnedInstallPreparation(_ plan: HvfWindowsInstallPlan,
-        input: HvfWindowsInstallPlanInput, expected: HvfWindowsInstallSession?,
-        saved: VMConfig, library: NativeRuntimeLibraryHandle,
-        operation: NativeInstallOperation, validateOwner: () throws -> Void
-    ) {
-        guard case let .success(current) = windowsInstallSessions.cliOperations.operation(vmID: saved.slug),
-              current === operation, operation.reservesWork else { return }
-        do {
-            try validateOwner()
-            // The plan was built from `saved`: settings saved meanwhile must not run an install from stale inputs.
-            guard try validatedInstallConfiguration(vmID: saved.slug, library: library) == saved else {
-                throw NativeInstallControlRefusal.configurationChanged
-            }
-        } catch {
-            operation.fail(HvfWindowsInstallPreparation.staleMessage); return
-        }
-        switch windowsInstallPreparationResult(plan, input: input, replacing: expected) {
-        case let .failed(message): operation.fail(message)
-        case .preparing: operation.fail(HvfWindowsInstallPreparation.staleMessage)
-        case let .ready(session):
-            _ = bindWindowsInstallSession(session, slug: saved.slug)
-            guard operation.start(session) else {
-                operation.fail("Windows installation couldn’t start. Check the VM in the library and try again."); return
-            }
+    private func startOwnedInstall(_ saved: VMConfig, operation: NativeInstallOperation) {
+        guard canShowWindowsInstall(for: saved) else { operation.fail(Self.unreadableInstallRequest); return }
+        guard operation.start(windowsInstallSession(for: saved)) else {
+            operation.fail("Windows installation couldn’t start. Check the VM in the library and try again."); return
         }
     }
-
 }
 
 extension LibraryModel {
     func requestOwnedInstall(_ request: NativeInstallControlRequest,
-                             validateOwner: @escaping () throws -> Void) throws -> NativeInstallModelResult {
+                             validateOwner: () throws -> Void) throws -> NativeInstallModelResult {
         try validateOwner()
         let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
         guard library.identity == request.library else { throw NativeInstallControlRefusal.configurationChanged }
@@ -768,8 +729,7 @@ extension LibraryModel {
                     operation.fail("Another operation is using this VM. Try again when it finishes.")
                     throw NativeInstallControlRefusal.busy
                 }
-                beginOwnedInstallPreparation(saved: saved, library: library,
-                    operation: operation, validateOwner: validateOwner)
+                startOwnedInstall(saved, operation: operation)
                 return .init(disposition: .accepted, operation: operation)
             case let .existing(operation): return .init(disposition: .existing, operation: operation)
             case let .refused(refusal): throw refusal

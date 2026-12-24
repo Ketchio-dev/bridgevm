@@ -22,7 +22,7 @@ enum LibrarySavedReferences {
                 guard try config.installPending != true || config.isDetachedRegistration(rootURL: rootURL) else { throw failure() }
                 continue
             }
-            let request = try HvfWindowsInstallRequestSnapshot.load(requestURL).request
+            let request = try HvfWindowsInstallRequest.read(bundlePath: config.bundlePath)
             guard !HvfPendingDeletionReferences.references(config: config, request: request, removedEntry: affectedPath) else { throw failure() }
         }
     }
