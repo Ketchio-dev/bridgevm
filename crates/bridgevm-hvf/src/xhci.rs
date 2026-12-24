@@ -4,7 +4,6 @@ use crate::pcie::{XHCI_MSIX_PBA_OFFSET, XHCI_MSIX_TABLE_OFFSET};
 
 mod commands;
 mod control;
-mod dci3_rearm;
 mod device_context;
 mod event;
 mod hid_endpoint;
@@ -83,11 +82,8 @@ pub struct XhciController {
     slot1_ep0_dequeue: u64,
     slot1_ep0_dcs: bool,
     slot1_dci3_dequeue: u64,
-    slot1_dci3_ring_base: u64,
     slot1_dci3_dcs: bool,
-    slot1_dci3_two_entry_queue_rearm: bool,
     slot1_dci5_dequeue: u64,
-    slot1_dci5_ring_base: u64,
     slot1_dci5_dcs: bool,
     boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue,
     /// Set by the platform during a guest access while report pacing is on:

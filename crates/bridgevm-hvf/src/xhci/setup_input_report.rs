@@ -207,7 +207,6 @@ impl XhciController {
     ) -> Result<(), XhciSetupInputQueueError> {
         match self.boot_keyboard_report_queue.queue_actions(actions) {
             Ok(queued_reports) => {
-                self.arm_two_entry_dci3_queue_rearm_if_consumed();
                 self.setup_input_report_stats.queued_actions += actions.len() as u64;
                 self.setup_input_report_stats.queued_reports += queued_reports as u64;
                 xhci_trace!("setup input queued {actions:?}");
@@ -229,9 +228,6 @@ impl XhciController {
     ) -> Result<(), XhciSetupInputQueueError> {
         match self.boot_keyboard_report_queue.queue_hold(action, down) {
             Ok(queued_reports) => {
-                if queued_reports > 0 {
-                    self.arm_two_entry_dci3_queue_rearm_if_consumed();
-                }
                 let stats = &mut self.setup_input_report_stats;
                 stats.queued_actions += 1;
                 stats.queued_reports += queued_reports as u64;

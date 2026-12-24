@@ -87,12 +87,9 @@ impl XhciController {
         let dcs = raw_dequeue & 1 != 0;
         if ep == DCI3 {
             self.slot1_dci3_dequeue = dequeue;
-            self.slot1_dci3_ring_base = dequeue;
             self.slot1_dci3_dcs = dcs;
-            self.slot1_dci3_two_entry_queue_rearm = false;
         } else {
             self.slot1_dci5_dequeue = dequeue;
-            self.slot1_dci5_ring_base = dequeue;
             self.slot1_dci5_dcs = dcs;
         }
     }
