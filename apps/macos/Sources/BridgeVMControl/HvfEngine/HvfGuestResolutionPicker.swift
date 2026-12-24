@@ -39,7 +39,7 @@ struct HvfGuestResolutionPicker: View {
     @Binding var selection: String?
     @State private var message: String?
 
-    var isDisabled: Bool { session.persistsLibraryPreferences && !session.libraryPreferencesEditable }
+    var isDisabled: Bool { session.persistsLibraryPreferences && !session.machineSettingsEditable }
 
     var body: some View {
         let menu = Self.menu(for: selection)
@@ -75,7 +75,7 @@ extension HvfEngineSession {
     func applyGuestResolution(_ value: String?,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (value: String?, message: String?) {
         guard persistsLibraryPreferences else { return (value, nil) }
-        let message = saveLibraryPreference("Display resolution", publish: publish) {
+        let message = saveLibraryPreference("Display resolution", machine: true, publish: publish) {
             $0.guestResolution = value
         }
         return (config.libraryContext?.config.guestResolution, message)

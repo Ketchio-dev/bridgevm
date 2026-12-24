@@ -5,7 +5,7 @@ struct HvfNetworkToggle: View {
     @Binding var isOn: Bool
     @State private var message: String?
 
-    var isDisabled: Bool { session.persistsLibraryPreferences && !session.libraryPreferencesEditable }
+    var isDisabled: Bool { session.persistsLibraryPreferences && !session.machineSettingsEditable }
 
     var body: some View {
         Toggle("Enable networking", isOn: Binding(get: { isOn }, set: update))

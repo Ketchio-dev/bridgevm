@@ -250,7 +250,10 @@ struct HvfVMSettingsSheet: View {
     }
 
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."
-    var runningNoticeText: String? { session.hasActiveRuntimeWork ? session.settingsWait(Self.runningNotice) : nil }
+    var runningNoticeText: String? {
+        if session.hasActiveRuntimeWork { return session.settingsWait(Self.runningNotice) }
+        return session.isSuspended ? HvfSuspend.resumeFirst : nil
+    }
 
     private func validationMessage(_ text: String) -> some View {
         Label {

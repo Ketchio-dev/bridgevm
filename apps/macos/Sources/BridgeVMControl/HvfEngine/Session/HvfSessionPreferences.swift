@@ -46,7 +46,7 @@ extension HvfEngineSession {
     /// so turning a created VM's network back on restores its original bytes.
     func saveNetworkPreference(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        saveLibraryPreference("Enable networking", publish: publish) {
+        saveLibraryPreference("Enable networking", machine: true, publish: publish) {
             if ($0.networkEnabled ?? true) != enabled { $0.networkEnabled = enabled }
         }
     }
