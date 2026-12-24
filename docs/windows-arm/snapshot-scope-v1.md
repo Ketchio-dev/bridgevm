@@ -44,6 +44,8 @@ yet release-verified.
 
 ## Why this boundary
 
+This was the state on July 30, 2026. The section above says what changed since.
+
 The repository has two different mechanisms that must not be conflated.
 
 1. `create_snapshot` copies a powered-off disk/vars pair under one lease
