@@ -19,7 +19,10 @@ extension HvfEngineSession {
     func askWindowsToShutDownAgain() -> Bool {
         guard let controller = ownedController, ownedProcessIdentity == controller.identity else { return false }
         resumeBeforeStop() // a paused Windows cannot shut down
-        let asked = controller.askGuestAgain(pressPowerButton: { [weak self] in self?.pressGuestPowerButton() ?? false })
+        let asked = controller.askGuestAgain(pressPowerButton: { [weak self] in
+            guard let self else { return false }
+            return askLinuxAgentToShutDown() || pressGuestPowerButton()
+        })
         ownedRuntimeChanged(token: controller.identity.token)
         return asked
     }

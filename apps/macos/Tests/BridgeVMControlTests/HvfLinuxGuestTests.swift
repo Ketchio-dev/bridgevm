@@ -45,10 +45,10 @@ final class HvfLinuxGuestTests: XCTestCase {
             let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: library))
             let args = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
                                               agentAssetsDir: "/assets")
-            for flag in ["--helper-linux-guest", "--helper-suspend-state", "--virtio-gpu", "--virtio-net", "--helper-hda"] {
+            for flag in ["--helper-linux-guest", "--helper-agent-control", "--helper-suspend-state", "--virtio-gpu", "--virtio-net", "--helper-hda"] {
                 XCTAssertTrue(args.contains(flag), flag)
             }
-            for flag in ["--helper-agent-control", "--helper-agent-update", "--helper-vtpm-state",
+            for flag in ["--helper-agent-update", "--helper-vtpm-state",
                          "--agent-clipboard-sync", "--agent-share-host", "--virtio-gpu-3d"] {
                 XCTAssertFalse(args.contains(flag), flag)
             }
@@ -169,6 +169,16 @@ final class HvfLinuxGuestTests: XCTestCase {
         session.pauseEnded()
         session.suspendReported("BVSUSPEND resumed ms=900 cpus=4")
         XCTAssertEqual(session.pauseNotice, HvfLinuxGuest.clockNotice)
+
+        XCTAssertFalse(session.askLinuxAgentToShutDown(), "no agent answers")
+        session.handle(.unknown("BVQGA ready"))
+        XCTAssertFalse(session.serviceStarted, "not Windows' agent")
+        session.handle(.unknown("BVQGA clock set"))
+        XCTAssertNil(session.pauseNotice)
+        XCTAssertTrue(session.askLinuxAgentToShutDown())
+        XCTAssertEqual(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8), "BVQGA shutdown\n")
+        session.guestBootChanged()
+        XCTAssertFalse(session.linuxAgentReady)
     }
 
     /// Nothing else sends it: Windows' size goes again when its agent starts.

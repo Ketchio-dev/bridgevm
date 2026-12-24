@@ -16,8 +16,11 @@ Python 3.9+, a current installed app and its guest agent. No Python packages,
 Accessibility permission, screen recording permission, SSH server in Windows
 or system clipboard access are needed.
 
-An experimental Linux VM has no Guest Tools. Only `screenshot`, `frame-size`, `key`,
-`text`, `pointer` and `resize` work there, on the VM's own screen, keyboard and mouse.
+An experimental Linux VM has no Guest Tools. `screenshot`, `frame-size`, `key`,
+`text`, `pointer` and `resize` work there on the VM's own screen, keyboard and mouse.
+`wait-guest` and `exec` need the distribution's `qemu-guest-agent` package; `exec` then
+runs a `/bin/sh` script as root. On Fedora, SELinux limits what the agent's scripts may
+read and write, so a script can fail where the same line works in a terminal.
 Text is limited to printable ASCII, Tab and new lines, and needs the US layout in Linux.
 The result says the input was sent, not what Linux did with it.
 

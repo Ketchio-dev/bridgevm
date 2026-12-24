@@ -231,9 +231,10 @@ images leave the sound driver out. **Shut Down** and **Restart** press the virtu
 power button, so a desktop may ask first; for a restart BridgeVM starts the VM
 again once Linux has shut down.
 
-After a suspend, or a snapshot of the running VM, the clock in Linux may be behind:
-`sudo hwclock --hctosys` in Linux, or a restart, sets it. Keep an attached installer ISO
-where it is while the VM is suspended.
+After a suspend, or a snapshot of the running VM, the clock in Linux may be behind.
+With the `qemu-guest-agent` package in Linux, BridgeVM sets it; without it, run
+`sudo hwclock --hctosys` or restart Linux. Keep an attached installer ISO where it is
+while the VM is suspended.
 
 **Settings › Display › Use 3D graphics (experimental)** gives Vulkan apps in Linux
 your Mac's GPU, from the next start. Linux needs Mesa's Vulkan drivers

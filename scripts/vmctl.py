@@ -95,6 +95,15 @@ def guest_ready(session):
     return session.get("connectionState") == "connected" and session.get("guestServiceStarted") is not False
 
 
+NO_LINUX_AGENT = ("If this repeats, install the qemu-guest-agent package in Linux and restart Linux. "
+                  "A VM suspended by an older BridgeVM gets the agent's port at its next restart.")
+
+
+def linux_agent_ready(session):
+    guest_ready(session)  # Says when the VM is paused or being suspended.
+    return session.get("guestServiceStarted") is True
+
+
 def saved_record(options, timeout):
     record, = query(options, "inspect", timeout)["records"]
     return record
@@ -102,8 +111,7 @@ def saved_record(options, timeout):
 
 def wait_guest(options):
     deadline = time.monotonic() + options.timeout
-    if saved_record(options, options.timeout).get("guestOS") == "linux":
-        raise ControlError("A Linux VM has no Guest Tools to wait for. Take a screenshot to see whether Linux is ready.")
+    linux = saved_record(options, options.timeout).get("guestOS") == "linux"
     identity = None
     while (remaining := deadline - time.monotonic()) > 0:
         current, session = owned_session(options, remaining)
@@ -112,11 +120,16 @@ def wait_guest(options):
             raise ControlError(RUN_CHANGED)
         if session.get("connectionState") not in ("booting", "connected"):
             raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
-        if guest_ready(session):
+        if linux:
+            if linux_agent_ready(session):
+                return report(options, 0, output="qemu-guest-agent answers in Linux.")
+        elif guest_ready(session):
             if "guestServiceStarted" not in session:
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
             return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
+    if linux:
+        raise ControlError("qemu-guest-agent hasn't answered yet. Linux may still be starting: it is safe to wait again. " + NO_LINUX_AGENT)
     raise ControlError("Guest Tools hasn't started yet. Windows may still be starting: it is safe to wait again. "
                        "If this repeats, check Windows in BridgeVM.")
 
@@ -136,7 +149,7 @@ class Guest:
         self.linux = record.get("guestOS") == "linux"
         if self.linux and options.command not in LINUX_COMMANDS:
             raise ControlError(f"{options.command} needs Guest Tools, which Linux VMs don't have. "
-                               "Use screenshot, key, text, pointer or resize.")
+                               "Use exec, screenshot, key, text, pointer or resize.")
         self.bundle = Path(record["bundlePath"])
         self.evidence = self.bundle / "logs/hvf"
         self.check()
@@ -244,6 +257,8 @@ class Guest:
             if refusal and line.rstrip(b"\r") == refusal[0].encode():
                 self.acted = False
                 raise ControlError(refusal[1])
+            if self.linux and line.startswith(f"BVQGA failed {label[6:]}: ".encode()):
+                raise ControlError("Linux: " + line.decode("utf-8", "replace").partition(": ")[2].strip() + ". It was not retried.")
         code, output, size = int(line[len(header):]), [], 0
         while (line := self.next_line()).rstrip(b"\r") != end:
             size += len(line)
@@ -287,7 +302,9 @@ def exec_script(guest, options):
     # Universal newline translation would also change multiline literals.
     script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
     if not script.strip():
-        raise ControlError("Supply PowerShell on stdin or with --file.")
+        raise ControlError("Supply a script on stdin or with --file.")
+    if guest.linux:
+        return linux_exec(guest, options, script)
     # A unique comment correlates the reply without running code before the user's script.
     payload = f"# vmctl {uuid.uuid4()}\n{script}".encode("utf-16-le")
     command = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(payload).decode()
@@ -691,8 +708,19 @@ def insert(guest, verb, value, **how):
 
 
 # Linux VMs take the VMM's own keyboard, mouse and screen. BridgeVM knows when a device took the input, not what Linux did.
-LINUX_COMMANDS = ("key", "text", "pointer", "resize", "frame-size", "screenshot")
+LINUX_COMMANDS = ("exec", "key", "text", "pointer", "resize", "frame-size", "screenshot")
 LINUX_SENT = "Sent to the VM's keyboard or mouse. Linux doesn't confirm input: take a screenshot to check it."
+
+
+def linux_exec(guest, options, script):
+    """Run a script once with /bin/sh through qemu-guest-agent (the probe's qemu_guest_agent.rs)."""
+    if "\0" in script or len(script.encode()) > 60000:
+        raise ControlError("A shell script can have up to 60,000 bytes and no NUL characters.")
+    if not linux_agent_ready(guest.check()):
+        raise ControlError("qemu-guest-agent isn't answering in Linux. Nothing was sent. " + NO_LINUX_AGENT)
+    request = uuid.uuid4()
+    code, output = guest.run(f"BVQGA exec {request} {max(1, int(guest.remaining()))} {b64(script)}", label=f"BVQGA {request}")
+    return report(options, code, output=output)
 
 
 def linux_send(guest, *lines):

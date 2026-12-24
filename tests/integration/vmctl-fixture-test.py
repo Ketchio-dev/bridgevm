@@ -106,10 +106,26 @@ class FixtureTest(unittest.TestCase):
         self.assertIn("key name", self.cli("key", "enter\nRESET", success=False))
         self.assertIn("size changed", self.cli("pointer", "click:0x0", "--pixels", "4x4", success=False))
         self.assertIn("needs Guest Tools", self.cli("windows", success=False))
-        self.assertIn("no Guest Tools", self.cli("wait-guest", success=False))
         self.assertEqual(len(f.live), sent)
         self.assertIn("rejected", self.cli("key", "nokey", success=False))
         self.assertEqual(f.commands, [])
+
+    def test_linux_runs_a_shell_script_once_through_its_own_agent(self):
+        f = self.fixture
+        (f.library / f.vm / "linux").touch()
+        script = f.library.parent / "script.sh"
+        script.write_text("echo '한'\n")
+        self.assertIn("answers", self.cli("wait-guest"))
+        self.assertIn("synthetic guest output", self.cli("exec", "--file", script))
+        verb, action, _, seconds, sent = f.commands[0].split()
+        self.assertEqual((verb, action, base64.b64decode(sent).decode()), ("BVQGA", "exec", "echo '한'\n"))
+        self.assertGreater(int(seconds), 0)
+        script.write_text("refused")
+        self.assertIn("not run: disabled", self.cli("exec", "--file", script, success=False))
+        self.assertEqual(len(f.commands), 2)
+        (f.library / f.vm / "state").write_text(json.dumps({"token": "fixture-run", "agent": False}))
+        self.assertIn("Nothing was sent", self.cli("exec", "--file", script, success=False))
+        self.assertEqual(len(f.commands), 2)
 
     def test_changed_capture_is_bound_to_the_region_and_run(self):
         f = self.fixture

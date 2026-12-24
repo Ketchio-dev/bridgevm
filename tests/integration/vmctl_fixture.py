@@ -61,7 +61,7 @@ def native(root, args):
         sessions = []
         if run:
             sessions.append(dict(ownership="owned", configurationMatch="same", connectionState="connected",
-                                 guestServiceStarted=True, ownedProcess=dict(processID=pid, token=run["token"])))
+                                 guestServiceStarted=run.get("agent", True), ownedProcess=dict(processID=pid, token=run["token"])))
             if "standardAutomationPaths" in run:
                 sessions[0]["standardAutomationPaths"] = run["standardAutomationPaths"]
             if run.get("paused"):
@@ -197,7 +197,13 @@ class Fixture:
                             status = "ERR" if self.focus_outcome == "refused" else "OK"
                             print(f"BVAGENT {command} -> {status} WINRESTORE", file=log, flush=True)
                             continue
-                        label, output = reply(command)
+                        if command.startswith("BVQGA exec "):
+                            _, _, request, _, script = command.split()
+                            if base64.b64decode(script) == b"refused":
+                                print(f"BVQGA failed {request}: not run: disabled", file=log, flush=True)
+                                continue
+                            command = f"BVQGA {request}"
+                        label, output = (command, EXEC_OUTPUT) if command.startswith("BVQGA ") else reply(command)
                         code = 0
                         if command.startswith("POINTERINPUT "):
                             # Guest Tools checks a window target itself, just before inserting.
