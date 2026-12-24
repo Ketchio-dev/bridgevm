@@ -75,7 +75,36 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
 
-    async def test_status_distinguishes_runner_exits_without_exposing_process_identity(self):
+    async def test_status_reports_only_known_audio_startup_on_active_owned_sessions(self):
+        private = str(self.fixture.library / "private.log")
+        process = dict(token="private-token", processID=4242)
+        active = dict(ownership="owned", connectionState="connected", ownedProcess=process,
+                      audioOutputStartup="started", logPath=private, futureField={"log": private})
+        modes = ("not-requested", "requested", "started", "failed")
+        sessions = [dict(active, audioOutputStartup=mode) for mode in modes]
+        sessions.append(dict(active, connectionState="booting", audioOutputStartup="requested"))
+        sessions.extend(dict(active, audioOutputStartup=value) for value in
+                        (None, True, 1, "Started", "started\n", private, ["started"], {"log": private}))
+        sessions.extend(dict(active, **change) for change in (
+            dict(ownership="attached-observation"), dict(ownership="not-observed"),
+            dict(ownership="owned-exit-observed"), dict(connectionState="stopped"),
+            dict(connectionState="stopping"), dict(connectionState="timedOut"), dict(pendingStart=True),
+            dict(lastOwnedExit=dict(process=process, reason="exit", status=0)),
+            dict(lastOwnedExit=dict(process=dict(process, token="older"))), dict(lastOwnedExit={}),
+        ))
+        sessions.append(dict(ownership="owned", connectionState="connected", ownedProcess=process))
+        self.fixture.bridgevm.with_name("report").write_text(json.dumps(self.status_report(sessions)))
+        async with self.client() as client:
+            data = await self.call(client, "status", vm=self.vm)
+        rows = data["sessions"]
+        self.assertEqual(len(rows), len(sessions))
+        self.assertEqual([row.get("audioOutputStartup") for row in rows[:5]], [*modes, "requested"])
+        for row in rows[5:]:
+            self.assertNotIn("audioOutputStartup", row)
+        self.assertNotIn("private", json.dumps(data))
+        self.assertEqual(self.fixture.commands, [])
+
+    def status_report(self, sessions):
         self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
 import json, sys
 from pathlib import Path
@@ -86,13 +115,16 @@ with (root / 'calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 print(json.dumps(report))
 ''')
+        return dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=self.vm,
+                    libraryPath=str(self.fixture.library), complete=True, runtimeState="observed",
+                    savedConfiguration=dict(state="present", digest="a" * 64), observedAt=1,
+                    appInstanceID="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", sessions=sessions)
+
+    async def test_status_distinguishes_runner_exits_without_exposing_process_identity(self):
         process = dict(token="11111111-2222-3333-4444-555555555555", processID=4242)
         stopped = dict(ownership="owned-exit-observed", configurationMatch="same", connectionState="stopped")
         session = dict(stopped, acceptedConfigurationDigest="a" * 64)
-        report = dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=self.vm,
-                      libraryPath=str(self.fixture.library), complete=True, runtimeState="observed",
-                      savedConfiguration=dict(state="present", digest="a" * 64), observedAt=1,
-                      appInstanceID="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", sessions=[session])
+        report = self.status_report([session])
 
         async with self.client("--vm", self.vm) as client:
             async def observe():
