@@ -95,7 +95,7 @@ impl IoJob {
             };
             // A full disk holds the WRITE (disk_full.rs); a READ never finds it.
             if let Err(error) = copy_all(fd, ptr, len, offset, write) {
-                return host_failure(&error, SC_INVALID_FIELD);
+                return transfer_failure(&error, write);
             }
             offset += len as u64;
         }

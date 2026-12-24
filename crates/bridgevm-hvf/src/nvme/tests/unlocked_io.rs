@@ -478,7 +478,7 @@ fn other_disks_and_paths_stay_inline() {
     let (mut ctrl, mut mem, path2) = unlocked_controller("unlocked-io-range");
     assert_eq!(
         submit_io(&mut ctrl, &mut mem, 0, &read(2, 16, DATA_BASE)),
-        SC_INVALID_FIELD
+        SC_LBA_OUT_OF_RANGE | SC_DNR
     );
     assert!(ctrl.queued_io().is_none());
     for file in [path, path2] {
