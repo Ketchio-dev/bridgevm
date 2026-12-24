@@ -61,6 +61,21 @@ final class LibraryStartupCoordinatorTests: XCTestCase {
         XCTAssertEqual(fixture.closes, 1)
     }
 
+    /// macOS deletes files in /tmp untouched for over three days (tmp_cleaner), so an app left open for
+    /// longer lost its lock file, and a second copy of BridgeVM took over the library and its socket.
+    func testAnotherAppCannotTakeTheLibraryAfterMacOSCleansTmp() throws {
+        let fixture = try LibraryStartupFixture()
+        defer { fixture.clean() }
+        let directory = URL(fileURLWithPath: fixture.owner.endpoint.directoryPath)
+        for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        where try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+            try FileManager.default.removeItem(at: file)
+        }
+        XCTAssertThrowsError(try NativeRuntimeOwner(library: fixture.library)) {
+            XCTAssertEqual($0 as? NativeRuntimeError, .ownerBusy)
+        }
+    }
+
     func testReplacedLibraryCannotPublishStaleScanOrStartAnotherWorker() async throws {
         let fixture = try LibraryStartupFixture(), probe = LibraryStartupProbe()
         defer { fixture.clean() }

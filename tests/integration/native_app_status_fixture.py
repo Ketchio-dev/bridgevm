@@ -23,7 +23,7 @@ class StatusFixture:
         assert parent.stat().st_uid == os.geteuid() and parent.stat().st_mode & 0o777 == 0o700
         self.directory = parent / digest
         self.directory.mkdir(mode=0o700)
-        self.lock = os.open(self.directory / "owner.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        self.lock = os.open(self.directory, os.O_RDONLY)
         fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(self.directory / "status.sock"))

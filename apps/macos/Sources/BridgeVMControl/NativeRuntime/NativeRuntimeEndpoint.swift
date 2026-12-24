@@ -16,7 +16,6 @@ struct NativeRuntimeFileIdentity: Equatable, Sendable {
 final class NativeRuntimeEndpoint: @unchecked Sendable {
     let directoryPath: String
     var socketPath: String { directoryPath + "/status.sock" }
-    var lockPath: String { directoryPath + "/owner.lock" }
     private let parentPath: String
     private let parentDescriptor: Int32
     private let descriptor: Int32
@@ -72,6 +71,16 @@ final class NativeRuntimeEndpoint: @unchecked Sendable {
         guard try socketIdentity() == identity else { throw NativeRuntimeError.invalidEndpoint }
         guard unlink(socketPath) == 0 else { throw NativeRuntimeError.invalidEndpoint }
     }
+
+    /// One owner per library: the lock is on the directory itself. macOS deletes files in /tmp untouched for
+    /// over three days, a held lock file included, but not a directory with the owner's socket in it.
+    func lockForOwner() throws {
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            throw errno == EWOULDBLOCK ? NativeRuntimeError.ownerBusy : .invalidEndpoint
+        }
+    }
+
+    func unlockForOwner() { _ = flock(descriptor, LOCK_UN) }
 
     deinit { Darwin.close(descriptor); Darwin.close(parentDescriptor) }
 }
