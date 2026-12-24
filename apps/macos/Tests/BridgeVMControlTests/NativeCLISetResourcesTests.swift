@@ -128,6 +128,18 @@ final class NativeCLISetResourcesTests: XCTestCase {
         let invalid = await command(3072) // Within the Settings range, but not a Create choice.
         XCTAssertEqual(invalid.exitStatus, 2)
         XCTAssertEqual(invalid.unavailableReason, "hostResourceLimit")
+        func json(_ reply: NativeCLISetPreference) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(reply)) as? [String: Any])
+        }
+        let limits = try json(invalid)
+        XCTAssertEqual(limits["maximumCPUCount"] as? Int, NativeRuntimeSettingsRequest.cpuLimit)
+        XCTAssertEqual(limits["memoryChoicesMiB"] as? [Int], CreateVMMemoryOptions.current.choicesMiB)
+        XCTAssertEqual(limits["memoryMiB"] as? Int, 3072, "Keep the requested value, not a suggested replacement")
+        for reply in [result, same, unavailable, busy, suspended] {
+            let fields = try json(reply)
+            XCTAssertNil(fields["maximumCPUCount"])
+            XCTAssertNil(fields["memoryChoicesMiB"])
+        }
         XCTAssertEqual(try Data(contentsOf: file), committed)
 
         // A legacy registration with no id gets the directory's ID on the next Settings save.

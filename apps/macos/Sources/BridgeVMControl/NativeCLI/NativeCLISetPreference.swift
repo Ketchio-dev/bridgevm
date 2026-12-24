@@ -10,6 +10,8 @@ struct NativeCLISetPreference: Encodable {
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
+    let maximumCPUCount: Int?
+    let memoryChoicesMiB: [Int]?
 
     var exitStatus: Int32 { complete ? 0 : (unavailableReason == "hostResourceLimit" ? 2 : 1) }
 
@@ -24,9 +26,12 @@ struct NativeCLISetPreference: Encodable {
     private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
                             cpuCount: Int?, memoryMiB: Int?, networkEnabled: Bool?) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
-            Self(schema: operation == .network ? "bridgevm.app-set-network.v1" : "bridgevm.app-set-resources.v1",
-                 vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
-                 networkEnabled: networkEnabled, complete: reason == nil, changed: changed, unavailableReason: reason)
+            let showChoices = operation == .resources && reason == "hostResourceLimit"
+            return Self(schema: operation == .network ? "bridgevm.app-set-network.v1" : "bridgevm.app-set-resources.v1",
+                        vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
+                        networkEnabled: networkEnabled, complete: reason == nil, changed: changed, unavailableReason: reason,
+                        maximumCPUCount: showChoices ? NativeRuntimeSettingsRequest.cpuLimit : nil,
+                        memoryChoicesMiB: showChoices ? CreateVMMemoryOptions.current.choicesMiB : nil)
         }
         let request: NativeRuntimeSettingsRequest
         do {

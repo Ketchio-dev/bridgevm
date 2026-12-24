@@ -242,6 +242,11 @@ if cpus == 3:
     del reply['changed']
 if cpus == 4:
     reply['memoryMiB'] = 2048
+if cpus == 5:
+    reply.update(complete=False, changed=False, unavailableReason='hostResourceLimit',
+                 maximumCPUCount=4, memoryChoicesMiB=[2048, 4096, 6144])
+    print(json.dumps(reply))
+    sys.exit(2)
 print(json.dumps(reply))
 sys.exit(0 if reply['complete'] else 1)
 ''')
@@ -257,7 +262,13 @@ sys.exit(0 if reply['complete'] else 1)
             self.assertEqual(unknown["unavailableReason"], "unconfirmed")
             self.assertNotIn("changed", unknown)
             await self.call(client, "set_resources", error=True, **dict(values, cpuCount=4))
-            self.assertEqual(len(self.fixture.calls), 3)
+            limit = await self.call(client, "set_resources", error=True, **dict(values, cpuCount=5))
+            self.assertEqual(limit["unavailableReason"], "hostResourceLimit")
+            self.assertIs(limit["changed"], False)
+            self.assertEqual(limit["maximumCPUCount"], 4)
+            self.assertEqual(limit["memoryChoicesMiB"], [2048, 4096, 6144])
+            self.assertNotIn("configPath", limit)
+            self.assertEqual(len(self.fixture.calls), 4)
 
     async def test_snapshot_cancellation_reaps_cli_and_status_is_available(self):
         root = self.fixture.library.parent
