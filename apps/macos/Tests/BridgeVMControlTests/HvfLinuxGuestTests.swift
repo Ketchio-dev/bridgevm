@@ -31,6 +31,7 @@ final class HvfLinuxGuestTests: XCTestCase {
             let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
             XCTAssertEqual(saved, imported)
             XCTAssertTrue(saved.isLinux)
+            XCTAssertEqual(NativeLibraryRecord(config: saved, rootURL: library).guestOS, "linux")
             XCTAssertNil(saved.sharedFolderHostPath)
             XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(saved.diskPath))).prefix(raw.count), raw)
 
