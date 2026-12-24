@@ -247,6 +247,99 @@ fn a_virgl_fence_after_a_poll_covers_the_submitted_drawing() {
     }
 }
 
+/// A packed VirGL transfer must begin at SET_SCANOUT's source origin, not
+/// at the texture origin. Check each row against both the upload and a full read.
+#[test]
+#[ignore = "needs a Mac GPU and the pinned 3D host stack; run with --ignored"]
+fn virgl_reads_the_selected_scanout_box() {
+    use crate::virtio_gpu_3d::ScanoutSource;
+    let mut backend = VenusBackend::new().unwrap();
+    for flags in [0, 1] {
+        // Without and with VIRGL_RESOURCE_Y_0_TOP.
+        let resource = 42 + flags;
+        assert!(backend.create_3d(Create3dArgs {
+            resource_id: resource,
+            target: 2,
+            format: 2,
+            bind: 0x14000a,
+            width: 20,
+            height: 19,
+            depth: 1,
+            array_size: 1,
+            last_level: 0,
+            nr_samples: 0,
+            flags,
+        }));
+        let mut input: Vec<u8> = (0..19u8)
+            .flat_map(|y| (0..20u8).flat_map(move |x| [x, y, (x * 7) ^ y, 255]))
+            .collect();
+        let mut area = virgl_box {
+            x: 0,
+            y: 0,
+            z: 0,
+            width: 20,
+            height: 19,
+            depth: 1,
+        };
+        let mut src = iovec {
+            iov_base: input.as_mut_ptr().cast(),
+            iov_len: input.len(),
+        };
+        // The iovec borrows the complete texture for this synchronous upload.
+        unsafe {
+            virgl_renderer_force_ctx_0();
+            assert_eq!(
+                virgl_renderer_transfer_write_iov(
+                    resource,
+                    0,
+                    0,
+                    80,
+                    80 * 19,
+                    &mut area,
+                    0,
+                    &mut src,
+                    1
+                ),
+                0
+            );
+        }
+        let mut full = vec![0; input.len()];
+        assert!(backend.scanout_read(resource, 20, 19, &mut full));
+        for (x, y, width, height) in [
+            (2, 1, 16, 16),
+            (3, 4, 9, 12),
+            (19, 18, 1, 1),
+            (0, 0, 16, 16),
+        ] {
+            let source = ScanoutSource {
+                x,
+                y,
+                width,
+                height,
+            };
+            let len = (width * height * 4) as usize;
+            let mut packed = vec![0xdd; len + 64];
+            assert!(backend.scanout_read_box(resource, source, &mut packed[..len]));
+            assert_eq!(&packed[len..], &[0xdd; 64]);
+            for row in 0..height {
+                for col in 0..width {
+                    let dst = ((row * width + col) * 4) as usize;
+                    let at = (((row + y) * 20 + col + x) * 4) as usize;
+                    // X in B8G8R8X8 is not part of the visible color.
+                    let pixel = &packed[dst..dst + 3];
+                    assert_eq!(
+                        pixel,
+                        &input[at..at + 3],
+                        "flags={flags}, {source:?}, ({col},{row})"
+                    );
+                    assert_eq!(pixel, &full[at..at + 3]);
+                }
+            }
+        }
+        backend.destroy_resource(resource);
+    }
+}
+
 #[test]
 fn venus_renderer_keeps_virgl_enabled_for_wddm_present() {
     let flags = VirtioGpuRendererProtocol::Venus.init_flags();
