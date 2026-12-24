@@ -4,6 +4,7 @@ import base64
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -84,10 +85,15 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         private = str(self.fixture.library / "private.log")
         process = dict(token="private-token", processID=4242)
         active = dict(ownership="owned", connectionState="connected", ownedProcess=process,
-                      audioOutputStartup="started", logPath=private, futureField={"log": private})
+                      audioOutputStartup="started", audioOutputReplacementFailed=True,
+                      logPath=private, futureField={"log": private})
         modes = ("not-requested", "requested", "started", "failed")
         sessions = [dict(active, audioOutputStartup=mode) for mode in modes]
         sessions.append(dict(active, connectionState="booting", audioOutputStartup="requested"))
+        sessions.extend(dict(active, audioOutputReplacementFailed=value) for value in
+                        (False, None, 1, "true", private, [True], {"log": private}))
+        sessions.append({key: value for key, value in active.items() if key != "audioOutputReplacementFailed"})
+        started_end = len(sessions)
         sessions.extend(dict(active, audioOutputStartup=value) for value in
                         (None, True, 1, "Started", "started\n", private, ["started"], {"log": private}))
         sessions.extend(dict(active, **change) for change in (
@@ -104,8 +110,13 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         rows = data["sessions"]
         self.assertEqual(len(rows), len(sessions))
         self.assertEqual([row.get("audioOutputStartup") for row in rows[:5]], [*modes, "requested"])
-        for row in rows[5:]:
+        for row in rows[5:started_end]:
+            self.assertEqual(row["audioOutputStartup"], "started")
+        for row in rows[started_end:]:
             self.assertNotIn("audioOutputStartup", row)
+        self.assertIs(rows[2].get("audioOutputReplacementFailed"), True)
+        for row in rows[:2] + rows[3:]:
+            self.assertNotIn("audioOutputReplacementFailed", row)
         self.assertNotIn("private", json.dumps(data))
         self.assertEqual(self.fixture.commands, [])
 
@@ -256,6 +267,40 @@ print(json.dumps(report))
             self.assertTrue(windows[0]["foreground"])
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
+
+    async def test_standard_automation_paths_are_only_a_retained_runner_observation(self):
+        active = dict(ownership="owned", connectionState="connected", standardAutomationPaths=False,
+                      ownedProcess=dict(token="private", processID=4242), evidenceDir="private")
+        sessions = [dict(active, connectionState=state) for state in ("booting", "connected", "stopping", "timedOut")]
+        sessions.extend(dict(active, **fields) for fields in (
+            dict(standardAutomationPaths="private"), dict(ownership="attached-observation"),
+            dict(connectionState="stopped"), dict(pendingStart=True), dict(lastOwnedExit=dict(process=active["ownedProcess"])),
+        ))
+        self.fixture.bridgevm.with_name("report").write_text(json.dumps(self.status_report(sessions)))
+        async with self.client() as client:
+            rows = (await self.call(client, "status", vm=self.vm))["sessions"]
+        self.assertNotIn("private", json.dumps(rows))
+        self.assertEqual([r.get("standardAutomationPaths") for r in rows], [False] * 4 + [None] * 5)
+
+    async def test_custom_launch_paths_block_stale_captures_and_input_but_not_status(self):
+        folder = self.fixture.library / self.vm
+        state = folder / "state"
+        original = json.loads(state.read_text())
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            # A previous run's valid-looking display.fb still exists at the standard path.
+            state.write_text(json.dumps(dict(original, standardAutomationPaths=False)))
+            await self.call(client, "screenshot", vm=self.vm, error=True)
+            await self.call(client, "key", vm=self.vm, key="enter", error=True)
+            self.assertEqual((folder / "metadata/hvf.ctl").read_bytes(), b"")
+            await self.call(client, "wait_guest", vm=self.vm)
+            row, = (await self.call(client, "status", vm=self.vm))["sessions"]
+            self.assertIs(row["standardAutomationPaths"], False)
+            self.assertEqual(row["configurationMatch"], "same")
+            state.write_text(json.dumps(dict(original, standardAutomationPaths=True)))
+            await self.call(client, "screenshot", vm=self.vm)
+            state.write_text(json.dumps(original))  # Legacy owner: status unknown, existing commands unchanged.
+            self.assertNotIn("standardAutomationPaths", (await self.call(client, "status", vm=self.vm))["sessions"][0])
+            await self.call(client, "screenshot", vm=self.vm)
 
     async def test_focus_without_input_preserves_read_only_captures(self):
         async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "focus", "--allow", "screen") as client:
@@ -417,6 +462,29 @@ print(json.dumps(report))
             self.assertIn("window", denied["error"])
             self.assertEqual(sum(c.startswith("POINTERINPUT ") for c in self.fixture.commands), 1)
             self.assertIn("new screenshot", (await self.call(client, "pointer_pixel", error=True, **click))["error"])
+
+    async def test_button_center_is_relative_to_the_captured_window(self):
+        self.fixture.window = "123 456 20 10 800 600"
+        display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+        header = struct.pack("<6IQ32x", 0x42564642, 1, 1024, 768, 4096, 0x34325258, 4)
+        display.write_bytes(header + bytes(4096 * 768))
+        async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "controls",
+                               "--allow", "screen", "--allow", "input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertNotIn("bridgevm_exec", tools)
+            target = dict(hwnd="123", pid=456)
+            info = await self.call(client, "controls", vm=self.vm, **target)
+            button, = [b for b in info["buttons"] if b["automationId"] == "num7Button"]
+            meta = (await self.call(client, "screenshot", vm=self.vm, window=target))["metadata"]
+            self.assertEqual(info["window"], dict(meta["window"], x=meta["cropX"], y=meta["cropY"],
+                                                 width=meta["width"], height=meta["height"]))
+            x = button["x"] + button["width"] // 2 - meta["cropX"]
+            y = button["y"] + button["height"] // 2 - meta["cropY"]
+            self.assertEqual((x, y), (30, 20))
+            await self.call(client, "pointer_pixel", vm=self.vm, frameId=meta["frameId"], action="click", x=x, y=y)
+            self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]),
+                             b"click:1024x768/1616x1301@123:456:20,10,800,600")
+            self.assertIn("subtract cropX and cropY", tools["bridgevm_controls"].description)
 
     async def test_doubleclick_is_one_batch_and_keeps_the_window_hit_guard(self):
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
@@ -606,6 +674,39 @@ sys.exit(0 if reply['complete'] else 1)
             self.assertIn("bridgevm_settings", uncertain["error"])
             expected = ["windows", "mac", "mac"] + ["windows"] * len(mismatches) + ["mac", "windows"]
             self.assertEqual([call[4] for call in self.fixture.calls], expected)
+            self.assertEqual(self.fixture.commands, [])
+
+    async def test_hardware_cursor_saves_a_preference_without_pointer_access(self):
+        args = dict(vm=self.vm, hardwareCursorEnabled=True)
+        async with self.client("--vm", self.vm, "--allow", "retina", "--allow", "input") as client:
+            await self.call(client, "set_hardware_cursor", error=True, **args)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, flag, state, library, root, output = sys.argv
+assert (app, cmd, flag, library, output) == ('app', 'set-hardware-cursor', '--hardware-cursor', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library') and state in ('on', 'off')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(dict(schema='bridgevm.app-set-hardware-cursor.v1', vmID=vm, scope='saved-configuration',
+                      hardwareCursorEnabled=True, complete=True, changed=True, savedDigest='private')))
+''')
+        async with self.client("--vm", self.vm, "--allow", "hardware-cursor") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual([k for k, t in tools.items() if not t.annotations.read_only_hint],
+                             ["bridgevm_set_hardware_cursor"])
+            self.assertNotIn("bridgevm_screenshot", tools)
+            for bad in (1, "on", None):
+                await self.call(client, "set_hardware_cursor", vm=self.vm, hardwareCursorEnabled=bad, error=True)
+            self.assertEqual(self.fixture.calls, [])
+            saved = await self.call(client, "set_hardware_cursor", **args)
+            self.assertIs(saved["hardwareCursorEnabled"], True)
+            self.assertIs(saved["changed"], True)
+            self.assertNotIn("hardwareCursor", saved)
+            self.assertNotIn("savedDigest", saved)
+            mismatch = await self.call(client, "set_hardware_cursor", vm=self.vm, hardwareCursorEnabled=False, error=True)
+            self.assertNotIn("changed", mismatch)
+            self.assertEqual([call[4] for call in self.fixture.calls], ["on", "off"])
             self.assertEqual(self.fixture.commands, [])
 
     async def test_retina_grant_echo_and_three_saved_states(self):

@@ -71,6 +71,11 @@ can come with actionable `launchBlockers`. An unavailable app or an unobserved s
 is not proof that a VM is off. If a tool isn't in `tools/list`, check startup options
 and refresh the client's tool list.
 
+Check `bridgevm_status` before using guest tools or screenshots. A session with
+`standardAutomationPaths: false` uses a different launch path than the saved VM.
+Use the VM window or start with the saved paths. Missing means unknown, not
+confirmation. Status and `bridgevm_wait_guest` do not use those files.
+
 If Guest Tools never starts, check `bridgevm_status` before waiting again. A session's
 `lastOwnedExit` reports the app-owned runner's exit code (`reason: "exit"`) or signal
 number (`reason: "uncaughtSignal"`) in `status`. If the reason is `unknown`, don't
@@ -83,6 +88,10 @@ describe host output startup, not whether you can hear sound now. If output
 wasn't requested the value is `not-requested`. Missing means unknown. This
 doesn't report microphone access or identify a Mac audio device.
 
+If `audioOutputReplacementFailed: true` appears alongside `started`, the app saw
+a later attempt to open the Mac’s default output fail. It hasn’t observed a
+successful replacement since. A missing warning does not confirm playback.
+
 ## Enable just the actions you need
 
 Use a disposable VM and a client you trust. Every additional group requires at
@@ -93,6 +102,7 @@ PowerShell, keyboard input or shutdown.
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
 | `resolution` | `bridgevm_set_resolution` (`guestResolution`: a startup mode or `auto`). With Windows shut down and BridgeVM open, save a startup choice. No live resizing or input permission. |
+| `hardware-cursor` | `bridgevm_set_hardware_cursor` (`hardwareCursorEnabled`: boolean). Save who draws the Windows pointer. No input or screen access. |
 | `retina` | `bridgevm_set_retina` (`retinaEnabled`: boolean). Save the experimental Retina preference for a shut-down Windows VM. No live display or input access. |
 | `command-key` | `bridgevm_set_command_key` (`commandKeyMode`: `mac` or `windows`). Save the Mac Command key mapping for the next start. This does not grant input control. |
 | `auto-start` | `bridgevm_set_auto_start` (`startWithBridgeVM`: boolean). Save whether this VM starts when BridgeVM opens. The VM must be shut down and BridgeVM open. |
@@ -197,6 +207,26 @@ the button, then verify each result in a new crop. Stop if anything is
 ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
 including anything covering that rectangle, not a private view of an app.
 
+To find Calculator buttons by label as well, add `controls` and start the
+[button observer](vmctl.md#windows-apps). If Calculator is already in front,
+only `windows`, `controls`, `screen` and `input` are needed. For each button:
+
+1. Call `bridgevm_controls`. Pass only the returned window's `hwnd` and `pid`
+   as `window` to `bridgevm_screenshot`. Compare its `metadata.cropX`, `cropY`,
+   `width` and `height` with the observed window's `x`, `y`, `width` and `height`.
+   If they differ, discard both observations and check again.
+2. Convert the absolute button center to the returned image's coordinates:
+
+   ```python
+   x = button["x"] + button["width"] // 2 - metadata["cropX"]
+   y = button["y"] + button["height"] // 2 - metadata["cropY"]
+   ```
+
+   For a crop starting at (20, 10), the guest point (50, 30) is **(30, 20)**
+   in the image. Verify the button there before passing that point and
+   `metadata.frameId` to `bridgevm_pointer_pixel`. The window check does not
+   verify the button. Stop if the label or target is ambiguous.
+
 With `--vm dev-vm --allow resolution`, call `bridgevm_set_resolution` with
 `{"vm":"dev-vm","guestResolution":"1920x1080"}`. Use a mode listed in the tool
 schema. Read `bridgevm_settings` first: the tool can't restore a custom mode
@@ -204,6 +234,15 @@ outside that list. Only `complete: true` confirms the save. Check `bridgevm_sett
 an uncertain result. The `auto` choice removes the saved override; it doesn't
 reset firmware. The window may determine the actual display size. Use screenshot
 metadata for coordinates, not the saved mode or registration dimensions.
+
+With `--vm dev-vm --allow hardware-cursor`, call `bridgevm_set_hardware_cursor`
+with `{"vm":"dev-vm","hardwareCursorEnabled":false}` to let Windows draw its
+pointer. Shut down Windows and keep BridgeVM open. Check that `bridgevm_settings`
+reports `virtioDisplayDriverInstalled: true`. Only `complete: true` confirms the
+save. After an uncertain reply, read `hardwareCursor` instead of replaying the
+request: `false` means Windows; `true` or omitted means Mac. Enabling the Mac
+pointer clears the override. A driver change applied on a later 2D start
+requires another Windows restart. This is not a live cursor observation.
 
 With `--vm dev-vm --allow retina`, call `bridgevm_set_retina` with
 `{"vm":"dev-vm","retinaEnabled":true}`. Keep BridgeVM open and shut Windows down

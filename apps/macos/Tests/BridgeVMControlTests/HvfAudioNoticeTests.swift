@@ -19,7 +19,7 @@ final class HvfAudioNoticeTests: XCTestCase {
         let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
             requestID: UUID().uuidString, library: .init(canonicalPath: f.base.root.path, device: 1, inode: 2, uid: 3),
             vmID: vm.slug, savedConfiguration: .init(state: .missing, digest: nil))
-        func startup() throws -> String? {
+        func startup(replacementFailed: Bool = false) throws -> String? {
             let status = try NativeRuntimeAppObservation.response(request, library: request.library,
                 appInstanceID: UUID().uuidString, retainedModel: library)
             let bytes = try NativeRuntimeCodec.encode(status)
@@ -29,6 +29,8 @@ final class HvfAudioNoticeTests: XCTestCase {
             XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private diagnostic"))
             let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             let entry = try XCTUnwrap((json["sessions"] as? [[String: Any]])?.first)
+            if replacementFailed { XCTAssertEqual(entry["audioOutputReplacementFailed"] as? Bool, true) }
+            else { XCTAssertNil(entry["audioOutputReplacementFailed"]) }
             return entry["audioOutputStartup"] as? String
         }
         session.process = f.process
@@ -60,20 +62,15 @@ final class HvfAudioNoticeTests: XCTestCase {
         XCTAssertEqual(try startup(), "requested", "Status must not read the log itself")
         for event in log.events(in: log.readLines(from: file)) { session.handle(event) }
         XCTAssertEqual(try startup(), "started")
-        read(HvfAudioNotice.outputNotOpenPrefix, "PSCI SYSTEM_RESET: reboot 1/3")
-        XCTAssertEqual(try startup(), "started", "Moving devices is not startup")
-        controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
-        XCTAssertNil(try startup())
-        controller.receive(.message(try f.decoded("childStarted", sequence: 4,
-            "\"child\":{\"generation\":1,\"pid\":1236,\"role\":\"helper\"}")))
-        XCTAssertNil(try startup(), "The log has not caught up to the replacement helper")
-        read(HvfGuestResetRecord.processRecreation)
-        XCTAssertEqual(try startup(), "requested")
-        read(off)
-        XCTAssertEqual(try startup(), "failed")
-        session.guiStartOperation = HvfGUIStartOperation(configuration: launch)
-        XCTAssertNil(try startup())
-        session.guiStartOperation = nil
+        let failedMove = HvfAudioNotice.outputNotOpenPrefix + " (private diagnostic)"
+        read("BVAGENT CMD fixture exit=0", failedMove, "BVAGENT END fixture", "| " + failedMove)
+        XCTAssertEqual(try startup(), "started")
+        read(failedMove, "PSCI SYSTEM_RESET: reboot 1/3")
+        XCTAssertEqual(try startup(replacementFailed: true), "started", "Moving devices is not startup")
+        read(HvfAudioNotice.outputMovedPrefix)
+        XCTAssertEqual(try startup(), "started")
+        read(failedMove)
+        XCTAssertEqual(try startup(replacementFailed: true), "started")
         session.ownedProcessIdentity = .init(token: UUID(), processID: f.process.processIdentifier)
         XCTAssertNil(try startup(), "A retained controller for a different run is not evidence")
         session.ownedProcessIdentity = nil
@@ -81,6 +78,21 @@ final class HvfAudioNoticeTests: XCTestCase {
         XCTAssertNil(try startup())
         session.attachedToExistingProcess = false
         session.ownedProcessIdentity = controller.identity
+        controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        XCTAssertNil(try startup())
+        controller.receive(.message(try f.decoded("childStarted", sequence: 4,
+            "\"child\":{\"generation\":1,\"pid\":1236,\"role\":\"helper\"}")))
+        XCTAssertNil(try startup(), "The log has not caught up to the replacement helper")
+        read(HvfGuestResetRecord.processRecreation)
+        XCTAssertFalse(session.audioNotice.soundNotMoved, "Replacement warnings belong to one helper")
+        XCTAssertEqual(try startup(), "requested")
+        read(failedMove)
+        XCTAssertEqual(try startup(), "requested")
+        read(off)
+        XCTAssertEqual(try startup(), "failed")
+        session.guiStartOperation = HvfGUIStartOperation(configuration: launch)
+        XCTAssertNil(try startup())
+        session.guiStartOperation = nil
         XCTAssertEqual(try startup(), "failed")
         try f.gate.fileHandleForWriting.close()
         f.process.waitUntilExit()
@@ -94,7 +106,10 @@ final class HvfAudioNoticeTests: XCTestCase {
             acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: nil)
         let old = try NativeRuntimeCodec.encode(attached)
         XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("audioOutputStartup"))
-        XCTAssertNil(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: old, limit: 8192).audioOutputStartup)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("audioOutputReplacementFailed"))
+        let legacy = try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: old, limit: 8192)
+        XCTAssertNil(legacy.audioOutputStartup)
+        XCTAssertNil(legacy.audioOutputReplacementFailed)
         attached.audioOutputStartup = .started
         XCTAssertThrowsError(try NativeRuntimeCodec.validate(attached, saved: saved))
         var exited = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
@@ -102,6 +117,31 @@ final class HvfAudioNoticeTests: XCTestCase {
             lastOwnedExit: .init(process: process, reason: "exit", status: 0), graphicsMode: nil)
         exited.audioOutputStartup = .requested
         XCTAssertThrowsError(try NativeRuntimeCodec.validate(exited, saved: saved))
+    }
+
+    func testAudioReplacementWarningRequiresTrueAndStarted() throws {
+        let saved = NativeRuntimeSavedConfiguration(state: .missing, digest: nil)
+        let session = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
+            acceptedConfigurationDigest: nil, configurationMatch: .unknown,
+            ownedProcess: .init(token: UUID().uuidString, processID: 42), lastOwnedExit: nil, graphicsMode: nil)
+        var row = try XCTUnwrap(JSONSerialization.jsonObject(with: NativeRuntimeCodec.encode(session)) as? [String: Any])
+        func validate() throws {
+            let data = try JSONSerialization.data(withJSONObject: row)
+            let decoded = try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: data, limit: 8192)
+            try NativeRuntimeCodec.validate(decoded, saved: saved)
+        }
+        row["audioOutputReplacementFailed"] = true
+        XCTAssertThrowsError(try validate())
+        for startup in ["requested", "not-requested", "failed", "unknown"] {
+            row["audioOutputStartup"] = startup
+            XCTAssertThrowsError(try validate())
+        }
+        row["audioOutputStartup"] = "started"
+        try validate()
+        for invalid in [false, 1, "true"] as [Any] {
+            row["audioOutputReplacementFailed"] = invalid
+            XCTAssertThrowsError(try validate())
+        }
     }
 
     func testTheVMMsAudioFailureLinesBecomeANotice() throws {
@@ -128,7 +168,7 @@ final class HvfAudioNoticeTests: XCTestCase {
         let moved = "HDA CoreAudio output: sound now plays on the Mac's current default output (the Mac's default output changed)"
         for event in BvAgentEvent.parse(lines: [moved]) { session.handle(event) }
         XCTAssertEqual(session.audioNotice.text, "The Mac microphone didn’t start, so Windows recorded silence. Windows tries again the next time an app starts recording.")
-        let output = "HDA CoreAudio output: off for this run, the Mac's audio output did not start (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); Windows runs without sound, restart the VM to try again"
+        let output = "HDA CoreAudio output: off for this run, the Mac's audio output did not start (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); the VM will run without sound. Restart it to try again."
         for event in BvAgentEvent.parse(lines: [output]) { session.handle(event) }
         XCTAssertEqual(session.audioNotice.text, "Windows has no sound this time because the Mac’s audio output didn’t start. Restart the VM to try again.")
         session.resetObservedRuntimeState(clearEvents: true)

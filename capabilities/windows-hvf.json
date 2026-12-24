@@ -620,7 +620,7 @@
       "state": "PROVEN",
       "release_blocking": false,
       "statement": "Print the create3d/flush ratio at run end and document the health threshold.",
-      "measured": "present health create3d=0 flush=0 ratio=n/a healthy=false threshold=0.10; idle runs fail closed.",
+      "measured": "present health create3d=0 flush=0 ratio=n/a healthy=false threshold=0.10; zero means no legacy 3D flushes were counted, not that no frames were shown. Blob scanouts are outside this ratio.",
       "evidence_paths": [
         "docs/windows-arm/evidence/async-scanout-present-20260726.md"
       ]

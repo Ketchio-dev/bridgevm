@@ -26,7 +26,7 @@ COMMAND_KEY_MODES = ("mac", "windows")
 STARTUP_RESOLUTIONS = ("auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200",
                        "2560x1440", "2560x1600")
 TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
-           "set-auto-start": "--auto-start", "set-retina": "--retina"}
+           "set-auto-start": "--auto-start", "set-retina": "--retina", "set-hardware-cursor": "--hardware-cursor"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
                            "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution",
                            "set-command-key", *TOGGLES)
@@ -172,6 +172,9 @@ class Guest:
 
     def current(self, *, after_reply=False):
         identity, session = owned_session(self.options, timeout=self.remaining())
+        # Advanced Controls can change the live files without changing the saved registration.
+        if session.get("standardAutomationPaths") is False:
+            raise ControlError("This run uses custom paths. Use the VM window or start with the saved paths for automation.")
         if self.options.command == "controls":
             if (session.get("pendingStart") or not guest_ready(session, require_service=True)
                     or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
@@ -294,6 +297,12 @@ class Guest:
         continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT ", "CARET "))
         controls = command.startswith("PING BVCONTROLS1 ")
         legacy_pong = b"BVAGENT " + command.encode() + b" -> PONG" if controls else None
+        # The VMM does not ask Windows for a mode it cannot advertise.
+        refusal = None
+        if command.startswith("DISPLAYMODE "):
+            size = command.removeprefix("DISPLAYMODE ").replace(" ", "x")
+            line = f"live input rejected: kind=resize {size} (no-gpu/out-of-range)"
+            refusal = re.compile(rb"^" + re.escape(line.encode()) + rb"\r?\n", re.M)
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
@@ -302,6 +311,10 @@ class Guest:
             result += chunk
             if chunk and (pixel_input or continuation or controls or command.startswith("STARTAPP ")):
                 check_guest_restart(result)
+            if chunk and refusal and refusal.search(result):
+                self.check(after_reply=True)
+                raise ControlError("BridgeVM rejected this display size. Check the guest display driver and size, "
+                                   "or save a startup resolution while Windows is shut down.")
             if chunk and controls and legacy_pong in result.splitlines():
                 raise ControlError("Update BridgeVM and Guest Tools to list buttons.")
             match = start.search(result)
@@ -776,6 +789,9 @@ def parser():
         description = None
         if name in ("pause", "resume", "suspend"):
             description = f"Request {name.capitalize()} for a VM this app started."
+        if name == "set-hardware-cursor":
+            description = ("Save Use Mac pointer for Windows while shut down. Requires the VirtIO display driver. "
+                           "A driver change on a later 2D start takes effect after another Windows restart.")
         if name == "set-retina":
             description = ("Save experimental Retina resolution for a shut-down Windows VM with the signed 2D driver "
                            "and 3D off. Once enabled, turning it off overrides custom scaling on resize.")
@@ -783,7 +799,7 @@ def parser():
                                       description=description)
         if name not in NO_VM:
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
-        if name == "set-retina":
+        if name in ("set-retina", "set-hardware-cursor"):
             command.allow_abbrev = False
         if name in TOGGLES:
             command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)

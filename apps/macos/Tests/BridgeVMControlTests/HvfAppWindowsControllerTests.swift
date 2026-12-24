@@ -18,6 +18,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         var activations = 0
         var becomesKey = true // false: BridgeVM is not the active app
         var updates = 0
+        var answers = 0
         let act: @MainActor (HvfAppWindowAction) -> Void
         init(window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: FakeWindow?,
              act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
@@ -28,7 +29,7 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
         func orderFront() {}
-        func windowsAnswered() {}
+        func windowsAnswered() { answers += 1 }
         func activate() -> Bool { activations += 1; return becomesKey }
         func close() { closed = true }
     }
@@ -1010,6 +1011,90 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.log("BVAGENT WINCHANGED at=3 move=42,10,0,1440,875\n") // only moved
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(rig.lists.count, lists, "a move alone asks for no list")
+    }
+
+    func testRetinaChangeDropsOnlyMovesHeldInTheOldDesktopPixels() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 50, 400, 300, "Editor"), ("43", 700, 0, 300, 400, "Notes")], foreground: "42")
+        let editor = try XCTUnwrap(rig.factory.window("42")), notes = try XCTUnwrap(rig.factory.window("43"))
+        rig.session.sendText("abc")
+        let text = try XCTUnwrap(rig.agent.last)
+        XCTAssertTrue(text.hasPrefix("TEXTINPUT "))
+        editor.act(.moved(editor.frame.offsetBy(dx: 20, dy: -10)))
+        notes.act(.becameKey)
+        XCTAssertTrue(rig.session.sendKey("enter"))
+        notes.act(.moved(notes.frame.offsetBy(dx: 10, dy: -10)))
+        XCTAssertEqual(rig.agent.last, text, "Window actions and key wait for the text receipt")
+
+        rig.session.config.virtioGpu2d = true
+        rig.session.config.retinaResolution = true
+        rig.session.displayResizeSettingChanged()
+        XCTAssertEqual(rig.input.last, "RESIZE 2880x1750@200")
+        try rig.answer([("42", 200, 100, 800, 600, "Editor"), ("43", 1400, 0, 600, 800, "Notes")])
+        editor.act(.moved(editor.frame.offsetBy(dx: 20, dy: -10)))
+        let desktop = rig.controller.desktop
+        rig.controller.useDesktop(desktop) // reasserting the screen or changing just its origin keeps the new move
+        rig.controller.useDesktop(.init(visibleFrame: desktop.visibleFrame.offsetBy(dx: -1440, dy: 0),
+                                       backingScale: 2, retina: true))
+        XCTAssertEqual(rig.session.inputDriver.router.count, 2)
+        XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINBOUNDS ") })
+        let sent = rig.agent.count
+        try rig.inserted(text, text: "abc")
+        let key = try XCTUnwrap(rig.agent.last)
+        XCTAssertTrue(key.hasPrefix("KEYINPUT "))
+        XCTAssertEqual(Array(rig.agent.dropFirst(sent)), ["WINFOCUS 43", key])
+        try rig.inserted(key, event: .key("enter"))
+        XCTAssertEqual(rig.agent.filter { $0.hasPrefix("WINBOUNDS ") }, ["WINBOUNDS 42 240 120 800 600"])
+        XCTAssertEqual(rig.session.inputDriver.router.count, 0)
+    }
+
+    func testPixelMappingChangeAtTheSameGuestSizeDropsOnlyTheOldMove() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        rig.session.config.virtioGpu2d = true
+        rig.session.config.retinaResolution = true
+        let screen = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+        rig.controller.useDesktop(.init(visibleFrame: screen, backingScale: 1, retina: true))
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 100, 400, 300, "Editor")])
+        let editor = try XCTUnwrap(rig.factory.window("42"))
+        rig.session.sendText("abc")
+        let text = try XCTUnwrap(rig.agent.last)
+        editor.act(.moved(editor.frame.offsetBy(dx: 20, dy: 0)))
+        let small = CGRect(x: 0, y: 0, width: 800, height: 500)
+        rig.controller.useDesktop(.init(visibleFrame: small, backingScale: 2, retina: true))
+        XCTAssertEqual(rig.input.suffix(2), ["RESIZE 1600x1000@100", "RESIZE 1600x1000@200"])
+        try rig.answer([("42", 200, 200, 800, 600, "Editor")])
+        try rig.inserted(text, text: "abc")
+        XCTAssertEqual(rig.agent.filter { $0.hasPrefix("WINBOUNDS ") }, [])
+        editor.act(.moved(editor.frame.offsetBy(dx: 20, dy: 0)))
+        XCTAssertEqual(rig.agent.last, "WINBOUNDS 42 240 200 800 600")
+    }
+
+    func testSmallerDesktopDropsAnUnsentMoveButNotOneAlreadySent() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        try rig.readyOrderedInput()
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 100, 640, 480, "Editor")])
+        let editor = try XCTUnwrap(rig.factory.window("42"))
+        editor.act(.moved(editor.frame.offsetBy(dx: 10, dy: 0)))
+        let sent = "WINBOUNDS 42 110 100 640 480"
+        XCTAssertEqual(rig.agent.last, sent)
+        rig.session.sendText("abc")
+        let text = try XCTUnwrap(rig.agent.last)
+        editor.act(.moved(editor.frame.offsetBy(dx: 700, dy: 0))) // x=800 fits only the old desktop
+        rig.controller.useDesktop(.init(visibleFrame: CGRect(x: 80, y: 0, width: 1360, height: 875),
+                                       backingScale: 2, retina: nil))
+        XCTAssertEqual(rig.input.last, "RESIZE 1360x875")
+        try rig.inserted(text, text: "abc")
+        XCTAssertEqual(rig.agent.filter { $0.hasPrefix("WINBOUNDS ") }, [sent])
+        try rig.log("BVAGENT \(sent) -> OK WINBOUNDS\n")
+        XCTAssertEqual(editor.answers, 1, "Windows still answers the earlier move")
     }
 
     /// Found by review: a move the Mac makes back to where Windows last listed the window still goes (the list is stale

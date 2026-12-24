@@ -24,6 +24,16 @@ The defaults are two virtual CPUs, 3072 MiB of RAM and NAT networking. For a
 larger offline guest, append `--cpus 4 --memory-mib 4096 --no-network` to the
 launcher command. `--no-network` omits the virtual network adapter entirely.
 
+**Experimental audio output** is off by default. Add `--audio-output` at launch to
+request playback through the Mac’s default sound output, with or without a
+viewer. Closing the viewer doesn’t turn off sound. The launcher doesn’t
+enable a microphone or save audio to a file.
+
+Linux needs an Intel HDA driver (`snd-hda-intel`) and must route sound to the
+virtual HDA device. The probe accepts 48 kHz, 16-bit stereo PCM. If the Mac
+output doesn’t open, Linux keeps running. Check the `HDA CoreAudio output:`
+startup line in the private `run.log`; it doesn’t confirm playback.
+
 `--cpus` accepts 1–123 (the probe’s interrupt controller limit). `--memory-mib`
 accepts 128–261376 (the probe minimum up to the start of PCIe configuration
 space). These are configuration limits, not a guarantee that the Mac can supply

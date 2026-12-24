@@ -311,7 +311,7 @@ class NativeCommandTests(unittest.TestCase):
             run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
 
     def test_toggle_selection_is_explicit_and_never_replayed(self):
-        for name in ("network", "durable-disk-writes", "auto-start", "retina"):
+        for name in ("network", "durable-disk-writes", "auto-start", "retina", "hardware-cursor"):
             args = ["set-" + name, "개발-vm", "--" + name, "off", "--json"]
             with self.subTest(name=name), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
@@ -1358,6 +1358,27 @@ class GuestTests(unittest.TestCase):
                 code, output = guest.run(command)
             self.assertEqual(code, 0)
             self.assertEqual(output.count("x" * 1022), 4096)
+
+    def test_resize_reports_a_matching_host_refusal_without_waiting_for_windows(self):
+        refusal = b"live input rejected: kind=resize 1440x900 (no-gpu/out-of-range)"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "run.log"
+            guest = vmctl.Guest.__new__(vmctl.Guest)
+            guest.options = SimpleNamespace(command="resize", value="1440x900", timeout=1)
+            guest.identity = ("app", "run", os.getpid())
+            with path.open("w+b", buffering=0) as log, patch.object(guest, "check") as check:
+                log.write(b"| " + refusal + b"\n" + refusal.replace(b"1440", b"1280") + b"\n" + refusal)
+                log.seek(0)
+                # Not a record until the newline arrives. There will be no DISPLAYMODE reply.
+                def finish(_):
+                    self.assertEqual(sleep.call_count, 1, "waited for Windows")
+                    with path.open("ab") as output:
+                        output.write(b"\r\n")
+                with patch.object(vmctl.time, "sleep", side_effect=finish) as sleep:
+                    with self.assertRaisesRegex(vmctl.ControlError, "display driver"):
+                        guest.reply(log, path, "DISPLAYMODE 1440 900")
+                sleep.assert_called_once()
+                check.assert_called_once_with(after_reply=True)
 
     def test_resize_updates_the_vmm_then_waits_for_its_guest_mode_reply(self):
         # The probe prints each guest line after `| ` (guest_text.rs guest_lines); an older one bare.

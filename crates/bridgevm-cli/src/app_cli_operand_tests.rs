@@ -168,6 +168,29 @@ fn auto_start_is_an_explicit_preference_not_a_start_request() {
 }
 
 #[test]
+fn hardware_cursor_requires_one_toggle_and_forwards_only_the_requested_choice() {
+    let verb = ["bridgevm", "app", "set-hardware-cursor"];
+    let flag = "--hardware-cursor";
+    for choice in ["on", "off"] {
+        let options = ["개발-vm", flag, choice, "--library", "/VMs", "--json"];
+        let args = [&verb[..], &options].concat();
+        let expected = [&["--cli", "set-hardware-cursor"][..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &[flag, "on", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec![flag, "auto"],
+        vec![flag, "off", "--hardware-cursor=on"],
+        vec![flag, "on", "--retina", "off"],
+        vec![flag, "off", "--command-key", "mac"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn retina_requires_one_explicit_toggle_for_one_vm() {
     let verb = ["bridgevm", "app", "set-retina"];
     for choice in ["on", "off"] {

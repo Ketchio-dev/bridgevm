@@ -50,7 +50,8 @@ final class NativeCLISetCommandKeyTests: XCTestCase {
             let request = NativeRuntimeSettingsRequest(schema: schema, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: UUID().uuidString, vmID: saved.slug, savedDigest: digest,
                 cpuCount: cpu, memoryMiB: nil, networkEnabled: nil, durableDiskWritesEnabled: nil,
-                startWithBridgeVM: nil, guestResolution: resolution, commandKeyMode: mode, retinaEnabled: nil)
+                startWithBridgeVM: nil, guestResolution: resolution, commandKeyMode: mode,
+                retinaEnabled: nil, hardwareCursorEnabled: nil)
             return try model.setPreference(request, context: .init(deadline: deadline), validateOwner: validate)
         }
         XCTAssertEqual(try send("mac"), .modelUnavailable)
@@ -113,7 +114,8 @@ final class NativeCLISetCommandKeyTests: XCTestCase {
                 library: library.identity, appInstanceID: UUID().uuidString, vmID: saved.slug,
                 savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: saved),
                 cpuCount: nil, memoryMiB: nil, networkEnabled: network, durableDiskWritesEnabled: nil,
-                startWithBridgeVM: nil, guestResolution: nil, commandKeyMode: mode, retinaEnabled: nil)
+                startWithBridgeVM: nil, guestResolution: nil, commandKeyMode: mode,
+                retinaEnabled: nil, hardwareCursorEnabled: nil)
             return try model.setPreference(request, context: .init(deadline: NativeRuntimeTransport.now + 2),
                                            validateOwner: library.validateCurrentIdentity)
         }
