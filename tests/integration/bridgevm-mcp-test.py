@@ -310,6 +310,53 @@ print(json.dumps(report))
             self.assertIn("changeId", meta)
             self.assertNotIn("frameId", meta)
 
+    async def test_frame_size_is_opt_in_and_returns_only_published_dimensions(self):
+        async with self.client("--vm", self.vm) as client:
+            default = {t.name for t in (await client.list_tools()).tools}
+            self.assertNotIn("bridgevm_frame_size", default)
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            self.assertNotIn("bridgevm_frame_size", {t.name for t in (await client.list_tools()).tools})
+            await self.call(client, "frame_size", vm=self.vm, error=True)
+
+        grant = ("--vm", self.vm, "--allow", "frame-info")
+        meta = dict(scope="last-published-2d-frame", width=2, height=1)
+        expected = dict(schema="bridgevm.vmctl.v1", command="frame-size", vm=self.vm, ok=True, exitCode=0, metadata=meta)
+        async with self.client(*grant) as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(set(tools), default | {"bridgevm_frame_size"})
+            tool = tools["bridgevm_frame_size"]
+            self.assertTrue(tool.annotations.read_only_hint)
+            self.assertEqual(set(tool.input_schema["properties"]), {"vm"})
+            await self.call(client, "frame_size", vm="other-vm", error=True)
+            await self.call(client, "frame_size", vm=self.vm, waitForChangeSince="a" * 32, error=True)
+            state = self.fixture.library / self.vm / "state"
+            original = json.loads(state.read_text())
+            await self.call(client, "frame_size", vm=self.vm, error=True)  # Older owner doesn't confirm paths.
+            state.write_text(json.dumps(dict(original, standardAutomationPaths=True)))
+            response = await client.call_tool("bridgevm_frame_size", {"vm": self.vm})
+            self.assertEqual(len(response.content), 1)
+            self.assertEqual(json.loads(response.content[0].text), expected)
+            self.assertEqual(response.structured_content, expected)
+            self.assertEqual(self.fixture.commands, [])
+            display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+            pixels = display.read_bytes()
+            display.unlink()
+            failed = await self.call(client, "frame_size", vm=self.vm, error=True)
+            self.assertNotIn("metadata", failed)
+            self.assertNotIn(str(display.parent), str(failed))
+            display.write_bytes(pixels)
+
+        async with self.client(*grant, "--allow", "screen", "--allow", "input") as client:
+            first = (await self.call(client, "screenshot", vm=self.vm))["metadata"]
+            self.assertEqual(await self.call(client, "frame_size", vm=self.vm), expected)
+            await self.call(client, "pointer_pixel", vm=self.vm, frameId=first["frameId"], action="click", x=0, y=0)
+            display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+            pixels = bytearray(display.read_bytes())
+            pixels[24], pixels[-4] = 4, 0
+            display.write_bytes(pixels)
+            changed = await self.call(client, "screenshot", vm=self.vm, waitForChangeSince=first["changeId"])
+            self.assertIs(changed["changed"], True)
+
     async def test_screen_only_captures_can_overlap_but_only_the_latest_grants_a_baseline(self):
         self.hold_inspect()
         root = self.fixture.bridgevm.parent

@@ -61,14 +61,13 @@ fn linux_tap_retry_after_rearm() {
         arm(&mut mem, DCI3_RING + TRB_SIZE, DCI3_RELEASE_BUFFER);
         if doorbell {
             ring_dci3_doorbell(&mut platform, &mut mem);
-        } else {
-            assert_eq!(next - press, POLL_INTERVAL, "press completed but retry stayed stalled");
-            input.tick(&mut platform, &mut mem, next, true);
-            assert_eq!(read_bytes(&mem, DCI3_RELEASE_BUFFER, 8), [0xaa; 8], "keep pacing");
-            let release = retry.next(input.followup(&platform), next).unwrap();
-            assert_eq!(release - next, POLL_INTERVAL);
-            input.tick(&mut platform, &mut mem, release, true);
         }
+        assert_eq!(next - press, POLL_INTERVAL, "press completed but retry stayed stalled");
+        input.tick(&mut platform, &mut mem, next, true);
+        assert_eq!(read_bytes(&mem, DCI3_RELEASE_BUFFER, 8), [0xaa; 8], "keep pacing");
+        let release = retry.next(input.followup(&platform), next).unwrap();
+        assert_eq!(release - next, POLL_INTERVAL);
+        input.tick(&mut platform, &mut mem, release, true);
         assert_eq!(read_bytes(&mem, DCI3_RELEASE_BUFFER, 8), [0; 8]);
         assert_success_dci3_transfer_event_for_trb(
             &mem, EVENT_RING + (event + 1) * TRB_SIZE, DCI3_RING + TRB_SIZE,
@@ -76,6 +75,23 @@ fn linux_tap_retry_after_rearm() {
         assert_eq!(platform.xhci_setup_input_report_stats().queued_actions, 1);
         assert_eq!(input.followup(&platform), None);
     }
+}
+
+#[test]
+fn every_exit_with_a_report_waiting_shares_one_wake() {
+    let (send, receive) = mpsc::sync_channel(1);
+    let mut wake = InputControlWake::new();
+    wake.followup = Some(send);
+    // A boot key the guest never reads: no control file, no queued command.
+    wake.schedule_followup(Some((0, 0, 2)));
+    let due = receive.try_recv().expect("a waiting report asks for a wake");
+    wake.schedule_followup(Some((0, 0, 2)));
+    assert!(receive.try_recv().is_err(), "one wake covers later exits");
+    std::thread::sleep(due.saturating_duration_since(Instant::now()) + Duration::from_millis(1));
+    wake.schedule_followup(Some((0, 0, 1)));
+    assert!(receive.try_recv().is_ok(), "the next report asks again");
+    wake.schedule_followup(None);
+    assert!(receive.try_recv().is_err());
 }
 
 #[test]

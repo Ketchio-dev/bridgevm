@@ -331,3 +331,40 @@ fn xhci_setup_input_trigger_retries_after_hcrst_clears_queued_but_unemitted_repo
         checkpoints.join(",")
     );
 }
+
+#[test]
+fn xhci_setup_input_trigger_paces_the_release_from_its_own_time() {
+    let (mut platform, mut mem) = new_platform_and_ram();
+    program_xhci_bar0(&mut platform, &mut mem);
+    configure_dci3_interrupt_in_over_bar0(&mut platform, &mut mem);
+    for index in 0..2 {
+        write_dci3_normal_trb(
+            &mut mem,
+            DCI3_RING + TRB_SIZE * index,
+            DCI3_KEY_BUFFER + 0x20 * index,
+        );
+    }
+    let interval = Duration::from_millis(30);
+    platform.set_xhci_report_interval(interval);
+    let base = Instant::now();
+    platform.set_host_now(base); // the last exit, before the guest ran for a while
+    let mut trigger = XhciSetupInputTrigger::from_env_value_with_custom_marker(
+        "setup-input",
+        "enter",
+        b"READY",
+    )
+    .unwrap();
+    emit_uart(&mut platform, b"READY");
+    let fired_at = base + interval;
+    assert!(trigger.maybe_fire_with_mem_and_ramfb_checkpoints_at(
+        &mut platform,
+        &mut mem,
+        fired_at,
+        |_platform, _label: &str, _mem| {},
+    ));
+    platform.set_host_now(fired_at);
+    assert!(!platform.drain_xhci_setup_input_reports(&mut mem));
+    platform.set_host_now(fired_at + interval);
+    assert!(platform.drain_xhci_setup_input_reports(&mut mem));
+    assert_eq!(platform.pending_keyboard_reports(), 0);
+}

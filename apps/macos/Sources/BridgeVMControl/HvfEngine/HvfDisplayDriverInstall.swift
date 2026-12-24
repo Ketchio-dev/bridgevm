@@ -453,6 +453,15 @@ enum HvfDisplayDriverFlag {
         return saveIfStopped(session, publish: publish)
     }
 
+    /// The user's own 3D choice in Settings replaces one still waiting here. The 2D driver flag keeps waiting.
+    static func drop3D(_ session: HvfEngineSession) {
+        guard let slug = session.config.libraryContext?.config.slug, var change = pending[slug],
+              change.use3D != nil else { return }
+        change.use3D = nil
+        pending[slug] = change.displayDriver ? change : nil
+        if !change.displayDriver { session.displayDriverFlagMessage = nil }
+    }
+
     /// Nil while the VM runs or once the change is in vm.json; otherwise why the save failed, which
     /// the session also keeps for the VM's view.
     @discardableResult
