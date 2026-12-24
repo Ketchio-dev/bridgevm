@@ -10,15 +10,11 @@ use std::sync::Arc;
 /// automation wake, never a guessed terminal event.
 pub(crate) fn cancel_stop_reason(
     watchdog_fired: &AtomicBool,
-    stall_kill_fired: Option<&Arc<AtomicBool>>,
     host_diagnostic_stop_fired: Option<&Arc<AtomicBool>>,
     host_term_requested: &AtomicBool,
 ) -> Option<&'static str> {
     if watchdog_fired.load(Ordering::SeqCst) {
         return Some("watchdog (CANCELED)");
-    }
-    if stall_kill_fired.is_some_and(|fired| fired.load(Ordering::SeqCst)) {
-        return Some("boot-progress stall (kill mode)");
     }
     if host_diagnostic_stop_fired.is_some_and(|fired| fired.load(Ordering::SeqCst)) {
         return Some("host diagnostic stop requested");

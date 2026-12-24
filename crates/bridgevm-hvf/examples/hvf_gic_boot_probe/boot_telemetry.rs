@@ -197,47 +197,33 @@ impl BootTimer {
         exit: u64,
         cpu0_pc: u64,
     ) {
-        match boot_timer_display_summary(gpu, ramfb, mem) {
-            Ok((source, summary)) => {
-                let desktop_match =
-                    self.expected_desktop_checksum == Some(summary.checksum64);
-                if desktop_match && !self.desktop_reached {
-                    self.desktop_reached = true;
-                    println!(
-                        "BOOT_TIMER milestone name=desktop source={} elapsed_ms={} exit={} checksum64={:#018x}",
-                        source,
-                        elapsed.as_millis(),
-                        exit,
-                        summary.checksum64
-                    );
-                }
+        let at = format!("elapsed_ms={} exit={exit}", elapsed.as_millis());
+        let Some(ramfb_dump::Frame { source, snapshot }) = ramfb_dump::capture(gpu, ramfb, mem)
+        else {
+            println!("BOOT_TIMER ramfb source=none state=inactive {at} pc={cpu0_pc:#x}");
+            return;
+        };
+        let summary = match snapshot {
+            Ok(snapshot) => snapshot.summary,
+            Err(error) => {
                 println!(
-                    "BOOT_TIMER ramfb source={} state=captured elapsed_ms={} exit={} pc={:#x} checksum64={:#018x} nonzero_pixels={} unique_colors={} desktop_match={}",
-                    source,
-                    elapsed.as_millis(),
-                    exit,
-                    cpu0_pc,
-                    summary.checksum64,
-                    summary.nonzero_pixels,
-                    summary.unique_colors,
-                    desktop_match
+                    "BOOT_TIMER ramfb source={source} state=unavailable {at} pc={cpu0_pc:#x} error={error}"
                 );
+                return;
             }
-            Err(BootTimerDisplayState::Inactive) => println!(
-                "BOOT_TIMER ramfb source=none state=inactive elapsed_ms={} exit={} pc={:#x}",
-                elapsed.as_millis(),
-                exit,
-                cpu0_pc
-            ),
-            Err(BootTimerDisplayState::Unavailable { source, error }) => println!(
-                "BOOT_TIMER ramfb source={} state=unavailable elapsed_ms={} exit={} pc={:#x} error={:?}",
-                source,
-                elapsed.as_millis(),
-                exit,
-                cpu0_pc,
-                error
-            ),
+        };
+        let checksum = summary.checksum64;
+        let desktop_match = self.expected_desktop_checksum == Some(checksum);
+        if desktop_match && !self.desktop_reached {
+            self.desktop_reached = true;
+            println!(
+                "BOOT_TIMER milestone name=desktop source={source} {at} checksum64={checksum:#018x}"
+            );
         }
+        println!(
+            "BOOT_TIMER ramfb source={source} state=captured {at} pc={cpu0_pc:#x} checksum64={checksum:#018x} nonzero_pixels={} unique_colors={} desktop_match={desktop_match}",
+            summary.nonzero_pixels, summary.unique_colors
+        );
     }
     pub(crate) fn elapsed(&self) -> Duration {
         self.start.elapsed()
@@ -298,14 +284,6 @@ impl BootTimerSerialMilestone {
     }
 }
 
-pub(crate) enum BootTimerDisplayState {
-    Inactive,
-    Unavailable {
-        source: &'static str,
-        error: RamfbSnapshotError,
-    },
-}
-
 pub(crate) fn boot_timer_default_milestones() -> Vec<BootTimerSerialMilestone> {
     [
         ("edk2-bds", b"BdsDxe: starting" as &[u8]),
@@ -320,38 +298,6 @@ pub(crate) fn boot_timer_default_milestones() -> Vec<BootTimerSerialMilestone> {
     .into_iter()
     .map(|(name, needle)| BootTimerSerialMilestone::new(name, needle))
     .collect()
-}
-
-pub(crate) fn boot_timer_display_summary(
-    gpu: Option<VirtioGpuScanout<'_>>,
-    ramfb: Option<RamfbConfig>,
-    mem: &dyn GuestMemoryMut,
-) -> Result<(&'static str, RamfbSnapshotSummary), BootTimerDisplayState> {
-    if let Some(scanout) = gpu {
-        let config = RamfbConfig {
-            addr: 1,
-            fourcc: scanout.fourcc,
-            flags: 0,
-            width: scanout.width,
-            height: scanout.height,
-            stride: scanout.stride,
-        };
-        return RamfbSnapshot::summarize_xrgb8888_bytes(config, scanout.bytes)
-            .map(|summary| ("virtio-gpu", summary))
-            .map_err(|error| BootTimerDisplayState::Unavailable {
-                source: "virtio-gpu",
-                error,
-            });
-    }
-    let Some(config) = ramfb else {
-        return Err(BootTimerDisplayState::Inactive);
-    };
-    RamfbSnapshot::read_from(mem, config)
-        .map(|snapshot| ("ramfb", snapshot.summary))
-        .map_err(|error| BootTimerDisplayState::Unavailable {
-            source: "ramfb",
-            error,
-        })
 }
 
 pub(crate) fn print_boot_timer_vcpu_rate(cpu: u64, exits: u64, elapsed: Duration) {

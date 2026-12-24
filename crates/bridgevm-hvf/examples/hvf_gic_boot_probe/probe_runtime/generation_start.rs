@@ -1,14 +1,10 @@
 //! Start one guest boot against the VM and services borrowed from the probe.
 //! The secondaries and watchdog start first, vCPU0's wakes last.
 
-#[path = "service_wake_interval.rs"]
-mod service_wake_interval;
-
 use super::{
-    input_control_wake, preload_uart, BootAutomation, BootGeneration, Probe,
+    input_control_wake, BootAutomation, BootGeneration, Probe,
 };
 use crate::*;
-use service_wake_interval::service_wake_interval;
 
 impl BootGeneration {
     pub(super) unsafe fn start(probe: &mut Probe<'_>) -> Self {
@@ -39,7 +35,6 @@ impl BootGeneration {
                 Arc::clone(&watchdog_fired),
             );
         }
-        preload_uart(probe.platform);
         let automation = BootAutomation::start(probe, pointer_deadline_wake);
         Self {
             secondary_vcpus,
@@ -93,11 +88,13 @@ impl BootAutomation {
         // block's platform mutex on every CPU0 exit. ensure_started is
         // idempotent, so re-entering here after a guest reboot is fine.
         // The agent service ticks on its own thread and needs none.
-        if let Some(interval) = service_wake_interval(
-            &boot_timer,
-            live_display_exporter.enabled(),
-            services.kd_serial_bridge.is_some(),
-        ) {
+        // A guest halted at a KD breakpoint makes no exits, so the bridge needs
+        // a wake to keep its bytes moving.
+        let interval = boot_timer
+            .service_wake_interval()
+            .or_else(|| live_display_exporter.enabled().then_some(Duration::from_millis(250)))
+            .or_else(|| services.kd_serial_bridge.is_some().then_some(Duration::from_millis(2)));
+        if let Some(interval) = interval {
             services.agent_service_wake.ensure_started(vcpu, interval);
         }
         let agent_console = agent_harness.map(|harness| {

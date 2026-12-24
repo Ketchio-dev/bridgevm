@@ -98,7 +98,7 @@ fn holder(fields: &BTreeMap<String, u64>, holder: Holder) -> [u64; 4] {
 fn a_hold_no_tick_found_costs_no_write() {
     let (holds, platform) = (PlatformHolds::new(), nvme_platform());
     for site in [
-        HoldSite::UartPreload,
+        HoldSite::Display,
         HoldSite::PreRun,
         HoldSite::Mmio(NVME_BAR),
         HoldSite::Automation,
@@ -172,7 +172,7 @@ fn an_mmio_exit_is_charged_to_nvme_the_tpm_or_another_device_by_its_target() {
     // Before firmware maps NVMe's BAR, its future address is no NVMe exit.
     let unmapped = Mutex::new(VirtPlatform::new(VirtFdtConfig::default()));
     hold_found(&holds, &unmapped, HoldSite::Mmio(NVME_BAR), 1);
-    hold_found(&holds, &platform, HoldSite::UartPreload, 1);
+    hold_found(&holds, &platform, HoldSite::Display, 1);
     {
         let _held = holds.try_lock(&platform, HoldSite::Display).unwrap();
         holds.note_busy();

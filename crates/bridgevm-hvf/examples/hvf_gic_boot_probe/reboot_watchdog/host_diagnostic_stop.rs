@@ -4,7 +4,6 @@
 //! guest input or touch a device, and it is useful only after a gate has
 //! already failed and needs the stopped-vCPU diagnostics before cleanup.
 
-use super::boot_progress::{BootProgressWatchdog, PROGRESS_SAMPLE_INTERVAL};
 use crate::{hv_vcpus_exit, HvVcpuT};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,7 +43,7 @@ fn configured_path(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
 
 pub(crate) fn start_host_diagnostic_stop_watcher(
     vcpu: HvVcpuT,
-    run: Arc<BootProgressWatchdog>,
+    running: Arc<AtomicBool>,
 ) -> Option<Arc<AtomicBool>> {
     let request_path = configured_path(std::env::var_os(
         "BRIDGEVM_HOST_DIAGNOSTIC_STOP_REQUEST",
@@ -57,9 +56,9 @@ pub(crate) fn start_host_diagnostic_stop_watcher(
     };
     let fired = Arc::clone(&stop.fired);
     std::thread::spawn(move || {
-        while run.is_armed() {
-            std::thread::sleep(PROGRESS_SAMPLE_INTERVAL);
-            if !run.is_armed() || stop.fire_if_requested() {
+        while running.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if !running.load(Ordering::SeqCst) || stop.fire_if_requested() {
                 return;
             }
         }

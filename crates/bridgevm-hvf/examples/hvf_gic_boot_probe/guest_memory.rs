@@ -23,35 +23,6 @@ pub(crate) fn vcpu_nvme_io_worker(index: u64, ram: usize, len: usize) -> NvmeIoW
     })
 }
 
-/// `BRIDGEVM_TRACE_VENUS_START=1`: flag EC=0x24 exits whose syndrome has
-/// ISV=0 (no valid instruction syndrome — stp/ldp, DC ZVA, NEON, atomics).
-/// SRT/size are meaningless for these exits. Record whether the run loop
-/// recognized a write to a reset GPU's empty shared-memory aperture.
-pub(crate) fn trace_isv0_data_abort(esr: u64, pc: u64, ipa: u64, ignored: bool) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let enabled = *ENABLED.get_or_init(|| {
-        std::env::var("BRIDGEVM_TRACE_VENUS_START")
-            .ok()
-            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
-    });
-    if !enabled || (esr >> 24) & 1 == 1 {
-        return;
-    }
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-    if n <= 16 || n % 65536 == 0 {
-        let outcome = if ignored {
-            "reset GPU BAR2 write ignored"
-        } else {
-            "MMIO emulation refused"
-        };
-        println!(
-            "venus-start: ISV=0 data abort n={n} pc={pc:#x} ipa={ipa:#x} esr={esr:#x} ({outcome})"
-        );
-    }
-}
-
 /// Retire a known store to a reset GPU aperture. The caller owns this vCPU
 /// and it is stopped at the faulting instruction.
 pub(crate) fn ignore_reset_gpu_bar2_store(
@@ -239,67 +210,35 @@ pub(crate) fn refresh_on_ecam_write(platform: &VirtPlatform, ipa: u64, is_write:
 
 impl GuestMemoryMut for MappedRam {
     fn write_bytes(&mut self, gpa: u64, data: &[u8]) -> bool {
-        let Some(off) = gpa
-            .checked_sub(self.base)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
+        let Some(dst) = self.host_ptr(gpa, data.len()) else {
             return false;
         };
-        let Some(end) = off.checked_add(data.len()) else {
-            return false;
-        };
-        if end > self.len {
-            return false;
-        }
-        // SAFETY: Category 10/11 - `off..end` was checked to stay inside the
-        // live HVF RAM mapping, so `ptr.add(off)` is in-bounds for `data.len()`.
-        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(off), data.len()) };
+        // SAFETY: Category 10/11 - host_ptr checked the range against the live mapping.
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len()) };
         true
     }
     fn read_bytes(&self, gpa: u64, len: usize) -> Option<Vec<u8>> {
-        let off = gpa
-            .checked_sub(self.base)
-            .and_then(|value| usize::try_from(value).ok())?;
-        let end = off.checked_add(len)?;
-        if end > self.len {
-            return None;
-        }
-        let mut v = vec![0u8; len];
-        // SAFETY: Category 10/11 - `off..end` was checked to stay inside the
-        // live HVF RAM mapping, so copying `len` bytes from `ptr.add(off)` is in-bounds.
-        unsafe { std::ptr::copy_nonoverlapping(self.ptr.add(off), v.as_mut_ptr(), len) };
-        Some(v)
+        // Checked before the allocation: the guest picks `len`.
+        self.host_ptr(gpa, len)?;
+        let mut bytes = vec![0u8; len];
+        self.read_into(gpa, &mut bytes).then_some(bytes)
     }
     fn read_into(&self, gpa: u64, dst: &mut [u8]) -> bool {
-        let Some(off) = gpa
-            .checked_sub(self.base)
-            .and_then(|value| usize::try_from(value).ok())
-        else {
+        let Some(src) = self.host_ptr(gpa, dst.len()) else {
             return false;
         };
-        let Some(end) = off.checked_add(dst.len()) else {
-            return false;
-        };
-        if end > self.len {
-            return false;
-        }
-        // SAFETY: Category 10/11 - `off..end` was checked to stay inside the
-        // live HVF RAM mapping, so copying `dst.len()` bytes from `ptr.add(off)`
-        // is in-bounds.
-        unsafe { std::ptr::copy_nonoverlapping(self.ptr.add(off), dst.as_mut_ptr(), dst.len()) };
+        // SAFETY: Category 10/11 - host_ptr checked the range against the live mapping.
+        unsafe { std::ptr::copy_nonoverlapping(src, dst.as_mut_ptr(), dst.len()) };
         true
     }
     fn host_ptr(&self, gpa: u64, len: usize) -> Option<*mut u8> {
-        let off = gpa
-            .checked_sub(self.base)
-            .and_then(|value| usize::try_from(value).ok())?;
-        let end = off.checked_add(len)?;
-        if end > self.len {
+        let off = usize::try_from(gpa.checked_sub(self.base)?).ok()?;
+        if off.checked_add(len)? > self.len {
             return None;
         }
-        // SAFETY: Category 10/11 - `off..end` was checked to stay inside the
-        // fixed live HVF RAM mapping. The returned pointer is valid for the
-        // guest RAM mapping lifetime; virglrenderer drops it on resource unref.
+        // SAFETY: Category 10/11 - `off..off + len` lies inside the fixed live
+        // HVF RAM mapping. The pointer is valid for that mapping's lifetime;
+        // virglrenderer drops it on resource unref.
         Some(unsafe { self.ptr.add(off) })
     }
 }

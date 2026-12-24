@@ -1,8 +1,6 @@
 //! vCPU0's run loop and exit dispatch for one boot. An exit either stops
 //! the boot, goes straight back to HVF or passes through automation.
 
-#[path = "automation_stop.rs"]
-mod automation_stop;
 #[path = "automation_tick.rs"]
 mod automation_tick;
 #[cfg(test)]
@@ -10,8 +8,6 @@ mod automation_tick;
 mod automation_tick_tests;
 #[path = "cpu0_mmio.rs"]
 mod cpu0_mmio;
-#[path = "input_prepare.rs"]
-mod input_prepare;
 
 use super::{psci_stop_reason, BootGeneration, Probe, ProbeServices};
 use crate::*;
@@ -285,7 +281,7 @@ impl BootGeneration {
                 return Err(r.to_string());
             }
         };
-        self.exits = probe.supervision.boot_progress.count_exit(self.exits);
+        self.exits += 1;
         if let Some((reason, reset)) = self
             .secondary_vcpus
             .as_ref()
@@ -305,9 +301,6 @@ impl BootGeneration {
     fn wake_cancels(&mut self, services: &ProbeServices, reason: u32) -> (bool, bool) {
         let watchdog_fired = &self.watchdog_fired;
         let automation = &self.automation;
-        let sample_tick_canceled = automation
-            .ramfb_sample_loop
-            .canceled_by_sample_tick(reason, watchdog_fired);
         let setup_input_wake_canceled = automation
             .setup_input_host_wake
             .canceled_by_host_wake(reason, watchdog_fired);
@@ -319,8 +312,7 @@ impl BootGeneration {
         let vblank_wake_canceled = services
             .gpu_vblank_wake
             .canceled_by_vblank_wake(reason, watchdog_fired);
-        let automation_tick_canceled = sample_tick_canceled
-            || setup_input_wake_canceled
+        let automation_tick_canceled = setup_input_wake_canceled
             || service_wake_canceled
             || vblank_wake_canceled;
         (automation_tick_canceled, input_wake)
@@ -499,7 +491,7 @@ impl BootGeneration {
         let mut host_pause = None;
         let automation_stop_reason = if self.automation.gate.should_check(
             automation_tick_canceled
-                || self.automation.ramfb_sample_loop.checkpoint_due_at(tick)
+                || self.automation.ramfb_sample_loop.due(tick)
                 || self.automation.live_display_exporter.due(tick)
                 || probe.services.live_input.poll_due(tick),
         ) {

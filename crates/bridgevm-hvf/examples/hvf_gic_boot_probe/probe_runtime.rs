@@ -148,7 +148,7 @@ unsafe fn run_vm(
     // vCPU0's NVMe transfer thread; dropped, and joined, before the RAM backing.
     let mut nvme_io_worker = vcpu_nvme_io_worker(0, ram as usize, ram_size);
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
-    let supervision = BootSupervision::start(vcpu, config.watchdog_enabled);
+    let supervision = BootSupervision::start(vcpu);
     reset_vcpu_for_boot(vcpu);
     crate::suspend::remove_unfinished();
     let resume = if crate::suspend::resuming() {
@@ -210,32 +210,26 @@ struct Vm {
     resume: Option<crate::suspend::Resume>,
 }
 
-/// The run's boot-progress watchdog and host stop watchers (reboot_watchdog).
+/// The run's reboot policy and host stop watchers (reboot_watchdog).
 struct BootSupervision {
-    stall_kill_fired: Option<Arc<AtomicBool>>,
     reboot_plan: RebootPlan,
     watchdog_generation: Arc<AtomicU64>,
-    boot_progress: Arc<BootProgressWatchdog>,
+    /// Cleared at the terminal stop; the host stop watchers end with it.
+    running: Arc<AtomicBool>,
     diagnostic_stop_fired: Option<Arc<AtomicBool>>,
 }
 
 impl BootSupervision {
-    fn start(vcpu: HvVcpuT, watchdog_enabled: bool) -> Self {
-        // Read in the run loop: waking the vCPU is not the same as stopping it.
-        let boot_progress_kill = boot_progress_kill_for(vcpu);
-        let stall_kill_fired = boot_progress_kill
-            .as_ref()
-            .map(|kill| Arc::clone(&kill.fired));
-        let (reboot_plan, watchdog_generation, boot_progress) =
-            setup_boot_supervision(watchdog_enabled, boot_progress_kill);
-        let diagnostic_stop_fired =
-            start_host_diagnostic_stop_watcher(vcpu, Arc::clone(&boot_progress));
-        start_host_term_watcher(vcpu, Arc::clone(&boot_progress));
+    fn start(vcpu: HvVcpuT) -> Self {
+        let reboot_plan = RebootPlan::from_env();
+        println!("PSCI SYSTEM_RESET max reboots: {}", reboot_plan.max_reboots);
+        let running = Arc::new(AtomicBool::new(true));
+        let diagnostic_stop_fired = start_host_diagnostic_stop_watcher(vcpu, Arc::clone(&running));
+        start_host_term_watcher(vcpu, Arc::clone(&running));
         Self {
-            stall_kill_fired,
             reboot_plan,
-            watchdog_generation,
-            boot_progress,
+            watchdog_generation: Arc::default(),
+            running,
             diagnostic_stop_fired,
         }
     }
@@ -245,18 +239,16 @@ impl BootSupervision {
     fn host_stop<'a>(&'a self, watchdog_fired: &'a AtomicBool) -> HostStop<'a> {
         HostStop {
             watchdog_fired,
-            stall_kill_fired: self.stall_kill_fired.as_ref(),
             diagnostic_stop_fired: self.diagnostic_stop_fired.as_ref(),
         }
     }
 }
 
-/// A host stop (TERM, a diagnostic stop, the watchdog or a stall kill) ends
+/// A host stop (TERM, a diagnostic stop or the watchdog) ends
 /// a pause and the run (cancel_stop.rs).
 #[derive(Clone, Copy)]
 struct HostStop<'a> {
     watchdog_fired: &'a AtomicBool,
-    stall_kill_fired: Option<&'a Arc<AtomicBool>>,
     diagnostic_stop_fired: Option<&'a Arc<AtomicBool>>,
 }
 
@@ -265,7 +257,6 @@ impl HostStop<'_> {
     fn reason(self) -> Option<&'static str> {
         cancel_stop_reason(
             self.watchdog_fired,
-            self.stall_kill_fired,
             self.diagnostic_stop_fired,
             &HOST_TERM_REQUESTED,
         )
@@ -361,16 +352,6 @@ struct Probe<'a> {
     gpu_queue: &'a GpuQueueThread,
     media_lease: &'a Mutex<RuntimeLease>,
     fatal_vcpu_run_error: &'a mut bool,
-}
-
-/// BRIDGEVM_UART_RX: serial input queued before the boot's first instruction.
-fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>) {
-    let mut platform_guard = lock_platform(platform, HoldSite::UartPreload);
-    let platform = &mut *platform_guard;
-    if let Ok(input) = std::env::var("BRIDGEVM_UART_RX") {
-        platform.push_uart_input(input.as_bytes());
-        println!("UART RX preloaded: {} bytes", input.len());
-    }
 }
 
 /// One guest boot: its secondary vCPUs, watchdog and automation, and what
@@ -553,7 +534,6 @@ unsafe fn run_boots(
                     let _hda_quiesced = hda_service_tick.quiesce();
                     let _gpu_quiesced = gpu_queue.quiesce();
                     reboot_count = next_reboot_count;
-                    supervision.boot_progress.record_reboot();
                     println!(
                         "PSCI SYSTEM_RESET: reboot {reboot_count}/{}",
                         supervision.reboot_plan.max_reboots
@@ -574,11 +554,9 @@ unsafe fn run_boots(
                     }
                 }
                 SystemResetDecision::Stop { reason } => {
-                    supervision.boot_progress.disarm();
                     stop_reason = reason;
                 }
                 SystemResetDecision::ExitForRecreate => {
-                    supervision.boot_progress.disarm();
                     probe_exit.exit_for_recreate = true;
                     stop_reason = format!(
                         "PSCI {PSCI_SYSTEM_RESET:#x} exiting for process recreation (exit {RESET_EXIT_CODE})"
@@ -588,7 +566,7 @@ unsafe fn run_boots(
         }
 
         // Terminal runs only; the export's stop record must precede the report footer.
-        supervision.boot_progress.disarm();
+        supervision.running.store(false, Ordering::SeqCst);
         #[cfg(feature = "venus")]
         drop(venus_work_wake);
         drop(ramfb_display);

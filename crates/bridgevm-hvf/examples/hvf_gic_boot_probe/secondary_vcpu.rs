@@ -359,7 +359,6 @@ impl SecondaryRunLoopContext<'_> {
                     self.platform,
                 )
                 .is_some();
-                trace_isv0_data_abort(esr, pc, ipa, ignored);
                 if ignored {
                     return Ok(Next::CheckExitCap);
                 }

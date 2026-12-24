@@ -15,12 +15,8 @@
 //!
 //! Optional installer ISO media (PCI boot media by default):
 //!   BRIDGEVM_INSTALLER_ISO=/path/to/windows.iso BRIDGEVM_INSTALLER_ISO_TRANSPORT=mmio ... # transport= legacy virtio-mmio slot 31 fallback
-//!   BRIDGEVM_UART_RX=' ' ...                          # preloaded serial input; _ON_CD_PROMPT injects after the cdboot prompt
-//!   BRIDGEVM_XHCI_BOOT_KEY_ON_CD_PROMPT=' ' ...        # queue xHCI HID Space after cdboot prompt
 //!   BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS='win+r,text:notepad,enter' BRIDGEVM_XHCI_SETUP_INPUT2_ACTIONS='text:g021keys' BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER='BdsDxe: starting Boot0003' ... # queue guarded setup input actions
 //!   BRIDGEVM_RAMFB_SAMPLE_MS=1000,5000,15000 ...       # symmetric elapsed RAMFB checkpoints for no-input/setup-input probes
-//!   BRIDGEVM_RAMFB_SAMPLE_UNTIL_COMPLETE=1 ...         # proof mode: observe UEFI shell but continue until RAMFB samples complete
-//!   BRIDGEVM_UART_RX_ON_SERIAL_MARKER=' ' BRIDGEVM_UART_RX_SERIAL_MARKER='BdsDxe: starting Boot0001' ...  # serial-marker-gated UART injection
 //!   BRIDGEVM_VIRTIO_CONSOLE=1 BRIDGEVM_VIRTIO_CONSOLE_TEST=1 BRIDGEVM_VIRTIO_CONSOLE_CMDS='whoami|ver' BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS=180000 ... # drive bvagent.ps1 over virtio-console
 //!   BRIDGEVM_HDA=1 BRIDGEVM_HDA_COREAUDIO=1 ...       # play guest HDA PCM on Mac speakers
 //!   BRIDGEVM_HDA=1 BRIDGEVM_HDA_CAPTURE_TEST_WAV=/path/to/s16le-48k-stereo.wav ... # guest microphone plays the WAV in a loop
@@ -63,7 +59,7 @@ use bridgevm_hvf::net_nat::NatStats;
 use bridgevm_hvf::platform_virt::{
     MmioOp, MmioOutcome, MmioPostDrain, VirtPlatform, VirtPlatformConfig,
 };
-use bridgevm_hvf::ramfb::{RamfbConfig, RamfbSnapshot, RamfbSnapshotError, RamfbSnapshotSummary};
+use bridgevm_hvf::ramfb::RamfbConfig;
 use bridgevm_hvf::stage1::{self, Stage1Context};
 use bridgevm_hvf::tpm_tis::{SwtpmUnixBackend, Tpm2Backend};
 use bridgevm_hvf::virtio_blk::{VirtioMmioBlockStats, INSTALLER_ISO_SLOT};
@@ -133,7 +129,7 @@ mod vcpu_latency;
 use agent_console::AgentConsoleHarness;
 use live_display_export::LiveDisplayExporter;
 use live_display_export::RamfbDisplayThread;
-use ramfb_sample_loop::{RamfbSampleLoop, RamfbSampleShellAction};
+use ramfb_sample_loop::RamfbSampleLoop;
 
 #[cfg(target_os = "macos")]
 use live_input::LiveInputController;

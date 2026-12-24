@@ -31,7 +31,6 @@ impl BootGeneration {
                     probe.platform,
                 )
                 .is_some();
-                trace_isv0_data_abort(esr, last_pc, ipa, ignored);
                 if ignored {
                     return Ok(AfterExit::Automation);
                 }

@@ -164,7 +164,7 @@ fn sigterm_ends_the_run_through_stop_persistence() {
     // The run loop's next canceled exit is terminal and names the signal...
     let unset = AtomicBool::new(false);
     assert_eq!(
-        cancel_stop_reason(&unset, None, None, &HOST_TERM_REQUESTED),
+        cancel_stop_reason(&unset, None, &HOST_TERM_REQUESTED),
         Some("host stop requested (SIGTERM)")
     );
 

@@ -162,11 +162,11 @@ macro_rules! persist_and_report_stop {
             ),
             None => println!("ramfb config: inactive"),
         }
-        ramfb_dump::print_and_dump_with_virtio_gpu(
+        ramfb_dump::print_and_dump(ramfb_dump::capture(
             virtio_gpu_scanout,
             ramfb_config,
             &$guest_ram,
-        );
+        ));
         println!("symbol lines: {}", symbols.len());
         for line in crate::guest_text::symbol_report_lines(&symbols, 8) {
             println!("{line}");

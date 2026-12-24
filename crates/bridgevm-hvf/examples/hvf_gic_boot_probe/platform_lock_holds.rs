@@ -6,8 +6,7 @@
 //! ticks so and still had five HDA poll gaps over 100 ms (the longest 394 ms),
 //! and nothing said which thread held the lock. Every platform-lock site that
 //! can run while the tick does now holds the lock as a [`HeldPlatform`]: the
-//! vCPUs' pre-run drains and data-abort exits, vCPU0's automation block and
-//! UART preload, the ramfb display exporter's config copy, the agent
+//! vCPUs' pre-run drains and data-abort exits, vCPU0's automation block, the ramfb display exporter's config copy, the agent
 //! service's drain of the guest agent's bytes, the UEFI vars saver's
 //! bank copy and the virtio-gpu queue thread's passes. The tick counts each
 //! attempt that finds the lock held
@@ -70,8 +69,6 @@ pub(crate) type TryHeld<'a> = Result<HeldPlatform<'a>, TryLockError<MutexGuard<'
 /// Where the platform lock was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HoldSite {
-    /// vCPU0's UART preload, once per boot generation.
-    UartPreload,
     /// A vCPU's pre-run drain.
     PreRun,
     /// A vCPU's data-abort exit to this guest-physical address.
@@ -99,7 +96,7 @@ pub(crate) enum Holder {
     Tpm,
     Mmio,
     Automation,
-    /// The UART preload, the display exporter, the agent service and the
+    /// The display exporter, the agent service and the
     /// UEFI vars saver.
     Host,
 }
@@ -134,8 +131,7 @@ impl Holder {
             HoldSite::Mmio(ipa) => mmio_holder(ipa, platform),
             HoldSite::GpuQueue => Self::Gpu,
             HoldSite::Automation => Self::Automation,
-            HoldSite::UartPreload
-            | HoldSite::Display
+            HoldSite::Display
             | HoldSite::AgentService
             | HoldSite::VarsAutosave => Self::Host,
         }
