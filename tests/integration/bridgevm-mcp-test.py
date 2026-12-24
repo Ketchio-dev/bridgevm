@@ -241,6 +241,35 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             await self.call(client, "pointer_pixel", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
 
+    async def test_auto_start_is_not_granted_by_lifecycle_or_other_settings(self):
+        async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "network",
+                               "--allow", "lifecycle", "--allow", "durability") as client:
+            await self.call(client, "set_auto_start", vm=self.vm, startWithBridgeVM=True, error=True)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, option, state, library, root, output = sys.argv
+assert (app, cmd, option, library, output) == ('app', 'set-auto-start', '--auto-start', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library') and state in ('on', 'off')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(dict(schema='bridgevm.app-set-auto-start.v1', scope='saved-configuration', vmID=vm,
+                      startWithBridgeVM=False, complete=True, changed=True, savedDigest='private')))
+''')
+        async with self.client("--vm", self.vm, "--allow", "auto-start") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_set_auto_start"].annotations.destructive_hint)
+            self.assertNotIn("bridgevm_start", tools)
+            for value in ("off", 0, None):
+                await self.call(client, "set_auto_start", vm=self.vm, startWithBridgeVM=value, error=True)
+            self.assertEqual(self.fixture.calls, [])
+            saved = await self.call(client, "set_auto_start", vm=self.vm, startWithBridgeVM=False)
+            self.assertIs(saved["startWithBridgeVM"], False)
+            self.assertIs(saved["changed"], True)
+            self.assertNotIn("savedDigest", saved)
+            await self.call(client, "set_auto_start", vm=self.vm, startWithBridgeVM=True, error=True)
+            self.assertEqual([call[4] for call in self.fixture.calls], ["off", "on"])
+
     async def test_durability_requires_explicit_permission_and_exact_receipt(self):
         args = dict(vm=self.vm, durableDiskWritesEnabled=True)
         async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "network") as client:

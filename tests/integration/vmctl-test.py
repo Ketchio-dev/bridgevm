@@ -152,7 +152,7 @@ class NativeCommandTests(unittest.TestCase):
         self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
 
     def test_toggle_selection_is_explicit_and_never_replayed(self):
-        for name in ("network", "durable-disk-writes"):
+        for name in ("network", "durable-disk-writes", "auto-start"):
             args = ["set-" + name, "개발-vm", "--" + name, "off", "--json"]
             with self.subTest(name=name), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)

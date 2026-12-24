@@ -117,6 +117,18 @@ The `bridgevm.app-set-network.v1` report gives the requested `networkEnabled`
 and the same `complete` and `changed` meanings as above. If the reply is lost,
 check `settings`; a missing network preference defaults to on.
 
+With Windows shut down (not suspended) and BridgeVM open, run
+`bridgevm app set-auto-start dev-vm --auto-start off --json` to turn off
+**Start this VM when BridgeVM opens**. Use `on` to enable it. The command
+doesn't start Windows now. A future app launch can start the VM or resume it
+if you subsequently suspend it. Hold Option while opening BridgeVM to skip
+automatic startup once. The `bridgevm.app-set-auto-start.v1` report gives the
+requested `startWithBridgeVM` value and the same `complete` and `changed`
+meanings as above. If unsure, read `settings`; omission means off. For
+`suspended`, change it in Settings or skip one launch with Option. For
+`pendingSetting`, check the unsaved choice in Settings. After an update,
+quit and reopen BridgeVM before using the new command.
+
 With Windows shut down and the app open, run
 `bridgevm app set-durable-disk-writes dev-vm --durable-disk-writes on --json`
 to wait for each guest disk flush to reach Mac storage on the next boot. This

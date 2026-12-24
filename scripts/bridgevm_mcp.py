@@ -39,8 +39,10 @@ READ = {
     "wait-guest": "Wait for Guest Tools service startup on the same running VM. Does not send a guest command.",
 }
 TOGGLES = {"set-network": ("--network", "networkEnabled"),
-           "set-durable-disk-writes": ("--durable-disk-writes", "durableDiskWritesEnabled")}
+           "set-durable-disk-writes": ("--durable-disk-writes", "durableDiskWritesEnabled"),
+           "set-auto-start": ("--auto-start", "startWithBridgeVM")}
 GROUPS = {
+    "auto-start": {"set-auto-start": "Save whether this VM starts automatically when BridgeVM opens. This can resume a later suspension. Shut down Windows and keep BridgeVM open. Does not start the VM now."},
     "durability": {"set-durable-disk-writes": "Save whether Windows waits for storage on every disk flush next boot. False restores ordered flushes; host power loss can lose about the last second of writes. Shut down Windows and keep BridgeVM open."},
     "network": {"set-network": "Disable the guest network adapter or enable shared NAT for the next start. Shut down Windows and keep BridgeVM open. This changes network access, not shared folders."},
     "resources": {"set-resources": "Save both CPU count and memory for the next start. Shut down Windows first and keep BridgeVM open. Check bridgevm_settings after an uncertain result."},
