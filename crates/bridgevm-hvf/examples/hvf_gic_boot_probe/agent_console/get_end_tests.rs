@@ -71,7 +71,7 @@ fn begin(h: &mut AgentConsoleHarness, path: &str, bytes: &[u8]) {
         format!("GETCHUNK 0 {}", base64_encode(bytes)),
     ];
     for fragment in fragments {
-        assert!(h.handle_unlabelled_get_fragment(&fragment).is_some());
+        assert!(h.take_get_fragment(&fragment));
     }
 }
 

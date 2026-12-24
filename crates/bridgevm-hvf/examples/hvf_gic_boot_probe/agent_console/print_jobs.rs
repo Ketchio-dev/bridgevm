@@ -387,26 +387,24 @@ impl AgentConsoleHarness {
         if !matches!(self.in_flight, Some((ServiceReq::PrintRange, _))) {
             return false;
         }
-        let (beg, chunk) = (line.strip_prefix("GETBEG "), line.strip_prefix("GETCHUNK "));
-        let end = line.starts_with("GETEND ");
-        if beg.is_none() && chunk.is_none() && !end && !line.starts_with("ERR") {
+        let Some(part) = RangePart::parse(line) else {
             return false;
-        }
-        if beg.is_none() && chunk.is_none() {
+        };
+        if part.is_last() {
             self.complete_in_flight();
         }
         if self.print.current.is_none() {
             // The job ended mid-reply; the wire is free at its end.
-            if beg.is_none() && chunk.is_none() {
+            if part.is_last() {
                 self.next_print_job();
             }
             return true;
         }
-        let failed = match (beg, chunk) {
-            (Some(rest), _) => self.print_range_begin(rest),
-            (_, Some(rest)) => self.print_range_chunk(rest),
-            _ if end => self.print_range_end(),
-            _ => Some("get-error"),
+        let failed = match part {
+            RangePart::Begin(rest) => self.print_range_begin(rest),
+            RangePart::Chunk(rest) => self.print_range_chunk(rest),
+            RangePart::End => self.print_range_end(),
+            RangePart::Error => Some("get-error"),
         };
         if let Some(reason) = failed {
             self.fail_print_job(reason);

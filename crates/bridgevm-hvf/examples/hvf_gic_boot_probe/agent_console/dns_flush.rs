@@ -20,10 +20,6 @@ pub(super) struct DnsFlush {
     pub(super) covered: u64,
 }
 
-pub(super) fn is_dns_flush(req: &ServiceReq) -> bool {
-    matches!(req, ServiceReq::Ctl(command) if command == DNS_FLUSH_COMMAND)
-}
-
 impl AgentConsoleHarness {
     pub(super) fn enqueue_dns_flush(&mut self) {
         if self.dns_flush.seen == self.dns_flush.covered {
@@ -31,7 +27,7 @@ impl AgentConsoleHarness {
         }
         // A queued flush has not run yet, so it covers this switch too.
         self.dns_flush.covered = self.dns_flush.seen;
-        if !self.queue.iter().any(is_dns_flush) {
+        if !self.ctl_queued(DNS_FLUSH_COMMAND) {
             println!("BVDNS flush server_changes={}", self.dns_flush.seen);
             self.queue
                 .push_back(ServiceReq::Ctl(DNS_FLUSH_COMMAND.to_string()));
