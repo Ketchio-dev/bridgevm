@@ -10,7 +10,7 @@ struct HvfResourceSetting: View {
     @Binding var cpus: Int
     @State private var message: String?
 
-    var isDisabled: Bool { session.persistsLibraryPreferences && !session.machineSettingsEditable }
+    var isDisabled: Bool { !session.canChange(.machine) }
     private var ramRange: ClosedRange<Int> {
         session.persistsLibraryPreferences
             ? CreateVMMemoryOptions.current.settingsRangeMiB(keeping: ramMiB) : 1024...65_536

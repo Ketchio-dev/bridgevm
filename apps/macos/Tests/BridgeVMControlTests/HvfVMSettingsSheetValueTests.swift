@@ -11,6 +11,10 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         return mirror.children.flatMap { values(type, in: $0.value) }
     }
 
+    private func toggle(_ id: String, in form: Any) -> HvfSettingToggle? {
+        values(HvfSettingToggle.self, in: form).first { $0.id == id }
+    }
+
     /// The form as text in order; this module's views placed directly in it are shown by their bodies.
     private func formText(_ value: Any) -> String {
         let name = String(reflecting: type(of: value)), mirror = Mirror(reflecting: value)
@@ -90,9 +94,9 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         let sheet = HvfVMSettingsSheet(session: session).settingsForm
-        let control = try XCTUnwrap(values(HvfNetworkToggle.self, in: sheet).first)
+        let control = try XCTUnwrap(toggle("network", in: sheet))
         // The exact action used by Toggle, not a reflection of SwiftUI's opaque Binding storage.
-        control.update(false)
+        XCTAssertNil(control.apply(false))
         let file = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: fixture.registration(saved)))
         XCTAssertEqual(file.networkEnabled, false)
         XCTAssertFalse(session.config.virtioNet)
@@ -110,8 +114,8 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         XCTAssertNil(session.saveLibraryPreference("외부 디스플레이 설정", publish: {
             VMRegistrationWriter.commit($0, to: $1)
         }) { $0.virtioDisplayDriverInstalled = true })
-        let network = try XCTUnwrap(values(HvfNetworkToggle.self, in: sheet.settingsForm).first)
-        network.update(false)
+        let network = try XCTUnwrap(toggle("network", in: sheet.settingsForm))
+        XCTAssertNil(network.apply(false))
         let file = try JSONDecoder().decode(VMConfig.self, from: Data(contentsOf: fixture.registration(saved)))
         XCTAssertEqual(file.virtioDisplayDriverInstalled, true)
         XCTAssertEqual(file.networkEnabled, false)
@@ -135,17 +139,17 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         let running = sheet.settingsForm
         XCTAssertEqual(sheet.runningNoticeText, "Shut down Windows to change settings that are currently unavailable.")
         XCTAssertTrue(try XCTUnwrap(values(HvfResourceSetting.self, in: running).first).isDisabled)
-        XCTAssertTrue(try XCTUnwrap(values(HvfNetworkToggle.self, in: running).first).isDisabled)
-        XCTAssertFalse(try XCTUnwrap(values(HvfClipboardSyncToggle.self, in: running).first).isDisabled,
+        XCTAssertFalse(try XCTUnwrap(toggle("network", in: running)).enabled)
+        XCTAssertTrue(try XCTUnwrap(toggle("clipboard", in: running)).enabled,
                        "it switches the running VM (BVCLIPSYNC) and is saved when the VM stops")
         XCTAssertTrue(try XCTUnwrap(values(HvfSharedFolderSettings.self, in: running).first).isDisabled)
         XCTAssertTrue(try XCTUnwrap(values(HvfGuestResolutionPicker.self, in: running).first).isDisabled)
-        XCTAssertFalse(try XCTUnwrap(values(HvfRetinaResolutionToggle.self, in: running).first).isDisabled,
+        XCTAssertTrue(try XCTUnwrap(toggle("retina-resolution", in: running)).enabled,
                        "host-only: it applies at once and is saved when the VM stops")
         XCTAssertFalse(try XCTUnwrap(values(HvfCommandKeyPicker.self, in: running).first).isDisabled,
                        "host-only: it applies at once and is saved when the VM stops")
-        XCTAssertTrue(try XCTUnwrap(values(HvfMicrophoneToggle.self, in: running).first).isDisabled)
-        XCTAssertTrue(try XCTUnwrap(values(HvfDurableDiskWritesToggle.self, in: running).first).isDisabled)
+        XCTAssertFalse(try XCTUnwrap(toggle("microphone", in: running)).enabled)
+        XCTAssertFalse(try XCTUnwrap(toggle("durable-disk-writes", in: running)).enabled)
         XCTAssertFalse(session.libraryPreferencesEditable, "print, links and cursor keep their own stopped-only guard")
         XCTAssertTrue(session.hasActiveRuntimeWork, "snapshot keeps its running-work guard")
         // Driver installation intentionally remains a running-guest operation.

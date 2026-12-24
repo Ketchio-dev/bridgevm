@@ -18,6 +18,18 @@ extension HvfEngineSession {
     /// disks, network, display device or firmware resolution would make its next start fail.
     var machineSettingsEditable: Bool { libraryPreferencesEditable && !isSuspended }
 
+    /// When a Settings control can change: `saved` while stopped, `machine` also not while suspended, `live` also
+    /// while Windows runs (HvfHostSettingLiveSave).
+    enum SettingKind { case saved, machine, live }
+    func canChange(_ kind: SettingKind) -> Bool {
+        guard persistsLibraryPreferences else { return true }
+        switch kind {
+        case .saved: return libraryPreferencesEditable
+        case .machine: return machineSettingsEditable
+        case .live: return libraryPreferencesEditable || HvfHostSettingLiveSave.liveSlug(self) != nil
+        }
+    }
+
     /// Returns nil once vm.json holds `change` (or already did), otherwise the refusal or warning.
     /// Only the keys `change` sets differ from the saved registration; nothing else is migrated.
     /// `machine`: the change waits while Windows is suspended (`machineSettingsEditable`).

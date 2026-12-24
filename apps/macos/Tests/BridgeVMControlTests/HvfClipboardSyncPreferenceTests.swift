@@ -20,7 +20,7 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
 
-        // HvfClipboardSyncToggle turned off while stopped saves, rebinds in place and reloads.
+        // Share clipboard turned off while stopped saves, rebinds in place and reloads.
         XCTAssertTrue(session.applyClipboardSyncToggle(false) == (false, nil))
         XCTAssertEqual(library.latestConfiguration(for: saved).clipboardSyncEnabled, false)
         XCTAssertTrue(library.hvfRuntimeDetailSession(for: saved) === session, "Rebound, not replaced")
@@ -51,7 +51,7 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         defer { fixture.clean() }
         let saved = fixture.config(); fixture.save(saved)
         let library = fixture.library(probe: probe)
-        XCTAssertNil(try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)).saveClipboardSyncPreference(false))
+        XCTAssertNil(try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)).applyClipboardSyncToggle(false).message)
         let current = library.latestConfiguration(for: saved)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: current))
         XCTAssertEqual(HvfEngineConfig.libraryVM(current, rootURL: library.rootURL,
@@ -96,7 +96,7 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         let canonical = library.latestConfiguration(for: saved)
         let digest = try NativeRuntimeConfigurationIdentity.digest(config: canonical)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
-        XCTAssertNil(session.saveClipboardSyncPreference(false))
+        XCTAssertNil(session.applyClipboardSyncToggle(false).message)
         XCTAssertTrue(String(decoding: try Data(contentsOf: url), as: UTF8.self).contains("\"clipboardSyncEnabled\" : false"))
         XCTAssertNotEqual(try NativeRuntimeConfigurationIdentity.digest(config: library.latestConfiguration(for: saved)), digest)
         XCTAssertFalse(session.config.clipboardSync)
@@ -118,12 +118,11 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         let url = fixture.registration(saved), original = try Data(contentsOf: url)
         let library = fixture.library(probe: probe)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
-        let toggle = HvfClipboardSyncToggle(session: session, isOn: .constant(true))
         let control = URL(fileURLWithPath: session.config.ctlFilePath)
         try FileManager.default.createDirectory(at: control.deletingLastPathComponent(), withIntermediateDirectories: true)
         let sent = { ((try? String(contentsOf: control, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix("BVCLIPSYNC") } }
         session.connectionState = .booting
-        XCTAssertFalse(toggle.isDisabled)
+        XCTAssertTrue(session.canChange(.live))
         XCTAssertTrue(session.applyClipboardSyncToggle(false) == (false, nil))
         XCTAssertEqual(sent(), [], "before the agent starts")
         session.handle(.serviceStart(tMs: 1))
@@ -172,8 +171,8 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         let library = fixture.library()
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         let reservation = try XCTUnwrap(session.reserveRuntimeMutation(kind: .snapshot))
-        XCTAssertTrue(HvfClipboardSyncToggle(session: session, isOn: .constant(true)).isDisabled)
-        XCTAssertNotNil(session.saveClipboardSyncPreference(false))
+        XCTAssertFalse(session.canChange(.live))
+        XCTAssertNotNil(session.applyClipboardSyncToggle(false).message)
         session.finishRuntimeMutation(reservation)
         XCTAssertNil(library.latestConfiguration(for: saved).clipboardSyncEnabled)
     }
@@ -186,12 +185,12 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         var external = saved; external.memMiB = 8192; fixture.save(external)
         let url = fixture.registration(saved), changed = try Data(contentsOf: url)
-        XCTAssertNotNil(session.saveClipboardSyncPreference(false), "A changed registration is never reverted")
+        XCTAssertNotNil(session.applyClipboardSyncToggle(false).message, "A changed registration is never reverted")
         XCTAssertEqual(try Data(contentsOf: url), changed)
         let unbound = HvfEngineSession(config: session.config, repoRoot: fixture.root, processIsRunning: { _ in false })
         library.reload()
-        XCTAssertNotNil(unbound.saveClipboardSyncPreference(false))
-        XCTAssertNotNil(session.saveClipboardSyncPreference(false), "A replaced session no longer owns the VM")
+        XCTAssertNotNil(unbound.applyClipboardSyncToggle(false).message)
+        XCTAssertNotNil(session.applyClipboardSyncToggle(false).message, "A replaced session no longer owns the VM")
         XCTAssertEqual(try Data(contentsOf: url), changed)
         XCTAssertEqual(probe.lookups.count, 1, "Only the first, still-owned attempt reached the process check")
     }

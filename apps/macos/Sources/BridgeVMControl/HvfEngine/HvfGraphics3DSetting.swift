@@ -26,7 +26,7 @@ struct HvfGraphics3DSetting: View {
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Use 3D graphics (experimental)", isOn: Binding(get: { session.config.virtioGpu3d }, set: update))
                     .accessibilityIdentifier("bridgevm.runtime.experimental-3d")
-                    .disabled(session.persistsLibraryPreferences && !session.machineSettingsEditable)
+                    .disabled(!session.canChange(.machine))
                 Text(Self.explanation).font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Install 3D Driver", action: install)

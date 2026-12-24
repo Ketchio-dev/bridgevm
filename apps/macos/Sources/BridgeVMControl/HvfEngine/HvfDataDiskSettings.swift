@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Hardware: the VM's data disks, added and removed while Windows is shut down.
+/// Settings › Disk: the VM's data disks, added and removed while Windows is shut down.
 struct HvfDataDiskSettings: View {
     @ObservedObject var session: HvfEngineSession
     @State private var sizeText = "64"

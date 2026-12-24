@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
-/// The VM's "Windows 커서를 Mac 커서로 표시" setting (HvfHardwareCursorToggle.swift).
+/// The VM's "Windows 커서를 Mac 커서로 표시" setting.
 @MainActor
 final class HvfHardwareCursorSettingTests: XCTestCase {
     private typealias Install = HvfDisplayDriverInstall
@@ -22,9 +22,7 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
     func testTheSettingIsSavedWhileStoppedAndOnLeavesNoKey() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }
-        XCTAssertFalse(HvfHardwareCursorToggle.isShown(fixture.config()), "no display driver, no hardware cursor")
         let (library, saved, session) = try session(fixture, probe)
-        XCTAssertTrue(HvfHardwareCursorToggle.isShown(session.config.libraryContext?.config))
         XCTAssertTrue(session.guestHardwareCursorWanted, "an absent key is on")
 
         session.connectionState = .connected(host: "guest")
