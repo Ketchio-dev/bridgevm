@@ -140,6 +140,12 @@ impl CursorFile {
         self.sequence().store(self.seq, Ordering::Release);
     }
 
+    /// The image last published; only the device writes it.
+    pub(crate) fn image(&self) -> &[u8] {
+        // SAFETY: the mapping is CURSOR_FILE_LEN long and `publish`, its one writer, takes `&mut self`.
+        unsafe { std::slice::from_raw_parts(self.map.add(CURSOR_HEADER_LEN), CURSOR_IMAGE_BYTES) }
+    }
+
     fn sequence(&self) -> &AtomicU64 {
         // SAFETY: the mapping is page-aligned and CURSOR_FILE_LEN long.
         unsafe { &*(self.map.add(24) as *const AtomicU64) }

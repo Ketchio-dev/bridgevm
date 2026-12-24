@@ -251,6 +251,7 @@ impl VirtioGpu {
                 resource,
                 ..
             } => {
+                self.cursor.uploaded(resource_id, &resource, rect);
                 self.resources.insert(resource_id, resource);
             }
             CopyWork::Flush {

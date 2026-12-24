@@ -143,7 +143,7 @@ fn a_blob_mode_larger_than_the_window_is_shown() {
 // Active/requested geometry snapshot compatibility.
 
 #[test]
-fn snapshot_v2_round_trips_active_and_pending_geometry() {
+fn snapshot_round_trips_active_and_pending_geometry() {
     let mut source = VirtioPciGpu::new(4, 3);
     install_2d_resource(&mut source, 1, 4, 3);
     source.gpu.scanout_resource = Some(1);
@@ -184,12 +184,14 @@ fn snapshot_v1_defaults_requested_geometry_to_active_geometry() {
     install_2d_resource(&mut source, 1, 4, 3);
     source.gpu.scanout_resource = Some(1);
     source.gpu.scanout.fill(0x69);
-    let v2 = source.snapshot_state();
+    let v3 = source.snapshot_state();
 
-    let mut v1 = Vec::with_capacity(v2.len() - 8);
+    let mut cursor = crate::checkpoint::StateWriter::new();
+    source.gpu.cursor.save(&mut cursor); // since v3
+    let mut v1 = Vec::new();
     v1.extend_from_slice(&1u32.to_le_bytes());
-    v1.extend_from_slice(&v2[4..12]);
-    v1.extend_from_slice(&v2[20..]);
+    v1.extend_from_slice(&v3[4..12]);
+    v1.extend_from_slice(&v3[20..v3.len() - cursor.into_inner().len()]);
 
     let mut restored = VirtioPciGpu::new(4, 3);
     restored.restore_state(&v1);
