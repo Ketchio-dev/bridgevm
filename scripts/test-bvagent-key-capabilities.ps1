@@ -1,11 +1,11 @@
-param([ValidateSet('all', 'current', 'no-taps', 'chords', 'shift-only', 'partial-chords', 'base', 'enter-only', 'space-only', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')][string]$Mode = 'all')
+param([ValidateSet('all', 'current', 'no-taps', 'chords', 'shift-only', 'partial-chords', 'base', 'enter-only', 'space-only', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons', 'no-doubleclick', 'wrong-doubleclick')][string]$Mode = 'all')
 $ErrorActionPreference = 'Stop'
 if ($Mode -eq 'all') {
-    foreach ($variant in @('current', 'no-taps', 'chords', 'shift-only', 'partial-chords', 'base', 'enter-only', 'space-only', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')) {
+    foreach ($variant in @('current', 'no-taps', 'chords', 'shift-only', 'partial-chords', 'base', 'enter-only', 'space-only', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons', 'no-doubleclick', 'wrong-doubleclick')) {
         & (Get-Process -Id $PID).Path -NoProfile -File $PSCommandPath -Mode $variant
         if ($LASTEXITCODE -ne 0) { throw "key capability variant failed: $variant" }
     }
-    Write-Output 'PASS: resident base/expanded key, held-key, scroll-unit, pointer-modifier, middle and back/forward button capabilities (no SendInput)'
+    Write-Output 'PASS: resident base/expanded key, held-key, scroll-unit, pointer-modifier, middle, back/forward and double-click capabilities (no SendInput)'
     return
 }
 $assets = Join-Path $PSScriptRoot 'win-assets'
@@ -56,6 +56,11 @@ if ($Mode -eq 'no-scroll-units') {
     # An older resident pointer module: no back or forward verbs.
     if (-not $pointerSource.Contains('case "back') -or -not $pointerSource.Contains('case "forward')) { throw 'missing back/forward builder' }
     $pointerSource = $pointerSource.Replace('case "back', 'case "unsupported-back').Replace('case "forward', 'case "unsupported-forward')
+} elseif ($Mode -eq 'no-doubleclick') {
+    $pointerSource = $pointerSource.Replace('case "doubleclick":', 'case "unsupported-doubleclick":')
+} elseif ($Mode -eq 'wrong-doubleclick') {
+    # Four events alone aren't enough: both clicks must be down then up.
+    $pointerSource = $pointerSource.Replace('press, release, press, release', 'press, release, release, press')
 }
 # Fresh child processes model resident compiled modules; Add-Type cannot replace a loaded type.
 $temporary = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString()) + '.cs')
@@ -76,15 +81,18 @@ if ($null -eq $definition) { throw 'missing resident capability function' }
 . ([scriptblock]::Create($definition.Extent.Text))
 $id = '12345678-1234-1234-1234-123456789abc'
 $expected = "BVINPUT_CAPS $id 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
-if ($Mode -in @('current', 'no-taps', 'chords', 'shift-only', 'partial-chords', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')) { $expected += "`nBVINPUT_KEYS $id SHIFT_ENTER_SPACE" }
-if ($Mode -in @('current', 'no-taps', 'chords', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')) { $expected += "`nBVINPUT_CHORDS $id CTRL_SHIFT_CHORDS" }
-if ($Mode -in @('current', 'no-printscreen', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')) { $expected += "`nBVINPUT_CHORDS $id MODIFIER_CHORDS" }
-if ($Mode -in @('current', 'no-taps', 'no-hold', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')) { $expected += "`nBVINPUT_KEYS $id PRINTSCREEN" }
-if ($Mode -in @('current', 'no-taps', 'no-printscreen', 'no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons')) { $expected += "`nBVINPUT_KEYS $id HOLD" }
+# Pointer-only variants leave the current key builder intact.
+$keyMode = if ($Mode -in @('no-scroll-units', 'no-pointer-modifiers', 'no-middle', 'no-xbuttons', 'no-doubleclick', 'wrong-doubleclick')) { 'current' } else { $Mode }
+if ($keyMode -in @('current', 'no-taps', 'chords', 'shift-only', 'partial-chords', 'no-printscreen', 'no-hold')) { $expected += "`nBVINPUT_KEYS $id SHIFT_ENTER_SPACE" }
+if ($keyMode -in @('current', 'no-taps', 'chords', 'no-printscreen', 'no-hold')) { $expected += "`nBVINPUT_CHORDS $id CTRL_SHIFT_CHORDS" }
+if ($keyMode -in @('current', 'no-printscreen', 'no-hold')) { $expected += "`nBVINPUT_CHORDS $id MODIFIER_CHORDS" }
+if ($keyMode -in @('current', 'no-taps', 'no-hold')) { $expected += "`nBVINPUT_KEYS $id PRINTSCREEN" }
+if ($keyMode -in @('current', 'no-taps', 'no-printscreen')) { $expected += "`nBVINPUT_KEYS $id HOLD" }
 if ($Mode -ne 'no-scroll-units') { $expected += "`nBVINPUT_POINTER $id SCROLL_UNITS" }
 if ($Mode -ne 'no-pointer-modifiers') { $expected += "`nBVINPUT_POINTER $id MODIFIERS" }
 if ($Mode -ne 'no-middle') { $expected += "`nBVINPUT_POINTER $id MIDDLE" }
 if ($Mode -ne 'no-xbuttons') { $expected += "`nBVINPUT_POINTER $id XBUTTONS" }
+if ($Mode -notin @('no-doubleclick', 'wrong-doubleclick')) { $expected += "`nBVINPUT_POINTER $id DOUBLECLICK" }
 $result = Get-InputCapabilities $id
 if ($result.Exit -ne 0 -or $result.Out -cne $expected) { throw "incorrect advertised keyset: $Mode" }
 $ordinary = Invoke-UnicodeInput "$id YQ==" { param($text) [uint32]2 }

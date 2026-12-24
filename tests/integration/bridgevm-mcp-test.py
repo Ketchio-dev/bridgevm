@@ -203,14 +203,17 @@ print(json.dumps(report))
             def capabilities(command):
                 request = command.split()[1]
                 return command, (f"BVINPUT_CAPS {request} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
-                                 f"| BVINPUT_POINTER {request} MIDDLE\n| private")
+                                 f"| BVINPUT_POINTER {request} MIDDLE\n| private" + extension.format(request))
 
             with patch.object(vmctl_fixture, "reply", capabilities):
-                result = await self.call(client, "input_capabilities", vm=self.vm)
+                for extension, advertised in (("", False), ("\n| BVINPUT_POINTER other DOUBLECLICK", False),
+                                              ("\n| BVINPUT_POINTER {} DOUBLECLICK", True)):
+                    result = await self.call(client, "input_capabilities", vm=self.vm)
+                    self.assertIs(result["inputCapabilities"]["flags"]["doubleClick"], advertised)
             self.assertTrue(result["inputCapabilities"]["flags"]["middleButton"])
             self.assertFalse(result["inputCapabilities"]["flags"]["keyHold"])
             self.assertNotIn("private", json.dumps(result))
-            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["INPUTCAPS", "INPUTCAPS"])
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["INPUTCAPS"] * 4)
 
     async def test_caret_is_separate_from_input_info_screen_and_input(self):
         async with self.client("--vm", self.vm, "--allow", "input-info", "--allow", "screen", "--allow", "input") as client:

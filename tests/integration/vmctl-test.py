@@ -578,6 +578,7 @@ class GuestJSONTests(unittest.TestCase):
                 f"BVINPUT_KEYS {request} HOLD",  # before the core marker
                 f"BVINPUT_CAPS {request} 3 POINTERINPUT  TEXTINPUT KEYINPUT 65536 FUTURE",
                 "BVINPUT_POINTER other MODIFIERS", f"BVINPUT_KEYS {request} PRINTSCREEN extra",
+                f"BVINPUT_POINTER {request} DOUBLECLICK",
                 f"BVINPUT_CHORDS {request} MODIFIER_CHORDS", f"BVINPUT_POINTER {request} XBUTTONS",
                 f"BVINPUT_TEXT {request} QUEUED_DISPATCH", f"BVINPUT_TEXT {request} QUEUED_DISPATCH",
                 f"BVINPUT_NEW {request} private", "private guest diagnostic"])
@@ -592,7 +593,7 @@ class GuestJSONTests(unittest.TestCase):
             "version": 3, "actions": ["text", "key", "pointer"], "maxPayloadBytes": 65536,
             "flags": dict(shiftEnterSpace=False, ctrlShiftChords=False, modifierChords=True, printScreen=False,
                           keyHold=False, scrollUnits=False, pointerModifiers=False, middleButton=False,
-                          xButtons=True, caret=False, queuedTextDispatch=True)})
+                          xButtons=True, doubleClick=True, caret=False, queuedTextDispatch=True)})
         self.assertNotIn("private", str(result))
         self.assertNotIn("FUTURE", str(result))
 
