@@ -2,8 +2,6 @@ import Foundation
 
 /// What one display-link tick of the live display did (FBLayerView.refreshFrame).
 enum HvfDisplayTick: Equatable {
-    /// The 3D path's IOSurface went to the layer; the BVFB counters do not apply.
-    case iosurface
     /// No BVFB file was mapped, or the mapped file stopped being one the view can read.
     case unmapped
     /// The shown frame is still the newest the writer published.
@@ -37,7 +35,7 @@ enum HvfDisplayTick: Equatable {
 struct HvfDisplayPacingRecord: Equatable {
     static let prefix = "app display pacing:"
     static let fields = [
-        "ticks", "presented", "repeated", "busy", "unmapped", "iosurface", "first_frames", "skipped",
+        "ticks", "presented", "repeated", "busy", "unmapped", "first_frames", "skipped",
         "period_min_us", "period_max_us", "missed_vsyncs", "max_tick_gap_ms",
         "hold_1", "hold_2", "hold_3", "hold_4", "hold_5", "hold_6", "hold_gt_6",
         "age_le_8ms", "age_le_17ms", "age_le_33ms", "age_le_50ms", "age_le_100ms", "age_gt_100ms",
@@ -49,7 +47,7 @@ struct HvfDisplayPacingRecord: Equatable {
     static let longestHold = 6
 
     private(set) var ticks: UInt64 = 0, presented: UInt64 = 0, repeated: UInt64 = 0, busy: UInt64 = 0
-    private(set) var unmapped: UInt64 = 0, iosurface: UInt64 = 0, firstFrames: UInt64 = 0, skipped: UInt64 = 0
+    private(set) var unmapped: UInt64 = 0, firstFrames: UInt64 = 0, skipped: UInt64 = 0
     private(set) var periodMin: UInt64 = 0, periodMax: UInt64 = 0, missedVsyncs: UInt64 = 0, maxTickGap: UInt64 = 0
     private(set) var holds = [UInt64](repeating: 0, count: longestHold + 1)
     private(set) var ages = [UInt64](repeating: 0, count: ageBounds.count + 1)
@@ -90,7 +88,6 @@ struct HvfDisplayPacingRecord: Equatable {
         }
         lastTick = timed ? timestamp : nil
         switch tick {
-        case .iosurface: iosurface &+= 1
         case .unmapped: unmapped &+= 1
         case .repeated: repeated &+= 1
         case .busy: busy &+= 1
@@ -113,7 +110,7 @@ struct HvfDisplayPacingRecord: Equatable {
     }
 
     func line(stalls: HvfMainThreadSpans) -> String {
-        let values = [ticks, presented, repeated, busy, unmapped, iosurface, firstFrames, skipped,
+        let values = [ticks, presented, repeated, busy, unmapped, firstFrames, skipped,
                       periodMin, periodMax, missedVsyncs, maxTickGap / 1000] + holds + ages
             + [ageUnknown, maxAge, maxWork / 1000, stalls.stalls, stalls.longest / 1_000_000]
         return Self.prefix + zip(Self.fields, values).map { " \($0)=\($1)" }.joined()

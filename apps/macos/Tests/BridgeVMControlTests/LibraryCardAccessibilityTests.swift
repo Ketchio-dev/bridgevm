@@ -5,14 +5,15 @@ import XCTest
 
 @MainActor
 final class LibraryCardAccessibilityTests: XCTestCase {
-    /// With GroupBox, the "Files to import" title listed each of the box's elements two or three times in
-    /// AXServesAsTitleForUIElements, and an accessibility client crashed reading this page.
-    func testImportPageTitlesListEachElementOnce() async throws {
-        let fixture = try FirstRunImportTransactionFixture()
-        defer { fixture.remove() }
-        let library = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
-        library.selectedID = LibraryModel.firstRunImportSelectionID
-        let host = NSHostingView(rootView: FirstRunView(library: library))
+    /// With GroupBox, a card's title listed each of the box's elements two or three times in
+    /// AXServesAsTitleForUIElements, and an accessibility client crashed reading the page.
+    func testCardTitlesListEachElementOnce() async throws {
+        let host = NSHostingView(rootView: LibraryCard {
+            HStack {
+                Stepper("Memory", value: .constant(4), in: 2...8)
+                Stepper("CPUs", value: .constant(4), in: 1...8)
+            }
+        } label: { Label("VM resources", systemImage: "cpu") })
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 900, height: 900),
                               styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = host
@@ -43,7 +44,7 @@ final class LibraryCardAccessibilityTests: XCTestCase {
             }
             pending.append(contentsOf: (get(object, "accessibilityChildren") as? [Any] ?? []).compactMap { $0 as? NSObject })
         }
-        XCTAssertGreaterThan(seen.count, 20, "the page's accessibility tree was built")
+        XCTAssertGreaterThan(seen.count, 5, "the card's accessibility tree was built")
         XCTAssertGreaterThan(titles, 0, "the steppers keep their one-to-one titles")
     }
 }

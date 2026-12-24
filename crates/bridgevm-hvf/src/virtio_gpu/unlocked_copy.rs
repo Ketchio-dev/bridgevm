@@ -21,12 +21,13 @@
 //! The 3D device's copies run on its queue thread (queue_wake.rs), which takes
 //! the copy after its pass as the vCPU does after a kick. Besides the 2D ones:
 //! - the direct publish of a HOST3D blob scanout (scanout.rs
-//!   `publish_blob_flush`: the whole 4 MB frame from the blob's host mapping
+//!   `start_blob_flush`: the whole 4 MB frame from the blob's host mapping
 //!   into the display file at 1280x800), which owns the display-file writer;
 //! - a SUBMIT_3D that only copies into guest-backed surfaces
 //!   (virtio_gpu_3d/local_resource_copy.rs): the Windows driver's legacy
 //!   present and GDI blts. A fenced one gets its renderer fence at the finish;
-//! - the flush of a guest-backed 3D scanout, Windows' primary.
+//! - the flush of a scanout in guest memory: a guest-backed 3D resource,
+//!   Windows' primary, or a guest blob.
 //!
 //! Blobs stay mapped, since with the queues stopped only a device reset can
 //! release them. The renderer's reset frees every mapping, and the guest may
@@ -43,14 +44,13 @@
 //! the rest of that (ending) run. Live VMMs enable this; tests and checkpoints
 //! keep the inline copy.
 
-use super::compositor_2d::composite_resource_to_scanout;
+use super::compositor::copy_resource_view;
 use super::scanout::write_blob_flush;
 use super::scanout_publish::publish_fb_damage;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::virtio_gpu_3d::{Create3dArgs, LocalCopy};
+use crate::virtio_gpu_3d::LocalCopy;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 /// One TRANSFER_TO_HOST_2D, RESOURCE_FLUSH or local SUBMIT_3D whose pixels are
 /// copied after the kicking vCPU (or the 3D device's queue thread) drops the
@@ -78,10 +78,9 @@ pub(crate) enum CopyWork {
         offset: u64,
     },
     Flush {
-        resource_id: u32,
         source: FlushSource,
         scanout: Vec<u8>,
-        view: Option<Rect>,
+        view: Rect,
         width: u32,
         height: u32,
         fb_sink: Option<FbSink>,
@@ -90,8 +89,6 @@ pub(crate) enum CopyWork {
     /// display file; the run widens `rect` to what it wrote.
     BlobFlush {
         blob: BlobScanout,
-        width: u32,
-        height: u32,
         fb_sink: Option<FbSink>,
     },
     /// The 3D device's copy into guest-backed surfaces.
@@ -101,13 +98,8 @@ pub(crate) enum CopyWork {
 #[derive(Debug)]
 pub(crate) enum FlushSource {
     /// 2D, taken out of the map.
-    Resource(GpuResource),
-    /// A 3D resource that lives in guest memory.
-    Guest {
-        info: Create3dArgs,
-        backing: Arc<Vec<BackingEntry>>,
-        took: Duration,
-    },
+    Resource(u32, GpuResource),
+    Guest(GuestSurface),
 }
 
 /// The control-queue chain the copy completes.
@@ -130,7 +122,7 @@ impl CopyWork {
         let bytes = match self {
             Self::Local(copy) => copy.bytes(),
             Self::Flush {
-                source: FlushSource::Guest { .. },
+                source: FlushSource::Guest(_),
                 width,
                 height,
                 ..
@@ -182,21 +174,11 @@ impl GpuCopy {
             } => {
                 let (width, height) = (*width, *height);
                 let damage = match source {
-                    FlushSource::Resource(resource) => composite_resource_to_scanout(
-                        scanout, width, height, resource, *view, self.rect,
-                    ),
-                    FlushSource::Guest {
-                        info,
-                        backing,
-                        took,
-                    } => {
-                        let started = Instant::now();
-                        let view = view.unwrap_or(full_rect(info.width, info.height));
-                        let damage = composite_local_3d_to_scanout(
-                            mem, backing, *info, scanout, width, height, view, self.rect,
-                        );
-                        *took = started.elapsed();
-                        damage
+                    FlushSource::Resource(_, resource) => {
+                        copy_resource_view(scanout, width, resource, *view, self.rect)
+                    }
+                    FlushSource::Guest(surface) => {
+                        surface.copy_view(mem, scanout, width, *view, self.rect)
                     }
                 };
                 if let Some(damage) = damage {
@@ -204,14 +186,9 @@ impl GpuCopy {
                 }
                 self.rect = damage.unwrap_or(full_rect(0, 0));
             }
-            CopyWork::BlobFlush {
-                blob,
-                width,
-                height,
-                fb_sink,
-            } => {
+            CopyWork::BlobFlush { blob, fb_sink } => {
                 if let Some(sink) = fb_sink {
-                    self.rect = write_blob_flush(sink, blob, *width, *height, self.rect);
+                    self.rect = write_blob_flush(sink, blob, self.rect);
                 }
             }
             CopyWork::Local(copy) => copy.run(mem),
@@ -247,19 +224,18 @@ impl VirtioGpu {
         }
     }
 
-    /// Start the flush of the bound `resource_id` from `source`.
+    /// Start the flush of `rect` of the `view` of `source` the scanout shows.
     pub(crate) fn start_flush(
         &mut self,
-        resource_id: u32,
         source: FlushSource,
+        view: Rect,
         rect: Rect,
         mem: &dyn GuestMemoryMut,
     ) {
         let work = CopyWork::Flush {
-            resource_id,
             source,
             scanout: std::mem::take(&mut self.scanout),
-            view: self.last_set_scanout_rect,
+            view,
             width: self.width,
             height: self.height,
             fb_sink: self.fb_sink.take(),
@@ -278,7 +254,6 @@ impl VirtioGpu {
                 self.resources.insert(resource_id, resource);
             }
             CopyWork::Flush {
-                resource_id,
                 source,
                 scanout,
                 fb_sink,
@@ -286,13 +261,8 @@ impl VirtioGpu {
             } => {
                 self.scanout = scanout;
                 self.fb_sink = fb_sink;
-                match source {
-                    FlushSource::Resource(resource) => {
-                        self.resources.insert(resource_id, resource);
-                    }
-                    FlushSource::Guest { took, .. } => {
-                        self.record_guest_backing_flush(resource_id, rect, took);
-                    }
+                if let FlushSource::Resource(resource_id, resource) = source {
+                    self.resources.insert(resource_id, resource);
                 }
             }
             CopyWork::BlobFlush { fb_sink, .. } => {

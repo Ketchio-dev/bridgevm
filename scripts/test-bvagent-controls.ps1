@@ -31,12 +31,14 @@ function Dispatch([string]$arg) { $h = 1; & $invoke }
 $tag = '12345678-1234-1234-1234-123456789abc'
 $list = "list 9223372036854775807 4294967295"
 $press = 'press 42 7 button ' + ('7Iqk' * 256) + ' -'
+$set = 'set 42 7 edit - - ' + ('7Iqk' * 4096)
 foreach ($case in @(
     @($list, "a`nEND complete`n", $null, "a`nEND complete"),
     @($list, "a`nb`ntorn", 'timeout', "a`nb"),       # Whole lines written before the app stopped answering.
     @($list, $null, 'timeout', 'ERR timeout'),       # The request itself is never taken for an answer.
     @($list, '', $null, 'ERR empty'),
-    @($press, "SENT invoke`n", 'timeout', 'SENT invoke'))) {
+    @($press, "SENT invoke`n", 'timeout', 'SENT invoke'),
+    @($set, "SENT value`nDONE`n", $null, "SENT value`nDONE"))) {
     $line, $script:answer, $script:failed, $expected = $case
     $result = Dispatch "$tag $line"
     if ($result.Exit -ne 0 -or $result.Out -cne $expected -or $script:request -cne $line) { throw "answer to ${line}: $($result.Out)" }

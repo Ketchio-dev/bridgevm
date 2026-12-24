@@ -721,6 +721,7 @@ impl OutboundIpv4Handler for HostSocketOutboundIpv4Handler {
             }
             IPV4_PROTOCOL_TCP => {
                 if let Some(tcp) = TcpSegment::parse(packet.payload) {
+                    self.drop_forgotten_flow(packet, &tcp);
                     self.handle_tcp(packet, &tcp);
                 }
             }

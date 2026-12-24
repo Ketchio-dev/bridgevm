@@ -47,6 +47,8 @@ final class HvfEngineSession: ObservableObject {
     #if canImport(AppKit)
     /// The guest frames every display view of this session shows: the VM window's and the app windows'.
     lazy var frameSource = HvfFramebufferFrameSource(session: self)
+    lazy var secondDisplay = HvfSecondDisplay(session: self)
+    var guestSecondDisplay = false // the agent takes DISPLAY2 (HvfSecondDisplay)
     #endif
     /// Why Restart Now didn't restart: refused before the shutdown, or the start after it refused.
     @Published var displayDriverRestartNote: String?
@@ -173,6 +175,8 @@ final class HvfEngineSession: ObservableObject {
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
     var guestCaretQuery: HvfGuestCaretQuery? // where the guest's text caret is, asked once per composition
     let inputDriver = HvfSessionInputDriver()
+    @Published var mouseCaptured = false // HvfMouseCapture
+    var mouseLook = CGVector.zero // captured movement not yet sent to the guest
     var scrollAccumulator = HvfScrollAccumulator() // the scroll fraction not yet sent to the guest
     let appPacing = HvfAppPacingRecords() // the session's app-side display and input records
     var attachedToExistingProcess = false { didSet { attachedLivenessGeneration &+= 1 } }
@@ -279,6 +283,7 @@ final class HvfEngineSession: ObservableObject {
             lookUpAttachedLiveness()
         }
         flushDisplayResize()
+        if config.usesSecondDisplay { secondDisplay.poll() }
         pollOrderedInput(lines: lines)
         sendDueGuestCaret()
     }
@@ -348,6 +353,7 @@ final class HvfEngineSession: ObservableObject {
         if forceStopTarget != nil { forceStopTarget = nil }
         if stopWait != nil { stopWait = nil }
         guestBootChanged()
+        if config.usesSecondDisplay { secondDisplay.windowsStopped() }
         guiStartCleanupOnly = false
         connectionState = .stopped
         runtimeTransitionInProgress = false
@@ -433,7 +439,7 @@ final class HvfEngineSession: ObservableObject {
         !guiStartCleanupOnly && inputDriver.router.binding == inputBinding && writeLiveInput(line, admit: admit)
     }
 
-    private func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
+    func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
         do {
             try liveInputFile.appendLine(line, in: config.evidenceDir, admit: admit)
             liveInputWriteFailureReported = false

@@ -45,7 +45,7 @@ struct FirstRunImportTransactionFixture: Sendable {
 }
 
 final class FirstRunImportTransactionTests: XCTestCase {
-    func testMissingImportToolOffersAppRepairInBothForms() throws {
+    func testMissingImportToolOffersAppRepair() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
         let tool = fixture.root.appendingPathComponent("missing-tool")
@@ -54,11 +54,6 @@ final class FirstRunImportTransactionTests: XCTestCase {
         let firstRun = FirstRunImportWorker.run(fixture.inputs(), libraryRoot: fixture.library, snapshotHelper: tool)
         if case .failed(let message) = firstRun { XCTAssertEqual(message, guidance) }
         else { XCTFail("The first-run form must explain the missing tool") }
-
-        let create = VMLibrary.createWindowsHVF(name: "imported", targetDiskPath: fixture.disk.path,
-            varsPath: fixture.vars.path, libraryRoot: fixture.library, snapshotHelper: tool)
-        if case .refused(let message) = create { XCTAssertEqual(message, guidance) }
-        else { XCTFail("The Create form must explain the missing tool") }
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
         XCTAssertEqual(try Data(contentsOf: fixture.disk), Data([1, 2, 3, 4]))
@@ -94,7 +89,7 @@ final class FirstRunImportTransactionTests: XCTestCase {
 
     /// Another VM app running the VM holds its disk open; only BridgeVM's own lock was checked, so the import
     /// copied a disk that was still being written.
-    func testDiskAnotherAppHasOpenIsRefusedByBothImportForms() throws {
+    func testDiskAnotherAppHasOpenIsRefused() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
         let own = try FileHandle(forReadingFrom: fixture.disk)
@@ -112,21 +107,15 @@ final class FirstRunImportTransactionTests: XCTestCase {
         guard case .failed(let message) = result else { return XCTFail("a disk another app has open must refuse: \(result)") }
         XCTAssertEqual(message, "Shut down the VM that uses this disk, then import again.")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
-        guard case .refused(let sheet)? = VMLibrary.createWindowsHVF(name: "held", targetDiskPath: fixture.disk.path,
-            varsPath: fixture.vars.path, libraryRoot: fixture.library, persist: false,
-            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("the Create sheet must say why") }
-        XCTAssertEqual(sheet, message)
         try fixture.assertSources()
     }
 
-    /// A RAW disk whose copy failed (its drive unplugged mid-copy) got the Create sheet's generic
-    /// "Couldn’t create the VM or save it to the library." instead of what to check.
+    /// A RAW disk whose copy failed, such as its drive unplugged mid-copy.
     func testAFailedRawCopySaysWhatToCheck() throws {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
-        guard case .refused(let sentence)? = VMLibrary.createWindowsHVF(name: "copy fails", targetDiskPath: fixture.disk.path,
-            varsPath: fixture.vars.path, libraryRoot: fixture.library, persist: false,
-            snapshotHelper: URL(fileURLWithPath: "/usr/bin/false")) else { return XCTFail("the Create sheet must say why") }
+        guard case .failed(let sentence) = FirstRunImportWorker.run(fixture.inputs(), libraryRoot: fixture.library,
+            snapshotHelper: URL(fileURLWithPath: "/usr/bin/false")) else { return XCTFail("the copy failed") }
         XCTAssertEqual(sentence, WindowsFileFailureFeedback.importing)
         try fixture.assertSources()
     }

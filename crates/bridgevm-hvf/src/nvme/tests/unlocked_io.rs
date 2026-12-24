@@ -681,3 +681,45 @@ fn a_quick_transfer_runs_on_the_worker_and_its_vcpu_posts_it() {
     assert_eq!(byte_at(&mem, DATA_BASE), block_byte(2));
     let _ = fs::remove_file(path);
 }
+
+/// A disc image on a slow USB or network drive stalled every vCPU and the
+/// sound: its reads ran under the platform lock.
+#[test]
+fn a_disc_read_runs_without_the_platform_lock() {
+    let (mut ctrl, mut mem, path) = unlocked_controller("unlocked-io-disc");
+    let disc = temp_path("unlocked-io-disc-image");
+    fs::write(&disc, vec![0xabu8; 700_000]).unwrap();
+    ctrl.insert_disc(&disc).unwrap();
+    let nsid = ctrl.disc.nsid().unwrap();
+    let disc_read = |cid, lba: u64| encode_sqe(NVM_OP_READ, cid, nsid, DATA_BASE, lba as u32, 0, 0);
+    let Some(DiskBackend::Iso(iso)) = ctrl.disc.disk(nsid) else {
+        panic!("no disc");
+    };
+    let first = iso.byte_len() - 700_000u64.next_multiple_of(256 * 1024);
+    let first = first / LBA_SIZE as u64;
+
+    ring(&mut ctrl, &mut mem, 0, &disc_read(1, first));
+    let io = ctrl.queued_io().expect("read under the lock");
+    // Taking the disc out does not pull the file from under the read.
+    ctrl.eject_disc();
+    io.run(&mem.view());
+    drain(&mut ctrl, &mut mem);
+    assert_eq!(cqe(&mem, IO_CQ_BASE, 0), (1, SC_SUCCESS));
+    assert_eq!(byte_at(&mem, DATA_BASE), 0xab);
+
+    // The volume's own tables come from memory, and writes are refused.
+    ctrl.insert_disc(&disc).unwrap();
+    let nsid = ctrl.disc.nsid().unwrap();
+    for (slot, opcode, status) in [
+        (1, NVM_OP_READ, SC_SUCCESS),
+        (2, NVM_OP_WRITE, SC_WRITE_PROTECTED | SC_DNR),
+    ] {
+        let sqe = encode_sqe(opcode, slot, nsid, DATA_BASE, 0, 0, 0);
+        ring(&mut ctrl, &mut mem, slot, &sqe);
+        assert!(ctrl.queued_io().is_none());
+        assert_eq!(cqe(&mem, IO_CQ_BASE, slot), (slot, status));
+    }
+    for file in [path, disc] {
+        let _ = fs::remove_file(file);
+    }
+}

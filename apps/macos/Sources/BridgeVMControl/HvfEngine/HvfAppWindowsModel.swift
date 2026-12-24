@@ -23,6 +23,7 @@ enum HvfAppWindows {
     /// A window taken to another Mac display comes back: the Windows desktop is as large as one display.
     static let oneDisplayNotice = "\(displayName) shows Windows on one Mac display at a time, so this window can’t move "
         + "to the other display alone."
+    static let twoDisplaysHint = " To use both, shut Windows down and turn on Second display in Settings."
     static let moveAllTitle = "Move All Windows There"
 
     /// The guest verb for what the user did to a Mac window. A miniaturize or restore the Mac window made to follow
@@ -112,6 +113,8 @@ struct HvfAppWindow: Equatable {
     /// A restored window Windows lets the user resize (`resize=1`): Window › Move & Resize, Fill and other Mac tiling
     /// resize its Mac window too, and the new size goes to Windows (WINBOUNDS). Others only move on the Mac.
     var resizable: Bool
+    /// The Windows display its frames are in the pixels of (`on`).
+    var display = HvfGuestDisplay.first
     /// Start, Search, Quick Settings or the notification center, open: Windows closes it once another window has the
     /// keys. By its process: another popup that has them (a system dialog) must stay.
     var openFlyout = false
@@ -131,6 +134,18 @@ struct HvfAppWindow: Equatable {
         self.popup = popup
         self.taskbar = taskbar
         self.resizable = resizable
+    }
+
+    /// As the second display, at `second` on Windows' desktop, has it, if more of it is there than on the first, of
+    /// `size`: its frames in that display's own pixels.
+    func on(second: CGRect, first size: CGSize) -> HvfAppWindow {
+        func area(_ display: CGRect) -> CGFloat { let part = guestFrame.intersection(display); return part.width * part.height }
+        guard !minimized, area(second) > area(CGRect(origin: .zero, size: size)) else { return self }
+        var window = self
+        window.guestFrame = guestFrame.offsetBy(dx: -second.minX, dy: -second.minY)
+        window.outerFrame = outerFrame.offsetBy(dx: -second.minX, dy: -second.minY)
+        window.display = .second
+        return window
     }
 
     /// The list's `min=1`; an older agent's minimized window is parked at -32000,-32000.
@@ -184,6 +199,21 @@ struct HvfAppWindowsDesktop: Equatable {
         let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
         return CGRect(x: visibleFrame.minX + guest.minX * scale, y: visibleFrame.maxY - guest.maxY * scale,
                       width: guest.width * scale, height: guest.height * scale)
+    }
+
+    /// The guest pixel at a point of the Mac's screen, or the nearest one.
+    func pixel(at point: CGPoint) -> CGPoint {
+        let scale = min(visibleFrame.width / pixels.width, visibleFrame.height / pixels.height)
+        return CGPoint(x: min(max((point.x - visibleFrame.minX) / scale, 0), pixels.width),
+                       y: min(max((visibleFrame.maxY - point.y) / scale, 0), pixels.height))
+    }
+
+    /// The visible frame of a window the Mac moved here, to `mac`, from another display's desktop: its size in guest
+    /// pixels stays, and Windows scales it if this display has another scale.
+    func guestFrame(arriving window: HvfAppWindow, macFrame mac: CGRect) -> CGRect {
+        let at = pixel(at: CGPoint(x: mac.minX, y: mac.maxY)), size = window.guestFrame.size
+        return CGRect(x: min(at.x.rounded(), max(0, pixels.width - size.width)),
+                      y: min(at.y.rounded(), max(0, pixels.height - size.height)), width: size.width, height: size.height)
     }
 
     /// The visible frame, in whole guest pixels, that puts `window`'s Mac window at `mac` (screen points), moved or

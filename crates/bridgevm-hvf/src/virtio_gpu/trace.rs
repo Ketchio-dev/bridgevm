@@ -3,7 +3,6 @@
 use super::*;
 use crate::pcie::VIRTIO_GPU_MSIX_VECTOR_COUNT;
 use crate::virtio_gpu_3d::CompletedFence;
-use crate::virtio_gpu_3d::Submit3dDiagnostic;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_SUBMIT_3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_FLAG_FENCE;
 use crate::virtio_gpu_trace::write_json_string;
@@ -61,7 +60,7 @@ impl VirtioGpu {
         });
     }
 }
-// SUBMIT_3D request and bounded renderer diagnostic JSONL fields.
+// SUBMIT_3D request JSONL fields.
 
 pub(crate) fn write_submit_request_details(out: &mut String, request: &[u8]) {
     let size = read_le_u32(request, 24).unwrap_or(0) as usize;
@@ -75,28 +74,6 @@ pub(crate) fn write_submit_request_details(out: &mut String, request: &[u8]) {
         size, size.div_ceil(4), first_dword, first_dword & 0xff
     );
     write_hex_prefix_json(out, payload, submit_trace_prefix_len());
-}
-
-pub(crate) fn write_submit_diagnostic(out: &mut String, diagnostic: Submit3dDiagnostic) {
-    let _ = write!(out, ",\"renderer_status\":{}", diagnostic.renderer_status);
-    if let Some(offset) = diagnostic.command_offset_dwords {
-        let _ = write!(out, ",\"renderer_command_offset_dwords\":{offset}");
-    }
-    if let Some(command_id) = diagnostic.command_id {
-        let _ = write!(out, ",\"renderer_command_id\":{command_id}");
-    }
-    if let Some(header) = diagnostic.command_header {
-        let _ = write!(out, ",\"renderer_command_header\":{header}");
-    }
-    if let Some(resource_id) = diagnostic.resource_id {
-        let _ = write!(out, ",\"renderer_resource_id\":{resource_id}");
-    }
-    if let Some(found) = diagnostic.resource_found {
-        let _ = write!(out, ",\"renderer_resource_found\":{found}");
-    }
-    if let Some(backed) = diagnostic.resource_backed {
-        let _ = write!(out, ",\"renderer_resource_backed\":{backed}");
-    }
 }
 
 pub(crate) fn trace_sample(count: u64) -> bool {
@@ -220,9 +197,6 @@ impl VirtioGpu {
             return;
         }
         let response_type = read_le_u32(response, 0).unwrap_or(0);
-        let submit_diagnostic = (hdr.typ == VIRTIO_GPU_CMD_SUBMIT_3D)
-            .then(|| self.three_d.last_submit_diagnostic.take())
-            .flatten();
         if hdr.typ == VIRTIO_GPU_CMD_SUBMIT_3D && response_type == VIRTIO_GPU_RESP_OK_NODATA {
             // Sample only EMPTY submissions: the Windows KMD's 60 Hz vsync
             // heartbeat floods this counter with size-0 no-ops, and sampling
@@ -307,9 +281,6 @@ impl VirtioGpu {
                 fields.push_str(",\"response_header_valid\":false");
             }
             write_trace_command_details(fields, request, hdr);
-            if let Some(diagnostic) = submit_diagnostic {
-                write_submit_diagnostic(fields, diagnostic);
-            }
             write_trace_command_response_details(fields, response_type, response);
         });
     }

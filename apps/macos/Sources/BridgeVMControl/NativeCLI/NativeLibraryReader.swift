@@ -86,6 +86,8 @@ struct NativeLibraryRecord: Codable, Equatable {
     let id: String
     let displayName: String
     let backendKind: String
+    /// "windows" or "linux"; omitted for the older engines.
+    var guestOS: String? = nil
     let cpuCount: Int?
     let memoryMiB: Int?
     let installPending: Bool?
@@ -100,6 +102,7 @@ struct NativeLibraryRecord: Codable, Equatable {
         id = directoryID.precomposedStringWithCanonicalMapping
         displayName = config.displayName
         backendKind = config.backendKind
+        if config.engineKind == .hvfEngine { guestOS = config.isLinux ? "linux" : "windows" }
         cpuCount = config.cpuCount
         memoryMiB = config.memMiB
         installPending = config.installPending

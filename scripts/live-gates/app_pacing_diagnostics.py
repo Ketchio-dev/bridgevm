@@ -46,14 +46,14 @@ def summary(found: dict[str, dict]) -> list[str]:
               f"({1e6 / d['period_max_us']:.1f}-{1e6 / d['period_min_us']:.1f} Hz)" if d["period_min_us"] else
               "no frame period")
     holds = [d[f"hold_{n}"] for n in range(1, 7)] + [d["hold_gt_6"]]
-    ages = [d[field] for field in APP.DISPLAY_FIELDS[19:25]]
+    ages = [d[field] for field in APP.DISPLAY_FIELDS[18:24]]
     depths = [i[field] for field in APP.INPUT_FIELDS[7:12]]
     rtts = [i[field] for field in APP.INPUT_FIELDS[13:19]]
     lines = [
         f"display: {d['ticks']} ticks, {period}; {d['missed_vsyncs']} vsyncs missed, longest tick gap "
         f"{d['max_tick_gap_ms']} ms",
         f"display frames: new {d['presented']} ({share(d['presented'], d['ticks'])} of ticks), repeated {d['repeated']}, "
-        f"busy {d['busy']}, unmapped {d['unmapped']}, iosurface {d['iosurface']}; first {d['first_frames']}, "
+        f"busy {d['busy']}, unmapped {d['unmapped']}; first {d['first_frames']}, "
         f"never assigned {d['skipped']}",
         "display holds in vsyncs: " + spread(("1", "2", "3", "4", "5", "6", ">6"), holds),
         "display content age at its target vsync: " + spread(("<=8ms", "<=17ms", "<=33ms", "<=50ms", "<=100ms", ">100ms"), ages)

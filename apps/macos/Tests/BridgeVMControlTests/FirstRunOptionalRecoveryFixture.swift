@@ -29,9 +29,10 @@ enum FirstRunOptionalRecoveryFixture {
         }
         XCTAssertEqual(HvfMediaImportHelper.bundled.path, helper.resolvingSymlinksInPath().path)
         // The user has opened the UEFI and TPM group, which starts collapsed.
-        let host = NSHostingView(rootView: WindowDraft(library: library, draft: FirstRunFormDraft(originalVMFilesOpened: true)))
+        let host = NSHostingView(rootView: Form(library: library, draft: NewVMDraft(kind: .importDisk, originalVMFilesOpened: true)))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 850),
             styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false // without a sheet around it, the form's dismiss closes this window
         window.contentView = host
         defer { window.contentView = nil }
         await settle(host)
@@ -45,16 +46,12 @@ enum FirstRunOptionalRecoveryFixture {
         try await body(fixture, library, host)
     }
 
-    /// The library window's import form with its own draft (ContentView).
-    struct WindowDraft: View {
+    /// The New VM sheet with its window's draft (ContentView).
+    struct Form: View {
         let library: LibraryModel
-        @State var draft: FirstRunFormDraft
-        @State private var presentation = LibraryWindowPresentation(showsImportDraft: true)
+        @State var draft: NewVMDraft
 
-        var body: some View {
-            FirstRunView(library: library).environment(\.libraryWindowPresentation, $presentation)
-                .environment(\.firstRunFormDraft, $draft)
-        }
+        var body: some View { CreateVMSheet(library: library, draft: $draft) }
     }
 
     static func pressReturn(_ host: NSView) throws -> Bool {

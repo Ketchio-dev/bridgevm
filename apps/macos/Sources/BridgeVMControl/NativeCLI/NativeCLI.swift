@@ -152,6 +152,7 @@ extension NativeCLI {
         if snapshot.records.isEmpty { lines.append("No readable saved VMs.") }
         for record in snapshot.records {
             lines.append("\(value(record.id))\t\(NativeCLITextValue.quoted(record.displayName))\t\(value(record.backendKind))")
+            if let guest = record.guestOS { lines.append("  Guest: \(value(guest.capitalized))") }
             lines.append("  Configuration: \(value(record.configPath))")
             lines.append("  Folder: \(value(record.bundlePath))")
             lines.append("  Saved resources: \(record.cpuCount.map(String.init) ?? "default") CPU, \(record.memoryMiB.map(String.init) ?? "default") MiB")

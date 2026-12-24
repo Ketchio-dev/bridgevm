@@ -31,6 +31,7 @@ final class HvfLinuxGuestTests: XCTestCase {
             let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
             XCTAssertEqual(saved, imported)
             XCTAssertTrue(saved.isLinux)
+            XCTAssertEqual(NativeLibraryRecord(config: saved, rootURL: library).guestOS, "linux")
             XCTAssertNil(saved.sharedFolderHostPath)
             XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(saved.diskPath))).prefix(raw.count), raw)
 
@@ -44,14 +45,32 @@ final class HvfLinuxGuestTests: XCTestCase {
             let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: library))
             let args = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
                                               agentAssetsDir: "/assets")
-            for flag in ["--helper-linux-guest", "--virtio-gpu", "--virtio-net", "--helper-hda"] {
+            for flag in ["--helper-linux-guest", "--helper-suspend-state", "--virtio-gpu", "--virtio-net", "--helper-hda"] {
                 XCTAssertTrue(args.contains(flag), flag)
             }
-            for flag in ["--helper-agent-control", "--helper-agent-update", "--helper-vtpm-state", "--helper-suspend-state",
+            for flag in ["--helper-agent-control", "--helper-agent-update", "--helper-vtpm-state",
                          "--agent-clipboard-sync", "--agent-share-host", "--virtio-gpu-3d"] {
                 XCTAssertFalse(args.contains(flag), flag)
             }
         }
+    }
+
+    /// Linux has no other display: a copy of BridgeVM without the 3D stack must not leave it without one.
+    func testThreeDIsAChoiceForLinuxAndItsDisplayStaysWithoutTheStack() throws {
+        let (root, imported) = try importLinux(HvfQCOW2TestImage.make().raw, named: "linux.raw")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var saved = imported
+        saved.experimental3DAllowed = true
+        let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: root.appendingPathComponent("library")))
+        func arguments(_ config: HvfEngineConfig) -> [String] {
+            config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        }
+        XCTAssertTrue(arguments(launch).contains("--virtio-gpu-3d"))
+        let resources = root.appendingPathComponent("BridgeVM.app/Contents/Resources")
+        let without = arguments(launch.runnable3D(repoRoot: resources))
+        XCTAssertFalse(without.contains("--virtio-gpu-3d"))
+        XCTAssertTrue(without.contains("--virtio-gpu"))
+        XCTAssertTrue(HvfVMSettingsSheet.Destination.display.isShown(linux: true, offers3D: true))
     }
 
     /// The ISO is read in place, and stays attached until the user removes it.
@@ -106,7 +125,7 @@ final class HvfLinuxGuestTests: XCTestCase {
 
         let menu = HvfVirtualMachineMenuState(session: session)
         XCTAssertTrue(menu.sendsKeys && menu.pauses && menu.restarts && menu.stops && menu.linux)
-        XCTAssertFalse(menu.suspends || menu.takesDisc)
+        XCTAssertFalse(menu.takesDisc)
         session.ownedStartNow = { 1_000_000 }
         session.refreshAgentSilence()
         XCTAssertNil(session.agentSilenceNotice.shown)
@@ -117,6 +136,39 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nPOWERBUTTON\n")
         XCTAssertEqual(session.stopWait?.message(linux: true),
             "BridgeVM pressed the power button in Linux. Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
+    }
+
+    func testRestartPressesThePowerButtonAndOffersAResetOnlyAfterwards() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        XCTAssertEqual(session.requestRestart(), .requested(.windowsAsked))
+        XCTAssertEqual(session.requestRestart(), .needsResetConfirmation(.windowsHasNotRestarted))
+        XCTAssertEqual(session.requestWindowsRestart(), .requested(.windowsAsked))
+        let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "POWERBUTTON restart\nPOWERBUTTON restart\n")
+        session.guestBootChanged()
+        XCTAssertNil(session.restartRequest)
+    }
+
+    func testALinuxVMSuspendsAndSaysItsClockMayBeBehindAfterwards() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+        defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.bootMode = HvfLinuxGuest.bootMode
+        fixture.save(saved)
+        let session = try XCTUnwrap(fixture.library(probe: probe).hvfRuntimeDetailSession(for: saved))
+        let evidence = URL(fileURLWithPath: session.config.evidenceDir)
+        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
+        try Data().write(to: evidence.appendingPathComponent("input.ctl"))
+        session.connectionState = .booting
+        session.beginOwnedInputBoot()
+        XCTAssertTrue(HvfVirtualMachineMenuState(session: session).suspends)
+        XCTAssertEqual(session.requestSuspend(), .requested)
+        XCTAssertEqual(session.pause, .suspending)
+        session.pauseEnded()
+        session.suspendReported("BVSUSPEND resumed ms=900 cpus=4")
+        XCTAssertEqual(session.pauseNotice, HvfLinuxGuest.clockNotice)
     }
 
     /// Nothing else sends it: Windows' size goes again when its agent starts.
@@ -131,22 +183,22 @@ final class HvfLinuxGuestTests: XCTestCase {
     }
 
     func testSettingsOfferOnlyWhatLinuxTakes() {
-        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true) }
+        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true, offers3D: false) }
         XCTAssertEqual(shown, [.general, .hardware, .disk, .network, .keyboard, .snapshots, .allVMs])
-        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false) },
+        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false, offers3D: false) },
                        HvfVMSettingsSheet.Destination.allCases)
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),
                        "Linux waits. The Windows key opens it.")
     }
 
     func testChoosingLinuxNamesTheVMUnlessTheUserDid() {
-        var draft = FirstRunFormDraft()
-        draft.linux = true
-        XCTAssertEqual(draft.displayName, "Linux")
-        draft.linux = false
-        XCTAssertEqual(draft.displayName, "Windows 11")
-        draft.displayName = "Work"
-        draft.linux = true
-        XCTAssertEqual(draft.displayName, "Work")
+        var draft = NewVMDraft()
+        draft.kind = .linux
+        XCTAssertEqual(draft.name, "Linux")
+        draft.kind = .importDisk
+        XCTAssertEqual(draft.name, "Windows 11")
+        draft.name = "Work"
+        draft.kind = .linux
+        XCTAssertEqual(draft.name, "Work")
     }
 }

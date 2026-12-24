@@ -15,6 +15,10 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         env.push(("BRIDGEVM_LINUX_KEYBOARD", "1".to_string()));
         // The probe otherwise ends the run at Linux's first serial lines.
         env.push(("BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX", "0".to_string()));
+        // Linux uses SME on an M4 or later, and a suspend saves no SME state.
+        env.push(("BRIDGEVM_HIDE_SME", "1".to_string()));
+        // Linux reads the hardware clock as UTC, Windows as local time.
+        env.push(("BRIDGEVM_RTC_UTC", "1".to_string()));
     } else {
         env.push(("BRIDGEVM_RAMFB", "1".to_string()));
         env.push(("BRIDGEVM_RAMFB_DUMP_DIR", evidence("ramfb")));
@@ -92,7 +96,6 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     }
     if surfaces.virtio_net {
         env.push(("BRIDGEVM_VIRTIO_NET", "1".to_string()));
-        env.push(("BRIDGEVM_VIRTIO_NET_BACKEND", "nat".to_string()));
         if !surfaces.net_forwards.is_empty() {
             let pairs = surfaces
                 .net_forwards
@@ -131,9 +134,14 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         env.push(("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB", "512".to_string()));
         env.push(("RENDER_SERVER_EXEC_PATH", path(&stack.render_server)));
         env.push(("VK_ICD_FILENAMES", path(&stack.icd)));
-        env.push(("NPT_BACKEND", "dxmt".to_string()));
-        env.push(("NPT_D3D11_LIBRARY_PATH", path(&stack.dxmt)));
-        env.push(("NPT_DXGI_LIBRARY_PATH", path(&stack.dxmt)));
+        if surfaces.linux_guest {
+            // Vulkan for Mesa's own Venus driver; there is no Direct3D to forward.
+            env.push(("BRIDGEVM_LINUX_VENUS", "1".to_string()));
+        } else {
+            env.push(("NPT_BACKEND", "dxmt".to_string()));
+            env.push(("NPT_D3D11_LIBRARY_PATH", path(&stack.dxmt)));
+            env.push(("NPT_DXGI_LIBRARY_PATH", path(&stack.dxmt)));
+        }
         // DXMT otherwise writes _dxmt.log into the working directory, which for
         // the app is its own Contents/Resources: the file breaks the bundle's
         // seal and every later start is refused. Its messages still reach
@@ -145,9 +153,6 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
                 format!("0x{device_id}"),
             )),
             None => env.push(("BRIDGEVM_VIRTIO_GPU_3D_BIND_ID", "1".to_string())),
-        }
-        if let Some(trace) = &gpu.trace_jsonl {
-            env.push(("BRIDGEVM_VIRTIO_GPU_TRACE_JSONL", path(trace)));
         }
     } else if surfaces.virtio_gpu_2d {
         // The device alone, at its default 1AF4:1050 identity: no 3D backend,

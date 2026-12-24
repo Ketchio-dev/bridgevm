@@ -22,7 +22,7 @@ import hvf_app_pacing as APP  # noqa: E402
 HELPER = str(LIVE_GATES / "app_pacing_diagnostics.py")
 ENGINE = ROOT / "apps/macos/Sources/BridgeVMControl/HvfEngine"
 # The lines the Swift suites print for their scenarios.
-DISPLAY = ("app display pacing: ticks=12 presented=6 repeated=6 busy=0 unmapped=0 iosurface=0 first_frames=1 skipped=0 "
+DISPLAY = ("app display pacing: ticks=12 presented=6 repeated=6 busy=0 unmapped=0 first_frames=1 skipped=0 "
            "period_min_us=15625 period_max_us=15625 missed_vsyncs=0 max_tick_gap_ms=15 hold_1=0 hold_2=5 hold_3=0 "
            "hold_4=0 hold_5=0 hold_6=0 hold_gt_6=0 age_le_8ms=0 age_le_17ms=0 age_le_33ms=5 age_le_50ms=0 "
            "age_le_100ms=0 age_gt_100ms=0 age_unknown=0 max_age_us=23437 max_work_us=0 stalls_gt_50ms=0 max_stall_ms=0")
@@ -31,7 +31,7 @@ INPUT = ("app ordered input: queued=3 coalesced=1 legacy=0 refused=0 sent=2 inse
          "rtt_le_100ms=0 rtt_le_250ms=0 rtt_gt_250ms=0 max_rtt_ms=40")
 FILE = DISPLAY + "\n" + INPUT + "\n"
 # A busier session: uneven holds, unknown and old ages, stalls, coalescing and a slow round trip.
-BUSY = ("app display pacing: ticks=1000 presented=400 repeated=560 busy=3 unmapped=30 iosurface=7 first_frames=2 "
+BUSY = ("app display pacing: ticks=1000 presented=400 repeated=567 busy=3 unmapped=30 first_frames=2 "
         "skipped=5 period_min_us=8333 period_max_us=16666 missed_vsyncs=9 max_tick_gap_ms=120 hold_1=40 hold_2=300 "
         "hold_3=50 hold_4=5 hold_5=1 hold_6=0 hold_gt_6=2 age_le_8ms=100 age_le_17ms=200 age_le_33ms=80 "
         "age_le_50ms=10 age_le_100ms=4 age_gt_100ms=1 age_unknown=3 max_age_us=180000 max_work_us=900 "
