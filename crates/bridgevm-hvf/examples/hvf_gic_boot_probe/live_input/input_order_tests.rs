@@ -1,0 +1,220 @@
+//! Keyboard and pointer reports leave in control-file order although each
+//! endpoint has its own queue and pacing.
+
+use super::*;
+use crate::probe_env::{XHCI_POINTER_REPORT_INTERVAL, XHCI_REPORT_INTERVAL_DEFAULT_MS};
+use crate::xhci_hid_input::test_support::{
+    acknowledge_event_ring_dequeue, configure_dci3_and_dci5_interrupt_in_over_bar0,
+    new_platform_and_ram, program_xhci_bar0, read_bytes, write_dci3_normal_trb,
+    write_dci5_normal_trb, DCI3_KEY_BUFFER, DCI3_RING, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
+};
+use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Seen {
+    /// Modifier and first key.
+    Key(u8, u8),
+    /// Buttons.
+    Pointer(u8),
+}
+use Seen::{Key, Pointer};
+
+/// A desktop whose guest reads one report at a time from each endpoint it polls.
+struct Desktop {
+    input: LiveInputController,
+    platform: VirtPlatform,
+    mem: FlatGuestRam,
+    first_event: u64,
+    start: Instant,
+    now: Duration,
+    polls: [bool; 2],
+    sent: [u64; 2],
+    seen: Vec<(Duration, Seen)>,
+}
+
+impl Desktop {
+    fn new(polls_keyboard: bool, polls_pointer: bool) -> Self {
+        let (mut platform, mut mem) = new_platform_and_ram();
+        program_xhci_bar0(&mut platform, &mut mem);
+        let first_event = configure_dci3_and_dci5_interrupt_in_over_bar0(&mut platform, &mut mem);
+        platform.set_xhci_report_interval(Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS));
+        platform.set_xhci_pointer_report_interval(XHCI_POINTER_REPORT_INTERVAL);
+        let mut input = LiveInputController::from_env();
+        input.source = None;
+        let mut desktop = Self {
+            input,
+            platform,
+            mem,
+            first_event,
+            start: Instant::now(),
+            now: Duration::ZERO,
+            polls: [polls_keyboard, polls_pointer],
+            sent: [0; 2],
+            seen: Vec::new(),
+        };
+        desktop.post(0);
+        desktop.post(1);
+        desktop
+    }
+
+    fn post(&mut self, endpoint: usize) {
+        let td = TRB_SIZE * self.sent[endpoint];
+        match endpoint {
+            _ if !self.polls[endpoint] => {}
+            0 => write_dci3_normal_trb(&mut self.mem, DCI3_RING + td, DCI3_KEY_BUFFER),
+            _ => write_dci5_normal_trb(&mut self.mem, DCI5_RING + td, DCI5_POINTER_BUFFER),
+        }
+    }
+
+    fn read_reports(&mut self) {
+        let keys = self.platform.xhci_setup_input_report_stats();
+        let pointer = self.platform.xhci_pointer_input_report_stats();
+        let emitted = [
+            keys.emitted_key_reports + keys.emitted_release_reports,
+            pointer.emitted_move_reports
+                + pointer.emitted_button_reports
+                + pointer.emitted_release_reports
+                + pointer.emitted_wheel_reports,
+        ];
+        for endpoint in 0..2 {
+            if emitted[endpoint] == self.sent[endpoint] {
+                continue;
+            }
+            self.sent[endpoint] += 1;
+            assert_eq!(emitted[endpoint], self.sent[endpoint], "one at a time");
+            let seen = if endpoint == 0 {
+                let report = read_bytes(&self.mem, DCI3_KEY_BUFFER, 8);
+                Key(report[0], report[2])
+            } else {
+                Pointer(read_bytes(&self.mem, DCI5_POINTER_BUFFER, 6)[0])
+            };
+            self.seen.push((self.now, seen));
+            let event = (self.first_event + self.sent[0] + self.sent[1]) % 16;
+            acknowledge_event_ring_dequeue(&mut self.platform, &mut self.mem, event);
+            self.post(endpoint);
+        }
+    }
+
+    /// Queue `lines`, then tick every 16 ms and drain every millisecond.
+    fn run(&mut self, lines: &[&str], time: Duration) {
+        for line in lines {
+            self.input.push_line(line);
+        }
+        let end = self.now + time;
+        while self.now < end {
+            let now = self.start + self.now;
+            self.platform.set_host_now(now);
+            if self.now.as_millis() % POLL_INTERVAL.as_millis() == 0 {
+                self.input.apply_pending(&mut self.platform, &mut self.mem, now);
+                self.read_reports();
+            }
+            self.platform.drain_xhci_setup_input_reports(&mut self.mem);
+            self.platform.drain_xhci_pointer_input_reports(&mut self.mem);
+            self.read_reports();
+            self.now += Duration::from_millis(1);
+        }
+    }
+
+    fn order(&self) -> Vec<Seen> {
+        self.seen.iter().map(|(_, seen)| *seen).collect()
+    }
+}
+
+const SECOND: Duration = Duration::from_secs(1);
+const LETTER: Seen = Key(0, 0x04);
+const KEYS_UP: Seen = Key(0, 0);
+const TEXT: &str = "KEY text-hex:6161616161616161616161616161616161616161"; // 20 times "a"
+
+#[test]
+fn a_click_waits_for_the_whole_text_before_it() {
+    let mut desktop = Desktop::new(true, true);
+    // The text takes far longer than an unread endpoint is given.
+    desktop.run(&[TEXT, "POINTER click:1x2"], SECOND * 2);
+    let mut expected = [LETTER, KEYS_UP].repeat(20);
+    expected.extend([Pointer(1), Pointer(0)]);
+    assert_eq!(desktop.order(), expected);
+}
+
+#[test]
+fn a_modifier_surrounds_the_press_it_was_held_for() {
+    let mut desktop = Desktop::new(true, true);
+    let lines = [
+        "KEY text-hex:61",
+        "KEY down:shift",
+        "POINTER press:1x2",
+        "POINTER release:1x2",
+        "KEY up:shift",
+        "KEY enter",
+        "POINTER scroll:1@1x2",
+    ];
+    desktop.run(&lines, SECOND);
+    let expected = [
+        LETTER,
+        KEYS_UP,
+        Key(2, 0),
+        Pointer(1),
+        Pointer(0),
+        KEYS_UP,
+        Key(0, 0x28),
+        KEYS_UP,
+        Pointer(0),
+    ];
+    assert_eq!(desktop.order(), expected);
+}
+
+#[test]
+fn a_key_waits_for_the_gesture_before_it() {
+    let mut desktop = Desktop::new(true, true);
+    let drag = "POINTER press:1x2,move:3x4,move:5x6,move:7x8,move:9x9,release:9x9";
+    desktop.run(&[drag, "KEY text-hex:61"], SECOND);
+    let mut expected = vec![Pointer(1); 5];
+    expected.extend([Pointer(0), LETTER, KEYS_UP]);
+    assert_eq!(desktop.order(), expected);
+}
+
+#[test]
+fn a_plain_move_does_not_wait_for_text() {
+    let mut desktop = Desktop::new(true, true);
+    desktop.run(&[TEXT, "POINTER move:1x2"], POLL_INTERVAL * 3);
+    assert!(desktop.order().contains(&Pointer(0)), "right behind the text");
+
+    let mut desktop = Desktop::new(true, true);
+    let lines = [TEXT, "KEY text-hex:61", "POINTER move:1x2", "POINTER click:1x2"];
+    desktop.run(&lines, SECOND * 2);
+    let moved = desktop.seen.iter().find(|(_, seen)| *seen == Pointer(0));
+    let moved = moved.expect("the move was sent").0;
+    assert!(moved < Duration::from_millis(50), "{moved:?}");
+    // The click still comes last, and nothing passes it.
+    assert_eq!(desktop.order()[43..], [Pointer(1), Pointer(0)]);
+
+    let mut desktop = Desktop::new(true, true);
+    let drag = [TEXT, "KEY text-hex:61", "POINTER press:1x2", "POINTER move:3x4", "POINTER release:3x4"];
+    desktop.run(&drag, SECOND * 2);
+    assert_eq!(desktop.order()[42..], [Pointer(1), Pointer(1), Pointer(0)]);
+}
+
+#[test]
+fn an_endpoint_the_guest_does_not_read_holds_the_other_only_briefly() {
+    // Firmware without a keyboard driver, then the same without a pointer one.
+    let limit = Duration::from_millis(600);
+    let mut desktop = Desktop::new(false, true);
+    desktop.run(&["KEY text-hex:61", "POINTER click:1x2"], limit);
+    assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+    desktop.run(&["POINTER click:1x2"], POLL_INTERVAL * 3);
+    assert_eq!(desktop.seen.len(), 4, "the next click does not wait again");
+
+    let mut desktop = Desktop::new(true, false);
+    desktop.run(&["POINTER move:1x2", "KEY text-hex:61"], limit);
+    assert_eq!(desktop.order(), [LETTER, KEYS_UP]);
+    desktop.run(&["KEY text-hex:61"], POLL_INTERVAL * 4);
+    assert_eq!(desktop.seen.len(), 4, "the next key does not wait again");
+}
+
+#[test]
+fn a_resize_or_the_power_button_does_not_wait_for_reports() {
+    let mut desktop = Desktop::new(true, true);
+    desktop.run(&[TEXT], POLL_INTERVAL);
+    desktop.run(&["RESIZE2 800x600", "POWERBUTTON"], POLL_INTERVAL * 2);
+    assert!(desktop.input.pending.is_empty());
+    assert!(desktop.platform.pending_keyboard_reports() > 30);
+}

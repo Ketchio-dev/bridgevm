@@ -32,10 +32,24 @@ impl LiveInputController {
         if self.pending.iter().any(LiveInputCommand::is_run_control) {
             return;
         }
+        self.order.observe(platform, now);
         let Some(command) = self.pending.front() else {
             drain_linux_keyboard(platform, mem, now);
             return;
         };
+        // Keep file order across the two endpoints: Shift before the press it
+        // modifies, a whole text before the click that moves the focus.
+        let waits = match command {
+            LiveInputCommand::Key(_) => self.order.pointer_waiting(),
+            LiveInputCommand::Pointer(_) => {
+                self.order.keyboard_waiting() && !command.is_plain_move()
+            }
+            _ => false,
+        };
+        if waits {
+            drain_linux_keyboard(platform, mem, now);
+            return;
+        }
         platform.set_host_now(now);
         let result = match command {
             LiveInputCommand::Key(value) => match key_actions::parse_command(value) {
@@ -116,13 +130,7 @@ impl LiveInputController {
             Ok(accepted) => {
                 if accepted {
                     if command.is_pointer_move() {
-                        self.accepted_pointer_moves = self.accepted_pointer_moves.saturating_add(1);
-                        if self.accepted_pointer_moves % 1024 == 0 {
-                            println!(
-                                "live input accepted: kind=pointer_move total={}",
-                                self.accepted_pointer_moves
-                            );
-                        }
+                        count_pointer_move(&mut self.accepted_pointer_moves);
                     } else {
                         println!("live input accepted: command={command:?}");
                     }
@@ -131,6 +139,7 @@ impl LiveInputController {
             }
             Err(true) if matches!(command, LiveInputCommand::Key(_)) => {
                 drain_linux_keyboard(platform, mem, now);
+                self.pass_plain_move(platform, mem);
             }
             Err(true) => {}
             Err(false) => {
@@ -142,6 +151,31 @@ impl LiveInputController {
 }
 
 impl LiveInputController {
+    /// Keys waiting for a busy keyboard do not freeze the mouse: the first
+    /// move behind them goes ahead. Nothing passes a button or another command.
+    fn pass_plain_move(&mut self, platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut) {
+        let Some(index) = self
+            .pending
+            .iter()
+            .position(|command| !matches!(command, LiveInputCommand::Key(_)))
+            .filter(|&index| self.pending[index].is_plain_move())
+        else {
+            return;
+        };
+        let LiveInputCommand::Pointer(value) = &self.pending[index] else {
+            return;
+        };
+        let queued = parse_pointer_input_actions(value, true).is_ok_and(|actions| {
+            platform
+                .queue_xhci_pointer_input_actions_with_mem(&actions, mem)
+                .is_ok()
+        });
+        if queued {
+            self.pending.remove(index);
+            count_pointer_move(&mut self.accepted_pointer_moves);
+        }
+    }
+
     /// True when a RESET line was read since the last call: the run loop then
     /// ends the boot as a guest SYSTEM_RESET does, so the runtime recreates
     /// the helper.
@@ -199,6 +233,13 @@ fn drain_linux_keyboard(platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMu
     if platform.pending_keyboard_reports() != 0 && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD") {
         platform.set_host_now(now);
         platform.drain_xhci_setup_input_reports(mem);
+    }
+}
+
+fn count_pointer_move(total: &mut u64) {
+    *total = total.saturating_add(1);
+    if *total % 1024 == 0 {
+        println!("live input accepted: kind=pointer_move total={total}");
     }
 }
 

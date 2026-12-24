@@ -5,7 +5,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::live_input::POLL_INTERVAL;
@@ -18,13 +17,14 @@ use crate::{hv_vcpus_exit, watchdog_generation_matches, HvVcpuT, EXIT_CANCELED};
 
 #[path = "input_control_wake/vnode.rs"]
 mod vnode;
+#[path = "input_control_wake/followup_timer.rs"]
+mod followup_timer;
+use followup_timer::FollowupTimer;
 
 pub struct InputControlWake {
     fired: Arc<AtomicBool>,
-    followup: Option<mpsc::SyncSender<Instant>>,
+    followup: Option<Arc<FollowupTimer>>,
     retry: Retry,
-    /// The last wake asked for; earlier or equal work needs no other.
-    requested: Option<Instant>,
 }
 
 impl InputControlWake {
@@ -33,7 +33,6 @@ impl InputControlWake {
             fired: Arc::new(AtomicBool::new(false)),
             followup: None,
             retry: Retry::default(),
-            requested: None,
         }
     }
 
@@ -45,33 +44,38 @@ impl InputControlWake {
             let fired = Arc::clone(&self.fired);
             std::thread::spawn(move || vnode::watch(file, vcpu, fired));
         }
+        self.start_followups(move || exit_vcpu(vcpu));
+    }
+
+    fn start_followups(&mut self, exit: impl Fn() + Send + 'static) {
         // A vnode notification covers one or many writes, not each queued
         // command. Coalesce follow-ups; don't create a thread per keystroke.
         // Boot-key and setup-input triggers need them without a control file.
-        let (send, receive) = mpsc::sync_channel(1);
-        // A resumed VM can start with a key-up still queued.
-        let _ = send.try_send(Instant::now() + POLL_INTERVAL);
-        self.followup = Some(send);
-        let fired = Arc::clone(&self.fired);
-        std::thread::spawn(move || run_followups(receive, || {
-            if !fired.swap(true, Ordering::SeqCst) {
-                exit_vcpu(vcpu);
+        let timer = match FollowupTimer::new() {
+            Ok(timer) => Arc::new(timer),
+            Err(error) => {
+                eprintln!("input follow-up wakes are off: {error}");
+                return;
             }
-        }));
+        };
+        // A resumed VM can start with a key-up still queued.
+        timer.wake_by(Instant::now() + POLL_INTERVAL);
+        self.followup = Some(Arc::clone(&timer));
+        let fired = Arc::clone(&self.fired);
+        std::thread::spawn(move || loop {
+            timer.wait();
+            // Ask even if another wake is already flagged: this may be the
+            // last one, and a surplus exit costs nothing.
+            fired.store(true, Ordering::SeqCst);
+            exit();
+        });
     }
 
+    /// Any vCPU0 exit can ask while work waits; the earliest deadline stands.
     pub fn schedule_followup(&mut self, work: Option<Backlog>) {
-        let now = Instant::now();
-        let Some(deadline) = self.retry.next(work, now) else {
-            return;
-        };
-        // Every vCPU0 exit can ask while a report waits; one wake covers them.
-        if self.requested.is_some_and(|due| due > now && due <= deadline) {
-            return;
-        }
-        if let Some(send) = &self.followup {
-            if send.try_send(deadline).is_ok() {
-                self.requested = Some(deadline);
+        if let Some(deadline) = self.retry.next(work, Instant::now()) {
+            if let Some(timer) = &self.followup {
+                timer.wake_by(deadline);
             }
         }
     }
@@ -86,6 +90,10 @@ impl InputControlWake {
 // be reading the endpoint yet. Keep retrying, but not at interactive rate.
 type Backlog = (u64, usize, usize);
 
+/// Another vCPU's doorbell can send the key-down between two retries, and only
+/// the next one sends its key-up. Linux repeats a key held for 250 ms.
+const STALLED_RETRY: Duration = Duration::from_millis(64);
+
 #[derive(Default)]
 struct Retry(Option<(Backlog, Instant)>);
 
@@ -99,21 +107,7 @@ impl Retry {
             self.0 = Some((work, now));
         }
         let stalled = self.0.is_some_and(|(_, since)| now.duration_since(since) >= Duration::from_millis(100));
-        Some(now + if stalled { Duration::from_millis(250) } else { POLL_INTERVAL })
-    }
-}
-
-fn run_followups(receive: mpsc::Receiver<Instant>, wake: impl Fn()) {
-    while let Ok(mut due) = receive.recv() {
-        // Progress may shorten a slow retry. Later requests never postpone it.
-        while let Some(remaining) = due.checked_duration_since(Instant::now()) {
-            match receive.recv_timeout(remaining) {
-                Ok(next) => due = due.min(next),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        }
-        wake();
+        Some(now + if stalled { STALLED_RETRY } else { POLL_INTERVAL })
     }
 }
 

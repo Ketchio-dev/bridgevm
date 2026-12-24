@@ -31,6 +31,9 @@ mod identity_tests;
 #[cfg(test)]
 #[path = "live_input/drain_line_tests.rs"]
 mod drain_line_tests;
+#[cfg(test)]
+#[path = "live_input/input_order_tests.rs"]
+mod input_order_tests;
 #[path = "live_input/key_actions.rs"]
 mod key_actions;
 #[cfg(test)]
@@ -38,6 +41,8 @@ mod key_actions;
 mod key_hold_tests;
 #[path = "live_input/line_frames.rs"]
 mod line_frames;
+#[path = "live_input/report_order.rs"]
+mod report_order;
 #[cfg(test)]
 #[path = "live_input/restart_replay_tests.rs"]
 mod restart_replay_tests;
@@ -104,6 +109,13 @@ impl LiveInputCommand {
         matches!(self, Self::Pointer(value) if value.starts_with("move:"))
     }
 
+    /// Moves only: a button or the wheel must keep its place among the keys.
+    fn is_plain_move(&self) -> bool {
+        matches!(self, Self::Pointer(value) if value
+            .split([',', ' ', '\t'])
+            .all(|token| token.is_empty() || token.starts_with("move:")))
+    }
+
     fn is_power_button(&self) -> bool {
         matches!(self, Self::PowerButton)
     }
@@ -157,6 +169,7 @@ pub struct LiveInputController {
     /// File offset up to which a full-queue read-ahead already queued every
     /// host control line (POWERBUTTON, RESET, PAUSE, RESUME, SUSPEND).
     power_scanned_to: u64,
+    order: report_order::ReportOrder,
 }
 
 impl LiveInputController {
@@ -168,6 +181,7 @@ impl LiveInputController {
             source,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -307,6 +321,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -612,6 +627,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -644,6 +660,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -673,6 +690,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),

@@ -208,6 +208,11 @@ impl VirtPlatform {
         self.xhci.pending_keyboard_reports()
     }
 
+    /// Whether a DCI5 report is queued; a controller reset discards them.
+    pub fn has_pending_pointer_reports(&self) -> bool {
+        self.xhci.has_queued_pointer_input_report()
+    }
+
     pub fn xhci_setup_input_report_stats(&self) -> XhciSetupInputReportStats {
         self.xhci.setup_input_report_stats()
     }
