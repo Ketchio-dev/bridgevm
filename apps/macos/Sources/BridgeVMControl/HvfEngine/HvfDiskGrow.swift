@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 /// A stopped VM's disk grows from its settings (HvfDiskSizeSetting), and C: extends into the new
 /// space at the next Windows start.
@@ -286,20 +285,6 @@ extension HvfEngineSession {
                 diskExtendProblem = outcome.notice
             } else if !blocked {
                 diskExtendProblem = nil
-            }
-        }
-    }
-}
-
-/// A C: extend that needs the user (`diskExtendProblem`), over the VM display.
-struct HvfDiskExtendNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let text = session.diskExtendProblem {
-            HvfNoticeStrip(identifier: "bridgevm.storage.extend", title: "disk resize notice",
-                           announcement: text, dismiss: { session.diskExtendProblem = nil }) {
-                Text(text)
             }
         }
     }

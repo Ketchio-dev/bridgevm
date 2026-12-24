@@ -165,7 +165,7 @@ impl NvmeController {
             ..Default::default()
         };
         self.last_feature_result = NAMESPACE_CHANGED_EVENT;
-        let (_, event) = self.post_completion(0, 0, &request, SC_SUCCESS, mem);
+        let event = self.post_completion(0, 0, &request, SC_SUCCESS, mem);
         self.disc.reported = true;
         completions.extend(event);
     }

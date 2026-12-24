@@ -200,9 +200,6 @@ class BridgeVM(Engine):
             "bash", str(ROOT / "scripts/run-hvf-windows-installed-boot.sh"), "--target", str(self.disk),
             "--vars", str(self.vars_fd), "--evidence-dir", str(evidence), "--release", "--skip-build",
             "--smp-cpus", str(self.args.cpus), "--ram-mib", str(self.args.ram_mib),
-            # BOOT_TIMER (for the READY milestone) would otherwise checksum the framebuffer every second
-            # for the whole run; the product never enables it, so keep it out of the idle numbers.
-            "--boot-timer-desktop-agent", "--boot-timer-ramfb-ms", str(self.args.boot_timer_ms),
             "--agent-service-control", str(self.ctl),
             "--watchdog-ms", "3600000",
         ] + (["--virtio-net"] if self.args.net else []) + (
@@ -246,8 +243,7 @@ class BridgeVM(Engine):
         for line in self._lines(deadline):
             if line.startswith("BVAGENT READY ") and "ready_wall_ms" not in result:
                 result["ready_wall_ms"] = round((time.monotonic() - self.t0) * 1000)
-            if line.startswith("BOOT_TIMER milestone name=desktop source=agent"):
-                result["boot_timer_desktop_ms"] = int(line.split("elapsed_ms=")[1].split()[0])
+                result["boot_timer_desktop_ms"] = int(line.rsplit(" t=", 1)[1].split()[0])  # since the VM started
             if line.startswith("BVAGENT SERVICE start"):
                 self.vmm_pid = descendant(self.proc.pid, "hvf_gic_boot_probe")
                 return result
@@ -1077,7 +1073,6 @@ def main() -> None:
                    help="right after READY point the guest's DNS at its own loopback so Windows cannot reach its update"
                         " servers (the benches use IP addresses); record the guest's adapter bytes around the suite")
     r.add_argument("--only", help="comma-separated suite tests to run (e.g. mem-first-touch,net-download)")
-    r.add_argument("--boot-timer-ms", type=int, default=60000, help="BridgeVM framebuffer sample period (diagnostics)")
     r.add_argument("--no-xhci", action="store_true", help="BridgeVM without the USB controller (diagnostics)")
     r.add_argument("--qemu-arg", action="append", default=[], help="extra QEMU argument; {boot} expands to the boot dir")
     r.add_argument("--display", action="store_true", help="guest animation; BridgeVM also counts frames reaching the host")

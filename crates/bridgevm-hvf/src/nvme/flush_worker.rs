@@ -12,8 +12,8 @@
 //! writes completed before it was submitted (NVMe 1.4 6.8); those are in the
 //! host page cache by then, so the later sync covers them.
 //!
-//! A controller register write, any admin command and a reset first wait for
-//! the flushes in flight, so queue deletion and reset never meet a pending
+//! A write to CC, a queue deletion, a write-cache change and a reset first wait
+//! for the flushes in flight, so queue deletion and reset never meet a pending
 //! completion; a reset drops their completions with the queues they targeted.
 //! READs, WRITEs and Deallocates run without the platform lock
 //! (unlocked_io.rs) are counted and completed here too.
@@ -372,7 +372,7 @@ impl NvmeController {
     }
 
     /// Post a completion for a command taken off its SQ earlier, unless its
-    /// queues went meanwhile, and trace it.
+    /// queues went meanwhile.
     pub(super) fn complete_taken(
         &mut self,
         sqid: u16,
@@ -381,19 +381,9 @@ impl NvmeController {
         status: u16,
         mem: &mut dyn GuestMemoryMut,
     ) -> Option<NvmeCompletionEvent> {
-        let (posted, completion) = if self.queues_live(sqid, cqid) {
-            self.post_completion(cqid, sqid, cmd, status, mem)
-        } else {
-            (false, None)
-        };
-        self.record_command_trace(NvmeCommandTrace::new(
-            (sqid, cqid),
-            cmd,
-            status,
-            posted,
-            completion,
-        ));
-        completion
+        self.queues_live(sqid, cqid)
+            .then(|| self.post_completion(cqid, sqid, cmd, status, mem))
+            .flatten()
     }
 
     /// Wait for the flushes and unlocked jobs in flight; their completions

@@ -24,9 +24,6 @@ use share_sync::{
 #[cfg(test)]
 #[path = "agent_console_tests.rs"]
 mod agent_console_tests;
-#[cfg(test)]
-#[path = "boot_clocks_tests.rs"]
-mod boot_clocks_tests;
 #[path = "agent_console/agent_restart.rs"]
 mod agent_restart;
 #[path = "agent_console/agent_update.rs"]

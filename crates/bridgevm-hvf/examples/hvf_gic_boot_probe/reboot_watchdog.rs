@@ -68,14 +68,6 @@ pub(crate) enum PsciTerminalAction {
     SystemReset,
 }
 
-pub(crate) fn psci_terminal_action(func: u64) -> Option<PsciTerminalAction> {
-    match func & 0xffff_ffff {
-        PSCI_SYSTEM_OFF => Some(PsciTerminalAction::SystemOff),
-        PSCI_SYSTEM_RESET => Some(PsciTerminalAction::SystemReset),
-        _ => None,
-    }
-}
-
 pub(crate) fn begin_watchdog_generation(generation: &AtomicU64) -> u64 {
     generation.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
 }

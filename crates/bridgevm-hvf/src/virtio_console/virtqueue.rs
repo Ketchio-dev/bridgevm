@@ -64,10 +64,6 @@ impl VirtioConsole {
                 .counters
                 .rx_no_buffers
                 .saturating_add(1);
-            console_trace!(
-                "rx q{queue_index} NO-BUFFERS last_consumed={last_avail_idx} avail_idx={avail_idx} bytes={}",
-                bytes_len
-            );
             return None;
         }
         let ring_off = 4 + u64::from(last_avail_idx % queue.size) * 2;
@@ -79,17 +75,9 @@ impl VirtioConsole {
             // avail advanced but we could not walk the chain (head >= size, or a
             // bad next link). This is the "replenished buffers are invisible to
             // us" signature -> our consume path or a size mismatch.
-            console_trace!(
-                "rx q{queue_index} CHAIN-FAIL head={head} size={} last_consumed={last_avail_idx} avail_idx={avail_idx}",
-                queue.size
-            );
             return None;
         }
         let Some(written) = Self::scatter_write_partial_slices(mem, &descs, first, second) else {
-            console_trace!(
-                "rx q{queue_index} SCATTER-FAIL head={head} descs={}",
-                descs.len()
-            );
             descs.clear();
             *state.descriptor_scratch = descs;
             return None;
@@ -113,10 +101,6 @@ impl VirtioConsole {
             *state.pending_msix_queue_bits |= bit;
         }
         *state.interrupt_status |= 1;
-        console_trace!(
-            "rx q{queue_index} DELIVER head={head} len={written} last_consumed->{} avail_idx={avail_idx}",
-            last_avail_idx.wrapping_add(1)
-        );
         Some(written)
     }
 

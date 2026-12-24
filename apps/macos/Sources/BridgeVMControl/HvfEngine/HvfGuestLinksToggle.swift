@@ -36,14 +36,3 @@ final class HvfGuestLinkNotice: ObservableObject {
 
     private static func short(_ host: String) -> String { host.count > 64 ? String(host.prefix(63)) + "…" : host }
 }
-
-struct HvfGuestLinkNoticeView: View {
-    @ObservedObject var notice: HvfGuestLinkNotice
-
-    var body: some View {
-        if let text = notice.text {
-            Label(text, systemImage: "link").font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("bridgevm.runtime.guest-links.notice")
-        }
-    }
-}

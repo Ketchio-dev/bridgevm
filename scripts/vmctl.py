@@ -340,6 +340,7 @@ INPUT_FLAGS = {
     "middleButton": "BVINPUT_POINTER {} MIDDLE",
     "xButtons": "BVINPUT_POINTER {} XBUTTONS",
     "doubleClick": "BVINPUT_POINTER {} DOUBLECLICK",
+    "relativePointer": "BVINPUT_POINTER {} RELATIVE",
     "caret": "BVINPUT_TEXT {} CARET",
     "queuedTextDispatch": "BVINPUT_TEXT {} QUEUED_DISPATCH",
     "drag": "BVINPUT_POINTER {} DRAG",

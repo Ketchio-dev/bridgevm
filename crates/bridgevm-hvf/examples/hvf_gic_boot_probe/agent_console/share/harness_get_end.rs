@@ -44,7 +44,7 @@ impl AgentConsoleHarness {
     /// file renamed over it replaces only a writable regular file, never
     /// writing into the existing one.
     fn finish_get(&mut self, label: &str, _rest: &str) {
-        let Some(accum) = self.take_finished_get() else {
+        let Some(accum) = self.get_accum.take() else {
             return;
         };
         let ok = accum.bytes.len() == accum.total;

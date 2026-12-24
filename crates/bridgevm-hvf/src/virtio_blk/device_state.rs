@@ -1,10 +1,9 @@
-//! The VirtioMmioBlock device model, stats, constructors, reset, and request-trace recording.
+//! The VirtioMmioBlock device model, stats, constructors, and reset.
 
 use super::VIRTIO_BLK_F_RO;
 use super::*;
 use std::io;
 use std::path::Path;
-use trace::RecentVirtioBlockRequests;
 
 #[derive(Debug)]
 pub struct VirtioMmioBlock {
@@ -25,8 +24,6 @@ pub struct VirtioMmioBlock {
     pub(crate) status: u32,
     pub(crate) interrupt_status: u32,
     pub(crate) last_avail_idx: u16,
-    pub(crate) request_sequence: u64,
-    pub(crate) request_trace: RecentVirtioBlockRequests,
     pub(crate) descriptor_scratch: Vec<Descriptor>,
     pub(crate) read_scratch: Vec<u8>,
 }
@@ -83,8 +80,6 @@ impl VirtioMmioBlock {
             status: 0,
             interrupt_status: 0,
             last_avail_idx: 0,
-            request_sequence: 0,
-            request_trace: RecentVirtioBlockRequests::default(),
             descriptor_scratch: Vec::new(),
             read_scratch: Vec::new(),
         })
@@ -116,10 +111,6 @@ impl VirtioMmioBlock {
         self.interrupt_status != 0
     }
 
-    pub fn recent_request_trace(&self) -> Vec<VirtioBlockRequestTrace> {
-        self.request_trace.snapshot()
-    }
-
     pub fn reset_runtime_state(&mut self) {
         self.stats = VirtioMmioBlockStats::default();
         self.device_features_sel = 0;
@@ -136,27 +127,8 @@ impl VirtioMmioBlock {
         self.status = 0;
         self.interrupt_status = 0;
         self.last_avail_idx = 0;
-        self.request_sequence = 0;
-        self.request_trace = RecentVirtioBlockRequests::default();
         self.descriptor_scratch.clear();
         self.read_scratch.clear();
-    }
-
-    pub(crate) fn record_request_trace(
-        &mut self,
-        req_type: u32,
-        sector: u64,
-        data_len: u32,
-        status: u8,
-    ) {
-        self.request_sequence = self.request_sequence.saturating_add(1);
-        self.request_trace.record(VirtioBlockRequestTrace {
-            sequence: self.request_sequence,
-            request_type: req_type,
-            sector,
-            data_len,
-            status,
-        });
     }
 
     pub(crate) fn device_features(&self) -> u32 {

@@ -639,7 +639,7 @@ impl AgentConsoleHarness {
         let Some((ServiceReq::ClipFilesPull { .. }, _)) = self.in_flight.take() else {
             return;
         };
-        let finished = self.take_finished_get();
+        let finished = self.get_accum.take();
         if !self.files_pull_current() {
             return self.abandon_files_pull();
         }
@@ -668,12 +668,10 @@ impl AgentConsoleHarness {
         if !matches!(self.in_flight, Some((ServiceReq::ClipFilesPull { ranged: true }, _))) {
             return false;
         }
-        let (beg, chunk) = (line.strip_prefix("GETBEG "), line.strip_prefix("GETCHUNK "));
-        let end = line.starts_with("GETEND ");
-        if beg.is_none() && chunk.is_none() && !end && !line.starts_with("ERR") {
+        let Some(part) = RangePart::parse(line) else {
             return false;
-        }
-        if beg.is_none() && chunk.is_none() {
+        };
+        if part.is_last() {
             self.complete_in_flight();
         }
         // A newer guest copy, a Mac copy or an app paste came first.
@@ -682,12 +680,12 @@ impl AgentConsoleHarness {
             return true;
         }
         let pull = self.clip_files_stage.pull.as_mut().map(|pull| &mut pull.files);
-        let done = match (beg, chunk, pull) {
-            (_, _, None) => Ok(()),
-            (Some(rest), _, Some(pull)) => pull.range_begin(rest),
-            (_, Some(rest), Some(pull)) => pull.range_chunk(rest),
-            _ if end => self.clip_range_end(now),
-            _ => Err("get-error"),
+        let done = match (part, pull) {
+            (_, None) => Ok(()),
+            (RangePart::Begin(rest), Some(pull)) => pull.range_begin(rest),
+            (RangePart::Chunk(rest), Some(pull)) => pull.range_chunk(rest),
+            (RangePart::End, _) => self.clip_range_end(now),
+            (RangePart::Error, _) => Err("get-error"),
         };
         if let Err(reason) = done {
             self.fail_files_pull(reason, now);

@@ -6,10 +6,6 @@ use super::*;
 pub struct VirtioNet<B: NetBackend> {
     pub(crate) backend: B,
     pub(crate) stats: VirtioNetStats,
-    /// Counters and negotiated features from before the last reset, so the
-    /// stop report covers the whole run (Windows resets the device as it
-    /// shuts down).
-    pub(crate) carried: VirtioNetStats,
     pub(crate) mac: [u8; 6],
     pub(crate) pci: VirtioPciState<(), QUEUE_COUNT>,
     pub(crate) pending_rx_frame: Option<Vec<u8>>,
@@ -49,26 +45,11 @@ pub struct VirtioNetStats {
     pub queues: [VirtioNetQueueStats; QUEUE_COUNT],
 }
 
-impl VirtioNetStats {
-    fn add_counters(&mut self, other: &Self) {
-        for (total, part) in [
-            (&mut self.notify_count, other.notify_count),
-            (&mut self.tx_count, other.tx_count),
-            (&mut self.rx_count, other.rx_count),
-            (&mut self.tx_bytes, other.tx_bytes),
-            (&mut self.rx_bytes, other.rx_bytes),
-        ] {
-            *total = total.saturating_add(part);
-        }
-    }
-}
-
 impl<B: NetBackend> VirtioNet<B> {
     pub fn new(backend: B) -> Self {
         Self {
             backend,
             stats: VirtioNetStats::default(),
-            carried: VirtioNetStats::default(),
             mac: DEFAULT_MAC,
             pci: VirtioPciState::new(),
             pending_rx_frame: None,
@@ -109,23 +90,11 @@ impl<B: NetBackend> VirtioNet<B> {
         stats
     }
 
-    /// `stats()` with the counters summed over every reset of the run and
-    /// `driver_features` as every feature negotiated in it.
-    pub fn run_stats(&self) -> VirtioNetStats {
-        let mut stats = self.stats();
-        stats.add_counters(&self.carried);
-        stats.driver_features |= self.carried.driver_features;
-        stats
-    }
-
     pub fn interrupt_line_level(&self) -> bool {
         self.pci.interrupt_status != 0
     }
 
     pub fn reset_runtime_state(&mut self) {
-        let features = self.stats().driver_features;
-        self.carried.add_counters(&self.stats);
-        self.carried.driver_features |= features;
         self.stats = VirtioNetStats::default();
         self.pci.reset();
         self.pending_rx_frame = None;

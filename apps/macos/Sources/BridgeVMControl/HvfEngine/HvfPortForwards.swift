@@ -155,17 +155,6 @@ final class HvfPortForwardNotice: ObservableObject {
     }
 }
 
-struct HvfPortForwardNoticeView: View {
-    @ObservedObject var notice: HvfPortForwardNotice
-
-    var body: some View {
-        if let text = notice.text {
-            Label { HvfGuestText(text) } icon: { Image(systemName: "network.slash") }.font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("bridgevm.runtime.port-forward.notice")
-        }
-    }
-}
-
 /// The runtime view's port forwards. For a library VM, Return and Start save them in vm.json.
 struct HvfPortForwardSetting: View {
     @ObservedObject var session: HvfEngineSession

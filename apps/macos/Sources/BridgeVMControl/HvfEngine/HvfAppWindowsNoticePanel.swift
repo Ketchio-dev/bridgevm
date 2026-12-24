@@ -3,31 +3,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The notices over the VM display (HvfLiveDisplaySurface), and in App Windows' notice panel while App Windows hides
-/// the VM window.
-struct HvfDisplayNoticeStrips: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HvfRunFailureStrip(session: session)
-            HvfBootFailureNoticeView(notice: session.bootFailureNotice)
-            HvfStopWaitStrip(session: session)
-            HvfAgentSilenceStrip(notice: session.agentSilenceNotice)
-            HvfInputStoppedStrip(session: session)
-            HvfGuestToolsStrip(session: session)
-            HvfDisplayDriverNoticeView(session: session)
-            HvfGraphics3DNoticeView(session: session)
-            HvfDiskSyncNoticeView(notice: session.diskSyncNotice)
-            HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
-            HvfDiskExtendNoticeView(session: session)
-            HvfDataDiskNoticeView(session: session)
-            HvfDiscNoticeView(session: session)
-            HvfDragOutNoticeView(session: session)
-        }
-    }
-}
-
 /// App Windows hides the VM window and its notices ("Guest Tools stopped responding", low disk space): while one shows,
 /// the same strips show in this panel at the bottom centre of the screen's visible frame, above the Dock, or above
 /// Windows' taskbar when the user shows it. The panel takes the strips' size, not the screen's: a hosting view takes
@@ -44,6 +19,8 @@ final class HvfAppWindowsNoticePanel {
     let panel: NSPanel
     /// Whether the panel says App Windows shows no window (HvfAppWindows.emptyNotice), and whether it was closed.
     let empty = Empty()
+    /// While set, the panel says why a window came back from another display and offers this.
+    let offer = Offer()
     private let host: Host
     private var visibleFrame: CGRect
     /// Start, Search or a notification is open: it is where the panel would stand, so the panel waits.
@@ -53,7 +30,7 @@ final class HvfAppWindowsNoticePanel {
 
     init(session: HvfEngineSession, visibleFrame: CGRect) {
         self.visibleFrame = visibleFrame
-        host = Host(rootView: Content(session: session, empty: empty))
+        host = Host(rootView: Content(session: session, empty: empty, offer: offer))
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
                         defer: true)
         panel.becomesKeyOnlyIfNeeded = true
@@ -126,14 +103,33 @@ final class HvfAppWindowsNoticePanel {
         @Published var dismissed = false
     }
 
+    final class Offer: ObservableObject {
+        @Published var move: (@MainActor () -> Void)?
+    }
+
     /// Over the hidden VM window's strips, which say nothing while App Windows is on (HvfLiveDisplaySurface), and
     /// App Windows' own: no window to show.
     fileprivate struct Content: View {
         let session: HvfEngineSession
         @ObservedObject var empty: Empty
+        @ObservedObject var offer: Offer
 
         var body: some View {
             VStack(spacing: 0) {
+                if let move = offer.move {
+                    HvfNoticeStrip(identifier: "bridgevm.appWindows.display", title: "App Windows display notice",
+                                   announcement: HvfAppWindows.oneDisplayNotice, dismiss: { offer.move = nil }) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(HvfAppWindows.oneDisplayNotice).fixedSize(horizontal: false, vertical: true)
+                                Button(HvfAppWindows.moveAllTitle, action: move)
+                                    .accessibilityIdentifier("bridgevm.appWindows.display.move")
+                            }
+                        } icon: {
+                            Image(systemName: "display.2").foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 HvfDisplayNoticeStrips(session: session)
                 if empty.shown && !empty.dismissed { EmptyStrip(session: session, empty: empty) }
             }

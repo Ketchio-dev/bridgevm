@@ -2,6 +2,17 @@
 
 use crate::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SysRegTrap {
+    pub(crate) op0: u8,
+    pub(crate) op1: u8,
+    pub(crate) crn: u8,
+    pub(crate) crm: u8,
+    pub(crate) op2: u8,
+    pub(crate) rt: u32,
+    pub(crate) is_read: bool,
+}
+
 impl SysRegTrap {
     pub(crate) fn decode(esr: u64) -> Self {
         let iss = esr & 0x01ff_ffff;

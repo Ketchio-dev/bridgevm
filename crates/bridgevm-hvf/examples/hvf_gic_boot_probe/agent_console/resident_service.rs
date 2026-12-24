@@ -11,6 +11,10 @@ pub(super) fn net_forward_spec(command: &str) -> Option<&str> {
     (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
 }
 
+fn is_switch(req: &ServiceReq) -> bool {
+    matches!(req, ServiceReq::Ctl(c) if super::desktop_switch::is_desktop_switch_command(c))
+}
+
 fn is_scale(req: &ServiceReq) -> bool {
     matches!(req, ServiceReq::Ctl(c) if super::desktop_scale::is_desktop_scale_command(c))
 }
@@ -127,10 +131,7 @@ impl AgentConsoleHarness {
     /// a queued one is replaced, and one already running gets a single
     /// follow-up once its reply arrives.
     pub(super) fn enqueue_desktop_switch(&mut self) {
-        use super::desktop_switch::{has_requested_mode, is_desktop_switch_command};
-        let is_switch =
-            |req: &ServiceReq| matches!(req, ServiceReq::Ctl(c) if is_desktop_switch_command(c));
-        if !has_requested_mode()
+        if !super::desktop_switch::has_requested_mode()
             || self
                 .in_flight
                 .as_ref()
@@ -141,10 +142,7 @@ impl AgentConsoleHarness {
         let Some(command) = super::desktop_switch::take_desktop_switch_command() else {
             return;
         };
-        match self.queue.iter_mut().find(|req| is_switch(req)) {
-            Some(queued) => *queued = ServiceReq::Ctl(command),
-            None => self.queue.push_back(ServiceReq::Ctl(command)),
-        }
+        self.queue_latest_ctl(is_switch, command);
         // The new mode brings a new monitor, whose scale Windows keeps apart:
         // a scale still queued would run first, so it goes after the switch.
         self.queue.retain(|req| !is_scale(req));
@@ -155,11 +153,8 @@ impl AgentConsoleHarness {
     /// replaced, and one already running gets a single follow-up.
     pub(super) fn enqueue_desktop_scale(&mut self) {
         use super::desktop_scale::{has_requested_scale, take_desktop_scale_command};
-        use super::desktop_switch::{has_requested_mode, is_desktop_switch_command};
-        let is_switch =
-            |req: &ServiceReq| matches!(req, ServiceReq::Ctl(c) if is_desktop_switch_command(c));
         if !has_requested_scale()
-            || has_requested_mode()
+            || super::desktop_switch::has_requested_mode()
             || self.queue.iter().any(is_switch)
             || self
                 .in_flight
@@ -171,10 +166,20 @@ impl AgentConsoleHarness {
         let Some(command) = take_desktop_scale_command() else {
             return;
         };
-        match self.queue.iter_mut().find(|req| is_scale(req)) {
+        self.queue_latest_ctl(is_scale, command);
+    }
+    /// `command` in place of the queued one of its kind, else at the end.
+    fn queue_latest_ctl(&mut self, kind: fn(&ServiceReq) -> bool, command: String) {
+        match self.queue.iter_mut().find(|req| kind(req)) {
             Some(queued) => *queued = ServiceReq::Ctl(command),
             None => self.queue.push_back(ServiceReq::Ctl(command)),
         }
+    }
+    /// Whether exactly `command` waits in the queue.
+    pub(super) fn ctl_queued(&self, command: &str) -> bool {
+        self.queue
+            .iter()
+            .any(|req| matches!(req, ServiceReq::Ctl(queued) if queued == command))
     }
     /// Report an overdue in-flight request without abandoning its wire slot,
     /// then — only when the wire is truly idle — send one queued request.
@@ -208,38 +213,9 @@ impl AgentConsoleHarness {
                 self.overdue_beats += 1;
                 if self.overdue_beats >= 3 {
                     if let Some((req, _)) = self.in_flight.take() {
-                        // A large copy's range continues one already written: the copy
-                        // starts over (its first GET is resent; a later range is not).
-                        if self.is_big_share_step(&req) {
-                            self.abort_big_share("stalled", now);
-                        }
-                        // A drop step creates guest files; resending could duplicate one.
-                        if matches!(req, ServiceReq::ShareRange { .. } | ServiceReq::ShareBigPut(_)) {
-                            println!("BVAGENT SERVICE dropped {} t={}", req_kind(&req), self.t_ms(now));
-                        } else if is_large_clip_files_req(&req) {
-                            // A large clipboard copy's step continues one already sent: the copy ends.
-                            println!("BVAGENT SERVICE dropped {} t={}", req_kind(&req), self.t_ms(now));
-                            self.stalled_large_clip_files(req, now);
-                        } else if is_drop_req(&req) {
-                            self.fail_drop("stalled", now);
-                        } else if let ServiceReq::FileOut(out) = req {
-                            // The button may be up by now, and a range continues one written.
-                            self.abort_file_out(Some(out), "stalled");
-                        } else if matches!(req, ServiceReq::PrintRange) {
-                            // A range continues one already written: the job ends.
-                            println!("BVAGENT SERVICE dropped {} t={}", req_kind(&req), self.t_ms(now));
-                            self.fail_print_job("stalled");
-                        } else {
-                            println!(
-                                "BVAGENT SERVICE retransmit {} t={}",
-                                req_kind(&req),
-                                now.duration_since(self.start).as_millis()
-                            );
-                            let req = rewind_clip_image_push(rewind_agent_update_put(
-                                rewind_share_put_for_retransmit(req),
-                            ));
-                            self.queue.push_front(req);
-                        }
+                        let kind = req_kind(&req);
+                        let action = self.end_or_requeue_stalled(req, now);
+                        println!("BVAGENT SERVICE {action} {kind} t={}", self.t_ms(now));
                     }
                     self.overdue_beats = 0;
                 }
@@ -290,6 +266,31 @@ impl AgentConsoleHarness {
         send(self.service_line_scratch.as_bytes());
         self.last_send = Some(now);
         self.in_flight = Some((req, now));
+    }
+    /// A request whose reply is not coming: queued again in front, unless it continues work a
+    /// second copy could spoil, which then ends. Says which.
+    fn end_or_requeue_stalled(&mut self, req: ServiceReq, now: Instant) -> &'static str {
+        // A large copy's range continues one already written: the copy starts over (its first
+        // GET is resent; a later range is not).
+        if self.is_big_share_step(&req) {
+            self.abort_big_share("stalled", now);
+        }
+        match req {
+            ServiceReq::ShareRange { .. } | ServiceReq::ShareBigPut(_) => {}
+            // A large clipboard copy's step continues one already sent.
+            req if is_large_clip_files_req(&req) => self.stalled_large_clip_files(req, now),
+            // A drop step creates guest files; resending could duplicate one.
+            ServiceReq::Drop(_) => self.fail_drop("stalled", now),
+            // The button may be up by now, and a range continues one written.
+            ServiceReq::FileOut(out) => self.abort_file_out(Some(out), "stalled"),
+            ServiceReq::PrintRange => self.fail_print_job("stalled"),
+            req => {
+                let req = rewind_agent_update_put(rewind_share_put_for_retransmit(req));
+                self.queue.push_front(rewind_clip_image_push(req));
+                return "retransmit";
+            }
+        }
+        "dropped"
     }
     pub(super) fn note_service_overdue(&mut self, now: Instant) -> Option<&'static str> {
         let (req, sent_at) = self.in_flight.as_mut()?;
@@ -413,45 +414,28 @@ impl AgentConsoleHarness {
                     name,
                     &mut self.share_guest_path_scratch,
                 );
-                match phase {
-                    SharePutPhase::Legacy => {
-                        self.service_line_scratch.push_str("PUT ");
-                        base64_encode_into(
-                            self.share_guest_path_scratch.as_bytes(),
-                            &mut self.service_line_scratch,
-                        );
-                        self.service_line_scratch.push(' ');
-                        base64_encode_into(bytes, &mut self.service_line_scratch);
-                        // Agents before the modification time ignore the extra tokens.
-                        if let Some(mtime_ms) = mtime_ms {
-                            let _ = write!(&mut self.service_line_scratch, " {mtime_ms}");
-                            write_put_guest_version(share, name, &mut self.service_line_scratch);
-                        }
-                        self.service_line_scratch.push('\n');
-                        true
-                    }
-                    SharePutPhase::Beg => {
-                        let chunk = self.share_put_chunk_bytes();
-                        self.service_line_scratch.push_str("PUTBEG ");
-                        base64_encode_into(
-                            self.share_guest_path_scratch.as_bytes(),
-                            &mut self.service_line_scratch,
-                        );
-                        let _ = write!(
-                            &mut self.service_line_scratch,
-                            " {} {}",
-                            bytes.len(),
-                            bytes.len().div_ceil(chunk)
-                        );
-                        if let Some(mtime_ms) = mtime_ms {
-                            let _ = write!(&mut self.service_line_scratch, " {mtime_ms}");
-                            write_put_guest_version(share, name, &mut self.service_line_scratch);
-                        }
-                        self.service_line_scratch.push('\n');
-                        true
-                    }
-                    SharePutPhase::Chunk | SharePutPhase::End => false,
+                let verb = match phase {
+                    SharePutPhase::Legacy => "PUT ",
+                    SharePutPhase::Beg => "PUTBEG ",
+                    SharePutPhase::Chunk | SharePutPhase::End => return false,
+                };
+                let chunk = self.share_put_chunk_bytes();
+                let line = &mut self.service_line_scratch;
+                line.push_str(verb);
+                base64_encode_into(self.share_guest_path_scratch.as_bytes(), line);
+                if *phase == SharePutPhase::Legacy {
+                    line.push(' ');
+                    base64_encode_into(bytes, line);
+                } else {
+                    let _ = write!(line, " {} {}", bytes.len(), bytes.len().div_ceil(chunk));
                 }
+                // Agents before the modification time ignore the extra tokens.
+                if let Some(mtime_ms) = mtime_ms {
+                    let _ = write!(line, " {mtime_ms}");
+                    write_put_guest_version(share, name, line);
+                }
+                line.push('\n');
+                true
             }
             ServiceReq::ShareDel { name, direction } => match direction {
                 ShareDelDirection::HostToGuest => self.write_share_delete_wire(name),
@@ -639,72 +623,88 @@ impl AgentConsoleHarness {
                     | ServiceReq::ClipImagePull { .. }
                     | ServiceReq::ClipFilesPull { .. }
             )
-        ) && self.handle_unlabelled_get_fragment(line).is_some()
+        ) && self.take_get_fragment(line)
         {
             return;
         }
 
-        // Snapshot the kind so the &mut self helpers below don't clash with the
-        // borrow on self.in_flight.
-        let kind = match self.in_flight.as_ref() {
-            Some((req, _)) => InFlightSnapshot::from_req(req),
-            None => return,
+        let Some((req, _)) = self.in_flight.as_ref() else {
+            return;
         };
-        match kind {
-            InFlightSnapshot::ClipPoll => self.handle_clip_poll_reply(line, now),
-            InFlightSnapshot::ClipPush { guest_bytes } => {
+        match req {
+            ServiceReq::ClipPoll => self.handle_clip_poll_reply(line, now),
+            ServiceReq::ClipPush(text, _) => {
+                let guest_bytes = to_guest_crlf_len(text);
                 self.handle_clip_push_reply(line, guest_bytes, now);
             }
-            InFlightSnapshot::ClipCaps => self.handle_clip_caps_reply(line, now),
-            InFlightSnapshot::ClipImagePush => self.handle_clip_image_push_reply(line, now, send),
-            InFlightSnapshot::ClipImagePull => self.handle_clip_image_pull_reply(line, now),
-            InFlightSnapshot::ClipFilesPull => self.handle_clip_files_pull_reply(line, now),
-            InFlightSnapshot::ClipFilesPush => self.handle_clip_files_push_reply(line, now, send),
-            InFlightSnapshot::ClipFilesAbort => self.handle_clip_files_abort_reply(line),
-            InFlightSnapshot::Ctl(command) if self.display_verb_refused(line, &command, now) => {}
-            InFlightSnapshot::Ctl(command) if self.handle_clip_paste_reply(&command, line, send) => {}
-            InFlightSnapshot::Ctl(command) => match self.handle_reply_line(line, &command) {
-                ReplyProgress::Complete => self.complete_in_flight(),
-                ReplyProgress::Incomplete | ReplyProgress::Ignored => {}
-            },
-            InFlightSnapshot::Ping => {
+            ServiceReq::ClipCaps => self.handle_clip_caps_reply(line, now),
+            ServiceReq::ClipImagePush(_) => self.handle_clip_image_push_reply(line, now, send),
+            ServiceReq::ClipImagePull { .. } => self.handle_clip_image_pull_reply(line, now),
+            ServiceReq::ClipFilesPull { .. } => self.handle_clip_files_pull_reply(line, now),
+            ServiceReq::ClipFilesPush(_) => self.handle_clip_files_push_reply(line, now, send),
+            ServiceReq::ClipFilesAbort => self.handle_clip_files_abort_reply(line),
+            ServiceReq::Ctl(command) => {
+                let command = command.clone();
+                if self.display_verb_refused(line, &command, now)
+                    || self.handle_clip_paste_reply(&command, line, send)
+                {
+                    return;
+                }
+                if let ReplyProgress::Complete = self.handle_reply_line(line, &command) {
+                    self.complete_in_flight();
+                }
+            }
+            ServiceReq::Ping => {
                 if line == "PONG" {
                     self.complete_in_flight();
                 }
             }
-            InFlightSnapshot::ShareLs => self.handle_share_listing_reply(line),
-            InFlightSnapshot::ShareGet { name } => self.handle_share_get_reply(&name, line, now),
-            InFlightSnapshot::SharePut => {
-                self.handle_share_put_reply_with_sender(line, now, send);
+            ServiceReq::ShareLs => self.handle_share_listing_reply(line),
+            ServiceReq::ShareGet { name } | ServiceReq::ShareRange { name, .. } => {
+                let name = name.clone();
+                self.handle_share_get_reply(&name, line, now);
             }
-            InFlightSnapshot::ShareBigPut => self.handle_big_put_reply(line, now),
-            InFlightSnapshot::TimeSync => self.handle_time_resync_reply(line),
-            InFlightSnapshot::Drop => self.handle_drop_reply(line, now),
-            InFlightSnapshot::AgentUpdate => self.handle_agent_update_reply_with_sender(line, now, send),
-            InFlightSnapshot::PrintRange | InFlightSnapshot::FileOut => {}
-            InFlightSnapshot::PrintDel => self.handle_print_del_reply(line),
-            InFlightSnapshot::ShareDel { name, direction } => {
-                if line == "OK DEL changed" {
-                    if let Some(share) = self.share.as_mut() {
-                        share.engine.on_guest_delete_changed(&name);
-                        share.listing_same.forget();
-                        share.forget_host_walk();
-                    }
-                    println!("BVAGENT SHARE del-skipped {name} guest-changed");
-                    self.complete_in_flight();
-                } else if line.starts_with("OK DEL") {
-                    if direction == ShareDelDirection::HostToGuest {
-                        if let Some(share) = self.share.as_mut() {
-                            share.engine.on_guest_deleted(&name);
-                        }
-                        println!("BVAGENT SHARE del host->guest {name} t={}", self.t_ms(now));
-                    }
-                    self.complete_in_flight();
-                } else if line.starts_with("ERR") {
-                    println!("BVAGENT SHARE del-error {name} {line}");
-                    self.complete_in_flight();
-                }
+            ServiceReq::SharePut { .. } => self.handle_share_put_reply_with_sender(line, now, send),
+            ServiceReq::ShareBigPut(_) => self.handle_big_put_reply(line, now),
+            ServiceReq::ShareDel { name, direction } => {
+                let (name, direction) = (name.clone(), *direction);
+                self.handle_share_delete_reply(&name, direction, line, now);
             }
+            ServiceReq::TimeSync => self.handle_time_resync_reply(line),
+            ServiceReq::Drop(_) => self.handle_drop_reply(line, now),
+            ServiceReq::AgentUpdate(_) => self.handle_agent_update_reply_with_sender(line, now, send),
+            // Their replies were taken above.
+            ServiceReq::PrintRange | ServiceReq::FileOut(_) => {}
+            ServiceReq::PrintDel { .. } => self.handle_print_del_reply(line),
         }
+    }
+
+    fn handle_share_delete_reply(
+        &mut self,
+        name: &str,
+        direction: ShareDelDirection,
+        line: &str,
+        now: Instant,
+    ) {
+        if line == "OK DEL changed" {
+            if let Some(share) = self.share.as_mut() {
+                share.engine.on_guest_delete_changed(name);
+                share.listing_same.forget();
+                share.forget_host_walk();
+            }
+            println!("BVAGENT SHARE del-skipped {name} guest-changed");
+        } else if line.starts_with("OK DEL") {
+            if direction == ShareDelDirection::HostToGuest {
+                if let Some(share) = self.share.as_mut() {
+                    share.engine.on_guest_deleted(name);
+                }
+                println!("BVAGENT SHARE del host->guest {name} t={}", self.t_ms(now));
+            }
+        } else if line.starts_with("ERR") {
+            println!("BVAGENT SHARE del-error {name} {line}");
+        } else {
+            return;
+        }
+        self.complete_in_flight();
     }
 }

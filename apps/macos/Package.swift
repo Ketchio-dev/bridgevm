@@ -1,6 +1,9 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
+// `swift test -c release` checks the optimized app; optimizing the tests themselves only takes longer.
+let unoptimized: [SwiftSetting] = [.unsafeFlags(["-Onone"], .when(configuration: .release))]
+
 let package = Package(
     // The package name prefixes the resource bundle the app packager copies
     // (BridgeVMApp_BridgeVMControl.bundle); renaming it changes that path.
@@ -27,8 +30,10 @@ let package = Package(
         .testTarget(
             name: "BridgeVMControlTests",
             dependencies: ["BridgeVMControl", "BridgeVME2EContract", "BridgeVMRuntimeIO", "BridgeVMWindowProtocol"],
-            path: "Tests/BridgeVMControlTests"
+            path: "Tests/BridgeVMControlTests",
+            swiftSettings: unoptimized
         ),
-        .testTarget(name: "BridgeVMProductE2ETests", dependencies: ["BridgeVMProductE2E", "BridgeVME2EContract"])
+        .testTarget(name: "BridgeVMProductE2ETests", dependencies: ["BridgeVMProductE2E", "BridgeVME2EContract"],
+                    swiftSettings: unoptimized)
     ]
 )

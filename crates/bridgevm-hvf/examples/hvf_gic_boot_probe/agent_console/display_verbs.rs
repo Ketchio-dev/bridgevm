@@ -66,10 +66,7 @@ impl AgentConsoleHarness {
                 .unwrap_or_else(|_| escape_guest_text(line.as_bytes())),
             Some(_) => return false,
             None => {
-                let error = line
-                    .strip_prefix("ERR ")
-                    .and_then(|rest| rest.strip_prefix(verb));
-                if !error.is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')) {
+                if !answers(line, &format!("ERR {verb}")) {
                     return false;
                 }
                 escape_guest_text(line.as_bytes())

@@ -236,7 +236,6 @@ enum VTPMLifecycleCommand {
             "--release", "--skip-build", "--no-watchdog",
             "--agent-service-control", ctl.path,
             "--agent-service-command", "whoami",
-            "--boot-timer", "--boot-timer-desktop-agent",
             "--display-export-ppm", evidence.appendingPathComponent("display.ppm").path,
             "--display-export-ms", "100",
             "--display-export-fb", evidence.appendingPathComponent("display.fb").path,

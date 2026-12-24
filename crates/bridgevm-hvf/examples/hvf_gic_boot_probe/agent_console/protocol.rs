@@ -168,3 +168,36 @@ pub(super) fn valid_request_id(id: &str) -> bool {
             }
         })
 }
+
+/// Whether `line` is the reply `words`, alone or with something after it.
+pub(super) fn answers(line: &str, words: &str) -> bool {
+    line.strip_prefix(words)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// One line of a GET or GETRANGE reply.
+pub(super) enum RangePart<'a> {
+    Begin(&'a str),
+    Chunk(&'a str),
+    End,
+    Error,
+}
+
+impl<'a> RangePart<'a> {
+    pub(super) fn parse(line: &'a str) -> Option<Self> {
+        if let Some(rest) = line.strip_prefix("GETBEG ") {
+            Some(Self::Begin(rest))
+        } else if let Some(rest) = line.strip_prefix("GETCHUNK ") {
+            Some(Self::Chunk(rest))
+        } else if line.starts_with("GETEND ") {
+            Some(Self::End)
+        } else {
+            line.starts_with("ERR").then_some(Self::Error)
+        }
+    }
+
+    /// The reply ends with this line, which frees the wire.
+    pub(super) fn is_last(&self) -> bool {
+        matches!(self, Self::End | Self::Error)
+    }
+}

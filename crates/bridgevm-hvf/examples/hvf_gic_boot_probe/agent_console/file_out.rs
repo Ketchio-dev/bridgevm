@@ -113,23 +113,21 @@ impl AgentConsoleHarness {
                 self.offer_file_out(id, &folder, listed.unwrap_or("0 -"));
             }
             FileOutReq::Range { id } => {
-                let (beg, chunk) = (line.strip_prefix("GETBEG "), line.strip_prefix("GETCHUNK "));
-                let end = line.starts_with("GETEND ");
-                if beg.is_none() && chunk.is_none() {
-                    if !end && !line.starts_with("ERR") {
-                        return false;
-                    }
+                let Some(part) = RangePart::parse(line) else {
+                    return false;
+                };
+                if part.is_last() {
                     self.complete_in_flight();
                 }
                 // A cancelled drag's range is read to its end all the same.
                 let Some(active) = self.file_out.active.iter_mut().find(|active| active.id == id) else {
                     return true;
                 };
-                let done = match (beg, chunk) {
-                    (Some(rest), _) => active.files.range_begin(rest),
-                    (_, Some(rest)) => active.files.range_chunk(rest),
-                    _ if end => active.files.range_end().map(drop),
-                    _ => Err("get-error"),
+                let done = match part {
+                    RangePart::Begin(rest) => active.files.range_begin(rest),
+                    RangePart::Chunk(rest) => active.files.range_chunk(rest),
+                    RangePart::End => active.files.range_end().map(drop),
+                    RangePart::Error => Err("get-error"),
                 };
                 match done {
                     Err(reason) => self.end_file_out(&id, Some(reason)),

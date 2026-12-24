@@ -332,7 +332,7 @@ fn classify_drop_reply(req: &DropReq, line: &str) -> DropReply {
             Some(effect) if word(effect) => DropReply::Placed(effect.into()),
             Some(_) => DropReply::Placed("none".into()),
             None if unknown_verb => DropReply::Placed("old-agent".into()),
-            None if line == "ERR DROPAT" || line.starts_with("ERR DROPAT ") => DropReply::Placed("failed".into()),
+            None if answers(line, "ERR DROPAT") => DropReply::Placed("failed".into()),
             None => DropReply::Ignored,
         };
     }

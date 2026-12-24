@@ -5,7 +5,7 @@ The export thread prints `ramfb display export: stopped ...` when it is joined.
 Held until the probe returned, it printed after the report's footer, where every
 reader admits only host audio records. T17 r52 therefore read a guest SYSTEM_OFF
 as no terminal stop at all. The probe now drops the thread on the terminal path
-before persist_and_report_stop!, and the readers' grammar is unchanged.
+before persist_and_report_stop, and the readers' grammar is unchanged.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class Contract(unittest.TestCase):
         source = (PROBE / "probe_runtime.rs").read_text()
         terminal = source[source.rindex("continue 'reboot;"):]
         self.assertEqual(source.count("drop(ramfb_display);"), 1)
-        self.assertLess(terminal.index("drop(ramfb_display);"), terminal.index("persist_and_report_stop!("))
+        self.assertLess(terminal.index("drop(ramfb_display);"), terminal.index("persist_and_report_stop("))
         self.assertNotIn("_ramfb_display", source)
 
     def test_the_thread_prints_its_stop_record_once_as_it_ends(self):
