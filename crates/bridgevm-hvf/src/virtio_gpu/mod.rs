@@ -11,7 +11,6 @@ mod bytes;
 mod command;
 mod compositor;
 mod compositor_2d;
-mod compositor_bgr;
 mod config_space;
 mod cursor;
 mod cursor_file;
