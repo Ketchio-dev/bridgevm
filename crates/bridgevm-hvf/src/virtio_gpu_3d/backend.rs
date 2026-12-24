@@ -1,5 +1,5 @@
 //! The host-renderer abstraction and the plain value types that cross it.
-use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
+use super::{ScanoutRead, ScanoutSource};
 
 // Renderer capability and fence value types.
 
@@ -84,64 +84,21 @@ pub trait VirtioGpu3dBackend: Send {
     fn unmap_blob(&mut self, resource_id: u32);
     fn scanout_map(&mut self, resource_id: u32) -> Option<ScanoutMappedBlob>;
     fn scanout_unmap(&mut self, resource_id: u32);
-    fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
-        self.scanout_read_box(resource_id, ScanoutSource::origin(width, height), out)
-    }
-    /// Unsupported boxes fail the read, never substitute pixels from the origin.
-    fn scanout_read_box(
-        &mut self,
-        _resource_id: u32,
-        _source: ScanoutSource,
-        _out: &mut [u8],
-    ) -> bool {
+    /// Read `source` of the scanout into `out`, packed. An unsupported box
+    /// fails, it never answers with pixels from the origin.
+    fn scanout_read(&mut self, _resource_id: u32, _source: ScanoutSource, _out: &mut [u8]) -> bool {
         false
     }
-    /// Read back one scanout generation.
-    fn scanout_present(
+    /// Start [`Self::scanout_read`] into `pixels`. A backend with a renderer
+    /// thread hands it over and wakes the display when it is done.
+    fn scanout_read_start(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        readback: Option<&mut [u8]>,
-    ) -> ScanoutPresentResult {
-        let readback_started = std::time::Instant::now();
-        let readback_ok = readback.map(|out| self.scanout_read_box(resource_id, source, out));
-        let readback_duration_ns = if readback_ok.is_some() {
-            readback_started
-                .elapsed()
-                .as_nanos()
-                .min(u128::from(u64::MAX)) as u64
-        } else {
-            0
-        };
-        ScanoutPresentResult {
-            readback_ok,
-            readback_duration_ns,
-        }
-    }
-    /// Start a present without waiting for it, taking ownership of the
-    /// readback buffer. Returns `None` when the backend cannot present
-    /// asynchronously, and the caller must stay on the synchronous path.
-    ///
-    /// The buffer is moved rather than borrowed: the synchronous path can lend
-    /// a borrowed buffer because it blocks until the renderer is done, and
-    /// that is precisely the guarantee an asynchronous present gives up.
-    fn scanout_present_start(
-        &mut self,
-        _resource_id: u32,
-        _source: ScanoutSource,
-        _readback: Option<Vec<u8>>,
-    ) -> Option<ScanoutPresentPending> {
-        None
-    }
-    /// Collect a started present if it has finished. `block` waits for it,
-    /// which is required before destroying the resource or the device: the
-    /// worker owns renderer state and buffers until it completes.
-    fn scanout_present_poll(
-        &mut self,
-        _pending: &mut ScanoutPresentPending,
-        _block: bool,
-    ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        None
+        mut pixels: Vec<u8>,
+    ) -> ScanoutRead {
+        let ok = self.scanout_read(resource_id, source, &mut pixels);
+        ScanoutRead::done(ok, pixels)
     }
     fn destroy_resource(&mut self, resource_id: u32);
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool;

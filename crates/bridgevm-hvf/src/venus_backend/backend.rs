@@ -16,7 +16,7 @@ use std::{
 
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
-    ScanoutPresentPending, ScanoutPresentResult, ScanoutSource, Transfer3dArgs, VirtioGpu3dBackend,
+    ScanoutRead, ScanoutSource, Transfer3dArgs, VirtioGpu3dBackend,
 };
 
 impl VenusBackend {
@@ -895,43 +895,24 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         self.call(move |backend| backend.scanout_unmap(resource_id));
     }
 
-    fn scanout_read_box(
+    fn scanout_read_start(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        out: &mut [u8],
-    ) -> bool {
-        self.read_scanout_on_worker(resource_id, source, out)
-    }
-
-    fn scanout_present(
-        &mut self,
-        resource_id: u32,
-        source: ScanoutSource,
-        readback: Option<&mut [u8]>,
-    ) -> ScanoutPresentResult {
-        self.present_scanout_on_worker(resource_id, source, readback)
-    }
-
-    fn scanout_present_start(
-        &mut self,
-        resource_id: u32,
-        source: ScanoutSource,
-        readback: Option<Vec<u8>>,
-    ) -> Option<ScanoutPresentPending> {
-        Some(ScanoutPresentPending::new(self.start_present_on_worker(
-            resource_id,
-            source,
-            readback,
-        )))
-    }
-
-    fn scanout_present_poll(
-        &mut self,
-        pending: &mut ScanoutPresentPending,
-        block: bool,
-    ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        pending.collect(block)
+        mut pixels: Vec<u8>,
+    ) -> ScanoutRead {
+        let (send, answer) = std::sync::mpsc::sync_channel(1);
+        self.dispatch(move |backend| {
+            let ok = backend.scanout_read(resource_id, source, &mut pixels);
+            // Wake only once the answer is there: the guest and the queue
+            // thread can both be asleep when the last read finishes.
+            if send.send((ok, pixels)).is_ok() {
+                if let Some(wake) = crate::virtio_gpu_3d::FENCE_DONE_HOOK.get() {
+                    wake();
+                }
+            }
+        });
+        ScanoutRead::new(answer)
     }
 
     fn destroy_resource(&mut self, resource_id: u32) {

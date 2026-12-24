@@ -349,12 +349,7 @@ impl VirtioGpu3dBackend for VenusBackend {
         self.unmap_resource_ref(resource_id);
     }
 
-    fn scanout_read_box(
-        &mut self,
-        resource_id: u32,
-        source: ScanoutSource,
-        out: &mut [u8],
-    ) -> bool {
+    fn scanout_read(&mut self, resource_id: u32, source: ScanoutSource, out: &mut [u8]) -> bool {
         let (width, height) = (source.width, source.height);
         host_gl::rebind_last_context();
         let Some(required) = (width as usize)

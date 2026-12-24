@@ -1,5 +1,7 @@
 //! Plain scanout types shared by renderer implementations.
 
+use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
+
 /// Resource-space box read into tightly packed rows starting at output byte zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScanoutSource {
@@ -30,44 +32,26 @@ impl ScanoutSource {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ScanoutPresentResult {
-    pub readback_ok: Option<bool>,
-    pub readback_duration_ns: u64,
+/// A read of a scanout by the renderer, which owns the pixels until it answers
+/// with them and whether they are valid.
+#[derive(Debug)]
+pub struct ScanoutRead {
+    answer: Receiver<(bool, Vec<u8>)>,
 }
 
-/// Handle to a present the renderer is still executing.
-///
-/// Opaque to the device: only the backend that produced it knows how to poll
-/// it. Holding one means the worker owns the readback buffer, so it must be
-/// collected (blocking if necessary) before the resource or device goes away.
-pub struct ScanoutPresentPending {
-    receiver: std::sync::mpsc::Receiver<(ScanoutPresentResult, Option<Vec<u8>>)>,
-}
-
-impl ScanoutPresentPending {
-    pub fn new(
-        receiver: std::sync::mpsc::Receiver<(ScanoutPresentResult, Option<Vec<u8>>)>,
-    ) -> Self {
-        Self { receiver }
+impl ScanoutRead {
+    pub fn new(answer: Receiver<(bool, Vec<u8>)>) -> Self {
+        Self { answer }
     }
 
-    /// Collect the present if it has finished. `block` waits for it, which is
-    /// required before teardown: the worker owns the readback buffer until it
-    /// answers, so abandoning it would leave the renderer writing into memory
-    /// the device is about to reuse.
-    pub fn collect(&mut self, block: bool) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        if block {
-            // A disconnect means the renderer thread died; nothing to collect.
-            self.receiver.recv().ok()
-        } else {
-            self.receiver.try_recv().ok()
-        }
+    pub fn done(ok: bool, pixels: Vec<u8>) -> Self {
+        let (send, answer) = sync_channel(1);
+        let _ = send.send((ok, pixels));
+        Self { answer }
     }
-}
 
-impl std::fmt::Debug for ScanoutPresentPending {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("ScanoutPresentPending")
+    /// `Empty` while the renderer works on it, `Disconnected` if it died.
+    pub fn answer(&self) -> Result<(bool, Vec<u8>), TryRecvError> {
+        self.answer.try_recv()
     }
 }

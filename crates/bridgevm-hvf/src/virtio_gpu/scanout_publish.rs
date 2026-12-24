@@ -22,14 +22,6 @@ pub(crate) fn publish_fb_damage(
 }
 
 impl VirtioGpu {
-    pub(crate) fn publish_scanout_fb(&mut self) {
-        if self.scanout_resource.is_none() && self.blob_scanout.is_none() {
-            return;
-        }
-        self.sync_scanout_lag();
-        self.publish_scanout_fb_unconditionally();
-    }
-
     pub(super) fn publish_scanout_fb_damage(&mut self, damage: Rect) {
         self.sync_scanout_lag();
         let (width, height) = (self.width, self.height);

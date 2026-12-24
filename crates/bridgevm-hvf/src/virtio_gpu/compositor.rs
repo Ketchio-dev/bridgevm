@@ -6,43 +6,6 @@ use crate::virtio_gpu_3d;
 use crate::virtio_gpu_3d::BlobMemEntry;
 use crate::virtio_gpu_3d::Create3dArgs;
 
-pub(crate) fn composite_host_3d_to_scanout(
-    pixels: &[u8],
-    resource_width: u32,
-    resource_height: u32,
-    scanout: &mut [u8],
-    scanout_width: u32,
-    scanout_height: u32,
-    rect: Rect,
-) -> bool {
-    if pixels.len() < scanout_len(resource_width, resource_height)
-        || scanout.len() < scanout_len(scanout_width, scanout_height)
-    {
-        return false;
-    }
-    let x_end = rect
-        .x
-        .saturating_add(rect.width)
-        .min(resource_width)
-        .min(scanout_width);
-    let y_end = rect
-        .y
-        .saturating_add(rect.height)
-        .min(resource_height)
-        .min(scanout_height);
-    if x_end <= rect.x || y_end <= rect.y {
-        return false;
-    }
-
-    let row_bytes = ((x_end - rect.x) as usize) * 4;
-    for y in rect.y..y_end {
-        let src = ((y as usize) * (resource_width as usize) + (rect.x as usize)) * 4;
-        let dst = ((y as usize) * (scanout_width as usize) + (rect.x as usize)) * 4;
-        scanout[dst..dst + row_bytes].copy_from_slice(&pixels[src..src + row_bytes]);
-    }
-    true
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composite_local_3d_to_scanout(
     mem: &dyn GuestMemoryMut,

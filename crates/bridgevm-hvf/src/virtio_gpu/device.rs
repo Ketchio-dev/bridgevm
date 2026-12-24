@@ -3,7 +3,6 @@
 use super::*;
 use crate::virtio_gpu_3d::CompletedFence;
 use crate::virtio_gpu_3d::GpuShmMapPort;
-use crate::virtio_gpu_3d::ScanoutPresentPending;
 use crate::virtio_gpu_3d::VirtioGpu3d;
 use crate::virtio_gpu_3d::VirtioGpu3dBackend;
 use crate::virtio_gpu_trace::VirtioGpuTraceRecorder;
@@ -38,13 +37,6 @@ pub struct VirtioGpuStats {
     pub scanout_3d_flushes: u64,
     pub resource_create_3d_count: u64,
     pub vblank_paced_count: u64,
-    pub scanout_readback_attempts: u64,
-    pub scanout_readbacks: u64,
-    pub scanout_readback_throttled: u64,
-    pub scanout_readback_bytes: u64,
-    pub scanout_readback_nanoseconds: u64,
-    pub deferred_scanout_flushes: u64,
-    pub deferred_scanout_serviced: u64,
     /// Cursor-queue commands, and times the guest's sprite went from shown to hidden.
     pub cursor_updates: u64,
     pub cursor_moves: u64,
@@ -71,13 +63,6 @@ impl VirtioGpu {
             scanout_3d_flushes: self.scanout_3d_flush_count,
             resource_create_3d_count: self.resource_create_3d_count,
             vblank_paced_count: self.vblank_paced_count,
-            scanout_readback_attempts: self.scanout_readback_attempt_count,
-            scanout_readbacks: self.scanout_readback_count,
-            scanout_readback_throttled: self.scanout_readback_throttled_count,
-            scanout_readback_bytes: self.scanout_readback_bytes,
-            scanout_readback_nanoseconds: self.scanout_readback_nanoseconds,
-            deferred_scanout_flushes: self.deferred_scanout_flush_count,
-            deferred_scanout_serviced: self.deferred_scanout_serviced_count,
             cursor_updates: self.cursor.updates,
             cursor_moves: self.cursor.moves,
             cursor_hides: self.cursor.hides,
@@ -161,23 +146,10 @@ pub struct VirtioGpu {
     pub(crate) scanout_3d_flush_count: u64,
     /// Cumulative creates: active count hides swapchain create/destroy thrash.
     pub(crate) resource_create_3d_count: u64,
-    pub(crate) scanout_readback_attempt_count: u64,
-    pub(crate) scanout_readback_count: u64,
-    pub(crate) scanout_readback_throttled_count: u64,
-    pub(crate) scanout_readback_bytes: u64,
-    pub(crate) scanout_readback_nanoseconds: u64,
-    pub(crate) scanout_3d_deferred: bool,
-    /// Depth-1 latest-wins present mailbox. Enabled by opt-in; when off, the
-    /// present stays inline on the device thread exactly as before.
-    pub(crate) scanout_async_present: bool,
-    pub(crate) async_present: AsyncPresentMailbox,
-    pub(crate) async_present_pending: Option<(ScanoutPresentPending, PresentRequest, Rect)>,
+    pub(crate) scanout_readback: Option<ScanoutReadback>,
     /// Damage to recover from the next current CPU readback, not a new request.
     pub(crate) missed_3d_damage: Option<Rect>,
     pub(crate) pending_3d_scanout: Option<(u32, Rect)>,
-    pub(crate) pending_3d_scanout_fresh: bool,
-    pub(crate) deferred_scanout_flush_count: u64,
-    pub(crate) deferred_scanout_serviced_count: u64,
     /// Frame copies without the platform lock (unlocked_copy.rs); off until a
     /// live VMM enables it.
     pub(crate) unlocked_copy: bool,
@@ -266,20 +238,9 @@ impl VirtioGpu {
             last_3d_scanout_readback: None,
             scanout_3d_flush_count: 0,
             resource_create_3d_count: 0,
-            scanout_readback_attempt_count: 0,
-            scanout_readback_count: 0,
-            scanout_readback_throttled_count: 0,
-            scanout_3d_deferred: false,
-            scanout_async_present: false,
-            async_present: AsyncPresentMailbox::new(),
-            async_present_pending: None,
+            scanout_readback: None,
             missed_3d_damage: None,
             pending_3d_scanout: None,
-            pending_3d_scanout_fresh: false,
-            deferred_scanout_flush_count: 0,
-            deferred_scanout_serviced_count: 0,
-            scanout_readback_bytes: 0,
-            scanout_readback_nanoseconds: 0,
             unlocked_copy: false,
             copy: CopyState::Idle,
             copy_epoch: Arc::default(),
@@ -325,9 +286,8 @@ impl VirtioGpu {
     }
 
     pub fn reset_runtime_state(&mut self) {
-        // The renderer worker owns the readback buffer until it answers, so an
-        // in-flight present must be collected before the device is torn down.
-        self.finish_async_present();
+        // A read still running owns its pixels; nobody waits for them now.
+        self.scanout_readback = None;
         // A copy running meanwhile (unlocked_copy.rs) belongs to the old
         // device. A blob copy may be reading its mapping, which the renderer's
         // reset below frees: this waits for that read.
@@ -372,10 +332,5 @@ impl VirtioGpu {
         self.last_3d_scanout_readback = None;
         self.scanout_3d_flush_count = 0;
         self.resource_create_3d_count = 0;
-        self.scanout_readback_attempt_count = 0;
-        self.scanout_readback_count = 0;
-        self.scanout_readback_throttled_count = 0;
-        self.scanout_readback_bytes = 0;
-        self.scanout_readback_nanoseconds = 0;
     }
 }

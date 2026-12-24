@@ -1,17 +1,22 @@
-//! 3D scanout presentation: renderer readback pacing and deferred flushes.
+//! Showing a 3D scanout whose pixels live in the renderer: a flush only notes
+//! its damage, and the queue thread reads the scanout back into the frame, one
+//! read at a time and no faster than the readback interval.
 
-use super::scanout_readback::{full_frame_readback, readback_to_blue_first};
 use super::*;
-use crate::virtio_gpu_3d::ScanoutSource;
-use std::fmt::Write as _;
-use std::time::Duration;
-use std::time::Instant;
+use crate::virtio_gpu_3d::{ScanoutRead, ScanoutSource};
+use std::sync::mpsc::TryRecvError;
+use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScanoutReadbackOutcome {
-    Done,
-    NotDue,
-    NoFrame,
+/// The read the renderer is working on.
+#[derive(Debug)]
+pub(crate) struct ScanoutReadback {
+    read: ScanoutRead,
+    resource_id: u32,
+    source: ScanoutSource,
+    /// In resource coordinates, within `source`.
+    damage: Rect,
+    /// The scanout changed since: the pixels are not for this frame.
+    stale: bool,
 }
 
 // Keep pending, cancelled and failed damage in resource coordinates until
@@ -35,12 +40,12 @@ fn clip_to_view(rect: Rect, view: Rect) -> Option<Rect> {
     })
 }
 
-impl ScanoutSource {
-    pub(super) fn local_damage(self, rect: Rect) -> Rect {
-        Rect {
-            x: rect.x - self.x,
-            y: rect.y - self.y,
-            ..rect
+/// The renderer reads a resource back in its own byte order; the scanout is
+/// blue first. The other formats a 3D scanout can have already are.
+fn readback_to_blue_first(pixels: &mut [u8], format: u32) {
+    if matches!(format, FORMAT_A8R8G8B8_UNORM | FORMAT_X8R8G8B8_UNORM) {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.reverse();
         }
     }
 }
@@ -51,278 +56,154 @@ impl VirtioGpu {
         self.last_3d_scanout_readback = None;
     }
 
-    pub fn set_3d_scanout_deferred(&mut self, deferred: bool) {
-        self.scanout_3d_deferred = deferred;
-        if !deferred {
-            self.pending_3d_scanout = None;
-            self.pending_3d_scanout_fresh = false;
-        }
-    }
-
-    pub(crate) fn scanout_readback_due(&self, now: Instant) -> bool {
-        self.last_3d_scanout_readback.is_none_or(|last| {
-            now.saturating_duration_since(last) >= self.scanout_readback_interval
-        })
-    }
-
-    /// Remember missed pixels, not pending work: only a guest flush should
-    /// cause another read. Async completions have already passed the epoch check.
-    pub(super) fn failed_cpu_readback(&mut self, rect: Rect) {
-        self.missed_3d_damage = Some(rect);
-    }
-
-    fn visible_view(&self, view: Rect) -> Rect {
-        Rect {
-            width: view.width.min(self.width),
-            height: view.height.min(self.height),
-            ..view
-        }
-    }
-
-    // SET_SCANOUT validated the view against the resource.
-    pub(super) fn readback_source(&self, width: u32, height: u32) -> ScanoutSource {
-        match self.last_set_scanout_rect {
-            Some(view) if view.x != 0 || view.y != 0 => {
-                let view = self.visible_view(view);
-                ScanoutSource {
-                    x: view.x,
-                    y: view.y,
-                    width: view.width,
-                    height: view.height,
-                }
-            }
-            _ => ScanoutSource::origin(width.min(self.width), height.min(self.height)),
-        }
-    }
-
-    fn visible_cpu_damage(&self, rect: Rect) -> Option<Rect> {
-        match self.last_set_scanout_rect {
-            Some(view) => clip_to_view(rect, self.visible_view(view)),
-            _ => Some(rect),
-        }
-    }
-
-    pub(super) fn readback_damage(&self, rect: Rect) -> Option<Rect> {
-        // Only a visible flush can trigger recovery. A cancelled read from
-        // a previous view contributes just its still-visible damage.
-        let visible = self.visible_cpu_damage(rect)?;
-        match self.missed_3d_damage {
-            Some(missed) => Some(union_rect(missed, visible)),
-            _ => Some(visible),
+    /// The scanout changed: a read still running is of the frame before.
+    pub(crate) fn discard_scanout_readback(&mut self) {
+        if let Some(readback) = &mut self.scanout_readback {
+            readback.stale = true;
         }
     }
 
     pub(super) fn rebind_cpu_damage(&self, resource_id: u32, view: Rect) -> Option<Rect> {
         let bound = self.scanout_resource?;
         let old = self.last_set_scanout_rect?;
-        let visible = self.visible_view(view);
-        let cancelled = self.async_present_pending.as_ref().and_then(|(_, req, r)| {
-            self.async_present
-                .resolve_completion(*req, Some(bound))
-                .ok()?;
-            Some(*r)
-        });
+        let cancelled = self
+            .scanout_readback
+            .as_ref()
+            .filter(|read| !read.stale && read.resource_id == bound)
+            .map(|read| read.damage);
         if bound == resource_id {
-            // The epoch change rejects the old pixels, not their damage.
+            // The new view rejects the old pixels, not their damage.
             // An undispatched flush is still pending and clips at dispatch.
             let missed = cancelled.or(self.missed_3d_damage)?;
-            return clip_to_view(missed, visible);
+            return clip_to_view(missed, view);
         }
         // On a page flip the replacement image covers the previous frame.
         let pending = matches!(self.pending_3d_scanout, Some((id, r))
-            if id == bound && clip_to_view(r, visible).is_some());
+            if id == bound && clip_to_view(r, view).is_some());
         (old == view && (pending || cancelled.is_some() || self.missed_3d_damage.is_some()))
-            .then_some(visible)
+            .then_some(view)
     }
 
+    /// A flush of the bound `resource_id`: the read follows on the queue thread,
+    /// so the flush answers without waiting for the renderer.
     pub(crate) fn defer_3d_scanout(&mut self, resource_id: u32, rect: Rect) {
+        let Some(view) = self.last_set_scanout_rect else {
+            return;
+        };
         // Clip before union: two off-view flushes can bound a visible region.
-        let Some(rect) = self.visible_cpu_damage(rect) else {
+        let Some(rect) = clip_to_view(rect, view) else {
             return;
         };
-        self.deferred_scanout_flush_count = self.deferred_scanout_flush_count.saturating_add(1);
-        let pending = match self.pending_3d_scanout.take() {
-            Some((pending_id, pending_rect)) if pending_id == resource_id => {
-                // A same-resource rebind may have moved or shrunk the view.
-                let pending = self.visible_cpu_damage(pending_rect);
-                (resource_id, pending.map_or(rect, |r| union_rect(r, rect)))
+        let rect = match self.pending_3d_scanout {
+            // A same-resource rebind may have moved or shrunk the view.
+            Some((id, pending)) if id == resource_id => {
+                clip_to_view(pending, view).map_or(rect, |pending| union_rect(pending, rect))
             }
-            // A different resource means the scanout switched; the stale
-            // pending frame is superseded, not unioned.
-            _ => (resource_id, rect),
+            // Another resource's frame is superseded, not unioned.
+            _ => rect,
         };
-        self.pending_3d_scanout = Some(pending);
-        self.pending_3d_scanout_fresh = true;
-        if self.deferred_scanout_flush_count <= 8 {
-            let count = self.deferred_scanout_flush_count;
-            self.record_trace_fields("scanout_readback_deferred", |fields| {
-                let _ = write!(fields, ",\"resource_id\":{resource_id},\"count\":{count}");
-            });
-        }
+        self.pending_3d_scanout = Some((resource_id, rect));
     }
 
-    /// Service deferred CPU display work on the queue thread, even when the guest
-    /// is asleep. The renderer notifies us on completion; only pacing needs a timer.
-    pub(crate) fn queue_scanout_deadline(&mut self) -> Option<Instant> {
-        if !self.scanout_async_present {
+    /// Show a finished read and start the one waiting. Runs on the queue thread,
+    /// even when the guest is asleep: the renderer wakes it when a read is
+    /// done, so only the interval needs a timer, whose deadline this returns.
+    pub(crate) fn service_scanout_readback(&mut self) -> Option<Instant> {
+        self.collect_scanout_readback();
+        if self.scanout_readback.is_some() {
             return None;
         }
-        self.service_deferred_3d_scanout();
-        self.pending_3d_scanout?;
-        if self.async_present_pending.is_some() {
-            return None;
+        let (resource_id, damage) = self.pending_3d_scanout?;
+        if self.scanout_resource == Some(resource_id) {
+            let due = self
+                .last_3d_scanout_readback
+                .and_then(|last| last.checked_add(self.scanout_readback_interval));
+            if due.is_some_and(|due| due > Instant::now()) {
+                return due;
+            }
+            self.start_scanout_readback(resource_id, damage);
+            // A renderer without a thread of its own has answered already.
+            self.collect_scanout_readback();
         }
-        Some(
-            self.last_3d_scanout_readback
-                .and_then(|last| last.checked_add(self.scanout_readback_interval))
-                .unwrap_or_else(Instant::now),
-        )
+        self.pending_3d_scanout = None;
+        None
     }
 
-    /// Service a flush-deferred 3D scanout readback from a drain or queue pass.
-    /// The fresh flag skips the drain pass of the exit that armed the flush,
-    /// so the guest sees its RESOURCE_FLUSH response and the vCPU resumes
-    /// before this thread pays for the GL readback. A pacing-not-due pending
-    /// frame is kept (delayed), never dropped.
-    pub fn service_deferred_3d_scanout(&mut self) {
-        // A present started on an earlier drain may have finished; applying it
-        // is worthwhile even when no new frame is pending.
-        self.collect_async_present();
-        let Some((resource_id, rect)) = self.pending_3d_scanout else {
+    fn start_scanout_readback(&mut self, resource_id: u32, damage: Rect) {
+        let Some(view) = self.last_set_scanout_rect else {
             return;
         };
-        if self.pending_3d_scanout_fresh {
-            self.pending_3d_scanout_fresh = false;
-            return;
-        }
-        if self.scanout_resource != Some(resource_id) || !self.three_d.is_3d_resource(resource_id) {
-            self.pending_3d_scanout = None;
-            return;
-        }
-        // The readback is the display. Keep the latest damage here
-        // until it can actually be copied: a worker completion restarts the pacing interval,
-        // so promoting a queued replacement immediately would dispatch it with no output.
-        if self.scanout_async_present
-            && (self.async_present_pending.is_some() || !self.scanout_readback_due(Instant::now()))
-        {
-            return;
-        }
-        let Some(rect) = self.readback_damage(rect) else {
-            self.pending_3d_scanout = None;
+        // Only a visible flush can trigger recovery of what a failed or
+        // cancelled read left out.
+        let Some(damage) = clip_to_view(damage, view) else {
             return;
         };
-        if self.service_async_present(resource_id, rect) {
-            self.pending_3d_scanout = None;
-            return;
-        }
-        match self.try_3d_scanout_readback(resource_id, rect, true) {
-            ScanoutReadbackOutcome::NotDue => {}
-            ScanoutReadbackOutcome::NoFrame => {
-                self.pending_3d_scanout = None;
-            }
-            ScanoutReadbackOutcome::Done => {
-                self.pending_3d_scanout = None;
-                self.deferred_scanout_serviced_count =
-                    self.deferred_scanout_serviced_count.saturating_add(1);
-                self.publish_scanout_fb();
-            }
-        }
-    }
-
-    pub(crate) fn try_3d_scanout_readback(
-        &mut self,
-        resource_id: u32,
-        rect: Rect,
-        deferred: bool,
-    ) -> ScanoutReadbackOutcome {
-        if !self.scanout_readback_due(Instant::now()) {
-            return ScanoutReadbackOutcome::NotDue;
-        }
-        self.scanout_readback_attempt_count = self.scanout_readback_attempt_count.saturating_add(1);
-        let started = Instant::now();
-        let Some(info) = self.three_d.scanout_3d_info(resource_id) else {
-            return ScanoutReadbackOutcome::NoFrame;
+        let damage = self
+            .missed_3d_damage
+            .map_or(damage, |missed| union_rect(missed, damage));
+        let source = ScanoutSource {
+            x: view.x,
+            y: view.y,
+            width: view.width,
+            height: view.height,
         };
-        let source = self.readback_source(info.width, info.height);
-        let (readback_width, readback_height) = (source.width, source.height);
-        let readback_len = scanout_len(readback_width, readback_height);
-        self.scanout_readback_scratch.resize(readback_len, 0);
-        let present = self.three_d.present_3d_scanout(
+        let mut pixels = std::mem::take(&mut self.scanout_readback_scratch);
+        pixels.resize(scanout_len(view.width, view.height), 0);
+        let read = self.three_d.start_scanout_read(resource_id, source, pixels);
+        self.scanout_readback = read.map(|read| ScanoutReadback {
+            read,
             resource_id,
             source,
-            Some(&mut self.scanout_readback_scratch),
-        );
-        let transfer_ok = present.readback_ok.unwrap_or(false);
-        let transfer_ns = present.readback_duration_ns;
-        let composite_started = Instant::now();
-        if transfer_ok {
-            readback_to_blue_first(&mut self.scanout_readback_scratch, info.format);
+            damage,
+            stale: false,
+        });
+    }
+
+    fn collect_scanout_readback(&mut self) {
+        let Some(readback) = self.scanout_readback.take() else {
+            return;
+        };
+        let (ok, mut pixels) = match readback.read.answer() {
+            Ok(answer) => answer,
+            Err(TryRecvError::Empty) => {
+                self.scanout_readback = Some(readback);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => return,
+        };
+        if !readback.stale && self.scanout_resource == Some(readback.resource_id) {
+            if ok {
+                self.show_scanout_readback(&readback, &mut pixels);
+            } else {
+                // Missed pixels, not pending work: only a guest flush should
+                // cause another read.
+                self.missed_3d_damage = Some(readback.damage);
+            }
         }
-        let damage = source.local_damage(rect);
-        let swap_readback = transfer_ok
-            && full_frame_readback(
-                readback_width,
-                readback_height,
-                self.width,
-                self.height,
-                damage,
-            );
-        let readback_ok = transfer_ok
-            && (swap_readback
-                || composite_host_3d_to_scanout(
-                    &self.scanout_readback_scratch,
-                    readback_width,
-                    readback_height,
-                    &mut self.scanout,
-                    self.width,
-                    self.height,
-                    damage,
-                ));
-        let composite_ns = composite_started
-            .elapsed()
-            .as_nanos()
-            .min(u128::from(u64::MAX)) as u64;
-        let elapsed = started.elapsed();
-        let duration_ns = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
-        self.scanout_readback_nanoseconds = self
-            .scanout_readback_nanoseconds
-            .saturating_add(duration_ns);
-        if swap_readback {
-            std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
-        }
-        if readback_ok {
-            self.missed_3d_damage = None;
-            self.last_3d_scanout_readback = Some(Instant::now());
-            self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
-            let bytes = u64::from(readback_width)
-                .saturating_mul(u64::from(readback_height))
-                .saturating_mul(4);
-            self.scanout_readback_bytes = self.scanout_readback_bytes.saturating_add(bytes);
-            let count = self.scanout_readback_count;
-            let width = readback_width;
-            let height = readback_height;
-            let deferred_flag = u8::from(deferred);
-            self.record_trace_fields("scanout_readback", |fields| {
-                let _ = write!(
-                    fields,
-                    ",\"resource_id\":{resource_id},\"width\":{width},\"height\":{height},\"bytes\":{bytes},\"duration_ns\":{duration_ns},\"transfer_ns\":{transfer_ns},\"composite_ns\":{composite_ns},\"deferred\":{deferred_flag},\"count\":{count}"
-                );
-            });
+        self.scanout_readback_scratch = pixels;
+    }
+
+    fn show_scanout_readback(&mut self, readback: &ScanoutReadback, pixels: &mut Vec<u8>) {
+        let Some(info) = self.three_d.scanout_3d_info(readback.resource_id) else {
+            return;
+        };
+        readback_to_blue_first(pixels, info.format);
+        let damage = Rect {
+            x: readback.damage.x - readback.source.x,
+            y: readback.damage.y - readback.source.y,
+            ..readback.damage
+        };
+        if damage == full_rect(self.width, self.height) {
+            std::mem::swap(&mut self.scanout, pixels);
         } else {
-            let flush_count = self.scanout_3d_flush_count;
-            if flush_count <= 8 {
-                self.record_trace_fields("scanout_readback_failed", |fields| {
-                    let _ = write!(
-                        fields,
-                        ",\"resource_id\":{resource_id},\"width\":{readback_width},\"height\":{readback_height},\"count\":{flush_count}"
-                    );
-                });
-            }
-            if present.readback_ok == Some(false) {
-                self.failed_cpu_readback(rect);
-                return ScanoutReadbackOutcome::NoFrame;
+            let row_bytes = damage.width as usize * 4;
+            for y in damage.y..damage.y + damage.height {
+                let at = (y as usize * self.width as usize + damage.x as usize) * 4;
+                self.scanout[at..at + row_bytes].copy_from_slice(&pixels[at..at + row_bytes]);
             }
         }
-        ScanoutReadbackOutcome::Done
+        self.missed_3d_damage = None;
+        self.last_3d_scanout_readback = Some(Instant::now());
+        self.publish_scanout_fb_damage(damage);
     }
 }

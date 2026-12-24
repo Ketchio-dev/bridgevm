@@ -11,7 +11,6 @@ use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_F_CONTEXT_INIT;
 use crate::virtio_gpu_3d::VIRTIO_GPU_F_RESOURCE_BLOB;
 use crate::virtio_gpu_3d::VIRTIO_GPU_F_VIRGL;
-use std::time::Duration;
 
 #[test]
 fn resource_unref_unbinds_bound_host3d_blob_scanout() {
@@ -259,13 +258,10 @@ fn legacy_virgl_3d_resource_can_drive_cpu_scanout_on_flush() {
         read_le_u32(&submit_control(&mut dev, &mut mem, &flush, 24), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
+    dev.gpu.service_scanout_readback();
     assert_eq!(backend.lock().unwrap().scanout_reads, vec![(31, 1280, 800)]);
     let stats = dev.stats();
     assert_eq!(stats.scanout_3d_flushes, 1);
-    assert_eq!(stats.scanout_readback_attempts, 1);
-    assert_eq!(stats.scanout_readbacks, 1);
-    assert_eq!(stats.scanout_readback_throttled, 0);
-    assert_eq!(stats.scanout_readback_bytes, 1280 * 800 * 4);
     let scanout = dev.gpu.scanout().expect("3D scanout should be active");
     assert_eq!(&scanout.bytes[..8], &[0, 1, 2, 3, 4, 5, 6, 7]);
 }
@@ -316,14 +312,11 @@ fn a_smaller_legacy_3d_scanout_is_shown_at_its_own_size() {
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 
+    dev.gpu.service_scanout_readback();
     assert_eq!(backend.lock().unwrap().scanout_reads, vec![(31, 4, 3)]);
     let scanout = dev.gpu.scanout().expect("3D scanout should be active");
     assert_eq!((scanout.width, scanout.height), (4, 3));
     assert_eq!(scanout.bytes, &(0u8..48).collect::<Vec<_>>());
-    let stats = dev.stats();
-    assert_eq!(stats.scanout_readback_attempts, 1);
-    assert_eq!(stats.scanout_readbacks, 1);
-    assert_eq!(stats.scanout_readback_bytes, 4 * 3 * 4);
 }
 
 #[test]
@@ -411,8 +404,6 @@ fn venus_wddm_primary_uses_guest_backing_with_dual_renderer_backend() {
     assert_eq!(&scanout.bytes[..8], &[1, 2, 3, 0, 5, 6, 7, 0]);
     let stats = dev.stats();
     assert_eq!(stats.scanout_3d_flushes, 1);
-    assert_eq!(stats.scanout_readbacks, 1);
-    assert_eq!(stats.scanout_readback_bytes, 8);
 }
 
 #[test]
@@ -422,8 +413,6 @@ fn guest_backed_3d_scanout_crops_the_primary_and_translates_damage() {
 
     let backend = Arc::new(Mutex::new(virtio_gpu_3d::MockBackend::new_venus()));
     let mut dev = VirtioPciGpu::with_3d_backend(16, 16, Box::new(backend.clone()));
-    dev.set_3d_scanout_deferred(true);
-    dev.set_3d_scanout_async_present(true);
     let path = trace_test_path("local-3d").with_extension("fb");
     dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
@@ -489,57 +478,7 @@ fn guest_backed_3d_scanout_crops_the_primary_and_translates_damage() {
     assert_eq!(dev.scanout().unwrap().bytes, expected);
     assert_eq!(std::fs::read(&path).unwrap(), before);
     std::fs::remove_file(path).unwrap();
-    assert_eq!(dev.stats().scanout_readbacks, 3);
-    assert_eq!(dev.stats().scanout_readback_bytes, (256 + 6 + 4) * 4);
     assert!(dev.gpu.pending_3d_scanout.is_none());
     let backend = backend.lock().unwrap();
     assert!(backend.scanout_reads.is_empty());
-    assert!(backend.async_present_starts.is_empty());
-}
-
-#[test]
-fn legacy_virgl_scanout_readback_can_be_throttled_to_display_pacing() {
-    let (mut dev, backend) = dev_with_mock();
-    let mut mem = TestMem::new(0x4000_0000, 0x30000);
-
-    let mut create = ctrl_req_ctx(VIRTIO_GPU_CMD_RESOURCE_CREATE_3D, 0);
-    for field in [
-        31u32,
-        2,
-        FORMAT_B8G8R8A8_UNORM,
-        0x8a,
-        1280,
-        800,
-        1,
-        1,
-        0,
-        1,
-        0,
-        0,
-    ] {
-        create.extend_from_slice(&field.to_le_bytes());
-    }
-    submit_control(&mut dev, &mut mem, &create, 24);
-    let mut set_scanout = ctrl_req(VIRTIO_GPU_CMD_SET_SCANOUT);
-    for field in [0u32, 0, 1280, 800, 0, 31] {
-        set_scanout.extend_from_slice(&field.to_le_bytes());
-    }
-    submit_control(&mut dev, &mut mem, &set_scanout, 24);
-    dev.gpu
-        .set_3d_scanout_readback_interval(Duration::from_secs(60));
-
-    let mut flush = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_FLUSH);
-    for field in [0u32, 0, 1280, 800, 31, 0] {
-        flush.extend_from_slice(&field.to_le_bytes());
-    }
-    submit_control(&mut dev, &mut mem, &flush, 24);
-    submit_control(&mut dev, &mut mem, &flush, 24);
-
-    assert_eq!(backend.lock().unwrap().scanout_reads, vec![(31, 1280, 800)]);
-    let stats = dev.stats();
-    assert_eq!(stats.scanout_3d_flushes, 2);
-    assert_eq!(stats.scanout_readback_attempts, 1);
-    assert_eq!(stats.scanout_readbacks, 1);
-    assert_eq!(stats.scanout_readback_throttled, 1);
-    assert_eq!(stats.scanout_readback_bytes, 1280 * 800 * 4);
 }

@@ -25,12 +25,6 @@ fn bind(dev: &mut VirtioPciGpu, mem: &mut TestMem, view: Rect) {
     send(dev, mem, &req);
 }
 
-fn drain(dev: &mut VirtioPciGpu) {
-    dev.service_deferred_3d_scanout(); // Fresh flush.
-    dev.service_deferred_3d_scanout(); // Dispatch or synchronous read.
-    dev.service_deferred_3d_scanout(); // Collect if ready.
-}
-
 fn fixture() -> (VirtioPciGpu, TestMem, Arc<Mutex<MockBackend>>) {
     fixture_with(FORMAT_B8G8R8X8_UNORM)
 }
@@ -54,13 +48,10 @@ fn image(seed: u8) -> Vec<u8> {
         .collect()
 }
 
-fn check_view(deferred: bool, asynchronous: bool) {
+#[test]
+fn a_shifted_view_is_read_packed_and_damaged_in_its_own_coordinates() {
     let (mut dev, mut mem, backend) = fixture();
-    dev.set_3d_scanout_deferred(deferred);
-    dev.set_3d_scanout_async_present(asynchronous);
-    backend.lock().unwrap().async_present = asynchronous;
-    let path =
-        trace_test_path(&format!("host-view-{deferred}-{asynchronous}")).with_extension("fb");
+    let path = trace_test_path("host-view").with_extension("fb");
     dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
     let view = rect(2, 1, 16, 16);
     bind(&mut dev, &mut mem, view);
@@ -76,7 +67,7 @@ fn check_view(deferred: bool, asynchronous: bool) {
             .scanout_images
             .insert(31, image(seed));
         send(&mut dev, &mut mem, &flush_req(31, flush));
-        drain(&mut dev);
+        dev.gpu.service_scanout_readback();
         for y in local.y..local.y + local.height {
             for x in local.x..local.x + local.width {
                 let at = ((y * 16 + x) * 4) as usize;
@@ -92,7 +83,7 @@ fn check_view(deferred: bool, asynchronous: bool) {
     for outside in [rect(0, 0, 2, 19), rect(2, 17, 16, 2)] {
         send(&mut dev, &mut mem, &flush_req(31, outside));
     }
-    drain(&mut dev);
+    dev.gpu.service_scanout_readback();
     assert_eq!(std::fs::read(&path).unwrap(), before);
     std::fs::remove_file(path).unwrap();
     let host = backend.lock().unwrap();
@@ -105,85 +96,53 @@ fn check_view(deferred: bool, asynchronous: bool) {
             height: 16
         }; 3]
     );
-    assert_eq!(
-        host.async_present_starts.len(),
-        if asynchronous { 3 } else { 0 }
-    );
 }
 
 /// The renderer reads these back in guest byte order: alpha, red, green, blue.
 #[test]
 fn alpha_first_readbacks_are_shown_in_their_own_colours() {
     for format in [FORMAT_A8R8G8B8_UNORM, FORMAT_X8R8G8B8_UNORM] {
-        for asynchronous in [false, true] {
-            let (mut dev, mut mem, backend) = fixture_with(format);
-            dev.set_3d_scanout_deferred(asynchronous);
-            dev.set_3d_scanout_async_present(asynchronous);
-            backend.lock().unwrap().async_present = asynchronous;
-            bind(&mut dev, &mut mem, rect(0, 0, 16, 16));
-            // The whole frame is swapped in; a part of the next is composited.
-            for (area, [r, g, b]) in [
-                (rect(0, 0, 16, 16), [0xc0, 0x40, 0x10]),
-                (rect(0, 0, 1, 1), [0x20, 0x80, 0xe0]),
-            ] {
-                let pixels = [0, r, g, b].repeat(20 * 19);
-                let mut host = backend.lock().unwrap();
-                host.scanout_images.insert(31, pixels);
-                drop(host);
-                send(&mut dev, &mut mem, &flush_req(31, area));
-                drain(&mut dev);
-                assert_eq!(
-                    dev.gpu.scanout[..4],
-                    [b, g, r, 0],
-                    "{format} {asynchronous}"
-                );
-            }
+        let (mut dev, mut mem, backend) = fixture_with(format);
+        bind(&mut dev, &mut mem, rect(0, 0, 16, 16));
+        // The whole frame is swapped in; a part of the next is composited.
+        for (area, [r, g, b]) in [
+            (rect(0, 0, 16, 16), [0xc0, 0x40, 0x10]),
+            (rect(0, 0, 1, 1), [0x20, 0x80, 0xe0]),
+        ] {
+            let pixels = [0, r, g, b].repeat(20 * 19);
+            let mut host = backend.lock().unwrap();
+            host.scanout_images.insert(31, pixels);
+            drop(host);
+            send(&mut dev, &mut mem, &flush_req(31, area));
+            dev.gpu.service_scanout_readback();
+            assert_eq!(dev.gpu.scanout[..4], [b, g, r, 0], "{format}");
         }
     }
 }
 
 #[test]
-fn shifted_inline() {
-    check_view(false, false);
-}
-
-#[test]
-fn shifted_deferred() {
-    check_view(true, false);
-}
-
-#[test]
-fn shifted_async() {
-    check_view(true, true);
-}
-
-#[test]
 fn shifted_rebind_discards_old_result_and_uses_new_packed_pitch() {
     let (mut dev, mut mem, backend) = fixture();
-    dev.set_3d_scanout_deferred(true);
-    dev.set_3d_scanout_async_present(true);
     {
         let mut host = backend.lock().unwrap();
-        host.async_present = true;
-        host.async_present_stall = true;
+        host.stall_scanout_reads = true;
         host.scanout_images.insert(31, image(7));
     }
     let first = rect(2, 1, 16, 16);
     bind(&mut dev, &mut mem, first);
     send(&mut dev, &mut mem, &flush_req(31, rect(2, 4, 2, 1)));
-    drain(&mut dev);
+    dev.gpu.service_scanout_readback();
     let second = rect(3, 4, 9, 12);
     bind(&mut dev, &mut mem, second);
     {
         let mut host = backend.lock().unwrap();
         host.scanout_images.insert(31, image(8));
-        host.async_present_stall = false;
+        host.finish_scanout_reads();
     }
-    drain(&mut dev);
-    assert_eq!(dev.stats().scanout_readbacks, 0);
+    dev.gpu.service_scanout_readback();
+    assert!(dev.gpu.scanout.iter().all(|&byte| byte == 0));
     send(&mut dev, &mut mem, &flush_req(31, rect(3, 5, 1, 1)));
-    drain(&mut dev);
-    assert_eq!(dev.gpu.async_present.cancelled(), 1);
+    dev.gpu.service_scanout_readback();
     let frame = dev.scanout().unwrap();
     assert_eq!(&frame.bytes[..4], &[3, 4, 8, 0]);
     assert_eq!((frame.width, frame.height), (9, 12));
@@ -197,25 +156,21 @@ fn shifted_rebind_discards_old_result_and_uses_new_packed_pitch() {
 #[test]
 fn failed_shifted_read_waits_for_visible_flush_and_never_retries_at_origin() {
     let (mut dev, mut mem, backend) = fixture();
-    dev.set_3d_scanout_deferred(true);
-    dev.set_3d_scanout_async_present(true);
     {
         let mut host = backend.lock().unwrap();
-        host.async_present = true;
         host.fail_next_scanout_read = true;
         host.scanout_images.insert(31, image(9));
     }
     bind(&mut dev, &mut mem, rect(19, 18, 1, 1));
     let pixel = flush_req(31, rect(19, 18, 1, 1));
     send(&mut dev, &mut mem, &pixel);
-    drain(&mut dev);
+    dev.gpu.service_scanout_readback();
     send(&mut dev, &mut mem, &flush_req(31, rect(0, 0, 16, 16)));
-    drain(&mut dev);
-    assert_eq!(dev.stats().scanout_readbacks, 0);
+    dev.gpu.service_scanout_readback();
     assert!(dev.gpu.scanout.iter().all(|&b| b == 0));
     assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
     send(&mut dev, &mut mem, &pixel);
-    drain(&mut dev);
+    dev.gpu.service_scanout_readback();
     assert_eq!(&dev.gpu.scanout[..4], &[19, 18, 9, 0]);
     assert!(dev.gpu.scanout[4..].iter().all(|&b| b == 0));
     assert_eq!(

@@ -7,8 +7,6 @@ use crate::fwcfg::GuestMemoryMut;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_GUEST;
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_HOST3D;
-use std::fmt::Write as _;
-use std::time::Duration;
 
 mod resize;
 
@@ -155,7 +153,7 @@ impl VirtioGpu {
             return Ok(());
         }
         if resource_id == 0 {
-            self.bump_present_epoch();
+            self.discard_scanout_readback();
             self.scanout_resource = None;
             self.unbind_blob_scanout();
         } else {
@@ -191,7 +189,7 @@ impl VirtioGpu {
                 } else {
                     None
                 };
-                self.bump_present_epoch();
+                self.discard_scanout_readback();
             }
             self.last_set_scanout_rect = Some(rect);
             self.scanout_resource = Some(resource_id);
@@ -241,7 +239,7 @@ impl VirtioGpu {
             return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
 
-        self.bump_present_epoch();
+        self.discard_scanout_readback();
         let mapping = if blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D {
             let mapping = self
                 .scanout_mapping(resource_id)
@@ -357,66 +355,15 @@ impl VirtioGpu {
         if self.scanout_resource == Some(resource_id) {
             if let Some(resource) = self.resources.remove(&resource_id) {
                 self.start_flush(resource_id, FlushSource::Resource(resource), rect, mem);
-                return Ok(());
             } else if self.three_d.is_3d_resource(resource_id) {
                 self.scanout_3d_flush_count = self.scanout_3d_flush_count.saturating_add(1);
-                let flush_count = self.scanout_3d_flush_count;
-                if flush_count <= 8 {
-                    let info = self.three_d.scanout_3d_info(resource_id);
-                    let local_backing = self.three_d.local_3d_backing(resource_id).is_some();
-                    let display_width = self.width;
-                    let display_height = self.height;
-                    self.record_trace_fields("scanout_3d_flush", |fields| {
-                        let _ = write!(
-                            fields,
-                            ",\"resource_id\":{resource_id},\"resource_width\":{},\"resource_height\":{},\"display_width\":{},\"display_height\":{},\"local_backing\":{local_backing},\"count\":{flush_count}",
-                            info.map_or(0, |info| info.width),
-                            info.map_or(0, |info| info.height),
-                            display_width,
-                            display_height
-                        );
-                    });
-                }
                 let info = self.three_d.scanout_3d_info(resource_id);
                 let backing = self.three_d.local_3d_backing.get(&resource_id).cloned();
                 if let Some((info, backing)) = info.zip(backing) {
-                    let took = Duration::ZERO;
-                    let source = FlushSource::Guest {
-                        info,
-                        backing,
-                        took,
-                    };
+                    let source = FlushSource::Guest { info, backing };
                     self.start_flush(resource_id, source, rect, mem);
-                    return Ok(());
-                }
-                if self.scanout_3d_deferred {
-                    // Decouple the GL readback from the guest's flush: arm a
-                    // pending readback and respond OK now; the per-exit drain
-                    // services it after the vCPU has resumed at least once.
+                } else {
                     self.defer_3d_scanout(resource_id, rect);
-                    return Ok(());
-                }
-                let Some(rect) = self.readback_damage(rect) else {
-                    return Ok(());
-                };
-                match self.try_3d_scanout_readback(resource_id, rect, false) {
-                    ScanoutReadbackOutcome::Done => {}
-                    ScanoutReadbackOutcome::NoFrame => {
-                        return Ok(());
-                    }
-                    ScanoutReadbackOutcome::NotDue => {
-                        self.scanout_readback_throttled_count =
-                            self.scanout_readback_throttled_count.saturating_add(1);
-                        let throttled = self.scanout_readback_throttled_count;
-                        let width = self.width;
-                        let height = self.height;
-                        self.record_trace_fields("scanout_readback_throttled", |fields| {
-                            let _ = write!(
-                                fields,
-                                ",\"resource_id\":{resource_id},\"width\":{width},\"height\":{height},\"count\":{throttled}"
-                            );
-                        });
-                    }
                 }
             }
         } else if let Some(blob) = self
@@ -430,41 +377,10 @@ impl VirtioGpu {
                 self.composite_blob_scanout(mem, rect);
                 self.publish_scanout_fb_damage(rect);
             }
-            return Ok(());
-        } else {
-            // Not on screen: a flush after the guest flipped away. The bound
-            // buffer may not be drawn yet; its own flush publishes it.
-            return Ok(());
         }
-        self.publish_scanout_fb();
+        // Else not on screen: a flush after the guest flipped away. The bound
+        // buffer may not be drawn yet; its own flush publishes it.
         Ok(())
-    }
-
-    pub(super) fn record_guest_backing_flush(
-        &mut self,
-        resource_id: u32,
-        damage: Rect,
-        took: Duration,
-    ) {
-        let duration_ns = took.as_nanos().min(u128::from(u64::MAX)) as u64;
-        self.scanout_readback_attempt_count = self.scanout_readback_attempt_count.saturating_add(1);
-        self.scanout_readback_nanoseconds = self
-            .scanout_readback_nanoseconds
-            .saturating_add(duration_ns);
-        let (width, height) = (damage.width, damage.height);
-        if width == 0 {
-            return;
-        }
-        self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
-        let bytes = u64::from(width) * u64::from(height) * 4;
-        self.scanout_readback_bytes = self.scanout_readback_bytes.saturating_add(bytes);
-        let count = self.scanout_readback_count;
-        self.record_trace_fields("scanout_guest_backing", |fields| {
-            let _ = write!(
-                fields,
-                ",\"resource_id\":{resource_id},\"width\":{width},\"height\":{height},\"bytes\":{bytes},\"duration_ns\":{duration_ns},\"count\":{count}"
-            );
-        });
     }
 
     pub(crate) fn composite_blob_scanout(&mut self, mem: &dyn GuestMemoryMut, rect: Rect) {

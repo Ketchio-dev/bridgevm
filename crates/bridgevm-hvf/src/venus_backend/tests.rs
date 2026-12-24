@@ -1,5 +1,5 @@
 use super::*;
-use crate::virtio_gpu_3d::{CapsetInfo, Create3dArgs, VirtioGpu3dBackend};
+use crate::virtio_gpu_3d::{CapsetInfo, Create3dArgs, ScanoutSource, VirtioGpu3dBackend};
 use std::time::{Duration, Instant};
 
 /// Capset (max_version, max_size) as a renderer reports it.
@@ -221,7 +221,7 @@ fn a_virgl_fence_after_a_poll_covers_the_submitted_drawing() {
             assert!(backend.submit_3d(ctx, &bytes(&clear(green))).is_ok());
             backend.poll_fences();
             assert!(backend.create_fence(ctx, 0, fence));
-            assert!(backend.scanout_read(resource, SIZE, SIZE, &mut frame));
+            assert!(backend.scanout_read(resource, ScanoutSource::origin(SIZE, SIZE), &mut frame));
             let want: [u8; 3] = if green { [0, 255, 0] } else { [0, 0, 255] };
             assert!(
                 frame.chunks_exact(4).all(|bgrx| bgrx[..3] == want),
@@ -247,7 +247,6 @@ fn a_virgl_fence_after_a_poll_covers_the_submitted_drawing() {
 #[test]
 #[ignore = "needs a Mac GPU and the pinned 3D host stack; run with --ignored"]
 fn virgl_reads_the_selected_scanout_box() {
-    use crate::virtio_gpu_3d::ScanoutSource;
     let mut backend = VenusBackend::new().unwrap();
     for flags in [0, 1] {
         // Without and with VIRGL_RESOURCE_Y_0_TOP.
@@ -299,7 +298,7 @@ fn virgl_reads_the_selected_scanout_box() {
             );
         }
         let mut full = vec![0; input.len()];
-        assert!(backend.scanout_read(resource, 20, 19, &mut full));
+        assert!(backend.scanout_read(resource, ScanoutSource::origin(20, 19), &mut full));
         for (x, y, width, height) in [
             (2, 1, 16, 16),
             (3, 4, 9, 12),
@@ -314,7 +313,7 @@ fn virgl_reads_the_selected_scanout_box() {
             };
             let len = (width * height * 4) as usize;
             let mut packed = vec![0xdd; len + 64];
-            assert!(backend.scanout_read_box(resource, source, &mut packed[..len]));
+            assert!(backend.scanout_read(resource, source, &mut packed[..len]));
             assert_eq!(&packed[len..], &[0xdd; 64]);
             for row in 0..height {
                 for col in 0..width {

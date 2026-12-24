@@ -50,7 +50,6 @@ use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::virtio_gpu_3d::{Create3dArgs, LocalCopy};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 /// One TRANSFER_TO_HOST_2D, RESOURCE_FLUSH or local SUBMIT_3D whose pixels are
 /// copied after the kicking vCPU (or the 3D device's queue thread) drops the
@@ -106,7 +105,6 @@ pub(crate) enum FlushSource {
     Guest {
         info: Create3dArgs,
         backing: Arc<Vec<BackingEntry>>,
-        took: Duration,
     },
 }
 
@@ -185,18 +183,11 @@ impl GpuCopy {
                     FlushSource::Resource(resource) => composite_resource_to_scanout(
                         scanout, width, height, resource, *view, self.rect,
                     ),
-                    FlushSource::Guest {
-                        info,
-                        backing,
-                        took,
-                    } => {
-                        let started = Instant::now();
+                    FlushSource::Guest { info, backing } => {
                         let view = view.unwrap_or(full_rect(info.width, info.height));
-                        let damage = composite_local_3d_to_scanout(
+                        composite_local_3d_to_scanout(
                             mem, backing, *info, scanout, width, height, view, self.rect,
-                        );
-                        *took = started.elapsed();
-                        damage
+                        )
                     }
                 };
                 if let Some(damage) = damage {
@@ -286,13 +277,8 @@ impl VirtioGpu {
             } => {
                 self.scanout = scanout;
                 self.fb_sink = fb_sink;
-                match source {
-                    FlushSource::Resource(resource) => {
-                        self.resources.insert(resource_id, resource);
-                    }
-                    FlushSource::Guest { took, .. } => {
-                        self.record_guest_backing_flush(resource_id, rect, took);
-                    }
+                if let FlushSource::Resource(resource) = source {
+                    self.resources.insert(resource_id, resource);
                 }
             }
             CopyWork::BlobFlush { fb_sink, .. } => {

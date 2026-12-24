@@ -1,7 +1,7 @@
 //! The test-only mock renderer backend and mock shm map port.
 
 use super::backend::*;
-use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
+use super::{ScanoutRead, ScanoutSource};
 
 pub(crate) fn mock_submit_3d(
     backend: &mut std::sync::Arc<std::sync::Mutex<MockBackend>>,
@@ -45,13 +45,14 @@ pub struct MockBackend {
     pub fence_after_queue_polls: u64,
     pub reject_fence_ring: Option<u8>,
     pub reject_legacy_3d: bool,
-    /// Serve `scanout_present_start`, i.e. behave like a backend with a real
-    /// renderer worker. Off by default so existing tests keep the inline path.
-    pub async_present: bool,
-    /// Withhold async completions until cleared, modelling a worker that has
-    /// not finished yet.
-    pub async_present_stall: bool,
-    pub async_present_starts: Vec<(u32, u32, u32)>,
+    /// Withhold answers until [`Self::finish_scanout_reads`], as a renderer
+    /// thread that is still working does.
+    pub stall_scanout_reads: bool,
+    #[allow(clippy::type_complexity)]
+    stalled_scanout_read: Option<(
+        std::sync::mpsc::SyncSender<(bool, Vec<u8>)>,
+        (bool, Vec<u8>),
+    )>,
 }
 
 #[cfg(test)]
@@ -75,6 +76,13 @@ impl MockBackend {
             }),
             capset,
             ..Self::default()
+        }
+    }
+
+    pub fn finish_scanout_reads(&mut self) {
+        self.stall_scanout_reads = false;
+        if let Some((send, answer)) = self.stalled_scanout_read.take() {
+            let _ = send.send(answer);
         }
     }
 }
@@ -192,12 +200,7 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         self.lock().unwrap().unmapped.push(resource_id);
     }
 
-    fn scanout_read_box(
-        &mut self,
-        resource_id: u32,
-        source: ScanoutSource,
-        out: &mut [u8],
-    ) -> bool {
+    fn scanout_read(&mut self, resource_id: u32, source: ScanoutSource, out: &mut [u8]) -> bool {
         let ScanoutSource {
             x,
             y,
@@ -234,47 +237,20 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         true
     }
 
-    fn scanout_present_start(
+    fn scanout_read_start(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        readback: Option<Vec<u8>>,
-    ) -> Option<ScanoutPresentPending> {
-        if !self.lock().unwrap().async_present {
-            return None;
+        mut pixels: Vec<u8>,
+    ) -> ScanoutRead {
+        let ok = self.scanout_read(resource_id, source, &mut pixels);
+        let mut inner = self.lock().unwrap();
+        if inner.stall_scanout_reads {
+            let (send, answer) = std::sync::mpsc::sync_channel(1);
+            inner.stalled_scanout_read = Some((send, (ok, pixels)));
+            return ScanoutRead::new(answer);
         }
-        self.lock()
-            .unwrap()
-            .async_present_starts
-            .push((resource_id, source.width, source.height));
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        {
-            let mut readback = readback;
-            let readback_ok = readback
-                .as_mut()
-                .map(|out| self.scanout_read_box(resource_id, source, out.as_mut_slice()));
-            let _ = sender.send((
-                ScanoutPresentResult {
-                    readback_ok,
-                    readback_duration_ns: 0,
-                },
-                readback,
-            ));
-        }
-        Some(ScanoutPresentPending::new(receiver))
-    }
-
-    fn scanout_present_poll(
-        &mut self,
-        pending: &mut ScanoutPresentPending,
-        block: bool,
-    ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        // Withhold the completed result, not the send: dropping the sender
-        // would make it impossible to observe completion after clearing the stall.
-        if !block && self.lock().unwrap().async_present_stall {
-            return None;
-        }
-        pending.collect(block)
+        ScanoutRead::done(ok, pixels)
     }
 
     fn destroy_resource(&mut self, resource_id: u32) {
