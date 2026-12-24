@@ -60,6 +60,8 @@ final class HvfAppWindowsController {
     var onKeyWindow: (@MainActor () -> Void)?
     /// The desktop of the screen the mode is on as it is now, read when the Mac screens change (set by the glue).
     var screenDesktop: (@MainActor () -> HvfAppWindowsDesktop?)?
+    /// For a point on a Mac display other than the mode's, what makes that display the mode's (set by the glue).
+    var otherDisplay: (@MainActor (CGPoint) -> (@MainActor () -> Void)?)?
     private weak var session: HvfEngineSession?
     private let factory: any HvfAppWindowFactory
     private(set) var desktop: HvfAppWindowsDesktop
@@ -75,6 +77,12 @@ final class HvfAppWindowsController {
     /// in front, such as an app's main window after its splash screen), and Windows' foreground window is made key.
     private var applying = false
     private var appKitPickedKey = false
+    /// The app window last key on the Mac, and whether Windows put another in front while the user was in another Mac
+    /// app (a started app's first window). AppKit makes the old one key as the user comes back; told to Windows, that
+    /// put the new app behind it.
+    private var macKey: String?
+    private var missedFront = false
+    private var restoredKey = false
     /// The last list showed no window at all (none open, minimized or popped up).
     private(set) var isEmpty = false
     /// The last list showed a shell flyout or a notification (a popup without an owner): Start's bottom row is where
@@ -96,6 +104,7 @@ final class HvfAppWindowsController {
     private var bootObservation: AnyCancellable?
     private var screenObservation: AnyCancellable?
     private var resignObservation: AnyCancellable?
+    private var returnObservation: AnyCancellable?
     #if canImport(AppKit)
     /// The hidden VM window's notices, on screen while one shows.
     private(set) var notices: HvfAppWindowsNoticePanel?
@@ -157,9 +166,20 @@ final class HvfAppWindowsController {
         resignObservation = NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink {
             [weak self] _ in MainActor.assumeIsolated { self?.closeFlyout() }
         }
+        // On the next turn: AppKit has chosen its key window by then.
+        returnObservation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.cameBack() } }
         #endif
         requestList()
         return true
+    }
+
+    /// The user is back from another Mac app: if AppKit made the old app window key again, the one Windows put in front
+    /// meanwhile becomes key instead. A click on another window still reaches Windows, which brings that one forward.
+    private func cameBack() {
+        if missedFront, restoredKey, let foreground, macWindows[foreground]?.activate() == true { macKey = foreground }
+        missedFront = false
+        restoredKey = false
     }
 
     /// The user went to another Mac app: Windows cannot tell, and an open Start stayed on the Mac's screen. The front
@@ -196,6 +216,10 @@ final class HvfAppWindowsController {
         bootObservation = nil
         screenObservation = nil
         resignObservation = nil
+        returnObservation = nil
+        macKey = nil
+        missedFront = false
+        restoredKey = false
         pending = nil
         listAgain = false
         relist?.cancel()
@@ -309,9 +333,15 @@ final class HvfAppWindowsController {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
         if action == .becameKey {
             onKeyWindow?()
+            let restored = id == macKey || macKey.flatMap { macWindows[$0] } == nil
+            macKey = id
             if applying { appKitPickedKey = true; return }
+            if missedFront, restored { restoredKey = true; return } // cameBack
+            missedFront = false
         }
+        if case let .dragged(point) = action { offerDisplay(at: point); return }
         if case let .moved(mac) = action {
+            offerDisplay(at: CGPoint(x: mac.midX, y: mac.midY))
             // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins,
             // even one back where Windows last listed it (a move there and back). Not a window Windows minimized.
             guard !window.minimized else { return }
@@ -325,6 +355,21 @@ final class HvfAppWindowsController {
         guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
         let focus = action == .becameKey
         session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
+    }
+
+    /// The user took a window to another Mac display: the notice panel says why it comes back and offers to move
+    /// App Windows there.
+    private func offerDisplay(at point: CGPoint) {
+        #if canImport(AppKit)
+        let use = otherDisplay?(point)
+        notices?.offer.move = use.map { use in
+            { [weak self] in
+                self?.notices?.offer.move = nil
+                use()
+                if let self, let next = self.screenDesktop?() { self.useDesktop(next) }
+            }
+        }
+        #endif
     }
 
     /// Virtual Machine › Show/Hide Windows Taskbar: Windows shows its taskbar, which then is listed (its `bar=1` row)
@@ -391,7 +436,10 @@ final class HvfAppWindowsController {
         let activated = front.map { $0 != foreground || made.contains($0) || appKitPickedKey } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
         let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true
-        if madeKey { onKeyWindow?() }
+        if madeKey { onKeyWindow?(); macKey = front }
+        if activated || front == nil {
+            missedFront = front != nil && !madeKey && !HvfAppWindowsNoticePanel.appIsActive()
+        }
         foreground = front
         // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
         // was made again in its place (it opens in front) or made key. Child windows stay above their owners; an open
@@ -464,7 +512,8 @@ extension HvfDisplayWindowState {
         guard let makeFactory = HvfAppWindowsController.makeFactory,
               let entered = window?.screen ?? NSScreen.main else { return nil }
         // The screen the mode entered on as it is now, or the main one once that is gone.
-        let number = NSDeviceDescriptionKey("NSScreenNumber"), display = entered.deviceDescription[number] as? NSNumber
+        let number = NSDeviceDescriptionKey("NSScreenNumber")
+        var display = entered.deviceDescription[number] as? NSNumber
         let screenDesktop = { @MainActor [weak session] () -> HvfAppWindowsDesktop? in
             let same = NSScreen.screens.first { display != nil && $0.deviceDescription[number] as? NSNumber == display }
             guard let session, let screen = same ?? NSScreen.main else { return nil }
@@ -479,6 +528,11 @@ extension HvfDisplayWindowState {
             else { self?.hideForAppWindows() }
         }
         controller.screenDesktop = screenDesktop
+        controller.otherDisplay = { point in
+            guard let other = NSScreen.screens.first(where: { $0.frame.contains(point) })?.deviceDescription[number]
+                    as? NSNumber, other != display else { return nil }
+            return { display = other }
+        }
         controller.showTaskbar(HvfDisplayWindowPlacement(config: session.config).taskbar)
         controller.onNotice = { [weak self] in self?.tell($0) }
         controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }

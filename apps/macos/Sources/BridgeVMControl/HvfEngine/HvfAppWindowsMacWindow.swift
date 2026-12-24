@@ -57,11 +57,22 @@ private final class HvfAppBorderlessWindow: NSWindow {
     /// the window is resizable only for Window › Move & Resize and other Mac tiling (allowResize): the press goes to
     /// the view, and on to Windows.
     override func sendEvent(_ event: NSEvent) {
-        guard event.type == .leftMouseDown, resizes else { return super.sendEvent(event) }
+        if event.type == .leftMouseDown { pressFrame = frame }
+        guard event.type == .leftMouseDown, resizes else {
+            super.sendEvent(event)
+            // Moved, not resized, since the press: Windows followed a drag of its title bar.
+            if event.type == .leftMouseUp, frame.origin != pressFrame.origin, frame.size == pressFrame.size {
+                onDragged?(convertPoint(toScreen: event.locationInWindow))
+            }
+            return
+        }
         styleMask.remove(.resizable)
         super.sendEvent(event)
         if resizes { styleMask.insert(.resizable) } // a list read during the press may have said otherwise
     }
+
+    private var pressFrame = NSRect.zero
+    var onDragged: ((NSPoint) -> Void)?
 
     /// Resizable on the Mac (allowResize), but for the press `sendEvent` hands to the view.
     var resizes = false {
@@ -138,6 +149,10 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         let cycle: NSWindow.CollectionBehavior = guest.popup ? .ignoresCycle : .participatesInCycle
         window.collectionBehavior = [.managed, cycle, .fullScreenNone]
         window.delegate = self
+        (window as? HvfAppBorderlessWindow)?.onDragged = { [weak self] in self?.act(.dragged($0)) }
+        // Minimized before App Windows opened: there is no picture of it, and its view showed the desktop's corner in
+        // the Dock.
+        if guest.minimized { window.miniwindowImage = NSApp.applicationIconImage }
         if let view {
             window.contentView = view
             window.initialFirstResponder = view
@@ -199,6 +214,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             return // Windows' parked placeholder is no frame to show
         }
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
+        window.miniwindowImage = nil // its own picture from now on
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
         windowsFrame = frame
