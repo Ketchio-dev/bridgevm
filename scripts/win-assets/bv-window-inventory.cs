@@ -531,4 +531,124 @@ namespace BridgeVM {
             return WithOtherDesktop(WithNotifications(rows, ReadShellWindows(names)), ReadOtherDesktop());
         }
     }
+
+    // The icon of the app a window belongs to, for its tile in the Mac's Dock (WINICON).
+    public static class WindowIcon {
+        public const int Side = 128;
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PropertyKey { public Guid Format; public int Id; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PropertyValue { public ushort Type, A, B, C; public IntPtr Value, More; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Size { public int Width, Height; }
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPropertyStore {
+            [PreserveSig] int GetCount(out uint count);
+            [PreserveSig] int GetAt(uint index, out PropertyKey key);
+            [PreserveSig] int GetValue(ref PropertyKey key, out PropertyValue value);
+        }
+        [ComImport, Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemImageFactory { [PreserveSig] int GetImage(Size size, int flags, out IntPtr bitmap); }
+        [DllImport("shell32.dll")]
+        private static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHCreateItemFromParsingName(string name, IntPtr context, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory item);
+        [DllImport("ole32.dll")]
+        private static extern int PropVariantClear(ref PropertyValue value);
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageNameW(IntPtr process, uint flags, StringBuilder name, ref int size);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetApplicationUserModelId(IntPtr process, ref int length, StringBuilder id);
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+        [DllImport("gdi32.dll")]
+        private static extern int GetDIBits(IntPtr dc, IntPtr bitmap, uint start, uint lines, byte[] bits, int[] header, uint usage);
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr handle);
+
+        // Side x Side pixels, BGRA with premultiplied alpha, rows down, deflated; null without one. Asked on a thread
+        // of its own: the shell wants an STA, and a slow icon must not hold the agent's input for long.
+        public static byte[] Read(long hwnd) {
+            byte[] pixels = null;
+            var thread = new System.Threading.Thread(delegate() {
+                try {
+                    foreach (string name in Names(new IntPtr(hwnd))) {
+                        byte[] found = Pixels(name);
+                        if (found != null) { pixels = found; return; }
+                    }
+                } catch (Exception) { }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            return thread.Join(1000) && pixels != null ? Pack(pixels) : null;
+        }
+
+        public static byte[] Pack(byte[] pixels) {
+            var packed = new System.IO.MemoryStream();
+            using (var deflate = new System.IO.Compression.DeflateStream(packed, System.IO.Compression.CompressionMode.Compress))
+                deflate.Write(pixels, 0, pixels.Length);
+            return packed.ToArray();
+        }
+
+        // What the shell may know the app by: its window's application ID (a Store app's window is
+        // ApplicationFrameHost's), its package's, its program.
+        private static List<string> Names(IntPtr hwnd) {
+            var names = new List<string>();
+            Guid iid = typeof(IPropertyStore).GUID;
+            IPropertyStore store;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) == 0) {
+                var key = new PropertyKey { Format = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), Id = 5 }; // AppUserModel.ID
+                PropertyValue value;
+                if (store.GetValue(ref key, out value) == 0) {
+                    if (value.Type == 31) names.Add("shell:AppsFolder\\" + Marshal.PtrToStringUni(value.Value)); // VT_LPWSTR
+                    PropVariantClear(ref value);
+                }
+                Marshal.ReleaseComObject(store);
+            }
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            IntPtr process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+            if (process == IntPtr.Zero) return names;
+            try {
+                var text = new StringBuilder(1024);
+                int length = text.Capacity;
+                if (GetApplicationUserModelId(process, ref length, text) == 0) names.Add("shell:AppsFolder\\" + text);
+                text = new StringBuilder(1024);
+                length = text.Capacity;
+                if (QueryFullProcessImageNameW(process, 0, text, ref length)) names.Add(text.ToString());
+            } finally { CloseHandle(process); }
+            return names;
+        }
+
+        private static byte[] Pixels(string name) {
+            Guid iid = typeof(IShellItemImageFactory).GUID;
+            IShellItemImageFactory item;
+            if (SHCreateItemFromParsingName(name, IntPtr.Zero, ref iid, out item) != 0) return null;
+            IntPtr bitmap = IntPtr.Zero, dc = IntPtr.Zero;
+            try {
+                if (item.GetImage(new Size { Width = Side, Height = Side }, 4, out bitmap) != 0) return null; // SIIGBF_ICONONLY
+                dc = GetDC(IntPtr.Zero);
+                var header = new int[266]; // a BITMAPINFOHEADER and room for a colour table
+                header[0] = 40;
+                if (GetDIBits(dc, bitmap, 0, 0, null, header, 0) == 0 || header[1] != Side || Math.Abs(header[2]) != Side) return null;
+                header = new int[266];
+                header[0] = 40; header[1] = Side; header[2] = -Side; header[3] = 1 | 32 << 16; // rows down, 32 bits
+                var pixels = new byte[Side * Side * 4];
+                return GetDIBits(dc, bitmap, 0, Side, pixels, header, 0) == Side ? pixels : null;
+            } finally {
+                if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc);
+                if (bitmap != IntPtr.Zero) DeleteObject(bitmap);
+                Marshal.ReleaseComObject(item);
+            }
+        }
+    }
 }

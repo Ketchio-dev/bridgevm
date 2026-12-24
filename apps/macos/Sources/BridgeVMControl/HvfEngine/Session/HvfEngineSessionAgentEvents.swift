@@ -16,6 +16,7 @@ extension HvfEngineSession {
         // library, its menus) dozens of times a second and pushed Guest Tools' messages out of the feed.
         if appWindows?.isActive == true, case let .unknown(line) = event, GuestWindowWire.isTraffic(line) { return }
         if case let .unknown(line) = event, line.hasPrefix(Self.pointerPrefix) { return }
+        if case let .commandOutput(label, _) = event, label.hasPrefix(HvfAppWindows.iconVerb) { return } // a picture
         events.append(HvfGuestLinks.feedEvent(event))
         if events.count > 500 { events.removeFirst(events.count - 500) }
     }
@@ -132,6 +133,7 @@ extension HvfEngineSession {
         case let .unknown(line) where line.hasPrefix("BVPRINT "):
             printLineReported(line)
         case let .commandOutput(label, body):
+            appWindows?.iconReported(body, label: label)
             displayDriverReported(body)
             guestLinksSetupReported(body, label: label)
             guestFilesSetupReported(body, label: label)

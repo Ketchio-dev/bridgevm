@@ -199,7 +199,7 @@ pub(super) mod tests {
         for v in [
             "CLIPGET", "CLIPSET", "LS", "LSR", "GET", "PUT", "PUTBEG", "PUTCHUNK", "PUTEND", "DEL",
             "PING", "WINLIST", "WINBOUNDS", "WINFOCUS", "WINCLOSE", "DISPLAYMODE", "DISPLAYSCALE",
-            "CARET", "STARTAPPS", "STARTAPP", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH",
+            "CARET", "STARTAPPS", "STARTAPP", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH", "WINICON",
         ] {
             assert!(is_raw_verb(v), "{v} should be raw");
         }

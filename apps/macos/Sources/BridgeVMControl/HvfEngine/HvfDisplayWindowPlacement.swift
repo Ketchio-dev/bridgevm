@@ -22,8 +22,11 @@ final class HvfDisplayWindowPlacement {
     private var closed = false
 
     init(config: HvfEngineConfig) {
-        frameName = config.libraryContext.map { Self.frameName(slug: $0.config.slug) } ?? "BridgeVM display experimental"
+        frameName = config.libraryContext.map { Self.frameName(slug: $0.config.slug) } ?? Self.experimentalName
     }
+
+    /// Tests set their own: the defaults are shared by every test process on the Mac.
+    static var experimentalName = "BridgeVM display experimental"
 
     nonisolated static func frameName(slug: String) -> String { "BridgeVM display vm " + slug }
 
