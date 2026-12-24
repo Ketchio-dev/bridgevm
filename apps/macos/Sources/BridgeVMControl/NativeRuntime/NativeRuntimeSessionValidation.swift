@@ -15,6 +15,9 @@ extension NativeRuntimeCodec {
             guard ["exit", "uncaughtSignal", "unknown"].contains(exit.reason) else { throw NativeRuntimeError.invalidMessage }
         }
         try validateGraphicsMode(session)
+        if session.audioOutputStartup != nil && !session.canReportAudioStartup {
+            throw NativeRuntimeError.invalidMessage
+        }
         switch session.ownership {
         case .owned:
             guard session.ownedProcess != nil else { throw NativeRuntimeError.invalidMessage }

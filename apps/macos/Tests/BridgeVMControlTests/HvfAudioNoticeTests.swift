@@ -1,9 +1,109 @@
+import Foundation
 import XCTest
 @testable import BridgeVMControl
 
 /// The VMM's audio failure lines (as printed to the run's log) reach the user as one sentence.
 @MainActor
 final class HvfAudioNoticeTests: XCTestCase {
+    func testAudioStartupTracksOnlyTheCurrentOwnedHelperAndItsHostRecords() throws {
+        let f = try HvfOwnedRuntimeControllerTests.Fixture(inputFile: true); defer { f.clean() }
+        let session = f.base.session()
+        session.sleepPrevention = ControlAppPower(api: ControlSystemPowerAssertion(), enabled: false)
+        session.connectionState = .booting
+        let library = LibraryModel(rootURL: f.base.root, migrateLegacy: false, initialScan: .init(configs: [], issues: []),
+            runtimeSessionFactory: { _ in session }, startsModelsAutomatically: false)
+        let vm = VMConfig(id: "vm", name: "vm", displayName: "VM", backendKind: "hvf-engine",
+            bundlePath: f.base.root.path, runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "",
+            sshUser: "", leasesPath: "", guestName: "", displayWidth: 1280, displayHeight: 800)
+        XCTAssertTrue(library.hvfRuntimeSessions.session(for: vm, libraryRoot: f.base.root) === session)
+        let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
+            requestID: UUID().uuidString, library: .init(canonicalPath: f.base.root.path, device: 1, inode: 2, uid: 3),
+            vmID: vm.slug, savedConfiguration: .init(state: .missing, digest: nil))
+        func startup() throws -> String? {
+            let status = try NativeRuntimeAppObservation.response(request, library: request.library,
+                appInstanceID: UUID().uuidString, retainedModel: library)
+            let bytes = try NativeRuntimeCodec.encode(status)
+            let decoded = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: bytes, limit: 8192)
+            try NativeRuntimeCodec.validate(decoded, for: request)
+            XCTAssertEqual(decoded, status)
+            XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("private diagnostic"))
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+            let entry = try XCTUnwrap((json["sessions"] as? [[String: Any]])?.first)
+            return entry["audioOutputStartup"] as? String
+        }
+        session.process = f.process
+        session.ownedProcessIdentity = f.controller.identity
+        session.ownedController = f.controller
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        f.controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        XCTAssertEqual(try startup(), "not-requested")
+
+        var launch = session.config; launch.audioEnabled = true // the editable session still says false
+        let controller = HvfOwnedRunController(identity: f.controller.identity, config: launch, process: f.process,
+            manifestSHA256: String(repeating: "a", count: 64), channel: f.channel,
+            guestShutdown: HvfOwnedGuestShutdown(path: launch.ctlFilePath))
+        session.ownedController = controller
+        controller.receive(.message(try f.event("ready", sequence: 1)))
+        XCTAssertNil(try startup(), "The runner has not started a helper yet")
+        controller.receive(.message(try f.event("helper-started", sequence: 2)))
+        XCTAssertEqual(try startup(), "requested")
+        let enabled = "HDA CoreAudio output: s16le 48000 Hz stereo, enabled"
+        let off = "HDA CoreAudio output: off for this run, private diagnostic"
+        let log = HvfSessionRunLog()
+        func read(_ lines: String...) {
+            for event in log.events(in: lines) { session.handle(event) }
+        }
+        read("BVAGENT CMD fixture exit=0", enabled)
+        read(off, "BVAGENT END fixture", "| " + enabled, "| " + off, enabled + " extra")
+        let file = launch.runLogURL
+        try Data((enabled + "\r\n").utf8).write(to: file)
+        XCTAssertEqual(try startup(), "requested", "Status must not read the log itself")
+        for event in log.events(in: log.readLines(from: file)) { session.handle(event) }
+        XCTAssertEqual(try startup(), "started")
+        read(HvfAudioNotice.outputNotOpenPrefix, "PSCI SYSTEM_RESET: reboot 1/3")
+        XCTAssertEqual(try startup(), "started", "Moving devices is not startup")
+        controller.receive(.message(try f.event("helper-reaped", sequence: 3)))
+        XCTAssertNil(try startup())
+        controller.receive(.message(try f.decoded("childStarted", sequence: 4,
+            "\"child\":{\"generation\":1,\"pid\":1236,\"role\":\"helper\"}")))
+        XCTAssertNil(try startup(), "The log has not caught up to the replacement helper")
+        read(HvfGuestResetRecord.processRecreation)
+        XCTAssertEqual(try startup(), "requested")
+        read(off)
+        XCTAssertEqual(try startup(), "failed")
+        session.guiStartOperation = HvfGUIStartOperation(configuration: launch)
+        XCTAssertNil(try startup())
+        session.guiStartOperation = nil
+        session.ownedProcessIdentity = .init(token: UUID(), processID: f.process.processIdentifier)
+        XCTAssertNil(try startup(), "A retained controller for a different run is not evidence")
+        session.ownedProcessIdentity = nil
+        session.attachedToExistingProcess = true
+        XCTAssertNil(try startup())
+        session.attachedToExistingProcess = false
+        session.ownedProcessIdentity = controller.identity
+        XCTAssertEqual(try startup(), "failed")
+        try f.gate.fileHandleForWriting.close()
+        f.process.waitUntilExit()
+        XCTAssertNil(try startup(), "An exited runner can still have a retained controller")
+    }
+
+    func testAudioStartupRequiresAnActiveOwnerAndOlderReportsOmitIt() throws {
+        let process = NativeRuntimeProcessObservation(token: UUID().uuidString, processID: 42)
+        let saved = NativeRuntimeSavedConfiguration(state: .missing, digest: nil)
+        var attached = NativeRuntimeSessionObservation(ownership: .attachedObservation, connectionState: "connected",
+            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: nil)
+        let old = try NativeRuntimeCodec.encode(attached)
+        XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("audioOutputStartup"))
+        XCTAssertNil(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: old, limit: 8192).audioOutputStartup)
+        attached.audioOutputStartup = .started
+        XCTAssertThrowsError(try NativeRuntimeCodec.validate(attached, saved: saved))
+        var exited = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
+            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: process,
+            lastOwnedExit: .init(process: process, reason: "exit", status: 0), graphicsMode: nil)
+        exited.audioOutputStartup = .requested
+        XCTAssertThrowsError(try NativeRuntimeCodec.validate(exited, saved: saved))
+    }
+
     func testTheVMMsAudioFailureLinesBecomeANotice() throws {
         let f = try HvfOwnedRuntimeControllerTests.Fixture()
         defer { f.clean() }

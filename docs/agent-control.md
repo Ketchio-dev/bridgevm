@@ -76,6 +76,12 @@ number (`reason: "uncaughtSignal"`) in `status`. If the reason is `unknown`, don
 interpret the number. The runner can exit while teardown is still in progress.
 Even exit code 0 does not prove Windows shut down cleanly or that it's safe to restart.
 
+For an active app-owned session, check `audioOutputStartup` in `bridgevm_status`.
+`requested` means no startup result has been observed. `started` and `failed`
+describe host output startup, not whether you can hear sound now. If output
+wasn't requested the value is `not-requested`. Missing means unknown. This
+doesn't report microphone access or identify a Mac audio device.
+
 ## Enable just the actions you need
 
 Use a disposable VM and a client you trust. Every additional group requires at
