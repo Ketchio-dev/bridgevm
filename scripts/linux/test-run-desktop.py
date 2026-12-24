@@ -317,6 +317,64 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         (self.root / "done").touch()
         self.assertEqual(child.wait(timeout=5), 0)
 
+    def test_stdio_text_queues_one_bounded_ascii_line_and_counts_it(self):
+        child = self.with_frame(args=("--allow-input",))
+        run, = self.root.glob("linux.*")
+        control = run / "input.ctl"
+
+        def text(value, **extra):
+            return self.reply(child, json.dumps(dict(command="text", text=value, **extra)).encode())
+
+        for bad in ("", "a" * 33, "ls\n", "\t", "\x1b", "\x7f", "caf\u00e9", "\u3131", "\uff21", None, 7, True, ["ls"], {}):
+            self.assertEqual(text(bad), {"ok": False, "error": "invalid-request"}, bad)
+        self.assertFalse(text("ls", key="enter")["ok"])
+        self.assertFalse(self.reply(child, b'{"command":"text"}')["ok"])
+        self.assertFalse(self.reply(child, b'{"command":"key","text":"ls"}')["ok"])
+        self.assertEqual(control.read_bytes(), b"")
+        printable = "".join(map(chr, range(0x20, 0x7f)))
+        chunks = [printable[i:i + 32] for i in range(0, 95, 32)] + ["RESET", " a,b*2 "]
+        for chunk in chunks:
+            self.assertEqual(text(chunk), {"ok": True, "queued": True, "charactersQueued": len(chunk)})
+        lines = control.read_bytes().splitlines()
+        # Hex keeps commas, spaces and command names from being parsed as probe syntax.
+        self.assertTrue(all(line.startswith(b"KEY text-hex:") for line in lines))
+        self.assertEqual([bytes.fromhex(line[13:].decode()).decode() for line in lines], chunks)
+        (self.root / "done").touch()
+        self.assertEqual(child.wait(timeout=5), 0)
+
+    def test_text_needs_input_permission_and_is_never_replayed(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_click=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+
+            def send(command, **args):
+                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
+
+            def shot():
+                return console.exchange(child, dict(command="screenshot"))["frameId"]
+
+            frame = shot()
+            self.assertEqual(send("text", text="ls")["error"], "invalid-request")
+            self.assertTrue(send("click", frameId=frame, x=0, y=0)["queued"])  # A disabled action keeps the target.
+            console.allow_input = True
+            self.assertEqual(console.exchange(child, dict(command="text", text="ls"))["error"], "stale-session")
+            frame = shot()
+            self.assertEqual(send("text", text="ls")["charactersQueued"], 2)
+            self.assertEqual(send("click", frameId=frame, x=0, y=0)["error"], "stale-frame")
+            written = b"POINTER click:8192x16384\nKEY text-hex:6c73\n"
+            gone = dict(command="text", sessionId=console.session, text="ls")  # The client left before the write.
+            self.assertEqual(console.exchange(child, gone, can_reply=lambda: False)["error"], "control-unavailable")
+            self.assertEqual(control.read_bytes(), written)
+            with patch("os.write", return_value=3) as write:
+                for _ in range(2):
+                    self.assertEqual(send("text", text="ls"), {"ok": False, "error": "unconfirmed"})
+                write.assert_called_once()
+            self.assertEqual(control.read_bytes(), written)
+
     def test_stdio_short_tap_write_is_not_replayed_or_joined_to_another_command(self):
         with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
             from desktop_stdio import Console

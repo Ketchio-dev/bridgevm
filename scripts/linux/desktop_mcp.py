@@ -31,12 +31,14 @@ STATUS = "bridgevm_linux_status"
 SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
 KEY = "bridgevm_linux_key"
+TEXT = "bridgevm_linux_text"
 CLICK = "bridgevm_linux_click"
 RESIZE = "bridgevm_linux_resize"
 SCROLL = "bridgevm_linux_scroll"
 DIRECTIONS = ("up", "down")
 MODES = ("1280x800", "1440x900", "1600x900", "1920x1080")
 TAPS = ("enter", "esc", "space", "tab", "left", "right", "up", "down")
+MAX_TEXT = 32
 
 
 def tools(allow):
@@ -62,6 +64,13 @@ def tools(allow):
                                    "--allow-input on the launcher too. Can confirm dialogs. Check the target and "
                                    "result; queued does not mean delivered. Never replay an uncertain tap.",
                               {"sessionId": session, "key": {"type": "string", "enum": list(TAPS)}}, ["sessionId", "key"])
+        available[TEXT] = tool(TEXT, f"Queue 1 to {MAX_TEXT} printable ASCII characters as guest key taps, in order. Linux must "
+                                     "use a US keyboard layout with Caps Lock off, or other characters appear. No newline: check the "
+                                     "text in a screenshot, then use bridgevm_linux_key enter. charactersQueued is not proof of "
+                                     "delivery. Takes about two seconds at full length; wait before clicking. Never replay an "
+                                     "uncertain request. Never send secrets.",
+                               {"sessionId": session, "text": {"type": "string", "pattern": "^[ -~]+$",
+                                                               "minLength": 1, "maxLength": MAX_TEXT}}, ["sessionId", "text"])
     pixel = dict(type="integer", minimum=0, maximum=16383)
     if "screen" in allow and "scroll" in allow:
         available[SCROLL] = tool(SCROLL, "Queue one vertical wheel notch at an unscaled pixel from the top left of "
@@ -106,6 +115,9 @@ def request(name, args):
     if (name == KEY and args.keys() == {"sessionId", "key"} and valid_session(args["sessionId"])
             and args["key"] in TAPS):
         return {"command": "key", "sessionId": args["sessionId"], "key": args["key"]}
+    if (name == TEXT and args.keys() == {"sessionId", "text"} and valid_session(args["sessionId"])
+            and isinstance(args["text"], str) and re.fullmatch(f"[ -~]{{1,{MAX_TEXT}}}", args["text"])):
+        return {"command": "text", **args}
     if name in (CLICK, SCROLL):
         fields = {"sessionId", "frameId", "x", "y"}
         if name == SCROLL:
@@ -238,7 +250,7 @@ def response(name, sent, reply):
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
                          "already-requested", "stale-session", "stale-frame", "control-unavailable", "unconfirmed"):
             raise ValueError
-        if name in (KEY, CLICK, RESIZE, SCROLL):
+        if name in (KEY, TEXT, CLICK, RESIZE, SCROLL):
             return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
         return result(dict(reply, requested=None) if name == POWER else reply)
@@ -250,6 +262,10 @@ def response(name, sent, reply):
         return screenshot(reply, sent.get("crop"))
     if (name in (KEY, CLICK, RESIZE, SCROLL) and reply.keys() == {"ok", "queued", "sessionId"}
             and reply["sessionId"] == sent["sessionId"] and reply["queued"] is True):
+        return result(reply)
+    if (name == TEXT and reply.keys() == {"ok", "queued", "charactersQueued", "sessionId"}
+            and reply["sessionId"] == sent["sessionId"] and reply["queued"] is True
+            and type(reply["charactersQueued"]) is int and reply["charactersQueued"] == len(sent["text"])):
         return result(reply)
     if (name == POWER and reply.keys() == {"ok", "requested", "sessionId"}
             and reply["sessionId"] == sent["sessionId"] and reply["requested"] is True):
@@ -308,7 +324,7 @@ async def serve(path, pinned, available):
                 return permission_status(None, available)
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
-            if name in (KEY, CLICK, RESIZE, SCROLL):
+            if name in (KEY, TEXT, CLICK, RESIZE, SCROLL):
                 return result(dict(ok=False, queued=None, error="Request unconfirmed. Do not repeat it."))
             if name == POWER:
                 return result(dict(ok=False, requested=None, error="Power button press unconfirmed. Do not repeat it."))

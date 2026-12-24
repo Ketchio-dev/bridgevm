@@ -23,6 +23,7 @@ SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
 RESIZE = "bridgevm_linux_resize"
 SCROLL = "bridgevm_linux_scroll"
+TEXT = "bridgevm_linux_text"
 
 
 class Probe:
@@ -121,7 +122,7 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             discovered = await self.call(client, STATUS, includePermissions=True)
             local = dict(input=True, click=False, resize=False, scroll=False)
             self.assertEqual(discovered, dict(plain, launcherPermissions=launcher, mcpPermissions=local))
-            self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, "bridgevm_linux_key"})
+            self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, "bridgevm_linux_key", TEXT})
             self.assertEqual(await self.call(client, STATUS, includePermissions=False), plain)
             self.assertEqual(self.console.exchange(Probe(), dict(query, includePermissions=False)), dict(ok=True, running=True))
             for value in (0, 1, "true"):
@@ -175,7 +176,7 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.requests, [])
         async with self.client("input") as client:
             tools = {t.name: t for t in (await client.list_tools()).tools}
-            self.assertEqual(set(tools), {STATUS, key})
+            self.assertEqual(set(tools), {STATUS, key, TEXT})
             self.assertTrue(tools[key].annotations.destructive_hint)
             await self.call(client, key, error=True, **args)  # launcher did not opt in
             self.console.allow_input = True
@@ -189,6 +190,36 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await self.call(client, key, error=True, **args))["queued"])
             self.assertEqual(self.control.read_bytes(), b"KEY right\nKEY right\n")
             self.assertEqual(len(self.requests), 4)
+
+    async def test_text_reports_queued_characters_and_never_replays(self):
+        args = dict(sessionId=self.console.session, text="ls -l ~/Notes_1.txt")
+        async with self.client("screen", "power") as client:
+            await self.call(client, TEXT, error=True, **args)
+            self.assertEqual(self.requests, [])
+        async with self.client("input") as client:
+            tool = {t.name: t for t in (await client.list_tools()).tools}[TEXT]
+            self.assertTrue(tool.annotations.destructive_hint)
+            self.assertEqual(tool.input_schema["properties"]["text"]["maxLength"], 32)
+            self.assertIn("US keyboard layout", tool.description)
+            refused = await self.call(client, TEXT, error=True, **args)  # Launcher did not opt in.
+            self.assertIs(refused["queued"], False)
+            self.console.allow_input = True
+            await self.call(client, TEXT, error=True, **dict(args, sessionId="0" * 32))
+            for bad in ("", "a" * 33, "ls\n", "\t", "caf\u00e9", 7, None):
+                await self.call(client, TEXT, error=True, **dict(args, text=bad))
+            await self.call(client, TEXT, error=True, **dict(args, enter=True))
+            self.assertEqual(self.control.read_bytes(), b"")
+            self.assertEqual(len(self.requests), 2)
+            sent = await self.call(client, TEXT, **args)
+            self.assertEqual(sent, dict(ok=True, queued=True, charactersQueued=19, sessionId=self.console.session))
+            line = b"KEY text-hex:" + args["text"].encode().hex().encode() + b"\n"
+            self.assertEqual(self.control.read_bytes(), line)
+            # A wrong or missing count is not a receipt for this text.
+            for count in (18, True, None):
+                self.malformed = json.dumps(dict(sent, charactersQueued=count)).encode() + b"\n"
+                self.assertIsNone((await self.call(client, TEXT, error=True, **args))["queued"])
+            self.assertEqual(self.control.read_bytes(), line * 4)
+            self.assertEqual(len(self.requests), 6)
 
     async def test_one_click_uses_the_last_unchanged_crop_once(self):
         click = "bridgevm_linux_click"
