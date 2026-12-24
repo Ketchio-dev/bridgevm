@@ -215,8 +215,7 @@ cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
         probe.write_text(PROBE + "env | grep '^BRIDGEVM_HDA' | sort\n" + REPORT)
         probe.chmod(0o700)
         env = dict(os.environ, BRIDGEVM_HDA="yes", BRIDGEVM_HDA_COREAUDIO="yes", BRIDGEVM_HDA_MICROPHONE="1",
-                   BRIDGEVM_HDA_CAPTURE_TEST_WAV="never.wav", BRIDGEVM_HDA_PCM_OUT="never.pcm",
-                   BRIDGEVM_HDA_COREAUDIO_TEST_REBUILD_MS="1")
+                   BRIDGEVM_HDA_CAPTURE_TEST_WAV="never.wav", BRIDGEVM_HDA_PCM_OUT="never.pcm")
         for mode in ((), ("--viewer", "/usr/bin/true"), ("--stdio",), ("--control-socket",)):
             for audio in ((), ("--audio-output",)):
                 with self.subTest(mode=mode, audio=audio), tempfile.TemporaryDirectory(prefix="") as scratch:
