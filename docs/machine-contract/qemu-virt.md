@@ -55,5 +55,3 @@ honest through correction, with criterion states and evidence tracked in [`capab
 
 Adding a device or changing guest-visible behavior requires preserving the
 declared compatibility contract or adding a deviation entry with evidence.
-`scripts/check-contract-schema-json.py` validates JSON and referenced modules,
-including metadata, visibility fields and unique IDs, in local and hosted checks.

@@ -107,7 +107,7 @@ Apache-2.0 WITH LLVM-exception licence.
 | Check | What it proves | Needs |
 | --- | --- | --- |
 | `scripts/check-attribution-honesty.sh` | The notices file still answers the provenance and guest-OS questions; no tracked OS image; no source or document claims derivation from another VMM; promised licence texts exist; `deny.toml` admits no copyleft licence | the tree |
-| `scripts/check-third-party-patch-registry.sh` | Every tracked patch has exactly one scope, exact upstream revision, licence text, licence digest and patch digest; notices and licensing guidance link the registry; the notices name every commit the 3D stack build pins | the tree |
+| `scripts/check-third-party-patch-registry.sh` | Every tracked patch has a scope, exact upstream revision, licence digest and patch digest; notices name every commit the 3D stack build pins | the tree |
 | `scripts/verify-app-third-party-notices.sh` | The bundled licence and notices match the repository byte for byte; every LGPL dylib is a separate Mach-O with a proven dynamic consumer; a bundled 3D stack carries its licence texts and keeps DXMT a separate runtime-loaded dylib; no static archives; the Rust inventory and licence-text bundle agree | a built `.app` |
 | `cargo deny check` | Every dependency licence is on the permissive allowlist | the lockfile |
 | `scripts/verify-rust-dependency-inventory.sh` and `scripts/verify-rust-license-bundle.sh` | The shipped inventory and licence texts cover the same package set | a generated inventory |
@@ -116,7 +116,3 @@ The tree-level attribution, patch-registry and dependency checks run in
 `scripts/check-project.sh` or hosted CI. Bundle-level checks run during release
 packaging, because they need an actual app.
 
-The attribution and patch-registry rules are mutation-verified: removing a
-required notices section, deleting a patch-registry row, changing a patch
-digest, re-adding a copyleft licence to `deny.toml`, or adding a derivation
-claim to a source file each make the relevant check fail.

@@ -52,7 +52,7 @@ for an unrelated documentation or Rust-only change.
 | Windows HVF VMM | `crates/bridgevm-hvf/` | `cargo test -p bridgevm-hvf --locked` |
 | Runtime lifecycle | `crates/bridgevm-hvf-runtime/`, `runners/hvf-runner/` | focused crate tests |
 | Media leases | `crates/bridgevm-media/` | `cargo test -p bridgevm-media --locked` |
-| macOS UI and runtime | [Swift targets and session map](apps/macos/Sources/README.md) | `scripts/run-control-xctest.sh` or a focused `swift test --package-path apps/macos --filter …` |
+| macOS UI and runtime | [Swift targets and session map](apps/macos/Sources/README.md) | a focused `scripts/run-app-tests.sh --filter …` |
 | Packaging | `apps/macos/scripts/package-hvf-control-app.sh`, release scripts | relevant integration smoke plus full check |
 | Documentation | `README.md`, `STATUS.md`, `docs/` | `bash scripts/check-documentation-system.sh` |
 | Live evidence | `scripts/live-gates/` | policy smoke first; real runs use the physical-Mac live queue |
@@ -121,12 +121,18 @@ cargo +1.97.0 clippy --workspace --all-targets --locked -- -D warnings
 cargo +1.97.0 test --workspace --locked
 ```
 
+Focused integration contracts (the argument is a name pattern):
+
+```sh
+scripts/run-contracts.sh snapshot
+```
+
 Focused Swift checks:
 
 ```sh
 swift build --package-path apps/macos
 scripts/run-swift-tests.sh
-scripts/run-xctest-shim-suites.sh
+scripts/run-app-tests.sh
 ```
 
 Required final deterministic gate:
