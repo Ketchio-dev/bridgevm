@@ -1,7 +1,7 @@
 //! The test-only mock renderer backend and mock shm map port.
 
 use super::backend::*;
-use super::{ScanoutPresentPending, ScanoutPresentResult};
+use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
 // Configurable mock SUBMIT_3D response for renderer-diagnostic tests.
 
 pub(crate) fn mock_submit_3d(
@@ -36,6 +36,7 @@ pub struct MockBackend {
     pub unmapped: Vec<u32>,
     pub scanout_maps: Vec<u32>,
     pub scanout_reads: Vec<(u32, u32, u32)>,
+    pub scanout_sources: Vec<ScanoutSource>,
     pub scanout_images: std::collections::BTreeMap<u32, Vec<u8>>,
     pub fail_next_scanout_read: bool,
     pub scanout_blits: Vec<(u32, u32, u32)>,
@@ -193,15 +194,39 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         self.lock().unwrap().unmapped.push(resource_id);
     }
 
-    fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
+    fn scanout_read_box(
+        &mut self,
+        resource_id: u32,
+        source: ScanoutSource,
+        out: &mut [u8],
+    ) -> bool {
+        let ScanoutSource {
+            x,
+            y,
+            width,
+            height,
+        } = source;
         let mut backend = self.lock().unwrap();
         backend.scanout_reads.push((resource_id, width, height));
+        backend.scanout_sources.push(source);
         if std::mem::take(&mut backend.fail_next_scanout_read) {
             out.fill(0xee); // A failed transfer need not leave valid pixels.
             return false;
         }
         if let Some(image) = backend.scanout_images.get(&resource_id) {
-            out.copy_from_slice(image);
+            let resource = backend
+                .created_3d
+                .iter()
+                .rev()
+                .find(|r| r.resource_id == resource_id)
+                .unwrap();
+            let pitch = resource.width as usize * 4;
+            let row_bytes = width as usize * 4;
+            assert_eq!(out.len(), row_bytes * height as usize);
+            for (row, dst) in out.chunks_exact_mut(row_bytes).enumerate() {
+                let start = (row + y as usize) * pitch + x as usize * 4;
+                dst.copy_from_slice(&image[start..start + row_bytes]);
+            }
             return true;
         }
         drop(backend);
@@ -214,8 +239,7 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
     fn scanout_present_start(
         &mut self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {
@@ -225,15 +249,15 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         self.lock()
             .unwrap()
             .async_present_starts
-            .push((resource_id, width, height));
+            .push((resource_id, source.width, source.height));
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         {
             let mut readback = readback;
             let readback_ok = readback
                 .as_mut()
-                .map(|out| self.scanout_read(resource_id, width, height, out.as_mut_slice()));
+                .map(|out| self.scanout_read_box(resource_id, source, out.as_mut_slice()));
             let surface_id = blit_iosurface
-                .then(|| self.scanout_blit_iosurface(resource_id, width, height))
+                .then(|| self.scanout_blit_iosurface(resource_id, source.width, source.height))
                 .flatten();
             let _ = sender.send((
                 ScanoutPresentResult {

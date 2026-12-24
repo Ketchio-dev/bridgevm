@@ -180,8 +180,6 @@ impl VirtioGpu {
                 // Damage is relative to the guest's previous flip. A drain can
                 // discard its outstanding work before the new flush arrives.
                 self.missed_3d_damage = if same_cpu_display
-                    && rect.x == 0
-                    && rect.y == 0
                     && self.three_d.is_3d_resource(resource_id)
                     && self.three_d.local_3d_backing(resource_id).is_none()
                 {

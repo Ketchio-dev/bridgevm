@@ -17,7 +17,7 @@ use std::{
 use crate::virtio_gpu_3d::Submit3dDiagnostic;
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
-    ScanoutPresentPending, ScanoutPresentResult, Submit3dResult, Transfer3dArgs,
+    ScanoutPresentPending, ScanoutPresentResult, ScanoutSource, Submit3dResult, Transfer3dArgs,
     VirtioGpu3dBackend,
 };
 
@@ -1048,8 +1048,13 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         self.call(move |backend| backend.scanout_unmap(resource_id));
     }
 
-    fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
-        self.read_scanout_on_worker(resource_id, width, height, out)
+    fn scanout_read_box(
+        &mut self,
+        resource_id: u32,
+        source: ScanoutSource,
+        out: &mut [u8],
+    ) -> bool {
+        self.read_scanout_on_worker(resource_id, source, out)
     }
 
     fn scanout_blit_iosurface(&mut self, resource_id: u32, width: u32, height: u32) -> Option<u32> {
@@ -1059,26 +1064,23 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
     fn scanout_present(
         &mut self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
-        self.present_scanout_on_worker(resource_id, width, height, blit_iosurface, readback)
+        self.present_scanout_on_worker(resource_id, source, blit_iosurface, readback)
     }
 
     fn scanout_present_start(
         &mut self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {
         Some(ScanoutPresentPending::new(self.start_present_on_worker(
             resource_id,
-            width,
-            height,
+            source,
             blit_iosurface,
             readback,
         )))
