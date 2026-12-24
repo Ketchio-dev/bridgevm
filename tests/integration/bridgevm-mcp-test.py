@@ -44,7 +44,11 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             tools = (await client.list_tools()).tools
             self.assertTrue(all(t.annotations.read_only_hint for t in tools))
-            self.assertIn("bridgevm_status", [t.name for t in tools])
+            descriptions = {t.name: t.description for t in tools}
+            self.assertIn("suspendStatePresent", descriptions["bridgevm_readiness"])
+            self.assertIn("bridgevm_readiness", descriptions["bridgevm_status"])
+            self.assertIn("suspending", descriptions["bridgevm_status"])
+            self.assertIn("snapshot memory", descriptions["bridgevm_snapshot_list"])
             records = (await self.call(client, "list"))["records"]
             self.assertEqual([r["id"] for r in records], list(vmctl_fixture.IDS))
             self.assertNotIn("bundlePath", records[0])
@@ -66,6 +70,7 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("sharedFolderHostPath", saved)
             self.assertNotIn("sharedFolderGuestPath", saved)
             self.assertNotIn("microphoneEnabled", saved)
+            self.assertNotIn("commandKeyMode", saved)  # No saved override.
             self.assertNotIn("configPath", saved)
             inventory = await self.call(client, "snapshot_list", vm=self.vm)
             self.assertEqual(inventory["snapshots"], [{"id": "20261212-120000.snapshot",
@@ -75,7 +80,36 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
 
-    async def test_status_distinguishes_runner_exits_without_exposing_process_identity(self):
+    async def test_status_reports_only_known_audio_startup_on_active_owned_sessions(self):
+        private = str(self.fixture.library / "private.log")
+        process = dict(token="private-token", processID=4242)
+        active = dict(ownership="owned", connectionState="connected", ownedProcess=process,
+                      audioOutputStartup="started", logPath=private, futureField={"log": private})
+        modes = ("not-requested", "requested", "started", "failed")
+        sessions = [dict(active, audioOutputStartup=mode) for mode in modes]
+        sessions.append(dict(active, connectionState="booting", audioOutputStartup="requested"))
+        sessions.extend(dict(active, audioOutputStartup=value) for value in
+                        (None, True, 1, "Started", "started\n", private, ["started"], {"log": private}))
+        sessions.extend(dict(active, **change) for change in (
+            dict(ownership="attached-observation"), dict(ownership="not-observed"),
+            dict(ownership="owned-exit-observed"), dict(connectionState="stopped"),
+            dict(connectionState="stopping"), dict(connectionState="timedOut"), dict(pendingStart=True),
+            dict(lastOwnedExit=dict(process=process, reason="exit", status=0)),
+            dict(lastOwnedExit=dict(process=dict(process, token="older"))), dict(lastOwnedExit={}),
+        ))
+        sessions.append(dict(ownership="owned", connectionState="connected", ownedProcess=process))
+        self.fixture.bridgevm.with_name("report").write_text(json.dumps(self.status_report(sessions)))
+        async with self.client() as client:
+            data = await self.call(client, "status", vm=self.vm)
+        rows = data["sessions"]
+        self.assertEqual(len(rows), len(sessions))
+        self.assertEqual([row.get("audioOutputStartup") for row in rows[:5]], [*modes, "requested"])
+        for row in rows[5:]:
+            self.assertNotIn("audioOutputStartup", row)
+        self.assertNotIn("private", json.dumps(data))
+        self.assertEqual(self.fixture.commands, [])
+
+    def status_report(self, sessions):
         self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
 import json, sys
 from pathlib import Path
@@ -86,13 +120,16 @@ with (root / 'calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 print(json.dumps(report))
 ''')
+        return dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=self.vm,
+                    libraryPath=str(self.fixture.library), complete=True, runtimeState="observed",
+                    savedConfiguration=dict(state="present", digest="a" * 64), observedAt=1,
+                    appInstanceID="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", sessions=sessions)
+
+    async def test_status_distinguishes_runner_exits_without_exposing_process_identity(self):
         process = dict(token="11111111-2222-3333-4444-555555555555", processID=4242)
         stopped = dict(ownership="owned-exit-observed", configurationMatch="same", connectionState="stopped")
         session = dict(stopped, acceptedConfigurationDigest="a" * 64)
-        report = dict(schema="bridgevm.app-runtime.v1", scope="app-observation", vmID=self.vm,
-                      libraryPath=str(self.fixture.library), complete=True, runtimeState="observed",
-                      savedConfiguration=dict(state="present", digest="a" * 64), observedAt=1,
-                      appInstanceID="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE", sessions=[session])
+        report = self.status_report([session])
 
         async with self.client("--vm", self.vm) as client:
             async def observe():
@@ -206,6 +243,10 @@ print(json.dumps(report))
             apps = (await self.call(client, "apps", vm=self.vm))["apps"]
             self.assertEqual(apps, [{"id": vmctl_fixture.APP_ID, "name": vmctl_fixture.APP_NAME}])
         async with self.client("--vm", self.vm, "--allow", "launch", "--allow", "windows") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            launch = tools["bridgevm_launch_app"].description
+            self.assertIn("apps[].id", launch)
+            self.assertIn("bridgevm_windows", launch)
             refused = await self.call(client, "launch_app", vm=self.vm, appId="not-listed", error=True)
             self.assertIs(refused["requested"], False)
             launched = await self.call(client, "launch_app", vm=self.vm, appId=apps[0]["id"])
@@ -274,6 +315,41 @@ print(json.dumps(report))
                 await self.call(client, "pointer_pixel", vm=self.vm, frameId=key, action="click", x=0, y=0, error=True)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_controls_requires_windows_and_uses_only_the_read_only_guest_lane(self):
+        target = dict(vm=self.vm, hwnd="123", pid=456)
+        for group in ("controls", "windows"):
+            async with self.client("--vm", self.vm, "--allow", group) as client:
+                self.assertNotIn("bridgevm_controls", [t.name for t in (await client.list_tools()).tools])
+                await self.call(client, "controls", error=True, **target)
+        async with self.client("--vm", self.vm, "--allow", "controls", "--allow", "windows") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_controls"].annotations.read_only_hint)
+            self.assertFalse({"bridgevm_exec", "bridgevm_pointer", "bridgevm_focus_window", "bridgevm_screenshot"} & tools.keys())
+            for bad in (dict(vm="other-vm"), dict(hwnd="123\n"), dict(pid=True), dict(hwnd=str(2**63)), dict(action="click")):
+                await self.call(client, "controls", error=True, **dict(target, **bad))
+            self.assertEqual(self.fixture.calls, [])
+            self.fixture.window = "123 456 20 10 800 600"
+            self.hold_inspect()
+            root = self.fixture.bridgevm.parent
+            pending = asyncio.create_task(self.call(client, "controls", **target))
+            try:
+                async with asyncio.timeout(5):
+                    while not (root / "held").exists():
+                        await asyncio.sleep(.02)
+                await self.call(client, "windows", vm=self.vm, error=True)
+                await self.call(client, "status", vm=self.vm)
+                self.assertEqual(self.fixture.commands, [])
+            finally:
+                (root / "release").touch()
+                data = await pending
+            self.assertEqual(data["buttons"][0]["automationId"], "num7Button")
+            self.assertNotIn("title", json.dumps(data))
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["WINLIST", "PING", "WINLIST"])
+            with patch.object(vmctl_fixture, "reply", lambda c: (c, "private diagnostic")):
+                failed = await self.call(client, "controls", error=True, **target)
+            self.assertNotIn("private", json.dumps(failed))
+            self.assertNotIn("buttons", failed)
+
     async def test_focus_requires_both_permissions_and_a_fresh_foreground_observation(self):
         target = dict(vm=self.vm, hwnd="123", pid=456)
         for group in ("windows", "focus"):
@@ -318,6 +394,14 @@ print(json.dumps(report))
             await self.call(client, "screenshot", vm=self.vm, window=target, error=True)
             self.assertEqual(self.fixture.calls, [])
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertNotIn("bridgevm_exec", tools)
+            window = tools["bridgevm_screenshot"].description
+            for field in ("sole foreground", "minimized", "popup", "taskbar"):
+                self.assertIn(field, window)
+            pixel = tools["bridgevm_pointer_pixel"].description
+            for hint in ("metadata.frameId", "zero-based", "top left", "do not add cropX or cropY"):
+                self.assertIn(hint, pixel)
             self.fixture.window = "123 456 1 0 1 1"
             await self.call(client, "screenshot", vm=self.vm, window=target, crop=dict(x=0, y=0, width=1, height=1), error=True)
             self.assertEqual(self.fixture.commands, [])
@@ -464,6 +548,126 @@ print(json.dumps(report))
             self.assertIn("restarted", result["error"])
             await self.call(client, "pointer_pixel", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
+
+    async def test_command_key_is_a_separate_save_with_an_exact_mode_receipt(self):
+        async with self.client("--vm", self.vm, "--allow", "input", "--allow", "resolution", "--allow", "resources") as client:
+            await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="mac", error=True)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, option, mode, library, root, output = sys.argv
+assert (app, cmd, option, library, output) == ('app', 'set-command-key', '--command-key', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+reply = json.loads(Path(__file__).with_name('reply').read_text())
+print(json.dumps(reply))
+sys.exit(0 if reply['complete'] else 1)
+''')
+        async with self.client("--vm", self.vm, "--allow", "command-key") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            tool = tools["bridgevm_set_command_key"]
+            self.assertTrue(tool.annotations.destructive_hint)
+            self.assertFalse(tool.annotations.read_only_hint)
+            self.assertEqual(tool.input_schema["properties"]["commandKeyMode"]["enum"], ["mac", "windows"])
+            for name in ("key", "text", "pointer", "set_resolution", "start", "stop"):
+                self.assertNotIn("bridgevm_" + name, tools)
+            for bad in (None, True, "Mac", "win", "mac "):
+                await self.call(client, "set_command_key", vm=self.vm, commandKeyMode=bad, error=True)
+            await self.call(client, "set_command_key", vm=self.vm, error=True)
+            await self.call(client, "set_command_key", vm="other-vm", commandKeyMode="mac", error=True)
+            self.assertEqual(self.fixture.calls, [])
+
+            reply = self.fixture.bridgevm.with_name("reply")
+            receipt = dict(schema="bridgevm.app-set-command-key.v1", scope="saved-configuration", vmID=self.vm,
+                           complete=True, changed=True, commandKeyMode="windows", savedDigest="private")
+            for mode, changed in (("windows", True), ("mac", True), ("mac", False)):
+                reply.write_text(json.dumps(dict(receipt, commandKeyMode=mode, changed=changed)))
+                result = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode=mode)
+                self.assertEqual(result["commandKeyMode"], mode)
+                self.assertIs(result["changed"], changed)
+                self.assertNotIn("savedDigest", result)
+            mismatches = (dict(commandKeyMode="mac"), dict(commandKeyMode=None), dict(changed=1),
+                          dict(vmID="other-vm"), dict(schema="bridgevm.app-set-resolution.v1"), dict(scope="live"))
+            for overrides in mismatches:
+                reply.write_text(json.dumps(dict(receipt, **overrides)))
+                failure = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="windows", error=True)
+                self.assertNotIn("commandKeyMode", failure)
+            # Pending app changes can prevent saving even the default. Never infer success from the mode.
+            reply.write_text(json.dumps(dict(receipt, commandKeyMode="mac", complete=False, changed=False,
+                                             unavailableReason="pendingSetting")))
+            refused = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="mac", error=True)
+            self.assertEqual(refused["unavailableReason"], "pendingSetting")
+            self.assertIs(refused["changed"], False)
+            receipt.pop("changed")
+            reply.write_text(json.dumps(dict(receipt, complete=False, unavailableReason="unconfirmed")))
+            uncertain = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="windows", error=True)
+            self.assertNotIn("changed", uncertain)
+            self.assertIn("bridgevm_settings", uncertain["error"])
+            expected = ["windows", "mac", "mac"] + ["windows"] * len(mismatches) + ["mac", "windows"]
+            self.assertEqual([call[4] for call in self.fixture.calls], expected)
+            self.assertEqual(self.fixture.commands, [])
+
+    async def test_retina_grant_echo_and_three_saved_states(self):
+        async with self.client("--vm", self.vm, "--allow", "resolution", "--allow", "input", "--allow", "auto-start") as client:
+            await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, *flags, library, root, output = sys.argv
+assert (app, library, root, output) == ('app', '--library', str(Path(__file__).parent / 'library'), '--json')
+assert (cmd == 'settings' and not flags) or (cmd == 'set-retina' and flags in (['--retina', 'on'], ['--retina', 'off']))
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+reply = json.loads(Path(__file__).with_name('reply').read_text())
+print(json.dumps(reply))
+sys.exit(0 if reply.get('complete', True) else 1)
+''')
+        async with self.client("--vm", self.vm, "--allow", "retina") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            tool = tools["bridgevm_set_retina"]
+            self.assertTrue(tool.annotations.destructive_hint)
+            self.assertEqual(tool.input_schema["properties"]["retinaEnabled"], {"type": "boolean"})
+            self.assertIn("retinaResolution", tool.description)
+            self.assertEqual([n for n, t in tools.items() if not t.annotations.read_only_hint], [tool.name])
+            for bad in (None, 0, 1, "on", "false"):
+                await self.call(client, "set_retina", vm=self.vm, retinaEnabled=bad, error=True)
+            await self.call(client, "set_retina", vm=self.vm, retinaResolution=True, error=True)
+            await self.call(client, "set_retina", vm="other-vm", retinaEnabled=True, error=True)
+            self.assertEqual(self.fixture.calls, [])
+
+            reply = self.fixture.bridgevm.with_name("reply")
+            receipt = dict(schema="bridgevm.app-set-retina.v1", scope="saved-configuration", vmID=self.vm,
+                           complete=True, retinaEnabled=True, savedDigest="private")
+            for requested, saved in ((False, None), (True, True), (False, False)):
+                reply.write_text(json.dumps(dict(receipt, retinaEnabled=requested, changed=saved is not None)))
+                result = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=requested)
+                self.assertIs(result["retinaEnabled"], requested)
+                self.assertIs(result["changed"], saved is not None)
+                self.assertNotIn("retinaResolution", result)
+                self.assertNotIn("private", str(result))
+                settings = dict(schema="bridgevm.app-settings.v1", scope="saved-configuration", vmID=self.vm)
+                if saved is not None:
+                    settings["retinaResolution"] = saved
+                reply.write_text(json.dumps(settings))
+                readback = await self.call(client, "settings", vm=self.vm)
+                self.assertEqual("retinaResolution" in readback, saved is not None)
+                self.assertIs(readback.get("retinaResolution"), saved)
+            for echo in (False, 1):
+                reply.write_text(json.dumps(dict(receipt, retinaEnabled=echo, changed=True)))
+                mismatch = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+                self.assertNotIn("retinaEnabled", mismatch)
+            reply.write_text(json.dumps(dict(receipt, complete=False, changed=False, unavailableReason="busy")))
+            refused = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+            self.assertIs(refused["changed"], False)
+            self.assertEqual(refused["unavailableReason"], "busy")
+            reply.write_text(json.dumps(dict(receipt, complete=False, unavailableReason="unconfirmed")))
+            uncertain = await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)
+            self.assertNotIn("changed", uncertain)
+            self.assertIn("bridgevm_settings", uncertain["error"])
+            self.assertEqual([c[4] if c[1] == "set-retina" else c[1] for c in self.fixture.calls],
+                             ["off", "settings", "on", "settings", "off", "settings", "on", "on", "on", "on"])
+            self.assertEqual(self.fixture.commands, [])
 
     async def test_startup_resolution_is_separate_from_live_resize_and_checks_the_mode(self):
         async with self.client("--vm", self.vm, "--allow", "input", "--allow", "resources") as client:

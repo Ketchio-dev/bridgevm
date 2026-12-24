@@ -26,6 +26,15 @@ extension LibraryModel {
                 }
             }
             if session.hasPendingRuntimeStart { status.pendingStart = true }
+            if status.canReportAudioStartup, !session.hasRetainedAttachment,
+               let controller = session.ownedController, controller.identity == session.ownedProcessIdentity,
+               controller.process === session.process,
+               controller.activeHelperGeneration == session.audioNotice.helperGeneration {
+                let notice = session.audioNotice
+                if !controller.config.audioEnabled { status.audioOutputStartup = .notRequested }
+                else if notice.soundOff { status.audioOutputStartup = .failed }
+                else { status.audioOutputStartup = notice.outputStarted ? .started : .requested }
+            }
             if status.ownership == .owned || status.ownership == .attachedObservation {
                 status.guestServiceStarted = session.serviceStarted
             }

@@ -14,6 +14,7 @@ mod descriptor_chain_trace;
 mod edid_modes;
 mod fence_fifo;
 mod helpers;
+mod host_view;
 mod hostmem;
 mod page_flip;
 mod parked_chains;

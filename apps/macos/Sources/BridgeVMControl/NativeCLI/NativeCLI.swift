@@ -82,8 +82,16 @@ extension NativeCLI {
             let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, startWithBridgeVM: enabled)
             try output(result, json: options.json, text: result.text)
             return result.exitStatus
+        case let .setRetina(id, enabled):
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, retinaEnabled: enabled)
+            try output(result, json: options.json, text: result.text)
+            return result.exitStatus
         case let .setResolution(id, mode):
             let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, guestResolution: mode)
+            try output(result, json: options.json, text: result.text)
+            return result.exitStatus
+        case let .setCommandKey(id, mode):
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, commandKeyMode: mode)
             try output(result, json: options.json, text: result.text)
             return result.exitStatus
         case .settings(let id):

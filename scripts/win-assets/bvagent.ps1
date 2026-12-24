@@ -233,6 +233,7 @@ if ($null -ne $W) {
 }
 
 # Optional inventory support must not break the resident command channel.
+$script:BvButtonsAvailable = $false
 $bvInventoryErrorAction = $ErrorActionPreference
 try {
     $ErrorActionPreference = 'Stop'
@@ -240,6 +241,7 @@ try {
     if ($null -eq (Get-Command Get-BvWindowInventoryLines -CommandType Function -ErrorAction SilentlyContinue)) {
         throw 'window-inventory-function-missing'
     }
+    $script:BvButtonsAvailable = $null -ne (Get-Command Get-BvButtons -CommandType Function -ErrorAction SilentlyContinue)
 } catch {
     Log ('WINDOW INVENTORY unavailable: ' + $_.Exception.Message)
     function Get-BvWindowInventoryLines { throw 'window-inventory-unavailable' }
@@ -3544,6 +3546,14 @@ while ($true) {
                 { $_ -in @('TEXTINPUT', 'KEYINPUT', 'POINTERINPUT') } { Write-CommandResult $h (Invoke-UnicodeInput $arg $null ($tok -eq 'KEYINPUT') ($tok -eq 'POINTERINPUT')) }
             'INPUTCAPS' { Write-CommandResult $h (Get-InputCapabilities $arg) }
                 'CARET' { Write-CommandResult $h (Get-BvCaret) }
+                'BUTTONS1' {
+                    try {
+                        if ($tok -cne 'BUTTONS1' -or !$script:BvButtonsAvailable) { throw 'unavailable' }
+                        $buttonResult = Get-BvButtons $arg
+                    }
+                    catch { $buttonResult = @{ Exit = 1; Out = 'BVCONTROLS1 unavailable' } }
+                    Write-CommandResult $h $buttonResult
+                }
                 'STARTAPPS' { Write-CommandResult $h (Get-BvStartApps) }
                 'STARTAPP' { Write-CommandResult $h (Start-BvStartApp $arg) }
                 # App windows (READY appwindows). WINLIST -> 'WIN <hwnd> <pid> <x> <y> <w> <h> <b64 title>

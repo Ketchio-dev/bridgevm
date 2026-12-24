@@ -419,6 +419,91 @@ fn venus_wddm_primary_uses_guest_backing_with_dual_renderer_backend() {
 }
 
 #[test]
+fn guest_backed_3d_scanout_crops_the_primary_and_translates_damage() {
+    use super::super::fb_sink_header::DAMAGE_RECT_OFFSET;
+    use std::sync::{Arc, Mutex};
+
+    let backend = Arc::new(Mutex::new(virtio_gpu_3d::MockBackend::new_venus()));
+    let mut dev = VirtioPciGpu::with_3d_backend(16, 16, Box::new(backend.clone()));
+    dev.set_3d_scanout_deferred(true);
+    dev.set_3d_scanout_async_present(true);
+    let path = trace_test_path("local-3d").with_extension("fb");
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    let mut mem = TestMem::new(0x4000_0000, 0x30000);
+    let send = |dev: &mut VirtioPciGpu, mem: &mut TestMem, cmd, words: &[u32]| {
+        let mut req = ctrl_req(cmd);
+        for word in words {
+            req.extend_from_slice(&word.to_le_bytes());
+        }
+        let response = submit_control(dev, mem, &req, 24);
+        assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    };
+    // WDDM shared primary: 80-byte resource pitch, 64-byte display pitch.
+    let format = FORMAT_B8G8R8A8_UNORM;
+    let create = [31, 2, format, 0x4008a, 20, 19, 1, 1, 0, 0, 0, 0];
+    send(
+        &mut dev,
+        &mut mem,
+        VIRTIO_GPU_CMD_RESOURCE_CREATE_3D,
+        &create,
+    );
+    // The first visible pixel starts at byte 88, across two guest entries.
+    let remaining = 20 * 19 * 4 - 89;
+    let attach = [31, 2, 0x4001_0000, 0, 89, 0, 0x4002_0000, 0, remaining, 0];
+    send(
+        &mut dev,
+        &mut mem,
+        VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING,
+        &attach,
+    );
+    assert!(dev.gpu.three_d.local_3d_backing(31).is_some());
+    dev.gpu.published_iosurface = None;
+    dev.set_3d_scanout_iosurface(true, false);
+    let view = [2, 1, 16, 16, 0, 31];
+    send(&mut dev, &mut mem, VIRTIO_GPU_CMD_SET_SCANOUT, &view);
+
+    let mut expected = vec![0; 16 * 16 * 4];
+    let flush = VIRTIO_GPU_CMD_RESOURCE_FLUSH;
+    for (seed, area, visible) in [
+        (1, [2, 1, 16, 16], [0, 0, 16, 16]),
+        (2, [0, 0, 5, 3], [0, 0, 3, 2]),
+        (3, [16, 15, u32::MAX, u32::MAX], [14, 14, 2, 2]),
+    ] {
+        let pixels: Vec<_> = (0..19)
+            .flat_map(|y| (0..20).flat_map(move |x| [x, y, seed, 0xff]))
+            .collect();
+        mem.write(0x4001_0000, &pixels[..89]);
+        mem.write(0x4002_0000, &pixels[89..]);
+        let [x, y, w, h] = area;
+        send(&mut dev, &mut mem, flush, &[x, y, w, h, 31, 0]);
+        let [left, top, width, height] = visible;
+        for y in top..top + height {
+            for x in left..left + width {
+                let dst = (y * 16 + x) as usize * 4;
+                expected[dst..dst + 4].copy_from_slice(&[x + 2, y + 1, seed, 0]);
+            }
+        }
+        let file = std::fs::read(&path).unwrap();
+        assert_eq!(dev.scanout().unwrap().bytes, expected);
+        assert_eq!(&file[64..], expected);
+        let damage = visible.map(|n| u16::from(n).to_le_bytes()).concat();
+        assert_eq!(&file[DAMAGE_RECT_OFFSET..64], damage);
+    }
+    let before = std::fs::read(&path).unwrap();
+    send(&mut dev, &mut mem, flush, &[0, 1, 2, 3, 31, 0]);
+    assert_eq!(dev.scanout().unwrap().bytes, expected);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(dev.stats().scanout_readbacks, 3);
+    assert_eq!(dev.stats().scanout_readback_bytes, (256 + 6 + 4) * 4);
+    assert!(dev.gpu.pending_3d_scanout.is_none());
+    let backend = backend.lock().unwrap();
+    assert!(backend.scanout_reads.is_empty());
+    assert!(backend.async_present_starts.is_empty());
+    assert!(backend.scanout_blits.is_empty());
+}
+
+#[test]
 fn legacy_virgl_scanout_readback_can_be_throttled_to_display_pacing() {
     let (mut dev, backend) = dev_with_mock();
     let mut mem = TestMem::new(0x4000_0000, 0x30000);

@@ -42,7 +42,7 @@ final class NativeCLISetAutoStartTests: XCTestCase {
         func send(_ enabled: Bool?, network: Bool? = nil) throws -> NativeRuntimeSettingsResponse.Outcome {
             let request = NativeRuntimeSettingsRequest(schema: .autoStart, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: UUID().uuidString, vmID: saved.slug, savedDigest: digest,
-                cpuCount: nil, memoryMiB: nil, networkEnabled: network, durableDiskWritesEnabled: nil, startWithBridgeVM: enabled, guestResolution: nil)
+                cpuCount: nil, memoryMiB: nil, networkEnabled: network, durableDiskWritesEnabled: nil, startWithBridgeVM: enabled, guestResolution: nil, commandKeyMode: nil, retinaEnabled: nil)
             return try model.setPreference(request, context: .init(deadline: NativeRuntimeTransport.now + 2),
                                            validateOwner: library.validateCurrentIdentity)
         }

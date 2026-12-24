@@ -59,14 +59,13 @@ extension HvfEngineSession {
     func applyRetinaResolutionToggle(_ enabled: Bool, current: Bool? = nil,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (setting: Bool?, message: String?) {
         guard persistsLibraryPreferences else { return (HvfRetinaResolutionToggle.saved(current, enabled: enabled), nil) }
-        let change: HvfHostSettingLiveSave.Change = {
-            $0.retinaResolution = HvfRetinaResolutionToggle.saved($0.retinaResolution, enabled: enabled)
-        }
+        // On then off means 100%, even if the first live change failed to save at stop
+        // and vm.json still says never set. Use the setting the switch shows.
+        let next = HvfRetinaResolutionToggle.saved(config.retinaResolution, enabled: enabled)
+        let change: HvfHostSettingLiveSave.Change = { $0.retinaResolution = next }
         if let slug = HvfHostSettingLiveSave.liveSlug(self) {
-            config.retinaResolution = HvfRetinaResolutionToggle.saved(config.retinaResolution, enabled: enabled)
-            // What this run ends with: on then off is `false` even while vm.json still says never set.
-            let next = config.retinaResolution
-            HvfHostSettingLiveSave.record("Retina resolution", for: slug) { $0.retinaResolution = next }
+            config.retinaResolution = next
+            HvfHostSettingLiveSave.record("Retina resolution", for: slug, change)
             displayResizeSettingChanged() // Windows gets the window's size at the new scale now
             return (config.retinaResolution, nil)
         }

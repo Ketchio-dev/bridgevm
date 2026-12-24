@@ -16,7 +16,15 @@ extension HvfEngineSession {
     /// The Retina setting changed while the view stays: the size for the new setting goes out now.
     func displayResizeSettingChanged() {
         displayResize.settingChanged(retina: config.retinaResizeSetting)
-        flushDisplayResize()
+        // The Mac screen didn't move, but its guest pixel grid can change. Reuse the
+        // screen-change path to remap windows and refresh their guest bounds.
+        if let apps = appWindows {
+            let screen = apps.desktop
+            let next = HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScale,
+                                           retina: config.retinaResizeSetting)
+            if next != screen { apps.useDesktop(next); return }
+        }
+        flushDisplayResize() // Even unchanged pixels can need an explicit 100% scale.
     }
 
     func flushDisplayResize() {

@@ -7,7 +7,8 @@ struct NativeCLISetPreference: Encodable {
     /// Requested values; only complete confirms them. Omitted changed means the reply was inconclusive.
     let cpuCount, memoryMiB: Int?
     let networkEnabled, durableDiskWritesEnabled, startWithBridgeVM: Bool?
-    let guestResolution: String?
+    let guestResolution, commandKeyMode: String?
+    let retinaEnabled: Bool?
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
@@ -32,14 +33,22 @@ struct NativeCLISetPreference: Encodable {
         run(rootURL: rootURL, id: id, operation: .autoStart, startWithBridgeVM: startWithBridgeVM)
     }
 
+    static func run(rootURL: URL, id: String, retinaEnabled: Bool) -> Self {
+        run(rootURL: rootURL, id: id, operation: .retina, retinaEnabled: retinaEnabled)
+    }
+
     static func run(rootURL: URL, id: String, guestResolution: String) -> Self {
         run(rootURL: rootURL, id: id, operation: .resolution, guestResolution: guestResolution)
+    }
+
+    static func run(rootURL: URL, id: String, commandKeyMode: String) -> Self {
+        run(rootURL: rootURL, id: id, operation: .commandKey, commandKeyMode: commandKeyMode)
     }
 
     private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
                             cpuCount: Int? = nil, memoryMiB: Int? = nil, networkEnabled: Bool? = nil,
                             durableDiskWritesEnabled: Bool? = nil, startWithBridgeVM: Bool? = nil,
-                            guestResolution: String? = nil) -> Self {
+                            guestResolution: String? = nil, commandKeyMode: String? = nil, retinaEnabled: Bool? = nil) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
             let showChoices = operation == .resources && reason == "hostResourceLimit"
             let schema = switch operation {
@@ -48,11 +57,14 @@ struct NativeCLISetPreference: Encodable {
             case .durableDiskWrites: "bridgevm.app-set-durable-disk-writes.v1"
             case .autoStart: "bridgevm.app-set-auto-start.v1"
             case .resolution: "bridgevm.app-set-resolution.v1"
+            case .commandKey: "bridgevm.app-set-command-key.v1"
+            case .retina: "bridgevm.app-set-retina.v1"
             }
             return Self(schema: schema,
                         vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
                         networkEnabled: networkEnabled, durableDiskWritesEnabled: durableDiskWritesEnabled,
                         startWithBridgeVM: startWithBridgeVM, guestResolution: guestResolution,
+                        commandKeyMode: commandKeyMode, retinaEnabled: retinaEnabled,
                         complete: reason == nil, changed: changed, unavailableReason: reason,
                         maximumCPUCount: showChoices ? NativeRuntimeSettingsRequest.cpuLimit : nil,
                         memoryChoicesMiB: showChoices ? CreateVMMemoryOptions.current.choicesMiB : nil)
@@ -69,7 +81,7 @@ struct NativeCLISetPreference: Encodable {
                 library: library.identity, appInstanceID: status.appInstanceID, vmID: id, savedDigest: digest,
                 cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled,
                 durableDiskWritesEnabled: durableDiskWritesEnabled, startWithBridgeVM: startWithBridgeVM,
-                guestResolution: guestResolution)
+                guestResolution: guestResolution, commandKeyMode: commandKeyMode, retinaEnabled: retinaEnabled)
         } catch {
             return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
@@ -104,7 +116,11 @@ struct NativeCLISetPreference: Encodable {
             let value: String
             if let networkEnabled { value = "networking \(networkEnabled ? "on" : "off")" }
             else if let durableDiskWritesEnabled { value = "durable disk writes \(durableDiskWritesEnabled ? "on" : "off")" }
+            else if let retinaEnabled { value = "experimental Retina resolution \(retinaEnabled ? "on" : "off")" }
             else if let guestResolution { value = "startup resolution \(guestResolution)" }
+            else if let commandKeyMode {
+                value = commandKeyMode == "mac" ? "Command key: Mac shortcuts" : "Command key: Windows key"
+            }
             else if let cpuCount, let memoryMiB { value = "\(cpuCount) CPUs, \(memoryMiB) MiB" }
             else { return "" }
             return "\(NativeCLITextValue.escaped(vmID)): \(value) for the next start (\(changed == true ? "saved" : "unchanged")).\n"
@@ -114,6 +130,8 @@ struct NativeCLISetPreference: Encodable {
             let choices = CreateVMMemoryOptions.current.choicesMiB.map(String.init).joined(separator: ", ")
             return "Keep the saved value or choose 1–\(NativeRuntimeSettingsRequest.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
         case "configurationUnavailable": return "Check the VM ID and its saved settings in BridgeVM.\n"
+        case "unsupportedTarget" where retinaEnabled != nil:
+            return "Choose an installed BridgeVM Windows VM with the signed 2D display driver and 3D graphics off.\n"
         case "unsupportedTarget": return "Choose an installed Windows VM that uses the BridgeVM engine.\n"
         case "suspended" where startWithBridgeVM != nil:
             return "Windows is suspended. Change automatic startup in BridgeVM Settings, or hold Option when opening BridgeVM to skip it once.\n"
@@ -121,6 +139,8 @@ struct NativeCLISetPreference: Encodable {
         case "mediaUnavailable": return "Reconnect the VM’s disk and check its boot settings.\n"
         case "configurationChanged": return "Refresh the library in BridgeVM and check the saved settings.\n"
         case "busy": return "Shut down Windows, close Settings and wait for other VM operations to finish.\n"
+        case "pendingSetting" where commandKeyMode != nil || retinaEnabled != nil:
+            return "A change from the last run hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case "pendingSetting": return "An automatic startup change hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case "saveRefused": return "Couldn’t save these settings. Check disk space and whether the VM is in use.\n"
         case "unconfirmed": return "Couldn’t confirm the save. Check the VM’s settings before trying again.\n"

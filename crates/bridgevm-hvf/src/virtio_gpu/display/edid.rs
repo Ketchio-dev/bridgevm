@@ -13,7 +13,7 @@ pub(crate) fn refresh_hz_from_value(value: Option<&str>) -> u32 {
 }
 
 /// The base block for `width`x`height` at `refresh_hz`, one CTA-861 extension
-/// and, for a raster too fast for the base block's clock field, a DisplayID one.
+/// and a DisplayID timing when it fits there but not in the base block.
 pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     let mut edid = vec![0u8; 256];
     edid[0..8].copy_from_slice(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00]);
@@ -66,13 +66,12 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     }
 
     // viogpu3d vsyncs at the rate of the first detailed timing with a clock,
-    // else of a DisplayID timing (ParseEdidTiming). The descriptor's clock
-    // field is 16 bits of 10 kHz (655.35 MHz): 120 Hz fits up to about
-    // 2560x1600. A faster raster leaves the slot empty and goes in a DisplayID
-    // extension, so the guest keeps the screen's rate at any size.
+    // else of a DisplayID timing (ParseEdidTiming). The base descriptor has
+    // a 16-bit clock in 10 kHz units but only 12 bits per active dimension.
+    // Even when the clock fits, 4096x720 would advertise zero active pixels.
     let pixel_clock_10khz = required_pixel_clock_10khz(width, height, refresh_hz);
-    let fits = pixel_clock_10khz <= u64::from(u16::MAX);
-    edid[54..72].copy_from_slice(&if fits {
+    let fits_base = width <= 0xfff && height <= 0xfff && pixel_clock_10khz <= u64::from(u16::MAX);
+    edid[54..72].copy_from_slice(&if fits_base {
         detailed_timing_descriptor(width, height, refresh_hz)
     } else {
         monitor_descriptor(0x10, &[]) // dummy descriptor
@@ -98,22 +97,24 @@ pub(crate) fn build_edid(width: u32, height: u32, refresh_hz: u32) -> Vec<u8> {
     ));
     edid[90..108].copy_from_slice(&monitor_descriptor_text(0xfc, b"BridgeVM GPU"));
     edid[108..126].copy_from_slice(&monitor_descriptor_text(0xfe, b"virtio-gpu"));
-    edid[126] = if fits { 1 } else { 2 }; // extension blocks
-    edid[127] = checksum(&edid[..127]);
     edid[128..].copy_from_slice(&cta_extension());
-    if !fits {
+    // Type I stores counts minus one. Omit an unencodable startup timing
+    // rather than advertise a wrapped mode. All live resize sizes fit.
+    if !fits_base && width <= 1 << 16 && height <= 1 << 16 && pixel_clock_10khz <= 1 << 24 {
         edid.extend_from_slice(&displayid_extension(width, height, pixel_clock_10khz));
     }
+    edid[126] = (edid.len() / 128 - 1) as u8;
+    edid[127] = checksum(&edid[..127]);
     edid
 }
 
 /// A DisplayID 1.3 extension with one type I detailed timing: the raster the
-/// base block's descriptor would describe, with a 24-bit clock field. It comes
+/// base block cannot describe, with 16-bit dimensions and a 24-bit clock. It comes
 /// after the CTA block, which viogpudo reads at block 1; viogpu3d drops it
 /// before Windows sees the EDID (NormalizeHostEdid). QEMU's generator writes
 /// large modes the same way.
 fn displayid_extension(width: u32, height: u32, pixel_clock_10khz: u64) -> [u8; 128] {
-    debug_assert!(pixel_clock_10khz < 1 << 24);
+    debug_assert!(pixel_clock_10khz <= 1 << 24);
     let (h_blank, v_blank) = blanking(width, height);
     let mut ext = [0u8; 128];
     ext[0] = 0x70; // DisplayID extension tag
@@ -129,7 +130,7 @@ fn displayid_extension(width: u32, height: u32, pixel_clock_10khz: u64) -> [u8; 
     // Sync as the descriptor has it: 48/32 pixels, 3/5 lines.
     let fields = [width, h_blank, 48, 32, height, v_blank, 3, 5];
     for (slot, value) in fields.into_iter().enumerate() {
-        timing[4 + slot * 2..6 + slot * 2].copy_from_slice(&(value as u16 - 1).to_le_bytes());
+        timing[4 + slot * 2..6 + slot * 2].copy_from_slice(&((value - 1) as u16).to_le_bytes());
     }
     timing[9] |= 0x80; // positive horizontal sync, negative vertical, as byte 17's 0x1a
     ext[28] = checksum(&ext[1..28]); // the DisplayID section's own checksum

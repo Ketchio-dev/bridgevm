@@ -1,14 +1,13 @@
 //! Thread-confined scanout helpers for the Venus renderer worker.
 
 use super::*;
-use crate::virtio_gpu_3d::{ScanoutPresentResult, VirtioGpu3dBackend};
+use crate::virtio_gpu_3d::{ScanoutPresentResult, ScanoutSource, VirtioGpu3dBackend};
 
 impl ThreadedVenusBackend {
     pub(crate) fn read_scanout_on_worker(
         &self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         out: &mut [u8],
     ) -> bool {
         let out_address = out.as_mut_ptr() as usize;
@@ -16,15 +15,14 @@ impl ThreadedVenusBackend {
         self.call(move |backend| {
             // call() blocks, so the output remains alive and exclusively borrowed.
             let out = unsafe { std::slice::from_raw_parts_mut(out_address as *mut u8, out_len) };
-            backend.scanout_read(resource_id, width, height, out)
+            backend.scanout_read_box(resource_id, source, out)
         })
     }
 
     pub(crate) fn present_scanout_on_worker(
         &self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
@@ -35,7 +33,7 @@ impl ThreadedVenusBackend {
             let readback = (readback_len != 0).then(|| unsafe {
                 std::slice::from_raw_parts_mut(readback_address as *mut u8, readback_len)
             });
-            backend.scanout_present(resource_id, width, height, blit_iosurface, readback)
+            backend.scanout_present(resource_id, source, blit_iosurface, readback)
         })
     }
 
@@ -48,8 +46,7 @@ impl ThreadedVenusBackend {
     pub(crate) fn start_present_on_worker(
         &self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         mut readback: Option<Vec<u8>>,
     ) -> std::sync::mpsc::Receiver<(ScanoutPresentResult, Option<Vec<u8>>)> {
@@ -58,8 +55,7 @@ impl ThreadedVenusBackend {
             .send(VenusWorkerMessage::Run(Box::new(move |backend| {
                 let result = backend.scanout_present(
                     resource_id,
-                    width,
-                    height,
+                    source,
                     blit_iosurface,
                     readback.as_deref_mut(),
                 );

@@ -97,6 +97,37 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
     }
 
+    func testTurningOffAfterAFailedFirstRetinaSaveStillRequests100Percent() throws {
+        let f = try HvfRuntimeSessionStoreFixture()
+        defer { f.clean() }
+        var saved = f.config(); saved.virtioDisplayDriverInstalled = true; f.save(saved)
+        let library = f.library(probe: HvfClipboardSyncProbe())
+        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+        session.connectionState = .connected(host: "fixture")
+        XCTAssertTrue(session.applyRetinaResolutionToggle(true) == (true, nil))
+        session.connectionState = .stopped
+        XCTAssertNotNil(HvfHostSettingLiveSave.saveIfStopped(session, publish: { _, _ in
+            .notPublished(CocoaError(.fileWriteOutOfSpace))
+        }))
+
+        let draft = HvfVMSettingsDraft(session: session)
+        draft.name = "Work PC"
+        XCTAssertNil(session.applyGuestResolution("1920x1080").message)
+        XCTAssertNil(library.latestConfiguration(for: saved).retinaResolution)
+        XCTAssertEqual(session.config.retinaResolution, true, "The retained switch is still on")
+        let off = session.applyRetinaResolutionToggle(false)
+        XCTAssertNil(off.message)
+        session.config.retinaResolution = off.setting // the switch writes the returned value through its binding
+        XCTAssertTrue(draft.finish())
+        let latest = try NativeLibraryReader.readConfig(rootURL: f.root, id: saved.slug)
+        XCTAssertEqual(latest.name, "Work PC")
+        XCTAssertEqual(latest.guestResolution, "1920x1080")
+        XCTAssertEqual(latest.retinaResolution, false)
+        XCTAssertEqual(library.selectedDetail?.config.retinaResolution, false)
+        XCTAssertEqual(session.config.retinaResizeSetting, false)
+        XCTAssertNil(HvfHostSettingLiveSave.pending[saved.slug])
+    }
+
     func testHelpTextIsKoreanAndMarkedExperimental() {
         let text = HvfRetinaResolutionToggle.helpText(persists: true)
         for needle in ["Experimental", "native pixels", "200%", "CPU", "blurry", "standard resolution", "later turn it off", "100%",

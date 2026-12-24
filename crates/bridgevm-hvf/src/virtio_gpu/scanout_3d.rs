@@ -1,8 +1,8 @@
 //! 3D scanout presentation: GL readback pacing, IOSurface blit and verify, deferred flush.
 
-use super::fb_sink_write::clip_to_frame;
 use super::scanout_readback::{fnv1a64, full_frame_readback};
 use super::*;
+use crate::virtio_gpu_3d::ScanoutSource;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -13,6 +13,37 @@ pub(crate) enum ScanoutReadbackOutcome {
     Done,
     NotDue,
     NoFrame,
+}
+
+// Keep pending, cancelled and failed damage in resource coordinates until
+// compositing, so a rebind can clip it against the new source rectangle.
+fn clip_to_view(rect: Rect, view: Rect) -> Option<Rect> {
+    let x = rect.x.max(view.x);
+    let y = rect.y.max(view.y);
+    let right = rect
+        .x
+        .saturating_add(rect.width)
+        .min(view.x.saturating_add(view.width));
+    let bottom = rect
+        .y
+        .saturating_add(rect.height)
+        .min(view.y.saturating_add(view.height));
+    (right > x && bottom > y).then(|| Rect {
+        x,
+        y,
+        width: right - x,
+        height: bottom - y,
+    })
+}
+
+impl ScanoutSource {
+    pub(super) fn local_damage(self, rect: Rect) -> Rect {
+        Rect {
+            x: rect.x - self.x,
+            y: rect.y - self.y,
+            ..rect
+        }
+    }
 }
 
 impl VirtioGpu {
@@ -57,41 +88,85 @@ impl VirtioGpu {
     /// Remember missed pixels, not pending work: only a guest flush should
     /// cause another read. Async completions have already passed the epoch check.
     pub(super) fn failed_cpu_readback(&mut self, rect: Rect) {
-        let Some(view) = self.last_set_scanout_rect else {
-            return;
-        };
-        if view.x == 0 && view.y == 0 && clip_to_frame(rect, view.width, view.height).width != 0 {
-            self.skipped_3d_frame = true;
+        self.missed_3d_damage = Some(rect);
+    }
+
+    fn visible_view(&self, view: Rect) -> Rect {
+        Rect {
+            width: view.width.min(self.width),
+            height: view.height.min(self.height),
+            ..view
         }
     }
 
-    pub(super) fn readback_damage(&self, rect: Rect) -> Option<Rect> {
-        // The renderer already reads the frame. Use the whole view once on
-        // recovery, but don't turn empty or unrelated damage into a repaint.
+    // SET_SCANOUT validated the view against the resource. Keep the existing
+    // transfer dimensions for unshifted reads and IOSurface verification.
+    pub(super) fn readback_source(&self, width: u32, height: u32) -> ScanoutSource {
         match self.last_set_scanout_rect {
-            Some(view) if self.skipped_3d_frame && !self.scanout_iosurface => {
-                (clip_to_frame(rect, view.width, view.height).width != 0).then_some(view)
+            Some(view) if !self.scanout_iosurface && (view.x != 0 || view.y != 0) => {
+                let view = self.visible_view(view);
+                ScanoutSource {
+                    x: view.x,
+                    y: view.y,
+                    width: view.width,
+                    height: view.height,
+                }
             }
+            _ => ScanoutSource::origin(width.min(self.width), height.min(self.height)),
+        }
+    }
+
+    fn visible_cpu_damage(&self, rect: Rect) -> Option<Rect> {
+        match self.last_set_scanout_rect {
+            Some(view) if !self.scanout_iosurface => clip_to_view(rect, self.visible_view(view)),
             _ => Some(rect),
         }
     }
 
-    pub(super) fn has_unpublished_3d_frame(&self, view: Rect) -> bool {
-        let Some(bound) = self.scanout_resource else {
-            return false;
-        };
-        let visible =
-            |id, damage| id == bound && clip_to_frame(damage, view.width, view.height).width != 0;
-        self.skipped_3d_frame
-            || matches!(self.pending_3d_scanout, Some((id, r)) if visible(id, r))
-            || matches!(self.async_present_pending, Some((_, req, r)) if visible(req.resource_id, r))
+    pub(super) fn readback_damage(&self, rect: Rect) -> Option<Rect> {
+        // Only a visible flush can trigger recovery. A cancelled read from
+        // a previous view contributes just its still-visible damage.
+        let visible = self.visible_cpu_damage(rect)?;
+        match self.missed_3d_damage {
+            Some(missed) if !self.scanout_iosurface => Some(union_rect(missed, visible)),
+            _ => Some(visible),
+        }
+    }
+
+    pub(super) fn rebind_cpu_damage(&self, resource_id: u32, view: Rect) -> Option<Rect> {
+        let bound = self.scanout_resource?;
+        let old = self.last_set_scanout_rect?;
+        let visible = self.visible_view(view);
+        let cancelled = self.async_present_pending.as_ref().and_then(|(_, req, r)| {
+            self.async_present
+                .resolve_completion(*req, Some(bound))
+                .ok()?;
+            Some(*r)
+        });
+        if bound == resource_id {
+            // The epoch change rejects the old pixels, not their damage.
+            // An undispatched flush is still pending and clips at dispatch.
+            let missed = cancelled.or(self.missed_3d_damage)?;
+            return clip_to_view(missed, visible);
+        }
+        // On a page flip the replacement image covers the previous frame.
+        let pending = matches!(self.pending_3d_scanout, Some((id, r))
+            if id == bound && clip_to_view(r, visible).is_some());
+        (old == view && (pending || cancelled.is_some() || self.missed_3d_damage.is_some()))
+            .then_some(visible)
     }
 
     pub(crate) fn defer_3d_scanout(&mut self, resource_id: u32, rect: Rect) {
+        // Clip before union: two off-view flushes can bound a visible region.
+        let Some(rect) = self.visible_cpu_damage(rect) else {
+            return;
+        };
         self.deferred_scanout_flush_count = self.deferred_scanout_flush_count.saturating_add(1);
         let pending = match self.pending_3d_scanout.take() {
             Some((pending_id, pending_rect)) if pending_id == resource_id => {
-                (resource_id, union_rect(pending_rect, rect))
+                // A same-resource rebind may have moved or shrunk the view.
+                let pending = self.visible_cpu_damage(pending_rect);
+                (resource_id, pending.map_or(rect, |r| union_rect(r, rect)))
             }
             // A different resource means the scanout switched; the stale
             // pending frame is superseded, not unioned.
@@ -202,14 +277,13 @@ impl VirtioGpu {
         let Some(info) = self.three_d.scanout_3d_info(resource_id) else {
             return ScanoutReadbackOutcome::NoFrame;
         };
-        let readback_width = info.width.min(self.width);
-        let readback_height = info.height.min(self.height);
+        let source = self.readback_source(info.width, info.height);
+        let (readback_width, readback_height) = (source.width, source.height);
         let readback_len = scanout_len(readback_width, readback_height);
         self.scanout_readback_scratch.resize(readback_len, 0);
         let present = self.three_d.present_3d_scanout(
             resource_id,
-            readback_width,
-            readback_height,
+            source,
             blit_iosurface,
             Some(&mut self.scanout_readback_scratch),
         );
@@ -226,13 +300,14 @@ impl VirtioGpu {
         let transfer_ok = present.readback_ok.unwrap_or(false);
         let transfer_ns = present.readback_duration_ns;
         let composite_started = Instant::now();
+        let damage = source.local_damage(rect);
         let swap_readback = transfer_ok
             && full_frame_readback(
                 readback_width,
                 readback_height,
                 self.width,
                 self.height,
-                rect,
+                damage,
             );
         let readback_ok = transfer_ok
             && (swap_readback
@@ -243,7 +318,7 @@ impl VirtioGpu {
                     &mut self.scanout,
                     self.width,
                     self.height,
-                    rect,
+                    damage,
                 ));
         let composite_ns = composite_started
             .elapsed()
@@ -318,7 +393,7 @@ impl VirtioGpu {
             std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
         }
         if readback_ok {
-            self.skipped_3d_frame = false;
+            self.missed_3d_damage = None;
             self.last_3d_scanout_readback = Some(Instant::now());
             self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
             let bytes = u64::from(readback_width)

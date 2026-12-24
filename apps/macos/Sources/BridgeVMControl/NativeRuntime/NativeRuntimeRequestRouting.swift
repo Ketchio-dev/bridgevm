@@ -23,7 +23,7 @@ extension NativeRuntimeRequestRouter {
             guard let control else { throw NativeRuntimeError.invalidMessage }
             return try NativeRuntimeCodec.encode(try await control(request, context))
         case Setting.resources.rawValue, Setting.network.rawValue, Setting.durableDiskWrites.rawValue,
-             Setting.autoStart.rawValue, Setting.resolution.rawValue:
+             Setting.autoStart.rawValue, Setting.resolution.rawValue, Setting.commandKey.rawValue, Setting.retina.rawValue:
             let request = try NativeRuntimeCodec.decode(NativeRuntimeSettingsRequest.self, from: bytes, limit: limit)
             guard request.library == library else { throw NativeRuntimeError.libraryChanged }
             guard let settings, NativeRuntimeCodec.validUUID(request.requestID),

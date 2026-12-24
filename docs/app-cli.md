@@ -134,6 +134,28 @@ including `auto`. Only `complete: true` confirms the save. If unsure, read
 `displayWidth` and `displayHeight` stay unchanged. The window can determine
 the actual resolution; this command doesn't set DPI or resize a running VM.
 
+To enable experimental Retina resolution, shut down Windows, keep BridgeVM
+open and run `bridgevm app set-retina dev-vm --retina on --json`. This requires
+the signed 2D driver with 3D off. On a suitable Retina display, resizing the
+window requests native pixels and 200% scaling. The fallback is 100%. Larger
+frames can increase CPU use.
+
+Use `--retina off` to turn it off. If you never enabled it, Windows keeps its
+own scaling. **After enabling it, Off requests 100% on resize**, overriding
+custom Windows scaling. The `bridgevm.app-set-retina.v1` report echoes the
+requested switch as `retinaEnabled`. Only `complete: true` confirms the result.
+If unsure, read `settings --json` rather than repeating the command. The saved
+`retinaResolution` can be omitted, true or false. It is not a live DPI reading.
+
+With Windows shut down (not suspended) and BridgeVM open, run
+`bridgevm app set-command-key dev-vm --command-key windows --json` to use
+Command as the Windows key in the VM. Use `--command-key mac` to restore Mac
+shortcuts. This removes the override, so `settings` normally omits
+`commandKeyMode` for the default. The `bridgevm.app-set-command-key.v1` report
+echoes the requested mode. Only `complete: true` confirms the result. If the
+reply is lost, check `settings` before trying again. This doesn't send keys or
+change which shortcuts the guest CLI accepts.
+
 With Windows shut down (not suspended) and BridgeVM open, run
 `bridgevm app set-auto-start dev-vm --auto-start off --json` to turn off
 **Start this VM when BridgeVM opens**. Use `on` to enable it. The command
@@ -183,6 +205,13 @@ for removed registrations accessible.
 Ownership distinguishes `owned`, `attached-observation`, `owned-exit-observed`, and
 `not-observed`. Current-app owned sessions may add `graphicsMode` as `basic-3d-off` or `experimental-3d`; attached sessions report `unverified`, while older app responses omit it. An observed owned child
 exit does not prove guest shutdown, guest health, or descendant cleanup.
+
+During an app-owned run, `audioOutputStartup` may report `not-requested`,
+`requested` (no startup result observed yet), `started` (the host output opened)
+or `failed` (the output didn't start for this run). An omitted field means
+unknown. This reports startup only, not current audibility, the selected device
+or microphone access.
+
 For owned and attached sessions, `guestServiceStarted` reports whether the app
 has seen Guest Tools start its command service in this boot. The first agent
 hello can set `connectionState` to `connected` before that. A Windows restart

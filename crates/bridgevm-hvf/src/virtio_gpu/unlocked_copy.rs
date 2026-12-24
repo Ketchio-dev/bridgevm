@@ -275,6 +275,8 @@ impl VirtioGpu {
                 CopyWork::Flush { fb_sink, .. } => self.fb_sink = fb_sink,
                 CopyWork::BlobFlush { fb_sink, .. } => self.fb_sink = Some(fb_sink),
             }
+            // The writer could have been out with the copy at reset.
+            self.invalidate_fb_damage_base();
         } else {
             if !copy.ran {
                 copy.run(mem);

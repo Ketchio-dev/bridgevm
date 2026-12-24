@@ -18,22 +18,24 @@ import unicodedata
 import uuid
 
 from vmctl_frame import CropError, NoChange, capture, dimensions
-from vmctl_windows import WindowError, focus_window, guest_restarted, windows
+from vmctl_windows import WindowError, focus_window, guest_restarted, parse_buttons, track_session, window_target, windows
 
 
 NO_VM = ("doctor", "list")
+COMMAND_KEY_MODES = ("mac", "windows")
 STARTUP_RESOLUTIONS = ("auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200",
                        "2560x1440", "2560x1600")
 TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
-           "set-auto-start": "--auto-start"}
+           "set-auto-start": "--auto-start", "set-retina": "--retina"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution", *TOGGLES)
+                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution",
+                           "set-command-key", *TOGGLES)
 
 
 def private_diagnostics(options):
     # Discovery and launch never expose paths or native diagnostics, even in text mode.
     return getattr(options, "json", False) or getattr(options, "command", None) in (
-        "apps", "launch-app", "windows", "focus-window", "input-capabilities", "caret")
+        "apps", "launch-app", "windows", "focus-window", "controls", "input-capabilities", "caret")
 
 
 class ControlError(Exception):
@@ -126,8 +128,8 @@ class Guest:
 
     def __init__(self, options):
         self.options = options
-        if (getattr(options, "command", None) in ("focus-window", "caret") or getattr(options, "window", None) is not None
-                or getattr(options, "expect_window", None) is not None):
+        if (getattr(options, "command", None) in ("focus-window", "controls", "caret")
+                or getattr(options, "window", None) is not None or getattr(options, "expect_window", None) is not None):
             self.deadline = time.monotonic() + options.timeout
         if getattr(options, "with_change_ref", False) or getattr(options, "after_change", None) is not None:
             self.deadline = time.monotonic() + options.timeout
@@ -170,6 +172,11 @@ class Guest:
 
     def current(self, *, after_reply=False):
         identity, session = owned_session(self.options, timeout=self.remaining())
+        if self.options.command == "controls":
+            if (session.get("pendingStart") or not guest_ready(session, require_service=True)
+                    or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
+                raise ControlError("Check VM status and wait for Guest Tools before listing buttons.")
+            return identity
         # A queued command could run much later on Resume. Keep accepting already completed replies.
         host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
         if self.options.command == "caret":
@@ -201,6 +208,7 @@ class Guest:
             self.check_caret_tail(gap)
         # Keep a partial record visible if its newline arrives after submission.
         log.seek(offset + gap.rfind(b"\n") + 1)
+        return gap
 
     def run(self, command, timeout=None, vmm=False, expected=None, frame_size=None, expect_run=None):
         # Each call has its own write boundary: a completed list is not a submitted launch.
@@ -235,7 +243,7 @@ class Guest:
                         fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
-                if command.startswith(("STARTAPP ", "TEXTINPUT ", "CARET ")):
+                if command.startswith(("STARTAPP ", "TEXTINPUT ", "CARET ", "PING BVCONTROLS1 ")):
                     self.check_continuation(log, log_path)
                 if self.deadline is not None:
                     timeout = self.remaining()  # Never submit a click after the inventory used up the deadline.
@@ -284,14 +292,18 @@ class Guest:
         end = b"\nBVAGENT END " + command.encode()
         query = getattr(self.options, "command", None)
         continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT ", "CARET "))
+        controls = command.startswith("PING BVCONTROLS1 ")
+        legacy_pong = b"BVAGENT " + command.encode() + b" -> PONG" if controls else None
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
                 raise ControlError("Run log replaced; command was not retried.")
             chunk = log.read(65536)
             result += chunk
-            if chunk and (pixel_input or continuation or command.startswith("STARTAPP ")):
+            if chunk and (pixel_input or continuation or controls or command.startswith("STARTAPP ")):
                 check_guest_restart(result)
+            if chunk and controls and legacy_pong in result.splitlines():
+                raise ControlError("Update BridgeVM and Guest Tools to list buttons.")
             match = start.search(result)
             if match:
                 finish = result.find(end + b"\n", match.end())
@@ -308,6 +320,8 @@ class Guest:
                     if continuation:
                         # The next read must include a partial restart record after END.
                         log.seek(result.rfind(b"\n") + 1 - len(result), os.SEEK_CUR)
+                    if controls and match[1] not in (b"0", b"1", b"255"):
+                        raise ControlError("Invalid button reply. Check Guest Tools.")
                     output = result[match.end():finish].decode("utf-8", "replace")
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
             if len(result) > 8 * 1024 * 1024:
@@ -513,6 +527,41 @@ def window_bounds(guest, target):
                 and not w["taskbar"] and w["x"] >= 0 and w["y"] >= 0):
             return w["x"], w["y"], w["width"], w["height"]
     raise ControlError("Check the foreground window, its process and its position in Windows.")
+
+
+def controls(options):
+    hwnd, pid = window_target(options.target)
+    guest = Guest(options)
+    path = guest.evidence / "run.log"
+    with regular(path, os.O_RDONLY) as log:
+        track_session(guest, log)
+        bounds = window_bounds(guest, options.target)
+        x, y, width, height = bounds
+        if x + width > 16384 or y + height > 16384:
+            raise ControlError("Keep the foreground window on a single primary display.")
+        # Older relays forward PING rather than treating a new verb as a shell command.
+        request = f"BVCONTROLS1 {uuid.uuid4()} {hwnd} {pid}"
+        code, payload = guest.run("PING " + request)
+        if code == 255:
+            raise ControlError("Update BridgeVM and Guest Tools to list buttons.")
+        if code:
+            raise ControlError("Could not list buttons. Check the foreground window, Guest Tools and desktop button observer.")
+        buttons = parse_buttons(payload, request, bounds)
+        guest.check_continuation(log, path)
+        if window_bounds(guest, options.target) != bounds:
+            raise ControlError("The window moved or resized. Check the foreground window again.")
+        # Recheck the entire observation, including later log chunks and the final WINLIST.
+        records = guest.check_continuation(log, path).splitlines()
+        label = b"BVAGENT CMD PING " + request.encode() + b" exit="
+        if sum(line.startswith(label) for line in records) != 1:
+            raise ControlError("Missing or conflicting button replies. Check Guest Tools.")
+        guest.remaining()
+    window = dict(hwnd=hwnd, pid=pid, x=x, y=y, width=width, height=height)
+    summary = f"Windows buttons: {len(buttons)}"
+    if not options.json:
+        summary += "".join(f"\n{b['width']}x{b['height']} at {b['x']},{b['y']}\t{b['name']!r}\t{b['automationId']!r}"
+                           for b in buttons)
+    return report(options, 0, output=summary, window=window, buttons=buttons)
 
 
 def change_capture(guest, options, crop):
@@ -727,12 +776,21 @@ def parser():
         description = None
         if name in ("pause", "resume", "suspend"):
             description = f"Request {name.capitalize()} for a VM this app started."
+        if name == "set-retina":
+            description = ("Save experimental Retina resolution for a shut-down Windows VM with the signed 2D driver "
+                           "and 3D off. Once enabled, turning it off overrides custom scaling on resize.")
         command = commands.add_parser(name, help=description or "Delegate to bridgevm app " + name,
                                       description=description)
         if name not in NO_VM:
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
+        if name == "set-retina":
+            command.allow_abbrev = False
         if name in TOGGLES:
             command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)
+        if name == "set-command-key":
+            command.allow_abbrev = False
+            command.add_argument("--command-key", required=True, action=SingleOption, choices=COMMAND_KEY_MODES,
+                                 help="Save Mac shortcuts (mac) or Windows key (windows). Shut down Windows first.")
         if name == "set-resolution":
             command.add_argument("--resolution", required=True, action=SingleOption, choices=STARTUP_RESOLUTIONS,
                                  help="Save a startup mode, or clear the override with auto. Does not resize a live VM.")
@@ -752,6 +810,8 @@ def parser():
     guest_command("windows", help="List guest windows and their bounds in Windows pixels")
     guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
         "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")
+    guest_command("controls", help="List foreground Windows app buttons using the separate desktop button observer").add_argument(
+        "target", metavar="HWND:PID", help="Exact foreground handle and process ID from windows --json")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
@@ -824,6 +884,8 @@ def main(argv=None):
             operands = [] if options.command in NO_VM else [options.vm]
             if options.command in TOGGLES:
                 operands += [TOGGLES[options.command], options.toggle]
+            if options.command == "set-command-key":
+                operands += ["--command-key", options.command_key]
             if options.command == "set-resolution":
                 operands += ["--resolution", options.resolution]
             if options.command == "set-resources":
@@ -833,6 +895,8 @@ def main(argv=None):
             return native(options, options.command, *operands)
         if options.command == "wait-guest":
             return wait_guest(options)
+        if options.command == "controls":
+            return controls(options)
         crop = None
         if options.command == "screenshot" and options.crop is not None:
             if not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", options.crop):

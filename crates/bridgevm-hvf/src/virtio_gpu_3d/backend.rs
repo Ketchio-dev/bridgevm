@@ -1,5 +1,5 @@
 //! The host-renderer abstraction and the plain value types that cross it.
-use super::{ScanoutPresentPending, ScanoutPresentResult};
+use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
 
 // Renderer capability, fence, and submission result value types.
 
@@ -121,11 +121,14 @@ pub trait VirtioGpu3dBackend: Send {
     fn unmap_blob(&mut self, resource_id: u32);
     fn scanout_map(&mut self, resource_id: u32) -> Option<ScanoutMappedBlob>;
     fn scanout_unmap(&mut self, resource_id: u32);
-    fn scanout_read(
+    fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
+        self.scanout_read_box(resource_id, ScanoutSource::origin(width, height), out)
+    }
+    /// Unsupported boxes fail the read, never substitute pixels from the origin.
+    fn scanout_read_box(
         &mut self,
         _resource_id: u32,
-        _width: u32,
-        _height: u32,
+        _source: ScanoutSource,
         _out: &mut [u8],
     ) -> bool {
         false
@@ -146,14 +149,13 @@ pub trait VirtioGpu3dBackend: Send {
     fn scanout_present(
         &mut self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
         let blit_started = std::time::Instant::now();
         let surface_id = blit_iosurface
-            .then(|| self.scanout_blit_iosurface(resource_id, width, height))
+            .then(|| self.scanout_blit_iosurface(resource_id, source.width, source.height))
             .flatten();
         let blit_duration_ns = if blit_iosurface {
             blit_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
@@ -161,7 +163,7 @@ pub trait VirtioGpu3dBackend: Send {
             0
         };
         let readback_started = std::time::Instant::now();
-        let readback_ok = readback.map(|out| self.scanout_read(resource_id, width, height, out));
+        let readback_ok = readback.map(|out| self.scanout_read_box(resource_id, source, out));
         let readback_duration_ns = if readback_ok.is_some() {
             readback_started
                 .elapsed()
@@ -187,8 +189,7 @@ pub trait VirtioGpu3dBackend: Send {
     fn scanout_present_start(
         &mut self,
         _resource_id: u32,
-        _width: u32,
-        _height: u32,
+        _source: ScanoutSource,
         _blit_iosurface: bool,
         _readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {

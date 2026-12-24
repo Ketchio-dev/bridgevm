@@ -168,6 +168,28 @@ fn auto_start_is_an_explicit_preference_not_a_start_request() {
 }
 
 #[test]
+fn retina_requires_one_explicit_toggle_for_one_vm() {
+    let verb = ["bridgevm", "app", "set-retina"];
+    for choice in ["on", "off"] {
+        let options = ["개발-vm", "--retina", choice, "--library", "/VMs", "--json"];
+        let args = [&verb[..], &options].concat();
+        let expected = [&["--cli", "set-retina"][..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &["--retina", "on", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec!["--retina", "auto"],
+        vec!["--retina", "off", "--retina=on"],
+        vec!["--retina", "on", "--auto-start", "on"],
+        vec!["--retina", "off", "--resolution", "auto"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn resolution_forwards_only_an_explicit_startup_choice() {
     let verb = ["bridgevm", "app", "set-resolution"];
     for mode in [
@@ -194,6 +216,27 @@ fn resolution_forwards_only_an_explicit_startup_choice() {
         vec!["--resolution", "1600x900"],
         vec!["--resolution", "auto", "--resolution=1280x800"],
         vec!["--resolution", "auto", "--auto-start", "off"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
+fn command_key_requires_one_explicit_mapping_for_one_vm() {
+    let verb = ["bridgevm", "app", "set-command-key"];
+    for mode in ["mac", "windows"] {
+        let options = ["개발-vm", "--command-key", mode, "--json"];
+        let args = [&verb[..], &options].concat();
+        let expected = [&["--cli", "set-command-key"][..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &["--command-key", "mac", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec!["--command-key", "Mac"],
+        vec!["--command-key", "windows", "--command-key=mac"],
+        vec!["--command-key", "mac", "--resolution", "auto"],
     ] {
         let args = [&verb[..], &["vm"], &flags].concat();
         assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);

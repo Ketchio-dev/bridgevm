@@ -31,21 +31,20 @@ impl VirtioGpu3d {
     pub fn present_3d_scanout(
         &mut self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
         let Some(info) = self.scanout_3d_info(resource_id) else {
             return ScanoutPresentResult::default();
         };
-        if width > info.width || height > info.height {
+        if !source.fits(info.width, info.height) {
             return ScanoutPresentResult::default();
         }
         self.backend
             .as_mut()
             .map_or_else(ScanoutPresentResult::default, |backend| {
-                backend.scanout_present(resource_id, width, height, blit_iosurface, readback)
+                backend.scanout_present(resource_id, source, blit_iosurface, readback)
             })
     }
 
@@ -54,17 +53,16 @@ impl VirtioGpu3d {
     pub fn scanout_present_start(
         &mut self,
         resource_id: u32,
-        width: u32,
-        height: u32,
+        source: ScanoutSource,
         blit_iosurface: bool,
         readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {
         let info = self.scanout_3d_info(resource_id)?;
-        if width > info.width || height > info.height {
+        if !source.fits(info.width, info.height) {
             return None;
         }
         self.backend.as_mut().and_then(|backend| {
-            backend.scanout_present_start(resource_id, width, height, blit_iosurface, readback)
+            backend.scanout_present_start(resource_id, source, blit_iosurface, readback)
         })
     }
 

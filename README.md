@@ -194,7 +194,9 @@ python3 scripts/vmctl.py --bridgevm "$cli" status dev-vm --json
 
 The [native app CLI](docs/app-cli.md) manages the VM and its saved settings.
 The [guest CLI](docs/vmctl.md) also lists Windows apps and windows, sends input,
-runs PowerShell and captures the guest’s published 2D screen.
+runs PowerShell and captures the guest’s published 2D screen. With updated Guest
+Tools and the optional [Windows button observer](docs/vmctl.md#windows-apps),
+the experimental `controls` query lists a foreground app’s buttons without pressing them.
 
 For an AI client, [connect the local MCP server](docs/agent-control.md) over
 stdio. Point it to the same CLI with `--bridgevm`, set `--vm dev-vm` and start

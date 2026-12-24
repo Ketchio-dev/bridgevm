@@ -61,7 +61,7 @@ final class NativeCLISetResourcesTests: XCTestCase {
         func send(cpu: Int, expectedDigest: String) async throws -> NativeRuntimeSettingsResponse.Outcome {
             let request = NativeRuntimeSettingsRequest(schema: .resources,
                 requestID: UUID().uuidString, library: library.identity, appInstanceID: instance, vmID: id,
-                savedDigest: expectedDigest, cpuCount: cpu, memoryMiB: 4096, networkEnabled: nil, durableDiskWritesEnabled: nil, startWithBridgeVM: nil, guestResolution: nil)
+                savedDigest: expectedDigest, cpuCount: cpu, memoryMiB: 4096, networkEnabled: nil, durableDiskWritesEnabled: nil, startWithBridgeVM: nil, guestResolution: nil, commandKeyMode: nil, retinaEnabled: nil)
             return try await Task.detached {
                 try NativeRuntimeClientExchange.perform(rootURL: root, identity: request.library,
                     bytes: NativeRuntimeCodec.encode(request)) {

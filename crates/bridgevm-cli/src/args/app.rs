@@ -32,7 +32,7 @@ impl Args for AppArgs {
             .mut_subcommands(|verb| verb.arg(library.clone()))
             .arg(library)
             .arg(json)
-            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes, set-auto-start, set-resolution and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes, set-auto-start, set-resolution, set-retina, set-command-key and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -241,6 +241,27 @@ pub(crate) enum AppCommand {
         #[arg(long, value_name = "MODE", value_parser = ["auto", "1024x768", "1280x800", "1440x900", "1680x1050",
                                                        "1920x1080", "1920x1200", "2560x1440", "2560x1600"])]
         resolution: String,
+    },
+    /// Save experimental Retina resolution for a shut-down Windows VM. Requires BridgeVM open.
+    ///
+    /// Requires the signed 2D display driver with 3D off. Enabling Retina requests native
+    /// pixels and 200% scaling on resize and can use more CPU. Standard displays and very
+    /// large windows use 100%. Disabling Retina requests 100% on resize, overriding custom
+    /// Windows scaling. If never enabled, off leaves Windows scaling alone.
+    /// This command does not resize a running VM or read Windows DPI.
+    SetRetina {
+        id: String,
+        #[arg(long, value_parser = ["on", "off"])]
+        retina: String,
+    },
+    /// Save the Command key mapping for a shut-down Windows VM. Requires BridgeVM open.
+    ///
+    /// mac restores the default Mac shortcuts and clears any override, even an unrecognized one.
+    /// windows maps Command to the Windows key. This sends no keystrokes.
+    SetCommandKey {
+        id: String,
+        #[arg(long, value_name = "MODE", value_parser = ["mac", "windows"])]
+        command_key: String,
     },
     /// Save CPU count and memory together for a shut-down Windows VM. Requires the app open.
     SetResources {

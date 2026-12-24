@@ -53,9 +53,8 @@ impl VirtioGpu {
         let Some(info) = self.three_d.scanout_3d_info(resource_id) else {
             return false;
         };
-        let width = info.width.min(self.width);
-        let height = info.height.min(self.height);
-        match self.async_present.offer(resource_id, width, height) {
+        let source = self.readback_source(info.width, info.height);
+        match self.async_present.offer(resource_id, source) {
             PresentAdmission::Dispatch(request) => {
                 // A backend with no async path leaves the frame unpresented,
                 // so hand it back to the synchronous path rather than dropping
@@ -74,7 +73,7 @@ impl VirtioGpu {
     fn dispatch_async_present(&mut self, request: PresentRequest, rect: Rect) -> bool {
         let readback_due = self.scanout_readback_due(Instant::now());
         let readback = readback_due.then(|| {
-            let len = scanout_len(request.width, request.height);
+            let len = scanout_len(request.source.width, request.source.height);
             let mut buffer = std::mem::take(&mut self.scanout_readback_scratch);
             buffer.resize(len, 0);
             buffer
@@ -82,8 +81,7 @@ impl VirtioGpu {
         let blit = self.scanout_iosurface;
         match self.three_d.scanout_present_start(
             request.resource_id,
-            request.width,
-            request.height,
+            request.source,
             blit,
             readback,
         ) {
