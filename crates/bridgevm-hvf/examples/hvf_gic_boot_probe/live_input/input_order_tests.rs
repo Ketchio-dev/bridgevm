@@ -277,9 +277,10 @@ fn a_paused_guest_is_not_one_that_stopped_reading() {
         assert!(child.status.success() && passed, "{child:?}");
         return;
     }
+    // Paused first, so a stalled test host cannot use up the limit.
+    bridgevm_hvf::vm_clock::pause();
     let mut desktop = Desktop::new(false, true);
     desktop.run(&["KEY text-hex:61", "POINTER click:1x2"], POLL_INTERVAL);
-    bridgevm_hvf::vm_clock::pause();
     desktop.now += POLL_INTERVAL * 1000;
     desktop.run(&[], POLL_INTERVAL);
     assert_eq!(desktop.order(), [], "no guest time passed");
