@@ -1,6 +1,16 @@
-//! Full-frame readback promotion policy.
+//! Full-frame readback promotion policy and byte order.
 
-use super::Rect;
+use super::{Rect, FORMAT_A8R8G8B8_UNORM, FORMAT_X8R8G8B8_UNORM};
+
+/// The renderer reads a resource back in its own byte order; the scanout is
+/// blue first. The other formats a 3D scanout can have already are.
+pub(super) fn readback_to_blue_first(pixels: &mut [u8], format: u32) {
+    if matches!(format, FORMAT_A8R8G8B8_UNORM | FORMAT_X8R8G8B8_UNORM) {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.reverse();
+        }
+    }
+}
 
 pub(crate) fn fnv1a64(data: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
