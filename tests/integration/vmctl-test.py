@@ -311,7 +311,7 @@ class NativeCommandTests(unittest.TestCase):
             run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
 
     def test_toggle_selection_is_explicit_and_never_replayed(self):
-        for name in ("network", "durable-disk-writes", "auto-start", "retina"):
+        for name in ("network", "durable-disk-writes", "auto-start", "retina", "hardware-cursor"):
             args = ["set-" + name, "개발-vm", "--" + name, "off", "--json"]
             with self.subTest(name=name), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)

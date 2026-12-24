@@ -26,7 +26,7 @@ COMMAND_KEY_MODES = ("mac", "windows")
 STARTUP_RESOLUTIONS = ("auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200",
                        "2560x1440", "2560x1600")
 TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
-           "set-auto-start": "--auto-start", "set-retina": "--retina"}
+           "set-auto-start": "--auto-start", "set-retina": "--retina", "set-hardware-cursor": "--hardware-cursor"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
                            "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution",
                            "set-command-key", *TOGGLES)
@@ -786,6 +786,9 @@ def parser():
         description = None
         if name in ("pause", "resume", "suspend"):
             description = f"Request {name.capitalize()} for a VM this app started."
+        if name == "set-hardware-cursor":
+            description = ("Save Use Mac pointer for Windows while shut down. Requires the VirtIO display driver. "
+                           "A driver change on a later 2D start takes effect after another Windows restart.")
         if name == "set-retina":
             description = ("Save experimental Retina resolution for a shut-down Windows VM with the signed 2D driver "
                            "and 3D off. Once enabled, turning it off overrides custom scaling on resize.")
@@ -793,7 +796,7 @@ def parser():
                                       description=description)
         if name not in NO_VM:
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
-        if name == "set-retina":
+        if name in ("set-retina", "set-hardware-cursor"):
             command.allow_abbrev = False
         if name in TOGGLES:
             command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)

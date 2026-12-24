@@ -97,6 +97,7 @@ PowerShell, keyboard input or shutdown.
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
 | `resolution` | `bridgevm_set_resolution` (`guestResolution`: a startup mode or `auto`). With Windows shut down and BridgeVM open, save a startup choice. No live resizing or input permission. |
+| `hardware-cursor` | `bridgevm_set_hardware_cursor` (`hardwareCursorEnabled`: boolean). Save who draws the Windows pointer. No input or screen access. |
 | `retina` | `bridgevm_set_retina` (`retinaEnabled`: boolean). Save the experimental Retina preference for a shut-down Windows VM. No live display or input access. |
 | `command-key` | `bridgevm_set_command_key` (`commandKeyMode`: `mac` or `windows`). Save the Mac Command key mapping for the next start. This does not grant input control. |
 | `auto-start` | `bridgevm_set_auto_start` (`startWithBridgeVM`: boolean). Save whether this VM starts when BridgeVM opens. The VM must be shut down and BridgeVM open. |
@@ -228,6 +229,15 @@ outside that list. Only `complete: true` confirms the save. Check `bridgevm_sett
 an uncertain result. The `auto` choice removes the saved override; it doesn't
 reset firmware. The window may determine the actual display size. Use screenshot
 metadata for coordinates, not the saved mode or registration dimensions.
+
+With `--vm dev-vm --allow hardware-cursor`, call `bridgevm_set_hardware_cursor`
+with `{"vm":"dev-vm","hardwareCursorEnabled":false}` to let Windows draw its
+pointer. Shut down Windows and keep BridgeVM open. Check that `bridgevm_settings`
+reports `virtioDisplayDriverInstalled: true`. Only `complete: true` confirms the
+save. After an uncertain reply, read `hardwareCursor` instead of replaying the
+request: `false` means Windows; `true` or omitted means Mac. Enabling the Mac
+pointer clears the override. A driver change applied on a later 2D start
+requires another Windows restart. This is not a live cursor observation.
 
 With `--vm dev-vm --allow retina`, call `bridgevm_set_retina` with
 `{"vm":"dev-vm","retinaEnabled":true}`. Keep BridgeVM open and shut Windows down

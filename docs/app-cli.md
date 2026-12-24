@@ -134,6 +134,15 @@ including `auto`. Only `complete: true` confirms the save. If unsure, read
 `displayWidth` and `displayHeight` stay unchanged. The window can determine
 the actual resolution; this command doesn't set DPI or resize a running VM.
 
+To let Windows draw its pointer, shut it down, keep BridgeVM open and run
+`bridgevm app set-hardware-cursor dev-vm --hardware-cursor off --json`.
+The VM must have the VirtIO display driver marked installed. Use
+`--hardware-cursor on` to restore **Use Mac pointer for Windows** (the default).
+Only `complete: true` in the `bridgevm.app-set-hardware-cursor.v1` report confirms
+the save. `hardwareCursorEnabled` echoes the request, not the live pointer.
+Guest Tools can apply the driver change on a later 2D start; Windows then
+needs another restart.
+
 To enable experimental Retina resolution, shut down Windows, keep BridgeVM
 open and run `bridgevm app set-retina dev-vm --retina on --json`. This requires
 the signed 2D driver with 3D off. On a suitable Retina display, resizing the

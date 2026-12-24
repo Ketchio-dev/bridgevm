@@ -65,6 +65,16 @@ value can still report `changed: true`. A pending Command key save in the app
 can block even a matching request. If the result is uncertain, read `settings`
 rather than repeating the write.
 
+To let Windows draw the pointer, keep BridgeVM open, shut down Windows fully
+and run `python3 scripts/vmctl.py set-hardware-cursor MY_VM --hardware-cursor off --json`.
+This forwards once to `bridgevm app set-hardware-cursor`. The saved VM must
+report `virtioDisplayDriverInstalled: true`. Use `--hardware-cursor on` to restore
+the default Mac pointer. This clears the saved `hardwareCursor` override, so
+removing even a redundant `true` can report `changed: true`. Only `complete: true`
+confirms the save. If unsure, check `settings` instead of repeating the command.
+A driver change applied at the next eligible 2D start takes effect after
+another Windows restart. The command itself sends no input.
+
 **Experimental Retina resolution:** Keep BridgeVM open and shut Windows
 down fully, not suspended. The VM needs the signed 2D display driver with 3D
 off. Check the saved preference first:
