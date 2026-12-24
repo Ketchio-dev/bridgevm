@@ -101,7 +101,8 @@ GROUPS = {
                               "Check bridgevm_windows if available.")},
     "focus": {},  # Only useful alongside the window inventory.
     "controls": {},
-    "windows": {"windows": "List guest windows in front-to-back order. Titles may include sensitive or misleading text."},
+    "windows": {"windows": ("List guest windows in front-to-back order. Titles may include sensitive or misleading text. To wait for an "
+                            "app or dialog pass waitForTitle; to wait until one closes pass waitForClosed. An error still lists the windows.")},
     "input-info": {"input-capabilities": "Query Guest Tools input support without inserting input. Reported features are not proof of delivery or focus."},
     "caret": {"caret": "Query the Windows user desktop's text caret in physical pixels, or null if none reported. Not a focus or secure desktop check."},
     "input": {
@@ -193,6 +194,11 @@ ARGUMENTS = {
     "get-file": {"windowsPath": {"type": "string", "pattern": r"^[A-Za-z]:\\(.*\\)?[^./\\][^/\\]*$", "maxLength": 1024}},
     "exec": {"script": {"type": "string", "minLength": 1, "maxLength": 2991}},
 }
+WINDOWS = {
+    "waitForTitle": {"type": "string", "minLength": 1, "maxLength": 256,
+                     "description": "Wait until a window title contains this text, in any case."},
+    "waitForClosed": record("Wait until this window from an earlier list is gone.", **WINDOW),
+}
 SCREENSHOT = {
     "waitForChangeSince": {**FRAME["frameId"], "description": (
         "Latest changeId from a fixed crop or full screenshot. Return the first different RGB sample. "
@@ -226,6 +232,8 @@ def tools(allow, vms):
         required = list(fields)
         if command == "screenshot":
             fields |= SCREENSHOT | ({"window": SCREENSHOT_WINDOW} if "windows" in allow else {})
+        if command == "windows":
+            fields |= WINDOWS
         readonly = command in READ_ONLY
         name = "bridgevm_" + command.replace("-", "_")
         result[name] = types.Tool(name=name, description=description,
@@ -476,6 +484,13 @@ async def invoke(options, command, args, frames, changes):
                 operands, payload = ["--stdin"], args["text"].encode()
             case "exec":
                 payload = args["script"].encode()
+            case "windows":
+                if "waitForTitle" in args:
+                    operands.append("--wait-title=" + args["waitForTitle"])
+                if "waitForClosed" in args:
+                    operands.append("--wait-closed={hwnd}:{pid}".format(**args["waitForClosed"]))
+                if len(operands) > 1:
+                    return failure("Use only one of waitForTitle and waitForClosed.")
             case "focus-window" | "controls":
                 operands = [f"{args['hwnd']}:{args['pid']}"]
             case "launch-app":

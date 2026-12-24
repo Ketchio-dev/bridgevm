@@ -250,6 +250,11 @@ coordinates can be placeholders. An empty list is a complete reply, not a timeou
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
 
+To wait for an app or dialog, add `--wait-title TEXT` (part of a title, in any case).
+To wait until a window is gone, add `--wait-closed HWND:PID`. Both only repeat the
+list until the `--timeout`. On a timeout the command exits 1, and with `--json`
+still returns the last `windows`, so you can see what appeared instead.
+
 **Optional Windows button observer (experimental).** Guest Tools do not install
 or start this helper. Build the Windows Arm64 executable on the Mac with Zig:
 

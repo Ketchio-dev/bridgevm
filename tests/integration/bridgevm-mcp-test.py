@@ -367,6 +367,14 @@ print(Path(__file__).with_name("reply").read_text())
                                           capture_output=True, timeout=10)
         self.assertIn(b"--files", refused.stderr)
 
+    async def test_windows_can_wait_for_a_title(self):
+        async with self.client("--vm", self.vm, "--allow", "windows") as client:
+            await self.call(client, "windows", vm=self.vm, waitForTitle="문서")
+            closed = await self.call(client, "windows", vm=self.vm, error=True, waitForClosed=dict(hwnd="123", pid=456))
+            self.assertIn("still open", closed["error"])
+            self.assertEqual(closed["windows"][0]["title"], "문서 🙂")
+            await self.call(client, "windows", vm=self.vm, error=True, waitForTitle="문서", waitForClosed=dict(hwnd="123", pid=456))
+
     async def test_custom_launch_paths_block_stale_captures_and_input_but_not_status(self):
         folder = self.fixture.library / self.vm
         state = folder / "state"

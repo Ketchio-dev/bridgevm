@@ -120,7 +120,7 @@ PowerShell, keyboard input or shutdown.
 | `screen` | `bridgevm_screenshot` (optional `crop`, e.g. `{"x":100,"y":50,"width":640,"height":480}` in guest pixels from the top left). Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. Crops also report `sourceWidth`, `sourceHeight`, `cropX` and `cropY`. Out-of-bounds requests fail without an image. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
-| `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
+| `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. Optional `waitForTitle` (text in a title, in any case) or `waitForClosed` (`{"hwnd":"123","pid":456}`) waits up to the server timeout. An error still lists the windows, such as an unexpected dialog. |
 | `controls` + `windows` | `bridgevm_controls` (`hwnd`: decimal string, `pid`: integer). Read button labels and bounds for one foreground app. Does not invoke buttons. |
 | `focus` + `windows` | `bridgevm_focus_window` (`hwnd`: decimal string, `pid`: integer). Bring a listed Windows app window forward or restore it if minimized. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |

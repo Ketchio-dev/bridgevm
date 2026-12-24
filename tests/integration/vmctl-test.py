@@ -531,6 +531,24 @@ class QueryTests(Run):
         self.assertIn("HWND:PID", self.result("controls", "7:9\nPING", status=1)["error"])
 
 
+class WindowWaitTests(Run):
+    def test_waiting_for_a_title_or_a_close_only_repeats_the_list(self):
+        editor, dialog = f"WIN 7 9 0 0 4 4 {b64('Notes - Editor')} fg=1", f"WIN 8 9 0 0 2 2 {b64('Save As')} fg=1"
+        shown = [[editor], [editor, dialog], [editor]]
+
+        def answer(command):
+            rows = shown.pop(0) if len(shown) > 1 else shown[0]
+            self.write("".join(f"BVAGENT {command} {row}\n" for row in [*rows, "WINEND"]))
+
+        self.answer = answer
+        self.assertEqual(len(self.result("windows", "--wait-title", "save as")["windows"]), 2)
+        self.assertEqual(len(self.result("windows", "--wait-closed", "8:9")["windows"]), 1)
+        self.assertEqual(set(self.verbs()), {"WINLIST"})
+        late = self.result("windows", "--wait-title", "Open", status=1)
+        self.assertEqual([w["title"] for w in late["windows"]], ["Notes - Editor"])
+        self.assertIn("still open", self.result("windows", "--wait-closed", "7:9", status=1)["error"])
+
+
 class FileTests(Run):
     def setUp(self):
         super().setUp()

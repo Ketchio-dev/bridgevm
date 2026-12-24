@@ -103,7 +103,8 @@ def wait_guest(options):
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
             return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
-    raise ControlError("Timed out waiting for the Guest Tools command service. Check Windows in BridgeVM.")
+    raise ControlError("Guest Tools hasn't started yet. Windows may still be starting: it is safe to wait again. "
+                       "If this repeats, check Windows in BridgeVM.")
 
 
 class Guest:
@@ -352,7 +353,20 @@ def caret(guest, options):
 
 
 def list_windows(guest, options):
-    rows = windows(guest)
+    title, closed = options.wait_title, options.wait_closed and window_target(options.wait_closed)
+    while True:
+        rows = windows(guest)
+        if title is not None:
+            seen = any(title.casefold() in row["title"].casefold() for row in rows if not row["taskbar"])
+        else:
+            seen = closed is None or all(f"{row['hwnd']}:{row['pid']}" != closed for row in rows)
+        if seen:
+            break
+        if guest.deadline - time.monotonic() < 1:
+            return report(options, 1, windows=rows, error=(
+                "The window is still open. Check for a dialog that needs an answer." if title is None else
+                "No window with that title appeared. Check the listed windows for a dialog or a different title."))
+        time.sleep(0.5)
     summary = f"Windows guest windows: {len(rows)}"
     if not options.json:
         for row in rows:
@@ -666,7 +680,9 @@ def parser():
 
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
-    guest_command("windows", help="List guest windows and their bounds in Windows pixels")
+    waiting = guest_command("windows", help="List guest windows and their bounds in Windows pixels").add_mutually_exclusive_group()
+    waiting.add_argument("--wait-title", metavar="TEXT", help="Wait for a window whose title contains TEXT, in any case")
+    waiting.add_argument("--wait-closed", metavar="HWND:PID", help="Wait until this window is no longer listed")
     put = guest_command("put-file", help="Copy one Mac file to the Windows desktop, never replacing a file there")
     put.add_argument("file", type=Path, help="File on this Mac")
     put.add_argument("--name", help="Name to use in Windows (default: the Mac file's name)")
