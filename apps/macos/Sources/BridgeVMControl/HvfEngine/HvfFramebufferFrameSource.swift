@@ -49,7 +49,13 @@ final class HvfFramebufferFrameSource {
     func unsubscribe(_ view: FBLayerView) {
         views.remove(view)
         if driver === view { driver = nil }
-        guard views.allObjects.isEmpty else { return }
+        let remaining = views.allObjects
+        // A detached VM view no longer owns the size. A replacement (even hidden) or
+        // App Windows still does; closing one of its crops never changes the desktop.
+        if view.crop == nil, let session, session.appWindows == nil, !remaining.contains(where: { $0.crop == nil }) {
+            session.displayResize.viewClosed()
+        }
+        guard remaining.isEmpty else { return }
         resetMapping()
         iosurfacePresenter.reset()
         surfaces?.reset()
