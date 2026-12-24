@@ -93,10 +93,10 @@ struct HvfEngineConfig: Equatable {
             runnerPath,
             "--launch-spec", manifestPath,
             "--helper", probePath,
-            "--helper-firmware", firmwareCodePath,
-            "--helper-evidence-dir", evidenceDir
+            "--helper-firmware", firmwareCodePath
         ]
         args.append(contentsOf: linuxGuest ? ["--helper-linux-guest"] : ["--helper-agent-control", ctlFilePath])
+        args.append(contentsOf: ["--helper-evidence-dir", evidenceDir])
         if linuxGuest, let installerISO { args.append(contentsOf: ["--helper-installer-iso", installerISO]) }
         if let tools = HvfGuestTools.attachment(self) {
             args.append(contentsOf: ["--helper-guest-tools", tools])
