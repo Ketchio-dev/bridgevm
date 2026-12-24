@@ -88,7 +88,7 @@ least one `--vm`. Tool descriptions carry the details.
 | `apps`, `launch` | List Start menu apps; open one |
 | `focus` (with `windows`) | Bring a window to the front |
 | `exec` | Run PowerShell in Windows |
-| `put-file`, `get-file` | Copy one file to the Windows desktop, or one back. Both need `--files` and the absolute path of the only Mac folder they may use. Nothing is overwritten |
+| `put-file`, `get-file` | Copy one file to the desktop in the VM, or one back. In Linux, `get-file` reads as root. Both need `--files` and the absolute path of the only Mac folder they may use. Nothing is overwritten |
 | `snapshot` | Save the disk of a shut-down VM. No restore or deletion |
 | `input-info`, `caret` | What input Guest Tools supports; where the text caret is |
 | `resources`, `resolution`, `network`, `retina`, `hardware-cursor`, `command-key`, `durability`, `auto-start` | Save that one setting while the VM is shut down and the app is open |
@@ -100,7 +100,10 @@ disposable VM and keep your client's confirmations on.
 ## Linux VMs
 
 A Linux VM has no Guest Tools. List, status, start, pause, resume, stop, screenshots,
-input and resize use the same tools; everything else says that it needs Guest Tools.
+input and resize use the same tools. `wait_guest`, `exec`, `put_file` and `get_file` need
+the `qemu-guest-agent` package in Linux; everything else says that it needs Guest Tools.
+A file goes to the desktop or home folder of the user at the screen, or to
+`/var/tmp/bridgevm` if there is none; `file.folder` says where.
 Text is typed as keys: only the characters of a US keyboard, with that layout selected
 in Linux. Linux never confirms input, so check the screen. The separate
 [server for standalone Linux runs](../scripts/linux/README.md#control-a-running-desktop-from-scripts-or-an-ai-client)

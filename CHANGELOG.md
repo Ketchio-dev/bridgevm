@@ -6,7 +6,7 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
-- `vmctl.py` and the MCP server can copy a file to the Windows desktop
+- `vmctl.py` and the MCP server can copy a file to the desktop in Windows or Linux
   (`put-file`) and copy one back (`get-file`). In MCP each direction is a
   separate `--allow` group, limited to one Mac folder you name with `--files`.
   They can also wait for a window to appear or close. Not yet release-verified.

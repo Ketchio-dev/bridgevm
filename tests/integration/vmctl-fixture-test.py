@@ -7,9 +7,13 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import vmctl_fixture
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import vmctl
 
 
 VMCTL = Path(__file__).resolve().parents[2] / "scripts/vmctl.py"
@@ -126,6 +130,68 @@ class FixtureTest(unittest.TestCase):
         (f.library / f.vm / "state").write_text(json.dumps({"token": "fixture-run", "agent": False}))
         self.assertIn("Nothing was sent", self.cli("exec", "--file", script, success=False))
         self.assertEqual(len(f.commands), 2)
+
+    def test_linux_files_go_through_the_agent_and_keep_out_of_the_way(self):
+        f = self.fixture
+        root = f.library.parent
+        (f.library / f.vm / "linux").touch()
+        (root / "메모's.txt").write_text("from the Mac")
+        data = json.loads(self.cli("put-file", root / "메모's.txt", "--json"))
+        self.assertEqual(data["file"], dict(folder="/home/me/Desktop", name="메모 (2).txt", bytes=12))
+        self.assertEqual(f.received, {"/var/tmp/bridgevm-put.abcdefghij/file": b"from the Mac"})
+        self.assertEqual([line.split()[1] for line in f.commands], ["exec", "put", "exec"])
+        self.cli("get-file", vmctl_fixture.LINUX_FILE, root / "result.txt")
+        self.assertEqual((root / "result.txt").read_text(), "from Linux")
+        mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", root / "result.txt"], capture_output=True, text=True)
+        self.assertRegex(mark.stdout, "^0083;")
+        self.assertIn("No such file", self.cli("get-file", "/nope", root / "nope", success=False))
+        self.assertFalse((root / "nope").exists())
+        (root / "full").touch()
+        f.commands.clear()
+        self.cli("put-file", root / "full", success=False)
+        time.sleep(0.1)
+        self.assertEqual(base64.b64decode(f.commands[-1].split()[-1]).decode(), "rm -rf /var/tmp/bridgevm-put.abcdefghij")
+
+    def test_the_linux_script_saves_as_the_active_user_without_replacing_anything(self):
+        root = self.fixture.library.parent / "linux"
+        tools, home, shared, stage = (root / name for name in ("bin", "home me", "shared", "stage"))
+        for folder in (tools, home / "Desktop", stage):
+            folder.mkdir(parents=True)
+        # Session 1 is the login screen, 2 an SSH login, 3 the desktop.
+        for name, body in {
+            "loginctl": '''[ "$1" = list-sessions ] && { printf "1 x\\n2 x\\n3 x\\n"; exit; }
+case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Remote) v=yes ;; *Remote) v=no ;;
+  3Name) v=me ;; *Name) v=other ;; *Type) v=wayland ;; esac; echo "$4=$v"''',
+            "getent": f'[ "$2" = me ] && echo "me:x:1:1::{home}:/bin/sh"', "who": "",
+            "runuser": f'echo "$2" >> "{root}/users"; shift 3; exec "$@"', "xdg-user-dir": 'echo "$HOME/Desktop"'}.items():
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tools / name).chmod(0o755)
+        (stage / "file").write_bytes(b"new\0")
+
+        def publish(name):
+            script = f"stage={vmctl.shlex.quote(str(stage))} name={vmctl.shlex.quote(name)}\n" + vmctl.LINUX_PUBLISH
+            result = subprocess.run(["/bin/dash", "-c", script.replace("/var/tmp/bridgevm", str(shared))], text=True,
+                                    capture_output=True, env={"PATH": f"{tools}:/usr/bin:/bin"}, timeout=10)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            path = Path(base64.b64decode(result.stdout).decode())
+            self.assertEqual(path.read_bytes(), b"new\0")
+            return path
+
+        desktop = home / "Desktop"
+        (desktop / "a $x's.txt").write_text("old")
+        (desktop / "a $x's (2).txt").symlink_to("missing")
+        self.assertEqual(publish("a $x's.txt"), desktop / "a $x's (3).txt")
+        self.assertEqual((desktop / "a $x's.txt").read_text(), "old")
+        self.assertEqual(publish("-n"), desktop / "-n")
+        self.assertEqual(set((root / "users").read_text().split()), {"me"})
+        (desktop / "a $x's (2).txt").unlink()
+        for path in desktop.iterdir():
+            path.unlink()
+        desktop.rmdir()
+        self.assertEqual(publish(".rc"), home / ".rc")
+        (tools / "getent").write_text("#!/bin/sh\n")  # Nobody at the screen.
+        self.assertEqual(publish("b.txt"), shared / "b.txt")
+        self.assertEqual(publish("b.txt"), shared / "b (2).txt")
 
     def test_changed_capture_is_bound_to_the_region_and_run(self):
         f = self.fixture
