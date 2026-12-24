@@ -141,9 +141,7 @@ class Guest:
             return None
         left = self.deadline - time.monotonic()
         if left <= 0:
-            if self.options.command == "caret":
-                raise ControlError("Caret query timed out. Check Windows and Guest Tools.")
-            raise ControlError("Window check timed out. Check Windows before trying again.")
+            raise ControlError("The operation timed out. Check Windows before trying again.")
         return left
 
     def run_reference(self, log, offset):
@@ -172,7 +170,7 @@ class Guest:
         host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
         if self.options.command == "caret":
             # Unlike an action receipt, a position is not useful after disconnect or pause.
-            if (not guest_ready(session) or session.get("guestServiceStarted") is not True or session.get("pendingStart")
+            if (not guest_ready(session, require_service=True) or session.get("pendingStart")
                     or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
                 raise ControlError("Check that Windows is running and Guest Tools has started in the current app.")
         elif not after_reply and not host_capture and not guest_ready(session):
@@ -195,7 +193,7 @@ class Guest:
         if len(gap) > 8 * 1024 * 1024 or log.tell() < current.st_size:
             raise ControlError("Could not verify the guest session since the previous reply. Check VM status.")
         check_guest_restart(gap)
-        if self.capability_header:
+        if self.capability_header is not None:
             self.check_caret_tail(gap)
         # Keep a partial record visible if its newline arrives after submission.
         log.seek(offset + gap.rfind(b"\n") + 1)
