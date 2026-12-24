@@ -43,7 +43,14 @@ fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
     // The guest vsyncs at this rate, so a 60 Hz screen must not get 120 Hz
     // (twice the GPU work) and a large window must not drop to 60 Hz.
     let sum = |bytes: &[u8]| bytes.iter().fold(0u8, |s, b| s.wrapping_add(*b));
-    for (width, height) in [(1280, 800), (3456, 2234)] {
+    for (width, height) in [
+        (1280, 800),
+        (1440, 900),
+        (3456, 2234),
+        (3840, 2160),
+        (4096, 720),
+        (720, 4096),
+    ] {
         for hz in [60, 120, 144] {
             let edid = build_edid(width, height, hz);
             let case = format!("{width}x{height}@{hz}");
@@ -52,9 +59,12 @@ fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
             assert!((rate - f64::from(hz)).abs() < 0.05, "{case}: {rate}");
             assert_eq!(edid.len(), 128 * (1 + usize::from(edid[126])), "{case}");
             assert!(edid.chunks(128).all(|block| sum(block) == 0), "{case}");
+            assert_eq!(edid[128], 0x02, "CTA first: {case}");
             if edid[126] == 2 {
-                // The DisplayID section has its own checksum.
+                // No truncated base timing before the preferred DisplayID type I timing.
                 let did = &edid[256..];
+                assert_eq!(&edid[54..58], &[0, 0, 0, 0x10], "{case}");
+                assert_eq!(did[11] & 0x80, 0x80, "{case}");
                 assert_eq!(sum(&did[1..6 + usize::from(did[2])]), 0, "{case}");
             }
             // The range limits (tag 0xfd) include the rate.
@@ -63,17 +73,50 @@ fn edid_carries_the_mac_screens_refresh_rate_at_any_size() {
             assert!((limits[5]..=limits[6]).contains(&(hz as u8)), "{case}");
         }
     }
-    // The CTA block stays block 1 for viogpudo; DisplayID follows only when
-    // the 16-bit descriptor clock cannot hold the rate (3456x2234 above 60 Hz).
+    // Keep fitting modes in the base block.
+    assert_eq!(build_edid(4095, 720, 120).len(), 256);
+    assert_eq!(build_edid(3840, 2160, 60).len(), 256);
     assert_eq!(build_edid(1280, 800, 144).len(), 256);
     assert_eq!(build_edid(3456, 2234, 60).len(), 256);
-    assert_eq!(build_edid(3456, 2234, 120)[128], 0x02);
+    assert_eq!(build_edid(3456, 2234, 120).len(), 384);
 
     assert_eq!(refresh_hz_from_value(None), 120, "unset: today's rate");
     assert_eq!(refresh_hz_from_value(Some("60")), 60);
     assert_eq!(refresh_hz_from_value(Some(" 144\n")), 144);
     assert_eq!(refresh_hz_from_value(Some("1000")), 240);
     assert_eq!(refresh_hz_from_value(Some("fast")), 120);
+}
+
+#[test]
+fn edid_matches_display_info_when_only_the_clock_fits() {
+    use super::*;
+
+    let info = ctrl_req(VIRTIO_GPU_CMD_GET_DISPLAY_INFO);
+    let edid = ctrl_req(VIRTIO_GPU_CMD_GET_EDID);
+    for mut dev in [VirtioPciGpu::new(1280, 800), dev_with_mock().0] {
+        dev.gpu.refresh_hz = 120;
+        let mut mem = TestMem::new(0x4000_0000, 0x20000);
+        for (w, h) in [(4096, 720), (720, 4320)] {
+            assert!(dev.request_display_resolution(w, h));
+            let mode = submit_control(&mut dev, &mut mem, &info, 408);
+            assert_eq!(read_le_u32(&mode, 32), Some(w));
+            assert_eq!(read_le_u32(&mode, 36), Some(h));
+            let reply = submit_control(&mut dev, &mut mem, &edid, 1056);
+            let bytes = &reply[32..32 + read_le_u32(&reply, 24).unwrap() as usize];
+            assert_eq!(driver_timing(bytes).0, (u64::from(w), u64::from(h)));
+        }
+    }
+}
+
+#[test]
+fn displayid_does_not_wrap_an_oversized_startup_mode() {
+    // Unlike live resize, the startup environment has no 7680-pixel limit.
+    let last = build_edid(65_536, 480, 60);
+    assert_eq!(driver_timing(&last).0, (65_536, 480));
+    let too_wide = build_edid(65_537, 480, 60);
+    assert_eq!(&too_wide[54..58], &[0, 0, 0, 0x10]);
+    assert_eq!(too_wide[126], 1); // CTA only, not a fictitious 1x480 timing.
+    assert_eq!(too_wide.len(), 256);
 }
 
 #[test]
