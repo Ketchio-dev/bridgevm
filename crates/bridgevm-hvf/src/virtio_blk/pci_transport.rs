@@ -1,5 +1,5 @@
 //! VirtioPciBlock: a virtio 1.x driver (Linux) on the shared transport in BAR4,
-//! EDK2's legacy driver on the I/O BAR. Both run requests through the MMIO core.
+//! EDK2's legacy driver on the I/O BAR. Both run requests through the same block core.
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
@@ -15,7 +15,7 @@ const DRIVER_OK: u32 = 4;
 
 #[derive(Debug)]
 pub struct VirtioPciBlock {
-    pub(crate) block: VirtioMmioBlock,
+    pub(crate) block: VirtioBlock,
     pub(crate) msix: MsixTable,
     pub(crate) pci: VirtioPciState<(), 1>,
 }
@@ -23,14 +23,10 @@ pub struct VirtioPciBlock {
 impl VirtioPciBlock {
     pub fn open_read_only(path: impl AsRef<Path>) -> io::Result<Self> {
         Ok(Self {
-            block: VirtioMmioBlock::open_read_only(path)?,
+            block: VirtioBlock::open_read_only(path)?,
             msix: MsixTable::new(VIRTIO_BLK_MSIX_VECTOR_COUNT),
             pci: VirtioPciState::new(),
         })
-    }
-
-    pub fn stats(&self) -> VirtioMmioBlockStats {
-        self.block.stats()
     }
 
     /// High for the legacy driver, and for a modern one without MSI-X.
@@ -128,7 +124,6 @@ impl VirtioPciDevice<(), 1> for VirtioPciBlock {
         block.queue_driver = queue.driver;
         block.queue_device = queue.device;
         block.last_avail_idx = queue.last_avail_idx;
-        block.stats.notify_count = block.stats.notify_count.saturating_add(1);
         block.process_queue(mem);
         self.pci.queues[0].last_avail_idx = block.last_avail_idx;
         if std::mem::take(&mut block.interrupt_status) != 0 {

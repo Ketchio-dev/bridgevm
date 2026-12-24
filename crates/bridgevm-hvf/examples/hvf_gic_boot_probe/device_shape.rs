@@ -1,5 +1,5 @@
 use bridgevm_hvf::{
-    machine, pcie, platform_virt::VirtPlatformDeviceConfig, virtio_blk::INSTALLER_ISO_SLOT,
+    machine, pcie, platform_virt::VirtPlatformDeviceConfig,
 };
 
 pub(super) fn print_device_shape(
@@ -64,12 +64,6 @@ fn device_shape_lines(
             let ids = (pcie::VIRTIO_BLK_VENDOR_ID, pcie::VIRTIO_BLK_DEVICE_ID);
             let id = pci_id(pcie::VIRTIO_BLK_BDF, "virtio-blk-pci ", ids, pcie::VIRTIO_BLK_CLASS_CODE);
             format!("boot-media installer ISO: {id}")
-        }),
-        or_disabled(devices.legacy_virtio_mmio_present, "boot-media installer ISO fallback", || {
-            let base = machine::virtio_mmio_slot(INSTALLER_ISO_SLOT).base;
-            format!(
-                "boot-media installer ISO fallback: virtio-mmio slot {INSTALLER_ISO_SLOT} base={base:#x}"
-            )
         }),
         or_disabled(devices.virtio_net_present, "virtio-net-pci", || {
             let ids = (pcie::VIRTIO_NET_VENDOR_ID, pcie::VIRTIO_NET_DEVICE_ID);

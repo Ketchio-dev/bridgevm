@@ -44,6 +44,8 @@ pub(crate) enum TcpResetReason {
     /// The NAT dropped the flow: idle past its limit, or the oldest when the
     /// flow table was full.
     Evicted,
+    /// The segment matched no flow. Only counted: after a resume these would use up the log lines.
+    NoFlow,
 }
 
 fn or_dash(value: Option<impl Display>) -> String {
@@ -73,6 +75,10 @@ pub(crate) fn note_tcp_reset(
         TcpResetReason::HostRead => ("hostread", &mut stats.rst_hostread),
         TcpResetReason::HostWrite => ("hostwrite", &mut stats.rst_hostwrite),
         TcpResetReason::Evicted => ("evicted", &mut stats.rst_evicted),
+        TcpResetReason::NoFlow => {
+            stats.rst_noflow += 1;
+            return;
+        }
     };
     *count = count.saturating_add(1);
     if earlier >= LOGGED_TCP_RESETS {

@@ -8,6 +8,7 @@ const CURSOR_DESC: u64 = 0x4001_1000;
 const CURSOR_AVAIL: u64 = 0x4001_2000;
 const CURSOR_USED: u64 = 0x4001_3000;
 const CURSOR_REQ: u64 = 0x4001_4000;
+const CURSOR_BACKING: u64 = 0x4000_8000;
 
 fn cursor_request(typ: u32, resource_id: u32, x: u32, y: u32, hot: (u32, u32)) -> Vec<u8> {
     let mut out = ctrl_req(typ);
@@ -47,31 +48,9 @@ fn submit_cursor(dev: &mut VirtioPciGpu, mem: &mut TestMem, request: &[u8]) -> u
     )
 }
 
-fn transfer_cursor(
-    path: &std::path::Path,
-    format: u32,
-    side: u32,
-    pixels: &[u8],
-) -> (VirtioPciGpu, TestMem) {
-    let mut dev = VirtioPciGpu::new(1280, 800);
-    dev.gpu.cursor = GuestCursor::at_path(path);
-    let mut mem = TestMem::new(0x4000_0000, 0x30000);
-    let backing = 0x4000_8000u64;
-
-    let mut create = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D);
-    for word in [9, format, 64, 64] {
-        create.extend_from_slice(&word.to_le_bytes());
-    }
-    submit_control(&mut dev, &mut mem, &create, 24);
-    let mut attach = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
-    attach.extend_from_slice(&9u32.to_le_bytes());
-    attach.extend_from_slice(&1u32.to_le_bytes());
-    attach.extend_from_slice(&backing.to_le_bytes());
-    attach.extend_from_slice(&(64u32 * 64 * 4).to_le_bytes());
-    attach.extend_from_slice(&0u32.to_le_bytes());
-    submit_control(&mut dev, &mut mem, &attach, 24);
-
-    mem.write(backing, pixels);
+/// The guest draws `pixels` and uploads the `side`x`side` shape at their top left.
+fn transfer_shape(dev: &mut VirtioPciGpu, mem: &mut TestMem, side: u32, pixels: &[u8]) {
+    mem.write(CURSOR_BACKING, pixels);
     let mut transfer = ctrl_req(VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D);
     push_rect(
         &mut transfer,
@@ -85,7 +64,33 @@ fn transfer_cursor(
     transfer.extend_from_slice(&0u64.to_le_bytes());
     transfer.extend_from_slice(&9u32.to_le_bytes());
     transfer.extend_from_slice(&0u32.to_le_bytes());
-    submit_control(&mut dev, &mut mem, &transfer, 24);
+    submit_control(dev, mem, &transfer, 24);
+}
+
+fn transfer_cursor(
+    path: &std::path::Path,
+    format: u32,
+    side: u32,
+    pixels: &[u8],
+) -> (VirtioPciGpu, TestMem) {
+    let mut dev = VirtioPciGpu::new(1280, 800);
+    dev.gpu.cursor = GuestCursor::at_path(path);
+    let mut mem = TestMem::new(0x4000_0000, 0x30000);
+
+    let mut create = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D);
+    for word in [9, format, 64, 64] {
+        create.extend_from_slice(&word.to_le_bytes());
+    }
+    submit_control(&mut dev, &mut mem, &create, 24);
+    let mut attach = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
+    attach.extend_from_slice(&9u32.to_le_bytes());
+    attach.extend_from_slice(&1u32.to_le_bytes());
+    attach.extend_from_slice(&CURSOR_BACKING.to_le_bytes());
+    attach.extend_from_slice(&(64u32 * 64 * 4).to_le_bytes());
+    attach.extend_from_slice(&0u32.to_le_bytes());
+    submit_control(&mut dev, &mut mem, &attach, 24);
+
+    transfer_shape(&mut dev, &mut mem, side, pixels);
 
     setup_queue(
         &mut dev,
@@ -157,4 +162,51 @@ fn a_viogpudo_pointer_shape_and_move_reach_display_cursor() {
     pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
     assert!(!read_cursor_file(&path).1.visible);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_smaller_shape_keeps_nothing_of_the_larger_one_before_it() {
+    let path = temp_cursor_path("smaller");
+    let (mut dev, mut mem) =
+        transfer_cursor(&path, FORMAT_B8G8R8A8_UNORM, 64, &[0xee; 64 * 64 * 4]);
+    let shape = cursor_request(VIRTIO_GPU_CMD_UPDATE_CURSOR, 9, 0, 0, (4, 6));
+    submit_cursor(&mut dev, &mut mem, &shape);
+    // viogpudo draws and uploads only the new shape's 32x32, over the old 64x64.
+    let mut guest = [0xee; 64 * 64 * 4];
+    for row in 0..32 {
+        guest[row * 256..row * 256 + 128].fill(0x11);
+    }
+    transfer_shape(&mut dev, &mut mem, 32, &guest);
+    submit_cursor(&mut dev, &mut mem, &shape);
+    let (_, _, _, image) = read_cursor_file(&path);
+    std::fs::remove_file(path).unwrap();
+    for (index, pixel) in image.chunks_exact(4).enumerate() {
+        let inside = index % 64 < 32 && index / 64 < 32;
+        assert_eq!(pixel, [if inside { 0x11 } else { 0 }; 4], "pixel {index}");
+    }
+}
+
+#[test]
+fn a_restored_vm_shows_its_pointer_before_windows_sends_another_shape() {
+    let (path, resumed) = (temp_cursor_path("saved"), temp_cursor_path("resumed"));
+    let pixels = [0x7f; 64 * 64 * 4];
+    let (mut dev, mut mem) = transfer_cursor(&path, FORMAT_B8G8R8A8_UNORM, 64, &pixels);
+    let shape = cursor_request(VIRTIO_GPU_CMD_UPDATE_CURSOR, 9, 0, 0, (4, 6));
+    submit_cursor(&mut dev, &mut mem, &shape);
+    let mov = cursor_request(VIRTIO_GPU_CMD_MOVE_CURSOR, 9, 640, 400, (0, 0));
+    submit_cursor(&mut dev, &mut mem, &mov);
+    let saved = dev.snapshot_state();
+
+    let mut restored = VirtioPciGpu::new(1280, 800);
+    restored.gpu.cursor = GuestCursor::at_path(&resumed);
+    restored.restore_state(&saved);
+    let (_, state, _, image) = read_cursor_file(&resumed);
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_file(resumed).unwrap();
+    assert!(state.visible && state.shape_this_boot);
+    assert_eq!(
+        (state.x, state.y, state.hot_x, state.hot_y),
+        (640, 400, 4, 6)
+    );
+    assert_eq!(image, pixels);
 }

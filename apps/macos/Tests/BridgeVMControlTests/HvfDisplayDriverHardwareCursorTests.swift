@@ -58,6 +58,25 @@ final class HvfDisplayDriverHardwareCursorTests: XCTestCase {
         }
     }
 
+    /// A second display added later is a device of its own, with the INF's 0.
+    func testServiceStartSendsItForASecondDisplayWithoutACursorImage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("hw-cursor-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try HvfGuestCursorFixture(shapeThisBoot: true).write(to: root.appendingPathComponent("display.cursor"))
+        let control = root.appendingPathComponent("agent.ctl")
+        var config = HvfEngineConfig(targetDiskPath: "synthetic-disk", uefiVarsPath: "synthetic-vars",
+            evidenceDir: root.path, watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: false,
+            shareHostDir: nil, shareGuestDir: nil, virtioNet: false, virtioGpu3d: false,
+            nvmeBufferedIO: false, ctlFilePath: control.path)
+        config.virtioGpu2d = true
+        config.secondDisplay = true
+        let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
+        session.connectionState = .connected(host: "guest")
+        session.handle(.serviceStart(tMs: 1))
+        XCTAssertTrue(try String(contentsOf: control, encoding: .utf8).contains(Install.hardwareCursorCommand))
+    }
+
     /// After an `installed` result (a driver update rewrites the INF's 0), never after staged or failed,
     /// and never with the VM's setting off, which wants the INF's 0.
     func testTheInstallActionSendsItAfterAnInstalledResultOnly() async {

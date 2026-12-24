@@ -60,7 +60,9 @@ extension HvfEngineSession {
         let wanted = guestHardwareCursorWanted
         if wanted {
             hardwareCursorOffSent = false
-            guard !HvfGuestCursorFile.hasShapeThisBoot(path: HvfGuestCursorFile.path(evidenceDir: config.evidenceDir))
+            // Each display is a device with a setting of its own.
+            let displays = HvfGuestDisplay.allCases.filter { $0 == .first || config.usesSecondDisplay }
+            guard !displays.allSatisfy({ HvfGuestCursorFile.hasShapeThisBoot(path: config.evidenceDir + "/" + $0.cursor) })
             else { return }
         } else if hardwareCursorOffSent {
             return

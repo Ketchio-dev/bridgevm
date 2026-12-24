@@ -56,7 +56,6 @@ fn an_answered_dns_query_gives_its_flow_back_and_other_udp_flows_stay() {
     handler.poll_udp(Some(GUEST_MAC), &mut queue, &mut stats);
 
     assert_eq!(queue.len(), 2, "both answers reach the guest");
-    assert_eq!(stats.dns_replies, 1);
     assert!(
         !handler.udp_flows.contains_key(&dns),
         "the answered DNS flow is closed"

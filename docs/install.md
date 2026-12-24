@@ -249,8 +249,13 @@ your Mac's GPU, from the next start. Linux needs Mesa's Vulkan drivers
 (`mesa-vulkan-drivers`) and no driver from BridgeVM. OpenGL apps and the desktop may
 draw incorrectly, and Suspend and snapshots of the running VM need it off.
 
-Linux has no Guest Tools, so there is no clipboard sharing, shared folder, file
-drop, disc image or microphone, and there is no TPM. Text is typed
+With `qemu-guest-agent` you can also drop files and folders, up to 4 GB at a time, on
+the VM window. They go to the desktop or home folder of the user signed in at the
+screen, or to `/var/tmp/bridgevm` if Linux doesn't allow that (its SELinux rules may
+not), where other users of that Linux can read them. Nothing there is replaced.
+
+Linux has no Guest Tools, so there is no clipboard sharing, shared folder, disc
+image or microphone, and there is no TPM. Text is typed
 as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images

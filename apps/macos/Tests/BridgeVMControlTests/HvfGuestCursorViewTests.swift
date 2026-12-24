@@ -8,6 +8,7 @@ import XCTest
 @MainActor
 final class HvfGuestCursorViewTests: XCTestCase {
     private var shown: [NSCursor] = []
+    private var hides = 0
     private let center = CGPoint(x: 50, y: 50)
 
     func testThePointerOnTheImageShowsTheGuestImageAtTheViewsScale() throws {
@@ -89,6 +90,71 @@ final class HvfGuestCursorViewTests: XCTestCase {
         }
     }
 
+    /// viogpudo hides the pointer whenever its image would start left of or above the screen, as an I-beam or a
+    /// resize arrow does near those edges.
+    func testNearTheTopAndLeftEdgesTheGuestsPointerStays() throws {
+        try withView { view, _, cursorPath in
+            view.updateGuestCursor(pointer: center)
+            try HvfGuestCursorFixture(serial: 1, visible: false, sequence: 4).write(to: cursorPath)
+            for edge in [CGPoint(x: 0.4, y: 50), CGPoint(x: 50, y: 26), CGPoint(x: 1, y: 27)] {
+                let pointer = edge
+                view.hostPointer = { pointer }
+                view.refreshFrame(at: 1)
+                XCTAssertEqual(shown.count, 1, "\(edge)")
+            }
+            XCTAssertEqual(hides, 0)
+        }
+    }
+
+    func testAPointerWindowsHidesWhileTypingStaysHiddenUntilTheMouseMoves() throws {
+        try withView { view, _, cursorPath in
+            let pointer = center
+            view.hostPointer = { pointer }
+            view.refreshFrame(at: 1)
+            XCTAssertEqual(hides, 0)
+            try HvfGuestCursorFixture(serial: 1, visible: false, sequence: 4).write(to: cursorPath)
+            view.refreshFrame(at: 2)
+            view.refreshFrame(at: 3)
+            XCTAssertEqual(hides, 1)
+        }
+    }
+
+    /// The second display's window, or an app window, under the pointer while another of the VM's is key.
+    func testAWindowHoveredWhileAnotherIsKeyShowsOnePointer() throws {
+        try withView { view, session, _ in
+            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.contentView = nil; window.close() }
+            window.contentView = view
+            view.stopDisplayLink()
+            session.config.secondDisplay = true
+            session.config.virtioGpu2d = true
+            XCTAssertTrue(session.config.usesSecondDisplay)
+            view.windowIsKey = { false }
+            view.appIsActive = { true }
+            let pointer = center
+            view.hostPointer = { pointer }
+            shown = []
+            view.windowNumberAt = { _ in window.windowNumber }
+            view.refreshFrame(at: 1)
+            XCTAssertEqual(shown.count, 1)
+            XCTAssertEqual(shown.last?.image.size, NSSize(width: 32, height: 32))
+            XCTAssertTrue(view.guestCursor.spriteClip.isHidden)
+            view.windowNumberAt = { _ in window.windowNumber + 1 }
+            view.refreshFrame(at: 2)
+            XCTAssertTrue(shown.last === NSCursor.arrow, "another window covers it there")
+        }
+    }
+
+    func testAnAppWindowNeverShowsASecondPointer() throws {
+        try withView { view, _, _ in
+            view.crop = CGRect(x: 80, y: 30, width: 100, height: 60)
+            view.windowIsKey = { false }
+            view.refreshFrame(at: 1)
+            XCTAssertTrue(view.guestCursor.spriteClip.isHidden)
+        }
+    }
+
     func testWithoutCursorCommandsNothingChanges() throws {
         try withView(cursor: nil) { view, _, _ in
             let pointer = center
@@ -127,6 +193,7 @@ final class HvfGuestCursorViewTests: XCTestCase {
         view.windowIsKey = { true }
         view.hostPointer = { nil }
         view.guestCursor.setCursor = { [weak self] in self?.shown.append($0) }
+        view.guestCursor.hideUntilMouseMoves = { [weak self] in self?.hides += 1 }
         view.guestCursor.currentCursor = { [weak self] in self?.shown.last ?? NSCursor.arrow }
         defer { view.teardown() }
         view.refreshFrame(at: 0)

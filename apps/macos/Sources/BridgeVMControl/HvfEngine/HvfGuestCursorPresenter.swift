@@ -11,6 +11,8 @@ import QuartzCore
 final class HvfGuestCursorPresenter {
     /// Sets the macOS cursor; tests replace it so they never change the real one.
     var setCursor: (NSCursor) -> Void = { $0.set() }
+    /// Hides the macOS cursor until it moves, as a Mac app does while you type; tests replace it.
+    var hideUntilMouseMoves: () -> Void = { NSCursor.setHiddenUntilMouseMoves(true) }
     /// The cursor AppKit shows, to put the guest's back when something else replaced it.
     var currentCursor: () -> NSCursor = { NSCursor.current }
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -70,6 +72,7 @@ final class HvfGuestCursorPresenter {
             if macCursor !== made || currentCursor() !== made { setCursor(made) }
             macCursor = made
         } else {
+            if presentation.hidden, macCursor != nil { hideUntilMouseMoves() }
             restoreArrow()
         }
         guard let frame = presentation.sprite, let fit, let image, let layer else { return hideSprite() }
@@ -91,6 +94,7 @@ final class HvfGuestCursorPresenter {
     /// The display went away or the view is leaving: the arrow, no sprite, and nothing kept.
     func reset() {
         drop()
+        nextOpen = 0 // a view that moved to another window has its pointer back at once
         restoreArrow()
         hideSprite()
     }

@@ -12,32 +12,24 @@ use std::time::SystemTime;
 fn bounds_regression_status_zero_clears_negotiation() {
     let path = temp_path("reset-negotiation");
     fs::write(&path, vec![0; 4096]).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
+    let mut dev = VirtioBlock::open_read_only(&path).unwrap();
     let mut mem = TestMem::new(0x4000_0000, 4096);
-    for legacy_pci in [false, true] {
-        dev.device_features_sel = 1;
-        dev.driver_features_sel = 1;
-        dev.driver_features = [u32::MAX; 2];
-        dev.queue_sel = 7;
-        dev.guest_page_size = 8192;
-        dev.queue_num = 32;
-        dev.queue_ready = true;
-        dev.stats.notify_count = 42;
-        if legacy_pci {
-            dev.legacy_pci_io_write(0x12, 1, 0, &mut mem);
-        } else {
-            dev.write(REG_STATUS, 4, 0, &mut mem);
-        }
-        assert_eq!(dev.driver_features, [0; 2]);
-        assert_eq!(dev.device_features_sel, 0);
-        assert_eq!(dev.driver_features_sel, 0);
-        assert_eq!(dev.queue_sel, 0);
-        assert_eq!(dev.guest_page_size, 4096);
-        assert_eq!(dev.queue_num, 0);
-        assert!(!dev.queue_ready);
-        assert_eq!(dev.stats.notify_count, 42);
-        assert_eq!(dev.backend.capacity_sectors(), 8);
-    }
+    dev.device_features_sel = 1;
+    dev.driver_features_sel = 1;
+    dev.driver_features = [u32::MAX; 2];
+    dev.queue_sel = 7;
+    dev.guest_page_size = 8192;
+    dev.queue_num = 32;
+    dev.queue_ready = true;
+    dev.legacy_pci_io_write(0x12, 1, 0, &mut mem);
+    assert_eq!(dev.driver_features, [0; 2]);
+    assert_eq!(dev.device_features_sel, 0);
+    assert_eq!(dev.driver_features_sel, 0);
+    assert_eq!(dev.queue_sel, 0);
+    assert_eq!(dev.guest_page_size, 4096);
+    assert_eq!(dev.queue_num, 0);
+    assert!(!dev.queue_ready);
+    assert_eq!(dev.backend.capacity_sectors(), 8);
     fs::remove_file(path).unwrap();
 }
 
@@ -119,41 +111,6 @@ pub(super) fn write_desc(mem: &mut TestMem, table: u64, index: u16, desc: Descri
 }
 
 #[test]
-pub(super) fn identity_and_capacity_registers_are_exposed() {
-    let path = temp_path("identity");
-    fs::write(&path, vec![0u8; 1500]).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
-    let mut mem = TestMem::new(0x4000_0000, 0x1000);
-
-    assert_eq!(
-        dev.access(REG_MAGIC, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(u64::from(MAGIC_VALUE))
-    );
-    assert_eq!(
-        dev.access(REG_VERSION, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(u64::from(VERSION_LEGACY))
-    );
-    assert_eq!(
-        dev.access(REG_DEVICE_ID, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(u64::from(DEVICE_ID_BLOCK))
-    );
-    assert_eq!(
-        dev.access(REG_DEVICE_FEATURES, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
-    );
-    assert_eq!(
-        dev.access(REG_CONFIG, false, 8, 0, &mut mem),
-        MmioOutcome::ReadValue(3)
-    );
-    assert_eq!(
-        dev.access(REG_CONFIG + 0x14, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(SECTOR_SIZE)
-    );
-
-    fs::remove_file(path).ok();
-}
-
-#[test]
 pub(super) fn raw_file_backend_zero_fills_reads_past_file_len_within_capacity() {
     let path = temp_path("raw-tail-zero");
     fs::write(&path, b"abc").unwrap();
@@ -180,7 +137,7 @@ pub(super) fn raw_file_backend_zero_fills_reads_past_file_len_within_capacity() 
 pub(super) fn oversized_read_descriptor_is_rejected_before_growing_scratch() {
     let path = temp_path("oversized-read");
     fs::write(&path, vec![0u8; SECTOR_SIZE as usize]).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
+    let mut dev = VirtioBlock::open_read_only(&path).unwrap();
     let mut mem = TestMem::new(0x4000_0000, 0x10000);
     let desc = 0x4000_1000;
     let header = 0x4000_4000;
@@ -232,88 +189,6 @@ pub(super) fn oversized_read_descriptor_is_rejected_before_growing_scratch() {
     assert_eq!(mem.read(status, 1), [VIRTIO_BLK_S_IOERR]);
     assert!(scratch.is_empty());
     assert_eq!(scratch.capacity(), capacity);
-    fs::remove_file(path).ok();
-}
-
-#[test]
-pub(super) fn legacy_read_request_copies_media_to_guest_and_posts_used_element() {
-    let path = temp_path("read");
-    let mut media = vec![0u8; 1024];
-    media[512..520].copy_from_slice(b"WINSETUP");
-    fs::write(&path, media).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
-    let mut mem = TestMem::new(0x4000_0000, 0x10000);
-
-    let desc = 0x4000_1000;
-    let avail = desc + 8 * DESC_SIZE;
-    let used = align_up(avail + 4 + 8 * 2, 4096);
-    let header = 0x4000_4000;
-    let data = 0x4000_5000;
-    let status = 0x4000_6000;
-
-    mem.write(header, &VIRTIO_BLK_T_IN.to_le_bytes());
-    mem.write(header + 8, &1u64.to_le_bytes());
-    write_desc(
-        &mut mem,
-        desc,
-        0,
-        Descriptor {
-            addr: header,
-            len: 16,
-            flags: DESC_F_NEXT,
-            next: 1,
-        },
-    );
-    write_desc(
-        &mut mem,
-        desc,
-        1,
-        Descriptor {
-            addr: data,
-            len: 512,
-            flags: DESC_F_NEXT | DESC_F_WRITE,
-            next: 2,
-        },
-    );
-    write_desc(
-        &mut mem,
-        desc,
-        2,
-        Descriptor {
-            addr: status,
-            len: 1,
-            flags: DESC_F_WRITE,
-            next: 0,
-        },
-    );
-    mem.write(avail + 2, &1u16.to_le_bytes());
-    mem.write(avail + 4, &0u16.to_le_bytes());
-
-    dev.access(REG_QUEUE_NUM, true, 4, 8, &mut mem);
-    dev.access(REG_GUEST_PAGE_SIZE, true, 4, 4096, &mut mem);
-    dev.access(REG_QUEUE_ALIGN, true, 4, 4096, &mut mem);
-    dev.access(REG_QUEUE_PFN, true, 4, desc >> 12, &mut mem);
-    dev.access(REG_QUEUE_NOTIFY, true, 4, 0, &mut mem);
-
-    assert_eq!(&mem.read(data, 8), b"WINSETUP");
-    assert_eq!(mem.read(status, 1), [VIRTIO_BLK_S_OK]);
-    assert_eq!(
-        u16::from_le_bytes(mem.read(used + 2, 2).try_into().unwrap()),
-        1
-    );
-    assert_eq!(
-        u32::from_le_bytes(mem.read(used + 4, 4).try_into().unwrap()),
-        0
-    );
-    assert_eq!(
-        u32::from_le_bytes(mem.read(used + 8, 4).try_into().unwrap()),
-        513
-    );
-    assert_eq!(
-        dev.access(REG_INTERRUPT_STATUS, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(1)
-    );
-
     fs::remove_file(path).ok();
 }
 
@@ -510,16 +385,14 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
     );
 
     // Then: the queue is usable without a modern queue-num write and the request completes.
-    let stats = dev.stats();
+    let block = &dev.block;
     assert_eq!(
         (
-            stats.queue_ready,
-            stats.queue_num,
-            stats.queue_desc,
-            stats.queue_driver,
-            stats.queue_device,
-            stats.request_count,
-            stats.read_count,
+            block.queue_ready,
+            block.queue_num,
+            block.queue_desc,
+            block.queue_driver,
+            block.queue_device,
             mem.read(data, 8),
             mem.read(status, 1),
             u16::from_le_bytes(mem.read(used + 2, 2).try_into().unwrap()),
@@ -532,8 +405,6 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
             desc,
             avail,
             used,
-            1,
-            1,
             b"WINSETUP".to_vec(),
             vec![VIRTIO_BLK_S_OK],
             1,
@@ -549,7 +420,7 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
 fn process_queue_caps_malformed_avail_delta_at_queue_size() {
     let path = temp_path("avail-bound");
     fs::write(&path, vec![0u8; SECTOR_SIZE as usize]).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
+    let mut dev = VirtioBlock::open_read_only(&path).unwrap();
     let mut mem = TestMem::new(0x4000_0000, 0x10000);
     let desc = 0x4000_1000;
     let avail = 0x4000_2000;

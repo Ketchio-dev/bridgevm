@@ -107,7 +107,11 @@ fn a_restored_controller_continues_like_the_original() {
     }
 
     // Then: with a key typed in both, the guest gets the same reports, events and interrupts as it would have.
-    assert!(xhci.queue_boot_keyboard_space() && fresh.queue_boot_keyboard_space());
+    for controller in [&mut xhci, &mut fresh] {
+        controller
+            .queue_setup_input_actions(&[SetupInputAction::Space])
+            .unwrap();
+    }
     let (messages, ram) = continue_guest(&mut fresh, &mut fresh_mem);
     assert_eq!(messages, [[MESSAGE], [MESSAGE], [MESSAGE]]);
     assert_eq!(
