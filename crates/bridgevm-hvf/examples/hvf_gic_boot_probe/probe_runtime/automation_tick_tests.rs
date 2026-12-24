@@ -75,7 +75,6 @@ fn wake_after_pass(queue: impl FnOnce(&mut VirtPlatform)) -> (Option<Instant>, V
     let mut services = ProbeServices::start(&config, &platform, 0);
     services.input_control_wake = InputControlWake::simulated();
     let supervision = BootSupervision {
-        reboot_plan: RebootPlan::from_env(),
         watchdog_generation: Arc::default(),
         running: Arc::default(),
         diagnostic_stop_fired: None,

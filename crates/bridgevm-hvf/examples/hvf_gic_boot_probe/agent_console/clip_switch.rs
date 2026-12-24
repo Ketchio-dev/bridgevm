@@ -38,8 +38,7 @@ impl AgentConsoleHarness {
             self.clip_files_stage = super::clip_files::ClipFilesStage::for_this_process();
         }
         if self.pasteboard.is_none() {
-            let poll_ms = super::harness_protocol::host_pasteboard_poll_ms(self.clip_interval.as_millis() as u64);
-            self.pasteboard = Some(HostPasteboard::spawn(poll_ms));
+            self.pasteboard = Some(HostPasteboard::spawn(HOST_PASTEBOARD_POLL_MS));
         }
         self.restart_clip_sync();
     }

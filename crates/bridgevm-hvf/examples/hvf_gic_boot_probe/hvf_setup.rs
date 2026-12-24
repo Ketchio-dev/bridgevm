@@ -45,31 +45,11 @@ unsafe fn create_vm_with_ipa(max_ipa: u32, set_granule: Option<SetIpaGranule>) -
         if set_granule.is_some() && size_status != 0 {
             size_status
         } else {
-            configure_el2(config);
             hv_vm_create(config)
         }
     };
     os_release(config);
     status
-}
-
-unsafe fn configure_el2(vmcfg: *mut c_void) {
-    let mut el2_supported = false;
-    let el2_supported_status = hv_vm_config_get_el2_supported(&mut el2_supported);
-    let mut el2_enabled_before = false;
-    let el2_enabled_before_status = hv_vm_config_get_el2_enabled(vmcfg, &mut el2_enabled_before);
-    let request_el2 = env_flag("BRIDGEVM_ENABLE_EL2");
-    let el2_enable_status = if request_el2 && el2_supported_status == 0 && el2_supported {
-        hv_vm_config_set_el2_enabled(vmcfg, true)
-    } else {
-        0
-    };
-    let mut el2_enabled_after = false;
-    let el2_enabled_after_status = hv_vm_config_get_el2_enabled(vmcfg, &mut el2_enabled_after);
-    println!(
-        "EL2 config: requested={} supported={} status={el2_supported_status:#x}, enabled_before={} status={el2_enabled_before_status:#x}, set_true={el2_enable_status:#x}, enabled_after={} status={el2_enabled_after_status:#x}",
-        request_el2, el2_supported, el2_enabled_before, el2_enabled_after
-    );
 }
 
 pub(crate) unsafe fn create_gic() {
