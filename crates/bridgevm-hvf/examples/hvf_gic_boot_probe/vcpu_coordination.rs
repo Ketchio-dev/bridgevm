@@ -14,7 +14,6 @@ pub(crate) struct VcpuControl {
     /// the handle-lifetime barrier: shutdown holds it while requesting an
     /// exit, and the owner clears it before dropping `HvVcpuGuard`.
     pub(crate) vcpu: Mutex<Option<HvVcpuT>>,
-    pub(crate) exits: AtomicU64,
     pub(crate) run_error: AtomicBool,
     pub(crate) mpidr: u64,
     pub(crate) index: u64,
@@ -29,7 +28,6 @@ impl VcpuControl {
             context: AtomicU64::new(0),
             resume: Mutex::new(None),
             vcpu: Mutex::new(None),
-            exits: AtomicU64::new(0),
             run_error: AtomicBool::new(false),
             mpidr: 0x8000_0000 | machine::cpu_mpidr(index),
             index,
@@ -99,7 +97,8 @@ impl VcpuControl {
 /// What the primary and every secondary share during one boot.
 pub(crate) struct SecondaryShared {
     pub(crate) shutdown: AtomicBool,
-    pub(crate) terminal: SecondaryTerminalSignal,
+    /// The first PSCI SYSTEM_OFF or SYSTEM_RESET a secondary called.
+    pub(crate) terminal: OnceLock<PsciTerminalAction>,
     pub(crate) controls: Vec<Arc<VcpuControl>>,
     pub(crate) primary_vcpu: HvVcpuT,
     pub(crate) ram_base: usize,
@@ -113,37 +112,6 @@ pub(crate) struct SecondaryShared {
 pub(crate) struct SecondaryVcpuSet {
     pub(crate) shared: Arc<SecondaryShared>,
     pub(crate) handles: Vec<JoinHandle<()>>,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct SecondaryVcpuStopResult {
-    pub(crate) exit_counts: Vec<(u64, u64)>,
-    pub(crate) run_error: bool,
-}
-
-/// Carries a terminal PSCI request made by any secondary vCPU back to the
-/// primary run loop. PSCI permits SYSTEM_OFF/SYSTEM_RESET on any online CPU;
-/// terminating only the calling secondary leaves CPU0 and the VM alive.
-pub(crate) struct SecondaryTerminalSignal {
-    pub(crate) function: AtomicU64,
-}
-
-impl SecondaryTerminalSignal {
-    pub(crate) const fn new() -> Self {
-        Self {
-            function: AtomicU64::new(0),
-        }
-    }
-    pub(crate) fn record(&self, function: u64) -> bool {
-        let function = function & 0xffff_ffff;
-        debug_assert!(psci_terminal_action(function).is_some());
-        self.function
-            .compare_exchange(0, function, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-    }
-    pub(crate) fn action(&self) -> Option<PsciTerminalAction> {
-        psci_terminal_action(self.function.load(Ordering::SeqCst))
-    }
 }
 
 pub(crate) struct AutomationGate {
@@ -226,39 +194,16 @@ impl SecondaryVcpuSet {
         }
     }
 
-    pub(crate) fn shutdown_and_join(mut self) -> SecondaryVcpuStopResult {
+    /// Whether any secondary failed, up to its last exit.
+    pub(crate) fn shutdown_and_join(mut self) -> bool {
         self.join_owners();
-        let controls = self.shared.controls.iter();
-        SecondaryVcpuStopResult {
-            exit_counts: controls
-                .map(|control| (control.index, control.exits.load(Ordering::SeqCst)))
-                .collect(),
-            run_error: self.failed_cpu().is_some(),
-        }
+        self.failed_cpu().is_some()
     }
 }
 
 impl Drop for SecondaryVcpuSet {
     fn drop(&mut self) {
         self.join_owners();
-    }
-}
-
-impl SecondaryVcpuStopResult {
-    /// A failure may be published after CPU0 accepted PSCI SYSTEM_RESET, so the
-    /// joined result decides before any reboot. A primary error already chosen
-    /// stays the stop reason.
-    pub(crate) fn merge_run_error(
-        &self,
-        fatal_run_error: &mut bool,
-        requested_reset: &mut bool,
-        stop_reason: &mut String,
-    ) {
-        if self.run_error && !*fatal_run_error {
-            *stop_reason = "secondary vCPU fatal run error".into();
-        }
-        *fatal_run_error |= self.run_error;
-        *requested_reset &= !*fatal_run_error;
     }
 }
 

@@ -2,8 +2,7 @@
 
 use crate::*;
 use bridgevm_hvf::checkpoint::VcpuRegisterBundle;
-use bridgevm_hvf::nvme::{NvmeIo, NvmeIoWorker};
-use bridgevm_hvf::virtio_gpu::GpuCopy;
+use bridgevm_hvf::nvme::NvmeIoWorker;
 
 pub(crate) fn secondary_vcpu_thread(control: &VcpuControl, shared: &SecondaryShared) {
     let mut vcpu: HvVcpuT = 0;
@@ -45,7 +44,7 @@ pub(crate) fn secondary_vcpu_thread(control: &VcpuControl, shared: &SecondarySha
                     _vcpu_guard = Some(guard);
                     control.publish_vcpu(vcpu);
                 }
-                apply_secondary_cpu_on_reset(vcpu, control.mpidr, entry, context);
+                reset_vcpu(vcpu, control.mpidr, entry, context);
                 let resume = control.resume.lock().expect("secondary resume mutex").take();
                 if resume.is_some_and(|resume| !resume.run(vcpu)) {
                     state = lock_state();
@@ -104,44 +103,6 @@ pub(crate) fn create_secondary_hvf_vcpu(
         );
     }
     (vcpu, exit, guard)
-}
-
-pub(crate) fn apply_secondary_cpu_on_reset(vcpu: HvVcpuT, mpidr: u64, entry: u64, context: u64) {
-    unsafe {
-        for reg in HV_REG_X0..=HV_REG_LR {
-            hv_vcpu_set_reg(vcpu, reg, 0);
-        }
-        for reg in [
-            HV_SYS_REG_SCTLR_EL1,
-            HV_SYS_REG_TTBR0_EL1,
-            HV_SYS_REG_TTBR1_EL1,
-            HV_SYS_REG_TCR_EL1,
-            HV_SYS_REG_SPSR_EL1,
-            HV_SYS_REG_ELR_EL1,
-            HV_SYS_REG_ESR_EL1,
-            HV_SYS_REG_FAR_EL1,
-            HV_SYS_REG_MAIR_EL1,
-            HV_SYS_REG_VBAR_EL1,
-            HV_SYS_REG_SP_EL0,
-            HV_SYS_REG_SP_EL1,
-            HV_SYS_REG_CNTP_CTL_EL0,
-            HV_SYS_REG_CNTP_CVAL_EL0,
-            HV_SYS_REG_CNTV_CTL_EL0,
-            HV_SYS_REG_CNTV_CVAL_EL0,
-        ] {
-            hv_vcpu_set_sys_reg(vcpu, reg, 0);
-        }
-        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MPIDR_EL1, mpidr);
-        let mut dfr0 = 0u64;
-        if hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, &mut dfr0) == 0 {
-            let dfr0 = (dfr0 & !(0xf << 8)) | (0x1 << 8);
-            hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, dfr0);
-        }
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, entry);
-        hv_vcpu_set_reg(vcpu, HV_REG_X0, context);
-        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, crate::boot_cpsr());
-        hv_vcpu_set_vtimer_mask(vcpu, false);
-    }
 }
 
 pub(crate) struct SecondaryRunLoopContext<'a> {
@@ -216,18 +177,14 @@ impl SecondaryRunLoopContext<'_> {
             return Err(true);
         }
         crate::vcpu_latency::before_run();
-        let mut drain_pc = 0u64;
-        unsafe {
-            hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
-        }
         // One drain after any secondary's MMIO; vCPU0 drains before every run.
         if self.shared.pre_run_drain_pending.swap(false, Ordering::AcqRel) {
-            let context = DrainContext::pre_run(*self.exits, drain_pc);
             let prepared = {
                 let mut platform = lock_platform(&self.shared.platform, HoldSite::PreRun);
-                self.drain.prepare(&mut platform, self.guest_ram, context)
+                self.drain.prepare(&mut platform, self.guest_ram)
             };
-            self.deliver(prepared, context)?;
+            let delivered = prepared.and_then(|()| self.drain.finish());
+            delivered.map_err(|error| self.fail(format_args!("{error}")))?;
         }
         Ok(())
     }
@@ -242,7 +199,6 @@ impl SecondaryRunLoopContext<'_> {
         }
         let reason = unsafe { (*exit).reason };
         *self.exits += 1;
-        self.control.exits.store(*self.exits, Ordering::Relaxed);
         Ok(reason)
     }
 
@@ -262,266 +218,37 @@ impl SecondaryRunLoopContext<'_> {
             EXIT_EXCEPTION => {}
             _ => return Err(self.fail(format_args!("stopped on exit reason {reason}"))),
         }
-        let esr = unsafe { (*self.exit).exception.syndrome };
-        let ec = (esr >> 26) & 0x3f;
-        let mut pc = 0u64;
-        unsafe {
-            hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut pc);
-        }
-        match ec {
-            EC_DATA_ABORT => self.on_data_abort(esr, pc),
-            EC_HVC => self.on_hvc(pc),
-            EC_SYS_REG_TRAP => {
-                let trap = SysRegTrap::decode(esr);
-                if unsafe { emulate_debug_os_lock_sysreg(vcpu, trap) } {
-                    unsafe {
-                        hv_vcpu_set_reg(vcpu, HV_REG_PC, pc.wrapping_add(4)); // the PC wraps like the hardware's
-                    }
-                    Ok(Next::CheckExitCap)
-                } else {
-                    Err(self.fail(format_args!(
-                        "unsupported system register trap {} ESR {esr:#x} @ PC {pc:#x}",
-                        trap.describe()
-                    )))
-                }
-            }
-            _ => Err(self.fail(format_args!(
-                "exception EC {ec:#x} ESR {esr:#x} @ PC {pc:#x}"
-            ))),
-        }
-    }
-
-    /// Completes a prepared interrupt delivery; a failed one ends the thread.
-    #[inline]
-    fn deliver(
-        &mut self,
-        prepared: Result<(), DeliveryError>,
-        context: DrainContext,
-    ) -> Result<(), bool> {
-        let delivered = prepared.and_then(|()| self.drain.finish(context));
-        delivered.map_err(|error| self.fail(format_args!("{error}")))
-    }
-
-    /// A data abort: a framebuffer page's first write, or MMIO to a device.
-    fn on_data_abort(&mut self, esr: u64, pc: u64) -> Result<Next, bool> {
-        let vcpu = self.vcpu;
-        let ipa = unsafe { (*self.exit).exception.physical_address };
-        if self.guest_ram.host_ptr(ipa, 1).is_some()
-            && crate::ramfb_dirty_watch::FB_WATCH.take_write_fault(ipa, esr)
-        {
-            return Ok(Next::Run);
-        }
-        let access = match DataAbort::decode(esr) {
-            Ok(access) => access,
-            Err(error) => {
-                let ignored = ignore_reset_gpu_bar2_store(
-                    vcpu,
-                    pc,
-                    unsafe { &(*self.exit).exception },
-                    self.guest_ram,
-                    &self.shared.platform,
-                )
-                .is_some();
-                if ignored {
-                    return Ok(Next::CheckExitCap);
-                }
-                return Err(self.fail(format_args!("{error} @ PC {pc:#x}")));
-            }
+        let stopped = StoppedVcpu {
+            vcpu,
+            // SAFETY: HVF's exit record of this thread's vCPU, outside hv_vcpu_run.
+            exception: unsafe { &(*self.exit).exception },
+            platform: &self.shared.platform,
+            guest_ram: self.guest_ram,
+            nvme_io_worker: self.nvme_io_worker,
+            drain: self.drain,
+            controls: &self.shared.controls,
         };
-        let (size, is_write) = (access.size, access.write);
-        // Register 31 is WZR/XZR: stores write zero, loads discard. It must
-        // never index the HV register file, where slot 31 is the PC —
-        // Linux emits `str wzr` for zero MMIO writes (e.g. virtio
-        // device_feature_select=0) and the store leaked the guest PC
-        // into the device register.
-        let op = if is_write {
-            MmioOp::Write {
-                size,
-                value: unsafe { mmio_store_value(vcpu, access) },
+        // SAFETY: this thread owns `vcpu`; `guest_ram` maps the RAM backing,
+        // which the primary unmaps only after it has joined this thread.
+        match unsafe { stopped.handle() } {
+            Ok(Handled::Retry) => return Ok(Next::Run),
+            Ok(Handled::Unlocked) => {}
+            Ok(Handled::Device { .. }) => {
+                self.shared.pre_run_drain_pending.store(true, Ordering::Release);
             }
-        } else {
-            MmioOp::Read { size }
-        };
-        if let MmioOp::Write { value, .. } = op {
-            if crate::gpu_queue_thread::kick_without_lock(ipa, value) {
-                unsafe { hv_vcpu_set_reg(vcpu, HV_REG_PC, pc.wrapping_add(4)) };
-                return Ok(Next::CheckExitCap);
-            }
-        }
-        let (outcome, pending, nvme_io, gpu_copy) = {
-            let mut platform_guard =
-                lock_platform(&self.shared.platform, HoldSite::Mmio(ipa));
-            platform_guard.set_host_now(std::time::Instant::now());
-            let (outcome, post_drain) =
-                platform_guard.on_mmio_with_post_drain(ipa, op, self.guest_ram);
-            refresh_on_ecam_write(&platform_guard, ipa, is_write);
-            let pending = self.drain.prepare_after_mmio(
-                &mut platform_guard,
-                self.guest_ram,
-                DrainContext::data_abort(*self.exits, pc),
-                post_drain,
-            );
-            // SAFETY: the transfers run only on nvme_io_worker (finish_mmio_work)
-            // or, if it cannot run them, in guest_ram. Both views map the
-            // guest RAM backing, which the primary unmaps only after it
-            // has joined this thread (shutdown_and_join, or the reset
-            // join), and so dropped and joined this vCPU's worker.
-            let nvme_io = unsafe { platform_guard.take_nvme_io() };
-            let gpu_copy = platform_guard.take_virtio_gpu_copy();
-            (outcome, pending, nvme_io, gpu_copy)
-        };
-        self.finish_mmio_work(ipa, pc, pending, nvme_io, gpu_copy)?;
-        self.shared.pre_run_drain_pending.store(true, Ordering::Release);
-        match outcome {
-            MmioOutcome::ReadValue(v) if !is_write => {
-                unsafe { write_mmio_read(vcpu, access, v) };
-            }
-            MmioOutcome::ReadValue(_) | MmioOutcome::WriteAck => {}
-            MmioOutcome::KnownUnimplemented(_) | MmioOutcome::Unmapped => {
-                unsafe { write_mmio_read(vcpu, access, 0) };
-            }
-        }
-        unsafe {
-            hv_vcpu_set_reg(vcpu, HV_REG_PC, pc.wrapping_add(4)); // the PC wraps like the hardware's
-        }
-        Ok(Next::CheckExitCap)
-    }
-
-    /// After the MMIO hold: its interrupt delivery, then the NVMe transfers
-    /// and virtio-gpu copies it queued, each run unlocked and posted under a
-    /// second hold.
-    fn finish_mmio_work(
-        &mut self,
-        ipa: u64,
-        pc: u64,
-        pending: Result<(), DeliveryError>,
-        nvme_io: Option<NvmeIo>,
-        gpu_copy: Option<GpuCopy>,
-    ) -> Result<(), bool> {
-        let platform = &self.shared.platform;
-        let context = DrainContext::data_abort(*self.exits, pc);
-        self.deliver(pending, context)?;
-        // NVMe reads, writes and TRIM run on this vCPU's worker, unlocked.
-        // Finished within NVME_IO_WAIT, this exit's second hold posts
-        // them; otherwise the drain FLUSH_DONE_HOOK asks for does.
-        let nvme_io_worker = &mut *self.nvme_io_worker;
-        if nvme_io.is_some_and(|io| {
-            nvme_io_worker.run(io, &*self.guest_ram, bridgevm_hvf::nvme::NVME_IO_WAIT)
-        }) {
-            let pending = {
-                let mut platform_guard =
-                    lock_platform(platform, HoldSite::Mmio(ipa));
-                self.drain.prepare(
-                    &mut platform_guard,
-                    self.guest_ram,
-                    context,
-                )
-            };
-            self.deliver(pending, context)?;
-        }
-        // A virtio-gpu 2D copy runs here, unlocked; the second hold
-        // posts it (gpu_unlocked_copy.rs).
-        if let Err(error) = self.drain.run_gpu_copies(
-            gpu_copy,
-            || lock_platform(platform, HoldSite::Mmio(ipa)),
-            self.guest_ram,
-            context,
-        ) {
-            return Err(self.fail(format_args!("{error}")));
-        }
-        Ok(())
-    }
-
-    /// SMCCC through HVC: this vCPU's PSCI calls and ARM TRNG; a terminal
-    /// PSCI call is forwarded to the primary run loop.
-    fn on_hvc(&mut self, pc: u64) -> Result<Next, bool> {
-        let (vcpu, control) = (self.vcpu, self.control);
-        let mut func = 0u64;
-        unsafe {
-            hv_vcpu_get_reg(vcpu, HV_REG_X0, &mut func);
-        }
-        match func {
-            SMCCC_VERSION => unsafe {
-                hv_vcpu_set_reg(vcpu, HV_REG_X0, 0x1_0001);
-            },
-            PSCI_VERSION => unsafe {
-                hv_vcpu_set_reg(vcpu, HV_REG_X0, 0x0001_0001);
-            },
-            PSCI_FEATURES => {
-                let mut queried = 0u64;
-                unsafe {
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0 + 1, &mut queried);
-                    hv_vcpu_set_reg(vcpu, HV_REG_X0, psci_features(queried));
-                }
-            }
-            PSCI_CPU_OFF => {
-                let mut state = control.state.lock().expect("secondary PSCI state mutex");
-                *state = PsciState::Off;
+            Ok(Handled::CpuOff) => {
+                *self.control.state.lock().expect("secondary PSCI state mutex") = PsciState::Off;
                 return Err(false);
             }
-            PSCI_CPU_ON_32 | PSCI_CPU_ON_64 => {
-                let mut target = 0u64;
-                let mut entry = 0u64;
-                let mut context = 0u64;
-                unsafe {
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0 + 1, &mut target);
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0 + 2, &mut entry);
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0 + 3, &mut context);
-                    hv_vcpu_set_reg(
-                        vcpu,
-                        HV_REG_X0,
-                        psci_cpu_on(&self.shared.controls, target, entry, context),
-                    );
-                }
-            }
-            PSCI_AFFINITY_INFO_32 | PSCI_AFFINITY_INFO_64 => {
-                let mut target = 0u64;
-                let mut level = 0u64;
-                unsafe {
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0 + 1, &mut target);
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0 + 2, &mut level);
-                    let result = psci_affinity_info(&self.shared.controls, target, level);
-                    hv_vcpu_set_reg(vcpu, HV_REG_X0, result);
-                }
-            }
-            value if psci_terminal_action(value).is_some() => {
-                if self.shared.terminal.record(value) {
-                    println!(
-                        "secondary vCPU{} forwarded PSCI {:#x} to the primary run loop",
-                        control.index,
-                        value & 0xffff_ffff
-                    );
-                }
-                // SAFETY: `primary_vcpu` remains owned by the probe
-                // until all secondary threads are joined. Waking it is
-                // required so CPU0 can observe the terminal request.
-                unsafe {
-                    hv_vcpus_exit(&self.shared.primary_vcpu, 1);
-                }
+            // PSCI lets any CPU stop the VM; the primary's run loop does it.
+            Ok(Handled::Terminal(action)) => {
+                let _ = self.shared.terminal.set(action);
+                // SAFETY: the primary owns its vCPU until this thread is joined.
+                unsafe { hv_vcpus_exit(&self.shared.primary_vcpu, 1) };
                 return Err(true);
             }
-            // SAFETY: this thread owns `vcpu` for the whole run loop.
-            id if crate::trng_dispatch::is_trng_function(id) => unsafe {
-                crate::trng_dispatch::handle_trng_hvc(vcpu, id);
-            },
-            _ => unsafe {
-                hv_vcpu_set_reg(vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
-            },
-        }
-        unsafe {
-            hv_vcpu_set_reg(vcpu, HV_REG_PC, pc);
+            Err(error) => return Err(self.fail(format_args!("{error}"))),
         }
         Ok(Next::CheckExitCap)
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SysRegTrap {
-    pub(crate) op0: u8,
-    pub(crate) op1: u8,
-    pub(crate) crn: u8,
-    pub(crate) crm: u8,
-    pub(crate) op2: u8,
-    pub(crate) rt: u32,
-    pub(crate) is_read: bool,
 }

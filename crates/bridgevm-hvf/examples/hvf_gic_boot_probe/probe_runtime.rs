@@ -144,7 +144,7 @@ unsafe fn run_vm(
     let mut nvme_io_worker = vcpu_nvme_io_worker(0, ram as usize, ram_size);
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
     let supervision = BootSupervision::start(vcpu);
-    reset_vcpu_for_boot(vcpu);
+    reset_primary(vcpu);
     crate::suspend::remove_unfinished();
     let resume = if crate::suspend::resuming() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
@@ -188,6 +188,11 @@ unsafe fn run_vm(
         media_lease,
         probe_exit,
     );
+}
+
+/// vCPU0 at the firmware's reset vector, with the DTB's address in X0.
+fn reset_primary(vcpu: HvVcpuT) {
+    reset_vcpu(vcpu, 0x8000_0000, 0, machine::RAM_BASE);
 }
 
 /// vCPU0, guest RAM and the platform as `run_vm` made them, moved into the
@@ -357,14 +362,8 @@ struct BootGeneration {
     secondary_vcpus: Option<SecondaryVcpuSet>,
     watchdog_fired: Arc<AtomicBool>,
     automation: BootAutomation,
-    /// Unmodelled MMIO by device.
-    unimpl: BTreeMap<&'static str, u64>,
     drain: InterruptDrain,
     exits: u64,
-    vtimer_exits: u64,
-    surplus_canceled_exits: u64,
-    psci_calls: u64,
-    last_pc: u64,
     requested_system_reset: bool,
     pause_requested: bool,
     suspend_requested: bool,
@@ -406,7 +405,7 @@ impl BootGeneration {
         supervision: &BootSupervision,
         stop_reason: &mut String,
         fatal_vcpu_run_error: &mut bool,
-    ) -> (Duration, SecondaryVcpuStopResult) {
+    ) -> Duration {
         // Freeze the measured duration at the VM stop boundary. Media
         // persistence and diagnostic dumps after this are evidence work, not
         // guest boot time.
@@ -419,17 +418,16 @@ impl BootGeneration {
             }
         }
         invalidate_watchdog_generation(&supervision.watchdog_generation);
-        let secondary_stop = self
+        // The join says so last: a secondary can fail after vCPU0 took a reset.
+        let secondary_failed = self
             .secondary_vcpus
             .take()
-            .map(SecondaryVcpuSet::shutdown_and_join)
-            .unwrap_or_default();
-        secondary_stop.merge_run_error(
-            fatal_vcpu_run_error,
-            &mut self.requested_system_reset,
-            stop_reason,
-        );
-        (boot_timer_elapsed, secondary_stop)
+            .is_some_and(SecondaryVcpuSet::shutdown_and_join);
+        if secondary_failed && !*fatal_vcpu_run_error {
+            *fatal_vcpu_run_error = true;
+            *stop_reason = "secondary vCPU fatal run error".into();
+        }
+        boot_timer_elapsed
     }
 }
 
@@ -513,12 +511,12 @@ unsafe fn run_boots(
                 "the suspended VM could not be continued".into()
             }
         };
-        let (boot_timer_elapsed, secondary_stop) = generation.stop_vcpus(
+        let boot_timer_elapsed = generation.stop_vcpus(
             supervision,
             &mut stop_reason,
             &mut probe_exit.fatal_vcpu_run_error,
         );
-        if generation.requested_system_reset {
+        if generation.requested_system_reset && !probe_exit.fatal_vcpu_run_error {
             #[cfg(feature = "venus")]
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
@@ -545,7 +543,7 @@ unsafe fn run_boots(
                         stop_reason = reason;
                     } else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
-                        reset_vcpu_for_boot(vcpu);
+                        reset_primary(vcpu);
                         continue 'reboot;
                     }
                 }
@@ -579,12 +577,7 @@ unsafe fn run_boots(
                     boot_timer,
                     ..
                 },
-            unimpl,
             exits,
-            vtimer_exits,
-            surplus_canceled_exits,
-            psci_calls,
-            last_pc,
             ..
         } = generation;
         persist_and_report_stop!(
@@ -592,16 +585,10 @@ unsafe fn run_boots(
             (media, media_lease),
             vcpu,
             guest_ram,
-            last_pc,
             stop_reason,
             exits,
-            vtimer_exits,
-            psci_calls,
-            surplus_canceled_exits,
             boot_timer,
             boot_timer_elapsed,
-            secondary_stop,
-            unimpl,
             scripted_input,
         );
         break 'reboot;

@@ -56,7 +56,7 @@ fn due_samples_and_the_boot_timer_read_the_frame_after_the_lock_is_released() {
 
     let mut guard = platform.lock().unwrap();
     let mut checkpoints =
-        DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples, &mut boot_timer, 7, 0);
+        DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples, &mut boot_timer, 7);
     assert_eq!(checkpoints.labels, ["ramfb-sample-1ms", "ramfb-sample-2ms"]);
     assert!(checkpoints.boot.samples_display());
     // This platform has no ramfb; give the pass a programmed frame to read.
@@ -90,7 +90,7 @@ fn due_samples_and_the_boot_timer_read_the_frame_after_the_lock_is_released() {
     // Taken once: the next pass has nothing due and copies nothing.
     let mut guard = platform.lock().unwrap();
     let next =
-        DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples, &mut boot_timer, 8, 0);
+        DisplayCheckpoints::take(Vec::new(), &mut guard, &mut samples, &mut boot_timer, 8);
     assert!(next.labels.is_empty() && !next.boot.samples_display());
     assert!(next.frame.ramfb.is_none() && next.frame.gpu.is_none());
 }

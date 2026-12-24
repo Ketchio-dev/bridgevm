@@ -73,10 +73,9 @@ impl DisplayCheckpoints {
         samples: &mut RamfbSampleLoop,
         boot_timer: &mut BootTimer,
         exit: u64,
-        cpu0_pc: u64,
     ) -> Self {
         labels.extend(samples.take_due(Instant::now()));
-        let boot = boot_timer.take_tick(platform.uart_output(), exit, cpu0_pc);
+        let boot = boot_timer.take_tick(platform.uart_output(), exit);
         let frame = if labels.is_empty() && !boot.samples_display() {
             FrameSource::default()
         } else {

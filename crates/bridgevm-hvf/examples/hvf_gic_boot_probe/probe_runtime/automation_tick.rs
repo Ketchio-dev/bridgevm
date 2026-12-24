@@ -16,7 +16,7 @@ impl BootGeneration {
         probe: &mut Probe<'_>,
         input_wake: bool,
     ) -> Option<String> {
-        let (exits, last_pc) = (self.exits, self.last_pc);
+        let exits = self.exits;
         let automation = &mut self.automation;
         let live_input = &mut probe.services.live_input;
         automation.gate.note_checked();
@@ -86,7 +86,6 @@ impl BootGeneration {
             &mut automation.ramfb_sample_loop,
             &mut automation.boot_timer,
             exits,
-            last_pc,
         );
         automation
             .live_display_exporter

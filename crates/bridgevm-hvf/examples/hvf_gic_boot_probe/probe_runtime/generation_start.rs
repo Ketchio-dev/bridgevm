@@ -13,7 +13,7 @@ impl BootGeneration {
             let controls = (1..config.smp_cpus).map(|index| Arc::new(VcpuControl::new(index)));
             let shared = SecondaryShared {
                 shutdown: AtomicBool::new(false),
-                terminal: SecondaryTerminalSignal::new(),
+                terminal: OnceLock::new(),
                 controls: controls.collect(),
                 primary_vcpu: vcpu,
                 ram_base: probe.ram as usize,
@@ -45,13 +45,8 @@ impl BootGeneration {
             secondary_vcpus,
             watchdog_fired,
             automation,
-            unimpl: BTreeMap::new(),
             drain: InterruptDrain::default(),
             exits: 0,
-            vtimer_exits: 0,
-            surplus_canceled_exits: 0,
-            psci_calls: 0,
-            last_pc: 0,
             requested_system_reset: false,
             pause_requested: false,
             suspend_requested: false,

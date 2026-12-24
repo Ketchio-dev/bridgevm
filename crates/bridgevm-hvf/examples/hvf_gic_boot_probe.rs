@@ -43,7 +43,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use std::{collections::BTreeMap, os::raw::c_void};
+use std::os::raw::c_void;
 use std::{process::ExitCode, ptr::null_mut};
 
 use bridgevm_hvf::dtb::VirtFdtConfig;
@@ -107,6 +107,7 @@ probe_modules!(
     "hvf_gic_boot_probe/trng_dispatch.rs" => trng_dispatch,
     "hvf_gic_boot_probe/vcpu_coordination.rs" => vcpu_coordination,
     "hvf_gic_boot_probe/vcpu_debug.rs" => vcpu_debug,
+    "hvf_gic_boot_probe/vcpu_exit.rs" => vcpu_exit,
     "hvf_gic_boot_probe/boot_media_setup.rs" => boot_media_setup,
     "hvf_gic_boot_probe/hda_capture_setup.rs" => hda_capture_setup,
     "hvf_gic_boot_probe/ramfb_dirty_watch.rs" => ramfb_dirty_watch,
@@ -149,6 +150,7 @@ pub(crate) use stop_media::*;
 pub(crate) use storage_reporting::*;
 pub(crate) use vcpu_coordination::*;
 pub(crate) use vcpu_debug::*;
+pub(crate) use vcpu_exit::*;
 #[path = "hvf_gic_boot_probe/cancel_stop.rs"]
 mod cancel_stop;
 pub(crate) use cancel_stop::cancel_stop_reason;

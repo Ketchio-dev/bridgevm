@@ -14,7 +14,7 @@ fn shared(count: u64) -> SecondaryShared {
     let platform = VirtPlatform::new(bridgevm_hvf::dtb::VirtFdtConfig::default());
     SecondaryShared {
         shutdown: AtomicBool::new(false),
-        terminal: SecondaryTerminalSignal::new(),
+        terminal: OnceLock::new(),
         controls: controls(count),
         primary_vcpu: 0,
         ram_base: 0,
@@ -76,15 +76,6 @@ fn a_vcpu_handle_cannot_be_withdrawn_while_shutdown_uses_it() {
 }
 
 #[test]
-fn the_first_terminal_psci_request_of_a_secondary_wins() {
-    let signal = SecondaryTerminalSignal::new();
-    assert_eq!(signal.action(), None);
-    assert!(signal.record(PSCI_SYSTEM_OFF));
-    assert!(!signal.record(PSCI_SYSTEM_RESET));
-    assert_eq!(signal.action(), Some(PsciTerminalAction::SystemOff));
-}
-
-#[test]
 fn automation_runs_first_then_only_after_serial_output_or_a_host_tick() {
     let mut gate = AutomationGate::new(false);
     assert!(gate.should_check(false));
@@ -132,9 +123,8 @@ fn every_owner_is_joined_before_the_stop_result() {
             thread::sleep(BLOCKED);
             last.store(true, Ordering::SeqCst);
         });
-        let stopped = set.shutdown_and_join();
+        set.shutdown_and_join();
         assert!(finished.load(Ordering::SeqCst), "{panics:?}");
-        assert_eq!(stopped.exit_counts.len(), panics.len() + 1);
     }
 }
 
@@ -157,28 +147,6 @@ fn dropping_the_set_joins_its_owners() {
     }));
     assert!(unwound.is_err());
     assert_eq!(finished.load(Ordering::SeqCst), 2);
-}
-
-/// A secondary's failure can surface only at the join, after vCPU0 accepted a
-/// guest reset: the VM must stop, not reboot.
-#[test]
-fn a_failed_secondary_stops_the_vm_instead_of_a_reset() {
-    let failed = set(2);
-    failed.shared.controls[1].run_error.store(true, Ordering::SeqCst);
-    assert_eq!(failed.failed_cpu(), Some(2));
-    let failed = failed.shutdown_and_join();
-    let healthy = set(2).shutdown_and_join();
-    let secondary = "secondary vCPU fatal run error";
-    for (stop, already_fatal, expected) in [
-        (&healthy, false, (false, true, "first")),
-        (&healthy, true, (true, false, "first")),
-        (&failed, false, (true, false, secondary)),
-        (&failed, true, (true, false, "first")),
-    ] {
-        let (mut fatal, mut reset, mut reason) = (already_fatal, true, "first".to_string());
-        stop.merge_run_error(&mut fatal, &mut reset, &mut reason);
-        assert_eq!((fatal, reset, reason.as_str()), expected);
-    }
 }
 
 #[test]
@@ -211,7 +179,7 @@ fn stopping_the_vm_releases_a_secondary_held_at_the_pause_gate() {
         GATE.before_run(&mut 0, |offset| offset, registers);
     }));
     let (stopped_tx, stopped_rx) = channel();
-    thread::spawn(move || stopped_tx.send(set.shutdown_and_join().run_error));
+    thread::spawn(move || stopped_tx.send(set.shutdown_and_join()));
     let stopped = stopped_rx.recv_timeout(WAIT);
     GATE.release_secondaries();
     assert_eq!(stopped, Ok(false), "the stop hung on the held secondary");

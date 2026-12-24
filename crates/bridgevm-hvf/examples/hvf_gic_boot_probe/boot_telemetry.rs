@@ -70,8 +70,8 @@ pub(crate) struct BootTimerSerialMilestone {
 pub(crate) struct BootTimerTick {
     /// Serial milestone lines, in the order they were found.
     lines: Vec<String>,
-    /// A display sample came due: (elapsed, exit, cpu0 PC).
-    sample: Option<(Duration, u64, u64)>,
+    /// A display sample came due: (elapsed, exit).
+    sample: Option<(Duration, u64)>,
 }
 
 impl BootTimerTick {
@@ -131,7 +131,7 @@ impl BootTimer {
     }
     /// Under the platform lock: scan the serial log and note a display sample
     /// that came due; `finish_tick` prints both once the lock is released.
-    pub(crate) fn take_tick(&mut self, serial: &[u8], exit: u64, cpu0_pc: u64) -> BootTimerTick {
+    pub(crate) fn take_tick(&mut self, serial: &[u8], exit: u64) -> BootTimerTick {
         let mut tick = BootTimerTick::default();
         if !self.enabled {
             return tick;
@@ -141,7 +141,7 @@ impl BootTimer {
         self.scan_serial(serial, elapsed, exit, &mut tick.lines);
         if now >= self.next_display_sample {
             self.next_display_sample = now + self.display_interval;
-            tick.sample = Some((elapsed, exit, cpu0_pc));
+            tick.sample = Some((elapsed, exit));
         }
         tick
     }
@@ -157,8 +157,8 @@ impl BootTimer {
         for line in tick.lines {
             println!("{line}");
         }
-        if let Some((elapsed, exit, cpu0_pc)) = tick.sample {
-            self.sample_display(gpu, ramfb, mem, elapsed, exit, cpu0_pc);
+        if let Some((elapsed, exit)) = tick.sample {
+            self.sample_display(gpu, ramfb, mem, elapsed, exit);
         }
     }
     pub(crate) fn scan_serial(
@@ -187,19 +187,18 @@ impl BootTimer {
         mem: &dyn GuestMemoryMut,
         elapsed: Duration,
         exit: u64,
-        cpu0_pc: u64,
     ) {
         let at = format!("elapsed_ms={} exit={exit}", elapsed.as_millis());
         let Some(ramfb_dump::Frame { source, snapshot }) = ramfb_dump::capture(gpu, ramfb, mem)
         else {
-            println!("BOOT_TIMER ramfb source=none state=inactive {at} pc={cpu0_pc:#x}");
+            println!("BOOT_TIMER ramfb source=none state=inactive {at}");
             return;
         };
         let summary = match snapshot {
             Ok(snapshot) => snapshot.summary,
             Err(error) => {
                 println!(
-                    "BOOT_TIMER ramfb source={source} state=unavailable {at} pc={cpu0_pc:#x} error={error}"
+                    "BOOT_TIMER ramfb source={source} state=unavailable {at} error={error}"
                 );
                 return;
             }
@@ -213,7 +212,7 @@ impl BootTimer {
             );
         }
         println!(
-            "BOOT_TIMER ramfb source={source} state=captured {at} pc={cpu0_pc:#x} checksum64={checksum:#018x} nonzero_pixels={} unique_colors={} desktop_match={desktop_match}",
+            "BOOT_TIMER ramfb source={source} state=captured {at} checksum64={checksum:#018x} nonzero_pixels={} unique_colors={} desktop_match={desktop_match}",
             summary.nonzero_pixels, summary.unique_colors
         );
     }
@@ -235,12 +234,7 @@ impl BootTimer {
         );
         Some(elapsed)
     }
-    pub(crate) fn print_summary(
-        &self,
-        elapsed: Duration,
-        cpu0_exits: u64,
-        secondary_exits: &[(u64, u64)],
-    ) {
+    pub(crate) fn print_summary(&self, elapsed: Duration) {
         if !self.enabled {
             return;
         }
@@ -254,10 +248,6 @@ impl BootTimer {
                 .count(),
             self.milestones.len()
         );
-        print_boot_timer_vcpu_rate(0, cpu0_exits, elapsed);
-        for (cpu, exits) in secondary_exits {
-            print_boot_timer_vcpu_rate(*cpu, *exits, elapsed);
-        }
     }
     pub(crate) fn service_wake_interval(&self) -> Option<Duration> {
         self.enabled
@@ -290,19 +280,6 @@ pub(crate) fn boot_timer_default_milestones() -> Vec<BootTimerSerialMilestone> {
     .into_iter()
     .map(|(name, needle)| BootTimerSerialMilestone::new(name, needle))
     .collect()
-}
-
-pub(crate) fn print_boot_timer_vcpu_rate(cpu: u64, exits: u64, elapsed: Duration) {
-    let seconds = elapsed.as_secs_f64();
-    let exits_per_sec = if seconds > 0.0 {
-        exits as f64 / seconds
-    } else {
-        0.0
-    };
-    println!(
-        "BOOT_TIMER vcpu cpu={} exits={} exits_per_sec={:.2}",
-        cpu, exits, exits_per_sec
-    );
 }
 
 #[cfg(test)]
