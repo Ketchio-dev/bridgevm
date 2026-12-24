@@ -1,13 +1,20 @@
 """python3 scripts/linux/test-run-desktop.py — real APFS clones, no VM or guest media."""
 
+import base64
+import fcntl
+import json
 import os
 from pathlib import Path
+import select
 import shlex
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import zlib
 
 
 LAUNCHER = Path(__file__).with_name("run-desktop.py")
@@ -78,6 +85,136 @@ class Desktop(unittest.TestCase):
             self.assertEqual((self.root / name).read_text(), name)
             self.assertEqual((self.root / name).stat().st_mode & 0o777, 0o400)
         return log
+
+    def stdio(self, ending, *args):
+        probe = self.root / "probe"
+        probe.write_text(PROBE + ending)
+        probe.chmod(0o700)
+        child = subprocess.Popen(
+            [sys.executable, "-B", LAUNCHER.resolve(), "disk", "probe", ".", "--vars", "vars", "--stdio", *args],
+            cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+
+        def cleanup():
+            if child.poll() is None:
+                child.terminate()
+            child.communicate(timeout=10)
+        self.addCleanup(cleanup)
+        return child
+
+    def reply(self, child, line):
+        child.stdin.write(line + b"\n")
+        self.assertTrue(select.select([child.stdout], [], [], 5)[0], "No JSON reply")
+        return json.loads(child.stdout.readline())
+
+    def test_stdio_only_controls_its_child(self):
+        child = self.stdio('''
+while [[ ! -s $BRIDGEVM_INPUT_CONTROL && $SECONDS -lt 8 ]]; do sleep 0.05; done
+sleep 0.25
+cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
+''' + REPORT)
+        self.assertTrue(self.reply(child, b'{"command":"status"}')["running"])
+        for bad in [b'not-json', b'\xff', b'[]', b'{"command":"RESET"}', b'{"command":"screenshot","path":"/tmp"}',
+                    b'{"command":"request-power-button","pid":1}', b'{"command":"status","command":"request-power-button"}',
+                    b'{"command":"screenshot","crop":[0,0,true,1]}', b' ' * 5000 + b'{"command":"request-power-button"}']:
+            self.assertFalse(self.reply(child, bad)["ok"], bad[:80])
+        button = b'{"command":"request-power-button"}'
+        self.assertTrue(self.reply(child, button)["requested"])
+        self.assertFalse(self.reply(child, button)["ok"])
+        # EOF detaches, not a stop signal. The terminal event follows the report check.
+        output, errors = child.communicate(timeout=10)
+        self.assertEqual(child.returncode, 0, errors)
+        self.assertEqual(json.loads(output), {"event": "exit", "probeExitCode": 0, "cleanPowerOff": True})
+        run, = self.root.glob("linux.*")
+        self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
+        self.assertEqual((self.root / "disk").read_text(), "disk")
+        self.assertEqual((self.root / "vars").read_text(), "vars")
+
+    def with_frame(self, width=2, height=1, pixels=b"\x01\x02\x03\0\x04\x05\x06\0"):
+        header = struct.pack("<6IQ32x", 0x42564642, 1, width, height, width * 4, 0x34325258, 2)
+        (self.root / "frame").write_bytes(header + pixels)
+        child = self.stdio('''
+cat frame > "$run/display.fb"
+touch ready
+while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
+[[ -e done ]]
+''' + REPORT)
+        deadline = time.monotonic() + 5
+        while not (self.root / "ready").exists():
+            if child.poll() is not None or time.monotonic() > deadline:
+                self.fail("Synthetic display not published")
+            time.sleep(0.01)
+        return child
+
+    def test_stdio_live_frame_and_pinned_channels(self):
+        child = self.with_frame()
+        run, = self.root.glob("linux.*")
+        shot = b'{"command":"screenshot"}'
+        full = self.reply(child, shot)
+        self.assertEqual(full["metadata"]["width"], 2)
+        self.assertEqual(full["metadata"]["scope"], "last-published-2d-frame")
+        crop = self.reply(child, b'{"command":"screenshot","crop":[1,0,1,1]}')
+        self.assertEqual(crop["metadata"]["cropX"], 1)
+        png = base64.b64decode(crop["pngBase64"], validate=True)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(zlib.decompress(png.split(b"IDAT", 1)[1]), b"\0\x06\x05\x04")
+        self.assertEqual(self.reply(child, b'{"command":"screenshot","crop":[2,0,1,1]}')["error"], "invalid-crop")
+        self.assertEqual(self.reply(child, b'{"command":"screenshot","crop":[0,0,4096,2161]}')["error"], "too-large")
+        with (run / "display.fb").open("r+b") as frame:
+            frame.seek(24)
+            frame.write(struct.pack("<Q", 3))  # Incomplete publication must not return pixels.
+        self.assertEqual(self.reply(child, shot)["error"], "frame-unavailable")
+        (run / "display.fb").write_bytes(b"truncated")
+        self.assertFalse(self.reply(child, shot)["ok"])
+        (self.root / "frame").replace(run / "display.fb")  # Valid bytes, different inode.
+        self.assertFalse(self.reply(child, shot)["ok"])
+        button = b'{"command":"request-power-button"}'
+        control = run / "input.ctl"
+        with control.open("ab") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            self.assertFalse(self.reply(child, button)["ok"])
+        control.unlink()
+        control.touch()
+        self.assertFalse(self.reply(child, button)["ok"])
+        self.assertEqual(control.read_bytes(), b"")
+        (self.root / "done").touch()
+        self.assertEqual(child.wait(timeout=5), 0)
+
+    def test_stdio_blocked_screenshot_reader_does_not_hold_cleanup(self):
+        child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))
+        child.stdin.write(b'{"command":"screenshot"}\n')
+        self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+        self.assertIn(b'"pngBase64":', child.stdout.read(512))
+        (self.root / "done").touch()
+        self.assertEqual(child.wait(timeout=6), 0)  # Deliberately never drain the pipe before exit.
+        run, = self.root.glob("linux.*")
+        self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
+
+    def test_stdio_reaps_with_partial_input_and_checks_terminal_report(self):
+        for report, status in [(REPORT.replace("PSCI 0x84000008 (system off)", "watchdog"), 1),
+                               (REPORT + "exit 7\n", 7)]:
+            child = self.stdio("sleep 0.15\n" + report)
+            child.stdin.write(b'{"command":"request-power-button"}')  # no newline, pipe stays open
+            self.assertEqual(child.wait(timeout=5), status)
+            self.assertFalse(json.loads(child.stdout.read())["cleanPowerOff"])
+
+    def test_stdio_signal_after_eof_still_stops_and_reaps(self):
+        child = self.with_frame()
+        child.stdin.close()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            child.wait(timeout=0.25)
+        child.terminate()
+        self.assertEqual(child.wait(timeout=5), 143)
+        self.assertEqual(child.stdout.read(), b"")
+        run, = self.root.glob("linux.*")
+        self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
+
+    def test_stdio_and_viewer_are_exclusive_before_launch(self):
+        child = self.stdio(REPORT, "--viewer", "not-a-viewer")
+        output, errors = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 2)
+        self.assertIn(b"--viewer", errors)
+        self.assertFalse(output)
+        self.assertFalse(list(self.root.glob("linux.*")))
 
     def test_resource_selection_and_network_device(self):
         self.launch('''[[ $BRIDGEVM_SMP_CPUS == 2 && $BRIDGEVM_RAM_MIB == 3072 ]] || exit 91

@@ -8,6 +8,7 @@ All guest writes are discarded. Only run.log and serial.log survive.
 """
 
 import argparse
+from contextlib import ExitStack
 import ctypes
 import os
 from pathlib import Path
@@ -64,13 +65,15 @@ def stop(child, timeout):
             child.wait()
 
 
-def run_probe(probe, env, log, viewer):
+def run_probe(probe, env, log, viewer, console=None):
     # Closing a viewer only detaches it. Keep the guest alive for a new connection.
     child = window = None
     try:
         with defer_stop():
             child = subprocess.Popen([probe.resolve()], env=env, start_new_session=True,
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        if console:
+            return console.serve(child)
         if viewer:
             try:
                 with defer_stop():
@@ -101,9 +104,13 @@ def main():
     parser.add_argument("--cpus", type=int, default=2, help="virtual CPUs, 1–123 (default: 2)")
     parser.add_argument("--memory-mib", type=int, default=3072, help="guest RAM in MiB, 128–261376 (default: 3072)")
     parser.add_argument("--no-network", action="store_true", help="omit the guest network adapter (default: NAT)")
-    parser.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
+    mode.add_argument("--stdio", action="store_true", help="headless JSON lines on stdin/stdout (see scripts/linux/README.md)")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
+    if args.stdio and os.isatty(1):
+        parser.error("--stdio needs a pipe for stdout. Use --viewer for an interactive session.")
     # ProbeConfig clamps CPUs to machine::MAX_CPUS and requires at least 128 MiB.
     # RAM must fit between machine::RAM_BASE and machine::PCIE_ECAM.base.
     if not 1 <= args.cpus <= 123:
@@ -114,14 +121,22 @@ def main():
     display, control = run / "display.fb", run / "input.ctl"
     log = run / "run.log"
     try:
-        with tempfile.TemporaryDirectory(dir=run) as media:
+        with tempfile.TemporaryDirectory(dir=run) as media, ExitStack() as files:
             disk, nvram = Path(media) / "disk.raw", Path(media) / "vars.fd"
             clone_disk(args.disk, disk)
             shutil.copyfile(args.vars, nvram)
-            control.touch(mode=0o600)
-            print(f"Logs: {run}")
-            viewer = [str(args.viewer.resolve()) if args.viewer else "viewer", str(display), str(control)]
-            print("Attach viewer:", shlex.join(viewer), flush=True)
+            console = viewer = None
+            if args.stdio:
+                sys.path.insert(0, str(SCRIPTS))
+                from desktop_stdio import Console
+                console = Console(files, display, control)
+            else:
+                control.touch(mode=0o600)
+                print(f"Logs: {run}")
+                attach = [str(args.viewer.resolve()) if args.viewer else "viewer", str(display), str(control)]
+                print("Attach viewer:", shlex.join(attach), flush=True)
+                if args.viewer:
+                    viewer = attach
             env = dict(
                 PATH=os.environ["PATH"], HOME=os.environ["HOME"],
                 BRIDGEVM_AARCH64_UEFI_CODE=SCRIPTS.parent / "crates/bridgevm-hvf/firmware/edk2-aarch64-secure-code.fd",
@@ -142,13 +157,17 @@ def main():
             if args.venus_prefix:
                 env.update(venus(args.venus_prefix))
             with log.open("wb") as output:
-                status = run_probe(args.probe, env, output, viewer if args.viewer else None)
+                status = run_probe(args.probe, env, output, viewer, console)
     finally:
         for path in (control, display, run / "display.cursor", run / "display.fb.iosurface"):
             path.unlink(missing_ok=True)
         if not any(run.iterdir()):
             run.rmdir()
-    if status or subprocess.run([SCRIPTS / "hvf-terminal-report.sh", "--require-system-off", log]).returncode:
+    report = [SCRIPTS / "hvf-terminal-report.sh", "--require-system-off", log]
+    clean = status == 0 and subprocess.run(report, stdout=subprocess.DEVNULL if console else None).returncode == 0
+    if console:
+        console.send({"event": "exit", "probeExitCode": status, "cleanPowerOff": clean})
+    if not clean:
         print(f"No clean Linux power-off confirmed. Check {log}.", file=sys.stderr)
         return status or 1
     return 0
