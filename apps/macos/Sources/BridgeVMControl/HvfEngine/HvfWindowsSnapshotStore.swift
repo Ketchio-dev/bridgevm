@@ -97,10 +97,25 @@ enum HvfWindowsSnapshotStore {
         return target
     }
 
+    /// The rename takes the snapshot out of the list whole; removing its files can be interrupted.
     static func delete(_ target: URL, bundle: URL) throws {
-        let target = try validatedTarget(target, bundle: bundle)
-        try FileManager.default.removeItem(at: target)
-        for sidecar in [nameFile(target), HvfLiveSnapshot.stateFile(target), HvfLiveSnapshot.tpmFile(target)]
-        where HvfWindowsSnapshotCommand.regularFile(sidecar) { try? FileManager.default.removeItem(at: sidecar) }
+        let target = try validatedTarget(target, bundle: bundle), files = FileManager.default
+        let deleting = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).deleting")
+        try? files.removeItem(at: deleting)
+        try files.moveItem(at: target, to: deleting)
+        defer { removeLeftovers(bundle: bundle) }
+        try files.removeItem(at: deleting)
+    }
+
+    /// What an interrupted delete left: its files, and the name, memory and TPM state of a snapshot that is gone.
+    static func removeLeftovers(bundle: URL) {
+        let directory = directory(bundle: bundle), files = FileManager.default
+        guard HvfWindowsSnapshotCommand.canonical(directory) else { return }
+        for name in (try? files.contentsOfDirectory(atPath: directory.path)) ?? [] {
+            let url = directory.appendingPathComponent(name), snapshot = url.deletingPathExtension()
+            let sidecar = ["name", "state", "tpm"].contains(url.pathExtension) && snapshot.pathExtension == "snapshot"
+                && !files.fileExists(atPath: snapshot.path) && HvfWindowsSnapshotCommand.regularFile(url)
+            if sidecar || (name.hasPrefix(".") && name.hasSuffix(".snapshot.deleting")) { try? files.removeItem(at: url) }
+        }
     }
 }
