@@ -743,6 +743,64 @@ class GuestJSONTests(unittest.TestCase):
                 self.assertNotIn("🙂Z", str(result))
                 self.assertEqual(guest.run.call_count, 3)
 
+    def test_window_capture_discards_pixels_on_a_change_or_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            logs = bundle / "logs/hvf"
+            logs.mkdir(parents=True)
+            (logs / "display.fb").write_bytes(frame())
+            log = logs / "run.log"
+            target = dict(hwnd="7", pid=9, x=0, y=0, width=1, height=1, foreground=True,
+                          minimized=False, popup=False, taskbar=False)
+            path = bundle / "tile.png"
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+            with patch.object(vmctl, "native", return_value=inventory), patch.object(vmctl.Guest, "current", return_value=("app", "run", os.getpid())):
+                for change in [dict(pid=8), dict(x=1), dict(foreground=False), dict(minimized=True), dict(popup=True), {}]:
+                    log.write_bytes(b"BVAGENT re-")
+                    replies = iter([[target], [dict(target, **change)]])
+                    def read_windows(guest, *, deadline):
+                        if not change and log.read_bytes() == b"BVAGENT re-":
+                            with log.open("ab") as out:
+                                out.write(b"READY BRIDGEVM\n")
+                        return next(replies)
+                    with self.subTest(change=change), patch.object(vmctl, "windows", side_effect=read_windows):
+                        result = self.result(["screenshot", "work", str(path), "--window", "7:9"], 1)
+                        self.assertIn("window" if change else "restarted", result["error"])
+                        self.assertFalse(path.exists())
+
+    def test_window_crop_never_guesses_between_foreground_rows(self):
+        app = dict(hwnd="7", pid=9, x=0, y=0, width=1, height=1, foreground=True,
+                   minimized=False, popup=False, taskbar=False)
+        with patch.object(vmctl, "windows", return_value=[app, dict(app, hwnd="8", popup=True)]):
+            with self.assertRaisesRegex(vmctl.ControlError, "foreground window"):
+                vmctl.window_bounds(SimpleNamespace(deadline=None), "7:9")
+
+    def test_window_check_cannot_send_a_late_click(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            logs = bundle / "logs/hvf"
+            logs.mkdir(parents=True)
+            (logs / "display.fb").write_bytes(frame())
+            log = logs / "run.log"
+            log.touch()
+            (bundle / "metadata").mkdir()
+            ctl = bundle / "metadata/hvf.ctl"
+            ctl.touch()
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+            identity = ("app", "run", os.getpid())
+            with patch.object(vmctl, "native", return_value=inventory), patch.object(vmctl.Guest, "current", return_value=identity), \
+                    patch.object(vmctl.time, "monotonic", return_value=0) as now, patch.object(vmctl.Guest, "reply") as reply:
+                with log.open("rb") as stream:
+                    ref = vmctl.Guest(SimpleNamespace(vm="work")).run_reference(stream, 0)
+                def observed(*args):
+                    now.return_value = 41
+                    return 0, 0, 2, 1
+                with patch.object(vmctl, "window_bounds", side_effect=observed):
+                    self.result(["pointer", "work", "click:1x0", "--pixels", "2x1", "--expect-run", ref,
+                                 "--expect-window", "7:9:0,0,2,1"], 1)
+                self.assertEqual(ctl.read_bytes(), b"")
+                reply.assert_not_called()
+
     def test_screenshot_rejects_invalid_crops_without_creating_output(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(vmctl, "Guest") as guest:
             guest.return_value.evidence = Path(directory)
@@ -804,6 +862,8 @@ class GuestTests(unittest.TestCase):
                         self.assertEqual(control.read_text(), "previous\n")
                 # A read-only capture can still use the last frame, even while paused.
                 vmctl.Guest(SimpleNamespace(command="screenshot", vm="work")).check()
+                with self.assertRaisesRegex(vmctl.ControlError, "paused"):
+                    vmctl.Guest(SimpleNamespace(command="screenshot", window="7:9", vm="work", timeout=2))
                 # A pause after the write does not invalidate a complete receipt for the same run.
                 guest.options.timeout = 1
                 reply = b"BVAGENT CMD cmd exit=0\n| done\nBVAGENT END cmd\n"

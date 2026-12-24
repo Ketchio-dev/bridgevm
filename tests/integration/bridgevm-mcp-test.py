@@ -112,6 +112,28 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_window_crop_checks_the_foreground_before_capture_and_pixel_input(self):
+        target = dict(hwnd="123", pid=456)
+        async with self.client("--vm", self.vm, "--allow", "screen") as client:
+            await self.call(client, "screenshot", vm=self.vm, window=target, error=True)
+            self.assertEqual(self.fixture.calls, [])
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
+            self.fixture.window = "123 456 1 0 1 1"
+            await self.call(client, "screenshot", vm=self.vm, window=target, crop=dict(x=0, y=0, width=1, height=1), error=True)
+            self.assertEqual(self.fixture.commands, [])
+            capture = await self.call(client, "screenshot", vm=self.vm, window=target)
+            meta = capture["metadata"]
+            self.assertEqual((meta["window"], meta["cropX"], meta["width"]), (target, 1, 1))
+            self.assertNotIn("title", meta["window"])
+            click = dict(vm=self.vm, frameId=meta["frameId"], action="click", x=0, y=0)
+            await self.call(client, "pointer_pixel", **click)
+            self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]), b"click:2x1/24576x16384")
+            self.fixture.window = "123 456 0 0 1 1"  # The same window moved.
+            denied = await self.call(client, "pointer_pixel", error=True, **click)
+            self.assertIn("window", denied["error"])
+            self.assertEqual(sum(c.startswith("POINTERINPUT ") for c in self.fixture.commands), 1)
+            self.assertIn("new screenshot", (await self.call(client, "pointer_pixel", error=True, **click))["error"])
+
     async def test_pixel_input_is_relative_to_latest_image_and_bound_to_its_run(self):
         for group in ("screen", "input"):
             async with self.client("--vm", self.vm, "--allow", group) as client:
@@ -156,15 +178,7 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         root = self.fixture.bridgevm.parent
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
             first = await self.call(client, "screenshot", vm=self.vm)
-            script = self.fixture.bridgevm.read_text()
-            self.fixture.bridgevm.write_text(script.replace(
-                '    if command in ("list", "inspect"):', '''    if command == "inspect" and not (root / "held").exists():
-        import time
-        (root / "held").touch()
-        for _ in range(250):
-            if (root / "release").exists(): break
-            time.sleep(.02)
-    if command in ("list", "inspect"):'''))
+            self.hold_inspect()
             pending = asyncio.create_task(self.call(client, "screenshot", vm=self.vm))
             try:
                 async with asyncio.timeout(5):
@@ -178,6 +192,37 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
                 (root / "release").touch()
                 await pending
             self.assertEqual(self.fixture.commands, [])
+
+    def hold_inspect(self):
+        script = self.fixture.bridgevm.read_text()
+        self.fixture.bridgevm.write_text(script.replace(
+            '    if command in ("list", "inspect"):', '''    if command == "inspect" and not (root / "held").exists():
+        import time
+        (root / "held").touch()
+        for _ in range(250):
+            if (root / "release").exists(): break
+            time.sleep(.02)
+    if command in ("list", "inspect"):'''))
+
+    async def test_window_capture_uses_guest_lane_without_input_permission(self):
+        self.hold_inspect()
+        self.fixture.window = "123 456 1 0 1 1"
+        root = self.fixture.bridgevm.parent
+        target = dict(hwnd="123", pid=456)
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows") as client:
+            pending = asyncio.create_task(self.call(client, "screenshot", vm=self.vm, window=target))
+            try:
+                async with asyncio.timeout(5):
+                    while not (root / "held").exists():
+                        await asyncio.sleep(.02)
+                await self.call(client, "windows", vm=self.vm, error=True)
+                await self.call(client, "screenshot", vm=self.vm, window=target, error=True)
+                await self.call(client, "status", vm=self.vm)
+                self.assertEqual(self.fixture.commands, [])
+            finally:
+                (root / "release").touch()
+                capture = await pending
+            self.assertNotIn("frameId", capture["metadata"])
 
     async def test_restart_after_pixel_dispatch_cannot_confirm_insertion(self):
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:

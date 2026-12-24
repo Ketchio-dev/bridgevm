@@ -129,6 +129,7 @@ class Fixture:
         self.bridgevm = root / "bridgevm"
         self.library = root / "library"
         self.commands = []
+        self.window = "123 456 -4 50 800 600"
         (root / "pid").write_text(str(os.getpid()))
         (root / "calls").touch()
         self.bridgevm.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
@@ -163,7 +164,7 @@ class Fixture:
                         self.commands.append(command)
                         if command.startswith("WINLIST "):
                             title = base64.b64encode("문서 🙂".encode()).decode()
-                            print(f"BVAGENT {command} WIN 123 456 -4 50 800 600 {title} fg=1", file=log)
+                            print(f"BVAGENT {command} WIN {self.window} {title} fg=1", file=log)
                             print(f"BVAGENT {command} WINEND", file=log, flush=True)
                             continue
                         label, output = reply(command)

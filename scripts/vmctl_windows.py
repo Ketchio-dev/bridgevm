@@ -76,8 +76,9 @@ def _check_log(log, path):
         raise WindowError("Run log changed while waiting for the window list. Check VM status.")
 
 
-def _lines(log, path, guest):
-    deadline = time.monotonic() + guest.options.timeout
+def _lines(log, path, guest, deadline):
+    if deadline is None:
+        deadline = time.monotonic() + guest.options.timeout
     pending = b""
     while time.monotonic() < deadline:
         os.kill(guest.identity[2], 0)
@@ -97,7 +98,7 @@ def _lines(log, path, guest):
     raise WindowError("Timed out waiting for a complete window list. Check Guest Tools and VM status.")
 
 
-def windows(guest):
+def windows(guest, *, deadline=None):
     """Return only a complete, UUID-matched inventory. Titles are untrusted guest text."""
     # window_protocol.rs labels the rows locally; the wire verb is just WINLIST.
     # Unlike Guest.run, this has no BVAGENT CMD/END envelope on success.
@@ -109,12 +110,14 @@ def windows(guest):
         guest.check()
         _check_log(log, path)
         with _regular(guest.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise WindowError("Window check timed out before requesting WINLIST.")
             if ctl.write(command + b"\n") != len(command) + 1:
                 raise WindowError("Incomplete WINLIST request. Check the Guest Tools connection.")
         rows = []
         handles = set()
         size = 0
-        for line in _lines(log, path, guest):
+        for line in _lines(log, path, guest, deadline):
             if line == b"BVAGENT CMD " + command + b" exit=255":
                 raise WindowError("Guest Tools does not support WINLIST. Update Guest Tools.")
             if not line.startswith(prefix):

@@ -113,11 +113,21 @@ unconfirmed input, a size or VM process change, or a detected guest restart,
 take a new screenshot. Content can change even within one VM run. Check the
 result before taking another action.
 
+With both `screen` and `windows`, `bridgevm_screenshot` accepts
+`"window":{"hwnd":"123","pid":456}` instead of `crop`. Use values from one
+`bridgevm_windows` row on a **single primary display**. The app must be the
+only foreground window, fully inside the frame, not minimized, a popup or the
+taskbar. The tool checks identity and bounds before and after capture using
+Guest Tools. It returns `metadata.window` with the handle and PID. With `input`
+also enabled, `bridgevm_pointer_pixel` rechecks that window and its bounds
+shortly before dispatch. These checks aren't atomic. Other windows can cover
+the area, and a multi-display desktop can give the wrong crop.
+
 For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
 a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed
 app ID. Check that its window is in the foreground and fully inside the
-primary display. Capture just its bounds. Before each click, check the
-window ID, process, focus and bounds again. Use the latest crop to find
+primary display. Pass its handle and PID as the screenshot’s `window`.
+Before each click, use the latest crop to find
 the button, then verify each result in a new crop. Stop if anything is
 ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
 including anything covering that rectangle, not a private view of an app.
