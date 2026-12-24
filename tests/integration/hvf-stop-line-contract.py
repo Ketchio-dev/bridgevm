@@ -33,7 +33,7 @@ def psci(name: str) -> str:
 
 def printed(name: str) -> list[str]:
     report = (PROBE / "final_report.rs").read_text(encoding="utf-8")
-    assert report.count('println!("stop: {}", $stop_reason);') == 1
+    assert report.count('println!("stop: {stop_reason}");') == 1
     runtime = (PROBE / "probe_runtime.rs").read_text(encoding="utf-8")
     templates = re.findall(r'"(PSCI \{' + name + r':#x\}[^"]*)"', runtime)
     assert templates, name
