@@ -198,13 +198,7 @@ struct HvfPortForwardSetting: View {
         .disabled(isDisabled)
         .onChange(of: focused) { _, active in if !active { commitDraft() } }
         .help("Connect to 127.0.0.1 on the Mac port to reach the Windows TCP port.")
-        .alert("Port forwarding", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("OK") { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
+        .settingAlert("Port forwarding", $message)
     }
 
     private func commitDraft() {

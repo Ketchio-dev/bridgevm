@@ -50,13 +50,7 @@ struct HvfGuestResolutionPicker: View {
         .disabled(isDisabled)
         .help(Self.helpText(followsWindow: session.config.virtioGpu2d || session.config.virtioGpu3d,
                             persists: session.persistsLibraryPreferences))
-        .alert("Display resolution", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("OK") { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
+        .settingAlert("Display resolution", $message)
     }
 
     /// With a virtio display (the signed display driver, or 3D) Windows follows the window after it

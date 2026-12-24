@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 /// A library VM's runtime-view launch preferences (RAM and CPUs, clipboard sync, network, durable disk writes,
 /// microphone, display resolution, Retina resolution, Command key, shared folder, port forwards, display driver, 3D graphics, Windows links) are saved in vm.json, so every start path (runtime view,
@@ -120,5 +120,16 @@ extension HvfEngineConfig {
             rebound.shareGuestDir = launch.shareGuestDir
         }
         return rebound
+    }
+}
+
+extension View {
+    /// Why a setting was not saved, or what the save could not confirm.
+    func settingAlert(_ title: String, _ message: Binding<String?>) -> some View {
+        alert(title, isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })) {
+            Button("OK") { message.wrappedValue = nil }
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
     }
 }

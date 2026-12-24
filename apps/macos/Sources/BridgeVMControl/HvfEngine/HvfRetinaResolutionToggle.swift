@@ -18,13 +18,7 @@ struct HvfRetinaResolutionToggle: View {
             .accessibilityIdentifier("bridgevm.runtime.retina-resolution")
             .disabled(isDisabled)
             .help(Self.helpText(persists: session.persistsLibraryPreferences))
-            .alert("Retina resolution", isPresented: Binding(
-                get: { message != nil }, set: { if !$0 { message = nil } }
-            )) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("Retina resolution", $message)
     }
 
     static func caption(_ setting: Bool?) -> String {

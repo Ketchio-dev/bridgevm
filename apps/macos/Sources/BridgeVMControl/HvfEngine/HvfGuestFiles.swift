@@ -180,37 +180,9 @@ extension HvfEngineSession {
     func applyGuestFilesToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
         let setting: Bool? = enabled || guestFilesSetting != nil ? enabled : nil
-        let change: HvfHostSettingLiveSave.Change = { $0.openGuestFilesOnMac = setting }
-        if let slug = HvfHostSettingLiveSave.liveSlug(self) {
-            HvfHostSettingLiveSave.record("Open Windows files on Mac", for: slug, change)
-            if serviceStarted { applyGuestFilesSetting() }
-            objectWillChange.send()
-            return (guestFilesWanted, nil)
+        let message = saveHostSetting("Open Windows files on Mac", publish: publish, live: applyGuestFilesSetting) {
+            $0.openGuestFilesOnMac = setting
         }
-        let message = HvfHostSettingLiveSave.saveNow("Open Windows files on Mac", session: self, publish: publish, change: change)
         return (guestFilesWanted, message)
-    }
-}
-
-struct HvfGuestFilesToggle: View {
-    @ObservedObject var session: HvfEngineSession
-    @State private var message: String?
-
-    var body: some View {
-        if session.persistsLibraryPreferences {
-            Toggle("Open Windows files on Mac", isOn: Binding(get: { session.guestFilesWanted }, set: update))
-                .accessibilityIdentifier("bridgevm.runtime.guest-files")
-                .disabled(!session.libraryPreferencesEditable && HvfHostSettingLiveSave.liveSlug(session) == nil)
-                .help("Adds Open on Mac to the menu for files in Windows. In Windows 11, choose Show more options to see it. A file outside the shared folder opens as a copy in your Downloads folder.")
-                .alert("Windows file settings", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-                    Button("OK") { message = nil }
-                } message: {
-                    Text(message ?? "")
-                }
-        }
-    }
-
-    private func update(_ enabled: Bool) {
-        message = session.applyGuestFilesToggle(enabled).message
     }
 }
