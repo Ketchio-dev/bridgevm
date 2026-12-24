@@ -244,32 +244,4 @@ final class NativeInstallOwnedModelTests: XCTestCase {
         await fixture.finishCancelled(session)
         XCTAssertEqual(try status.operation.observation().phase, .cancelled)
     }
-
-    func testConfigurationChangeDuringDetachedPreparationPreventsSessionCreation() async throws {
-        let fixture = try HvfWindowsInstallPlanPreparationFixture(gatedCalls: [1])
-        let config = fixture.work.config(pending: true)
-        fixture.save(config)
-        let library = fixture.library()
-        let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.work.root, create: false)
-        let install = request(.install, config: config, library: handle.identity,
-            app: UUID().uuidString, operationID: UUID())
-        let accepted = try library.requestOwnedInstall(install, validateOwner: {})
-        XCTAssertEqual(accepted.disposition, .accepted)
-        let entered = await fixture.entered(1)
-        XCTAssertTrue(entered)
-
-        var changed = config
-        changed.displayWidth += 1
-        fixture.work.save(changed)
-        library.reload()
-        fixture.probe.release(1)
-        for _ in 0..<200 {
-            if try accepted.operation.observation().phase == .failed { break }
-            try await Task.sleep(nanoseconds: 1_000_000)
-        }
-        XCTAssertEqual(try accepted.operation.observation().phase, .failed)
-        XCTAssertEqual(fixture.made, 0)
-        await fixture.drain()
-        fixture.clean()
-    }
 }

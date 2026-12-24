@@ -64,8 +64,11 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         self.bundlePath = bundlePath
         self.slug = slug
         self.request = request
-        sealedISOSHA256 = request.isoSHA256
-            ?? HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) ?? "absent"
+        // Requests from before ISOs were copied into the VM have no digest: the file’s own identity tells their ISOs apart.
+        sealedISOSHA256 = request.isoSHA256 ?? {
+            let file = try? FileManager.default.attributesOfItem(atPath: request.isoPath)
+            return "unsealed \(request.isoPath) \(file?[.size] ?? 0) \(file?[.modificationDate] ?? 0) \(file?[.systemFileNumber] ?? 0)"
+        }()
         sealedGuestPayloadIdentity = request.guestPayloadIdentity ?? "absent"
         sealedUnattendedIdentity = request.unattendedIdentity ?? "default"
         sourceCacheKey = HvfWindowsInstallCacheIdentity.key(
@@ -173,15 +176,9 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         guard fm.isReadableFile(atPath: request.isoPath) else {
             return "BridgeVM can’t read the Windows installation ISO. \(isoRecoveryHint)"
         }
-        guard HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) == sealedISOSHA256 else {
+        if let sealed = request.isoSHA256, HvfWindowsInstallCacheIdentity.sha256File(request.isoPath) != sealed {
             return "The Windows installation ISO has changed since this VM was created. \(isoRecoveryHint)"
         }
-        guard HvfWindowsInstallCacheIdentity.key(
-                isoSHA256: sealedISOSHA256,
-                guestPayloadIdentity: sealedGuestPayloadIdentity,
-                unattendedIdentity: sealedUnattendedIdentity,
-                repoRoot: repoRoot)
-                == sourceCacheKey else { return "The Windows installation tools changed. Reopen BridgeVM and retry." }
         let requiredResources = Self.installResourcePaths
         if let missing = requiredResources.first(where: {
             !fm.isReadableFile(atPath: repoRoot.appendingPathComponent($0).path)

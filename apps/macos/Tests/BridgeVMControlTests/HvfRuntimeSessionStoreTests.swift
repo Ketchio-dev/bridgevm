@@ -7,8 +7,7 @@ import XCTest
 final class HvfRuntimeSessionStoreTests: XCTestCase {
     private typealias Fixture = HvfRuntimeSessionStoreFixture
 
-    // Inspect constructed values; only the named preparation host body is explicitly evaluated.
-    // Never render, assume private SwiftUI field names, or descend class graphs.
+    // Inspect constructed values. Never render, assume private SwiftUI field names, or descend class graphs.
     private func values<T>(_ type: T.Type, in value: Any) -> [T] {
         if let result = value as? T { return [result] }
         let mirror = Mirror(reflecting: value)
@@ -18,13 +17,9 @@ final class HvfRuntimeSessionStoreTests: XCTestCase {
 
     private func runtime(in library: LibraryModel, fixture: Fixture) throws -> HvfEngineView {
         let body = LibraryDetailView(library: library).body
-        if !values(HvfWindowsInstallPreparationView.self, in: body).isEmpty {
-            fixture.preserveForUnsettledPreparation = true
-        }
         let view = try XCTUnwrap(values(HvfEngineView.self, in: body).first)
         XCTAssertTrue(values(ObjectIdentifier.self, in: body).contains(ObjectIdentifier(view.session)))
         XCTAssertTrue(values(HvfWindowsInstallView.self, in: body).isEmpty)
-        XCTAssertTrue(values(HvfWindowsInstallPreparationView.self, in: body).isEmpty)
         return view
     }
 
@@ -177,13 +172,7 @@ final class HvfRuntimeSessionStoreTests: XCTestCase {
             library.reload()
             let body = LibraryDetailView(library: library).body
             XCTAssertTrue(values(HvfEngineView.self, in: body).isEmpty)
-            let hosts = values(HvfWindowsInstallPreparationView.self, in: body)
-            if becomesPending && hosts.count != 1 { fixture.preserveForUnsettledPreparation = true }
-            for host in hosts { await host.preparation.preparationTask?.value }
-            XCTAssertEqual(hosts.count, becomesPending ? 1 : 0)
-            if let host = hosts.first {
-                XCTAssertEqual(values(HvfWindowsInstallView.self, in: host.body).count, 1)
-            }
+            XCTAssertEqual(values(HvfWindowsInstallView.self, in: body).count, becomesPending ? 1 : 0)
             config.installPending = false
             config.backendKind = "hvf-engine"
             fixture.save(config)
@@ -265,26 +254,13 @@ final class HvfRuntimeSessionStoreTests: XCTestCase {
         fixture.save(config)
         let library = fixture.library()
         let body = LibraryDetailView(library: library).body
-        let hosts = values(HvfWindowsInstallPreparationView.self, in: body)
-        if hosts.count != 1 { fixture.preserveForUnsettledPreparation = true }
-        for host in hosts { await host.preparation.preparationTask?.value }
-        let host = try XCTUnwrap(hosts.first)
-        let install = try XCTUnwrap(values(HvfWindowsInstallView.self, in: host.body).first).session
+        let install = try XCTUnwrap(values(HvfWindowsInstallView.self, in: body).first).session
         await install.start()?.value // Injected scheduler retains the work without executing it.
         config.installPending = false
         fixture.save(config)
         library.reload()
         let recreated = LibraryDetailView(library: library).body
-        let restoredHosts = values(HvfWindowsInstallPreparationView.self, in: recreated)
-        if restoredHosts.count != 1 { fixture.preserveForUnsettledPreparation = true }
-        let restored = try XCTUnwrap(restoredHosts.first)
-        guard case let .ready(current) = restored.preparation.state else {
-            XCTFail("An active install must be immediately ready without a second preparation await")
-            for host in restoredHosts { await host.preparation.preparationTask?.value }
-            return // Drain only after recording the failure, never to turn it into a pass.
-        }
-        XCTAssertTrue(current === install)
-        XCTAssertTrue(try XCTUnwrap(values(HvfWindowsInstallView.self, in: restored.body).first).session === install)
+        XCTAssertTrue(try XCTUnwrap(values(HvfWindowsInstallView.self, in: recreated).first).session === install)
         XCTAssertTrue(values(HvfEngineView.self, in: recreated).isEmpty)
         XCTAssertEqual(fixture.runtimeConfigs.count, 0)
         XCTAssertEqual(fixture.installCount, 1)

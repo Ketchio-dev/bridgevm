@@ -66,13 +66,7 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
         if conflict == "view" || conflict == "view-config" {
             let entered = await gate.waitForEntry()
             XCTAssertTrue(entered)
-            // This is the lookup invoked by HvfWindowsInstallPreparationView.init.
-            let detail = library.windowsInstallPreparation(for: saved)
-            guard case let .ready(observed) = detail.state else {
-                gate.release(); await pipeline.value
-                return XCTFail("detail view must adopt the running session")
-            }
-            XCTAssertTrue(observed === active)
+            XCTAssertTrue(library.windowsInstallSession(for: saved) === active, "the detail view shows the running session")
             if conflict == "view-config" {
                 var changed = saved; changed.memMiB = 8192
                 try f.save(changed); library.reload()

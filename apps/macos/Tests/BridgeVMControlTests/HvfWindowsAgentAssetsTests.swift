@@ -5,7 +5,6 @@ import XCTest
 final class HvfWindowsAgentAssetsTests: XCTestCase {
     private let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
     private let originalBytes = Data("required-agent-asset-v1\n".utf8)
-    private let changedRecipe = "The Windows installation tools changed. Reopen BridgeVM and retry."
 
     func testRequiredAgentPathsAreExactUniqueAndRequiredByPreflight() {
         let expected = [
@@ -43,7 +42,6 @@ final class HvfWindowsAgentAssetsTests: XCTestCase {
                 XCTAssertEqual(attributes[.modificationDate] as? Date, fixedDate, relative)
                 XCTAssertNotEqual(plan(root: root, iso: iso).sourceCacheKey,
                                   captured.sourceCacheKey, relative)
-                XCTAssertEqual(captured.validationError(), changedRecipe, relative)
                 try write(originalBytes, to: asset)
                 XCTAssertEqual(plan(root: root, iso: iso).sourceCacheKey,
                                captured.sourceCacheKey, relative)
@@ -60,22 +58,6 @@ final class HvfWindowsAgentAssetsTests: XCTestCase {
                 XCTAssertEqual(capturedWithoutAsset.validationError(),
                                "BridgeVM is missing a file it needs to install Windows. Reinstall BridgeVM, then try again.", relative)
                 try write(originalBytes, to: asset)
-            }
-        }
-    }
-
-    func testEveryAgentRemovedAfterCaptureInvalidatesRecipeUntilRestored() throws {
-        try fixture { root, iso in
-            let captured = plan(root: root, iso: iso)
-            for relative in HvfWindowsAgentAssets.requiredPaths {
-                let asset = root.appendingPathComponent(relative)
-                try FileManager.default.removeItem(at: asset)
-                XCTAssertEqual(captured.validationError(), changedRecipe, relative)
-                XCTAssertNotEqual(plan(root: root, iso: iso).sourceCacheKey,
-                                  captured.sourceCacheKey, relative)
-                try write(originalBytes, to: asset)
-                XCTAssertEqual(plan(root: root, iso: iso).sourceCacheKey,
-                               captured.sourceCacheKey, relative)
             }
         }
     }

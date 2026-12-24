@@ -1,23 +1,19 @@
 import Foundation
 
-extension HvfWindowsInstallSessionStore {
-    func isActive(slug: String) -> Bool { record(for: slug)?.session.isRunning == true }
-
-    func session(for config: VMConfig, libraryRoot: URL, repoRoot: URL) -> HvfWindowsInstallSession {
-        // The accepted plan stays authoritative until its work ends, even when
-        // registration or request metadata changes while another view is open.
-        if let entry = record(for: config.slug), entry.session.isRunning { return entry.session }
-        let input = HvfWindowsInstallPlanInput.load(for: config, libraryRoot: libraryRoot, repoRoot: repoRoot)
-        return session(for: config, request: input.request, makePlan: input.makePlan)
-    }
-}
-
 extension LibraryModel {
+    static let unreadableInstallRequest =
+        "Couldn’t read this VM’s installation settings. Check its files and storage, then choose Check Again."
+
+    func canShowWindowsInstall(for config: VMConfig) -> Bool {
+        windowsInstallSessions.isActive(slug: config.slug)
+            || HvfWindowsInstallRequest.load(bundlePath: config.bundlePath) != nil
+    }
+
     func windowsInstallSession(for config: VMConfig,
-        repoRoot: URL = HvfEngineSession.defaultRepoRoot()) -> HvfWindowsInstallSession {
+        repoRoot: URL? = nil) -> HvfWindowsInstallSession {
         let latest = latestConfiguration(for: config)
         let session = windowsInstallSessions.session(for: latest, libraryRoot: rootURL,
-            repoRoot: repoRoot)
+            repoRoot: repoRoot ?? installRepoRoot)
         return bindWindowsInstallSession(session, slug: latest.slug)
     }
 
