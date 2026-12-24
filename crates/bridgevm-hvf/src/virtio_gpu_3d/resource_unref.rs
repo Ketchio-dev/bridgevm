@@ -28,6 +28,7 @@ impl VirtioGpu3d {
             destroy_backend_resource = false;
         }
         self.resource_3d_info.remove(&resource_id);
+        self.typed_blobs.remove(&resource_id);
         if let Some(resource) = self.blob_resources.get(&resource_id) {
             if resource.mapped.is_some() {
                 remember_destroyed_blob(&mut self.destroyed_blob_mapped_ids, resource_id);

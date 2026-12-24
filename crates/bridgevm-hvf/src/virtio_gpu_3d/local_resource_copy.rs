@@ -269,3 +269,139 @@ impl VirtioGpu3d {
         true
     }
 }
+
+/// PIPE_RESOURCE_SET_TYPE of a one-plane 32bpp blob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TypedBlob {
+    format: u32,
+    width: u32,
+    height: u32,
+    stride: u32,
+    offset: u32,
+}
+
+const SET_TYPE_ONE_PLANE: u32 = 49 | 10 << 16;
+
+/// Whether red and blue swap between 32bpp `src` and `dst`; `None`: not handled.
+fn swaps_red_blue(src: u32, dst: u32) -> Option<bool> {
+    let bgr = |format| match format {
+        1 | 2 => Some(true),
+        67 | 134 => Some(false),
+        _ => None,
+    };
+    Some(bgr(src)? != bgr(dst)?)
+}
+
+impl VirtioGpu3d {
+    /// The Windows KMD's redirected blt present: a HOST3D blob copied into a
+    /// guest-backed surface the renderer never saw. `None`: not that.
+    pub(crate) fn present_blob_to_local(
+        &mut self,
+        mem: Option<&dyn GuestMemoryMut>,
+        cmdbuf: &[u8],
+        ctx_id: u32,
+    ) -> Option<bool> {
+        let word = |at: usize| read_le_u32(cmdbuf, at * 4);
+        let attached = |gpu: &Self, id| {
+            gpu.ctx_resources
+                .get(&ctx_id)
+                .is_some_and(|ids| ids.contains(&id))
+        };
+        if cmdbuf.len() == 44 && word(0)? == SET_TYPE_ONE_PLANE {
+            let id = word(1)?;
+            let blob = self.blob_resources.get(&id)?;
+            if blob.blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D || !attached(self, id) {
+                return None;
+            }
+            let typed = TypedBlob {
+                format: word(2)?,
+                width: word(4)?,
+                height: word(5)?,
+                stride: word(9)?,
+                offset: word(10)?,
+            };
+            let end = u64::from(typed.offset)
+                + u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride)
+                + u64::from(typed.width) * 4;
+            if swaps_red_blue(typed.format, 2).is_none() || end > blob.size {
+                return None;
+            }
+            self.typed_blobs.insert(id, typed);
+            return Some(true);
+        }
+        if cmdbuf.is_empty() || cmdbuf.len() % VIRGL_RESOURCE_COPY_REGION_BYTES != 0 {
+            return None;
+        }
+        let mut regions = Vec::new();
+        for command in cmdbuf.chunks_exact(VIRGL_RESOURCE_COPY_REGION_BYTES) {
+            let r = parse_local_resource_copy_region(command)?;
+            let src = *self.typed_blobs.get(&r.src_resource_id)?;
+            self.local_3d_backing.get(&r.dst_resource_id)?;
+            if !attached(self, r.src_resource_id) || !attached(self, r.dst_resource_id) {
+                return None;
+            }
+            regions.push((r, src));
+        }
+        Some(mem.is_some_and(|mem| {
+            regions
+                .iter()
+                .all(|(r, src)| self.copy_blob_region(mem, *r, *src))
+        }))
+    }
+
+    fn copy_blob_region(
+        &mut self,
+        mem: &dyn GuestMemoryMut,
+        r: LocalResourceCopyRegion,
+        src: TypedBlob,
+    ) -> bool {
+        let Some(dst) = self.resource_3d_info.get(&r.dst_resource_id).copied() else {
+            return false;
+        };
+        let Some(swap) = swaps_red_blue(src.format, dst.format) else {
+            return false;
+        };
+        let fits = |at: u32, len: u32, max: u32| {
+            len != 0 && at.checked_add(len).is_some_and(|end| end <= max)
+        };
+        if !fits(r.src_x, r.width, src.width)
+            || !fits(r.src_y, r.height, src.height)
+            || !fits(r.dst_x, r.width, dst.width)
+            || !fits(r.dst_y, r.height, dst.height)
+        {
+            return false;
+        }
+        let Some(mapped) = self.scanout_map_blob(r.src_resource_id) else {
+            return false;
+        };
+        let row_bytes = r.width as usize * 4;
+        let mut row = std::mem::take(&mut self.local_copy_scratch);
+        row.resize(row_bytes, 0);
+        let backing = &self.local_3d_backing[&r.dst_resource_id];
+        let copied = !mapped.host_ptr.is_null()
+            && (0..r.height).all(|y| {
+                let at = src.offset as usize
+                    + (r.src_y + y) as usize * src.stride as usize
+                    + r.src_x as usize * 4;
+                if at + row_bytes > mapped.size {
+                    return false;
+                }
+                // SAFETY: inside the mapping, which lives until the unmap below.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        mapped.host_ptr.add(at),
+                        row.as_mut_ptr(),
+                        row_bytes,
+                    )
+                };
+                if swap {
+                    row.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                }
+                resource_32bpp_offset(dst.width, r.dst_x, r.dst_y + y)
+                    .is_some_and(|to| write_scattered_backing(mem, backing, to, &row))
+            });
+        self.local_copy_scratch = row;
+        self.scanout_unmap_blob(r.src_resource_id);
+        copied
+    }
+}

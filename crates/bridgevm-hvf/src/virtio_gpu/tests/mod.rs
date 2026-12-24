@@ -16,6 +16,7 @@ mod fence_fifo;
 mod helpers;
 mod host_view;
 mod hostmem;
+mod legacy_present;
 mod page_flip;
 mod parked_chains;
 mod present_and_fences;
