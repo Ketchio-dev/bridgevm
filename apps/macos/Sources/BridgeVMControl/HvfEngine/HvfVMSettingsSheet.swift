@@ -41,7 +41,7 @@ struct HvfVMSettingsSheet: View {
             case .keyboard: "Command key Windows Mac shortcuts"
             case .disk: "virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
             case .snapshots: "create snapshot name restore revert delete"
-            case .allVMs: "keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
+            case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }
         }
 

@@ -65,7 +65,7 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         XCTAssertFalse(text.contains("Applies to all VMs"), "the section header says it once")
         XCTAssertTrue(text.contains("\"The display can still turn off, and closing the lid still puts the Mac to sleep.\""))
         let rows = ["VM name", "Start this VM when BridgeVM opens", "All VMs",
-                    "Keep Mac awake while Windows is running or installing", "When the VM window closes"]
+                    "Keep Mac awake while a VM is running or installing", "When the VM window closes"]
         let found = rows.map { text.range(of: "\"\($0)\"")?.lowerBound }
         XCTAssertEqual(found.map { $0 != nil }, rows.map { _ in true }, "\(rows)")
         let order = found.compactMap { $0 }
