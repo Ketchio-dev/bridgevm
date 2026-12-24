@@ -1,6 +1,6 @@
 // Build with viewer-build.sh; run: viewer <display.fb> <input.ctl>
 // Trusted HVF session files only. input.ctl holds keystrokes in plain text; do not type secrets.
-// ANSI and ISO positions, Shift/Control/Option, left/right drag and vertical wheel. Command stays on the Mac.
+// ANSI and ISO positions, Shift/Control/Option, left/right/middle drag and vertical wheel. Command stays on the Mac.
 // The window fits the current guest mode; resizing it does not request a guest mode change.
 import AppKit
 import Carbon.HIToolbox
@@ -70,7 +70,7 @@ final class ViewerControl {
 final class ViewerInput {
     private let send: (String) -> Void
     private var held: [String] = []
-    private var rightButton: Bool?
+    private var heldButton: Button?
     private var position = "0x0"
     private var wheel: CGFloat = 0
 
@@ -118,35 +118,40 @@ final class ViewerInput {
         }
     }
 
-    enum Pointer { case move, press(right: Bool), release(right: Bool), scroll(CGFloat, beginsGesture: Bool = false) }
+    enum Button: String { case left = "press", right = "right-press", middle = "middle-press" }
+    enum Pointer { case move, press(Button), drag(Button), release(Button), scroll(CGFloat, beginsGesture: Bool = false) }
 
     func pointer(_ action: Pointer, at point: CGPoint, view: CGSize, image: CGSize,
                  flags: NSEvent.ModifierFlags) {
         // Command-click belongs to the Mac. An interrupted guest drag still needs its release,
         // even if the modifier transition was delivered to another responder.
         if flags.contains(.command) { releaseAll(); return }
+        // A press replaces the whole HID button bitmap. Ignore a second button and its drag/up.
+        switch action {
+        case .press: guard heldButton == nil else { return }
+        case .drag(let button), .release(let button): guard heldButton == button else { return }
+        default: break
+        }
         // A swipe can start in the letterbox. Momentum has no gesture phase and keeps its fraction.
         if case .scroll(_, true) = action { wheel = 0 }
         // NSView is bottom-up. The tablet and BVFB are top-down.
         var p = CGPoint(x: point.x, y: view.height - point.y)
-        if rightButton != nil, let fit = HvfDisplayFit(viewSize: view, imageSize: image) {
+        if heldButton != nil, let fit = HvfDisplayFit(viewSize: view, imageSize: image) {
             p = fit.clamped(p)
         }
         guard let xy = HvfDisplayCoordinates.absolutePointer(location: p, viewSize: view, imageSize: image)
         else {
-            if case .release(let right) = action, rightButton == right { releaseButton() }
+            if case .release = action { releaseButton() }
             return
         }
         position = "\(xy.x)x\(xy.y)"
         switch action {
-        case .move: send("POINTER move:\(position)")
-        case .press(let right):
-            guard rightButton == nil else { return } // xHCI live input supports one button at a time.
+        case .move, .drag: send("POINTER move:\(position)")
+        case .press(let button):
             modifiers(flags) // A modifier may already have been down when the viewer gained focus.
-            rightButton = right
-            send("POINTER \(right ? "right-press" : "press"):\(position)")
-        case .release(let right):
-            if rightButton == right { releaseButton() }
+            heldButton = button
+            send("POINTER \(button.rawValue):\(position)")
+        case .release: releaseButton()
         case .scroll(let delta, _):
             if wheel * delta < 0 { wheel = 0 } // Don't cancel the first notch after reversing.
             wheel += delta
@@ -157,9 +162,9 @@ final class ViewerInput {
     }
 
     private func releaseButton() {
-        guard rightButton != nil else { return }
+        guard heldButton != nil else { return }
         send("POINTER release:\(position)")
-        rightButton = nil
+        heldButton = nil
     }
 
     func releaseAll() {
@@ -265,12 +270,24 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
                       image: imageSize, flags: event.modifierFlags)
     }
     override func mouseMoved(with event: NSEvent) { pointer(event, .move) }
-    override func mouseDragged(with event: NSEvent) { pointer(event, .move) }
-    override func rightMouseDragged(with event: NSEvent) { pointer(event, .move) }
-    override func mouseDown(with event: NSEvent) { pointer(event, .press(right: false)) }
-    override func rightMouseDown(with event: NSEvent) { pointer(event, .press(right: true)) }
-    override func mouseUp(with event: NSEvent) { pointer(event, .release(right: false)) }
-    override func rightMouseUp(with event: NSEvent) { pointer(event, .release(right: true)) }
+    override func mouseDragged(with event: NSEvent) { pointer(event, .drag(.left)) }
+    override func rightMouseDragged(with event: NSEvent) { pointer(event, .drag(.right)) }
+    override func mouseDown(with event: NSEvent) { pointer(event, .press(.left)) }
+    override func rightMouseDown(with event: NSEvent) { pointer(event, .press(.right)) }
+    override func mouseUp(with event: NSEvent) { pointer(event, .release(.left)) }
+    override func rightMouseUp(with event: NSEvent) { pointer(event, .release(.right)) }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+        pointer(event, .press(.middle))
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseDragged(with: event) }
+        pointer(event, .drag(.middle))
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        pointer(event, .release(.middle))
+    }
     override func scrollWheel(with event: NSEvent) {
         let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 32 : 1)
         pointer(event, .scroll(delta, beginsGesture: event.phase.contains(.began)))

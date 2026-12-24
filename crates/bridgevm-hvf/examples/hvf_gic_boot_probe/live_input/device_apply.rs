@@ -52,7 +52,7 @@ impl LiveInputController {
                     Ok(false)
                 }
             },
-            LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value) {
+            LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value, true) {
                 Ok(actions) => {
                     { platform.queue_xhci_pointer_input_actions_with_mem(&actions, mem) }
                         .map(|()| true)
