@@ -4,8 +4,12 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+
+/// Left free after the copy, as the app does (HvfImportSpace).
+const MARGIN: u64 = 1 << 30;
 
 pub(super) struct RawOutput {
     file: File,
@@ -46,6 +50,7 @@ impl RawOutput {
             dst: dst.to_path_buf(),
             size,
         };
+        require_room(&out.file, size)?;
         out.file.set_len(size)?;
         Ok(out)
     }
@@ -75,9 +80,30 @@ impl RawOutput {
     }
 }
 
+/// A volume that keeps no holes (exFAT) needs the whole virtual size: refuse
+/// before the copy fills the drive. Elsewhere the image takes what it holds.
+fn require_room(file: &File, size: u64) -> io::Result<()> {
+    // SAFETY: a plain query on an open descriptor.
+    let holes = unsafe { libc::fpathconf(file.as_raw_fd(), libc::_PC_MIN_HOLE_SIZE) } > 0;
+    match crate::nvme::volume_of(file) {
+        Some((free, _)) if !holes && free < size.saturating_add(MARGIN) => {
+            Err(io::Error::from_raw_os_error(libc::ENOSPC))
+        }
+        _ => Ok(()),
+    }
+}
+
 impl Drop for RawOutput {
     fn drop(&mut self) {
         // After publish the temporary name is already gone.
         let _ = fs::remove_file(&self.temp);
     }
+}
+
+#[test]
+fn a_volume_without_holes_needs_room_for_the_virtual_size() {
+    // /dev keeps no holes and has no free space; nothing is written to it.
+    let error = require_room(&File::open("/dev").unwrap(), 1).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ENOSPC));
+    require_room(&File::open(std::env::temp_dir()).unwrap(), 1 << 60).unwrap();
 }
