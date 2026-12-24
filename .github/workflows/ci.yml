@@ -264,16 +264,15 @@ jobs:
         with:
           toolchain: "1.85.0"
       - run: bash scripts/run-swift-tests.sh
-      - run: BV_XCTEST_SANITIZER=thread BV_XCTEST_TRACE=1 bash scripts/run-xctest-shim-suites.sh
+      # Build the release objects for the strict override scan while the linked Control shim runs.
+      - run: BV_XCTEST_SANITIZER=thread BV_XCTEST_TRACE=1 BV_XCTEST_BUILD_RELEASE=1 bash scripts/run-xctest-shim-suites.sh
       - name: Product helper XCTest contracts (no live VM)
         run: swift test --package-path apps/macos --filter BridgeVMProductE2ETests
       - name: HVF product flow XCTest contracts (no live VM)
         run: bash scripts/run-control-xctest.sh
       - name: Native-to-Swift input receipt contract (no live VM)
         run: bash scripts/check-input-receipt-transcript.sh
-      # Build release objects for the strict override scan; missing artifacts
-      # or declared production targets must fail CI.
-      - run: swift build --package-path apps/macos -c release
+      # Missing artifacts or declared production targets must fail CI.
       - run: python3 tests/integration/release-override-object-selection-contract.py && bash scripts/check-release-overrides.sh --require-artifacts
       # The installer's malicious-input and rollback gate needs codesign, so it
       # runs here rather than in the Linux truth job.
