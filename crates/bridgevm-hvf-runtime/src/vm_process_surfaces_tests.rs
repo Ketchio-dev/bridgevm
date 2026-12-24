@@ -24,6 +24,7 @@ fn surfaces() -> DeviceSurfaces {
         suspend_state: None,
         rollback_dir: None,
         second_display: false,
+        linux_guest: false,
         host_diagnostic_stop: false,
     }
 }
@@ -52,6 +53,22 @@ fn tools_never_replace_or_enable_writes_to_the_boot_disk() {
     assert_eq!(values(&surfaces, "BRIDGEVM_GUEST_TOOLS"), ["/tools.raw"]);
     assert!(values(&surfaces, "BRIDGEVM_NVME_DISK").is_empty());
     assert!(values(&surfaces, "BRIDGEVM_NVME_DISK2_WRITABLE").is_empty());
+}
+
+#[test]
+fn a_linux_guest_runs_past_its_first_serial_lines_on_one_display() {
+    let mut surfaces = surfaces();
+    assert_eq!(values(&surfaces, "BRIDGEVM_RAMFB"), ["1"]);
+    assert!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD").is_empty());
+    surfaces.linux_guest = true;
+    surfaces.virtio_gpu_2d = true;
+    assert_eq!(
+        values(&surfaces, "BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX"),
+        ["0"]
+    );
+    assert_eq!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD"), ["1"]);
+    assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU"), ["1"]);
+    assert!(values(&surfaces, "BRIDGEVM_RAMFB").is_empty());
 }
 
 #[test]

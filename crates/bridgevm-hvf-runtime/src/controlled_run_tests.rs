@@ -28,6 +28,7 @@ fn logged_surfaces(evidence_dir: std::path::PathBuf) -> DeviceSurfaces {
         suspend_state: None,
         rollback_dir: None,
         second_display: false,
+        linux_guest: false,
         host_diagnostic_stop: false,
     }
 }
