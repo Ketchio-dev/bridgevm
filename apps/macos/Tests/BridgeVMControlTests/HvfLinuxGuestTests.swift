@@ -54,6 +54,24 @@ final class HvfLinuxGuestTests: XCTestCase {
         }
     }
 
+    /// Linux has no other display: a copy of BridgeVM without the 3D stack must not leave it without one.
+    func testThreeDIsAChoiceForLinuxAndItsDisplayStaysWithoutTheStack() throws {
+        let (root, imported) = try importLinux(HvfQCOW2TestImage.make().raw, named: "linux.raw")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var saved = imported
+        saved.experimental3DAllowed = true
+        let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: root.appendingPathComponent("library")))
+        func arguments(_ config: HvfEngineConfig) -> [String] {
+            config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        }
+        XCTAssertTrue(arguments(launch).contains("--virtio-gpu-3d"))
+        let resources = root.appendingPathComponent("BridgeVM.app/Contents/Resources")
+        let without = arguments(launch.runnable3D(repoRoot: resources))
+        XCTAssertFalse(without.contains("--virtio-gpu-3d"))
+        XCTAssertTrue(without.contains("--virtio-gpu"))
+        XCTAssertTrue(HvfVMSettingsSheet.Destination.display.isShown(linux: true, offers3D: true))
+    }
+
     /// The ISO is read in place, and stays attached until the user removes it.
     func testALinuxInstallerISOGetsAnEmptyDiskAndCanBeRemoved() throws {
         var iso = Data(count: 0x8001)
@@ -164,9 +182,9 @@ final class HvfLinuxGuestTests: XCTestCase {
     }
 
     func testSettingsOfferOnlyWhatLinuxTakes() {
-        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true) }
+        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true, offers3D: false) }
         XCTAssertEqual(shown, [.general, .hardware, .disk, .network, .keyboard, .snapshots, .allVMs])
-        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false) },
+        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false, offers3D: false) },
                        HvfVMSettingsSheet.Destination.allCases)
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),
                        "Linux waits. The Windows key opens it.")

@@ -213,6 +213,23 @@ fn three_d_wins_when_both_gpu_surfaces_are_set() {
 }
 
 #[test]
+fn a_linux_guest_gets_venus_without_the_direct3d_parts() {
+    let mut surfaces = surfaces();
+    surfaces.virtio_gpu_3d = Some(GpuSurface {
+        device_id: Some("1050".to_string()),
+        stack: VenusStack::prefix("/prefix".as_ref()),
+        trace_jsonl: None,
+    });
+    assert!(values(&surfaces, "BRIDGEVM_LINUX_VENUS").is_empty());
+    assert_eq!(values(&surfaces, "NPT_BACKEND"), ["dxmt"]);
+    surfaces.linux_guest = true;
+    assert_eq!(values(&surfaces, "BRIDGEVM_LINUX_VENUS"), ["1"]);
+    assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU_3D"), ["1"]);
+    assert!(values(&surfaces, "NPT_BACKEND").is_empty());
+    assert!(values(&surfaces, "NPT_D3D11_LIBRARY_PATH").is_empty());
+}
+
+#[test]
 fn the_mac_screens_refresh_rate_reaches_the_vmm_for_either_gpu_device() {
     let mut surfaces = surfaces();
     assert!(values(&surfaces, "BRIDGEVM_DISPLAY_REFRESH_HZ").is_empty());

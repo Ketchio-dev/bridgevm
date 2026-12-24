@@ -13,7 +13,7 @@ struct FirstRunImportFields: View {
     @Binding var memGiB: Int
     @Binding var cpuCount: Int
 
-    static let linuxDiskHelp = "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password. Clipboard, shared folders and 3D don’t work in Linux yet."
+    static let linuxDiskHelp = "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password. Clipboard and shared folders don’t work in Linux yet."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {

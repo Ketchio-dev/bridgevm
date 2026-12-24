@@ -235,8 +235,13 @@ After a suspend, or a snapshot of the running VM, the clock in Linux may be behi
 `sudo hwclock --hctosys` in Linux, or a restart, sets it. Keep an attached installer ISO
 where it is while the VM is suspended.
 
+**Settings › Display › Use 3D graphics (experimental)** gives Vulkan apps in Linux
+your Mac's GPU, from the next start. Linux needs Mesa's Vulkan drivers
+(`mesa-vulkan-drivers`) and no driver from BridgeVM. OpenGL apps and the desktop may
+draw incorrectly, and Suspend and snapshots of the running VM need it off.
+
 Linux has no Guest Tools, so there is no clipboard sharing, shared folder, file
-drop, disc image, microphone or 3D graphics, and there is no TPM. Text is typed
+drop, disc image or microphone, and there is no TPM. Text is typed
 as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images

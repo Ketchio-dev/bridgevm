@@ -135,9 +135,14 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         env.push(("BRIDGEVM_VIRTIO_GPU_HOSTMEM_MIB", "512".to_string()));
         env.push(("RENDER_SERVER_EXEC_PATH", path(&stack.render_server)));
         env.push(("VK_ICD_FILENAMES", path(&stack.icd)));
-        env.push(("NPT_BACKEND", "dxmt".to_string()));
-        env.push(("NPT_D3D11_LIBRARY_PATH", path(&stack.dxmt)));
-        env.push(("NPT_DXGI_LIBRARY_PATH", path(&stack.dxmt)));
+        if surfaces.linux_guest {
+            // Vulkan for Mesa's own Venus driver; there is no Direct3D to forward.
+            env.push(("BRIDGEVM_LINUX_VENUS", "1".to_string()));
+        } else {
+            env.push(("NPT_BACKEND", "dxmt".to_string()));
+            env.push(("NPT_D3D11_LIBRARY_PATH", path(&stack.dxmt)));
+            env.push(("NPT_DXGI_LIBRARY_PATH", path(&stack.dxmt)));
+        }
         // DXMT otherwise writes _dxmt.log into the working directory, which for
         // the app is its own Contents/Resources: the file breaks the bundle's
         // seal and every later start is refused. Its messages still reach

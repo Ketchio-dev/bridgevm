@@ -160,7 +160,7 @@ struct HvfEngineConfig: Equatable {
         guard virtioGpu3d, !HvfGraphics3DStack.available(repoRoot: repoRoot) else { return self }
         var config = self
         config.virtioGpu3d = false
-        if let saved = libraryContext?.config { config.virtioGpu2d = saved.virtioDisplayDriverInstalled == true }
+        if let saved = libraryContext?.config { config.virtioGpu2d = saved.isLinux || saved.virtioDisplayDriverInstalled == true }
         return config
     }
 }
