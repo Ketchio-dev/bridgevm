@@ -22,11 +22,10 @@ pub(super) fn parse_command(value: &str) -> Result<KeyCommand, &'static str> {
     if key.contains([':', ',']) {
         return Err("hold");
     }
-    // Linux viewer only: physical ISO positions, right Alt (often AltGr) and keypad Enter.
+    // Linux viewer only: the ISO grave position, right Alt (often AltGr) and keypad Enter.
     // No raw usages, text conversions or changes to the Windows chord grammar.
     let physical = match key {
         "isograve" => Some((0, 0x35)),
-        "isobackslash" => Some((0, 0x64)),
         "rightalt" => Some((0x40, 0)),
         "keypadenter" => Some((0, 0x58)),
         _ => None,

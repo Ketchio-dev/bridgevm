@@ -140,4 +140,14 @@ foreach ($step in 'up:shift', 'up:w', 'release:here', 'up:d', 'up:space') {
     if ($step -eq 'release:here') { [void][BridgeVM.BvUnicodeInput]::InsertPointer($step, $keys) } else { [void][BridgeVM.BvUnicodeInput]::InsertKey($step, $keys) }
 }
 if ($down.Count -ne 0) { throw "still down: $($down.Keys)" }
+# A German keyboard's places, from its published layout: z and y change places, @ is AltGr+Q, < has the extra key, ^ is dead.
+$places = New-Object 'System.Collections.Generic.Dictionary[string,int[]]' ([StringComparer]::Ordinal)
+foreach ($at in @(('z', 0x15, 0, 0), ('Z', 0x15, 1, 0), ('y', 0x2c, 0, 0), ('/', 0x08, 1, 0), ('-', 0x35, 0, 0), ('@', 0x10, 6, 0), ('\', 0x0c, 6, 0),
+    ('<', 0x56, 0, 0), ('>', 0x56, 1, 0), ('|', 0x56, 6, 0), ('^', 0x29, 0, 1), ('`', 0x0d, 1, 1), ('a', 0x1e, 0, 0), ('1', 0x02, 0, 0))) {
+    $places[$at[0]] = [int[]]$at[1..3]
+}
+$find = [Func[char, int[]]]{ param($character) if ($places.ContainsKey([string]$character)) { return ,$places[[string]$character] } }
+$keyboard = [BridgeVM.BvUnicodeInput]::DescribeKeyboard($find)
+$expected = ' --/ /-& <-isobackslash >-shift+isobackslash @-ctrl+alt+q Z-Y \-ctrl+alt+minus ^d` `d+ y-z z-y |-ctrl+alt+isobackslash'
+if ($keyboard -cne $expected) { throw "keyboard description: $keyboard" }
 Write-Output 'Guest key chord contracts: PASS (no native input injected)'

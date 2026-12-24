@@ -12,7 +12,7 @@ if ($null -eq $definition) { throw 'missing resident capability function' }
 . (Join-Path $PSScriptRoot 'win-assets/bvagent-input.ps1')
 $id = '12345678-1234-1234-1234-123456789abc'
 $result = Get-InputCapabilities $id
-$drag = "`nBVINPUT_POINTER $id DRAG"
+$drag = "`nBVINPUT_POINTER $id DRAG`nBVINPUT_LAYOUT $id " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes([BridgeVM.BvUnicodeInput]::SignInKeyboard()))
 if (-not $result.Out.EndsWith($drag)) { throw 'drag support not advertised' }
 $result.Out = $result.Out.Substring(0, $result.Out.Length - $drag.Length)
 $queued = if ('BridgeVM.BvTextPackets' -as [type]) { "`nBVINPUT_TEXT $id QUEUED_DISPATCH" } else { '' }

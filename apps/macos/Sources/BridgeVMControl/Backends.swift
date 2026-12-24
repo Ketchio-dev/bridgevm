@@ -62,6 +62,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var openGuestLinksOnMac: Bool? = nil  // nil == off (never set); true: Windows' http/https links open in the Mac's default browser (the app registers a per-user BridgeVM browser in Windows); false == off again, the app removes that registration (HVF only)
     var guestResolution: String? = nil  // Windows display "WxH"; nil == automatic: the VMM's 1280x800 unless the VM's firmware already has one (HVF only)
     var commandKeyMode: String? = nil  // nil == Mac-like: Command chords are Ctrl chords, a bare Command tap is the Windows key; "windows": Command is the Windows key (HVF only)
+    var windowsKeyboard: String? = nil  // nil == as a US keyboard; else what Guest Tools last reported, for typing at the sign-in screen (HvfGuestKeyboard)
     var sharedFolderHostPath: String? = nil, sharedFolderGuestPath: String? = nil  // nil == no sharing (HVF only)
     var createSharedFolderOnStart: Bool? = nil  // only new Windows VMs; never inferred for existing registrations
     var dataDisks: [String]? = nil  // file names in the bundle's disks folder, "data-1.raw", in the order Windows gets them; nil == none (HVF only, HvfDataDisks.swift)

@@ -273,6 +273,9 @@ function Get-InputCapabilities([string]$Request) {
             $keySupport += "`nBVINPUT_TEXT $Request QUEUED_DISPATCH"
         }
         $keySupport += "`nBVINPUT_POINTER $Request DRAG"
+        # What the host needs to type at the sign-in screen, where this agent cannot (DescribeKeyboard).
+        $keyboard = [BridgeVM.BvUnicodeInput]::SignInKeyboard()
+        $keySupport += "`nBVINPUT_LAYOUT $Request " + [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($keyboard))
         return @{ Exit = 0; Out = (('BVINPUT_CAPS {0} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536' -f $Request) + $keySupport) }
     } catch {
         return @{ Exit = 1; Out = 'BVINPUT_CAPS_FAILED unavailable' }

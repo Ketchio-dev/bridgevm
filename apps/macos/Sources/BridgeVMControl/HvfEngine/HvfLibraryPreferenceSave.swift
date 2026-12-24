@@ -94,6 +94,7 @@ extension VMConfig {
         copy.guestResolution = other.guestResolution
         copy.retinaResolution = other.retinaResolution
         copy.commandKeyMode = other.commandKeyMode
+        copy.windowsKeyboard = other.windowsKeyboard
         copy.virtioDisplayDriverInstalled = other.virtioDisplayDriverInstalled
         copy.waitingDisplayDriver = other.waitingDisplayDriver
         copy.experimental3DAllowed = other.experimental3DAllowed
