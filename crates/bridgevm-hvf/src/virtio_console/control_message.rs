@@ -16,17 +16,6 @@ pub(crate) struct PendingControlMessage {
 impl VirtioConsole {
     pub(crate) fn enqueue_control(&mut self, message: impl Into<PendingControlMessage>) {
         let message = message.into();
-        if console_trace_enabled() {
-            if let Some(control) = Control::parse(message.as_slice()) {
-                eprintln!(
-                    "[vcon] ctrl->guest id={} event={} value={} bytes={}",
-                    control.id,
-                    control.event,
-                    control.value,
-                    message.len()
-                );
-            }
-        }
         // The guest acknowledges nothing until it posts control-RX buffers, so
         // without a bound a DEVICE_READY loop grows this queue without limit.
         // QEMU drops a control message when no buffer is posted; we keep a
@@ -61,10 +50,6 @@ impl PendingControlMessage {
 
     pub(crate) fn as_slice(&self) -> &[u8] {
         &self.bytes[..self.len]
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.len
     }
 }
 

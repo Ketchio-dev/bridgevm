@@ -372,7 +372,7 @@ impl NvmeController {
     }
 
     /// Post a completion for a command taken off its SQ earlier, unless its
-    /// queues went meanwhile, and trace it.
+    /// queues went meanwhile.
     pub(super) fn complete_taken(
         &mut self,
         sqid: u16,
@@ -381,19 +381,9 @@ impl NvmeController {
         status: u16,
         mem: &mut dyn GuestMemoryMut,
     ) -> Option<NvmeCompletionEvent> {
-        let (posted, completion) = if self.queues_live(sqid, cqid) {
-            self.post_completion(cqid, sqid, cmd, status, mem)
-        } else {
-            (false, None)
-        };
-        self.record_command_trace(NvmeCommandTrace::new(
-            (sqid, cqid),
-            cmd,
-            status,
-            posted,
-            completion,
-        ));
-        completion
+        self.queues_live(sqid, cqid)
+            .then(|| self.post_completion(cqid, sqid, cmd, status, mem))
+            .flatten()
     }
 
     /// Wait for the flushes and unlocked jobs in flight; their completions

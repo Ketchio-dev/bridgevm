@@ -3,8 +3,6 @@
 #[cfg(test)]
 mod tests;
 
-#[macro_use]
-mod trace;
 mod agent_data_path;
 mod agent_inbound;
 mod control_message;
@@ -33,5 +31,4 @@ pub(crate) use control_plane::*;
 pub use device_state::*;
 pub use pci_transport::*;
 pub use protocol::*;
-pub(crate) use trace::*;
 pub(crate) use virtqueue::*;
