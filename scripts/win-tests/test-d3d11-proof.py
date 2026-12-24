@@ -25,6 +25,10 @@ int main(void) {
   assert(bv_adapter_is_software(0x1414, 0x008c, 0));
   assert(!bv_adapter_is_software(0x1af4, 0x1050, 0));
   assert(bv_adapter_is_software(0x1414, 0x008c, 2));
+  assert(bv_virtio_hardware(0x1af4, 0x1050, 0));
+  assert(!bv_virtio_hardware(0x1af4, 0x1050, 2));
+  assert(!bv_virtio_hardware(0x1414, 0x008c, 0));
+  assert(!bv_virtio_hardware(0x106b, 0x1234, 0));
   /* Calculated by hand from the formula, not by this header. */
   assert(bv_expected_pixel(0, 0, 0) == 0xff000000u);
   assert(bv_expected_pixel(0x01020304, 0, 0) == 0xff020b14u);
@@ -38,6 +42,25 @@ int main(void) {
   assert(bv_bad_pixels(image, PITCH, N, 0x12345678) == 1);
   memset(image, 0, sizeof(image)); /* clear only */
   assert(bv_bad_pixels(image, PITCH, N, 0x12345678) == N * N);
+  /* Present checks a rectangular backbuffer, including the last pixel but not row padding. */
+  enum { W = 320, H = 240, ROW = W * 4 + 64 };
+  static uint8_t backbuffer[H * ROW];
+  memset(backbuffer, 0xcc, sizeof(backbuffer));
+  for (unsigned frame = 0; frame < 3; ++frame) {
+    uint32_t seed = bv_frame_seed(0xaabbccddu, frame);
+    for (unsigned y = 0; y < H; ++y)
+      for (unsigned x = 0; x < W; ++x) {
+        uint32_t pixel = bv_expected_pixel(seed, x, y);
+        for (int c = 0; c < 4; ++c) backbuffer[y * ROW + x * 4 + c] = pixel >> (8 * c);
+      }
+    assert(!bv_bad_rect(backbuffer, ROW, W, H, seed));
+    for (unsigned prior = 0; prior < frame; ++prior) {
+      uint32_t stale = bv_frame_seed(0xaabbccddu, prior);
+      assert(bv_bad_rect(backbuffer, ROW, W, H, stale) == W * H);
+    }
+    backbuffer[(H - 1) * ROW + W * 4 - 1] ^= 1;
+    assert(bv_bad_rect(backbuffer, ROW, W, H, seed) == 1);
+  }
   return 0;
 }
 """
