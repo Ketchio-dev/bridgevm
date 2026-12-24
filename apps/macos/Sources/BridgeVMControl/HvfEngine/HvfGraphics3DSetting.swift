@@ -90,7 +90,10 @@ extension HvfEngineSession {
             return (enabled, nil)
         }
         let previous = config.libraryContext?.config.experimental3DAllowed
-        let message = saveLibraryPreference("3D graphics", machine: true, publish: publish) { $0.experimental3DAllowed = enabled }
+        let message = saveLibraryPreference("3D graphics", machine: true, publish: publish) {
+            $0.experimental3DAllowed = enabled
+            $0.waitingDisplayDriver?.use3D = nil
+        }
         // A write that couldn't be confirmed is in vm.json too; a refused one changed nothing.
         if message == nil || config.libraryContext?.config.experimental3DAllowed != previous {
             HvfDisplayDriverFlag.drop3D(self)

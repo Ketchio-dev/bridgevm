@@ -426,11 +426,16 @@ extension HvfDisplayDriverInstall.Driver {
 @MainActor
 enum HvfDisplayDriverFlag {
     /// What a VM's vm.json gets at the stop: the 2D driver flag, the 3D choice, or both.
-    struct Pending: Equatable {
+    struct Pending: Codable, Equatable, Sendable {
         var displayDriver = false
         var use3D: Bool?
     }
     private(set) static var pending: [String: Pending] = [:]
+
+    /// This app session's change, or the one a suspended Windows left in vm.json.
+    private static func waiting(_ session: HvfEngineSession, _ slug: String) -> Pending {
+        pending[slug] ?? session.config.libraryContext?.config.waitingDisplayDriver ?? Pending()
+    }
 
     /// For an installed or staged outcome: saves now if the VM is stopped, otherwise once it is.
     @discardableResult
@@ -440,7 +445,9 @@ enum HvfDisplayDriverFlag {
         // Dismissing the install offer does not dismiss the next action after installation.
         session.displayDriverNoticeDismissed = false
         session.displayDriverRestartRequired = true
-        pending[slug, default: Pending()].displayDriver = true
+        var change = waiting(session, slug)
+        change.displayDriver = true
+        pending[slug] = change
         return saveIfStopped(session, publish: publish)
     }
 
@@ -449,7 +456,9 @@ enum HvfDisplayDriverFlag {
     static func record3D(_ use3D: Bool, _ session: HvfEngineSession,
                          publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         guard let slug = session.config.libraryContext?.config.slug else { return nil }
-        pending[slug, default: Pending()].use3D = use3D
+        var change = waiting(session, slug)
+        change.use3D = use3D
+        pending[slug] = change
         return saveIfStopped(session, publish: publish)
     }
 
@@ -462,14 +471,18 @@ enum HvfDisplayDriverFlag {
         if !change.displayDriver { session.displayDriverFlagMessage = nil }
     }
 
-    /// Nil while the VM runs or is suspended, or once the change is in vm.json; otherwise why the save failed, which
-    /// the session also keeps for the VM's view.
+    /// Nil while the VM runs or once the change is in vm.json; otherwise why the save failed, which the session also
+    /// keeps for the VM's view. A suspended Windows needs its old display device, so vm.json keeps the change aside
+    /// (`waitingDisplayDriver`) until the next full stop, even if BridgeVM quits first.
     @discardableResult
     static func saveIfStopped(_ session: HvfEngineSession,
                               publish: @escaping HvfEngineSession.RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        guard let slug = session.config.libraryContext?.config.slug, let change = pending[slug],
-              session.machineSettingsEditable else { return nil }
-        let message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", machine: true, publish: publish) {
+        guard let slug = session.config.libraryContext?.config.slug, session.libraryPreferencesEditable else { return nil }
+        let change = waiting(session, slug), suspended = session.isSuspended
+        guard change != Pending() else { return nil }
+        let message = session.saveLibraryPreference(change.displayDriver ? "Display driver" : "3D graphics", publish: publish) {
+            $0.waitingDisplayDriver = suspended ? change : nil
+            if suspended { return }
             if change.displayDriver { $0.virtioDisplayDriverInstalled = true }
             if let use3D = change.use3D { $0.experimental3DAllowed = use3D }
         }

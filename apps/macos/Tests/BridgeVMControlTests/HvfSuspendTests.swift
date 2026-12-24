@@ -72,8 +72,9 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertEqual(session.applyGuestResolution("1920x1080").message, HvfSuspend.resumeFirst)
         XCTAssertEqual(session.applyExperimental3DToggle(true).message, HvfSuspend.resumeFirst)
         XCTAssertEqual(session.addDataDisk(gib: 1), HvfSuspend.resumeFirst)
-        XCTAssertNil(HvfDisplayDriverFlag.record(session), "installed before Suspend: waits for the next full stop")
         XCTAssertEqual(try Data(contentsOf: file), before)
+        XCTAssertNil(HvfDisplayDriverFlag.record(session), "installed before Suspend: waits for the next full stop")
+        XCTAssertNil(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled)
         XCTAssertEqual(HvfVMSettingsSheet(session: session).runningNoticeText, HvfSuspend.resumeFirst)
         XCTAssertNil(session.applyClipboardSyncToggle(false).message, "not part of the machine")
 
@@ -81,5 +82,31 @@ final class HvfSuspendTests: XCTestCase {
         XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session))
         XCTAssertEqual(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled, true)
         XCTAssertNil(session.applyNetworkToggle(false).message)
+    }
+
+    /// The driver was installed, Windows suspended and BridgeVM quit: the setting lived in memory only, so
+    /// Windows kept its basic display after the next full stop.
+    func testAWaitingDisplayDriverOutlivesTheApp() throws {
+        let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
+        withExtendedLifetime(library) { XCTAssertNil(HvfDisplayDriverFlag.record(session)) }
+        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug], "nothing is left in memory for the next app to miss")
+
+        let reopened = fixture.library(probe: HvfClipboardSyncProbe())
+        let later = try XCTUnwrap(reopened.hvfRuntimeDetailSession(for: reopened.latestConfiguration(for: saved)))
+        XCTAssertFalse(later.config.virtioGpu2d, "a suspended Windows resumes on the display it had")
+        try FileManager.default.removeItem(at: state) // resumed; now Windows shuts down
+        later.connectionState = .connected(host: "guest")
+        later.markStopped()
+        let latest = reopened.latestConfiguration(for: saved)
+        XCTAssertEqual(latest.virtioDisplayDriverInstalled, true)
+        XCTAssertNil(latest.waitingDisplayDriver)
+        XCTAssertTrue(later.config.virtioGpu2d)
+    }
+
+    func testDiscardingTheSuspendedStateAppliesTheWaitingDisplayDriver() throws {
+        let (fixture, library, saved, session, _) = try suspendedVM(); defer { fixture.clean() }
+        XCTAssertNil(HvfDisplayDriverFlag.record(session))
+        XCTAssertNil(library.discardSuspendedState(library.latestConfiguration(for: saved)))
+        XCTAssertEqual(library.latestConfiguration(for: saved).virtioDisplayDriverInstalled, true)
     }
 }

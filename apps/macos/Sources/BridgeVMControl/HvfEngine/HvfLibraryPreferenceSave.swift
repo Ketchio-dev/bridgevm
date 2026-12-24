@@ -95,6 +95,7 @@ extension VMConfig {
         copy.retinaResolution = other.retinaResolution
         copy.commandKeyMode = other.commandKeyMode
         copy.virtioDisplayDriverInstalled = other.virtioDisplayDriverInstalled
+        copy.waitingDisplayDriver = other.waitingDisplayDriver
         copy.experimental3DAllowed = other.experimental3DAllowed
         copy.hardwareCursor = other.hardwareCursor
         copy.openGuestLinksOnMac = other.openGuestLinksOnMac
