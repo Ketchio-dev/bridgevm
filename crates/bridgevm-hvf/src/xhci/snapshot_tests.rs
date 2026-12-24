@@ -5,6 +5,7 @@ use super::configure_endpoint_tests::{
     assert_success_dci3_transfer_event, write_dci3_normal_trb, DCI3, DCI3_BUFFER, DCI3_RING,
     DCI3_WRAP_BUFFER,
 };
+use super::pointer_input_report::MAX_POINTER_INPUT_ACTIONS;
 use super::test_support::{
     assert_success_completion, command_control, setup_secondary_event_ring, TestRam, CMD_RING,
     DOORBELL_BASE, ENABLE_SLOT_ID, EVENT_RING, TRB_SIZE,
@@ -258,7 +259,7 @@ fn a_drag_continues_to_its_last_position_and_releases_the_button() {
 #[test]
 fn a_full_pointer_queue_restores_and_still_releases_a_held_button() {
     let position = PointerPosition::new(5, 7).unwrap();
-    let clicks = [PointerInputAction::Click(position); 16];
+    let clicks = [PointerInputAction::Click(position); MAX_POINTER_INPUT_ACTIONS];
 
     let mut xhci = XhciController::new();
     xhci.queue_pointer_input_actions(&clicks).unwrap();
@@ -275,11 +276,30 @@ fn a_full_pointer_queue_restores_and_still_releases_a_held_button() {
     let reports = pointer_reports(&mut restored(&xhci));
     assert_eq!(
         reports.len(),
-        31,
+        2 * MAX_POINTER_INPUT_ACTIONS - 1,
         "the last click makes room for the release"
     );
     assert_eq!(reports[0][0], 3);
-    assert_eq!(reports[30], [0, 5, 0, 7, 0, 0]);
+    assert_eq!(reports.last().unwrap(), &[0, 5, 0, 7, 0, 0]);
+}
+
+#[test]
+fn a_long_held_gesture_restores_with_its_release() {
+    let at = |x| PointerPosition::new(x, 7).unwrap();
+    let mut gesture = vec![PointerInputAction::Press {
+        position: at(5),
+        buttons: 1,
+    }];
+    gesture.extend((0..88).map(|x| PointerInputAction::Move(at(5 + x))));
+    gesture.push(PointerInputAction::Release(at(92)));
+    let mut xhci = XhciController::new();
+    xhci.queue_pointer_input_actions(&gesture).unwrap();
+    for _ in 0..30 {
+        next_pointer_report(&mut xhci).unwrap();
+    }
+    let rest = pointer_reports(&mut restored(&xhci));
+    assert_eq!(rest, pointer_reports(&mut xhci));
+    assert_eq!(rest.last(), Some(&[0, 92, 0, 7, 0, 0]));
 }
 
 #[test]

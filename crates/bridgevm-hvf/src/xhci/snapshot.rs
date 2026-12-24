@@ -12,6 +12,7 @@
 use super::{
     event::{Interrupter, XHCI_INTERRUPTER_COUNT},
     hid_endpoint::HidEndpoint,
+    pointer_input_report::MAX_POINTER_INPUT_ACTIONS,
     ports::PortState,
     PointerInputAction, PointerPosition, SetupInputAction, XhciController, XhciHidSemanticStats,
 };
@@ -25,8 +26,6 @@ const NO_KEY: SetupInputAction = SetupInputAction::Key {
     modifier: 0,
     usage: 0,
 };
-/// The most actions the pointer queue takes at once.
-const MAX_POINTER_ACTIONS: usize = 16;
 
 impl XhciController {
     pub fn snapshot_state(&self) -> Vec<u8> {
@@ -63,6 +62,7 @@ impl XhciController {
             slot1_dci5_dcs,
             slot1_dci5_last_drain_blocked: _, // trace
             boot_keyboard_report_queue: _,    // queued_keyboard_reports
+            hold_keyboard_reports: _,         // set only during a guest access
             setup_input_report_stats: _,
             pointer_input_report_queue,
             pointer_input_report_stats: _,
@@ -175,6 +175,7 @@ impl XhciController {
             slot1_dci5_dcs: input.read_bool(),
             slot1_dci5_last_drain_blocked: None,
             boot_keyboard_report_queue: Default::default(),
+            hold_keyboard_reports: false,
             setup_input_report_stats: Default::default(),
             pointer_input_report_queue: Default::default(),
             pointer_input_report_stats: Default::default(),
@@ -283,7 +284,7 @@ impl XhciController {
         }
         if buttons != 0 {
             // Releasing matters more than the last action of a full queue.
-            actions.truncate(MAX_POINTER_ACTIONS - 1);
+            actions.truncate(MAX_POINTER_INPUT_ACTIONS - 1);
             let last = reports.last().unwrap_or(&current);
             actions.push(PointerInputAction::Release(position(last)));
         }

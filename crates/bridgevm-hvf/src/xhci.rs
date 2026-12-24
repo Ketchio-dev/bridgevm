@@ -111,6 +111,9 @@ pub struct XhciController {
     slot1_dci5_dcs: bool,
     slot1_dci5_last_drain_blocked: Option<trace::Dci5DrainBlockedTrace<'static>>,
     boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue,
+    /// Set by the platform during a guest access while report pacing is on:
+    /// DCI3 then NAKs, and the platform's own drain sends the next report.
+    pub(crate) hold_keyboard_reports: bool,
     setup_input_report_stats: XhciSetupInputReportStats,
     pointer_input_report_queue: pointer_input_report::PointerInputReportQueue,
     pointer_input_report_stats: XhciPointerInputReportStats,
@@ -282,6 +285,8 @@ mod interrupter_msix_autoclear_tests;
 mod linux_hid_tests;
 #[cfg(test)]
 mod msix_tests;
+#[cfg(test)]
+mod platform_keyboard_pacing_tests;
 #[cfg(test)]
 mod platform_pointer_pacing_tests;
 #[cfg(test)]

@@ -88,13 +88,15 @@ class SocketConsole(Console):
                 and type(request["includePermissions"]) is bool):
             reply = self.answer(child, {"command": "status"})
             return dict(reply, launcherPermissions=permissions) if request["includePermissions"] else reply
-        if command in ("request-power-button", "key", "text", "click", "resize", "scroll"):
+        pointer_click = command in ("click", "double-click", "drag")
+        if pointer_click or command in ("request-power-button", "key", "text", "resize", "scroll"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
             # A disabled action never reaches frame validation or the write queue.
-            if command != "request-power-button" and not permissions["input" if command in ("key", "text") else command]:
+            grant = "input" if command in ("key", "text") else "click" if pointer_click else command
+            if command != "request-power-button" and not permissions[grant]:
                 return {"ok": False, "error": "invalid-request"}
-            if command in ("click", "resize", "scroll"):
+            if pointer_click or command in ("resize", "scroll"):
                 return self.frame_action(child, request, can_reply)
         elif command not in ("status", "screenshot"):
             return {"ok": False, "error": "invalid-request"}
@@ -122,21 +124,28 @@ class SocketConsole(Console):
             line = RESIZE_LINES[mode]
         else:
             fields = {"command", "frameId", "x", "y"}
-            action = "click:"
+            action = request["command"] + ":"
+            points = [("x", "y")]
+            if request["command"] == "drag":
+                points.append(("toX", "toY"))
+                fields.update(points[1])
             if request["command"] == "scroll":
                 fields.add("direction")
                 direction = request.get("direction")
                 if direction not in ("up", "down"):
                     return {"ok": False, "error": "invalid-request"}
                 action = "scroll:1@" if direction == "up" else "scroll:-1@"
-            x, y = request.get("x"), request.get("y")
-            if (request.keys() != fields or type(x) is not int or type(y) is not int
-                    or not 0 <= x < meta["width"] or not 0 <= y < meta["height"]):
-                return {"ok": False, "error": "invalid-request"}
-            # Pixel centers on the probe's one absolute 15-bit tablet.
-            px = (2 * (x + meta["cropX"]) + 1) * 16384 // w
-            py = (2 * (y + meta["cropY"]) + 1) * 16384 // h
-            line = f"POINTER {action}{px}x{py}\n".encode("ascii")
+            targets = []
+            for x, y in ((request.get(a), request.get(b)) for a, b in points):
+                if (request.keys() != fields or type(x) is not int or type(y) is not int
+                        or not 0 <= x < meta["width"] or not 0 <= y < meta["height"]):
+                    return {"ok": False, "error": "invalid-request"}
+                # Pixel centers on the probe's one absolute 15-bit tablet.
+                px = (2 * (x + meta["cropX"]) + 1) * 16384 // w
+                py = (2 * (y + meta["cropY"]) + 1) * 16384 // h
+                targets.append(f"{px}x{py}")
+            # One line, one write: the probe queues a whole gesture with its release, or none of it.
+            line = f"POINTER {action}{':'.join(targets)}\n".encode("ascii")
         try:
             check_file(self.display)
             fd = self.display.fileno()

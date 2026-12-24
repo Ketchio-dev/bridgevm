@@ -23,6 +23,8 @@ pub struct InputControlWake {
     fired: Arc<AtomicBool>,
     followup: Option<mpsc::SyncSender<Instant>>,
     retry: Retry,
+    /// The last wake asked for; earlier or equal work needs no other.
+    requested: Option<Instant>,
 }
 
 impl InputControlWake {
@@ -31,6 +33,7 @@ impl InputControlWake {
             fired: Arc::new(AtomicBool::new(false)),
             followup: None,
             retry: Retry::default(),
+            requested: None,
         }
     }
 
@@ -38,14 +41,16 @@ impl InputControlWake {
         if self.followup.is_some() {
             return;
         }
-        let Some(file) = InputControlFile::from_env() else {
-            return;
-        };
-        let fired = Arc::clone(&self.fired);
-        std::thread::spawn(move || vnode::watch(file, vcpu, fired));
+        if let Some(file) = InputControlFile::from_env() {
+            let fired = Arc::clone(&self.fired);
+            std::thread::spawn(move || vnode::watch(file, vcpu, fired));
+        }
         // A vnode notification covers one or many writes, not each queued
         // command. Coalesce follow-ups; don't create a thread per keystroke.
+        // Boot-key and setup-input triggers need them without a control file.
         let (send, receive) = mpsc::sync_channel(1);
+        // A resumed VM can start with a key-up still queued.
+        let _ = send.try_send(Instant::now() + POLL_INTERVAL);
         self.followup = Some(send);
         let fired = Arc::clone(&self.fired);
         std::thread::spawn(move || run_followups(receive, || {
@@ -56,9 +61,17 @@ impl InputControlWake {
     }
 
     pub fn schedule_followup(&mut self, work: Option<Backlog>) {
-        if let Some(deadline) = self.retry.next(work, Instant::now()) {
-            if let Some(send) = &self.followup {
-                let _ = send.try_send(deadline);
+        let now = Instant::now();
+        let Some(deadline) = self.retry.next(work, now) else {
+            return;
+        };
+        // Every vCPU0 exit can ask while a report waits; one wake covers them.
+        if self.requested.is_some_and(|due| due > now && due <= deadline) {
+            return;
+        }
+        if let Some(send) = &self.followup {
+            if send.try_send(deadline).is_ok() {
+                self.requested = Some(deadline);
             }
         }
     }

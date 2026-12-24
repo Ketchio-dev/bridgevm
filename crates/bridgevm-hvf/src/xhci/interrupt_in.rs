@@ -130,6 +130,12 @@ impl XhciController {
             self.trace_dci3_drain_blocked("no_queued_input_report", rearm_policy);
             return false;
         };
+        if self.hold_keyboard_reports {
+            // The walk above still ran: only a doorbell may rewind a reposted
+            // ring, and Stop Endpoint must name this TD.
+            self.trace_dci3_drain_blocked("held_for_report_pacing", rearm_policy);
+            return false;
+        }
         let can_emit_queued_report =
             trb_transfer_length(normal.status) >= HID_BOOT_KEYBOARD_REPORT_LEN;
         let report = if can_emit_queued_report {
