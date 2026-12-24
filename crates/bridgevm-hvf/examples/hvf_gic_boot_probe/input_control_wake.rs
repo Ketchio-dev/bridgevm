@@ -5,26 +5,30 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::live_input::POLL_INTERVAL;
 
+use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::platform_virt::VirtPlatform;
 
 use crate::live_input::InputControlFile;
+use crate::probe_env::XHCI_POINTER_REPORT_INTERVAL;
 use crate::xhci_hid_input::SetupInputHostWake;
 use crate::{hv_vcpus_exit, watchdog_generation_matches, HvVcpuT, EXIT_CANCELED};
 
 #[path = "input_control_wake/vnode.rs"]
 mod vnode;
+#[path = "input_control_wake/followup_timer.rs"]
+mod followup_timer;
+use followup_timer::FollowupTimer;
 
 pub struct InputControlWake {
     fired: Arc<AtomicBool>,
-    followup: Option<mpsc::SyncSender<Instant>>,
-    retry: Retry,
-    /// The last wake asked for; earlier or equal work needs no other.
-    requested: Option<Instant>,
+    followup: Option<Arc<FollowupTimer>>,
+    retry: Retry<Backlog>,
+    /// Keyed by the pointer reports sent so far.
+    pointer_retry: Retry<u64>,
 }
 
 impl InputControlWake {
@@ -33,7 +37,7 @@ impl InputControlWake {
             fired: Arc::new(AtomicBool::new(false)),
             followup: None,
             retry: Retry::default(),
-            requested: None,
+            pointer_retry: Retry::default(),
         }
     }
 
@@ -45,34 +49,75 @@ impl InputControlWake {
             let fired = Arc::clone(&self.fired);
             std::thread::spawn(move || vnode::watch(file, vcpu, fired));
         }
+        self.start_followups(move || exit_vcpu(vcpu));
+    }
+
+    fn start_followups(&mut self, exit: impl Fn() + Send + 'static) {
         // A vnode notification covers one or many writes, not each queued
         // command. Coalesce follow-ups; don't create a thread per keystroke.
         // Boot-key and setup-input triggers need them without a control file.
-        let (send, receive) = mpsc::sync_channel(1);
-        // A resumed VM can start with a key-up still queued.
-        let _ = send.try_send(Instant::now() + POLL_INTERVAL);
-        self.followup = Some(send);
-        let fired = Arc::clone(&self.fired);
-        std::thread::spawn(move || run_followups(receive, || {
-            if !fired.swap(true, Ordering::SeqCst) {
-                exit_vcpu(vcpu);
+        let timer = match FollowupTimer::new() {
+            Ok(timer) => Arc::new(timer),
+            Err(error) => {
+                eprintln!("input follow-up wakes are off: {error}");
+                return;
             }
-        }));
+        };
+        // A resumed VM can start with a key-up still queued.
+        timer.wake_by(Instant::now() + POLL_INTERVAL);
+        self.followup = Some(Arc::clone(&timer));
+        let fired = Arc::clone(&self.fired);
+        std::thread::spawn(move || {
+            followup_timer::run_on_time();
+            loop {
+                timer.wait();
+                // Ask even if another wake is already flagged: this may be the
+                // last one, and a surplus exit costs nothing.
+                fired.store(true, Ordering::SeqCst);
+                exit();
+            }
+        });
     }
 
-    pub fn schedule_followup(&mut self, work: Option<Backlog>) {
-        let now = Instant::now();
-        let Some(deadline) = self.retry.next(work, now) else {
-            return;
-        };
-        // Every vCPU0 exit can ask while a report waits; one wake covers them.
-        if self.requested.is_some_and(|due| due > now && due <= deadline) {
+    /// Any vCPU0 exit can ask while work waits; the earliest deadline stands.
+    pub fn schedule_followup(&mut self, work: Option<Backlog>, now: Instant) {
+        if let Some(deadline) = self.retry.next(work, now) {
+            self.wake_by(deadline);
+        }
+    }
+
+    /// Send the pointer report that is due and wake vCPU0 for the next one. It
+    /// is sent here, not left to the pre-run drain, because its successor's
+    /// deadline starts from it and an idle guest gives no later chance to ask.
+    pub fn schedule_pointer(
+        &mut self,
+        platform: &mut VirtPlatform,
+        mem: &mut dyn GuestMemoryMut,
+        now: Instant,
+    ) {
+        if platform.has_pending_pointer_reports() {
+            platform.set_host_now(now);
+            platform.drain_xhci_pointer_input_reports(mem);
+        }
+        if !platform.has_pending_pointer_reports() {
+            self.pointer_retry = Retry::default();
             return;
         }
-        if let Some(send) = &self.followup {
-            if send.try_send(deadline).is_ok() {
-                self.requested = Some(deadline);
-            }
+        let sent = platform.xhci_pointer_input_report_stats().emitted_reports();
+        let stalled = self.pointer_retry.stalled(sent, now);
+        let deadline = match platform.xhci_pointer_report_deadline() {
+            Some(due) if due > now => due,
+            // Due, but the guest has no transfer ready. Its doorbell sends the
+            // report from any vCPU; this wake is for the reports after it.
+            _ if stalled => now + STALLED_RETRY,
+            _ => now + XHCI_POINTER_REPORT_INTERVAL,
+        };
+        self.wake_by(deadline);
+    }
+
+    fn wake_by(&self, deadline: Instant) {
+        if let Some(timer) = &self.followup {
+            timer.wake_by(deadline);
         }
     }
 
@@ -86,43 +131,52 @@ impl InputControlWake {
 // be reading the endpoint yet. Keep retrying, but not at interactive rate.
 type Backlog = (u64, usize, usize);
 
-#[derive(Default)]
-struct Retry(Option<(Backlog, Instant)>);
+/// Another vCPU's doorbell can send the key-down between two retries, and only
+/// the next one sends its key-up. Linux repeats a key held for 250 ms.
+const STALLED_RETRY: Duration = Duration::from_millis(64);
 
-impl Retry {
+struct Retry<W>(Option<(W, Instant)>);
+
+impl<W> Default for Retry<W> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<W: PartialEq> Retry<W> {
+    /// Whether `work` has been the same for 100 ms.
+    fn stalled(&mut self, work: W, now: Instant) -> bool {
+        match &self.0 {
+            Some((previous, since)) if *previous == work => {
+                now.duration_since(*since) >= Duration::from_millis(100)
+            }
+            _ => {
+                self.0 = Some((work, now));
+                false
+            }
+        }
+    }
+}
+
+impl Retry<Backlog> {
     fn next(&mut self, work: Option<Backlog>, now: Instant) -> Option<Instant> {
         let Some(work) = work else {
             self.0 = None;
             return None;
         };
-        if !matches!(self.0, Some((previous, _)) if previous == work) {
-            self.0 = Some((work, now));
-        }
-        let stalled = self.0.is_some_and(|(_, since)| now.duration_since(since) >= Duration::from_millis(100));
-        Some(now + if stalled { Duration::from_millis(250) } else { POLL_INTERVAL })
-    }
-}
-
-fn run_followups(receive: mpsc::Receiver<Instant>, wake: impl Fn()) {
-    while let Ok(mut due) = receive.recv() {
-        // Progress may shorten a slow retry. Later requests never postpone it.
-        while let Some(remaining) = due.checked_duration_since(Instant::now()) {
-            match receive.recv_timeout(remaining) {
-                Ok(next) => due = due.min(next),
-                Err(RecvTimeoutError::Timeout) => break,
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-        }
-        wake();
+        Some(now + if self.stalled(work, now) { STALLED_RETRY } else { POLL_INTERVAL })
     }
 }
 
 #[cfg(test)]
 #[path = "input_control_wake/followup_tests.rs"]
 mod followup_tests;
+#[cfg(test)]
+#[path = "input_control_wake/pointer_wake_tests.rs"]
+mod pointer_wake_tests;
 
-/// Arm the shared one-shot host wake for the next queued DCI5 report so a
-/// paced release lands on time instead of waiting for an unrelated exit.
+/// Arm the shared one-shot host wake for a boot trigger's delay or checkpoint.
+/// Queued pointer reports use `InputControlWake::schedule_pointer`.
 pub struct PointerDeadlineWake {
     vcpu: HvVcpuT,
     generation: Arc<AtomicU64>,
@@ -132,13 +186,6 @@ pub struct PointerDeadlineWake {
 impl PointerDeadlineWake {
     #[rustfmt::skip]
     pub fn new(vcpu: HvVcpuT, generation: (&Arc<AtomicU64>, u64)) -> Self { Self { vcpu, generation: Arc::clone(generation.0), boot_generation: generation.1 } }
-
-    pub fn arm(&self, platform: &VirtPlatform, wake: &mut SetupInputHostWake) {
-        let Some(deadline) = platform.xhci_pointer_report_deadline() else {
-            return;
-        };
-        self.arm_at(deadline, wake);
-    }
 
     /// Arm `deadline` and report whether this call installed the timer, so a
     /// caller can log its own trigger label.

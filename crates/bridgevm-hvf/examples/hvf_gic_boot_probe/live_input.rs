@@ -31,6 +31,9 @@ mod identity_tests;
 #[cfg(test)]
 #[path = "live_input/drain_line_tests.rs"]
 mod drain_line_tests;
+#[cfg(test)]
+#[path = "live_input/input_order_tests.rs"]
+mod input_order_tests;
 #[path = "live_input/key_actions.rs"]
 mod key_actions;
 #[cfg(test)]
@@ -38,6 +41,8 @@ mod key_actions;
 mod key_hold_tests;
 #[path = "live_input/line_frames.rs"]
 mod line_frames;
+#[path = "live_input/report_order.rs"]
+mod report_order;
 #[cfg(test)]
 #[path = "live_input/pointer_gesture_tests.rs"]
 mod pointer_gesture_tests;
@@ -107,6 +112,13 @@ impl LiveInputCommand {
         matches!(self, Self::Pointer(value) if value.starts_with("move:"))
     }
 
+    /// Moves only: a button or the wheel must keep its place among the keys.
+    fn is_plain_move(&self) -> bool {
+        matches!(self, Self::Pointer(value) if value
+            .split([',', ' ', '\t'])
+            .all(|token| token.is_empty() || token.starts_with("move:")))
+    }
+
     fn is_power_button(&self) -> bool {
         matches!(self, Self::PowerButton)
     }
@@ -160,21 +172,32 @@ pub struct LiveInputController {
     /// File offset up to which a full-queue read-ahead already queued every
     /// host control line (POWERBUTTON, RESET, PAUSE, RESUME, SUSPEND).
     power_scanned_to: u64,
+    order: report_order::ReportOrder,
 }
 
 impl LiveInputController {
     pub fn from_env() -> Self {
+        Self::new(InputControlFile::from_env())
+    }
+
+    fn new(mut source: Option<InputControlFile>) -> Self {
         STARTED.get_or_init(Instant::now);
-        let mut source = InputControlFile::from_env();
         Self {
             offset: restart_resume::initial_offset(source.as_mut()),
             source,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
         }
+    }
+
+    /// Without a control file, whatever other tests put in the environment.
+    #[cfg(test)]
+    pub(crate) fn without_file() -> Self {
+        Self::new(None)
     }
 
     /// One append can queue many commands, and even the final tap can leave a
@@ -310,6 +333,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -615,6 +639,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -647,6 +672,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -666,7 +692,7 @@ mod tests {
     #[test]
     fn live_input_reuse_does_not_replay_commands_after_guest_reset() {
         let path = std::env::temp_dir().join(format!(
-            "bridgevm-live-input-reset-{}-{}.ctl",
+            "bridgevm-live-input-reuse-{}-{}.ctl",
             std::process::id(),
             Instant::now().elapsed().as_nanos()
         ));
@@ -676,6 +702,7 @@ mod tests {
             offset: 0,
             lines: Default::default(),
             power_scanned_to: 0,
+            order: Default::default(),
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),

@@ -182,7 +182,7 @@ impl FrameWorkgroup {
     }
 }
 
-struct MachTicks {
+pub(crate) struct MachTicks {
     numer: u64,
     denom: u64,
 }
@@ -198,7 +198,7 @@ extern "C" {
 }
 
 impl MachTicks {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut info = Timebase { numer: 1, denom: 1 };
         // SAFETY: fills a local struct.
         unsafe { mach_timebase_info(&mut info) };
@@ -208,7 +208,7 @@ impl MachTicks {
         }
     }
 
-    fn of(&self, duration: Duration) -> u64 {
+    pub(crate) fn of(&self, duration: Duration) -> u64 {
         duration.as_nanos() as u64 * self.denom / self.numer
     }
 
