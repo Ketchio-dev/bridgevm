@@ -301,13 +301,14 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// access conflict detected", seen on the CI runner with the stop-wait strip): the cancel waits one turn.
     func teardown(whileSwiftUITearsDown: Bool = false) {
         releaseMouse(later: whileSwiftUITearsDown)
-        pointerCapture.cancel()
         giveBackInputSource()
         if whileSwiftUITearsDown {
+            DispatchQueue.main.async { [pointerCapture] in pointerCapture.cancel() }
             cancelModifierTap()
             cancelTextComposition()
             if isMain { DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() } }
         } else {
+            pointerCapture.cancel()
             cancelGuestInputTarget()
         }
         inputFocusMonitor.stop()
@@ -663,7 +664,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize, crop: crop)
         var presentation = HvfGuestCursorPresentation.decide(
             cursor: guestCursor.state, keyWindow: hasPointer(pointer), pointer: pointer, fit: fit, imageSize: guestSize,
-            paused: session?.pause.holdsInput == true)
+            paused: session?.pause.holdsInput == true, guestShows: session?.guestShowsPointer == true)
         // An app window is a Mac window: no second pointer stays behind in it.
         if crop != nil { presentation.sprite = nil }
         guestCursor.apply(presentation, fit: fit, in: layer)

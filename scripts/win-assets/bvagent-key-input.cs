@@ -140,6 +140,15 @@ namespace BridgeVM {
             return inserted;
         }
 
+        // For a host that knows of no held key: a VM suspended or saved mid-game keeps this list and Windows' keys down.
+        public static void ReleaseHeld() { ReleaseHeld(InsertEvents); }
+
+        public static void ReleaseHeld(Sender send) {
+            while (HeldActions.Count > 0) {
+                try { InsertKey("up:" + HeldActions[0], send); } catch (InvalidOperationException) { }
+            }
+        }
+
         [DllImport("user32.dll")]
         private static extern uint MapVirtualKeyW(uint code, uint type);
 

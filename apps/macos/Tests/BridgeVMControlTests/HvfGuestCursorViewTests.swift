@@ -119,6 +119,28 @@ final class HvfGuestCursorViewTests: XCTestCase {
         }
     }
 
+    /// Windows draws a pointer larger than the display's hardware pointer into the picture itself.
+    func testAPointerWindowsDrawsItselfHasNoMacPointerOnTop() throws {
+        try withView { view, session, cursorPath in
+            let pointer = center
+            view.hostPointer = { pointer }
+            view.refreshFrame(at: 1)
+            session.handle(.unknown("BVAGENT POINTER 1"))
+            XCTAssertFalse(shown.last === HvfGuestCursorPresenter.empty, "the display draws it")
+            try HvfGuestCursorFixture(serial: 1, visible: false, sequence: 4).write(to: cursorPath)
+            view.refreshFrame(at: 2)
+            XCTAssertTrue(shown.last === HvfGuestCursorPresenter.empty)
+            XCTAssertEqual(hides, 0)
+            session.handle(.unknown("BVAGENT POINTER 0"))
+            view.refreshFrame(at: 3)
+            XCTAssertTrue(shown.last === NSCursor.arrow)
+            XCTAssertEqual(hides, 1)
+            session.handle(.unknown("BVAGENT POINTER 1"))
+            session.guestBootChanged()
+            XCTAssertFalse(session.guestShowsPointer, "the next Windows says so itself")
+        }
+    }
+
     /// The second display's window, or an app window, under the pointer while another of the VM's is key.
     func testAWindowHoveredWhileAnotherIsKeyShowsOnePointer() throws {
         try withView { view, session, _ in

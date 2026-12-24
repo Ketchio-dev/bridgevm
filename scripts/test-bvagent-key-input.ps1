@@ -150,4 +150,11 @@ $find = [Func[char, int[]]]{ param($character) if ($places.ContainsKey([string]$
 $keyboard = [BridgeVM.BvUnicodeInput]::DescribeKeyboard($find)
 $expected = ' --/ /-& <-isobackslash >-shift+isobackslash @-ctrl+alt+q Z-Y \-ctrl+alt+minus ^d` `d+ y-z z-y |-ctrl+alt+isobackslash'
 if ($keyboard -cne $expected) { throw "keyboard description: $keyboard" }
+# A VM suspended mid-game resumes with a host that knows of no held key: its INPUTCAPS releases them.
+Assert-Held 'down:w' '87:0'; Assert-Held 'down:shift' '16:0'
+$sent.Clear()
+[BridgeVM.BvUnicodeInput]::ReleaseHeld($stub)
+if (($sent -join ' ') -cne '87:2 16:2') { throw "held keys left down for a new host: $sent" }
+[BridgeVM.BvUnicodeInput]::ReleaseHeld($stub)
+if ($sent.Count -ne 2) { throw 'released twice' }
 Write-Output 'Guest key chord contracts: PASS (no native input injected)'
