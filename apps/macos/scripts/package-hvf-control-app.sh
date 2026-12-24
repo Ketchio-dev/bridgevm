@@ -60,7 +60,6 @@ bridgevm_cli_bin="$(python3 "$MACOS_DIR/scripts/cargo-built-artifact.py" --root 
 install -d \
   "$stage_app/Contents/MacOS" \
   "$stage_app/Contents/Resources/scripts/win-assets" \
-  "$stage_app/Contents/Resources/scripts/win-tests" \
   "$stage_app/Contents/Resources/firmware" \
   "$stage_app/Contents/Resources/licenses" \
   "$stage_app/Contents/Resources/target/release/examples" \
@@ -101,37 +100,22 @@ printf '%s\n' \
   'bytes=3145728' \
   "sha256=$SECURE_FIRMWARE_SHA256" \
   > "$stage_app/Contents/Resources/firmware/manifest.txt"
-source "$MACOS_DIR/scripts/install-installed-boot-modules.sh"
-install_installed_boot_modules "$stage_app/Contents/Resources"
 for script in \
+  run-hvf-windows-installed-boot.sh hvf-terminal-report.sh \
   build-hvf-windows-scripted-source.sh \
   stage-hvf-windows-guest-payload.sh \
   build-guest-tools-volume.sh \
   hvf-disk-image-utils.sh \
-  build-hvf-windows-driver-injector.sh \
-  check-hvf-windows-viogpu3d-package.sh \
-  run-hvf-windows-scripted-install.sh run-hvf-windows-scripted-install-policy.sh \
+  run-hvf-windows-scripted-install.sh \
   verify-hvf-windows-install-target.sh
 do
   install -m 755 "$ROOT/scripts/$script" "$stage_app/Contents/Resources/scripts/$script"
 done
 for asset in \
-  bv-ppsspp-title.json \
   winpeshl.ini \
   bvinstall.cmd \
   bvdiskpart.txt \
   unattend.xml \
-  winpeshl-inject.ini \
-  bvinject.cmd \
-  bvgpu-firstboot.cmd \
-  bvgpu-clean-driver-state.ps1 \
-  bvgpu-diagnostics-run.cmd \
-  bvgpu-diagnostics-service.c \
-  bvgpu-real-title-gate.ps1 \
-  bvgpu-title-gate.ps1 \
-  bvgpu-diagnostics.ps1 \
-  bvgpu-vulkan-probe.ps1 \
-  bvgpu-diagnostics-startup.cmd \
   bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1 bv-product-e2e-launch.ps1 bv-product-e2e-bitlocker-launch.ps1 bv-product-e2e-bitlocker.ps1 \
   bv-product-e2e.ps1 bv-product-e2e-tpm.ps1 bv-product-e2e-tpm.cs \
   windows-guest-payload-v1.example.tsv \
@@ -139,10 +123,6 @@ for asset in \
 do
   install -m 644 "$ROOT/scripts/win-assets/$asset" \
     "$stage_app/Contents/Resources/scripts/win-assets/$asset"
-done
-for source in bridgevm-vulkan-draw-smoke.c bridgevm-vulkan-draw-shaders.h; do
-  install -m 644 "$ROOT/scripts/win-tests/$source" \
-    "$stage_app/Contents/Resources/scripts/win-tests/$source"
 done
 resource_bundle="$swift_bin_dir/BridgeVMApp_BridgeVMControl.bundle"
 [[ -d "$resource_bundle" ]] || {

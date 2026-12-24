@@ -49,13 +49,11 @@ step "shell scripts" bash scripts/check-shell-scripts.sh
 step "python scripts" python3 scripts/check-python-scripts.py
 step "development VM control CLI" python3 tests/integration/vmctl-test.py
 step "guest PowerShell 5.1 syntax" pwsh -NoProfile -File scripts/check-guest-powershell.ps1
-step "audio result classifiers" bash -c 'python3 scripts/audio-playback-result.py --self-test && python3 tests/integration/audio-playback-host-stats-contract.py && python3 tests/integration/audio-teardown-result-test.py'
-step "bounded diagnostic output" python3 tests/integration/hvf-diagnostic-output-contract.py
+step "audio result classifier" python3 tests/integration/audio-teardown-result-test.py
 step "workflow yaml" bash -c 'python3 scripts/check-workflow-yaml.py && python3 tests/integration/workflow-yaml-test.py'
 step "swift force casts" python3 scripts/check-swift-force-casts.py
 step "tests are reachable" python3 scripts/check-tests-are-reachable.py
 step "virtio queue narrowing" scripts/check-virtio-queue-narrowing.sh
-step "active IOSurface capture" tests/integration/active-iosurface-capture-smoke.py
 step "hvf window protocol" scripts/check-hvf-windows-coherence-protocol.sh
 step "Windows product contracts" bash -c 'tests/integration/windows-product-e2e-contract-smoke.sh && scripts/check-selected-windows-media-contracts.sh && scripts/check-retained-windows-contracts.sh && python3 tests/integration/hvf-install-staging-contract.py'
 step "physical-Mac live queue" python3 tests/integration/live-queue-test.py

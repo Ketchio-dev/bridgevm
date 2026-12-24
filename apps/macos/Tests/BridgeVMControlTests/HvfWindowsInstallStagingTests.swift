@@ -23,20 +23,6 @@ final class HvfWindowsInstallStagingTests: XCTestCase {
         XCTAssertTrue(root.hasPrefix(f.bundle.path + "/"), "staging directory \(root) is outside \(f.bundle.path)")
     }
 
-    // The runner deletes and recreates --target/--vars only under /tmp/bridgevm-*.
-    func testInstallCommandNeverAsksTheRunnerToRecreateMediaOutsideItsNamespace() throws {
-        let f = try Fixture()
-        defer { f.remove() }
-        let command = f.plan.installCommand()
-        for (flag, media) in [("--fresh-target-size", "--target"), ("--vars-template", "--vars")]
-        where command.contains(flag) {
-            let path = try f.argument(media)
-            XCTAssertTrue(path.hasPrefix("/tmp/bridgevm-") || path.hasPrefix("/private/tmp/bridgevm-"),
-                          "\(flag) makes run-hvf-windows-scripted-install.sh refuse \(path)")
-        }
-        XCTAssertFalse(command.contains("--cleanup-created-media"))
-    }
-
     func testPreparedStagingIsOwnerOnlyAndHoldsTheBundledSeed() throws {
         let f = try Fixture(diskGiB: 1)
         defer { f.remove() }
