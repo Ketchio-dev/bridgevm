@@ -4,6 +4,7 @@ use super::usb_descriptors::{
     HID_POINTER_REPORT_DESCRIPTOR, HID_REPORT_DESCRIPTOR, STRING0_DESCRIPTOR,
 };
 
+const USB_REQUEST_GET_STATUS: u8 = 0x00;
 const USB_REQUEST_CLEAR_FEATURE: u8 = 0x01;
 const USB_REQUEST_GET_DESCRIPTOR: u8 = 0x06;
 const USB_REQUEST_GET_CONFIGURATION: u8 = 0x08;
@@ -59,7 +60,22 @@ pub(super) fn data_in_for_setup_packet(
     if get_configuration {
         return Some(std::slice::from_ref(current_configuration));
     }
+    // GET_STATUS: bus-powered, no remote wakeup.
+    let get_status = packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_DEVICE
+        && packet.request == USB_REQUEST_GET_STATUS
+        && packet.value == 0
+        && packet.index == 0
+        && packet.length == 2;
+    if get_status {
+        return Some(&[0, 0]);
+    }
     descriptor_for_setup_packet(packet)
+}
+
+/// The string request Windows makes once per new device. Its first boot was
+/// 0.7-1.0 s slower with a stall than with no answer.
+pub(super) fn is_microsoft_os_string_request(packet: SetupPacket) -> bool {
+    packet.request == USB_REQUEST_GET_DESCRIPTOR && packet.value == 0x03ee
 }
 
 pub(super) fn is_supported_setup_packet(packet: SetupPacket, current_configuration: &u8) -> bool {

@@ -38,10 +38,18 @@ fn a_command_ring_continues_past_its_link_trb_in_the_next_cycle() {
     let mut guest = Guest::new();
     guest.write_trbs(CMD_RING, &[(0, 0, NO_OP), (TARGET, 0, LINK | (1 << 1))]);
     guest.mem.write_u32(TARGET + 12, NO_OP);
-    assert!(guest.ring(0, 0));
-    assert!(guest.ring(0, 0));
+    assert!(guest.ring(0, 0), "one doorbell runs every queued command");
     let commands: Vec<_> = guest.events(0).iter().map(|event| event.0).collect();
     assert_eq!(commands, [CMD_RING, TARGET]);
+}
+
+#[test]
+fn an_unknown_command_fails_without_blocking_the_next() {
+    let mut guest = Guest::new();
+    guest.write_trbs(CMD_RING, &[(0, 0, SLOT_1 | (21 << 10)), (0, 0, NO_OP)]);
+    assert!(guest.ring(0, 0));
+    let codes: Vec<_> = guest.events(0).iter().map(|event| event.1).collect();
+    assert_eq!(codes, [5, 1]);
 }
 
 #[test]

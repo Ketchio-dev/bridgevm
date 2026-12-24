@@ -41,7 +41,11 @@ const USB_CMD_OFFSET: u64 = XHCI_CAP_LENGTH as u64;
 const USB_STS_OFFSET: u64 = USB_CMD_OFFSET + 4;
 const USB_CMD_RS: u32 = 1 << 0;
 const USB_CMD_HCRST: u32 = 1 << 1;
+/// Save and Restore State: each starts an action and reads back as zero.
+const USB_CMD_CSS: u32 = 1 << 8;
+const USB_CMD_CRS: u32 = 1 << 9;
 const USB_STS_HCH: u32 = 1 << 0;
+const USB_STS_SRE: u32 = 1 << 10;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct XhciEventLifecycleStats {
@@ -65,6 +69,7 @@ pub struct XhciEventLifecycleStats {
 pub struct XhciController {
     msix: MsixTable,
     ports: [PortState; XHCI_PORT_COUNT],
+    /// As written: `USB_CMD_CRS` stays set until the next write (usb_status).
     usb_command: u32,
     dnctrl: u32,
     crcr: u64,

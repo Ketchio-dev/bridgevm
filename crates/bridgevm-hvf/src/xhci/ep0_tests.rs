@@ -105,14 +105,9 @@ fn unsupported_and_malformed_transfers_have_no_effect() {
     let data_in = (DATA, 1, DATA_IN);
     let data_out = (DATA, 1, DATA_OUT);
     let [device, device_data] = device_descriptor(18);
-    let transfers: [&[RawTrb]; 13] = [
-        &[setup(0x00, 9, 2, 0, 0), STATUS_TRB],
-        &[setup(0x00, 9, 1, 0, 1), STATUS_TRB],
+    let transfers: [&[RawTrb]; 7] = [
         &[setup(0x00, 9, 1, 0, 0)],
-        &[setup(0x21, 0x0b, 2, 0, 0), STATUS_TRB],
-        &[setup(0x21, 0x0b, 0, 0, 1), STATUS_TRB],
-        &[setup(0x02, 1, 0, 0x83, 0), STATUS_TRB],
-        &[setup(0x21, 0x55, 0, 1, 0), STATUS_TRB],
+        // Windows' first boot is faster without an answer to its 0xEE string request.
         &[setup(0x80, 6, 0x03ee, 0, 18), device_data, STATUS_TRB],
         &[setup(0x80, 8, 0, 0, 1), data_out, STATUS_TRB],
         &[setup(0x21, 9, 0x0200, 0, 1), data_in, STATUS_TRB],
@@ -128,6 +123,41 @@ fn unsupported_and_malformed_transfers_have_no_effect() {
         assert_eq!(guest.data(18), [0xaa; 18]);
         assert_eq!(guest.events(0), []);
         assert_eq!(guest.xhci.slot1_ep0_dequeue, EP0_RING);
+    }
+}
+
+/// `lsusb -v` asks for a device qualifier and a debug descriptor; each unanswered request held the
+/// control endpoint until the guest's five-second timeout.
+#[test]
+fn a_request_the_device_lacks_stalls_and_the_endpoint_recovers() {
+    const RESET_ENDPOINT: u32 = (1 << 24) | (1 << 16) | (14 << 10);
+    const SET_TR_DEQUEUE: u32 = (1 << 24) | (1 << 16) | (16 << 10);
+    let data = (DATA, 10, DATA_IN);
+    for (transfer, residual) in [
+        (vec![setup(0x80, 6, 0x0600, 0, 10), data, STATUS_TRB], 10),
+        (vec![setup(0x21, 0x55, 0, 1, 0), STATUS_TRB], 0),
+        (vec![setup(0x00, 9, 2, 0, 0), STATUS_TRB], 0),
+        (vec![setup(0x02, 1, 0, 0x83, 0), STATUS_TRB], 0),
+    ] {
+        let mut guest = Guest::addressed();
+        guest.mem.write_bytes(DATA, &[0xaa; 18]);
+        assert!(guest.ep0(&transfer), "{transfer:x?}");
+        let stalled = EP0_RING + TRB_SIZE;
+        assert_eq!(guest.events(0), [(stalled, 6, residual, EP0_EVENT)]);
+        let state = |guest: &Guest| guest.mem.read_u32(OUTPUT_CONTEXT + 0x20) & 7;
+        assert_eq!(state(&guest), 2, "Halted");
+        assert!(!guest.ring(1, 1), "a halted endpoint runs nothing");
+        assert_eq!(guest.events(0), []);
+
+        assert_eq!(guest.command(0, RESET_ENDPOINT), 1);
+        assert_eq!(state(&guest), 3, "Stopped");
+        let next = EP0_RING + transfer.len() as u64 * TRB_SIZE;
+        assert_eq!(guest.command(next | 1, SET_TR_DEQUEUE), 1);
+        assert_eq!(guest.data(18), [0xaa; 18]);
+        let [device, device_data] = device_descriptor(18);
+        assert!(guest.ep0(&[device, device_data, STATUS_TRB]));
+        assert_eq!(guest.data(18), DEVICE_DESCRIPTOR);
+        assert_eq!(guest.command(0, RESET_ENDPOINT), 19, "not halted");
     }
 }
 
@@ -248,18 +278,18 @@ fn hid_requests_are_counted_by_interface() {
         assert!(guest.ep0(&[report, (DATA, 63, DATA_IN), STATUS_TRB]));
         assert!(guest.ep0(&[setup(0x21, 0x0b, 0, interface, 0), STATUS_TRB]));
         assert!(guest.ep0(&[setup(0x21, 0x0a, 0, interface, 0), STATUS_TRB]));
-        assert!(!guest.ep0(&[setup(0x21, 0x55, 0, interface, 0), STATUS_TRB]));
     }
-    // A request to the device is no interface's.
+    // One that is no interface's, and an interface's, which stalls.
     assert!(!guest.ep0(&[setup(0x80, 6, 0x03ee, 0, 0), STATUS_TRB]));
+    assert!(guest.ep0(&[setup(0x21, 0x55, 0, 1, 0), STATUS_TRB]));
     let stats = guest.xhci.hid_semantic_stats();
-    assert_eq!(stats.total_setup_packets, 13);
+    assert_eq!(stats.total_setup_packets, 11);
     assert_eq!(stats.hid_report_descriptor_gets_by_interface, [1, 2]);
     assert_eq!(stats.hid_set_protocol_boot_by_interface, [1, 2]);
     assert_eq!(stats.hid_set_idle_by_interface, [1, 2]);
-    assert_eq!(stats.unsupported_setup_packets, 4);
-    assert_eq!(stats.unsupported_setup_packets_by_interface, [1, 2]);
-    assert_eq!(stats.last_unsupported_setup_value, 0x03ee);
+    assert_eq!(stats.unsupported_setup_packets, 2);
+    assert_eq!(stats.unsupported_setup_packets_by_interface, [0, 1]);
+    assert_eq!(stats.last_unsupported_setup_request, 0x55);
 }
 
 /// Records the control endpoint's state each time an event becomes visible on interrupter 1.
