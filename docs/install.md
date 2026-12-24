@@ -383,8 +383,9 @@ as its own Mac window, without the Windows desktop.
   **Window › Center**, **Fill** or **Move & Resize**. ⌘M minimizes a window, and
   **File › Close** closes it in Windows too. ⌘\` and the **Window** menu switch
   between them.
-- All of them share one Mac display. Take a window to another display and BridgeVM
-  offers to move them all there.
+- All of them share one Mac display, or two with [Second display](#second-display)
+  on. Without it, take a window to another display and BridgeVM offers to move
+  them all there.
 - Click the BridgeVM icon in the Dock for the Windows Start menu; its Dock menu
   lists your Windows apps.
 - The Windows taskbar is hidden until you leave App Windows. **Virtual Machine ›
@@ -400,6 +401,23 @@ hidden and Windows gets the mouse's movement. ⌃⌘M, or another window in fron
 gives it back. Keys are held by their place on the keyboard, so W, A, S and D work
 with any Mac input source. It needs current Guest Tools and isn't available for
 Linux.
+
+### Second display
+
+This is experimental and off by default. With the display driver installed, shut
+Windows down and turn on **Second display** in the VM's **Settings** under
+**Display**. When Windows starts it has a second monitor in a window of its own:
+on the Mac's other screen when there is one, else beside the VM window. Resizing
+either window changes that display's resolution, and a Windows window can be
+dragged from one display to the other. Closing the window leaves the display on;
+**Virtual Machine › Show Second Display** opens it again.
+
+Windows can show its sign-in screen on either display. Until you sign in, the
+keyboard works in both windows, but the mouse doesn't work in the second one.
+Files dropped on the second display go to the Windows desktop. In App Windows,
+each window shows on the Mac display that has its Windows display; with one Mac
+display, the windows of both show there. 3D graphics aren't available while the
+setting is on.
 
 ## Updating, rolling back, uninstalling
 

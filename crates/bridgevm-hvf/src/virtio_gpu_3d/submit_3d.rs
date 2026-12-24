@@ -20,7 +20,6 @@ impl VirtioGpu3d {
                 wake.submitted();
             }
         }
-        self.submits = self.submits.saturating_add(1);
         Ok(())
     }
 
@@ -52,7 +51,6 @@ impl VirtioGpu3d {
         if let Some(copy) = self.plan_local_copy(cmdbuf) {
             self.queued_copy = Some(copy?);
             self.local_copy_submits = self.local_copy_submits.saturating_add(1);
-            self.submits = self.submits.saturating_add(1);
             return Ok(());
         }
         if !self.live_contexts.contains_key(&hdr.ctx_id) {

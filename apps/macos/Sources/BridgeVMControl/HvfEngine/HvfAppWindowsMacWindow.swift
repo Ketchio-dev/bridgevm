@@ -135,7 +135,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             : HvfAppBorderlessWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         // Always a crop: a view without one would ask the guest to take its size.
         let crop = guest.minimized ? CGRect(x: 0, y: 0, width: 800, height: 600) : crop
-        let view = session.map { FBLayerView(session: $0, crop: crop) }
+        let view = session.map { FBLayerView(session: $0, crop: crop, display: guest.display) }
         view?.visibleFrame = guest.minimized ? nil : guest.guestFrame
         self.view = view
         shape = Self.shape(guest.guestFrame, in: crop)
@@ -215,6 +215,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         }
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
         window.miniwindowImage = nil // its own picture from now on
+        view?.show(display: guest.display)
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
         windowsFrame = frame

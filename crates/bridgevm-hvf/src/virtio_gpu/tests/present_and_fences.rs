@@ -519,7 +519,6 @@ fn host_vblank_pacing_parks_empty_context_zero_submits_and_retires_one_per_inter
         u16::from_le_bytes(mem.read(0x4000_3000 + 2, 2).try_into().unwrap()),
         1
     );
-    assert_eq!(dev.stats().vblank_paced_count, 1);
     assert_eq!(
         read_le_u32(&mem.read(0x4000_9000, 24), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
@@ -534,7 +533,6 @@ fn host_vblank_pacing_parks_empty_context_zero_submits_and_retires_one_per_inter
         u16::from_le_bytes(mem.read(0x4000_3000 + 2, 2).try_into().unwrap()),
         2
     );
-    assert_eq!(dev.stats().vblank_paced_count, 2);
     assert_eq!(dev.gpu.pending_vblank.len(), 1);
 
     dev.gpu.drain_host_vblank_at(&mut mem, late + interval);
@@ -542,7 +540,6 @@ fn host_vblank_pacing_parks_empty_context_zero_submits_and_retires_one_per_inter
         u16::from_le_bytes(mem.read(0x4000_3000 + 2, 2).try_into().unwrap()),
         3
     );
-    assert_eq!(dev.stats().vblank_paced_count, 3);
     assert!(dev.gpu.pending_vblank.is_empty());
 }
 

@@ -31,6 +31,8 @@ public struct GuestWindowRecord: Equatable, Identifiable {
   /// `resize=1`: an app window Windows lets the user resize (a sizing border), neither minimized nor maximized: the
   /// Mac may resize it too.
   public let isResizable: Bool
+  /// `d2=<x>,<y>,<w>,<h>`, on the first row: where Windows' second display is on its desktop, in the same pixels.
+  public let secondDisplay: CGRect?
 
   public init?(protocolLine: String) {
     let parts = protocolLine.split(separator: " ").map(String.init)
@@ -43,7 +45,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       let title = Self.text(parts[7]), !title.isEmpty
     else { return nil }
     var isMinimized = false, isForeground = false, isPopup = false, isTaskbar = false, isResizable = false
-    var exe: String?, owner: String?, outer: CGRect?
+    var exe: String?, owner: String?, outer: CGRect?, secondDisplay: CGRect?
     for token in parts.dropFirst(8) {
       let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
       guard pair.count == 2 else { continue }
@@ -55,6 +57,11 @@ public struct GuestWindowRecord: Equatable, Identifiable {
       case "pop": isPopup = pair[1] == "1"
       case "bar": isTaskbar = pair[1] == "1"
       case "resize": isResizable = pair[1] == "1"
+      case "d2":
+        let place = pair[1].split(separator: ",", omittingEmptySubsequences: false).compactMap { Int($0) }
+        if place.count == 4, HvfGuestWindowValidation.bounds(x: place[0], y: place[1], width: place[2], height: place[3]) {
+          secondDisplay = CGRect(x: place[0], y: place[1], width: place[2], height: place[3])
+        }
       case "outer":
         outer = HvfGuestWindowValidation.outer(
           Substring(pair[1]), around: CGRect(x: x, y: y, width: width, height: height))
@@ -76,6 +83,7 @@ public struct GuestWindowRecord: Equatable, Identifiable {
     self.isTaskbar = isTaskbar
     self.outer = outer
     self.isResizable = isResizable
+    self.secondDisplay = secondDisplay
   }
 
   /// Foundation drops a leading byte-order mark as it decodes: a title of only U+FEFF came out empty, failing the whole

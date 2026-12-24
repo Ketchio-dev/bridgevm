@@ -32,11 +32,7 @@ impl VirtioGpu3d {
         } else {
             backend.poll_fences();
         }
-        let start = out.len();
         backend.drain_completed_fences_into(out);
-        self.fences_completed = self
-            .fences_completed
-            .saturating_add((out.len() - start) as u64);
     }
 
     pub fn create_fence(&mut self, fence: CompletedFence) -> bool {

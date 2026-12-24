@@ -22,6 +22,20 @@ final class FBLayerView: HvfFramebufferTextInput {
     private(set) weak var session: HvfEngineSession?
     /// The session's frames, shared with its other display views (HvfFramebufferFrameSource.swift).
     private(set) var frameSource: HvfFramebufferFrameSource
+    /// Which of Windows' displays this view shows.
+    private(set) var display: HvfGuestDisplay
+    /// An app window Windows moved to its other display.
+    func show(display next: HvfGuestDisplay) {
+        guard next != display, let session else { return }
+        frameSource.unsubscribe(self)
+        display = next
+        frameSource = next == .first ? session.frameSource : session.secondDisplay.frameSource
+        pointerMoves.reset()
+        guestCursor.reset()
+        frameSource.subscribe(self)
+    }
+    /// The VM window's view: the session's input goes with it. An app window's or the second display's only joins it.
+    private var isMain: Bool { crop == nil && display == .first }
     /// The part of the guest image this view shows, in guest pixels: an app window's crop. nil shows the whole
     /// image, as the VM window does; only such a view asks the guest for its size.
     var crop: CGRect? {
@@ -47,7 +61,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     private var guestSize: CGSize = .zero {
         didSet {
             if guestSize != oldValue { describeShownSize() }
-            if hasGuestSize, let session, !session.displayShowedFrame { session.displayShowedFrame = true }
+            if hasGuestSize, display == .first, let session, !session.displayShowedFrame { session.displayShowedFrame = true }
         }
     }
     /// VoiceOver's value: the size of what the view shows once Windows shows a picture, the guest image or an app
@@ -74,18 +88,29 @@ final class FBLayerView: HvfFramebufferTextInput {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     /// An app window's first click reaches Windows too, as a click on a Mac app's inactive window does.
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { crop != nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { crop != nil || session?.config.usesSecondDisplay == true }
     override var keepsWindowCycling: Bool { crop != nil }
     private var pointerPresses = 0
     private var lastPress = CGPoint.zero
     // A drag out of Windows (HvfDragOut.swift): asked once per press, with the press's latest event.
     var dragOutTried = false
     var dragOutEvent: NSEvent?
+    /// Whose display a drag is over (HvfSecondDisplay.otherDisplay).
+    private weak var dragView: FBLayerView?
+    /// Where a drag from an app window is while Windows has two displays (HvfAppWindowsController.pointer).
+    private var dragPlace: AppWindowPointer?
+    private typealias AppWindowPointer = (display: HvfGuestDisplay, pixel: CGPoint, size: CGSize)
+    private func appWindowPointer(_ event: NSEvent) -> AppWindowPointer? {
+        guard crop != nil, pointerCapture.isArmed(button: event.buttonNumber), let window else { return nil }
+        return session?.appWindows?.pointer(at: window.convertPoint(toScreen: event.locationInWindow), from: display)
+    }
     var draggedOut: HvfDragOutOffer?
     var mouseButtonHeld: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
     /// HvfMouseCapture.hold; tests replace it so they never touch the Mac's pointer.
     var holdMacPointer: (CGPoint?) -> Void = { HvfMouseCapture.hold(at: $0) }
     func releaseForDragOut() { pointerCapture.cancel() }
+    /// The window at a point of the screen (HvfSecondDisplay.otherDisplay); tests set it.
+    var windowNumberAt: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
 
     func updateSession(_ next: HvfEngineSession) {
         synchronizeTextInputTarget()
@@ -96,7 +121,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         }
         teardown()
         session = next
-        frameSource = next.frameSource
+        frameSource = display == .first ? next.frameSource : next.secondDisplay.frameSource
         frameSource.subscribe(self)
         inputFocusMonitor.watch(window: window) { [weak self] in self?.windowResignedKey() }
         if window != nil { startDisplayLink() }
@@ -104,9 +129,10 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     /// An app window's view passes its `crop`; the VM window's passes none.
-    init(session: HvfEngineSession, crop: CGRect? = nil) {
+    init(session: HvfEngineSession, crop: CGRect? = nil, display: HvfGuestDisplay = .first) {
         self.session = session
-        self.frameSource = session.frameSource
+        self.display = display
+        self.frameSource = display == .first ? session.frameSource : session.secondDisplay.frameSource
         self.crop = crop
         super.init(frame: .zero)
 
@@ -163,6 +189,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// shown, so only a view on screen reports.
     private func reportDisplaySize(settled: Bool) {
         guard crop == nil, let session, let window, window.isVisible else { return }
+        if display == .second { return session.secondDisplay.viewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled) }
         session.displayViewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled)
     }
 
@@ -234,9 +261,12 @@ final class FBLayerView: HvfFramebufferTextInput {
             removeTrackingArea(pointerTrackingArea)
         }
 
+        // With two displays the pointer hovers over the one whose window is not key too.
+        let active: NSTrackingArea.Options = crop != nil ? .activeAlways
+            : session?.config.usesSecondDisplay == true ? .activeInActiveApp : .activeInKeyWindow
         let trackingArea = NSTrackingArea(
             rect: bounds,
-            options: [.mouseMoved, .mouseEnteredAndExited, crop == nil ? .activeInKeyWindow : .activeAlways, .inVisibleRect],
+            options: [.mouseMoved, .mouseEnteredAndExited, active, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -275,7 +305,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         if whileSwiftUITearsDown {
             cancelModifierTap()
             cancelTextComposition()
-            if crop == nil { DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() } }
+            if isMain { DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() } }
         } else {
             cancelGuestInputTarget()
         }
@@ -318,9 +348,17 @@ final class FBLayerView: HvfFramebufferTextInput {
         if looked(event) { return }
         updateGuestCursor(pointer: point(event))
         guard hasGuestSize else { return }
-        let location = whileHeld(point(event), button: event.buttonNumber)
-        pointerMoves.offer(location)
-        if let release = pointerRelease(at: location, button: event.buttonNumber) {
+        if let place = appWindowPointer(event) {
+            dragPlace = place
+            pointerMoves.offer(place.pixel)
+            pointerCapture.updateRelease(release(at: place, button: event.buttonNumber), button: event.buttonNumber)
+            return dragOutIfOutside(event)
+        }
+        let (view, location) = held(event, button: event.buttonNumber)
+        if view !== dragView { dragView?.pointerMoves.reset() } // no older move on the display it left
+        dragView = view
+        view.pointerMoves.offer(location)
+        if let release = view.pointerRelease(at: location, button: event.buttonNumber) {
             pointerCapture.updateRelease(release, button: event.buttonNumber)
         }
         dragOutIfOutside(event)
@@ -354,7 +392,7 @@ final class FBLayerView: HvfFramebufferTextInput {
             location: location,
             viewSize: bounds.size,
             imageSize: guestSize,
-            crop: crop,
+            crop: crop, display: display,
             modifiers: guestModifiers(event)
         )
         notePress(outcome)
@@ -382,8 +420,12 @@ final class FBLayerView: HvfFramebufferTextInput {
         pointerMoves.reset()
         // Nothing armed: its press was refused or never sent, or a focus loss already released it.
         guard pointerCapture.isArmed(button: button) else { return }
-        let location = whileHeld(point(event), button: button)
-        if let release = pointerRelease(at: location, modifiers: guestModifiers(event), button: button) {
+        if let place = appWindowPointer(event) {
+            pointerCapture.disarm(button: button)
+            return release(at: place, modifiers: guestModifiers(event), button: button)()
+        }
+        let (view, location) = held(event, button: button)
+        if let release = view.pointerRelease(at: location, modifiers: guestModifiers(event), button: button) {
             pointerCapture.disarm(button: button)
             release()
         } else {
@@ -405,7 +447,7 @@ final class FBLayerView: HvfFramebufferTextInput {
             location: point(event),
             viewSize: bounds.size,
             imageSize: guestSize,
-            crop: crop,
+            crop: crop, display: display,
             modifiers: guestModifiers(event)
         )
         armRelease(after: outcome, at: point(event), button: 1)
@@ -426,9 +468,9 @@ final class FBLayerView: HvfFramebufferTextInput {
         let button = event.buttonNumber, location = point(event), modifiers = guestModifiers(event)
         let outcome = button == 2
             ? session.sendPointerMiddlePress(location: location, viewSize: bounds.size, imageSize: guestSize,
-                                             crop: crop, modifiers: modifiers)
+                                             crop: crop, display: display, modifiers: modifiers)
             : session.sendPointerXPress(button: button, location: location, viewSize: bounds.size,
-                                        imageSize: guestSize, crop: crop, modifiers: modifiers)
+                                        imageSize: guestSize, crop: crop, display: display, modifiers: modifiers)
         armRelease(after: outcome, at: location, button: button)
     }
 
@@ -467,7 +509,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         if event.momentumPhase.isEmpty { scrollModifiers = guestModifiers(event) }
         guard let session, hasGuestSize,
               session.sendPointerScroll(HvfScrollAccumulator.Delta(event), location: point(event),
-                                        viewSize: bounds.size, imageSize: guestSize, crop: crop,
+                                        viewSize: bounds.size, imageSize: guestSize, crop: crop, display: display,
                                         modifiers: scrollModifiers) else { return }
         // The scroll moved the guest pointer to its own position; an older coalesced move must not follow.
         pointerMoves.reset()
@@ -492,7 +534,8 @@ final class FBLayerView: HvfFramebufferTextInput {
         showDropTarget(false)
         let at = HvfDisplayCoordinates.guestPixel(location: convert(sender.draggingLocation, from: nil),
                                                   viewSize: bounds.size, imageSize: guestSize, crop: crop)
-        return acceptFileDrop(from: sender.draggingPasteboard, at: at)
+        // The agent drops at a place on the first display; from the second one, files go to the Windows desktop.
+        return acceptFileDrop(from: sender.draggingPasteboard, at: display == .first ? at : nil)
     }
 
     /// A drop was handed to the session (its notice shows the copy): App Windows shows that notice in this view's window.
@@ -554,10 +597,12 @@ final class FBLayerView: HvfFramebufferTextInput {
     override func sendGuestText(_ text: String) -> Bool { session?.sendDisplayInput(.text(text)) ?? false }
     /// The agent's caret is in guest pixels; it is mapped as the frame is shown when the answer comes.
     override func askGuestCaret(_ found: @escaping (NSRect?) -> Void) -> Bool {
-        session?.requestGuestCaret { [weak self] caret in
+        // The caret comes in the pixels of Windows' whole desktop.
+        guard let origin = display == .first ? .zero : session?.secondDisplay.place?.origin else { return false }
+        return session?.requestGuestCaret { [weak self] caret in
             guard let self else { return }
             found(caret.flatMap {
-                HvfGuestCaret.viewRect($0, viewSize: self.bounds.size, imageSize: self.guestSize, crop: self.crop)
+                HvfGuestCaret.viewRect($0.offsetBy(dx: -origin.x, dy: -origin.y), viewSize: self.bounds.size, imageSize: self.guestSize, crop: self.crop)
             })
         } ?? false
     }
@@ -584,7 +629,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         cancelModifierTap()
         cancelTextComposition()
         releaseMouse()
-        if crop == nil { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
+        if isMain { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
     }
 
     /// Window resign and first-responder loss: the tap is dropped, the syllable being composed is sent, a held button
@@ -629,16 +674,33 @@ final class FBLayerView: HvfFramebufferTextInput {
         return fit.clamped(location)
     }
 
+    /// Where a drag is: on the VM's other display when the pointer is over its window, else here (`whileHeld`).
+    private func held(_ event: NSEvent, button: Int) -> (view: FBLayerView, location: CGPoint) {
+        if pointerCapture.isArmed(button: button), let other = otherDisplay(at: event), other.view.hasGuestSize {
+            return (other.view, other.place)
+        }
+        return (self, whileHeld(point(event), button: button))
+    }
+
     /// `modifiers` are those held at the button's release; a release from focus loss or a drag's update has none.
     private func pointerRelease(at location: CGPoint, modifiers: String = "", button: Int = 0) -> (() -> Void)? {
-        let viewSize = bounds.size, imageSize = guestSize, crop = crop
+        let viewSize = bounds.size, imageSize = guestSize, crop = crop, display = display
         guard let session, HvfDisplayCoordinates.absolutePointer(
             location: location, viewSize: viewSize, imageSize: imageSize, crop: crop
         ) != nil else { return nil }
         return { [weak self, weak session] in
             self?.pointerMoves.reset()
-            session?.sendPointerRelease(location: location, viewSize: viewSize, imageSize: imageSize, crop: crop,
+            session?.sendPointerRelease(location: location, viewSize: viewSize, imageSize: imageSize, crop: crop, display: display,
                                         modifiers: modifiers, button: button)
+        }
+    }
+
+    private func release(at place: AppWindowPointer, modifiers: String = "", button: Int) -> () -> Void {
+        { [weak self, weak session] in
+            self?.pointerMoves.reset()
+            self?.dragPlace = nil
+            session?.sendPointerRelease(location: place.pixel, viewSize: place.size, imageSize: place.size,
+                                        display: place.display, modifiers: modifiers, button: button)
         }
     }
 
@@ -653,7 +715,11 @@ final class FBLayerView: HvfFramebufferTextInput {
     private func flushPendingPointerMove() {
         if session?.mouseCaptured == true { pointerMoves.reset(); if crop == nil { session?.flushMouseLook() } }
         guard let location = pointerMoves.take(), let session, hasGuestSize else { return }
-        session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize, crop: crop)
+        if let place = dragPlace {
+            session.sendPointerMove(location: place.pixel, viewSize: place.size, imageSize: place.size, display: place.display)
+            return
+        }
+        session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize, crop: crop, display: display)
     }
 
     func discardPointerInput() {
@@ -701,7 +767,7 @@ extension FBLayerView {
         pointerMoves.reset()
         if covered, drivesFrames {
             frameSource.resetFrameRequests()
-            session?.appPacing.displayWasCovered()
+            if display == .first { session?.appPacing.displayWasCovered() }
         }
         link.isPaused = covered
         // A hidden window reports no size (reportDisplaySize), so a screen-scale change while it was

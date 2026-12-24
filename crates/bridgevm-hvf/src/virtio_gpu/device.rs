@@ -17,26 +17,17 @@ use crate::virtio_gpu_3d::{VirtioGpu3dStats, VIRTIO_GPU_CMD_RESOURCE_CREATE_3D};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VirtioGpuQueueStats {
     pub size: u16,
-    pub ready: bool,
-    pub desc: u64,
-    pub driver: u64,
-    pub device: u64,
-    pub msix_vector: u16,
-    pub notify_off: u16,
     pub last_avail_idx: u16,
     pub pending_msix: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VirtioGpuStats {
-    pub status: u32,
     pub interrupt_status: u32,
-    pub driver_features: u64,
     pub resources: usize,
     pub scanout_active: bool,
     pub scanout_3d_flushes: u64,
     pub resource_create_3d_count: u64,
-    pub vblank_paced_count: u64,
     /// Cursor-queue commands, and times the guest's sprite went from shown to hidden.
     pub cursor_updates: u64,
     pub cursor_moves: u64,
@@ -54,15 +45,11 @@ impl VirtioGpu {
 
     pub fn stats(&self) -> VirtioGpuStats {
         let mut stats = VirtioGpuStats {
-            status: self.pci.status,
             interrupt_status: self.pci.interrupt_status,
-            driver_features: u64::from(self.pci.driver_features[0])
-                | (u64::from(self.pci.driver_features[1]) << 32),
             resources: self.resources.len(),
             scanout_active: self.scanout_resource.is_some() || self.blob_scanout.is_some(),
             scanout_3d_flushes: self.scanout_3d_flush_count,
             resource_create_3d_count: self.resource_create_3d_count,
-            vblank_paced_count: self.vblank_paced_count,
             cursor_updates: self.cursor.updates,
             cursor_moves: self.cursor.moves,
             cursor_hides: self.cursor.hides,
@@ -72,12 +59,6 @@ impl VirtioGpu {
         for (out, queue) in stats.queues.iter_mut().zip(self.pci.queues) {
             *out = VirtioGpuQueueStats {
                 size: queue.size,
-                ready: queue.ready,
-                desc: queue.desc,
-                driver: queue.driver,
-                device: queue.device,
-                msix_vector: queue.msix_vector,
-                notify_off: queue.notify_off,
                 last_avail_idx: queue.last_avail_idx,
                 pending_msix: queue.pending_msix,
             };
@@ -138,7 +119,6 @@ pub struct VirtioGpu {
     pub(crate) trace_fence_deliver_count: u64,
     pub(crate) vblank_interval: Duration,
     pub(crate) last_vblank: Option<Instant>,
-    pub(crate) vblank_paced_count: u64,
     pub(crate) vblank_wake: Option<Arc<VblankWakeState>>,
     pub(crate) scanout_readback_interval: Duration,
     pub(crate) last_3d_scanout_readback: Option<Instant>,
@@ -230,7 +210,6 @@ impl VirtioGpu {
             trace_fence_deliver_count: 0,
             vblank_interval: Duration::ZERO,
             last_vblank: None,
-            vblank_paced_count: 0,
             vblank_wake: None,
             scanout_readback_interval: Duration::ZERO,
             last_3d_scanout_readback: None,
@@ -324,7 +303,6 @@ impl VirtioGpu {
         self.scanout_readback_scratch.clear();
         self.trace_fields_scratch.clear();
         self.last_vblank = None;
-        self.vblank_paced_count = 0;
         self.publish_vblank_wake();
         self.last_3d_scanout_readback = None;
         self.scanout_3d_flush_count = 0;
