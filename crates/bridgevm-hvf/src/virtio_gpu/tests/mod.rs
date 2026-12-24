@@ -15,6 +15,7 @@ mod edid_modes;
 mod fence_fifo;
 mod helpers;
 mod hostmem;
+mod page_flip;
 mod parked_chains;
 mod present_and_fences;
 mod queue_pending;
