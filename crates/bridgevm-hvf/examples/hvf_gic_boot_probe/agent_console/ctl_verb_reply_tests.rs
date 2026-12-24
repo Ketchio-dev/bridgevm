@@ -45,30 +45,30 @@ const ID: &str = "12345678-1234-1234-1234-123456789abc";
 
 #[test]
 fn controls_keeps_the_host_label_and_is_not_completed_by_a_stray_pong() {
-    let args = format!("{ID} 9223372036854775807 4294967295");
-    let label = format!("PING BVCONTROLS1 {args}");
+    let args = format!("{ID} press 9223372036854775807 4294967295 button T0s= -");
+    let label = format!("PING BVCONTROLS2 {args}");
     let mut h = service_harness_with_ctl("controls", format!("{label}\r\nPING\n").as_bytes());
     let now = Instant::now();
-    assert_eq!(send_next(&mut h, now), format!("BUTTONS1 {args}\n"));
+    assert_eq!(send_next(&mut h, now), format!("CONTROLS {args}\n"));
     h.handle_service_reply("PONG", None, None, now);
     assert!(matches!(&h.in_flight, Some((ServiceReq::Ctl(c), _)) if c == &label));
-    let reply = format!("OUT 0 {}", base64_encode(format!("BVCONTROLS1 {args} 0 0 40 20 0").as_bytes()));
+    let reply = format!("OUT 0 {}", base64_encode(b"SENT invoke\nDONE"));
     h.handle_service_reply(&reply, None, None, now);
     assert_eq!(send_next(&mut h, now), "PING\n");
 }
 
 #[test]
 fn controls_failures_release_the_slot_without_fallback_or_replay() {
-    let ctl = format!("PING BVCONTROLS1 {ID} 1 2\nPING localhost\n");
+    let ctl = format!("PING BVCONTROLS2 {ID} list 1 2\nPING localhost\n");
     for terminal in [
-        format!("OUT 255 {}", base64_encode(b"unknown token: BUTTONS1")),
-        format!("OUT 1 {}", base64_encode(b"BVCONTROLS1 unavailable")),
+        format!("OUT 255 {}", base64_encode(b"unknown token: CONTROLS")),
+        format!("OUT 1 {}", base64_encode(b"ERR unavailable")),
         "OUT 0 !!!!".into(),
         "READY new-agent".into(),
     ] {
         let mut h = service_harness_with_ctl("controls-failure", ctl.as_bytes());
         let now = Instant::now();
-        assert_eq!(send_next(&mut h, now), format!("BUTTONS1 {ID} 1 2\n"));
+        assert_eq!(send_next(&mut h, now), format!("CONTROLS {ID} list 1 2\n"));
         for beat in 1..=3 {
             let at = now + SERVICE_OVERDUE_INTERVAL * beat;
             h.service_pump_with_sender(at, &mut |_| panic!("replay"));

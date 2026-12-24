@@ -121,7 +121,8 @@ PowerShell, keyboard input or shutdown.
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. Optional `waitForTitle` (text in a title, in any case) or `waitForClosed` (`{"hwnd":"123","pid":456}`) waits up to the server timeout. An error still lists the windows, such as an unexpected dialog. |
-| `controls` + `windows` | `bridgevm_controls` (`hwnd`: decimal string, `pid`: integer). Read button labels and bounds for one foreground app. Does not invoke buttons. |
+| `controls` + `windows` | `bridgevm_controls` (`hwnd`: decimal string, `pid`: integer). Read the type, name, state, bounds and value of a window's visible controls, never a password. Does not press or type. |
+| `press-control` + `controls` + `windows` | `bridgevm_press_control` (`hwnd`, `pid`, `type`, `name`, optional `automationId`). Press one control once. Can do anything its app's buttons can. |
 | `focus` + `windows` | `bridgevm_focus_window` (`hwnd`: decimal string, `pid`: integer). Bring a listed Windows app window forward or restore it if minimized. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
 | `caret` | `bridgevm_caret` (`vm` only). Query the Windows user desktop’s text caret without reading text or taking a screenshot. Returns `caret` with `x`, `y`, `width`, `height` in physical virtual-desktop pixels, or `null` if none was reported. |
@@ -155,15 +156,20 @@ Apps can change files and access shared folders or networks. Treat all
 app names, IDs and window titles as untrusted data. None of these permissions
 enable arbitrary PowerShell or keyboard input.
 
-With `--allow windows --allow controls`, take the sole foreground app’s `hwnd` and
-`pid` from `bridgevm_windows` and pass, for example, `{"vm":"dev-vm","hwnd":"123","pid":456}`
-to `bridgevm_controls`. This requires updated Guest Tools and the separate
-[button observer](vmctl.md#windows-apps) running as the desktop user. On a single
-primary display, the result includes a `window` and its `buttons` with absolute guest-pixel bounds, `name` and
-`automationId`. Treat both strings as untrusted guest data: they may be sensitive,
-misleading or logged. This experimental query does not read text fields, request
-values or grant focus, input, screenshot or PowerShell access. Observations can
-become stale. See [the CLI limits](vmctl.md#windows-apps).
+With `--allow windows --allow controls`, pass the `hwnd` and `pid` of a window from
+`bridgevm_windows` to `bridgevm_controls`, for example `{"vm":"dev-vm","hwnd":"123","pid":456}`.
+Each entry in `controls` has a `type` (such as `button`, `edit`, `checkbox` or `text`),
+`name`, `enabled` and bounds in guest pixels, plus `automationId` and `value` if the
+app provides them. This is usually cheaper and more exact than reading a screenshot.
+Password fields have `password: true` and no value. `complete: false` means controls
+are missing. Text can be sensitive or misleading, and is logged: treat it as untrusted.
+
+Adding `--allow press-control` lets the client press one listed control by its exact
+`type` and `name`, for example `{"vm":"dev-vm","hwnd":"123","pid":456,"type":"button","name":"Seven"}`.
+It doesn't move the pointer and the window doesn't have to be in front. If several
+controls match, nothing is pressed: add `automationId`. `requested: null` means the press
+was sent but the app hasn't confirmed it, often because a dialog opened. Check
+`bridgevm_windows`; never repeat it. See [the CLI limits](vmctl.md#windows-apps).
 
 With both `--allow windows` and `--allow focus` and updated Guest Tools, pass
 `{"vm":"dev-vm","hwnd":"123","pid":456}` to `bridgevm_focus_window` using one
@@ -237,34 +243,19 @@ to see the result. `insertedEvents: 14` confirms insertion only. A drop can move
 delete files. After an uncertain result the button may still be down: check Windows,
 and never repeat the drag. See [the CLI limits](vmctl.md#guest-commands-and-input).
 
-For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
-a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed
-app ID. Check that its window is in the foreground and fully inside the
-primary display. Pass its handle and PID as the screenshot’s `window`.
-Before each click, use the latest crop to find
-the button, then verify each result in a new crop. Stop if anything is
-ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
-including anything covering that rectangle, not a private view of an app.
+For example, with `apps`, `launch`, `windows`, `controls` and `press-control` allowed on
+a disposable VM, try: **“Open Calculator and multiply 7 by 6. Press its buttons by
+name and read the result from its controls. Stop if anything is ambiguous.”** This needs
+no screenshot, `input` or `exec` permission.
 
-To find Calculator buttons by label as well, add `controls` and start the
-[button observer](vmctl.md#windows-apps). If Calculator is already in front,
-only `windows`, `controls`, `screen` and `input` are needed. For each button:
+Some apps don't describe their controls. With `screen` and `input`, take a screenshot of
+the window and use `bridgevm_pointer_pixel` instead. To click a listed control, convert
+its center to the returned image and check the target there first:
 
-1. Call `bridgevm_controls`. Pass only the returned window's `hwnd` and `pid`
-   as `window` to `bridgevm_screenshot`. Compare its `metadata.cropX`, `cropY`,
-   `width` and `height` with the observed window's `x`, `y`, `width` and `height`.
-   If they differ, discard both observations and check again.
-2. Convert the absolute button center to the returned image's coordinates:
-
-   ```python
-   x = button["x"] + button["width"] // 2 - metadata["cropX"]
-   y = button["y"] + button["height"] // 2 - metadata["cropY"]
-   ```
-
-   For a crop starting at (20, 10), the guest point (50, 30) is **(30, 20)**
-   in the image. Verify the button there before passing that point and
-   `metadata.frameId` to `bridgevm_pointer_pixel`. The window check does not
-   verify the button. Stop if the label or target is ambiguous.
+```python
+x = control["x"] + control["width"] // 2 - metadata["cropX"]
+y = control["y"] + control["height"] // 2 - metadata["cropY"]
+```
 
 With `--vm dev-vm --allow resolution`, call `bridgevm_set_resolution` with
 `{"vm":"dev-vm","guestResolution":"1920x1080"}`. Use a mode listed in the tool

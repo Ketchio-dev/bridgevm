@@ -5,7 +5,7 @@ import XCTest
 @testable import BridgeVMControl
 
 /// A chord, a bare modifier tap or a click first commits the syllable being composed, as a Mac does:
-/// 감사합니다 then ⌘S saves 감사합니다, not 감사합니. Target changes and focus loss still discard it.
+/// 감사합니다 then ⌘S saves 감사합니다, not 감사합니. Focus loss commits it too; a target change discards it.
 @MainActor
 final class HvfCompositionCommitTests: XCTestCase {
     /// agent.ctl lines up to the end of negotiation; `deliver` acknowledges everything after them.
@@ -189,11 +189,21 @@ final class HvfCompositionCommitTests: XCTestCase {
         }
     }
 
-    func testTargetChangeAndFocusLossStillDiscard() throws {
+    /// ⌘Tab to another app, or a click in the VM window's toolbar, while 다 is still being composed.
+    func testFocusLossSendsTheComposedSyllableOnce() throws {
         try withOrderedDisplay { view, session, fixture in
-            type(view, committed: nil, composing: "다")
+            type(view, committed: "감사합니", composing: "다")
             view.windowResignedKey()
             XCTAssertFalse(view.hasMarkedText())
+            view.unmarkText()
+            type(view, committed: nil, composing: "한")
+            XCTAssertEqual(view.window?.makeFirstResponder(nil), true)
+            XCTAssertEqual(try deliver(fixture, session), ["TEXTINPUT 감사합니", "TEXTINPUT 다한"])
+        }
+    }
+
+    func testTargetChangeStillDiscards() throws {
+        try withOrderedDisplay { view, session, fixture in
             type(view, committed: nil, composing: "한")
             session.cancelOrderedInputTarget()
             view.refreshFrame(at: 1)

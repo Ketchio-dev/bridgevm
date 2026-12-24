@@ -96,8 +96,10 @@ def reply(command):
         return command, "BVSTARTAPP ok" if base64.b64decode(request).decode() == APP_ID else "BVSTARTAPP refused"
     if verb == "PING":
         name = base64.b64encode("칠 🙂".encode()).decode()
-        return command, (f"BVCONTROLS1 {' '.join(rest)} 20 10 800 600 2\n"
-                         f"| BUTTON 20 10 60 40 {name} bnVtN0J1dHRvbg==\n| BUTTON 760 570 60 40 - -")
+        if rest[1] == "press":
+            return command, "SENT invoke\n| DONE" if rest[5] == name else "ERR missing"
+        return command, (f"button 1 20 10 60 40 {name} bnVtN0J1dHRvbg== -\n| edit 1 20 60 200 24 - - password\n"
+                         f"| document 0 20 90 200 24 - - +{name}\n| END complete")
     if verb == "INPUTCAPS":
         return command, ""  # Older Guest Tools: one text receipt per scalar.
     return f"{verb} {request}", f"BVINPUT_INSERTED {request} 2"

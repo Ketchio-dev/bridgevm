@@ -56,13 +56,21 @@ final class HvfFramebufferScrollOrderingTests: XCTestCase {
         }
     }
 
+    /// macOS reports a slowly turned wheel's click as 0.1 line, so ten clicks moved Windows by one.
+    func testEachSlowWheelClickIsOneNotch() throws {
+        try withView(guestPixels: 200) { view, root in
+            for _ in 0..<3 { view.scrollWheel(with: ScrollEvent(deltaY: -0.1)) }
+            XCTAssertEqual(try Self.commands(root).filter { $0.hasPrefix("POINTER scroll:-1@") }.count, 3)
+        }
+    }
+
     func testWheelRemainderDoesNotCrossWindowFocus() throws {
         try withView(guestPixels: 200) { view, root in
-            view.scrollWheel(with: ScrollEvent(deltaY: 0.5))
+            view.scrollWheel(with: ScrollEvent(deltaY: 20, precise: true))
             view.windowResignedKey()
-            view.scrollWheel(with: ScrollEvent(deltaY: 0.5))
+            view.scrollWheel(with: ScrollEvent(deltaY: 20, precise: true))
             XCTAssertEqual(try Self.commands(root), [], "The old window's remainder must not scroll the new target")
-            view.scrollWheel(with: ScrollEvent(deltaY: 0.5))
+            view.scrollWheel(with: ScrollEvent(deltaY: 20, precise: true))
             XCTAssertEqual(try Self.commands(root).count, 1)
         }
     }

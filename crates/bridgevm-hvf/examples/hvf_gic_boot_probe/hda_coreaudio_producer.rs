@@ -1,113 +1,106 @@
-//! Producer-side PCM framing, fed by the CoreAudio sink's HdaPcmSink entry
-//! points. The callback never observes partial frames.
+//! The guest's half of playback: HDA DMA chunks become whole stereo frames in the
+//! ring. Called under the platform lock, so it only copies and raises flags.
 
-use super::hda_coreaudio_frames::{PcmFrames, Publication};
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::Arc;
+
+use super::hda_audio_queue::{BITS_PER_CHANNEL, CHANNELS, FRAME_BYTES, SAMPLE_RATE};
 use super::hda_coreaudio_stats::Shared;
-use super::{CoreAudioPcmSink, BITS_PER_CHANNEL, CHANNELS, RING_CAPACITY_BYTES, SAMPLE_RATE};
 use bridgevm_hvf::hda::HdaPcmSink;
-use std::sync::atomic::Ordering;
 
-#[derive(Default)]
 pub(super) struct PcmProducer {
-    frames: PcmFrames,
+    shared: Arc<Shared>,
+    /// The start of a frame that a DMA chunk split; the callback never sees it.
+    partial: [u8; FRAME_BYTES],
+    len: usize,
 }
 
 impl PcmProducer {
-    pub(super) fn write_format(
-        &mut self,
-        samples: &[u8],
-        format: (u32, u8, u8),
-        shared: &Shared,
-        capacity: usize,
-    ) {
-        if samples.is_empty() {
-            return;
+    pub(super) fn new(shared: &Arc<Shared>) -> Self {
+        Self {
+            shared: Arc::clone(shared),
+            partial: [0; FRAME_BYTES],
+            len: 0,
         }
-        if format != (SAMPLE_RATE, CHANNELS, BITS_PER_CHANNEL) {
-            self.finish(shared, capacity);
-            shared.record_format_drop(samples.len());
-            return;
+    }
+
+    /// Whole frames that do not fit are dropped together, so the channels of what
+    /// follows never swap.
+    fn write(&mut self, samples: &[u8]) {
+        self.shared.playback.note_pcm();
+        let complete = (self.len + samples.len()) / FRAME_BYTES * FRAME_BYTES;
+        let used = complete.saturating_sub(self.len);
+        if complete > 0 {
+            self.publish(&samples[..used]);
         }
-        self.write(samples, shared, capacity);
+        let rest = &samples[used..];
+        self.partial[self.len..self.len + rest.len()].copy_from_slice(rest);
+        self.len += rest.len();
     }
 
-    pub(super) fn write(&mut self, samples: &[u8], shared: &Shared, capacity: usize) {
-        let mut ring = shared.ring.producer();
-        // Publish the activity flag before the ring's release publication.
-        shared.continuity.note_pcm_written();
-        let result = self.frames.write(samples, &mut ring, capacity);
-        Self::record(shared, result);
-    }
-
-    pub(super) fn finish(&mut self, shared: &Shared, capacity: usize) {
-        let mut ring = shared.ring.producer();
-        // A reset flushes its terminal fragment, even below the start threshold.
-        shared.continuity.note_stream_reset();
-        let result = self.frames.finish(&mut ring, capacity);
-        Self::record(shared, result);
-    }
-
-    pub(super) fn stream_stopped(&self, shared: &Shared) {
-        // RUN pause resumes at the saved DMA cursor, including any partial frame.
-        shared.continuity.note_stream_stopped();
-        Self::request_drain(shared);
-    }
-
-    pub(super) fn stream_reset(&mut self, shared: &Shared) {
-        self.finish(shared, RING_CAPACITY_BYTES);
-        Self::request_drain(shared);
-    }
-
-    // A VM pause can idle the output with PCM still below prefill. On resume the
-    // guest may stop or reset before another DMA write wakes the supervisor.
-    fn request_drain(shared: &Shared) {
-        if shared.ring.producer().len() != 0 {
-            shared.output.note_pcm();
+    /// The partial frame and `samples`, together whole frames.
+    fn publish(&mut self, samples: &[u8]) {
+        let shared = &self.shared;
+        let bytes = self.len + samples.len();
+        if shared.ring.publish(&self.partial[..self.len], samples) {
+            let frames = (bytes / FRAME_BYTES) as u64;
+            shared.frames_rendered.fetch_add(frames, Relaxed);
         } else {
-            // RUN can resume before a callback ever sees the idle stream.
-            // Publish the boundary before the next write's ring release.
-            shared.continuity.note_stopped_empty();
+            shared.record_ring_full_drop(bytes);
+        }
+        self.len = 0;
+    }
+
+    /// End a PCM generation: a partial frame plays, padded with silence.
+    pub(super) fn finish(&mut self) {
+        self.shared.playback.note_stream_ended();
+        if self.len > 0 {
+            self.publish(&[0; FRAME_BYTES][self.len..]);
         }
     }
 
-    fn record(shared: &Shared, result: Publication) {
-        if result.dropped_bytes != 0 {
-            // One rejected publication batch, counted in real source bytes.
-            shared.record_ring_full_drop(result.dropped_bytes);
+    /// Let what is buffered play out. A VM pause can have paused the output with
+    /// PCM below the prefill, and no further write may come to start it.
+    fn request_drain(&self) {
+        if self.shared.ring.len() != 0 {
+            self.shared.output.note_pcm();
+        } else {
+            self.shared.playback.note_stopped_empty();
         }
-        shared
-            .frames_rendered
-            .fetch_add(result.guest_frames, Ordering::Relaxed);
     }
 }
 
-impl HdaPcmSink for CoreAudioPcmSink {
+impl HdaPcmSink for PcmProducer {
     fn write_pcm(&mut self, samples: &[u8], rate: u32, channels: u8, bits: u8) {
-        self.producer.write_format(
-            samples,
-            (rate, channels, bits),
-            &self.shared,
-            RING_CAPACITY_BYTES,
-        );
-        // A paused queue starts again for this PCM (hda_coreaudio_output.rs).
-        if !samples.is_empty() {
-            self.shared.output.note_pcm();
+        if samples.is_empty() {
+            return;
         }
+        if (rate, channels, bits) == (SAMPLE_RATE, CHANNELS, BITS_PER_CHANNEL) {
+            self.write(samples);
+        } else {
+            self.finish();
+            self.shared.record_format_drop(samples.len());
+        }
+        self.shared.output.note_pcm();
         // The supervisor's lines, printed here so none follows the report footer.
         for line in self.shared.output.take_notices() {
             eprintln!("{line}");
         }
     }
 
+    /// RUN clear. It may resume at the saved cursor, so a partial frame stays.
     fn stream_stopped(&mut self) {
-        self.producer.stream_stopped(&self.shared);
+        self.shared.playback.note_stream_ended();
+        self.shared.playback.note_stream_stop();
+        self.request_drain();
     }
 
     fn stream_reset(&mut self) {
-        self.producer.stream_reset(&self.shared);
+        self.finish();
+        self.request_drain();
     }
 }
 
 #[cfg(test)]
-#[path = "hda_coreaudio_dma_tests.rs"]
+#[path = "hda_coreaudio_producer_tests.rs"]
 mod tests;

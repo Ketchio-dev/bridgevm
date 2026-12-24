@@ -220,13 +220,6 @@ namespace BridgeVM {
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
 
-        [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientSessionId(
-            Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint session);
-        public static bool LocalObserver(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, uint expected) {
-            uint session;
-            return expected > 0 && GetNamedPipeClientSessionId(pipe, out session) && session == expected;
-        }
-
         // Unlike the Mac app's own numeric WINRESTORE, automation supplies both identifiers.
         // Recheck them here: the request may have waited in the guest command queue.
         public static bool FocusListed(long handle, uint pid) {

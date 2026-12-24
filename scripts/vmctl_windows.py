@@ -1,4 +1,4 @@
-"""Guest Tools windows, focus and buttons, in physical guest pixels."""
+"""Guest Tools windows, focus and controls, in physical guest pixels."""
 import base64
 import re
 import time
@@ -90,27 +90,21 @@ def focus_window(guest, target):
     return True
 
 
-def parse_buttons(payload, request):
-    """The window and its buttons. Labels come from a desktop helper in the guest, not from Guest Tools."""
-    def label(field):
-        return "" if field == "-" else base64.b64decode(field, validate=True).decode("utf-8")
+def parse_controls(rows):
+    """Controls as the guest's reader lists them (bvagent-window-inventory.ps1). The app chose every label and value."""
+    def text(field):
+        return "" if field == "-" else base64.b64decode(field, validate=True).decode("utf-8", "replace")
 
-    try:
-        header, *rows = payload.split("\n")
-        verb, tag, hwnd, pid, x, y, width, height, count = header.split(" ")
-        if f"{verb} {tag} {hwnd} {pid}" != request or int(count) != len(rows) or len(rows) > 128:
-            raise ValueError
-        window = dict(hwnd=hwnd, pid=int(pid), x=int(x), y=int(y), width=int(width), height=int(height))
-        buttons = []
-        for row in rows:
-            verb, x, y, width, height, name, aid = row.split(" ")
-            button = dict(x=int(x), y=int(y), width=int(width), height=int(height),
-                          name=label(name), automationId=label(aid))
-            if (verb != "BUTTON" or button["width"] <= 0 or button["height"] <= 0
-                    or button["x"] < window["x"] or button["x"] + button["width"] > window["x"] + window["width"]
-                    or button["y"] < window["y"] or button["y"] + button["height"] > window["y"] + window["height"]):
-                raise ValueError
-            buttons.append(button)
-        return window, buttons
-    except ValueError:
-        raise ControlError("Invalid or incomplete button list. Check the window and update Guest Tools.") from None
+    controls = []
+    for row in rows:
+        kind, enabled, x, y, width, height, name, automation_id, value = row.split(" ")
+        control = dict(type=kind, name=text(name), enabled=enabled == "1",
+                       x=int(x), y=int(y), width=int(width), height=int(height))
+        if automation_id != "-":
+            control["automationId"] = text(automation_id)
+        if value == "password":
+            control["password"] = True
+        elif value.startswith("+"):
+            control["value"] = text(value[1:])
+        controls.append(control)
+    return controls

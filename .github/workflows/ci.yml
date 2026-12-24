@@ -332,13 +332,6 @@ jobs:
           }
           if ($failed) { throw "failed: $($failed -join ', ')" }
           exit 0
-      - name: Desktop button geometry and payload (no desktop access)
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          clang -std=c11 -Wall -Wextra -Werror -DBRIDGEVM_BUTTON_READER_TEST scripts/windows/button-reader.c -o button-reader-test.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./button-reader-test.exe
       - name: Injector file comparison
         if: ${{ !cancelled() }}
         env:

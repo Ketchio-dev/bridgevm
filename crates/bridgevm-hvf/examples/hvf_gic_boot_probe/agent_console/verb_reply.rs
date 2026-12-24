@@ -6,7 +6,7 @@ use super::*;
 /// Control-file requests are never retransmitted, so a terminal reply this
 /// misses would hold the lockstep wire slot until the guest agent restarts.
 pub(super) fn handle_verb_reply(line: &str, command: &str) -> Option<ReplyProgress> {
-    // PONG answers only PING; a stray one must not complete a shell command or the button query.
+    // PONG answers only PING; a stray one must not complete a shell command or a CONTROLS request.
     if line == "PONG"
         && command.split_whitespace().next() == Some("PING")
         && controls_args(command).is_none()

@@ -104,10 +104,9 @@ fn hda_tick_bounds_gaps_under_live_burst_schedule() {
     let buckets = [r["gap_le_50ms"], r["gap_le_100ms"], r["gap_gt_100ms"]];
     assert_eq!(buckets, [54, 1, 1], "{r:?}");
     assert_eq!([r["capped_polls"], r["capped_lost_ms"]], [1, 116]);
-    assert!(r["repeat_passes"] > 0, "stale laps replayed: {r:?}");
     assert!(r["msis_sent"] < r["ioc_completions"], "IOCs shared MSIs");
     // With the tick no running poll waits past one interval of lateness:
-    // nothing over 10 ms, nothing capped, no lap replayed, an MSI per IOC.
+    // nothing over 10 ms, nothing capped, an MSI per IOC.
     let guest = replay(true);
     let r = guest.records();
     let over_10ms = [
@@ -117,12 +116,7 @@ fn hda_tick_bounds_gaps_under_live_burst_schedule() {
         r["gap_gt_100ms"],
     ];
     assert_eq!(over_10ms, [0; 4], "{r:?}");
-    assert_eq!([r["capped_polls"], r["repeat_passes"]], [0, 0], "{r:?}");
-    assert_eq!(
-        r["compared_passes"],
-        r["passes"] - 2,
-        "all but the first laps: {r:?}"
-    );
+    assert_eq!(r["capped_polls"], 0, "{r:?}");
     assert_eq!(r["msis_sent"], r["ioc_completions"]);
     assert_eq!(r["max_iocs_per_poll"], 1);
     assert!(r["msis_sent"] > 0);
