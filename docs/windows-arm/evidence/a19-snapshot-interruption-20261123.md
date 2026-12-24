@@ -147,7 +147,7 @@ The three interrupted helpers were each reaped on `SIGKILL` while macOS
 remained running. After an interrupted replacement export, using a fresh
 output name also preserves both directories. A legacy VM moved outside the app
 before storage-identity migration can require returning its media to the
-original location for recovery. [Snapshot CLI recovery](../../app-cli-snapshot.md)
+original location for recovery. [Snapshot CLI recovery](../../cli.md#recover-a-moved-vm-with-older-snapshots)
 
 These results satisfy A19 on the designated build. The 54 trials on earlier
 packages remain separate observations. The original mixed-pair failure and

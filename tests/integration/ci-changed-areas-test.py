@@ -21,7 +21,7 @@ STEP = textwrap.dedent(CI.split("- id: diff", 1)[1].split("run: |\n", 1)[1].spli
 INCLUDE = re.compile(r'include(?:_str|_bytes)?!\s*\(\s*(?:concat!\s*\(\s*env!\s*\(\s*"(CARGO_MANIFEST_DIR|OUT_DIR)"'
                      r'\s*\)\s*,\s*)?"([^"]+)"')
 CASES = {
-    "README.md docs/app-cli-create.md site/styles.css .github/workflows/release.yml": "",
+    "README.md docs/cli.md site/styles.css .github/workflows/release.yml": "",
     "scripts/linux/run-desktop.py scripts/perf/vm_bench.py scripts/vmctl.py tests/integration/vmctl-test.py": "contracts",
     "scripts/live-gates/bridgevm-live": "contracts native",
     "scripts/win-assets/bv-window-inventory.cs": "contracts native windows",
