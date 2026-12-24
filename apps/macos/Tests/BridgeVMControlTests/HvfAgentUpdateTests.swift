@@ -14,7 +14,7 @@ final class HvfAgentUpdateTests: XCTestCase {
 
     private func runner(_ config: HvfEngineConfig, assets: String?) -> [String] {
         config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
-                               ownedRuntime: true, agentAssetsDir: assets)
+                               agentAssetsDir: assets)
     }
 
     func testLibraryVMPassesTheAppAgentTheBundleMarkerAndTheSession() throws {

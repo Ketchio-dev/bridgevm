@@ -2,15 +2,12 @@
 use std::path::PathBuf;
 #[derive(Debug, clap::Args)]
 pub(crate) struct LaunchSpecArgs {
-    /// Path to a versioned typed launch manifest, or `-` for stdin. Validated
-    /// by bridgevm-hvf-runtime before anything runs; in a release build the
-    /// manifest may not point into a source repository.
-    #[arg(long, value_name = "PATH|-")]
+    /// Path to the launch manifest. Alone, it is checked and its images are
+    /// leased for writing, but nothing runs.
+    #[arg(long, value_name = "PATH")]
     pub(crate) launch_spec: Option<String>,
-    /// Helper binary for --launch-spec. When present the manifest is not
-    /// just validated and leased but RUN: helper generations under the
-    /// reset-cycle supervisor, env_clear allowlist, no shell.
-    #[arg(long, value_name = "PATH", requires = "launch_spec")]
+    /// The VMM binary that runs the manifest's VM.
+    #[arg(long, value_name = "PATH", requires_all = ["launch_spec", "owned_runtime_stdio"])]
     pub(crate) helper: Option<PathBuf>,
     /// Firmware code image for --launch-spec --helper.
     #[arg(long, value_name = "PATH", requires = "helper")]
@@ -29,11 +26,6 @@ pub(crate) struct LaunchSpecArgs {
     /// one swtpm across every helper generation (state survives resets).
     #[arg(long, value_name = "DIR", requires = "helper")]
     pub(crate) helper_vtpm_state: Option<PathBuf>,
-    /// Read the vTPM state key (raw AES-256 bytes) from stdin before the
-    /// first generation. The key goes to swtpm over its fd 0 and nowhere
-    /// else -- matching the wrapper's --swtpm-key-stdin contract.
-    #[arg(long, requires = "helper_vtpm_state")]
-    pub(crate) helper_vtpm_key_stdin: bool,
     /// The refresh rate of the Mac screen the VM window opens on, which the
     /// virtio-gpu EDID advertises (`BRIDGEVM_DISPLAY_REFRESH_HZ`).
     #[arg(long, value_name = "HZ", requires = "helper")]
@@ -74,6 +66,8 @@ pub(crate) struct LaunchSpecArgs {
     /// signature-validated choice; default is the homebrew install).
     #[arg(long, value_name = "PATH", requires = "helper_vtpm_state")]
     pub(crate) helper_swtpm_bin: Option<PathBuf>,
-    #[arg(long, requires_all = ["helper", "helper_evidence_dir"], conflicts_with = "helper_vtpm_key_stdin")]
+    /// Required with --helper: the app owns the run over stdin and stdout, and
+    /// sends the vTPM state key there.
+    #[arg(long, requires_all = ["helper", "helper_evidence_dir"])]
     pub(crate) owned_runtime_stdio: bool,
 }

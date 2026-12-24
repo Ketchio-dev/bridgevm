@@ -20,15 +20,12 @@ fn scratch(tag: &str) -> (PathBuf, PathBuf) {
 }
 
 fn manifest(disk: &Path, vars: &Path) -> LaunchManifest {
-    LaunchManifest::parse(
-        &format!(
-            "{{\"version\": 1, \"disk\": \"{}\", \"uefi_vars\": \"{}\", \
+    LaunchManifest::parse(&format!(
+        "{{\"version\": 1, \"disk\": \"{}\", \"uefi_vars\": \"{}\", \
              \"ram_mib\": 4096, \"vcpus\": 4}}",
-            disk.display(),
-            vars.display()
-        ),
-        false,
-    )
+        disk.display(),
+        vars.display()
+    ))
     .unwrap()
 }
 
@@ -49,15 +46,4 @@ fn second_writer_fails_before_any_vm_exists_and_names_the_holder() {
     let err = prepare(manifest(&disk, &vars), "second-holder").unwrap_err();
     let message = err.to_string();
     assert!(message.contains("first-holder"), "{message}");
-}
-
-#[test]
-fn prepared_vm_starts_at_a_fresh_generation_with_an_empty_queue() {
-    let (disk, vars) = scratch("gen");
-    let prepared = prepare(manifest(&disk, &vars), "test-holder").unwrap();
-    let tag = prepared.generation().stamp();
-    assert!(prepared.generation().is_current(tag));
-    let drained = prepared.events().drain(prepared.generation());
-    assert!(drained.events.is_empty());
-    assert_eq!(drained.stale_discarded, 0);
 }

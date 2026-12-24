@@ -114,6 +114,8 @@ version = "0.1.0"
 dependencies = [
  "bridgevm-hvf",
  "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -259,7 +261,6 @@ name = "hvf-runner"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bridgevm-hvf",
  "bridgevm-hvf-runtime",
  "clap",
  "libc",

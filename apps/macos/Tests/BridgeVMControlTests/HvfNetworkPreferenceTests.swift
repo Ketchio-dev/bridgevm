@@ -12,7 +12,7 @@ final class HvfNetworkPreferenceTests: XCTestCase {
     }
 
     private func ownedArguments(_ config: HvfEngineConfig) -> [String] {
-        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
     }
 
     /// Baseline on 0b2c7191: "Virtio net" was view state only, and LibraryDashboardPrimaryAction

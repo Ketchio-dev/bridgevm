@@ -1,43 +1,22 @@
-//! From validated manifest to a launch-ready VM: leases before any VM exists.
-//!
-//! PLAN.md R1/H1: one process may write a disk image; the second writer must
-//! fail *before launch*, not corrupt the guest at some later flush. The
-//! builder is where that ordering lives -- it takes the exclusive writer
-//! leases for the disk and the UEFI vars and only then hands back a
-//! `PreparedVm` that a runtime can boot. A `PreparedVm` existing means the
-//! leases are held; dropping it releases them. There is no path to a running
-//! VM that skips this type.
+//! Takes the exclusive writer leases for the disk and the UEFI vars before any VM exists.
 
 use bridgevm_hvf::media::lock::{MediaLease, MediaLockError};
 
 use crate::error::RuntimeError;
 use crate::manifest::LaunchManifest;
-use crate::reset_generation::ResetGeneration;
-use crate::vm_event::VmEventQueue;
 
-/// A VM whose images are exclusively leased and whose lifetime bookkeeping
-/// (generation counter, event queue) exists, but which has not booted.
+/// A VM whose images are leased; dropping it releases them.
 #[derive(Debug)]
 pub struct PreparedVm {
     manifest: LaunchManifest,
     // Held for their Drop: the leases ARE the exclusivity.
     _disk_lease: MediaLease,
     _vars_lease: MediaLease,
-    generation: ResetGeneration,
-    events: VmEventQueue,
 }
 
 impl PreparedVm {
     pub fn manifest(&self) -> &LaunchManifest {
         &self.manifest
-    }
-
-    pub fn generation(&self) -> &ResetGeneration {
-        &self.generation
-    }
-
-    pub fn events(&self) -> &VmEventQueue {
-        &self.events
     }
 }
 
@@ -54,8 +33,6 @@ pub fn prepare(manifest: LaunchManifest, holder: &str) -> Result<PreparedVm, Run
         manifest,
         _disk_lease: disk_lease,
         _vars_lease: vars_lease,
-        generation: ResetGeneration::new(),
-        events: VmEventQueue::new(),
     })
 }
 

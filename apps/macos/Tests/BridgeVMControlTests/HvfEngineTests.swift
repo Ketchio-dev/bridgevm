@@ -97,8 +97,8 @@ final class HvfEngineConfigTests: XCTestCase {
         XCTAssertNil(HvfEngineConfig.libraryVM(vm))
     }
 
-    func testLaunchManifestMatchesTheRuntimeContract() {
-        let cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
+    func testLaunchManifestMatchesTheRuntimeContract() throws {
+        var cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
                                   uefiVarsPath: "/vm/vars.fd",
                                   evidenceDir: "/tmp/evidence",
                                   watchdogMs: nil,
@@ -111,26 +111,11 @@ final class HvfEngineConfigTests: XCTestCase {
                                   virtioGpu3d: false,
                                   nvmeBufferedIO: false,
                                   ctlFilePath: "/tmp/evidence/ctl")
-        let json = cfg.launchManifestJSON()
-        // Field names and version are bridgevm-hvf-runtime's parse contract;
-        // its manifest_tests parse exactly this shape.
-        XCTAssertTrue(json.contains("\"version\": 1"), json)
-        XCTAssertTrue(json.contains("\"disk\": \"/vm/win.raw\""), json)
-        XCTAssertTrue(json.contains("\"uefi_vars\": \"/vm/vars.fd\""), json)
-        XCTAssertTrue(json.contains("\"ram_mib\": 8192"), json)
-        XCTAssertTrue(json.contains("\"vcpus\": 6"), json)
-    }
-
-    func testAManifestPathWithAQuoteOrBackslashIsEscapedNotFatal() throws {
-        var cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw", uefiVarsPath: "/vm/vars.fd", evidenceDir: "/tmp/evidence",
-                                  ramMiB: 8192, smpCpus: 6, clipboardSync: false, shareHostDir: nil, shareGuestDir: nil,
-                                  virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "/tmp/evidence/ctl")
         cfg.targetDiskPath = "/vm/My \"VM\"\\ x\ny/win.raw"
-        let json = cfg.launchManifestJSON()
-        // bridgevm-hvf-runtime's manifest_tests read exactly this spelling back.
-        XCTAssertTrue(json.contains(#""disk": "/vm/My \"VM\"\\ x\u000ay/win.raw""#), json)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        XCTAssertEqual(object["disk"] as? String, cfg.targetDiskPath)
+        // The names bridgevm-hvf-runtime's LaunchManifest reads.
+        let object = try JSONSerialization.jsonObject(with: cfg.launchManifestJSON()) as? NSDictionary
+        XCTAssertEqual(object, ["version": 1, "disk": cfg.targetDiskPath, "uefi_vars": "/vm/vars.fd",
+                                "ram_mib": 8192, "vcpus": 6])
     }
 
     func testBaseArgumentsUseExplicitServiceCLI() {
@@ -793,7 +778,7 @@ final class HvfEngineSessionPathTests: XCTestCase {
             "--agent-share-max-kb", "16777216",
             "--helper-vtpm-state", "/vm/vtpm",
             "--helper-swtpm-bin", "/opt/homebrew/bin/swtpm",
-            "--helper-vtpm-key-stdin"
+            "--owned-runtime-stdio"
         ])
         // App mode: no watchdog flag at all -- hvf-runner treats absence as
         // the no-watchdog product session, so a stray default here would
@@ -840,9 +825,7 @@ final class HvfEngineSessionPathTests: XCTestCase {
         // preparing runtime files -- which is exactly the step under test.
         session.start()
         let manifestURL = temp.appendingPathComponent("launch-manifest.json")
-        let json = try String(contentsOf: manifestURL, encoding: .utf8)
-        XCTAssertEqual(json, config.launchManifestJSON())
-        XCTAssertTrue(json.contains("\"version\": 1"), json)
+        XCTAssertEqual(try Data(contentsOf: manifestURL), try config.launchManifestJSON())
     }
 
     @MainActor

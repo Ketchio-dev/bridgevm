@@ -2,10 +2,7 @@
 
 #[path = "controlled_generation.rs"]
 mod generation;
-use crate::{
-    decide_restart, flush_and_write_receipt, HelperLaunch, PreparedVm, RestartDecision,
-    RuntimeControl, RuntimeError,
-};
+use crate::{HelperLaunch, PreparedVm, RuntimeControl, RuntimeError};
 use bridgevm_hvf::snapshot_pair::managed::LockedPair;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -37,27 +34,21 @@ pub struct ControlledRun {
 pub fn run_prepared_vm(
     prepared: &PreparedVm,
     launch: &HelperLaunch,
-    receipt: &Path,
     max_cycles: u32,
     control: &RuntimeControl<'_>,
 ) -> Result<ControlledRun, RuntimeError> {
     let mut cycles = Vec::new();
-    let cancelled = |cycles| ControlledRun {
-        cycles,
-        termination: RunTermination::Cancelled,
-    };
-    for _ in 0..max_cycles {
+    for generation in 0..u64::from(max_cycles) {
         if control.is_cancelled() {
-            return Ok(cancelled(cycles));
+            break;
         }
-        let tag = prepared.generation().stamp();
-        let (pid, exit) = generation::run(prepared, launch, tag.value(), control)?;
+        let (pid, exit) = generation::run(prepared, launch, generation, control)?;
         let reset_requested = exit.status.code() == Some(RESET_EXIT_CODE);
         if exit.cancelled || !(reset_requested || exit.status.success()) {
             sync_after_unclean_exit(prepared, launch);
         }
         if exit.cancelled || control.is_cancelled() {
-            return Ok(cancelled(cycles));
+            break;
         }
         if !reset_requested && !exit.status.success() {
             return Err(RuntimeError::Io {
@@ -65,35 +56,19 @@ pub fn run_prepared_vm(
                 source: std::io::Error::other(format!("exit status {}", exit.status)),
             });
         }
-        cycles.push(ResetCycle {
-            pid,
-            generation: tag.value(),
-        });
+        cycles.push(ResetCycle { pid, generation });
         if !reset_requested {
-            return Ok(ControlledRun {
-                cycles,
-                termination: RunTermination::Completed,
-            });
+            break;
         }
-        if control.is_cancelled() {
-            return Ok(cancelled(cycles));
-        }
-        flush_and_write_receipt(
-            &[
-                Path::new(prepared.manifest().disk()),
-                Path::new(prepared.manifest().uefi_vars()),
-            ],
-            receipt,
-            tag,
-        )?;
-        if control.is_cancelled() {
-            return Ok(cancelled(cycles));
-        }
-        match decide_restart(receipt, prepared.generation()) {
-            RestartDecision::Restart => {}
-            RestartDecision::Stop { reason } => {
-                return Err(RuntimeError::RestartRefused { reason })
-            }
+        // The next helper must read what this one wrote, even after a power loss.
+        let manifest = prepared.manifest();
+        for path in [manifest.disk(), manifest.uefi_vars()] {
+            File::open(path)
+                .and_then(|file| file.sync_all())
+                .map_err(|source| RuntimeError::Io {
+                    context: "flush storage before reset",
+                    source,
+                })?;
         }
     }
     Ok(ControlledRun {

@@ -38,7 +38,7 @@ final class HvfDisplayRefreshRateTests: XCTestCase {
         let session = try XCTUnwrap(fixture.library(probe: probe).hvfRuntimeDetailSession(for: saved))
         func rate(_ config: HvfEngineConfig) -> String? {
             let args = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f",
-                                              probePath: "p", ownedRuntime: true)
+                                              probePath: "p")
             return zip(args, args.dropFirst()).first { $0.0 == "--helper-display-refresh-hz" }?.1
         }
         var config = session.config

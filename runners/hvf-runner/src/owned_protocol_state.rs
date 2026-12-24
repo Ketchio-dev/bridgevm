@@ -19,14 +19,6 @@ impl State {
         self.latch("protocolFailed");
     }
     pub fn stop(&mut self, stop: Stop, sender: &SyncSender<Event>) {
-        if self
-            .operation
-            .as_ref()
-            .is_some_and(|id| id != &stop.operation_id)
-        {
-            self.broken();
-            return;
-        }
         if self.operation.is_some() || self.finishing.is_some() {
             return;
         }

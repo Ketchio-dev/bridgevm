@@ -69,35 +69,20 @@ struct HvfEngineConfig: Equatable {
     /// HvfDisplayResizeRequest's `retina`: nil for a VM that never set it, otherwise whether it draws at Retina.
     var retinaResizeSetting: Bool? { retinaResolution == nil ? nil : requestsRetinaResolution }
 
-    /// Versioned launch manifest consumed by bridgevm-hvf-runtime (`hvf-runner --launch-spec`). Field names and the
-    /// version constant are that crate's contract; drift fails its parser.
-    /// Encoded alongside wrapperArguments() until the runtime owns the full
-    /// lifecycle -- the manifest is the product path, the wrapper the
-    /// evidence-harness path (PLAN.md R1).
-    func launchManifestJSON() -> String {
-        func quoted(_ value: String) -> String {
-            // A folder name may hold a quote, a backslash or a control character.
-            var out = "\""
-            for scalar in value.unicodeScalars {
-                switch scalar {
-                case "\"": out += "\\\""
-                case "\\": out += "\\\\"
-                case _ where scalar.value < 0x20: out += String(format: "\\u%04x", scalar.value)
-                default: out.unicodeScalars.append(scalar)
-                }
-            }
-            return out + "\""
+    /// The manifest hvf-runner reads (`LaunchManifest` in bridgevm-hvf-runtime).
+    func launchManifestJSON() throws -> Data {
+        struct Manifest: Encodable {
+            let version = 1
+            let disk: String, uefi_vars: String, ram_mib: Int, vcpus: Int
         }
-        return """
-        {"version": 1, "disk": \(quoted(targetDiskPath)), \
-        "uefi_vars": \(quoted(uefiVarsPath)), \
-        "ram_mib": \(ramMiB), "vcpus": \(smpCpus)}
-        """
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(Manifest(
+            disk: targetDiskPath, uefi_vars: uefiVarsPath, ram_mib: ramMiB, vcpus: smpCpus))
     }
 
-    /// The default vector remains the legacy launch contract; owned mode frames stdin/stdout.
     /// `agentAssetsDir`: the app's guest agent files, installed over an older agent in a library VM.
-    func runnerArguments(manifestPath: String, runnerPath: String, firmwareCodePath: String, probePath: String, ownedRuntime: Bool = false,
+    func runnerArguments(manifestPath: String, runnerPath: String, firmwareCodePath: String, probePath: String,
                          agentAssetsDir: String? = nil,
                          microphone: any HvfMicrophonePermission = HvfSystemMicrophonePermission()) -> [String] {
         var args = [
@@ -158,10 +143,9 @@ struct HvfEngineConfig: Equatable {
                 "--helper-vtpm-state", vtpmStateDir,
                 "--helper-swtpm-bin", swtpmBin
             ])
-            if !ownedRuntime { args.append("--helper-vtpm-key-stdin") }
         }
-        if ownedRuntime { args.append("--owned-runtime-stdio") }
-        if ownedRuntime && libraryContext?.e2eHostDiagnosticStopAdmitted == true { args.append("--helper-host-diagnostic-stop") }
+        args.append("--owned-runtime-stdio")
+        if libraryContext?.e2eHostDiagnosticStopAdmitted == true { args.append("--helper-host-diagnostic-stop") }
         return args
     }
 

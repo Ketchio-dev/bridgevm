@@ -60,8 +60,7 @@ fn failed_or_cancelled_helper_still_syncs_its_selected_media() {
         let prepared = prepare(fixture.manifest(), "sync fixture").unwrap();
         let requested = || cancel && started.exists();
         let control = RuntimeControl::new(&requested, &|_| panic!("unexpected uncertainty"));
-        let receipt = fixture.root.join("receipt");
-        let outcome = run_prepared_vm(&prepared, &launch, &receipt, 1, &control);
+        let outcome = run_prepared_vm(&prepared, &launch, 1, &control);
         fs::set_permissions(&selected, fs::Permissions::from_mode(0o600)).unwrap();
         match outcome {
             Ok(run) => assert!(cancel && run.termination == RunTermination::Cancelled),
@@ -70,7 +69,6 @@ fn failed_or_cancelled_helper_still_syncs_its_selected_media() {
         let log = fs::read_to_string(evidence.join("run.log")).unwrap();
         let reported = log.lines().filter(|l| *l == "BVSTORAGE final-save-failed");
         assert_eq!(reported.count(), 1, "cancel={cancel}: {log:?}");
-        assert!(!receipt.exists());
     }
 }
 
@@ -90,51 +88,35 @@ fn pulse_cancellation_during_first_generation_never_launches_another_generation(
     let requested =
         || std::fs::read_to_string(&marker).ok().as_deref() == Some("0\n") && !pulsed.replace(true);
     let control = RuntimeControl::new(&requested, &|_| panic!("unexpected uncertainty"));
-    let outcome = run_prepared_vm(
-        &prepared,
-        &fixture.launch(helper),
-        &fixture.root.join("receipt"),
-        4,
-        &control,
-    )
-    .unwrap();
+    let outcome = run_prepared_vm(&prepared, &fixture.launch(helper), 4, &control).unwrap();
     assert_eq!(outcome.termination, RunTermination::Cancelled);
     assert!(control.is_cancelled());
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "0\n");
-    assert!(!fixture.root.join("receipt").exists());
-    assert_eq!(prepared.generation().stamp().value(), 0);
     assert!(prepare(fixture.manifest(), "competitor").is_err());
     drop(prepared);
     assert!(prepare(fixture.manifest(), "after cleanup").is_ok());
 }
 
+/// Windows restarts: the media goes to the next helper, up to the budget.
 #[test]
-fn cancellation_after_flushed_reset_blocks_the_next_generation() {
+fn each_guest_reset_starts_the_next_generation() {
     let fixture = Fixture::new();
     let marker = fixture.root.join("generations");
     let helper = fixture.script(
         "reset.sh",
         &format!(
-            "printf '%s\\n' \"$BRIDGEVM_RESET_GENERATION\" >> '{}'; exit 42",
+            "echo $BRIDGEVM_RESET_GENERATION >> '{}'; [ $BRIDGEVM_RESET_GENERATION = 2 ] || exit 42",
             marker.display()
         ),
     );
-    let prepared = prepare(fixture.manifest(), "post-reset fixture").unwrap();
-    let pulsed = Cell::new(false);
-    let requested = || prepared.generation().stamp().value() > 0 && !pulsed.replace(true);
-    let control = RuntimeControl::new(&requested, &|_| panic!("unexpected uncertainty"));
-    let receipt = fixture.root.join("receipt");
-    let outcome =
-        run_prepared_vm(&prepared, &fixture.launch(helper), &receipt, 4, &control).unwrap();
-    assert_eq!(outcome.termination, RunTermination::Cancelled);
-    assert!(control.is_cancelled());
-    assert_eq!(std::fs::read_to_string(marker).unwrap(), "0\n");
-    assert!(std::fs::read_to_string(receipt)
-        .unwrap()
-        .contains("generation: 0"));
-    assert_eq!(outcome.cycles.len(), 1);
-    assert_eq!(prepared.generation().stamp().value(), 1);
-    assert!(prepare(fixture.manifest(), "competitor").is_err());
+    let prepared = prepare(fixture.manifest(), "reset fixture").unwrap();
+    let launch = fixture.launch(helper);
+    let run = run_prepared_vm(&prepared, &launch, 4, &RuntimeControl::default()).unwrap();
+    assert_eq!(run.termination, RunTermination::Completed);
+    assert_eq!(run.cycles.len(), 3);
+    assert_eq!(fs::read_to_string(marker).unwrap(), "0\n1\n2\n");
+    let run = run_prepared_vm(&prepared, &launch, 2, &RuntimeControl::default()).unwrap();
+    assert_eq!(run.cycles.len(), 2);
 }
 
 #[test]
@@ -146,7 +128,6 @@ fn cancellation_before_first_spawn_preserves_media_and_has_no_helper_effect() {
     let outcome = run_prepared_vm(
         &prepared,
         &fixture.launch(helper),
-        &fixture.root.join("receipt"),
         4,
         &RuntimeControl::new(&|| true, &|_| panic!("unexpected uncertainty")),
     )

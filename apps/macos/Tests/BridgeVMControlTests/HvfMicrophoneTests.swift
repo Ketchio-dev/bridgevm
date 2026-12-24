@@ -13,7 +13,7 @@ private final class FakeMicrophonePermission: HvfMicrophonePermission {
 final class HvfMicrophoneTests: XCTestCase {
     private func ownedArguments(_ config: HvfEngineConfig, _ permission: FakeMicrophonePermission) -> [String] {
         config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
-                               ownedRuntime: true, microphone: permission)
+                               microphone: permission)
     }
 
     /// Off until the user turns it on; on, the VM gets the microphone only with macOS's permission.

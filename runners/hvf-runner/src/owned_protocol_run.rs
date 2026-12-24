@@ -1,12 +1,10 @@
 //! Product stdin/stdout ownership boundary over the shared typed execution core.
-use super::{
-    owned::{execution, signals},
-    PRODUCT_POLICY,
-};
+use super::{execution, signals};
 use anyhow::{bail, Context, Result};
-use bridgevm_hvf_runtime::{prepare, LaunchManifest, RuntimeControl};
+use bridgevm_hvf_runtime::{prepare, LaunchManifest, RuntimeControl, RuntimeError};
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
+use std::path::Path;
 #[path = "owned_protocol_channel.rs"]
 mod channel;
 #[path = "owned_protocol_codec.rs"]
@@ -15,8 +13,6 @@ mod codec;
 mod dto;
 #[path = "owned_protocol_ledger.rs"]
 mod ledger;
-#[path = "owned_protocol_outcome.rs"]
-mod outcome;
 #[path = "owned_protocol_owner_eof.rs"]
 mod owner_eof;
 #[path = "owned_protocol_io.rs"]
@@ -25,36 +21,20 @@ mod pipe_io;
 mod state;
 #[path = "owned_protocol_worker.rs"]
 mod worker;
-pub(super) fn run(spec: &str, args: &crate::Args) -> Result<()> {
-    if spec == "-"
-        || args.typed.helper.is_none()
-        || args.typed.helper_evidence_dir.is_none()
-        || args.typed.helper_vtpm_key_stdin
-    {
-        bail!("invalid owned runtime mode combination");
-    }
-    let helper = args
-        .typed
-        .helper
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("owned helper missing"))?;
-    // The helper's live input file, which the app creates (launch_spec_options.rs).
-    let input_control = args
-        .typed
-        .helper_evidence_dir
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("owned evidence directory missing"))?
-        .join("input.ctl");
-    let _signals =
-        signals::CancellationSignals::install().context("install runtime cancellation")?;
-    let bytes = super::manifest_input::read_owned(spec)?;
-    let digest = Sha256::digest(&bytes)
+pub(super) fn run(
+    manifest: LaunchManifest,
+    text: &str,
+    args: &crate::Args,
+    helper: &Path,
+) -> Result<()> {
+    let evidence = args.typed.helper_evidence_dir.as_deref();
+    // The helper's live input file, which the app creates.
+    let input_control = evidence.context("--helper-evidence-dir")?.join("input.ctl");
+    signals::install().context("install runtime cancellation")?;
+    let digest = Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let text = std::str::from_utf8(&bytes).context("launch manifest encoding")?;
-    let manifest = LaunchManifest::parse(text, PRODUCT_POLICY)
-        .map_err(|_| anyhow::anyhow!("launch manifest rejected"))?;
     let (mut channel, mut hello) =
         channel::Channel::open(&digest, args.typed.helper_vtpm_state.is_some())
             .context("owned runtime handshake failed")?;
@@ -79,12 +59,8 @@ pub(super) fn run(spec: &str, args: &crate::Args) -> Result<()> {
         );
     };
     let observe = |fact| {
-        let mut facts = ledger.borrow_mut();
-        if let Some(event) = facts.observe(fact) {
+        if let Some(event) = ledger.borrow_mut().observe(fact) {
             channel.emit(event);
-        }
-        if facts.invalid {
-            channel.state.lock().unwrap().broken();
         }
     };
     let control = RuntimeControl::with_observer(&requested, &unconfirmed, &observe);
@@ -113,15 +89,11 @@ pub(super) fn run(spec: &str, args: &crate::Args) -> Result<()> {
                 drop(prepared);
                 match result {
                     Ok(run) => {
-                        cause = if run.cycles.len() == args.supervise_max_cycles as usize
-                            && (run.cycles.is_empty()
-                                || ledger
-                                    .borrow()
-                                    .helper
-                                    .last
-                                    .as_ref()
-                                    .is_some_and(|last| last.status == Some(42)))
-                        {
+                        let budget = run.cycles.len() == args.supervise_max_cycles as usize;
+                        let facts = ledger.borrow();
+                        let last = facts.helper.last.as_ref().and_then(|child| child.status);
+                        // 42: the helper's exit code for a Windows restart.
+                        cause = if budget && matches!(last, None | Some(42)) {
                             "cycleBudget"
                         } else {
                             "normalExit"
@@ -130,11 +102,18 @@ pub(super) fn run(spec: &str, args: &crate::Args) -> Result<()> {
                     Err(error) => {
                         eprintln!("runtime failed: {error}");
                         cause = "runtimeFailed";
-                        failure = outcome::failure(
-                            &error,
-                            control.is_cancelled(),
-                            ledger.borrow().helper.spawned_count > 0,
+                        let interrupted = matches!(
+                            error.downcast_ref::<RuntimeError>(),
+                            Some(RuntimeError::Io { source, .. })
+                                if source.kind() == std::io::ErrorKind::Interrupted
                         );
+                        if !(interrupted && control.is_cancelled()) {
+                            failure = Some(if ledger.borrow().helper.spawned_count > 0 {
+                                "helperFailed"
+                            } else {
+                                "startupFailed"
+                            });
+                        }
                     }
                 }
                 if let Err(error) = cleanup {
@@ -150,9 +129,7 @@ pub(super) fn run(spec: &str, args: &crate::Args) -> Result<()> {
     // Observe final signals before closing stop admission. No control callback is needed after this scope.
     let cancelled = control.is_cancelled();
     let facts = ledger.into_inner();
-    if !facts.complete() {
-        bail!("owned lifecycle observations inconsistent; completion unproven");
-    }
+    debug_assert!(!facts.helper_running());
     if facts.directory_name() == "removeFailed" {
         failure = Some("runtimeDirectoryCleanupFailed");
     }

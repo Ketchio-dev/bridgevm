@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class HvfGuestResolutionTests: XCTestCase {
     private func ownedArguments(_ config: HvfEngineConfig) -> [String] {
-        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
     }
 
     private func passes(_ resolution: String, in arguments: [String]) -> Bool {

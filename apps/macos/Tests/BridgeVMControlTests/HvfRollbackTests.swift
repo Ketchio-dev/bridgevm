@@ -12,7 +12,7 @@ final class HvfRollbackTests: XCTestCase {
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         let copies = HvfRollback.directory(bundlePath: saved.bundlePath)
         func arguments() -> [String] {
-            session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+            session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
         }
         XCTAssertFalse(arguments().contains("--helper-rollback-dir"))
         XCTAssertTrue(session.applyRollbackToggle(true) == (true, nil))

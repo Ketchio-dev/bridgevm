@@ -4,8 +4,6 @@ use crate::{HelperLaunch, LaunchManifest};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-#[path = "owned_process_readiness.rs"]
-mod readiness;
 
 pub(crate) struct Fixture {
     pub root: PathBuf,
@@ -34,12 +32,11 @@ impl Fixture {
         path
     }
     pub(crate) fn manifest(&self) -> LaunchManifest {
-        LaunchManifest::parse(
-            &format!(
+        LaunchManifest::parse(&format!(
             "{{\"version\":1,\"disk\":\"{}\",\"uefi_vars\":\"{}\",\"ram_mib\":1024,\"vcpus\":1}}",
-            self.root.join("disk.raw").display(), self.root.join("vars.fd").display()),
-            false,
-        )
+            self.root.join("disk.raw").display(),
+            self.root.join("vars.fd").display()
+        ))
         .unwrap()
     }
     pub(crate) fn launch(&self, script: PathBuf) -> HelperLaunch {
@@ -50,6 +47,15 @@ impl Fixture {
             agent_control: None,
             surfaces: None,
             swtpm_sockets: None,
+        }
+    }
+}
+impl Fixture {
+    pub(crate) fn wait_file(&self, name: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !self.root.join(name).exists() {
+            assert!(std::time::Instant::now() < deadline, "no {name} in time");
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 }

@@ -136,7 +136,7 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         let result = library.requestCLIStart(vmID: current.slug)
         guard case let .accepted(ticket, _) = result else { return XCTFail("CLI start refused: \(result)") }
         let arguments = ticket.configuration.runnerArguments(manifestPath: "m", runnerPath: "r",
-            firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+            firmwareCodePath: "f", probePath: "p")
         XCTAssertEqual(value(after: "--agent-share-host", in: arguments), selection.hostPath)
         XCTAssertEqual(value(after: "--agent-share-guest", in: arguments), selection.guestPath)
         try await drain { ticket.workerPending }
@@ -180,7 +180,7 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         let codes = launch.readiness(repoRoot: fixture.root).launchBlockers.map(\.code)
         XCTAssertFalse(codes.contains { $0.hasPrefix("share-") }, "\(codes)")
         let arguments = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f",
-            probePath: "p", ownedRuntime: true)
+            probePath: "p")
         XCTAssertEqual(value(after: "--agent-share-host", in: arguments), selection.hostPath)
         XCTAssertEqual(value(after: "--agent-share-guest", in: arguments), selection.guestPath)
 

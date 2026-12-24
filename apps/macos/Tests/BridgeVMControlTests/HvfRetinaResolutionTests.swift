@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class HvfRetinaResolutionTests: XCTestCase {
     private func ownedArguments(_ config: HvfEngineConfig) -> [String] {
-        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
     }
 
     /// Never set, on and off again: vm.json keeps nil, true and false, the session's request follows

@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class HvfDurableDiskWritesTests: XCTestCase {
     private func ownedArguments(_ config: HvfEngineConfig) -> [String] {
-        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
     }
 
     /// Ordered flushes are the default; only the user's saved choice launches with durable ones.

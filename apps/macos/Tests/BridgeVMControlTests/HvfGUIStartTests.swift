@@ -27,7 +27,7 @@ final class HvfGUIStartTests: XCTestCase {
             XCTAssertTrue(f.session.hasActiveRuntimeWork); XCTAssertEqual(f.session.connectionState, .stopped)
             gate.release(); try await f.wait { !ticket.workerPending }
             XCTAssertFalse(gate.state.expired); XCTAssertEqual(f.effects.snapshot.launches, 1)
-            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: edited.evidenceDir).appendingPathComponent("launch-manifest.json")), Data(edited.launchManifestJSON().utf8))
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: edited.evidenceDir).appendingPathComponent("launch-manifest.json")), try edited.launchManifestJSON())
         } catch { await f.clean(); throw error }
         await f.clean()
     }

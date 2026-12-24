@@ -43,7 +43,7 @@ final class HvfSuspendTests: XCTestCase {
 
     func testASuspendedVMContinuesFromItsFileAndItsDiskWaits() throws {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
-        let args = session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        let args = session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
         let option = try XCTUnwrap(args.firstIndex(of: "--helper-suspend-state"))
         XCTAssertEqual(args[option + 1], state.path)
         XCTAssertEqual(LibraryDashboardRuntimeState(session: session, observedRunning: false), .suspended)
