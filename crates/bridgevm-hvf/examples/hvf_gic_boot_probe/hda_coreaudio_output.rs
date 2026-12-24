@@ -272,7 +272,9 @@ fn supervise(queue: &Mutex<OutputQueue>, shared: &Arc<Shared>) {
         }
         let playing = !gate.paused();
         let reason = watch
-            .rebuild(signals, now, || lock(queue).is_running())
+            .rebuild(signals, now, shared.continuity.last_callback(), || {
+                lock(queue).is_running()
+            })
             .or(retry);
         if let Some(reason) = reason {
             match rebuild(queue, shared, playing) {
