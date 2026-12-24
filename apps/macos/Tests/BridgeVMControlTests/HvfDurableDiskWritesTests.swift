@@ -22,7 +22,6 @@ final class HvfDurableDiskWritesTests: XCTestCase {
         XCTAssertFalse(session.config.durableDiskWrites, "An absent key keeps ordered flushes")
         XCTAssertEqual(toggle.explanation, ordered)
         XCTAssertFalse(ownedArguments(session.config).contains("--nvme-durable-flush"))
-        XCTAssertFalse(session.config.wrapperArguments().contains("--nvme-durable-flush"))
 
         XCTAssertTrue(session.applyDurableDiskWritesToggle(true) == (true, nil))
         XCTAssertEqual(toggle.explanation, durable)
@@ -31,7 +30,6 @@ final class HvfDurableDiskWritesTests: XCTestCase {
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(latest, rootURL: library.rootURL,
             e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted))
         XCTAssertTrue(ownedArguments(launch).contains("--nvme-durable-flush"))
-        XCTAssertTrue(launch.wrapperArguments().contains("--nvme-durable-flush"))
 
         session.connectionState = .booting
         XCTAssertTrue(toggle.isDisabled)

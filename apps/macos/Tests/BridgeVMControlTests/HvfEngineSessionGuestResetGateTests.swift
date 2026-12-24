@@ -74,28 +74,6 @@ final class HvfEngineSessionGuestResetGateTests: XCTestCase {
         session.markStopped()
     }
 
-    func testWrapperStopDuringRebootDefersShutdownUntilNextServiceStart() throws {
-        for reset in Self.resets {
-            let root = try Self.root(); defer { try? FileManager.default.removeItem(at: root) }
-            let session = HvfEngineSession(config: Self.config(root), repoRoot: root) { _ in true }
-            let child = Process(), gate = Pipe()
-            child.executableURL = URL(fileURLWithPath: "/bin/sh"); child.arguments = ["-c", "read value"]
-            child.standardInput = gate; child.standardOutput = FileHandle.nullDevice
-            try child.run()
-            defer { try? gate.fileHandleForWriting.close(); child.waitUntilExit() }
-            let identity = HvfOwnedRuntimeIdentity(token: UUID(), processID: child.processIdentifier)
-            session.process = child; session.ownedProcessIdentity = identity
-            try Self.append(Self.boot + reset, root); session.poll()
-            guard case .requested = session.stopOwned(expectedToken: identity.token) else {
-                return XCTFail("Expected a graceful stop request: \(reset)")
-            }
-            XCTAssertNil(try? Self.control(root), "shutdown must not enter the reboot gap: \(reset)")
-            try Self.append(Self.boot, root); session.poll()
-            XCTAssertEqual(try Self.control(root), Self.shutdown, reset)
-            session.timer?.invalidate(); session.timer = nil
-        }
-    }
-
     func testOwnedStopDuringRebootDefersShutdownUntilNextServiceStart() throws {
         for reset in Self.resets {
             let queue = DispatchQueue(label: "owned-reset-gate-guest")

@@ -56,7 +56,6 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
             var warnings: [String] = []
             let launch = config.preparingSharedFolder { warnings.append($0) }
             XCTAssertNil(launch.shareHostDir); XCTAssertNil(launch.shareGuestDir)
-            XCTAssertFalse(launch.wrapperArguments().contains("--agent-share-host"))
             XCTAssertFalse(launch.readiness(repoRoot: fixture.root).launchBlockers.contains { $0.code.hasPrefix("share-") })
             XCTAssertEqual(warnings, [HvfEngineConfig.shareUnavailableMessage])
             XCTAssertEqual(config.libraryContext?.config.sharedFolderHostPath, path)
@@ -114,7 +113,8 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         guard case let .accepted(ticket) = session.requestGUIStart(configuration: launch) else {
             return XCTFail("dashboard start refused")
         }
-        let arguments = ticket.configuration.wrapperArguments()
+        let arguments = ticket.configuration.runnerArguments(
+            manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
         XCTAssertEqual(value(after: "--agent-share-host", in: arguments), selection.hostPath)
         XCTAssertEqual(value(after: "--agent-share-guest", in: arguments), selection.guestPath)
         try await drain { session.hasPendingGUIStart }
@@ -153,7 +153,6 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         XCTAssertNil(decoded.sharedFolder)
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(decoded, rootURL: fixture.root))
         XCTAssertNil(launch.shareHostDir); XCTAssertNil(launch.shareGuestDir)
-        XCTAssertFalse(launch.wrapperArguments().contains("--agent-share-host"))
         let library = fixture.library()
         XCTAssertNil(try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)).config.shareHostDir)
     }

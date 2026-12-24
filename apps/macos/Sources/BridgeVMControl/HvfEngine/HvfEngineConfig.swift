@@ -149,79 +149,6 @@ struct HvfEngineConfig: Equatable {
         return args
     }
 
-    func wrapperArguments(microphone: any HvfMicrophonePermission = HvfSystemMicrophonePermission()) -> [String] {
-        var args = [
-            "scripts/run-hvf-windows-installed-boot.sh",
-            "--target", targetDiskPath,
-            "--vars", uefiVarsPath,
-            "--evidence-dir", evidenceDir
-        ]
-        if let watchdogMs {
-            args.append(contentsOf: ["--watchdog-ms", String(watchdogMs)])
-        } else {
-            args.append("--no-watchdog")
-        }
-        args.append(contentsOf: [
-            "--ram-mib", String(ramMiB),
-            "--smp-cpus", String(smpCpus),
-            "--release",
-            "--skip-build",
-            "--agent-service-control", ctlFilePath,
-            "--agent-service-command", "whoami",
-            // The display window reads only display.fb; the PPM export was a
-            // per-interval checksum and re-encode nobody read. Without 3D a ramfb
-            // thread fills display.fb at ~30 fps; 100 ms still paces readback.
-            "--display-export-ms", "100",
-            "--ramfb-display-export-ms", "33",
-            "--display-export-fb", "\(evidenceDir)/display.fb",
-            "--enable-xhci",
-            "--input-control", "\(evidenceDir)/input.ctl"
-        ])
-        if let vtpmStateDir {
-            args.append(contentsOf: [
-                "--vtpm-state-dir", vtpmStateDir,
-                "--swtpm-bin", swtpmBin,
-                "--swtpm-key-stdin"
-            ])
-        }
-        if clipboardSync {
-            args.append("--agent-clipboard-sync")
-        }
-        if let host = shareHostDir, let guest = shareGuestDir, !host.isEmpty, !guest.isEmpty {
-            args.append(contentsOf: [
-                "--agent-share-host", host,
-                "--agent-share-guest", guest,
-                "--agent-share-ms", "2000",
-                "--agent-share-max-kb", String(HvfEngineConfig.shareMaxKiB)
-            ])
-        }
-        if virtioNet {
-            args.append("--virtio-net")
-        }
-        if audioEnabled {
-            args.append("--hda-coreaudio")
-        }
-        if audioEnabled && microphoneEnabled && microphone.status == .authorized {
-            args.append("--hda-microphone")
-        }
-        if nvmeBufferedIO {
-            args.append("--nvme-buffered-io")
-        }
-        if durableDiskWrites {
-            args.append("--nvme-durable-flush")
-        }
-        if let guestResolution {
-            args.append(contentsOf: ["--guest-resolution", guestResolution])
-        }
-        // The wrapper's 3D protocol defaults to Venus.
-        if virtioGpu3d {
-            args.append(contentsOf: ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"])
-        } else if virtioGpu2d {
-            args.append("--virtio-gpu")
-        }
-        return args
-    }
-
     /// This start's display: the user's 3D only when this copy of BridgeVM has the 3D stack, so
     /// that a 3D device that can't draw never starts; otherwise the standard display.
     func runnable3D(repoRoot: URL) -> HvfEngineConfig {
@@ -331,10 +258,6 @@ extension HvfEngineConfig {
 
         // The code (in `bridgevm app readiness --json` and the start log) names which component.
         let reinstall = "A BridgeVM component is missing or damaged. Reinstall BridgeVM."
-        let wrapper = repoRoot.appendingPathComponent("scripts/run-hvf-windows-installed-boot.sh")
-        if !fileManager.isExecutableFile(atPath: wrapper.path) {
-            launch("boot-wrapper-missing", reinstall)
-        }
         let runner = repoRoot.appendingPathComponent("target/release/examples/hvf_gic_boot_probe")
         if !fileManager.isExecutableFile(atPath: runner.path) {
             launch("signed-runner-missing", reinstall)

@@ -47,6 +47,15 @@ final class HvfOwnedRunnerFixture {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
+    func start() async throws -> HvfOwnedRuntimeIdentity {
+        guard case let .accepted(ticket) = session.requestGUIStart(configuration: session.config, policy: .requireNew) else {
+            throw CocoaError(.executableNotLoadable)
+        }
+        while ticket.workerPending { try await Task.sleep(nanoseconds: 5_000_000) }
+        guard case let .ownedLaunchAccepted(identity) = ticket.outcome else { throw CocoaError(.executableNotLoadable) }
+        return identity
+    }
+
     func awaitChildren() async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + 5
         while witnesses.count != 2, ProcessInfo.processInfo.systemUptime < deadline {

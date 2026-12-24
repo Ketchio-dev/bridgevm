@@ -34,7 +34,7 @@ final class LibraryDashboardRuntimeOwnershipTests: XCTestCase {
         session.ownedProcessIdentity = identity
         var requested: HvfOwnedRuntimeIdentity?, messages: [String] = []; var refreshes = 0
         LibraryDashboardPrimaryAction.stop(session: session,
-            requestStop: { _, target in requested = target; return .requested(deadline: nil) },
+            requestStop: { _, target in requested = target; return .requested },
             report: { messages.append($0) }, refresh: { refreshes += 1 })
         XCTAssertEqual(requested, identity); XCTAssertEqual(messages, ["Stop requested."])
         XCTAssertEqual(refreshes, 1)

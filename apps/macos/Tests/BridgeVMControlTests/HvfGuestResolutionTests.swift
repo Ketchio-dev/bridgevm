@@ -20,7 +20,6 @@ final class HvfGuestResolutionTests: XCTestCase {
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         XCTAssertNil(session.config.guestResolution, "An absent key leaves the resolution to the VMM")
         XCTAssertFalse(ownedArguments(session.config).contains("--guest-resolution"))
-        XCTAssertFalse(session.config.wrapperArguments().contains("--guest-resolution"))
 
         XCTAssertTrue(session.applyGuestResolution("1920x1080") == ("1920x1080", nil))
         let registration = try Data(contentsOf: fixture.registration(saved))
@@ -30,7 +29,6 @@ final class HvfGuestResolutionTests: XCTestCase {
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(latest, rootURL: library.rootURL,
             e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted))
         XCTAssertTrue(passes("1920x1080", in: ownedArguments(launch)))
-        XCTAssertTrue(passes("1920x1080", in: launch.wrapperArguments()))
         XCTAssertEqual(session.config, launch, "Rebound in place with the saved choice, as a native CLI start requires")
 
         // Automatic again restores the never-touched registration.

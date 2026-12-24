@@ -5,16 +5,14 @@ import XCTest
 
 @MainActor
 final class HvfRuntimeMutationAdmissionTests: XCTestCase {
-    func testMutationReservationPrecedesPublicationAndBlocksBothStartRoutes() throws {
+    func testMutationReservationPrecedesPublicationAndBlocksStart() throws {
         let f = try HvfOwnedRuntimeFixture(); defer { f.clean() }
         let session = f.session(); var notifications = 0
         let observer = session.objectWillChange.sink {
             notifications += 1
             guard session.hasPendingRuntimeMutation else { return }
             XCTAssertNil(session.reserveRuntimeMutation(kind: .snapshot))
-            if case .refused = session.start() {} else { XCTFail("UI start overlaps mutation") }
-            // CLI start is this same GUI start.
-            if case .refused = session.requestGUIStart(configuration: f.config, policy: .requireNew) {} else { XCTFail("CLI start overlaps mutation") }
+            if case .refused = session.requestGUIStart(configuration: f.config, policy: .requireNew) {} else { XCTFail("start overlaps mutation") }
         }
         defer { observer.cancel() }
         let reservation = try XCTUnwrap(session.reserveRuntimeMutation(kind: .vtpmReset))

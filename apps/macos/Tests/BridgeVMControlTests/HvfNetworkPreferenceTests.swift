@@ -40,7 +40,6 @@ final class HvfNetworkPreferenceTests: XCTestCase {
             return XCTFail("dashboard start refused")
         }
         XCTAssertFalse(ticket.configuration.virtioNet)
-        XCTAssertFalse(ticket.configuration.wrapperArguments().contains("--virtio-net"))
         XCTAssertFalse(ownedArguments(ticket.configuration).contains("--virtio-net"))
         try await drain { session.hasPendingGUIStart }
     }

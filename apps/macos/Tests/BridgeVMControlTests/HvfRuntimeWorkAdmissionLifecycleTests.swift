@@ -50,12 +50,9 @@ final class HvfRuntimeWorkAdmissionLifecycleTests: XCTestCase {
             XCTAssertTrue(standalone.acceptStartConfiguration(edited))
             guard f.assertRuntimePathsAbsent(standalone) else { return }
             let bytes = try f.snapshot()
-            standalone.start()
-            XCTAssertEqual(standalone.connectionState, .stopped)
-            XCTAssertFalse(standalone.events.isEmpty)
             XCTAssertFalse(standalone.attachToRunningVM(reportRefusal: false))
             XCTAssertFalse(standalone.attachIfStopped())
-            XCTAssertEqual(f.access.processLookups, 3)
+            XCTAssertEqual(f.access.processLookups, 2)
             XCTAssertEqual(f.access.keyRequests, 0)
             f.assertRuntimePathsAbsent(standalone)
             XCTAssertEqual(try f.snapshot(), bytes)
@@ -64,7 +61,7 @@ final class HvfRuntimeWorkAdmissionLifecycleTests: XCTestCase {
             let experimental = library.experimentalHvfRuntimeSession()
             XCTAssertTrue(library.experimentalHvfRuntimeSession() === experimental)
             XCTAssertNil(experimental.workAdmission)
-            XCTAssertEqual(f.access.processLookups, 3)
+            XCTAssertEqual(f.access.processLookups, 2)
         }
         do {
             let f = try HvfRuntimeWorkAdmissionFixture()

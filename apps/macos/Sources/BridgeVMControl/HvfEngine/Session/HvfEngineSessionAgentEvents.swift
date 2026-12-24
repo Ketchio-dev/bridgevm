@@ -41,8 +41,7 @@ extension HvfEngineSession {
         formatNewDataDisks()
         restoreDisc()
         sendDropsWaitingForWindows()
-        if let ownedController { ownedController.guestServiceReady() }
-        else { sendGracefulStopIfReady() }
+        ownedController?.guestServiceReady()
     }
 
     /// The control gate is per boot generation. After a guest reset record the next harness

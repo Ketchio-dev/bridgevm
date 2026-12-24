@@ -7,11 +7,8 @@ import XCTest
 final class HvfRuntimeStatusOwnedTests: XCTestCase {
     func testOwnedObservationReadsRetainedConnectionWithoutConsumingLogs() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
-        defer { f.owned.clean() }
-        f.owned.waitScript()
-        guard case let .ownedLaunchAccepted(identity) = f.session.start(policy: .requireNew) else {
-            return XCTFail("Expected a harmless owned child")
-        }
+        defer { f.clean() }
+        let identity = f.start()
         let log = URL(fileURLWithPath: f.owned.config.evidenceDir).appendingPathComponent("run.log")
         let unread = Data("BVAGENT READY host=never-read-by-status t=1\n".utf8)
         try unread.write(to: log)
@@ -32,19 +29,15 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.session.lastHeartbeatAge, heartbeat)
         XCTAssertEqual(try Data(contentsOf: log), unread)
         f.session.connectionState = .booting
-        try f.owned.releaseChild()
-        try f.waitForChildExit()
+        try f.exitChild()
         f.session.poll()
-        XCTAssertEqual(f.session.lastOwnedExit?.status, 0)
+        XCTAssertEqual(f.session.lastOwnedExit?.status, 7)
     }
 
     func testStatusDistinguishesAnAgentHelloFromTheCurrentBootsCommandService() async throws {
         let f = try HvfRuntimeStatusOwnedFixture()
-        defer { f.owned.clean() }
-        f.owned.waitScript()
-        guard case .ownedLaunchAccepted = f.session.start(policy: .requireNew) else {
-            return XCTFail("Expected a harmless owned child")
-        }
+        defer { f.clean() }
+        f.start()
         func check(_ state: String, _ started: Bool) throws {
             let value = try f.status()
             XCTAssertEqual(value.connectionState, state)
@@ -60,13 +53,14 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         try check("booting", false)
         f.session.handle(.serviceStart(tMs: 4))
         try check("connected", true)
-        try f.owned.releaseChild()
-        try await f.owned.observeExit(f.session)
+        try f.exitChild()
+        f.session.poll()
+        XCTAssertEqual(f.session.connectionState, .stopped)
     }
 
     func testPauseAndResumeReachCLIStatusWithoutChangingTheConnection() async throws {
         let f = try HvfRuntimeStatusOwnedFixture()
-        defer { f.owned.clean() }
+        defer { f.clean() }
         let root = f.library.rootURL, id = f.config.slug
         XCTAssertTrue(VMLibrary.save(f.config, rootURL: root))
         let library = try NativeRuntimeLibraryHandle.open(rootURL: root, create: false)
@@ -77,10 +71,7 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
             try await NativeRuntimeAppObservation.response(request, library: library.identity,
                 appInstanceID: appID, retainedModel: model)
         }
-        f.owned.waitScript()
-        guard case .ownedLaunchAccepted = f.session.start(policy: .requireNew) else {
-            return XCTFail("Expected a harmless owned child")
-        }
+        f.start()
         XCTAssertEqual(f.session.requestPause(), .requested)
         XCTAssertEqual(try f.status().cliLines.first, "State: Paused", "Input is held while pausing")
         let log = f.session.config.runLogURL
@@ -113,17 +104,17 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         try await checkStatus("Suspending", paused: true)
         f.session.suspendReported("BVSUSPEND failed: No space left")
         try await checkStatus("Running", paused: false)
-        try f.owned.releaseChild()
-        try await f.owned.observeExit(f.session)
+        try f.exitChild()
+        f.session.poll()
+        XCTAssertEqual(f.session.connectionState, .stopped)
     }
 
     func testPauseControlCannotWriteToAStaleRunOrResumeAStoppingVM() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
-        defer { f.owned.clean() }
-        f.owned.waitScript()
-        guard case let .ownedLaunchAccepted(identity) = f.session.start(policy: .requireNew) else {
-            return XCTFail("Expected a harmless owned child")
-        }
+        defer { f.clean() }
+        let identity = f.start()
+        f.run.controller.receive(.message(try f.run.event("ready", sequence: 1)))
+        f.run.controller.receive(.message(try f.run.event("helper-started", sequence: 2)))
         let app = UUID().uuidString, token = identity.token.uuidString, pid = identity.processID
         let input = f.session.config.runLogURL.deletingLastPathComponent().appendingPathComponent("input.ctl")
         let initial = try? Data(contentsOf: input)
@@ -156,20 +147,19 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         f.session.connectionState = .stopping
         XCTAssertEqual(try send(.resume).refusal, .refused)
         f.session.connectionState = .booting
-        try f.owned.releaseChild()
-        try f.waitForChildExit() // Process exited but the owning timer has not polled yet.
+        try f.exitChild(confirmed: false) // Process exited but the owning timer has not polled yet.
         XCTAssertEqual(try send(.resume).refusal, .refused)
         XCTAssertEqual(try? Data(contentsOf: input), initial)
         f.session.poll()
     }
 
     func testPauseDoesNotOverrideStartupShutdownOrFailure() throws {
-        let f = try HvfRuntimeStatusOwnedFixture(readyForLaunch: false)
-        defer { f.owned.clean() }
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.clean() }
         f.session.handle(.unknown("BVPAUSE paused"))
         XCTAssertNil(try f.status().paused, "No retained process")
         f.owned.existingRuntime = true
-        XCTAssertEqual(f.session.start(), .observedAttachment)
+        XCTAssertTrue(f.session.attachToRunningVM())
         f.session.handle(.unknown("BVPAUSE paused"))
         let start = HvfGUIStartOperation(configuration: f.session.config)
         func checkPrecedence(_ state: String) throws {
@@ -192,13 +182,9 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
 
     func testExitedChildRemainsOwnedUntilSessionExplicitlyObservesItsExit() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
-        defer { f.owned.clean() }
-        f.owned.waitScript(exit: 23)
-        guard case let .ownedLaunchAccepted(identity) = f.session.start(policy: .requireNew) else {
-            return XCTFail("Expected a harmless owned child")
-        }
-        try f.owned.releaseChild()
-        try f.waitForChildExit()
+        defer { f.clean() }
+        let identity = f.start()
+        try f.exitChild()
         let effects = f.effects, before = f.session.runtimeObservation()
         let unpolled = try f.status()
         XCTAssertEqual(unpolled.ownership, .owned, "Status must not refresh liveness by polling the Process")
@@ -213,15 +199,15 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(terminal.lastOwnedExit?.process.token, identity.token.uuidString)
         XCTAssertEqual(terminal.lastOwnedExit?.process.processID, identity.processID)
         XCTAssertEqual(terminal.lastOwnedExit?.reason, "exit")
-        XCTAssertEqual(terminal.lastOwnedExit?.status, 23); XCTAssertNil(terminal.graphicsMode)
+        XCTAssertEqual(terminal.lastOwnedExit?.status, 7); XCTAssertNil(terminal.graphicsMode)
         XCTAssertEqual(f.effects, effects)
     }
 
     func testAttachedObservationDoesNotClaimOwnershipOrProbeAgain() throws {
-        let f = try HvfRuntimeStatusOwnedFixture(readyForLaunch: false)
-        defer { f.owned.clean() }
+        let f = try HvfRuntimeStatusOwnedFixture()
+        defer { f.clean() }
         f.owned.existingRuntime = true
-        XCTAssertEqual(f.session.start(), .observedAttachment)
+        XCTAssertTrue(f.session.attachToRunningVM())
         let effects = f.effects, before = f.session.runtimeObservation()
         let value = try f.status()
         XCTAssertEqual(value.ownership, .attachedObservation)
@@ -234,23 +220,18 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
         XCTAssertEqual(f.owned.keys.requests, 0)
     }
 
-    func testAttachedObservationKeepsPriorOwnedSignalExitAsHistoryOnly() throws {
+    func testAttachedObservationKeepsPriorOwnedExitAsHistoryOnly() throws {
         let f = try HvfRuntimeStatusOwnedFixture()
-        defer { f.owned.clean() }
-        f.owned.waitScript()
-        guard case let .ownedLaunchAccepted(identity) = f.session.start(policy: .requireNew) else {
-            return XCTFail("Expected a harmless owned child")
-        }
-        let child = try XCTUnwrap(f.owned.child)
-        child.terminate()
-        try f.waitForChildExit()
+        defer { f.clean() }
+        let identity = f.start()
+        try f.exitChild()
         f.session.poll()
         f.session.handle(.unknown("BVPAUSE paused")) // A stale record cannot pause an exited run.
         let exited = try f.status()
         XCTAssertEqual(exited.ownership, .ownedExitObserved)
         XCTAssertNil(exited.paused)
-        XCTAssertEqual(exited.lastOwnedExit?.reason, "uncaughtSignal")
-        XCTAssertEqual(exited.lastOwnedExit?.status, SIGTERM)
+        XCTAssertEqual(exited.lastOwnedExit?.reason, "exit")
+        XCTAssertEqual(exited.lastOwnedExit?.status, 7)
         f.owned.existingRuntime = true
         XCTAssertTrue(f.session.attachToRunningVM())
         f.session.handle(.unknown("BVPAUSE paused"))
@@ -268,15 +249,16 @@ final class HvfRuntimeStatusOwnedTests: XCTestCase {
 
 @MainActor
 private final class HvfRuntimeStatusOwnedFixture {
-    let owned: HvfOwnedRuntimeFixture
+    let run: HvfOwnedRuntimeControllerTests.Fixture
+    var owned: HvfOwnedRuntimeFixture { run.base }
     let config: VMConfig
     let session: HvfEngineSession
     let library: LibraryModel
     var effects: [Int] { [owned.launches, owned.lookups, owned.keys.requests] }
 
-    init(readyForLaunch: Bool = true) throws {
-        let owned = try HvfOwnedRuntimeFixture(readyForLaunch: readyForLaunch)
-        self.owned = owned
+    init() throws {
+        run = try .init(inputFile: true)
+        let owned = run.base
         let root = owned.root.appendingPathComponent("library")
         config = VMConfig(id: "status-owned", name: "owned", displayName: "owned", backendKind: "hvf-engine",
             bootMode: "windows-hvf", bundlePath: root.appendingPathComponent("owned.bundle").path,
@@ -297,13 +279,28 @@ private final class HvfRuntimeStatusOwnedFixture {
         return value
     }
 
-    func waitForChildExit() throws {
-        let child = try XCTUnwrap(owned.child)
-        let deadline = ProcessInfo.processInfo.systemUptime + 3
-        // Keep the main actor occupied so the existing runtime timer cannot observe this exit first.
-        while child.isRunning, ProcessInfo.processInfo.systemUptime < deadline {
-            Thread.sleep(forTimeInterval: 0.005)
+    @discardableResult
+    func start() -> HvfOwnedRuntimeIdentity {
+        run.bind(session)
+        session.beginOwnedInputBoot()
+        session.startPolling()
+        return run.controller.identity
+    }
+
+    /// The runner, its cleanup `confirmed`, exits; the session has not polled yet. Synchronous, so its timer can't.
+    func exitChild(confirmed: Bool = true) throws {
+        if confirmed {
+            run.controller.receive(.message(try run.event("ready", sequence: 1)))
+            run.controller.receive(.message(try run.event("complete-not-admitted", sequence: 2, success: true)))
+            run.controller.receive(.eof)
         }
-        XCTAssertFalse(child.isRunning, "The exact harmless fixture child must exit within its deadline")
+        try run.gate.fileHandleForWriting.close()
+        run.process.waitUntilExit()
+    }
+
+    func clean() {
+        run.controller.onChange = nil
+        session.timer?.invalidate()
+        run.clean()
     }
 }

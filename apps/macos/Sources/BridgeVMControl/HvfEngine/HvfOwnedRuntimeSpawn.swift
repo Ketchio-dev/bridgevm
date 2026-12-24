@@ -20,7 +20,7 @@ final class HvfOwnedRuntimeSpawn: @unchecked Sendable {
     deinit { hello.resetBytes(in: hello.indices) }
 }
 
-extension HvfOwnedRuntimeLaunch {
+enum HvfOwnedRuntimeLaunch {
     static func spawn(config: HvfEngineConfig, repoRoot: URL, runner: URL, manifest: Data,
                       key: Data?, launch: (Process) throws -> Void) throws -> HvfOwnedRuntimeSpawn {
         let token = UUID()
