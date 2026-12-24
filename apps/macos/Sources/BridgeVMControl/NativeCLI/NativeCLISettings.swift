@@ -12,6 +12,8 @@ struct NativeCLISettings: Encodable {
     let installPending, startWithBridgeVM: Bool?
     let experimental3DAllowed, virtioDisplayDriverInstalled, hardwareCursor, retinaResolution: Bool?
     let microphoneEnabled, networkEnabled, clipboardSyncEnabled: Bool?
+    /// A saved pair only; neither folder is checked for availability.
+    let sharedFolderConfigured: Bool
     let durableDiskWritesEnabled, rollbackEnabled: Bool?
     let printToMac, openGuestFilesOnMac, openGuestLinksOnMac: Bool?
 
@@ -36,6 +38,7 @@ struct NativeCLISettings: Encodable {
         microphoneEnabled = saved.microphoneEnabled
         networkEnabled = saved.networkEnabled
         clipboardSyncEnabled = saved.clipboardSyncEnabled
+        sharedFolderConfigured = saved.sharedFolder != nil
         durableDiskWritesEnabled = saved.durableDiskWritesEnabled
         rollbackEnabled = saved.rollbackEnabled
         printToMac = saved.printToMac
@@ -48,6 +51,7 @@ struct NativeCLISettings: Encodable {
         "  CPUs: \(cpuCount.map(String.init) ?? "not set")\n" +
         "  Memory (MiB): \(memoryMiB.map(String.init) ?? "not set")\n" +
         "  Display: \(displayWidth)x\(displayHeight)\n" +
+        "  Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")\n" +
         "Use --json for all reported settings.\n"
     }
 }

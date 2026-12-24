@@ -193,7 +193,7 @@ def summary(command, report, allowed):
     if command == "settings":
         return select(report, "vmID scope backendKind displayWidth displayHeight cpuCount memoryMiB installPending "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
-                      "retinaResolution microphoneEnabled clipboardSyncEnabled durableDiskWritesEnabled rollbackEnabled "
+                      "retinaResolution microphoneEnabled clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "snapshot-list":
         return dict(vmID=report["vmID"], scope=report["scope"], complete=report["complete"],
