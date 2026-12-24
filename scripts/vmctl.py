@@ -28,9 +28,9 @@ from vmctl_windows import ControlError, focus_window, guest_restarted, parse_con
 
 
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
-NATIVE_COMMANDS = ("doctor", "list", "inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                   "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution", "set-command-key",
-                   "set-network", "set-durable-disk-writes", "set-auto-start", "set-retina", "set-hardware-cursor")
+NATIVE_COMMANDS = ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
+                   "start", "pause", "resume", "suspend", "stop", "set", "install", "install-cancel",
+                   "snapshot-create", "snapshot-restore", "snapshot-export", "create-windows")
 OPERATION_ERRORS = (ControlError, OSError, ValueError, LookupError)
 RUN_CHANGED = "VM run changed. Check its status, and take a new screenshot before sending pixel input."
 # The guest may still act on these after an error, so none is ever repeated.

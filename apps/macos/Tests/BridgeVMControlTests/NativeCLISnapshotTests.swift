@@ -25,7 +25,6 @@ final class NativeCLISnapshotTests: XCTestCase {
                 XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: arguments))
             }
         }
-        XCTAssertTrue(NativeCLI.help.contains("bridgevm.app-snapshot.v1"))
     }
 
     func testListReadsOnlyMetadataInStoreOrderWithoutCreatingFilesOrRunningTheHelper() throws {

@@ -11,33 +11,20 @@ struct NativeCLISetPreference: Encodable {
     var complete: Bool { unavailableReason == nil }
     var exitStatus: Int32 { complete ? 0 : (unavailableReason == "hostResourceLimit" ? 2 : 1) }
 
-    private struct Key: CodingKey {
-        let stringValue: String
-        var intValue: Int? { nil }
-        init(_ name: String) { stringValue = name }
-        init?(stringValue: String) { self.init(stringValue) }
-        init?(intValue: Int) { nil }
+    private enum CodingKeys: String, CodingKey {
+        case schema, vmID, complete, changed, unavailableReason, maximumCPUCount, memoryChoicesMiB
     }
 
     func encode(to encoder: Encoder) throws {
-        var fields = encoder.container(keyedBy: Key.self)
-        try fields.encode("bridgevm.app-set-\(setting.name).v1", forKey: Key("schema"))
-        try fields.encode("saved-configuration", forKey: Key("scope"))
-        try fields.encode(vmID, forKey: Key("vmID"))
-        switch setting {
-        case let .resources(cpus, memory):
-            try fields.encode(cpus, forKey: Key("cpuCount"))
-            try fields.encode(memory, forKey: Key("memoryMiB"))
-        case let .toggle(toggle, on): try fields.encode(on, forKey: Key(toggle.jsonField))
-        case .resolution(let mode): try fields.encode(mode, forKey: Key("guestResolution"))
-        case .commandKey(let mode): try fields.encode(mode, forKey: Key("commandKeyMode"))
-        }
-        try fields.encode(complete, forKey: Key("complete"))
-        try fields.encodeIfPresent(changed, forKey: Key("changed"))
-        try fields.encodeIfPresent(unavailableReason, forKey: Key("unavailableReason"))
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode("bridgevm.app-set.v1", forKey: .schema)
+        try fields.encode(vmID, forKey: .vmID)
+        try fields.encode(complete, forKey: .complete)
+        try fields.encodeIfPresent(changed, forKey: .changed)
+        try fields.encodeIfPresent(unavailableReason, forKey: .unavailableReason)
         if unavailableReason == "hostResourceLimit" {
-            try fields.encode(NativeRuntimeSetting.cpuLimit, forKey: Key("maximumCPUCount"))
-            try fields.encode(CreateVMMemoryOptions.current.choicesMiB, forKey: Key("memoryChoicesMiB"))
+            try fields.encode(NativeRuntimeSetting.cpuLimit, forKey: .maximumCPUCount)
+            try fields.encode(CreateVMMemoryOptions.current.choicesMiB, forKey: .memoryChoicesMiB)
         }
     }
 
@@ -68,22 +55,12 @@ struct NativeCLISetPreference: Encodable {
 
     var text: String {
         guard let reason = unavailableReason else {
-            let id = NativeCLITextValue.escaped(vmID), status = changed == true ? "saved" : "unchanged"
-            let value: String
-            switch setting {
-            case .toggle(.autoStart, let on):
-                return "\(id): automatic start when BridgeVM opens is \(on ? "on" : "off") (\(status)).\n"
-            case .toggle(.hardwareCursor, let on):
-                return "\(id): Use Mac pointer for Windows: \(on ? "on" : "off") (\(status)).\n"
-                    + "After Guest Tools updates the 2D display driver setting, restart Windows for it to take effect.\n"
-            case .toggle(.network, let on): value = "networking \(on ? "on" : "off")"
-            case .toggle(.durableDiskWrites, let on): value = "durable disk writes \(on ? "on" : "off")"
-            case .toggle(.retina, let on): value = "experimental Retina resolution \(on ? "on" : "off")"
-            case .resolution(let mode): value = "startup resolution \(mode)"
-            case .commandKey(let mode): value = "Command key: \(mode == "mac" ? "Mac shortcuts" : "Windows key")"
-            case let .resources(cpus, memory): value = "\(cpus) CPUs, \(memory) MiB"
+            let id = NativeCLITextValue.escaped(vmID)
+            guard changed == true else { return "\(id): already set. Nothing changed.\n" }
+            if case .toggle(.hardwareCursor, _) = setting {
+                return "\(id): saved for the next start. Then restart Windows once more for it to take effect.\n"
             }
-            return "\(id): \(value) for the next start (\(status)).\n"
+            return "\(id): saved for the next start.\n"
         }
         switch (reason, setting) {
         case ("hostResourceLimit", _):
@@ -111,36 +88,36 @@ struct NativeCLISetPreference: Encodable {
 }
 
 extension NativeRuntimeSetting {
-    /// `name` and `values` are the command's `set-<name>` and its `--flag value` pairs.
-    static func parse(name: String, values: [String: String]) throws -> Self {
-        if name == "resources" {
-            guard values.count == 2, let cpus = values["--cpus"].flatMap(Int.init),
-                  let memory = values["--memory-mib"].flatMap(Int.init) else {
-                throw NativeCLIError.invalid("Expected set-resources ID --cpus N --memory-mib N.")
+    /// The NAME=VALUE arguments of `set`: one setting, or cpus and memory-mib together.
+    static func parse(_ arguments: some Sequence<String>) throws -> Self {
+        var values: [String: String] = [:]
+        for argument in arguments {
+            let pair = argument.split(separator: "=", maxSplits: 1).map(String.init)
+            guard pair.count == 2, values.updateValue(pair[1], forKey: pair[0]) == nil else {
+                throw NativeCLIError.invalid("Expected NAME=VALUE once per setting, not \(argument). Settings:\n\(usage)")
             }
+        }
+        if values.count == 2, let cpus = values["cpus"].flatMap(Int.init), let memory = values["memory-mib"].flatMap(Int.init) {
             return .resources(cpuCount: cpus, memoryMiB: memory)
         }
-        let toggle = Toggle(rawValue: name)
-        let choices = toggle != nil ? ["on", "off"] : name == "resolution" ? resolutionChoices
-            : HvfCommandKeyMode.allCases.map(\.rawValue)
-        guard values.count == 1, let value = values["--" + name], choices.contains(value) else {
-            throw NativeCLIError.invalid("Expected set-\(name) ID --\(name) \(choices.joined(separator: "|")).")
+        if values.count == 1, let (name, value) = values.first {
+            if let toggle = Toggle(rawValue: name), ["on", "off"].contains(value) { return .toggle(toggle, value == "on") }
+            if name == "resolution", resolutionChoices.contains(value) { return .resolution(value) }
+            if name == "command-key", HvfCommandKeyMode(rawValue: value) != nil { return .commandKey(value) }
         }
-        if let toggle { return .toggle(toggle, value == "on") }
-        return name == "resolution" ? .resolution(value) : .commandKey(value)
+        throw NativeCLIError.invalid("Set one of these at a time:\n\(usage)")
     }
 
-    static let names = ["resources", "resolution", "command-key"] + Toggle.allCases.map(\.rawValue)
-}
-
-extension NativeRuntimeSetting.Toggle {
-    var jsonField: String {
-        switch self {
-        case .network: return "networkEnabled"
-        case .durableDiskWrites: return "durableDiskWritesEnabled"
-        case .autoStart: return "startWithBridgeVM"
-        case .retina: return "retinaEnabled"
-        case .hardwareCursor: return "hardwareCursorEnabled"
-        }
-    }
+    static let usage = """
+          cpus=N memory-mib=N        Always together.
+          network=on|off
+          resolution=MODE            At startup: \(resolutionChoices.prefix(5).joined(separator: ", ")),
+                                     \(resolutionChoices.dropFirst(5).joined(separator: ", ")).
+          retina=on|off              Experimental: native pixels at 200%. Off later sets 100%.
+          command-key=mac|windows    What the Command key does in Windows.
+          hardware-cursor=on|off     On: the Mac draws the pointer.
+          auto-start=on|off          Start or resume this VM when BridgeVM opens.
+          durable-disk-writes=on|off Slower. Off can lose the last second of writes
+                                     if the Mac loses power.
+    """
 }

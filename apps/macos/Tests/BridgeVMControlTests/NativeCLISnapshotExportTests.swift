@@ -18,7 +18,7 @@ final class NativeCLISnapshotExportTests: XCTestCase {
             XCTAssertTrue(parsed.json)
         }
         XCTAssertTrue(try NativeCLIOptions.parse(arguments: ["snapshot-export", "--help"]).showHelp)
-        XCTAssertTrue(NativeCLI.help.contains("snapshot-export ID OUTPUT"))
+        XCTAssertTrue(NativeCLI.help.contains("snapshot-export ID FOLDER"))
     }
 
     func testParserRejectsAmbiguousOrUnsafeArguments() {

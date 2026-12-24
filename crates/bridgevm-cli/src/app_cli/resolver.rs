@@ -9,14 +9,7 @@ use std::os::unix::fs::OpenOptionsExt;
 const PROTOCOL_MARKER: &[u8] = b"bridgevm-native-cli-v1";
 const MAX_EXECUTABLE_BYTES: u64 = 256 * 1024 * 1024;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Candidate {
-    pub(super) path: PathBuf,
-    pub(super) status: &'static str,
-    pub(super) detail: Option<String>,
-}
-
-pub(super) fn installed_candidates() -> Result<Vec<PathBuf>> {
+fn installed_candidates() -> Result<Vec<PathBuf>> {
     let executable = env::current_exe()
         .and_then(|path| path.canonicalize())
         .context("could not locate the current bridgevm executable")?;
@@ -29,40 +22,19 @@ pub(super) fn resolve() -> Result<PathBuf> {
 }
 
 fn resolve_candidates(paths: Vec<PathBuf>) -> Result<PathBuf> {
-    let Some(first) = paths
+    let Some(path) = paths
         .into_iter()
-        .map(inspect)
-        .find(|candidate| candidate.status != "missing")
+        .find(|path| fs::symlink_metadata(path).is_ok())
     else {
         bail!("compatible BridgeVM.app or BridgeVMControl.app was not found; install it in /Applications or ~/Applications, or use the CLI bundled in its Contents/Resources/target/release directory")
     };
-    if let Some(problem) = first.detail {
-        bail!(
-            "incompatible native app at {}; install a current BridgeVM app or use its paired CLI: {problem}",
-            first.path.display()
-        );
-    }
-    Ok(first.path)
-}
-
-pub(super) fn inspect(path: PathBuf) -> Candidate {
-    let (status, detail) = match fs::symlink_metadata(&path) {
-        Ok(metadata) if !metadata.file_type().is_file() => (
-            "invalid",
-            Some("native app executable is not a regular file".to_string()),
-        ),
-        Ok(_) => match validate_marker(&path) {
-            Ok(()) => ("compatible", None),
-            Err(error) => ("incompatible", Some(format!("{error:#}"))),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => ("missing", None),
-        Err(error) => ("unreadable", Some(error.to_string())),
-    };
-    Candidate {
-        path,
-        status,
-        detail,
-    }
+    validate_marker(&path).with_context(|| {
+        format!(
+            "incompatible native app at {}; install a current BridgeVM app or use its paired CLI",
+            path.display()
+        )
+    })?;
+    Ok(path)
 }
 
 fn candidates(executable: &Path, home: Option<&Path>) -> Vec<PathBuf> {

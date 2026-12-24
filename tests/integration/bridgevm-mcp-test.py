@@ -129,7 +129,7 @@ sys.exit(1)
             (dict(networkEnabled=True), "busy", "Shut down the VM"),
             (dict(networkEnabled=True), "suspended", "Start it and shut it down"),
             (dict(retinaResolution=True), "pendingSetting", "must check this VM’s settings"),
-            (dict(startWithBridgeVM=True), "suspended", "change automatic startup in its Settings"),
+            (dict(startWithBridgeVM=True), "suspended", "change auto-start in BridgeVM"),
             (dict(networkEnabled=True), "ownerUnavailable", "Ask the user to open it"),
             (dict(networkEnabled=True), "Private words", "Read bridgevm_status about settings"),
             (dict(cpuCount=5, memoryMiB=4096), "hostResourceLimit", "up to 4 CPUs and these memory sizes in MiB: 2048, 4096"),
@@ -204,14 +204,14 @@ with Path(__file__).with_name("calls").open("a") as log:
 print(Path(__file__).with_name("reply").read_text())
 ''')
         cases = (
-            ("network", dict(networkEnabled=False), ["--network", "off"], ("off", 0, None)),
-            ("durability", dict(durableDiskWritesEnabled=True), ["--durable-disk-writes", "on"], ("on", 1)),
-            ("auto-start", dict(startWithBridgeVM=False), ["--auto-start", "off"], ("off", 0)),
-            ("hardware-cursor", dict(hardwareCursor=True), ["--hardware-cursor", "on"], ("on", 1)),
-            ("retina", dict(retinaResolution=True), ["--retina", "on"], ("on", 1)),
-            ("command-key", dict(commandKeyMode="windows"), ["--command-key", "windows"], ("Mac", "win", True)),
-            ("resolution", dict(guestResolution="auto"), ["--resolution", "auto"], ("AUTO", "1280x720", "")),
-            ("resources", dict(cpuCount=2, memoryMiB=4096), ["--cpus", "2", "--memory-mib", "4096"], (0, 2.0)),
+            ("network", dict(networkEnabled=False), ["network=off"], ("off", 0, None)),
+            ("durability", dict(durableDiskWritesEnabled=True), ["durable-disk-writes=on"], ("on", 1)),
+            ("auto-start", dict(startWithBridgeVM=False), ["auto-start=off"], ("off", 0)),
+            ("hardware-cursor", dict(hardwareCursor=True), ["hardware-cursor=on"], ("on", 1)),
+            ("retina", dict(retinaResolution=True), ["retina=on"], ("on", 1)),
+            ("command-key", dict(commandKeyMode="windows"), ["command-key=windows"], ("Mac", "win", True)),
+            ("resolution", dict(guestResolution="auto"), ["resolution=auto"], ("AUTO", "1280x720", "")),
+            ("resources", dict(cpuCount=2, memoryMiB=4096), ["cpus=2", "memory-mib=4096"], (0, 2.0)),
         )
         reply = self.fixture.bridgevm.with_name("reply")
         tool = "change_setting"

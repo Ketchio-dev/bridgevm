@@ -1,23 +1,14 @@
 //! Command-line arguments: the top-level commands and the own-HVF reports the
-//! installed-boot wrapper runs. The native app commands are in `app.rs`.
+//! installed-boot wrapper runs.
 
 use crate::*;
-
-mod app;
-pub(crate) use app::*;
+use std::ffi::OsString;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "bridgevm",
     about = "BridgeVM CLI for the native app library and local HVF tools",
-    after_help = "Native app inventory (no app window or guest launch):
-  bridgevm app list --json
-  bridgevm app inspect VM_ID
-
-Own-HVF reports (no guest launch):
-  bridgevm hvf virtio-gpu-trace-report --trace PATH
-
-Use COMMAND --help for details."
+    after_help = "Start with `bridgevm app --help`."
 )]
 pub(crate) struct Cli {
     #[command(subcommand)]
@@ -26,8 +17,12 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Create and manage the VMs in your BridgeVM library.
-    App(AppArgs),
+    /// Create and manage the VMs in your BridgeVM library, through the installed app.
+    #[command(disable_help_flag = true)]
+    App {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        arguments: Vec<OsString>,
+    },
     #[command(
         subcommand,
         about = "Own-HVF local-only GPU reports",

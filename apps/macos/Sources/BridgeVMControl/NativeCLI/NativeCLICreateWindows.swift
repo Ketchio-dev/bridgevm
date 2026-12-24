@@ -80,12 +80,6 @@ extension NativeCLICreateWindows {
 enum NativeCLICreateWindowsGuidance {
     static let limitation = "A VM created without driver files can’t install Windows."
     static let setup = "To install Windows, delete this VM in the app and create it again with --fetch-drivers, or create it in the app with Download Drivers."
-    static let help = ["Without --fetch-drivers the VM has no driver files and can’t install Windows.",
-        "With --fetch-drivers, the pinned Microsoft-signed Red Hat virtio-win storage,",
-        "serial and network drivers (about 95 MB) are downloaded once from the official",
-        "source, checked against their pinned SHA-256 and sealed with the VM, so the",
-        "install command can complete it."].joined(separator: "\n      ")
-
     static func text(id: String) -> String {
         "No installation or guest boot was run.\n"
             + limitation + "\n" + setup + "\n"
@@ -156,7 +150,7 @@ enum NativeCLICreateWindowsParser {
         for argument in arguments {
             if skipValue { skipValue = false; continue }
             if argument == "--library" { skipValue = true; continue }
-            if ["--json", "--help", "-h"].contains(argument) { continue }
+            if argument == "--json" { continue }
             return argument == "create-windows"
         }
         return false
@@ -169,7 +163,7 @@ enum NativeCLICreateWindowsParser {
         // The Create sheet's recommendation: 6 GiB, or 4 GiB on an 8 GiB Mac.
         var disk = 64, memory = CreateVMMemoryOptions(hostBytes: hostMemoryBytes).recommendedMiB, cpus = 4
         var resolution = NativeCLICreateWindowsOptions.resolutions["1440x900"]!
-        var json = false, help = false, network = true, fetchDrivers = false, index = 0
+        var json = false, network = true, fetchDrivers = false, index = 0
         var seen = Set<String>()
         while index < arguments.count {
             let argument = arguments[index]
@@ -192,22 +186,15 @@ enum NativeCLICreateWindowsParser {
             case "--json": try once(argument, seen: &seen); json = true
             case "--no-network": try once(argument, seen: &seen); network = false
             case "--fetch-drivers": try once(argument, seen: &seen); fetchDrivers = true
-            case "--help", "-h": try once("help", seen: &seen); help = true
             default:
                 guard !argument.hasPrefix("-"), name == nil else {
-                    throw NativeCLIError.invalid("Unknown or duplicate create-windows argument. Run `bridgevm app create-windows --help`.")
+                    throw NativeCLIError.invalid("Unknown or duplicate create-windows argument. Run `bridgevm app --help`.")
                 }
                 name = argument
             }
             index += 1
         }
         guard seen.contains("command") else { throw NativeCLIError.invalid("Expected create-windows command.") }
-        if help {
-            let placeholder = NativeCLICreateWindowsOptions(name: "help", isoPath: "/help", diskGiB: disk,
-                memoryMiB: memory, cpuCount: cpus, resolution: resolution, networkEnabled: network)
-            return .init(command: .createWindows(placeholder), libraryRoot: library ?? defaultLibrary,
-                         json: json, showHelp: true)
-        }
         guard let name, VMLibrary.normalizedVMName(name) == name else {
             throw NativeCLIError.invalid("Enter a short VM name without surrounding whitespace or control characters.")
         }
