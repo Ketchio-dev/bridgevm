@@ -187,7 +187,7 @@ struct HvfVMSettingsSheet: View {
                 .id(Destination.general)
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
-                if !session.isLinuxGuest { microphoneToggle }
+                microphoneToggle
             }
             .id(Destination.hardware)
             Section("Disk") {

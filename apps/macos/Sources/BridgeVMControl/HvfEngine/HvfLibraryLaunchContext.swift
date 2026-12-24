@@ -44,7 +44,7 @@ extension HvfEngineConfig {
             durableDiskWrites: config.durableDiskWritesEnabled ?? false,
             rollback: config.rollbackEnabled ?? false,
             secondDisplay: config.secondDisplayEnabled ?? false,
-            microphoneEnabled: !linux && config.microphoneEnabled ?? false,
+            microphoneEnabled: config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),
             dataDisks: HvfDataDisks.names(config.dataDisks).map { HvfDataDisks.url($0, bundlePath: config.bundlePath).path },
             guestResolution: config.guestResolution,

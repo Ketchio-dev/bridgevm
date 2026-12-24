@@ -255,8 +255,11 @@ screen. If Linux doesn't allow that (its SELinux rules may not), they go to a ne
 folder in `/var/tmp/bridgevm` that only this user can open, or only root if nobody is
 signed in. The notice names the folder. Nothing in Linux is replaced.
 
-Linux has no Guest Tools, so there is no clipboard sharing, shared folder, disc
-image or microphone, and there is no TPM. Text is typed
+**Use microphone** in the VM's settings, off by default, lets Linux record from your
+Mac's default input from the next start.
+
+Linux has no Guest Tools, so there is no clipboard sharing, shared folder or disc
+image, and there is no TPM. Text is typed
 as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images

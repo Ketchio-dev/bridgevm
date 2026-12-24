@@ -14,7 +14,7 @@
 //! again. A ring above HIGH_WATER_BYTES drops its oldest audio down to the
 //! prime level, which bounds the delay when the Mac's input clock runs ahead;
 //! a full ring drops new input. A new capture stream starts from an empty ring,
-//! and so does the guest's first read after a pause closed the queue.
+//! and so does the guest's first read after a pause.
 //! A queue that cannot open queues one line, printed by the next guest read so
 //! it comes before the final report. The guest records silence, and the queue is
 //! tried again every STALL while it does.
@@ -141,7 +141,7 @@ struct Control {
     capturing: AtomicBool,
     /// The Mac's default input changed since the supervisor last looked.
     input_changed: AtomicBool,
-    /// The queue closed while the VM was paused: the ring holds audio from the pause.
+    /// The VM was paused while its guest recorded: the ring may hold audio from the pause.
     paused_audio: AtomicBool,
     shutdown: AtomicBool,
 }
@@ -389,6 +389,10 @@ fn supervise(
             continue;
         }
         failed_at = None;
+        if wanted {
+            // Paused: the guest's next read drops what the queue records until it closes.
+            control.paused_audio.store(true, Ordering::Release);
+        }
         if input.is_none() {
             if wanted {
                 thread::park_timeout(PAUSE_POLL);
@@ -403,11 +407,6 @@ fn supervise(
             _ => {
                 input = None;
                 idle_since = None;
-                if wanted {
-                    // Closed by the pause, its callbacks ended: Windows' next read drops what it
-                    // recorded during the pause.
-                    control.paused_audio.store(true, Ordering::Release);
-                }
             }
         }
     }

@@ -45,7 +45,7 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Your virtual machine uses the local network to reach devices and services such as your router’s DNS server.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Windows uses your Mac’s microphone while recording when Use microphone is on in this VM’s settings.</string>
+    <string>A VM uses your Mac’s microphone while recording when Use microphone is on in this VM’s settings.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>
