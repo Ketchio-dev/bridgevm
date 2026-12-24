@@ -70,6 +70,12 @@ can come with actionable `launchBlockers`. An unavailable app or an unobserved s
 is not proof that a VM is off. If a tool isn't in `tools/list`, check startup options
 and refresh the client's tool list.
 
+If Guest Tools never starts, check `bridgevm_status` before waiting again. A session's
+`lastOwnedExit` reports the app-owned runner's exit code (`reason: "exit"`) or signal
+number (`reason: "uncaughtSignal"`) in `status`. If the reason is `unknown`, don't
+interpret the number. The runner can exit while teardown is still in progress.
+Even exit code 0 does not prove Windows shut down cleanly or that it's safe to restart.
+
 ## Enable just the actions you need
 
 Use a disposable VM and a client you trust. Every additional group requires at
