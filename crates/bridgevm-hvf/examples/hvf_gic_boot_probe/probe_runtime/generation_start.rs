@@ -67,32 +67,21 @@ impl BootAutomation {
         let ramfb_sample_loop = RamfbSampleLoop::from_env();
         let live_display_exporter = LiveDisplayExporter::from_env();
         let setup_input_host_wake = SetupInputHostWake::new();
-        // The agent console runs on VM time, from this boot's start (boot_clocks).
-        let boot_started = crate::boot_clocks::agent_origin(&crate::boot_clocks::Live);
-        let boot_timer = BootTimer::from_env();
+        // On VM time, like the service's ticks: its timeouts leave VM pauses out.
+        let boot_started = bridgevm_hvf::vm_clock::active_now();
         let services = &mut *probe.services;
         let agent_harness = AgentConsoleHarness::from_env(boot_started).map(|mut harness| {
             harness.share_agent_survives_battery(&services.agent_survives_battery);
             harness
         });
-        let automation_always_check = !scripted_input.is_empty()
-            || agent_harness
-                .as_ref()
-                .is_some_and(AgentConsoleHarness::per_exit_tick_needed);
-        let gate = AutomationGate::new(automation_always_check);
+        let gate = AutomationGate::new(!scripted_input.is_empty());
         // Host-driven vCPU0 work with no wake of its own: without a steady
         // waker the main loop sleeps in hv_vcpu_run while the desktop idles
-        // and its tick starves (see ServiceWake docs). BOOT_TIMER uses a
-        // wake no slower than 250 ms and honors a shorter requested RAMFB
-        // interval. These sources deliberately do not force the automation
-        // block's platform mutex on every CPU0 exit. ensure_started is
-        // idempotent, so re-entering here after a guest reboot is fine.
-        // The agent service ticks on its own thread and needs none.
-        // A guest halted at a KD breakpoint makes no exits, so the bridge needs
-        // a wake to keep its bytes moving.
-        let interval = boot_timer
-            .service_wake_interval()
-            .or_else(|| live_display_exporter.enabled().then_some(Duration::from_millis(250)))
+        // (ServiceWake). So it does for a guest halted at a KD breakpoint,
+        // whose bridge keeps moving bytes. The agent service needs none.
+        let interval = live_display_exporter
+            .enabled()
+            .then_some(Duration::from_millis(250))
             .or_else(|| services.kd_serial_bridge.is_some().then_some(Duration::from_millis(2)));
         if let Some(interval) = interval {
             services.agent_service_wake.ensure_started(vcpu, interval);
@@ -126,7 +115,6 @@ impl BootAutomation {
             ramfb_sample_loop,
             live_display_exporter,
             setup_input_host_wake,
-            boot_timer,
             agent_console,
         }
     }

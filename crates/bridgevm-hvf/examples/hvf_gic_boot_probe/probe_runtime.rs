@@ -372,7 +372,7 @@ struct BootGeneration {
 }
 
 /// This boot's automation: scripted input, framebuffer samples and exports,
-/// BOOT_TIMER telemetry and the agent console's service thread.
+/// and the agent console's service thread.
 struct BootAutomation {
     scripted_input: Vec<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
@@ -382,7 +382,6 @@ struct BootAutomation {
     ramfb_sample_loop: RamfbSampleLoop,
     live_display_exporter: LiveDisplayExporter,
     setup_input_host_wake: SetupInputHostWake,
-    boot_timer: BootTimer,
     /// Joined on drop, at `continue 'reboot` or after the stop report:
     /// always before the next generation's from_env.
     agent_console: Option<ServiceThread>,
@@ -397,7 +396,7 @@ fn psci_stop_reason(action: PsciTerminalAction) -> String {
 }
 
 impl BootGeneration {
-    /// After vCPU0's loop: freeze BOOT_TIMER, mark a guest power-off, end the
+    /// After vCPU0's loop: mark a guest power-off, end the
     /// watchdog generation and join the secondaries, whose fatal run error
     /// becomes the stop.
     fn stop_vcpus(
@@ -405,11 +404,7 @@ impl BootGeneration {
         supervision: &BootSupervision,
         stop_reason: &mut String,
         fatal_vcpu_run_error: &mut bool,
-    ) -> Duration {
-        // Freeze the measured duration at the VM stop boundary. Media
-        // persistence and diagnostic dumps after this are evidence work, not
-        // guest boot time.
-        let boot_timer_elapsed = self.automation.boot_timer.elapsed();
+    ) {
         if *stop_reason == psci_stop_reason(PsciTerminalAction::SystemOff) {
             // The guest's shutdown ends here; vm_bench times it to this line.
             println!("guest powered off; host teardown follows");
@@ -427,7 +422,6 @@ impl BootGeneration {
             *fatal_vcpu_run_error = true;
             *stop_reason = "secondary vCPU fatal run error".into();
         }
-        boot_timer_elapsed
     }
 }
 
@@ -511,7 +505,7 @@ unsafe fn run_boots(
                 "the suspended VM could not be continued".into()
             }
         };
-        let boot_timer_elapsed = generation.stop_vcpus(
+        generation.stop_vcpus(
             supervision,
             &mut stop_reason,
             &mut probe_exit.fatal_vcpu_run_error,
@@ -568,28 +562,15 @@ unsafe fn run_boots(
         drop(hda_service_tick);
         // No background vars save overlaps the stop-time one, which always runs.
         let mut media_lease = stop_before_final_save(vars_autosave, media_lease);
-        // The report's names; the agent console stays in `generation` and is
-        // joined when this iteration ends, after the report.
-        let BootGeneration {
-            automation:
-                BootAutomation {
-                    scripted_input,
-                    boot_timer,
-                    ..
-                },
-            exits,
-            ..
-        } = generation;
-        persist_and_report_stop!(
-            platform,
-            (media, media_lease),
-            vcpu,
-            guest_ram,
-            stop_reason,
-            exits,
-            boot_timer,
-            boot_timer_elapsed,
-            scripted_input,
+        // The agent console stays in `generation`, joined after the report.
+        persist_and_report_stop(
+            &platform,
+            media,
+            &mut media_lease,
+            &guest_ram,
+            (vcpu, generation.exits),
+            &stop_reason,
+            &generation.automation.scripted_input,
         );
         break 'reboot;
     }

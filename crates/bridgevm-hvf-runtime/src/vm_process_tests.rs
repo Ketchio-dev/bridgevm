@@ -128,7 +128,7 @@ fn the_agent_console_surface_appears_only_when_asked_for() {
     // The service timeout follows the watchdog: the agent outliving the
     // boot deadline would keep a dead boot looking alive.
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS"), "700000");
-    assert_eq!(env.len(), 17, "agent console + headless xhci-off");
+    assert_eq!(env.len(), 16, "agent console + headless xhci-off");
     let _ = std::fs::remove_file(&disk);
     let _ = std::fs::remove_file(&vars);
 }

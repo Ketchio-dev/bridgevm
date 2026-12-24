@@ -91,17 +91,17 @@ class TerminalStopContract(unittest.TestCase):
         source = (PROBE / "final_report.rs").read_text(encoding="utf-8")
         lines = [line.strip() for line in source.splitlines()]
         banner = lines.index(f'println!("{BANNER}");')
-        self.assertEqual(lines[banner + 1], 'println!("stop: {}", $stop_reason);')
+        self.assertEqual(lines[banner + 1], 'println!("stop: {stop_reason}");')
         count = lines.index('println!("serial raw bytes: {} output bytes: {}", serial.len(), rendered.len());')
         # M counts the serial as printed, each line after `| ` (guest_text.rs guest_lines).
         self.assertEqual(lines[count - 1],
                          "let rendered = crate::guest_text::guest_lines(&String::from_utf8_lossy(&serial));")
         self.assertEqual(lines[count + 1:count + 4],
-                         ['println!("--- serial (tail) ---\\n{rendered}\\n--- end ---");', "}};", "}"])
+                         ['println!("--- serial (tail) ---\\n{rendered}\\n--- end ---");', "}", ""])
         self.assertEqual((source.count(BANNER), source.count("--- serial (tail) ---")), (1, 1))
         runtime = (PROBE / "probe_runtime.rs").read_text(encoding="utf-8")
-        self.assertEqual(runtime.count("persist_and_report_stop!("), 1)
-        self.assertRegex(runtime, r"persist_and_report_stop!\([^;]*\);\s*break 'reboot;")
+        self.assertEqual(runtime.count("persist_and_report_stop("), 1)
+        self.assertRegex(runtime, r"persist_and_report_stop\([^;]*\);\s*break 'reboot;")
         self.assertEqual((report_tail.BANNER, report_tail.SERIAL, report_tail.FOOTER),
                          (f"\n{BANNER}\n".encode(), b"\n--- serial (tail) ---\n", b"\n--- end ---\n"))
 

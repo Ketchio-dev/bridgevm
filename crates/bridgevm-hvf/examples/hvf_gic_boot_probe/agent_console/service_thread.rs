@@ -7,7 +7,7 @@
 //! nor guest RAM, and runs here: share walks, PUT reads and hashing, GET
 //! publishes with their F_FULLFSYNC, clipboard and drops. The thread is the
 //! harness's only owner, so the pasteboard's `Cell` never has two (`spawn`
-//! needs `AgentConsoleHarness: Send`). Readiness, the NAT's DNS switches and VM
+//! needs `AgentConsoleHarness: Send`). The NAT's DNS switches and VM
 //! pauses cross as atomics.
 //!
 //! A guest reply needs no vCPU0 exit: its notify exit already copied the bytes
@@ -54,7 +54,6 @@ struct Shared {
     ring_waiting: AtomicBool,
     /// Wire bytes the service queued, for vCPU0 to send.
     tx: Mutex<Vec<u8>>,
-    desktop_ready: AtomicBool,
     dns_server_changes: AtomicU64,
     paused_ms: AtomicU64,
     stop: AtomicBool,
@@ -142,11 +141,6 @@ impl ServiceThread {
         }
     }
 
-    /// The harness's `desktop_ready` as of its last step.
-    pub fn desktop_ready(&self) -> bool {
-        self.shared.desktop_ready.load(Ordering::Acquire)
-    }
-
     /// Called only at the observed PSCI SYSTEM_OFF boundary, never reset or host teardown.
     pub fn guest_powered_off(&mut self) {
         self.shared.guest_powered_off.store(true, Ordering::Release);
@@ -219,18 +213,16 @@ fn serve(
         if paused_ms > 0 {
             harness.note_vm_pause(Duration::from_millis(paused_ms));
         }
-        let now = crate::boot_clocks::tick_times(&crate::boot_clocks::Live).agent;
+        let now = bridgevm_hvf::vm_clock::active_now();
         let mut queued = Vec::new();
         harness.advance(now, &mut |bytes| queued.extend_from_slice(bytes));
-        let ready = harness.desktop_ready();
-        let became_ready = ready && !shared.desktop_ready.swap(ready, Ordering::AcqRel);
         let sending = !queued.is_empty();
         if sending {
             lock(&shared.tx).append(&mut queued);
         }
-        // vCPU0 exchanges on a wake: to send, to time READY (BOOT_TIMER), and
-        // to drain the device a full `rx` held back.
-        if sending || became_ready || taken >= MAX_HOST_INBOUND_LEN {
+        // vCPU0 exchanges on a wake: to send, and to drain the device a full
+        // `rx` held back.
+        if sending || taken >= MAX_HOST_INBOUND_LEN {
             wake();
         }
     }

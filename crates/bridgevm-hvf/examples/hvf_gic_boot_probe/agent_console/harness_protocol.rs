@@ -52,25 +52,8 @@ impl AgentConsoleHarness {
     pub(super) fn t_ms(&self, now: Instant) -> u128 {
         now.duration_since(self.start).as_millis()
     }
-    /// Whether this harness must retain the legacy every-exit automation tick.
-    /// Agent-only BOOT_TIMER runs and measurement-safe periodic tests are driven
-    /// by ServiceWake and return false.
-    pub const fn per_exit_tick_needed(&self) -> bool {
-        self.scripted_test && !self.periodic_test
-    }
-    /// A READY hello or proactive PONG is emitted by the logon agent, making
-    /// it a stable desktop signal that is not invalidated by clock pixels.
-    pub fn desktop_ready(&self) -> bool {
-        !matches!(
-            self.state,
-            AgentConsoleState::WaitingReady | AgentConsoleState::TimedOut
-        )
-    }
     pub fn from_env(start: Instant) -> Option<Self> {
-        let scripted_test = env_flag(TEST_ENV);
-        let periodic_test = scripted_test && env_flag(TEST_PERIODIC_ENV);
-        let boot_timer_agent = env_flag(BOOT_TIMER_AGENT_ENV);
-        if !scripted_test && !boot_timer_agent {
+        if !env_flag(TEST_ENV) {
             return None;
         }
         let service = env_flag(SERVICE_ENV);
@@ -96,17 +79,11 @@ impl AgentConsoleHarness {
         Some(Self {
             start,
             timeout: Duration::from_millis(env_u64(TIMEOUT_MS_ENV, DEFAULT_TIMEOUT_MS)),
-            scripted_test,
-            periodic_test,
             framer: LineFramer::new(),
             inbound_scratch: Vec::new(),
             line_scratch: Vec::new(),
             state: AgentConsoleState::WaitingReady,
-            commands: if scripted_test {
-                agent_commands_from_env()
-            } else {
-                Vec::new()
-            },
+            commands: agent_commands_from_env(),
             last_ping: None,
             out_since: None,
             get_accum: None,

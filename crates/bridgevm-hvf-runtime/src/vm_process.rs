@@ -216,7 +216,6 @@ pub fn helper_env(manifest: &LaunchManifest, launch: &HelperLaunch) -> Vec<(&'st
     if let Some(control) = &launch.agent_control {
         env.push(("BRIDGEVM_VIRTIO_CONSOLE", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_TEST", "1".to_string()));
-        env.push(("BRIDGEVM_VIRTIO_CONSOLE_TEST_PERIODIC", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_CMDS", "whoami".to_string()));
         env.push((
             "BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS",
