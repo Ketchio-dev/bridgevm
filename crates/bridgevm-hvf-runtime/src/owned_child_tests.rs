@@ -57,6 +57,25 @@ fn ignored_term_escalates_after_two_seconds_and_reaps() {
     assert!(child.try_wait().unwrap().is_some());
 }
 
+/// swtpm 0.10.1 forgets a TERM that arrives while it handles the helper's closed connection, and then
+/// polls without end: it was killed after 2 s and never shut the TPM down.
+#[test]
+fn swtpm_that_forgets_a_term_gets_another_and_ends_by_itself() {
+    let fixture = Fixture::new();
+    let script = fixture.script(
+        "forget.sh",
+        "trap 'trap \"exit 0\" TERM' TERM; printf ready > \"$1\"; while :; do sleep 0.05; done",
+    );
+    let child = Command::new(script)
+        .arg(fixture.root.join("ready"))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut child = OwnedChild::new(child, ChildRole::Swtpm);
+    fixture.wait_file("ready");
+    assert_eq!(child.shutdown(&RuntimeControl::default()).code(), Some(0));
+}
+
 #[test]
 fn the_helper_gets_time_to_save_its_media_before_kill() {
     let fixture = Fixture::new();
