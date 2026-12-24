@@ -103,6 +103,10 @@ impl BootKeyboardReportQueue {
         self.reports.pop_front();
     }
 
+    pub(super) fn unread(&self) -> impl Iterator<Item = [u8; 8]> + '_ {
+        self.reports.iter().map(|report| report.bytes())
+    }
+
     /// A controller reset: the guest re-enumerates the keyboard, so nothing stays held either.
     pub(super) fn clear(&mut self) {
         self.reports.clear();
@@ -111,7 +115,7 @@ impl BootKeyboardReportQueue {
 
     /// The held keys' report, plus `extra` (a tap's modifier and usage) when given. A tap with every
     /// slot held takes the last one for its own key report.
-    fn held_report(&self, extra: Option<(u8, u8)>) -> [u8; 8] {
+    pub(super) fn held_report(&self, extra: Option<(u8, u8)>) -> [u8; 8] {
         let mut report = HID_BOOT_KEYBOARD_NO_KEY_REPORT;
         let mut slot = 2;
         for (modifier, usage) in self.held.iter().copied().chain(extra) {

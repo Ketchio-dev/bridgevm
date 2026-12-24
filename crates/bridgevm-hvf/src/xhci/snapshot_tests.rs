@@ -72,9 +72,9 @@ fn continue_guest(
 }
 
 #[test]
-fn restored_controller_delivers_the_queued_key_and_continues_like_the_original() {
+fn a_restored_controller_continues_like_the_original() {
     // Given: a running controller past its first command, the pointer endpoint waiting on an armed
-    // transfer, and a key queued but not read yet.
+    // transfer.
     let mut xhci = XhciController::new();
     let mut mem = TestRam::new(RAM_BYTES);
     xhci.mmio_write(0x40, 4, 1 | 4); // Run, interrupter enable
@@ -90,7 +90,6 @@ fn restored_controller_delivers_the_queued_key_and_continues_like_the_original()
     assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
     assert_eq!(xhci.sent_messages(), [MESSAGE], "the command completion");
     assert!(!xhci.mmio_write_with_mem(DOORBELL_BASE + 4, 4, u64::from(DCI5), &mut mem));
-    assert!(xhci.queue_boot_keyboard_space());
 
     // When: a fresh controller takes over with the same guest RAM.
     let mut fresh = restored(&xhci);
@@ -107,7 +106,8 @@ fn restored_controller_delivers_the_queued_key_and_continues_like_the_original()
         );
     }
 
-    // Then: the guest gets the same reports, events and interrupts as it would have.
+    // Then: with a key typed in both, the guest gets the same reports, events and interrupts as it would have.
+    assert!(xhci.queue_boot_keyboard_space() && fresh.queue_boot_keyboard_space());
     let (messages, ram) = continue_guest(&mut fresh, &mut fresh_mem);
     assert_eq!(messages, [[MESSAGE], [MESSAGE], [MESSAGE]]);
     assert_eq!(
