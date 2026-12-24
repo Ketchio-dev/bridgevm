@@ -61,6 +61,14 @@ pub(crate) const FORMAT_X8R8G8B8_UNORM: u32 = 3;
 
 pub(crate) const FORMAT_R8G8B8X8_UNORM: u32 = 4;
 
+/// The virtio numbers of the RGBA8, RGBX8 and R10G10B10A2 primaries that the
+/// Windows driver offers beside BGRA8.
+pub(crate) const FORMAT_BLOB_R8G8B8A8: u32 = 67;
+
+pub(crate) const FORMAT_BLOB_R10G10B10A2: u32 = 8;
+
+pub(crate) const FORMAT_BLOB_R8G8B8X8: u32 = 134;
+
 pub(crate) const SET_SCANOUT_BLOB_LEN: usize = 24 + 16 + 4 + 4 + 4 + 4 + 4 + 4 + 16 + 16;
 
 #[derive(Debug, Clone, Copy)]
@@ -199,6 +207,17 @@ pub(crate) fn format_supported(format: u32) -> bool {
             | FORMAT_X8R8G8B8_UNORM
             | FORMAT_R8G8B8X8_UNORM
     )
+}
+
+/// Formats of a blob scanout, all four bytes per pixel. Every blob copy goes
+/// through `convert_row_to_xrgb`; a 3D resource's readback does not, so
+/// `format_supported` stays narrower.
+pub(crate) fn blob_format_supported(format: u32) -> bool {
+    format_supported(format)
+        || matches!(
+            format,
+            FORMAT_BLOB_R8G8B8A8 | FORMAT_BLOB_R8G8B8X8 | FORMAT_BLOB_R10G10B10A2
+        )
 }
 
 impl CtrlHdr {
