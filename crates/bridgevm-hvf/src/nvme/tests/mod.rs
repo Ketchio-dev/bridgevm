@@ -52,7 +52,7 @@ fn msix_table_and_pba_live_in_bar0_without_overlapping_doorbells() {
 
     ctrl.mmio_write(table + 12, 4, 0);
     assert_eq!(
-        ctrl.drain_pending_msix(true, false),
+        ctrl.msix.drain_pending(true, false),
         vec![MsixMessage {
             vector: 0,
             address: 0x0808_0000,
@@ -165,23 +165,6 @@ fn process_reports_admin_completion_vector_zero() {
         ctrl.process(&mut mem),
         vec![NvmeCompletionEvent { cqid: 0, vector: 0 }]
     );
-    let trace = ctrl.recent_command_trace();
-    assert_eq!(trace.len(), 1);
-    assert_eq!(trace[0].sqid, 0);
-    assert_eq!(trace[0].cqid, 0);
-    assert_eq!(trace[0].sq_head, 0);
-    assert_eq!(trace[0].sq_tail, 1);
-    assert_eq!(trace[0].sq_entry_gpa, ASQ_BASE);
-    assert_eq!(trace[0].opcode, ADMIN_OP_IDENTIFY);
-    assert_eq!(trace[0].command_id, 0x56);
-    assert_eq!(trace[0].prp1, DATA_BASE);
-    assert_eq!(trace[0].cdw10, IDENTIFY_CNS_CONTROLLER);
-    assert_eq!(trace[0].status, SC_SUCCESS);
-    assert!(trace[0].completion_posted);
-    assert_eq!(
-        trace[0].completion,
-        Some(NvmeCompletionTrace { cqid: 0, vector: 0 })
-    );
 }
 
 #[test]
@@ -196,14 +179,6 @@ fn async_event_request_is_accepted_and_left_pending() {
     assert_eq!(admin_sq.head, 1, "AER consumes an SQ entry");
     assert_eq!(read_completion(&mem, ACQ_BASE, 0), [0u8; 16]);
     assert_eq!(ctrl.async_event_requests.len(), 1);
-
-    let trace = ctrl.recent_command_trace();
-    assert_eq!(trace.len(), 1);
-    assert_eq!(trace[0].opcode, ADMIN_OP_ASYNC_EVENT_REQUEST);
-    assert_eq!(trace[0].command_id, 0x77);
-    assert_eq!(trace[0].status, SC_SUCCESS);
-    assert!(!trace[0].completion_posted);
-    assert_eq!(trace[0].completion, None);
 }
 
 #[test]
@@ -239,7 +214,6 @@ fn nvme_reset_preserving_media_clears_controller_state() {
     ctrl.mmio_write(NVME_MSIX_TABLE_OFFSET.into(), 8, 0x0808_0000);
     ctrl.mmio_write(u64::from(NVME_MSIX_TABLE_OFFSET) + 8, 4, 35);
     assert_eq!(ctrl.raise_msix(0, true, false), None);
-    assert!(!ctrl.recent_command_trace().is_empty());
 
     // When: the platform reboot path resets controller registers without
     // replacing namespace backing stores.
@@ -269,9 +243,8 @@ fn nvme_reset_preserving_media_clears_controller_state() {
     assert_eq!(ctrl.cqs.len(), 1);
     assert!(ctrl.cqs[0].is_none());
     assert_eq!(ctrl.async_event_requests.len(), 0);
-    assert!(ctrl.recent_command_trace().is_empty());
     assert_eq!(
-        ctrl.drain_pending_msix(true, false),
+        ctrl.msix.drain_pending(true, false),
         Vec::<MsixMessage>::new()
     );
     assert!(ctrl.volatile_write_cache_enabled);

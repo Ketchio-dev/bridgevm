@@ -144,7 +144,7 @@ unsafe fn run_vm(
     let mut nvme_io_worker = vcpu_nvme_io_worker(0, ram as usize, ram_size);
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
     let supervision = BootSupervision::start(vcpu);
-    reset_vcpu_for_boot(vcpu);
+    reset_primary(vcpu);
     crate::suspend::remove_unfinished();
     let resume = if crate::suspend::resuming() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
@@ -188,6 +188,11 @@ unsafe fn run_vm(
         media_lease,
         probe_exit,
     );
+}
+
+/// vCPU0 at the firmware's reset vector, with the DTB's address in X0.
+fn reset_primary(vcpu: HvVcpuT) {
+    reset_vcpu(vcpu, 0x8000_0000, 0, machine::RAM_BASE);
 }
 
 /// vCPU0, guest RAM and the platform as `run_vm` made them, moved into the
@@ -357,14 +362,8 @@ struct BootGeneration {
     secondary_vcpus: Option<SecondaryVcpuSet>,
     watchdog_fired: Arc<AtomicBool>,
     automation: BootAutomation,
-    /// Unmodelled MMIO by device.
-    unimpl: BTreeMap<&'static str, u64>,
     drain: InterruptDrain,
     exits: u64,
-    vtimer_exits: u64,
-    surplus_canceled_exits: u64,
-    psci_calls: u64,
-    last_pc: u64,
     requested_system_reset: bool,
     pause_requested: bool,
     suspend_requested: bool,
@@ -373,7 +372,7 @@ struct BootGeneration {
 }
 
 /// This boot's automation: scripted input, framebuffer samples and exports,
-/// BOOT_TIMER telemetry and the agent console's service thread.
+/// and the agent console's service thread.
 struct BootAutomation {
     scripted_input: Vec<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
@@ -383,7 +382,6 @@ struct BootAutomation {
     ramfb_sample_loop: RamfbSampleLoop,
     live_display_exporter: LiveDisplayExporter,
     setup_input_host_wake: SetupInputHostWake,
-    boot_timer: BootTimer,
     /// Joined on drop, at `continue 'reboot` or after the stop report:
     /// always before the next generation's from_env.
     agent_console: Option<ServiceThread>,
@@ -398,7 +396,7 @@ fn psci_stop_reason(action: PsciTerminalAction) -> String {
 }
 
 impl BootGeneration {
-    /// After vCPU0's loop: freeze BOOT_TIMER, mark a guest power-off, end the
+    /// After vCPU0's loop: mark a guest power-off, end the
     /// watchdog generation and join the secondaries, whose fatal run error
     /// becomes the stop.
     fn stop_vcpus(
@@ -406,11 +404,7 @@ impl BootGeneration {
         supervision: &BootSupervision,
         stop_reason: &mut String,
         fatal_vcpu_run_error: &mut bool,
-    ) -> (Duration, SecondaryVcpuStopResult) {
-        // Freeze the measured duration at the VM stop boundary. Media
-        // persistence and diagnostic dumps after this are evidence work, not
-        // guest boot time.
-        let boot_timer_elapsed = self.automation.boot_timer.elapsed();
+    ) {
         if *stop_reason == psci_stop_reason(PsciTerminalAction::SystemOff) {
             // The guest's shutdown ends here; vm_bench times it to this line.
             println!("guest powered off; host teardown follows");
@@ -419,17 +413,15 @@ impl BootGeneration {
             }
         }
         invalidate_watchdog_generation(&supervision.watchdog_generation);
-        let secondary_stop = self
+        // The join says so last: a secondary can fail after vCPU0 took a reset.
+        let secondary_failed = self
             .secondary_vcpus
             .take()
-            .map(SecondaryVcpuSet::shutdown_and_join)
-            .unwrap_or_default();
-        secondary_stop.merge_run_error(
-            fatal_vcpu_run_error,
-            &mut self.requested_system_reset,
-            stop_reason,
-        );
-        (boot_timer_elapsed, secondary_stop)
+            .is_some_and(SecondaryVcpuSet::shutdown_and_join);
+        if secondary_failed && !*fatal_vcpu_run_error {
+            *fatal_vcpu_run_error = true;
+            *stop_reason = "secondary vCPU fatal run error".into();
+        }
     }
 }
 
@@ -513,12 +505,12 @@ unsafe fn run_boots(
                 "the suspended VM could not be continued".into()
             }
         };
-        let (boot_timer_elapsed, secondary_stop) = generation.stop_vcpus(
+        generation.stop_vcpus(
             supervision,
             &mut stop_reason,
             &mut probe_exit.fatal_vcpu_run_error,
         );
-        if generation.requested_system_reset {
+        if generation.requested_system_reset && !probe_exit.fatal_vcpu_run_error {
             #[cfg(feature = "venus")]
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
@@ -545,7 +537,7 @@ unsafe fn run_boots(
                         stop_reason = reason;
                     } else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
-                        reset_vcpu_for_boot(vcpu);
+                        reset_primary(vcpu);
                         continue 'reboot;
                     }
                 }
@@ -570,39 +562,15 @@ unsafe fn run_boots(
         drop(hda_service_tick);
         // No background vars save overlaps the stop-time one, which always runs.
         let mut media_lease = stop_before_final_save(vars_autosave, media_lease);
-        // The report's names; the agent console stays in `generation` and is
-        // joined when this iteration ends, after the report.
-        let BootGeneration {
-            automation:
-                BootAutomation {
-                    scripted_input,
-                    boot_timer,
-                    ..
-                },
-            unimpl,
-            exits,
-            vtimer_exits,
-            surplus_canceled_exits,
-            psci_calls,
-            last_pc,
-            ..
-        } = generation;
-        persist_and_report_stop!(
-            platform,
-            (media, media_lease),
-            vcpu,
-            guest_ram,
-            last_pc,
-            stop_reason,
-            exits,
-            vtimer_exits,
-            psci_calls,
-            surplus_canceled_exits,
-            boot_timer,
-            boot_timer_elapsed,
-            secondary_stop,
-            unimpl,
-            scripted_input,
+        // The agent console stays in `generation`, joined after the report.
+        persist_and_report_stop(
+            &platform,
+            media,
+            &mut media_lease,
+            &guest_ram,
+            (vcpu, generation.exits),
+            &stop_reason,
+            &generation.automation.scripted_input,
         );
         break 'reboot;
     }

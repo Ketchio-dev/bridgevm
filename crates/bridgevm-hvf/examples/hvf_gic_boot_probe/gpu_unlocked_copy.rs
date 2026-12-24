@@ -18,16 +18,15 @@ impl InterruptDrain {
         mut copy: Option<GpuCopy>,
         mut lock: impl FnMut() -> HeldPlatform<'a>,
         mem: &mut dyn GuestMemoryMut,
-        context: DrainContext,
     ) -> Result<(), DeliveryError> {
         while let Some(mut job) = copy.take() {
             job.run(mem);
             let pending = {
                 let mut platform = lock();
                 copy = platform.finish_virtio_gpu_copy(job, mem);
-                self.prepare(&mut platform, mem, context)
+                self.prepare(&mut platform, mem)
             };
-            pending.and_then(|()| self.finish(context))?;
+            pending.and_then(|()| self.finish())?;
         }
         Ok(())
     }

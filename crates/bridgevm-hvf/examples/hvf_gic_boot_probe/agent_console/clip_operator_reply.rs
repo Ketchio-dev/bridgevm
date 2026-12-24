@@ -22,7 +22,7 @@ pub(super) fn operator_clipset_reply(command: &str, line: &str) -> Option<ReplyP
     }
     let status = if line == "OK CLIPSET" {
         "OK CLIPSET"
-    } else if line == "ERR" || line.starts_with("ERR ") {
+    } else if answers(line, "ERR") {
         "ERR CLIPSET"
     } else {
         return Some(ReplyProgress::Ignored);

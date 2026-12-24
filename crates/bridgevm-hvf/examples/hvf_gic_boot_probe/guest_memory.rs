@@ -11,10 +11,10 @@ pub(crate) struct MappedRam {
     pub(crate) len: usize,
 }
 
-/// vCPU `index`'s NVMe transfer thread, over its own view of the guest RAM at
-/// `ram`/`len` (bridgevm_hvf::nvme::NvmeIoWorker; the thread starts with the
+/// vCPU `index`'s NVMe transfer threads, each over its own view of the guest RAM at
+/// `ram`/`len` (bridgevm_hvf::nvme::NvmeIoWorker; the first starts with the
 /// first unlocked transfer). Declare it after the RAM backing: dropping it
-/// joins the thread.
+/// joins them.
 pub(crate) fn vcpu_nvme_io_worker(index: u64, ram: usize, len: usize) -> NvmeIoWorker {
     NvmeIoWorker::new(format!("nvme-io-{index}"), move || MappedRam {
         base: machine::RAM_BASE,
@@ -23,16 +23,25 @@ pub(crate) fn vcpu_nvme_io_worker(index: u64, ram: usize, len: usize) -> NvmeIoW
     })
 }
 
-/// Retire a known store to a reset GPU aperture. The caller owns this vCPU
-/// and it is stopped at the faulting instruction.
-pub(crate) fn ignore_reset_gpu_bar2_store(
+/// Whether the store that faulted goes to a reset GPU aperture, which drops it.
+/// The caller owns this vCPU, stopped at the faulting instruction.
+pub(crate) fn is_reset_gpu_bar2_store(
     vcpu: HvVcpuT,
     pc: u64,
     fault: &HvVcpuExitException,
     mem: &dyn GuestMemoryMut,
     platform: &Mutex<VirtPlatform>,
-) -> Option<()> {
-    let next_pc = pc.checked_add(4).filter(|_| pc & 3 == 0)?;
+) -> bool {
+    reset_gpu_bar2_store(vcpu, pc, fault, mem, platform).unwrap_or(false)
+}
+
+fn reset_gpu_bar2_store(
+    vcpu: HvVcpuT,
+    pc: u64,
+    fault: &HvVcpuExitException,
+    mem: &dyn GuestMemoryMut,
+    platform: &Mutex<VirtPlatform>,
+) -> Option<bool> {
     let read_register = |register| {
         let mut value = 0;
         (unsafe { hv_vcpu_get_reg(vcpu, register, &mut value) } == 0).then_some(value)
@@ -62,18 +71,13 @@ pub(crate) fn ignore_reset_gpu_bar2_store(
         return None;
     }
     let word = u32::from_le_bytes(word);
-    // Keep the aperture state stable until the faulting instruction retires.
-    let platform = platform.lock().ok()?;
-    if !platform.can_ignore_reset_gpu_bar2_store(
+    Some(platform.lock().ok()?.can_ignore_reset_gpu_bar2_store(
         fault.syndrome,
         word,
         fault.virtual_address,
         fault.physical_address,
         |register| read_register(HV_REG_X0 + register),
-    ) {
-        return None;
-    }
-    (unsafe { hv_vcpu_set_reg(vcpu, HV_REG_PC, next_pc) } == 0).then_some(())
+    ))
 }
 
 #[derive(Debug, Default)]

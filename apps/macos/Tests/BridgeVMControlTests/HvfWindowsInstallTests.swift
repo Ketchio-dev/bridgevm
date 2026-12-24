@@ -231,8 +231,6 @@ final class HvfWindowsInstallTests: XCTestCase {
     // MARK: progress filtering
 
     func testProgressLineFilterKeepsLoadBearingBootLines() {
-        XCTAssertTrue(HvfWindowsInstallSession.isProgressLine(
-            "BOOT_TIMER ramfb source=virtio-gpu state=captured elapsed_ms=1000"))
         XCTAssertTrue(HvfWindowsInstallSession.isProgressLine("BVAGENT READY host=X"))
         XCTAssertTrue(HvfWindowsInstallSession.isProgressLine(
             "NVMe disk written back: /tmp/x.raw"))

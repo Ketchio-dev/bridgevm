@@ -38,7 +38,7 @@ impl AgentConsoleHarness {
             // Check the bytes with a read that the guest processes after this write.
             self.confirming_clip_paste = true;
             send(b"CLIPGET\n");
-        } else if line == "ERR CLIPSET" || line.starts_with("ERR CLIPSET ") {
+        } else if answers(line, "ERR CLIPSET") {
             self.finish_clip_paste(id, false);
         }
         true

@@ -1,6 +1,4 @@
 //! virtio_blk, decomposed by responsibility.
-mod trace;
-pub use trace::{VirtioBlockRequestTrace, RECENT_REQUEST_TRACE_LIMIT};
 #[cfg(test)]
 mod tests;
 

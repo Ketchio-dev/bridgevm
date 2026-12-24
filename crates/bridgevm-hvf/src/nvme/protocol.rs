@@ -71,6 +71,11 @@ pub(crate) const SC_WRITE_PROTECTED: u16 = 0x0020;
 /// LBA Out of Range (NVM command set generic status 0x80).
 pub(crate) const SC_LBA_OUT_OF_RANGE: u16 = 0x0080;
 
+/// Media errors (status code type 2): the host could not write or read the
+/// disk image.
+pub(crate) const SC_WRITE_FAULT: u16 = 0x0280;
+pub(crate) const SC_UNRECOVERED_READ: u16 = 0x0281;
+
 /// A decoded 64-byte NVMe submission-queue entry. Only the fields this minimal
 /// model consumes are surfaced; everything is read from guest RAM little-endian.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -20,14 +20,6 @@ impl NvmeController {
         self.msix.raise(vector, function_enabled, function_masked)
     }
 
-    pub fn drain_pending_msix(
-        &mut self,
-        function_enabled: bool,
-        function_masked: bool,
-    ) -> Vec<MsixMessage> {
-        self.msix.drain_pending(function_enabled, function_masked)
-    }
-
     pub fn drain_pending_msix_into(
         &mut self,
         function_enabled: bool,

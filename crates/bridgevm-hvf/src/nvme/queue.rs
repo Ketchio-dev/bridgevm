@@ -21,9 +21,7 @@ pub const CQ_ENTRY_SIZE: u64 = 16;
 /// (`CAP.MQES` is 0-based, so the wire value is `MAX_QUEUE_ENTRIES - 1`).
 pub const MAX_QUEUE_ENTRIES: u16 = 1024;
 
-/// I/O queue-pair capacity advertised to SET FEATURES (NUMBER OF QUEUES). The
-/// model only drives one, but exposes a small pool so a multi-queue guest gets
-/// a sane non-zero allocation back.
+/// I/O queue pairs granted to SET FEATURES (NUMBER OF QUEUES).
 pub const MAX_IO_QUEUE_PAIRS: u16 = 8;
 
 // ---- CREATE I/O COMPLETION QUEUE fields (NVMe 1.4 §5.3) -------------------
@@ -67,6 +65,18 @@ pub(crate) struct CompletionQueue {
     pub(crate) interrupts_enabled: bool,
 }
 
+/// The admin commands that first wait for the flushes and transfers in flight:
+/// a queue deletion, whose queues they complete to, and turning the write cache
+/// off, which makes them durable. The wait holds the platform lock, so the
+/// commands Windows sends while it runs (health log, Identify) skip it.
+fn waits_for_io(cmd: &SubmissionEntry) -> bool {
+    match cmd.opcode {
+        ADMIN_OP_DELETE_IO_SQ | ADMIN_OP_DELETE_IO_CQ => true,
+        ADMIN_OP_SET_FEATURES => cmd.cdw10 as u8 == FEATURE_VOLATILE_WRITE_CACHE,
+        _ => false,
+    }
+}
+
 impl NvmeController {
     // ---- Queue processing -------------------------------------------------
     /// Drain every submission queue whose doorbell has advanced past the
@@ -86,14 +96,9 @@ impl NvmeController {
         mem: &mut dyn GuestMemoryMut,
         completions: &mut Vec<NvmeCompletionEvent>,
     ) {
-        // Finished flushes first; an admin command (queue deletion among them)
-        // waits for the ones still in flight.
-        let admin_pending = self
-            .pending_sq_bits
-            .first()
-            .is_some_and(|word| word & 1 != 0);
-        if self.flushes_ready() || admin_pending && self.flushes_in_flight() {
-            self.complete_flushes(mem, completions, admin_pending);
+        // Finished flushes and unlocked jobs first.
+        if self.flushes_ready() {
+            self.complete_flushes(mem, completions, false);
         }
         // Admin queue (index 0) first, then I/O queues whose tail doorbell has
         // advanced. The run loop calls this speculatively, so avoid scanning the
@@ -165,6 +170,10 @@ impl NvmeController {
                 sq.head = new_head;
             }
 
+            if qid == 0 && waits_for_io(&cmd) {
+                self.complete_flushes(mem, completions, true);
+            }
+
             // Completed when the worker's sync returns (flush_worker.rs): a
             // FLUSH, and a write that must reach media first (FUA or write cache
             // off), whose data goes to the file now.
@@ -196,24 +205,15 @@ impl NvmeController {
             if self.hold_if_full(qid as u16, cqid, &cmd, result.status) {
                 continue;
             }
-            let (completion_posted, completion) = if result.complete {
-                self.post_completion(cqid, qid as u16, &cmd, result.status, mem)
-            } else {
-                (false, None)
-            };
-            self.record_command_trace(NvmeCommandTrace {
-                sq_head: head,
-                sq_tail: tail,
-                sq_entry_gpa: entry_gpa,
-                ..NvmeCommandTrace::new(
-                    (qid as u16, cqid),
+            if result.complete {
+                completions.extend(self.post_completion(
+                    cqid,
+                    qid as u16,
                     &cmd,
                     result.status,
-                    completion_posted,
-                    completion,
-                )
-            });
-            completions.extend(completion);
+                    mem,
+                ));
+            }
         }
     }
 
@@ -226,14 +226,14 @@ impl NvmeController {
         cmd: &SubmissionEntry,
         status: u16,
         mem: &mut dyn GuestMemoryMut,
-    ) -> (bool, Option<NvmeCompletionEvent>) {
+    ) -> Option<NvmeCompletionEvent> {
         let dw0 = std::mem::take(&mut self.last_feature_result);
         let sq_head = match self.sqs.get(usize::from(sqid)) {
             Some(Some(sq)) => sq.head,
             _ => 0,
         };
         let Some(Some(cq)) = self.cqs.get_mut(usize::from(cqid)) else {
-            return (false, None);
+            return None;
         };
 
         // Status field (CDW3 bits 31:17 = status code, bit 16 = phase tag).
@@ -254,11 +254,11 @@ impl NvmeController {
         // on a worker whose handoff this thread acquired, and the rest of the entry.
         let entry_gpa = cq.base + u64::from(cq.tail) * CQ_ENTRY_SIZE;
         if !mem.write_bytes(entry_gpa, &entry[..12]) {
-            return (false, None);
+            return None;
         }
         std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
         if !mem.write_bytes(entry_gpa + 12, &entry[12..]) {
-            return (false, None);
+            return None;
         }
 
         // Advance the CQ tail, toggling the phase tag when it wraps.
@@ -266,11 +266,10 @@ impl NvmeController {
         if cq.tail == 0 {
             cq.phase = !cq.phase;
         }
-        let event = cq.interrupts_enabled.then_some(NvmeCompletionEvent {
+        cq.interrupts_enabled.then_some(NvmeCompletionEvent {
             cqid,
             vector: cq.interrupt_vector,
-        });
-        (true, event)
+        })
     }
 
     pub(crate) fn cq_has_space(&self, cqid: u16) -> bool {

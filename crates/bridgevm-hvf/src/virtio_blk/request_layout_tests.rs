@@ -201,7 +201,6 @@ fn read_only_write_request_returns_ioerr() {
     assert_eq!(mem.read(STATUS, 1), [VIRTIO_BLK_S_IOERR]);
     assert_eq!(mem.read(DATA, 512), [0xa5; 512]);
     assert_eq!(dev.stats.bytes_read, 0);
-    assert_eq!(dev.recent_request_trace().last().unwrap().data_len, 512);
     assert_eq!(used, 1);
 }
 

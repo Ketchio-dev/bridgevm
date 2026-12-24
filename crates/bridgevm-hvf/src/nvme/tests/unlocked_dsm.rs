@@ -15,7 +15,7 @@ use crate::fwcfg::GuestMemoryMut;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::SeqCst;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const AD: u32 = 1 << 2;
@@ -104,7 +104,7 @@ fn a_deallocate_punches_on_the_worker_and_completes_once_after_it() {
     let held = Arc::clone(&gate);
     let view = mem.view();
     let mut worker = NvmeIoWorker::new("nvme-io-test", move || {
-        test_punch::hold_at(held);
+        test_punch::hold_at(Arc::clone(&held));
         view
     });
     let _open = OpenOnDrop(&gate);
@@ -126,6 +126,42 @@ fn a_deallocate_punches_on_the_worker_and_completes_once_after_it() {
     assert!(ctrl.punches.is_empty(), "its drain forgot it");
     assert_eq!(file_block(&path, 7), [block_byte(7); LBA_SIZE]);
     drop(worker);
+    let _ = fs::remove_file(path);
+}
+
+/// A vCPU's slow command, here a TRIM, does not hold back its later ones.
+#[test]
+fn a_read_overtakes_a_punch_its_vcpu_left_to_the_worker() {
+    let (mut ctrl, mut mem, path) = unlocked_controller("unlocked-dsm-overtake");
+    let gate = closed_gate();
+    let first = Mutex::new(Some(Arc::clone(&gate)));
+    let view = mem.view();
+    let mut worker = NvmeIoWorker::new("nvme-io-test", move || {
+        // Only the thread that takes the punch is held.
+        if let Some(gate) = first.lock().unwrap().take() {
+            test_punch::hold_at(gate);
+        }
+        view
+    });
+    let _open = OpenOnDrop(&gate);
+    let sqe = deallocate_second_block(&mut mem, 0x85);
+    ring(&mut ctrl, &mut mem, 0, &sqe);
+    let punch = ctrl.queued_io().expect("a queued punch");
+    assert!(!worker.run(punch, &mem, NVME_IO_WAIT), "the punch is held");
+    let sqe = encode_sqe(NVM_OP_READ, 0x86, NSID, DATA_BASE, 3, 0, 0);
+    ring(&mut ctrl, &mut mem, 1, &sqe);
+    let read = ctrl.queued_io().expect("a queued READ");
+    assert!(
+        worker.run(read, &mem, Duration::from_secs(5)),
+        "the READ waited for the punch"
+    );
+    assert_eq!(drain(&mut ctrl, &mut mem).len(), 1);
+    assert_eq!(cqe(&mem, IO_CQ_BASE, 0), (0x86, SC_SUCCESS));
+    assert!(!punched(&path, None));
+    gate.open();
+    drop(worker);
+    assert!(punched(&path, None), "dropping the worker finished it");
+    assert_eq!(drain(&mut ctrl, &mut mem).len(), 1);
     let _ = fs::remove_file(path);
 }
 

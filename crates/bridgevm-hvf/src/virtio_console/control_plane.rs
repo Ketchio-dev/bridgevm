@@ -62,12 +62,6 @@ impl VirtioConsole {
         let Some(control) = Control::parse(bytes) else {
             return;
         };
-        console_trace!(
-            "ctrl<-guest id={} event={} value={}",
-            control.id,
-            control.event,
-            control.value
-        );
         match control.event {
             VIRTIO_CONSOLE_DEVICE_READY if control.value == 1 => {
                 self.enqueue_control(Control::new(0, VIRTIO_CONSOLE_DEVICE_ADD, 0));
