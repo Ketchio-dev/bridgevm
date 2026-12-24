@@ -676,6 +676,39 @@ sys.exit(0 if reply['complete'] else 1)
             self.assertEqual([call[4] for call in self.fixture.calls], expected)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_hardware_cursor_saves_a_preference_without_pointer_access(self):
+        args = dict(vm=self.vm, hardwareCursorEnabled=True)
+        async with self.client("--vm", self.vm, "--allow", "retina", "--allow", "input") as client:
+            await self.call(client, "set_hardware_cursor", error=True, **args)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, flag, state, library, root, output = sys.argv
+assert (app, cmd, flag, library, output) == ('app', 'set-hardware-cursor', '--hardware-cursor', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library') and state in ('on', 'off')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(dict(schema='bridgevm.app-set-hardware-cursor.v1', vmID=vm, scope='saved-configuration',
+                      hardwareCursorEnabled=True, complete=True, changed=True, savedDigest='private')))
+''')
+        async with self.client("--vm", self.vm, "--allow", "hardware-cursor") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual([k for k, t in tools.items() if not t.annotations.read_only_hint],
+                             ["bridgevm_set_hardware_cursor"])
+            self.assertNotIn("bridgevm_screenshot", tools)
+            for bad in (1, "on", None):
+                await self.call(client, "set_hardware_cursor", vm=self.vm, hardwareCursorEnabled=bad, error=True)
+            self.assertEqual(self.fixture.calls, [])
+            saved = await self.call(client, "set_hardware_cursor", **args)
+            self.assertIs(saved["hardwareCursorEnabled"], True)
+            self.assertIs(saved["changed"], True)
+            self.assertNotIn("hardwareCursor", saved)
+            self.assertNotIn("savedDigest", saved)
+            mismatch = await self.call(client, "set_hardware_cursor", vm=self.vm, hardwareCursorEnabled=False, error=True)
+            self.assertNotIn("changed", mismatch)
+            self.assertEqual([call[4] for call in self.fixture.calls], ["on", "off"])
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_retina_grant_echo_and_three_saved_states(self):
         async with self.client("--vm", self.vm, "--allow", "resolution", "--allow", "input", "--allow", "auto-start") as client:
             await self.call(client, "set_retina", vm=self.vm, retinaEnabled=True, error=True)

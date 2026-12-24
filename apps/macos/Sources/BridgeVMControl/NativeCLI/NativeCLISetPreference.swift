@@ -8,7 +8,7 @@ struct NativeCLISetPreference: Encodable {
     let cpuCount, memoryMiB: Int?
     let networkEnabled, durableDiskWritesEnabled, startWithBridgeVM: Bool?
     let guestResolution, commandKeyMode: String?
-    let retinaEnabled: Bool?
+    let retinaEnabled, hardwareCursorEnabled: Bool?
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
@@ -37,6 +37,10 @@ struct NativeCLISetPreference: Encodable {
         run(rootURL: rootURL, id: id, operation: .retina, retinaEnabled: retinaEnabled)
     }
 
+    static func run(rootURL: URL, id: String, hardwareCursorEnabled: Bool) -> Self {
+        run(rootURL: rootURL, id: id, operation: .hardwareCursor, hardwareCursorEnabled: hardwareCursorEnabled)
+    }
+
     static func run(rootURL: URL, id: String, guestResolution: String) -> Self {
         run(rootURL: rootURL, id: id, operation: .resolution, guestResolution: guestResolution)
     }
@@ -48,7 +52,8 @@ struct NativeCLISetPreference: Encodable {
     private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
                             cpuCount: Int? = nil, memoryMiB: Int? = nil, networkEnabled: Bool? = nil,
                             durableDiskWritesEnabled: Bool? = nil, startWithBridgeVM: Bool? = nil,
-                            guestResolution: String? = nil, commandKeyMode: String? = nil, retinaEnabled: Bool? = nil) -> Self {
+                            guestResolution: String? = nil, commandKeyMode: String? = nil,
+                            retinaEnabled: Bool? = nil, hardwareCursorEnabled: Bool? = nil) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
             let showChoices = operation == .resources && reason == "hostResourceLimit"
             let schema = switch operation {
@@ -59,12 +64,14 @@ struct NativeCLISetPreference: Encodable {
             case .resolution: "bridgevm.app-set-resolution.v1"
             case .commandKey: "bridgevm.app-set-command-key.v1"
             case .retina: "bridgevm.app-set-retina.v1"
+            case .hardwareCursor: "bridgevm.app-set-hardware-cursor.v1"
             }
             return Self(schema: schema,
                         vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
                         networkEnabled: networkEnabled, durableDiskWritesEnabled: durableDiskWritesEnabled,
                         startWithBridgeVM: startWithBridgeVM, guestResolution: guestResolution,
                         commandKeyMode: commandKeyMode, retinaEnabled: retinaEnabled,
+                        hardwareCursorEnabled: hardwareCursorEnabled,
                         complete: reason == nil, changed: changed, unavailableReason: reason,
                         maximumCPUCount: showChoices ? NativeRuntimeSettingsRequest.cpuLimit : nil,
                         memoryChoicesMiB: showChoices ? CreateVMMemoryOptions.current.choicesMiB : nil)
@@ -81,7 +88,8 @@ struct NativeCLISetPreference: Encodable {
                 library: library.identity, appInstanceID: status.appInstanceID, vmID: id, savedDigest: digest,
                 cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled,
                 durableDiskWritesEnabled: durableDiskWritesEnabled, startWithBridgeVM: startWithBridgeVM,
-                guestResolution: guestResolution, commandKeyMode: commandKeyMode, retinaEnabled: retinaEnabled)
+                guestResolution: guestResolution, commandKeyMode: commandKeyMode,
+                retinaEnabled: retinaEnabled, hardwareCursorEnabled: hardwareCursorEnabled)
         } catch {
             return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
@@ -113,6 +121,12 @@ struct NativeCLISetPreference: Encodable {
                 let status = changed == true ? "saved" : "unchanged"
                 return "\(NativeCLITextValue.escaped(vmID)): automatic start when BridgeVM opens is \(choice) (\(status)).\n"
             }
+            if let hardwareCursorEnabled {
+                let choice = hardwareCursorEnabled ? "on" : "off"
+                let status = changed == true ? "saved" : "unchanged"
+                return "\(NativeCLITextValue.escaped(vmID)): Use Mac pointer for Windows: \(choice) (\(status)).\n"
+                    + "After Guest Tools updates the 2D display driver setting, restart Windows for it to take effect.\n"
+            }
             let value: String
             if let networkEnabled { value = "networking \(networkEnabled ? "on" : "off")" }
             else if let durableDiskWritesEnabled { value = "durable disk writes \(durableDiskWritesEnabled ? "on" : "off")" }
@@ -130,6 +144,8 @@ struct NativeCLISetPreference: Encodable {
             let choices = CreateVMMemoryOptions.current.choicesMiB.map(String.init).joined(separator: ", ")
             return "Keep the saved value or choose 1–\(NativeRuntimeSettingsRequest.cpuLimit) CPUs and memory in MiB from: \(choices).\n"
         case "configurationUnavailable": return "Check the VM ID and its saved settings in BridgeVM.\n"
+        case "unsupportedTarget" where hardwareCursorEnabled != nil:
+            return "Choose an installed BridgeVM Windows VM with the VirtIO display driver.\n"
         case "unsupportedTarget" where retinaEnabled != nil:
             return "Choose an installed BridgeVM Windows VM with the signed 2D display driver and 3D graphics off.\n"
         case "unsupportedTarget": return "Choose an installed Windows VM that uses the BridgeVM engine.\n"
@@ -139,7 +155,7 @@ struct NativeCLISetPreference: Encodable {
         case "mediaUnavailable": return "Reconnect the VM’s disk and check its boot settings.\n"
         case "configurationChanged": return "Refresh the library in BridgeVM and check the saved settings.\n"
         case "busy": return "Shut down Windows, close Settings and wait for other VM operations to finish.\n"
-        case "pendingSetting" where commandKeyMode != nil || retinaEnabled != nil:
+        case "pendingSetting" where commandKeyMode != nil || retinaEnabled != nil || hardwareCursorEnabled != nil:
             return "A change from the last run hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case "pendingSetting": return "An automatic startup change hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case "saveRefused": return "Couldn’t save these settings. Check disk space and whether the VM is in use.\n"

@@ -32,7 +32,7 @@ impl Args for AppArgs {
             .mut_subcommands(|verb| verb.arg(library.clone()))
             .arg(library)
             .arg(json)
-            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes, set-auto-start, set-resolution, set-retina, set-command-key and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes, set-auto-start, set-resolution, set-retina, set-hardware-cursor, set-command-key and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -253,6 +253,17 @@ pub(crate) enum AppCommand {
         id: String,
         #[arg(long, value_parser = ["on", "off"])]
         retina: String,
+    },
+    /// Choose who draws the pointer for a shut-down Windows VM. Requires BridgeVM open.
+    ///
+    /// Requires the VirtIO display driver. On lets macOS draw the pointer and restores
+    /// the default. Off lets Windows draw it. The next time Windows starts with the 2D
+    /// driver, Guest Tools can update its pointer setting. Restart Windows once more
+    /// for the change to take effect. This command only saves the preference.
+    SetHardwareCursor {
+        id: String,
+        #[arg(long, value_parser = ["on", "off"])]
+        hardware_cursor: String,
     },
     /// Save the Command key mapping for a shut-down Windows VM. Requires BridgeVM open.
     ///
