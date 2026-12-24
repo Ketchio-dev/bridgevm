@@ -243,6 +243,10 @@ print(json.dumps(report))
             apps = (await self.call(client, "apps", vm=self.vm))["apps"]
             self.assertEqual(apps, [{"id": vmctl_fixture.APP_ID, "name": vmctl_fixture.APP_NAME}])
         async with self.client("--vm", self.vm, "--allow", "launch", "--allow", "windows") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            launch = tools["bridgevm_launch_app"].description
+            self.assertIn("apps[].id", launch)
+            self.assertIn("bridgevm_windows", launch)
             refused = await self.call(client, "launch_app", vm=self.vm, appId="not-listed", error=True)
             self.assertIs(refused["requested"], False)
             launched = await self.call(client, "launch_app", vm=self.vm, appId=apps[0]["id"])
@@ -390,6 +394,14 @@ print(json.dumps(report))
             await self.call(client, "screenshot", vm=self.vm, window=target, error=True)
             self.assertEqual(self.fixture.calls, [])
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertNotIn("bridgevm_exec", tools)
+            window = tools["bridgevm_screenshot"].description
+            for field in ("sole foreground", "minimized", "popup", "taskbar"):
+                self.assertIn(field, window)
+            pixel = tools["bridgevm_pointer_pixel"].description
+            for hint in ("metadata.frameId", "zero-based", "top left", "do not add cropX or cropY"):
+                self.assertIn(hint, pixel)
             self.fixture.window = "123 456 1 0 1 1"
             await self.call(client, "screenshot", vm=self.vm, window=target, crop=dict(x=0, y=0, width=1, height=1), error=True)
             self.assertEqual(self.fixture.commands, [])
