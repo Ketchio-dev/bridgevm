@@ -251,8 +251,9 @@ draw incorrectly, and Suspend and snapshots of the running VM need it off.
 
 With `qemu-guest-agent` you can also drop files and folders, up to 4 GB at a time, on
 the VM window. They go to the desktop or home folder of the user signed in at the
-screen, or to `/var/tmp/bridgevm` if Linux doesn't allow that (its SELinux rules may
-not), where other users of that Linux can read them. Nothing there is replaced.
+screen. If Linux doesn't allow that (its SELinux rules may not), they go to a new
+folder in `/var/tmp/bridgevm` that only this user can open, or only root if nobody is
+signed in. The notice names the folder. Nothing in Linux is replaced.
 
 Linux has no Guest Tools, so there is no clipboard sharing, shared folder, disc
 image or microphone, and there is no TPM. Text is typed

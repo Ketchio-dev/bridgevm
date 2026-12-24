@@ -56,6 +56,7 @@ extension HvfEngineSession {
                 + "bytes=\(summary.bytes) cloned=\(summary.cloned) copied=\(summary.copied) skipped=\(summary.skipped) unreadable=\(summary.unreadable)"))
             guard summary.files + summary.folders > 0 else { return fileDrops.nothingToCopy(id, unreadable: summary.unreadable > 0) }
             if isLinuxGuest {
+                guard linuxAgentReady else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.noAgent) }
                 guard summary.bytes <= HvfLinuxFileDrop.maxBytes else { return fileDrops.stagingFailed(id, HvfLinuxFileDrop.tooLarge) }
                 return fileDrops.staged(id, summary, sent: sendLinuxDrop(id, tar: staging.appendingPathComponent("files.tar")))
             }

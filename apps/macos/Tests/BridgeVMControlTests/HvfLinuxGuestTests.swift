@@ -195,10 +195,44 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(files.fileExists(atPath: (staged as NSString).deletingLastPathComponent))
         XCTAssertEqual(try dash(text(lines[2][4])), 2, "nothing arrived")
 
+        // Linux refuses to write as the user: the files go to a folder nobody else can open.
+        let shared = root.appendingPathComponent("bridgevm/\(lines[2][2].prefix(8))")
+        for (chown, code) in [("exit 0", Int32(11)), ("exit 1", 12)] {
+            for (name, body) in ["runuser": "exit 1", "chown": chown] {
+                let tool = tools.appendingPathComponent(name)
+                try Data("#!/bin/sh\n\(body)\n".utf8).write(to: tool)
+                try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+            }
+            XCTAssertEqual(try dash(text(lines[0][4])), 0)
+            try files.copyItem(atPath: tar, toPath: staged)
+            XCTAssertEqual(try dash(text(lines[2][4])), code)
+            let mode = { (path: String) in try files.attributesOfItem(atPath: path)[.posixPermissions] as? Int }
+            XCTAssertEqual(try mode(shared.path), 0o700)
+            XCTAssertEqual(try mode(shared.appendingPathComponent("a $x's 한글.txt").path), 0o600)
+            try files.removeItem(at: shared)
+        }
+
         session.handle(.unknown("BVAGENT CMD BVQGA \(lines[0][2]) exit=0"))
         XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
         session.handle(.unknown("BVAGENT CMD BVQGA \(lines[2][2]) exit=0"))
         XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (2 files, \(size)).", failed: false))
+    }
+
+    func testACopyEndsWhenLinuxsAgentStaysSilent() async throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        session.fileDrops.linuxLostSeconds = 0.2
+        session.handle(.unknown("BVQGA ready"))
+        await session.copyDroppedFiles([URL(fileURLWithPath: #filePath)])?.value
+        let copying = session.fileDrops.notice
+        session.handle(.unknown("BVQGA lost"))
+        session.handle(.unknown("BVQGA ready"))
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(session.fileDrops.notice, copying, "it answered again")
+        session.handle(.unknown("BVQGA lost"))
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(session.fileDrops.notice, .init(text: HvfLinuxFileDrop.unconfirmed, failed: true))
     }
 
     func testRestartPressesThePowerButtonAndOffersAResetOnlyAfterwards() throws {
