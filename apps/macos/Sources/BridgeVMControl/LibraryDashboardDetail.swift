@@ -157,7 +157,9 @@ struct LibraryDashboardDetail: View {
                         .font(.callout).lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled).help(config.bundlePath)
                 }
-                .accessibilityElement(children: .combine)
+                // Combined, selectable text left VoiceOver only the title.
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Location").accessibilityValue(config.bundlePath)
                 Spacer(minLength: 0)
                 Button("Show in Finder") {
                     library.revealBundleInFinder(config) { NSWorkspace.shared.activateFileViewerSelecting($0) }

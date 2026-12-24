@@ -174,7 +174,7 @@ final class FirstRunImportAliasAdmissionTests: XCTestCase {
         let copiedVars = try Fingerprint(layout.varsURL)
         XCTAssertEqual(copiedDisk.hash, diskBefore.hash)
         XCTAssertEqual(copiedVars.hash, varsBefore.hash)
-        XCTAssertEqual(copiedVars.identity.bytes, FirstRunImport.requiredVarsBytes)
+        XCTAssertEqual(copiedVars.identity.bytes, VMLibrary.windowsHVFVarsBytes)
         XCTAssertNotEqual(copiedDisk.identity.inode, diskBefore.identity.inode)
         XCTAssertNotEqual(copiedVars.identity.inode, varsBefore.identity.inode)
 
