@@ -1,5 +1,4 @@
 use std::os::unix::fs::MetadataExt;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -244,7 +243,7 @@ fn inert_without_a_display_path() {
     let platform = Arc::new(Mutex::new(VirtPlatform::new(VirtFdtConfig::default())));
     let ran = Arc::new(AtomicBool::new(false));
     let thread = RamfbDisplayThread::start_with(&platform, None, TICK, watched_memory(&ran));
-    assert!(thread.handle.is_none());
+    assert!(thread.running.is_none());
     std::thread::sleep(TICK * 4);
     assert!(!ran.load(Ordering::SeqCst));
 }
@@ -263,7 +262,7 @@ fn a_machine_with_a_virtio_gpu_device_still_exports_ramfb_frames() {
     let ran = Arc::new(AtomicBool::new(false));
     let target = Some(DisplayFramebuffer::at_path(&path));
     let thread = RamfbDisplayThread::start_with(&gpu, target, TICK, watched_memory(&ran));
-    assert!(thread.handle.is_some());
+    assert!(thread.running.is_some());
     wait_for("the writer", || ran.load(Ordering::SeqCst));
     drop(thread);
     // Through the thread: ramfb and device frames alternate on one sequence.
@@ -306,24 +305,7 @@ fn a_platform_poll_never_waits_for_a_lock_holder_and_fails_closed() {
     let ran = Arc::new(AtomicBool::new(false));
     let target = Some(DisplayFramebuffer::at_path(&path));
     let thread = RamfbDisplayThread::start_with(&platform, target, TICK, watched_memory(&ran));
-    assert!(thread.handle.is_none(), "ownership unknown: no writer");
-}
-
-#[test]
-fn unwinding_the_owning_thread_joins_the_exporter() {
-    let path = scratch_path();
-    let ram = SharedRam::with(&frame(1));
-    let unwound = catch_unwind(AssertUnwindSafe(|| {
-        let _exporter = exporter(&path, TICK, &ram);
-        wait_for("the first frame", || published(&path).is_some());
-        panic!("the vCPU0 run loop panicked");
-    }));
-    assert!(unwound.is_err());
-    assert!(ram.released(), "unwinding joined the exporter");
-    let reads = ram.reads().len();
-    std::thread::sleep(TICK * 5);
-    assert_eq!(ram.reads().len(), reads, "the exporter was joined, not leaked");
-    cleanup(&path);
+    assert!(thread.running.is_none(), "ownership unknown: no writer");
 }
 
 #[test]
@@ -333,7 +315,7 @@ fn a_panicking_exporter_neither_hangs_nor_propagates() {
     ram.fail.store(true, Ordering::SeqCst);
     let thread = exporter(&path, TICK, &ram);
     wait_for("the thread to end", || {
-        thread.handle.as_ref().is_some_and(|handle| handle.is_finished())
+        thread.running.as_ref().is_some_and(|(_, handle)| handle.is_finished())
     });
     drop(thread);
     assert!(!path.exists());

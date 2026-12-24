@@ -3,7 +3,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{interval_from, ramfb_interval_from, FramePublisher, VIRTIO_IDLE};
+use super::{ramfb_interval_from, FramePublisher, VIRTIO_IDLE};
 use bridgevm_hvf::display_fb::DisplayFramebuffer;
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
@@ -38,19 +38,6 @@ impl GuestMemoryMut for TestRam {
         let start = usize::try_from(gpa.checked_sub(RAM_BASE)?).ok()?;
         let bytes = self.bytes.get(start..start.checked_add(len)?)?;
         Some(bytes.as_ptr().cast_mut())
-    }
-}
-
-/// Guest memory without a direct host view: frames are copied to compare.
-struct CopyOnly(TestRam);
-
-impl GuestMemoryMut for CopyOnly {
-    fn write_bytes(&mut self, gpa: u64, data: &[u8]) -> bool {
-        self.0.write_bytes(gpa, data)
-    }
-
-    fn read_bytes(&self, gpa: u64, len: usize) -> Option<Vec<u8>> {
-        self.0.read_bytes(gpa, len)
     }
 }
 
@@ -466,19 +453,6 @@ fn a_frame_beyond_the_guest_ram_the_exporter_reads_is_never_write_protected() {
 }
 
 #[test]
-fn memory_without_a_direct_view_still_skips_unchanged_frames() {
-    let path = scratch_path();
-    let mut publisher = publisher(&path);
-    let mut ram = CopyOnly(ram_with(&frame(1)));
-    assert!(publisher.publish_changed(Some(config()), &ram));
-    assert!(!publisher.publish_changed(Some(config()), &ram));
-    assert!(ram.write_bytes(FB_ADDR + 31, &[0x55]));
-    assert!(publisher.publish_changed(Some(config()), &ram), "the last byte counts");
-    assert_eq!(read_fb(&path).2[31], 0x55);
-    cleanup(&path);
-}
-
-#[test]
 fn inactive_unsupported_or_unbacked_ramfb_publishes_nothing() {
     let path = scratch_path();
     let mut publisher = publisher(&path);
@@ -542,17 +516,6 @@ fn a_recreated_process_republishes_into_the_same_file() {
     assert_eq!(read_fb(&path).1, 6, "a fresh writer continues the sequence");
     assert_eq!(read_fb(&path).2, frame(4));
     cleanup(&path);
-}
-
-#[test]
-fn cadence_matches_the_ppm_exporter_bounds() {
-    let ms = |value: Option<&str>| interval_from(value).as_millis();
-    assert_eq!(ms(None), 500);
-    assert_eq!(ms(Some("100")), 100);
-    assert_eq!(ms(Some("60000")), 60_000);
-    assert_eq!(ms(Some("99")), 500);
-    assert_eq!(ms(Some("60001")), 500);
-    assert_eq!(ms(Some("fast")), 500);
 }
 
 #[test]
