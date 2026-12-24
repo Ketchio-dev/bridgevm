@@ -50,6 +50,8 @@ struct LibraryDashboardRuntimeControls: View {
             if let unsaved = session.hostSettingsSaveMessage {
                 Label(unsaved, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
             }
+            HvfBootFailureNoticeView(notice: session.bootFailureNotice)
+            HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
             HvfSharedMemoryNoticeView(session: session)
             HvfKeepAwakeNoticeView(power: session.sleepPrevention, runtime: session.sleepPreventionID)
             HvfAgentSilenceNoticeView(notice: session.agentSilenceNotice)

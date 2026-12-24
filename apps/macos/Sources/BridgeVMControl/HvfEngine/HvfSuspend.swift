@@ -96,7 +96,10 @@ extension LibraryModel {
         if let refusal = libraryActionRefusal(for: config) { return refusal }
         do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
         catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
-        hvfRuntimeSessions.existingRecord(slug: config.slug)?.session.startRefusal = nil
+        if let session = hvfRuntimeDetailSession(for: config) {
+            session.startRefusal = nil
+            HvfDisplayDriverFlag.saveIfStopped(session)
+        }
         objectWillChange.send()
         return nil
     }

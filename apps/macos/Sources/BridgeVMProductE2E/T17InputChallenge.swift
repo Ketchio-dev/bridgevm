@@ -12,7 +12,11 @@ struct T17InputChallenge {
     func deliver() throws {
         let share = URL(fileURLWithPath: sharePath)
         try T17InputChallengeShare.waitUntilShown(share: share, nonce: nonce, timeout: readyTimeout)
-        try ui.press("bridgevm.runtime.display.open", timeout: 10)
+        // Open Display is on the dashboard, the text field in Advanced Controls.
+        try ui.press("bridgevm.dashboard.back", timeout: 10)
+        try ui.press("bridgevm.dashboard.primary", timeout: 10)
+        try ui.press("bridgevm.dashboard.advanced", timeout: 10)
+        try ui.waitFor("bridgevm.windows.runtime.view", timeout: 60)
         // First logon can leave the Start menu over the form: click the form beside it, then its centre.
         for spot in [CGPoint(x: 0.04, y: 0.5), CGPoint(x: 0.5, y: 0.5)] {
             try ui.clickDisplaySurface(at: spot, timeout: 15)
