@@ -183,6 +183,11 @@ impl VirtPlatform {
         }
     }
 
+    /// Whether keyboard reports are held to host time at all.
+    pub(crate) fn keyboard_pacing_active(&self) -> bool {
+        self.host_now.is_some() && !self.xhci_report_interval.is_zero()
+    }
+
     fn pointer_pacing_allows_emission(&self) -> bool {
         self.host_now.is_none_or(|now| {
             report_pacing_allows_emission(
@@ -201,6 +206,11 @@ impl VirtPlatform {
     /// clearing the cumulative diagnostic counters.
     pub fn pending_keyboard_reports(&self) -> usize {
         self.xhci.pending_keyboard_reports()
+    }
+
+    /// Whether a DCI5 report is queued; a controller reset discards them.
+    pub fn has_pending_pointer_reports(&self) -> bool {
+        self.xhci.has_queued_pointer_input_report()
     }
 
     pub fn xhci_setup_input_report_stats(&self) -> XhciSetupInputReportStats {
