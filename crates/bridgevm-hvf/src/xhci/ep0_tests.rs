@@ -96,7 +96,7 @@ fn requests_without_data_complete() {
         let events = [(EP0_RING, 1, 0, EP0_EVENT), (status, 1, 0, EP0_EVENT)];
         assert_eq!(guest.events(0), events);
         assert_eq!(guest.xhci.slot1_ep0_dequeue, status + TRB_SIZE);
-        assert_eq!(guest.xhci.slot1_dci5_dequeue, 0);
+        assert_eq!(guest.xhci.hid_endpoints[1].dequeue, 0);
     }
 }
 
@@ -268,28 +268,6 @@ fn a_control_ring_at_the_end_of_the_address_space_is_ignored() {
     let mut xhci = XhciController::new();
     xhci.slot1_ep0_dequeue = RING;
     assert!(!xhci.mmio_write_with_mem(0x2004, 4, 1, &mut OneTrb(trb)));
-}
-
-#[test]
-fn hid_requests_are_counted_by_interface() {
-    let mut guest = Guest::addressed();
-    for interface in [0, 1, 1] {
-        let report = setup(0x81, 6, 0x2200, interface, 63);
-        assert!(guest.ep0(&[report, (DATA, 63, DATA_IN), STATUS_TRB]));
-        assert!(guest.ep0(&[setup(0x21, 0x0b, 0, interface, 0), STATUS_TRB]));
-        assert!(guest.ep0(&[setup(0x21, 0x0a, 0, interface, 0), STATUS_TRB]));
-    }
-    // One that is no interface's, and an interface's, which stalls.
-    assert!(!guest.ep0(&[setup(0x80, 6, 0x03ee, 0, 0), STATUS_TRB]));
-    assert!(guest.ep0(&[setup(0x21, 0x55, 0, 1, 0), STATUS_TRB]));
-    let stats = guest.xhci.hid_semantic_stats();
-    assert_eq!(stats.total_setup_packets, 11);
-    assert_eq!(stats.hid_report_descriptor_gets_by_interface, [1, 2]);
-    assert_eq!(stats.hid_set_protocol_boot_by_interface, [1, 2]);
-    assert_eq!(stats.hid_set_idle_by_interface, [1, 2]);
-    assert_eq!(stats.unsupported_setup_packets, 2);
-    assert_eq!(stats.unsupported_setup_packets_by_interface, [0, 1]);
-    assert_eq!(stats.last_unsupported_setup_request, 0x55);
 }
 
 /// Records the control endpoint's state each time an event becomes visible on interrupter 1.

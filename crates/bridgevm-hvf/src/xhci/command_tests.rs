@@ -126,7 +126,7 @@ fn commands_that_restart_the_slot_drop_its_configuration_and_endpoints() {
         guest.mem.write_u32(INPUT_CONTEXT + 4, 0);
         guest.command(INPUT_CONTEXT, control);
         assert_eq!(guest.xhci.usb_configuration, 0);
-        assert_eq!(guest.xhci.slot1_dci3_dequeue != 0, keeps_endpoint);
+        assert_eq!(guest.xhci.hid_endpoints[0].dequeue != 0, keeps_endpoint);
     }
 }
 
@@ -136,7 +136,7 @@ fn evaluate_context_does_not_start_an_endpoint() {
     guest.mem.write_u32(INPUT_CONTEXT + 4, 1 << 3);
     guest.mem.write_u64(INPUT_CONTEXT + 0x88, 0x6801);
     guest.command(INPUT_CONTEXT, EVALUATE_CONTEXT);
-    assert_eq!(guest.xhci.slot1_dci3_dequeue, 0);
+    assert_eq!(guest.xhci.hid_endpoints[0].dequeue, 0);
     assert_eq!(guest.mem.read_u64(OUTPUT_CONTEXT + 0x68), 0);
 }
 

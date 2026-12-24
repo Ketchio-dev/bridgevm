@@ -80,29 +80,16 @@ pub(super) fn is_microsoft_os_string_request(packet: SetupPacket) -> bool {
 
 pub(super) fn is_supported_setup_packet(packet: SetupPacket, current_configuration: &u8) -> bool {
     set_configuration_value(packet).is_some()
-        || is_hid_set_protocol_request(packet)
-        || is_hid_set_idle_request(packet)
-        || is_clear_endpoint_halt_request(packet)
+        || is_request_without_effect(packet)
         || is_hid_set_report_request(packet)
         || data_in_for_setup_packet(packet, current_configuration).is_some()
 }
 
-pub(super) fn is_hid_report_descriptor_get_request(packet: SetupPacket) -> bool {
-    let [descriptor_index, descriptor_type] = packet.value.to_le_bytes();
-    packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE
-        && packet.request == USB_REQUEST_GET_DESCRIPTOR
-        && descriptor_index == 0
-        && descriptor_type == USB_DESCRIPTOR_TYPE_HID_REPORT
-        && matches!(packet.index, 0 | 1)
-}
-
-pub(super) fn is_hid_class_descriptor_get_request(packet: SetupPacket) -> bool {
-    let [descriptor_index, descriptor_type] = packet.value.to_le_bytes();
-    packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE
-        && packet.request == USB_REQUEST_GET_DESCRIPTOR
-        && descriptor_index == 0
-        && descriptor_type == USB_DESCRIPTOR_TYPE_HID
-        && matches!(packet.index, 0 | 1)
+/// Requests that are only acknowledged: this device keeps no state for them.
+pub(super) fn is_request_without_effect(packet: SetupPacket) -> bool {
+    is_hid_set_protocol_request(packet)
+        || is_hid_set_idle_request(packet)
+        || is_clear_endpoint_halt_request(packet)
 }
 
 fn descriptor_for_setup_packet(packet: SetupPacket) -> Option<&'static [u8]> {
@@ -137,7 +124,7 @@ pub(super) fn set_configuration_value(packet: SetupPacket) -> Option<u8> {
     (packet.value <= 1).then_some(packet.value as u8)
 }
 
-pub(super) fn is_hid_set_protocol_request(packet: SetupPacket) -> bool {
+fn is_hid_set_protocol_request(packet: SetupPacket) -> bool {
     packet.bm_request_type == USB_REQUEST_TYPE_HOST_TO_DEVICE_CLASS_INTERFACE
         && packet.request == USB_REQUEST_HID_SET_PROTOCOL
         && packet.value <= 1
@@ -149,7 +136,7 @@ pub(super) fn is_hid_set_protocol_request(packet: SetupPacket) -> bool {
 /// endpoint recipient, no data). Windows issues this to un-halt / reset the
 /// keyboard or pointer interrupt endpoint; a STALL here is a device fault. The USB spec
 /// also resets the endpoint's data toggle to DATA0 on this request.
-pub(super) fn is_clear_endpoint_halt_request(packet: SetupPacket) -> bool {
+fn is_clear_endpoint_halt_request(packet: SetupPacket) -> bool {
     packet.bm_request_type == USB_REQUEST_TYPE_HOST_TO_DEVICE_STANDARD_ENDPOINT
         && packet.request == USB_REQUEST_CLEAR_FEATURE
         && packet.value == USB_FEATURE_ENDPOINT_HALT
@@ -164,7 +151,7 @@ pub(super) fn is_clear_endpoint_halt_request(packet: SetupPacket) -> bool {
 /// keyboard enumeration and treats a STALL as a device fault, resetting and
 /// re-enumerating the keyboard. `value` carries duration<<8 | reportId, which
 /// this stateless model accepts and acknowledges without storing.
-pub(super) fn is_hid_set_idle_request(packet: SetupPacket) -> bool {
+fn is_hid_set_idle_request(packet: SetupPacket) -> bool {
     packet.bm_request_type == USB_REQUEST_TYPE_HOST_TO_DEVICE_CLASS_INTERFACE
         && packet.request == USB_REQUEST_HID_SET_IDLE
         && matches!(packet.index, 0 | 1)

@@ -54,7 +54,8 @@ impl XhciController {
             }
             DCI5 => {
                 self.restart_hid(mem, DCI5);
-                self.process_dci5_interrupt_in_transfer_after_doorbell(mem)
+                // Reports leave only through VirtPlatform's pacing path.
+                self.process_hid_input(mem, DCI5, true)
             }
             _ => false,
         }
@@ -297,8 +298,7 @@ impl XhciController {
         let posted = self.complete_command(mem, command_trb, slot_id, COMPLETION_CODE_SUCCESS);
         if posted && slot_id == SLOT_ID {
             self.usb_configuration = 0;
-            self.invalidate_slot1_dci3_endpoint_state();
-            self.invalidate_slot1_dci5_endpoint_state();
+            self.hid_endpoints = Default::default();
         }
         posted
     }

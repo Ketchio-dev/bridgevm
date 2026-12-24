@@ -1,7 +1,10 @@
+//! The keyboard's (DCI3) and the pointer's (DCI5) interrupt-IN transfers.
+
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
-    hid_endpoint::{DCI3, EP_STATE_HALTED},
+    hid_endpoint::{DCI3, DCI5, EP_STATE_HALTED},
+    pointer_input_report::HID_ABSOLUTE_POINTER_REPORT_LEN,
     setup_input_report::{HID_BOOT_KEYBOARD_NO_KEY_REPORT, HID_BOOT_KEYBOARD_REPORT_LEN},
     trace::xhci_trace,
     trb::{
@@ -13,35 +16,44 @@ use super::{
 };
 
 impl XhciController {
-    /// Answers the guest's DCI3 transfer with the next queued report. The ring
-    /// is only consumed forwards: a TRB of the other cycle is one the guest has
-    /// not posted yet, or one that already completed.
     pub(crate) fn process_queued_dci3_input(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
-        if self.hid_endpoints[0].state >= EP_STATE_HALTED || self.slot1_dci3_dequeue == 0 {
-            return false;
-        }
+        self.process_hid_input(mem, DCI3, self.hold_keyboard_reports)
+    }
+
+    pub(crate) fn process_queued_dci5_pointer_input(
+        &mut self,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> bool {
+        self.process_hid_input(mem, DCI5, false)
+    }
+
+    /// Answers the guest's transfer on `ep` with the next queued report, unless
+    /// `hold` keeps that back. The ring is only consumed forwards: a TRB of the
+    /// other cycle is one the guest has not posted yet, or one that already
+    /// completed.
+    pub(super) fn process_hid_input(
+        &mut self,
+        mem: &mut dyn GuestMemoryMut,
+        ep: u32,
+        hold: bool,
+    ) -> bool {
         for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
-            let ready = read_trb(mem, self.slot1_dci3_dequeue)
-                .filter(|trb| trb.has_cycle(self.slot1_dci3_dcs));
+            let endpoint = self.hid(ep);
+            if endpoint.state >= EP_STATE_HALTED || endpoint.dequeue == 0 {
+                return false;
+            }
+            let ready = read_trb(mem, endpoint.dequeue).filter(|trb| trb.has_cycle(endpoint.dcs));
             match ready {
                 Some(link) if trb_type(link.control) == TRB_TYPE_LINK => {
-                    self.slot1_dci3_dequeue = link.link_target();
-                    if link.control & TRB_LINK_TOGGLE_CYCLE != 0 {
-                        self.slot1_dci3_dcs = !self.slot1_dci3_dcs;
-                    }
-                    self.write_output_dequeue(mem, DCI3);
+                    endpoint.dequeue = link.link_target();
+                    endpoint.dcs ^= link.control & TRB_LINK_TOGGLE_CYCLE != 0;
+                    self.write_output_dequeue(mem, ep);
                 }
                 Some(normal) if trb_type(normal.control) == TRB_TYPE_NORMAL => {
-                    return self.complete_slot1_dci3_normal_td(mem, normal);
+                    return self.complete_hid_normal_td(mem, ep, normal, hold);
                 }
                 _ => {
-                    if self.has_queued_setup_input_report() {
-                        xhci_trace!(
-                            "DCI3 drain blocked dequeue={:#x} dcs={} trb={ready:x?}",
-                            self.slot1_dci3_dequeue,
-                            self.slot1_dci3_dcs,
-                        );
-                    }
+                    xhci_trace!("EP{ep} waits for a transfer: {endpoint:x?} trb={ready:x?}");
                     return false;
                 }
             }
@@ -49,57 +61,85 @@ impl XhciController {
         false
     }
 
-    /// Completes the Normal TD at the DCI3 dequeue pointer with the next
-    /// queued boot-keyboard report. Returns whether its event was posted.
-    fn complete_slot1_dci3_normal_td(&mut self, mem: &mut dyn GuestMemoryMut, normal: Trb) -> bool {
-        self.hid_endpoints[0].pending = Some((normal.gpa, normal.status));
+    /// Completes the Normal TD at `ep`'s dequeue pointer with the next queued
+    /// report. Returns whether its event was posted.
+    fn complete_hid_normal_td(
+        &mut self,
+        mem: &mut dyn GuestMemoryMut,
+        ep: u32,
+        normal: Trb,
+        hold: bool,
+    ) -> bool {
+        // Held back or not: Stop Endpoint must name this TD.
+        let endpoint = self.hid(ep);
+        endpoint.pending = Some((normal.gpa, normal.status));
         // Windows chains the interrupt-IN Normal TRB to an Event Data TRB
         // carrying the URB cookie; the TD completes with one Event Data
         // completion instead of a per-TRB event.
-        let event_data = read_chained_event_data(mem, &normal, self.slot1_dci3_dcs);
+        let event_data = read_chained_event_data(mem, &normal, endpoint.dcs);
         let last_td_trb_gpa = event_data
             .as_ref()
             .map_or(normal.gpa, |event_data| event_data.trb.gpa);
         let Some(next_dequeue) = last_td_trb_gpa.checked_add(TRB_SIZE) else {
             return false;
         };
-        let Some(queued_report) = self.boot_keyboard_report_queue.peek() else {
-            // A real HID interrupt-IN endpoint NAKs when it has no report to
-            // send; the host controller then leaves the transfer descriptor
-            // armed and retries at the polling interval without posting a
-            // transfer event. Completing an idle poll with a synthetic no-key
-            // report instead makes the guest ack and immediately re-ring the
-            // doorbell, which livelocks the interrupter (one event and
-            // interrupt per poll). Leave the Normal TD pending (no report
-            // write, no event, no dequeue advance) until real input is queued
-            // and drained.
-            return false;
-        };
-        if self.hold_keyboard_reports {
-            // The walk above still ran: Stop Endpoint must name this TD.
+        if hold {
             return false;
         }
-        let can_emit_queued_report =
-            trb_transfer_length(normal.status) >= HID_BOOT_KEYBOARD_REPORT_LEN;
-        let report = if can_emit_queued_report {
-            queued_report.bytes()
-        } else {
-            HID_BOOT_KEYBOARD_NO_KEY_REPORT
+        let room = trb_transfer_length(normal.status);
+        // A real HID interrupt-IN endpoint NAKs when it has no report to send.
+        // Completing an idle poll with an empty report instead makes the guest
+        // ack and poll again at once, which livelocks the interrupter.
+        let Some((report, sends_queued)) = self.next_hid_report(ep, room) else {
+            return false;
         };
         // Without Event Data a boot-keyboard TD completes Success even when short.
-        if !self.fill_interrupt_in_td(mem, DCI3, &normal, event_data.as_ref(), &report, false) {
+        let short_packet = ep == DCI5;
+        if !self.fill_interrupt_in_td(mem, ep, &normal, event_data.as_ref(), &report, short_packet)
+        {
             return false;
         }
-        self.hid_endpoints[0].pending = None;
-        if can_emit_queued_report {
-            self.record_setup_input_report_emitted(queued_report);
-            self.boot_keyboard_report_queue.pop_front();
+        if sends_queued {
+            self.finish_hid_report(ep);
         }
-        self.slot1_dci3_dequeue = next_dequeue;
-        if event_data.is_some_and(|event_data| event_data.toggles_cycle) {
-            self.slot1_dci3_dcs = !self.slot1_dci3_dcs;
-        }
-        self.write_output_dequeue(mem, DCI3);
+        let endpoint = self.hid(ep);
+        endpoint.pending = None;
+        endpoint.dequeue = next_dequeue;
+        endpoint.dcs ^= event_data.is_some_and(|event_data| event_data.toggles_cycle);
+        self.write_output_dequeue(mem, ep);
         true
+    }
+
+    /// `ep`'s next queued report and true, or while the guest's buffer has no
+    /// `room` for it an idle one and false.
+    fn next_hid_report(&self, ep: u32, room: u32) -> Option<(Vec<u8>, bool)> {
+        if ep == DCI3 {
+            let queued = self.boot_keyboard_report_queue.peek()?;
+            return Some(if room >= HID_BOOT_KEYBOARD_REPORT_LEN {
+                (queued.bytes().to_vec(), true)
+            } else {
+                (HID_BOOT_KEYBOARD_NO_KEY_REPORT.to_vec(), false)
+            });
+        }
+        let queue = &self.pointer_input_report_queue;
+        let queued = queue.peek()?;
+        Some(if room >= HID_ABSOLUTE_POINTER_REPORT_LEN {
+            (queued.bytes().to_vec(), true)
+        } else {
+            (queue.idle_report().to_vec(), false)
+        })
+    }
+
+    /// The guest has `ep`'s next queued report.
+    fn finish_hid_report(&mut self, ep: u32) {
+        if ep == DCI3 {
+            if let Some(report) = self.boot_keyboard_report_queue.peek() {
+                self.record_setup_input_report_emitted(report);
+                self.boot_keyboard_report_queue.pop_front();
+            }
+        } else if let Some(report) = self.pointer_input_report_queue.peek() {
+            self.record_pointer_input_report_emitted(report);
+            self.pointer_input_report_queue.pop_front();
+        }
     }
 }
