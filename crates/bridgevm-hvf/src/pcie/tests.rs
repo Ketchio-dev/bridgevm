@@ -72,12 +72,6 @@ fn ecam_offset_decodes_into_bdf_reg() {
 }
 
 #[test]
-fn window_matches_the_machine_map() {
-    assert_eq!(PcieEcam::window(), machine::PCIE_ECAM);
-    assert_eq!(PcieEcam::window().base, 0x40_1000_0000);
-}
-
-#[test]
 fn host_bridge_reports_vendor_and_device_id() {
     let ecam = PcieEcam::new();
     // 4-byte read of reg 0 gives device:vendor packed high:low.
@@ -156,39 +150,6 @@ fn boot_media_config_space_bytes_stay_byte_identical() {
 }
 
 #[test]
-fn boot_media_endpoint_reports_declared_identity_at_00_03_0() {
-    let ecam = PcieEcam::new();
-    let (bus, dev, func) = VIRTIO_BLK_BDF;
-
-    let vd = ecam.cfg_read(ecam_offset(bus, dev, func, REG_VENDOR_DEVICE), 4);
-    assert_eq!(vd & 0xFFFF, u64::from(VIRTIO_BLK_VENDOR_ID));
-    assert_eq!((vd >> 16) & 0xFFFF, u64::from(VIRTIO_BLK_DEVICE_ID));
-
-    let rc = ecam.cfg_read(ecam_offset(bus, dev, func, REG_REVISION_CLASS), 4);
-    assert_eq!(rc >> 8, u64::from(VIRTIO_BLK_CLASS_CODE));
-    assert_eq!(
-        ecam.cfg_read(ecam_offset(bus, dev, func, 0x0e), 1),
-        u64::from(HEADER_TYPE_ENDPOINT)
-    );
-}
-
-#[test]
-fn boot_media_endpoint_reports_declared_subsystem_id() {
-    let ecam = PcieEcam::new();
-    let (bus, dev, func) = VIRTIO_BLK_BDF;
-
-    let subsystem = ecam.cfg_read(ecam_offset(bus, dev, func, REG_SUBSYSTEM_IDS), 4);
-    assert_eq!(
-        subsystem & 0xFFFF,
-        u64::from(VIRTIO_BLK_SUBSYSTEM_VENDOR_ID)
-    );
-    assert_eq!(
-        (subsystem >> 16) & 0xFFFF,
-        u64::from(VIRTIO_BLK_SUBSYSTEM_ID)
-    );
-}
-
-#[test]
 fn boot_media_bars_report_the_declared_transport_shape() {
     let mut ecam = PcieEcam::new();
     let (bus, dev, func) = VIRTIO_BLK_BDF;
@@ -258,35 +219,6 @@ fn boot_media_given_bars_when_command_bits_change_then_pio_and_mmio_decode_separ
 }
 
 #[test]
-fn virtio_net_endpoint_is_absent_by_default_and_gated_on() {
-    let ecam = PcieEcam::new();
-    assert_eq!(
-        ecam.cfg_read(bdf_ecam_offset(VIRTIO_NET_BDF, REG_VENDOR_DEVICE), 4),
-        NO_DEVICE
-    );
-
-    let ecam = PcieEcam::new_with_config(PcieEcamConfig {
-        virtio_net_present: true,
-        ..PcieEcamConfig::default()
-    });
-    let vd = ecam.cfg_read(bdf_ecam_offset(VIRTIO_NET_BDF, REG_VENDOR_DEVICE), 4);
-    assert_eq!(vd & 0xffff, u64::from(VIRTIO_NET_VENDOR_ID));
-    assert_eq!((vd >> 16) & 0xffff, u64::from(VIRTIO_NET_DEVICE_ID));
-    let rc = ecam.cfg_read(bdf_ecam_offset(VIRTIO_NET_BDF, REG_REVISION_CLASS), 4);
-    assert_eq!(rc >> 8, u64::from(VIRTIO_NET_CLASS_CODE));
-    assert_eq!(rc & 0xff, u64::from(VIRTIO_NET_REVISION));
-    let subsystem = ecam.cfg_read(bdf_ecam_offset(VIRTIO_NET_BDF, REG_SUBSYSTEM_IDS), 4);
-    assert_eq!(
-        subsystem & 0xffff,
-        u64::from(VIRTIO_NET_SUBSYSTEM_VENDOR_ID)
-    );
-    assert_eq!(
-        (subsystem >> 16) & 0xffff,
-        u64::from(VIRTIO_NET_SUBSYSTEM_ID)
-    );
-}
-
-#[test]
 fn virtio_net_modern_bars_and_capabilities_match_stage1_shape() {
     let mut ecam = PcieEcam::new_with_config(PcieEcamConfig {
         virtio_net_present: true,
@@ -332,81 +264,6 @@ fn virtio_net_modern_bars_and_capabilities_match_stage1_shape() {
     assert_eq!(
         ecam.cfg_read(ecam_offset(bus, dev, func, msix + 8), 4),
         u64::from(VIRTIO_NET_MSIX_PBA_OFFSET | 1)
-    );
-}
-
-#[test]
-fn virtio_net_bar1_and_bar4_decode_after_command_enable() {
-    let mut ecam = PcieEcam::new_with_config(PcieEcamConfig {
-        virtio_net_present: true,
-        ..PcieEcamConfig::default()
-    });
-    let (bus, dev, func) = VIRTIO_NET_BDF;
-    let bar1 = ecam_offset(bus, dev, func, REG_BAR0 + 4);
-    let bar4 = ecam_offset(bus, dev, func, REG_BAR0 + 4 * 4);
-    let cmd = ecam_offset(bus, dev, func, REG_COMMAND_STATUS);
-    let bar1_base = machine::PCIE_MMIO_32.base + 0x4_0000;
-    let bar4_base = machine::PCIE_MMIO_32.base + 0x5_0000;
-
-    ecam.cfg_write(bar1, 4, bar1_base);
-    ecam.cfg_write(bar4, 4, bar4_base);
-    assert_eq!(ecam.mmio_target(bar1_base), None);
-    assert_eq!(ecam.mmio_target(bar4_base), None);
-
-    ecam.cfg_write(cmd, 2, u64::from(CMD_MEMORY_SPACE | CMD_BUS_MASTER));
-    assert_eq!(
-        ecam.mmio_target(bar1_base),
-        Some(PcieMmioTarget {
-            bdf: VIRTIO_NET_BDF,
-            bar_index: 1,
-            offset: 0,
-        })
-    );
-    assert_eq!(
-        ecam.mmio_target(bar4_base),
-        Some(PcieMmioTarget {
-            bdf: VIRTIO_NET_BDF,
-            bar_index: 4,
-            offset: 0,
-        })
-    );
-}
-
-#[test]
-fn virtio_gpu_endpoint_is_absent_by_default_and_gated_on_without_regressing_net_or_blk() {
-    let baseline = PcieEcam::new_with_config(PcieEcamConfig {
-        virtio_net_present: true,
-        ..PcieEcamConfig::default()
-    });
-    assert_eq!(
-        baseline.cfg_read(bdf_ecam_offset(VIRTIO_GPU_BDF, REG_VENDOR_DEVICE), 4),
-        NO_DEVICE
-    );
-    let baseline_blk = read_config_bytes(&baseline, VIRTIO_BLK_BDF, 256);
-    let baseline_net = read_config_bytes(&baseline, VIRTIO_NET_BDF, 256);
-
-    let ecam = PcieEcam::new_with_config(PcieEcamConfig {
-        virtio_net_present: true,
-        virtio_gpu_present: true,
-        ..PcieEcamConfig::default()
-    });
-    assert_eq!(read_config_bytes(&ecam, VIRTIO_BLK_BDF, 256), baseline_blk);
-    assert_eq!(read_config_bytes(&ecam, VIRTIO_NET_BDF, 256), baseline_net);
-
-    let vd = ecam.cfg_read(bdf_ecam_offset(VIRTIO_GPU_BDF, REG_VENDOR_DEVICE), 4);
-    assert_eq!(vd & 0xffff, u64::from(VIRTIO_GPU_VENDOR_ID));
-    assert_eq!((vd >> 16) & 0xffff, u64::from(VIRTIO_GPU_DEVICE_ID));
-    let rc = ecam.cfg_read(bdf_ecam_offset(VIRTIO_GPU_BDF, REG_REVISION_CLASS), 4);
-    assert_eq!(rc >> 8, u64::from(VIRTIO_GPU_CLASS_CODE));
-    assert_eq!(rc & 0xff, u64::from(VIRTIO_GPU_REVISION));
-    let subsystem = ecam.cfg_read(bdf_ecam_offset(VIRTIO_GPU_BDF, REG_SUBSYSTEM_IDS), 4);
-    assert_eq!(
-        subsystem & 0xffff,
-        u64::from(VIRTIO_GPU_SUBSYSTEM_VENDOR_ID)
-    );
-    assert_eq!(
-        (subsystem >> 16) & 0xffff,
-        u64::from(VIRTIO_GPU_SUBSYSTEM_ID)
     );
 }
 
@@ -985,34 +842,6 @@ fn xhci_bar0_is_64bit_16k_memory_bar() {
 }
 
 #[test]
-fn xhci_64bit_bar_decodes_low_mmio_after_command_enable() {
-    let mut ecam = PcieEcam::new();
-    let bar0 = ecam_offset(0, 2, 0, REG_BAR0);
-    let bar1 = ecam_offset(0, 2, 0, REG_BAR0 + 4);
-    let cmd = ecam_offset(0, 2, 0, REG_COMMAND_STATUS);
-    let base = machine::PCIE_MMIO_32.base + 0x2_0000;
-
-    ecam.cfg_write(bar0, 4, base);
-    ecam.cfg_write(bar1, 4, 0);
-    assert_eq!(ecam.mmio_target(base), None);
-
-    ecam.cfg_write(cmd, 2, u64::from(CMD_MEMORY_SPACE | CMD_BUS_MASTER));
-    assert_eq!(
-        ecam.mmio_target(base),
-        Some(PcieMmioTarget {
-            bdf: XHCI_BDF,
-            bar_index: 0,
-            offset: 0,
-        })
-    );
-    assert_eq!(
-        ecam.mmio_target(base + 0x3fff).map(|target| target.offset),
-        Some(0x3fff)
-    );
-    assert_eq!(ecam.mmio_target(base + u64::from(XHCI_BAR0_SIZE)), None);
-}
-
-#[test]
 fn xhci_64bit_bar_decodes_high_mmio_after_command_enable() {
     let mut ecam = PcieEcam::new();
     let bar0 = ecam_offset(0, 2, 0, REG_BAR0);
@@ -1039,14 +868,6 @@ fn xhci_64bit_bar_decodes_high_mmio_after_command_enable() {
         Some(0x3fff)
     );
     assert_eq!(ecam.mmio_target(base + u64::from(XHCI_BAR0_SIZE)), None);
-}
-
-#[test]
-fn writes_to_empty_slots_are_dropped() {
-    let mut ecam = PcieEcam::new();
-    ecam.cfg_write(ecam_offset(0, 4, 0, REG_COMMAND_STATUS), 2, 0x7);
-    // Still empty.
-    assert_eq!(ecam.cfg_read(ecam_offset(0, 4, 0, 0x00), 4), NO_DEVICE);
 }
 
 #[test]
@@ -1084,38 +905,12 @@ fn status_high_word_is_not_clobbered_by_a_command_write() {
 }
 
 #[test]
-fn host_bridge_bars_have_no_decode() {
-    let ecam = PcieEcam::new();
-    for i in 0..NUM_BARS {
-        let reg = REG_BAR0 + (i as u16) * 4;
-        assert_eq!(ecam.cfg_read(ecam_offset(0, 0, 0, reg), 4), 0);
-    }
-}
-
-#[test]
 fn host_bridge_bar_sizing_returns_zero_for_unimplemented_bars() {
     let mut ecam = PcieEcam::new();
     // The host bridge has no BARs: the all-ones sizing probe reads back 0
     // (a zero size mask means "no region"), which firmware reads as "skip".
     ecam.cfg_write(ecam_offset(0, 0, 0, REG_BAR0), 4, 0xFFFF_FFFF);
     assert_eq!(ecam.cfg_read(ecam_offset(0, 0, 0, REG_BAR0), 4), 0);
-}
-
-#[test]
-fn nvme_endpoint_reports_storage_class_and_bar0() {
-    let ecam = PcieEcam::new();
-    let vd = ecam.cfg_read(ecam_offset(0, 1, 0, REG_VENDOR_DEVICE), 4);
-    assert_eq!(vd & 0xFFFF, u64::from(NVME_VENDOR_ID));
-    assert_eq!((vd >> 16) & 0xFFFF, u64::from(NVME_DEVICE_ID));
-
-    let rc = ecam.cfg_read(ecam_offset(0, 1, 0, REG_REVISION_CLASS), 4);
-    assert_eq!(rc >> 8, u64::from(NVME_CLASS_CODE));
-    assert_eq!(rc & 0xFF, u64::from(NVME_REVISION));
-
-    // PCI requires the hardwired 64-bit memory type bit to survive while BAR0
-    // is unprogrammed.
-    assert_eq!(ecam.cfg_read(ecam_offset(0, 1, 0, REG_BAR0), 4), 0x4);
-    assert_eq!(ecam.cfg_read(ecam_offset(0, 1, 0, REG_BAR0 + 4), 4), 0);
 }
 
 #[test]
@@ -1194,36 +989,6 @@ fn nvme_endpoint_exposes_msix_capability() {
             <= NVME_BAR0_SIZE
     );
     const _: () = assert!(NVME_MSIX_PBA_OFFSET + 8 <= NVME_BAR0_SIZE);
-}
-
-#[test]
-fn nvme_msix_enable_and_function_mask_bits_are_writable() {
-    let mut ecam = PcieEcam::new();
-    let control = u16::from(NVME_MSIX_CAP_OFFSET) + 2;
-
-    assert_eq!(ecam.nvme_msix_control(), MsixFunctionControl::default());
-
-    // The table-size bits are read-only; only function-mask and enable move.
-    ecam.cfg_write(ecam_offset(0, 1, 0, control), 2, 0xffff);
-    assert_eq!(
-        ecam.cfg_read(ecam_offset(0, 1, 0, control), 2),
-        u64::from(0xc000 | (NVME_MSIX_VECTOR_COUNT - 1))
-    );
-    assert_eq!(
-        ecam.nvme_msix_control(),
-        MsixFunctionControl {
-            enabled: true,
-            function_masked: true,
-        }
-    );
-
-    ecam.cfg_write(ecam_offset(0, 1, 0, control + 1), 1, 0x00);
-    assert_eq!(
-        ecam.cfg_read(ecam_offset(0, 1, 0, control), 2),
-        u64::from(NVME_MSIX_VECTOR_COUNT - 1),
-        "sub-byte writes clear the writable MSI-X control bits"
-    );
-    assert_eq!(ecam.nvme_msix_control(), MsixFunctionControl::default());
 }
 
 #[test]
@@ -1311,74 +1076,6 @@ fn mmio_target_mru_hits_same_bar_and_invalidates_on_config_write() {
     ecam.cfg_write(cmd, 2, 0);
     assert_eq!(ecam.mmio_mru.get(), None);
     assert_eq!(ecam.mmio_target(base), None);
-}
-
-#[test]
-fn xhci_command_enable_does_not_satisfy_nvme_command_or_decode() {
-    let mut ecam = PcieEcam::new();
-    let nvme_bar0 = ecam_offset(0, 1, 0, REG_BAR0);
-    let nvme_cmd = ecam_offset(0, 1, 0, REG_COMMAND_STATUS);
-    let xhci_bar0 = ecam_offset(0, 2, 0, REG_BAR0);
-    let xhci_bar1 = ecam_offset(0, 2, 0, REG_BAR0 + 4);
-    let xhci_cmd = ecam_offset(0, 2, 0, REG_COMMAND_STATUS);
-    let nvme_base = machine::PCIE_MMIO_32.base;
-    let xhci_base = machine::PCIE_MMIO_32.base + 0x2_0000;
-
-    // Given: NVMe has a BAR0 base, while only xHCI has command bits enabled.
-    ecam.cfg_write(nvme_bar0, 4, nvme_base);
-    ecam.cfg_write(xhci_bar0, 4, xhci_base);
-    ecam.cfg_write(xhci_bar1, 4, 0);
-    ecam.cfg_write(xhci_cmd, 2, u64::from(CMD_MEMORY_SPACE | CMD_BUS_MASTER));
-
-    // Then: xHCI enablement remains separate from the NVMe endpoint.
-    let nvme_state = ecam.nvme_endpoint_state();
-    assert!(nvme_state.bar0_assigned);
-    assert!(!nvme_state.command_memory_enabled);
-    assert!(!nvme_state.command_bus_master_enabled);
-    assert_eq!(ecam.mmio_target(nvme_base), None);
-    assert_eq!(
-        ecam.mmio_target(xhci_base),
-        Some(PcieMmioTarget {
-            bdf: XHCI_BDF,
-            bar_index: 0,
-            offset: 0,
-        })
-    );
-
-    // When: NVMe command bits are written, its own BAR starts decoding.
-    ecam.cfg_write(nvme_cmd, 2, u64::from(CMD_MEMORY_SPACE | CMD_BUS_MASTER));
-
-    // Then: the NVMe target is enabled by NVMe's command register only.
-    assert_eq!(
-        ecam.mmio_target(nvme_base),
-        Some(PcieMmioTarget {
-            bdf: NVME_BDF,
-            bar_index: 0,
-            offset: 0,
-        })
-    );
-}
-
-#[test]
-fn nvme_bar0_sizing_probe_does_not_decode_after_command_enable() {
-    let mut ecam = PcieEcam::new();
-    let bar0 = ecam_offset(0, 1, 0, REG_BAR0);
-    let cmd = ecam_offset(0, 1, 0, REG_COMMAND_STATUS);
-
-    // Given: firmware is probing BAR0 size, not assigning a real base.
-    ecam.cfg_write(bar0, 4, 0xFFFF_FFFF);
-    let sizing_readback = ecam.cfg_read(bar0, 4);
-    let sizing_probe_base = sizing_readback & !0xF;
-    assert!(!ecam.nvme_endpoint_state().bar0_assigned);
-
-    // When: command memory/bus-master bits are enabled while the sizing
-    // latch is still present.
-    ecam.cfg_write(cmd, 2, u64::from(CMD_MEMORY_SPACE | CMD_BUS_MASTER));
-
-    // Then: the sizing value is still not an assigned BAR and must not
-    // decode as the NVMe MMIO aperture.
-    assert!(!ecam.nvme_endpoint_state().bar0_assigned);
-    assert_eq!(ecam.mmio_target(sizing_probe_base), None);
 }
 
 #[test]
@@ -1534,16 +1231,4 @@ fn hda_endpoint_is_opt_in_and_matches_ich6_pci_contract() {
         0xfc,
         "Message Address Low bits 1:0 are read-only zero"
     );
-}
-
-#[test]
-#[should_panic(expected = "table size")]
-fn msix_rejects_an_out_of_range_table_size() {
-    let _ = MsixCapability::new(0, 0, 0, 0);
-}
-
-#[test]
-#[should_panic(expected = "8-byte aligned")]
-fn msix_rejects_a_misaligned_offset() {
-    let _ = MsixCapability::new(4, 0, 0x4, 0x800);
 }

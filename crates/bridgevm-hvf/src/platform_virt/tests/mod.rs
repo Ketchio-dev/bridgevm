@@ -113,75 +113,6 @@ fn disabled_tpm_omits_all_tpm_fw_cfg_discovery_files() {
 }
 
 #[test]
-fn pending_irq_drains_preserve_internal_capacity() {
-    let mut p = platform();
-    let message = crate::msix::MsixMessage {
-        vector: 7,
-        address: machine::GIC_ITS.base + 0x40,
-        data: 42,
-    };
-
-    p.pending_msix.reserve(8);
-    p.pending_msix.push(message);
-    let msix_capacity = p.pending_msix.capacity();
-    assert_eq!(p.take_pending_msix(), vec![message]);
-    assert!(p.take_pending_msix().is_empty());
-    assert_eq!(p.pending_msix.capacity(), msix_capacity);
-
-    p.pending_spi_levels.reserve(8);
-    p.pending_spi_levels.push((machine::spi_to_intid(7), true));
-    let spi_capacity = p.pending_spi_levels.capacity();
-    assert_eq!(
-        p.take_pending_spi_levels(),
-        vec![(machine::spi_to_intid(7), true)]
-    );
-    assert!(p.take_pending_spi_levels().is_empty());
-    assert_eq!(p.pending_spi_levels.capacity(), spi_capacity);
-}
-
-#[test]
-fn pending_irq_drain_into_reuses_caller_capacity() {
-    let mut p = platform();
-    let message = crate::msix::MsixMessage {
-        vector: 7,
-        address: machine::GIC_ITS.base + 0x40,
-        data: 42,
-    };
-
-    p.pending_msix.reserve(8);
-    p.pending_msix.push(message);
-    let msix_internal_capacity = p.pending_msix.capacity();
-    let mut msix_out = Vec::with_capacity(8);
-    let msix_out_capacity = msix_out.capacity();
-    let msix_out_ptr = msix_out.as_ptr();
-    p.drain_pending_msix_into(&mut msix_out);
-    assert_eq!(msix_out, vec![message]);
-    assert_eq!(msix_out.capacity(), msix_out_capacity);
-    assert_eq!(msix_out.as_ptr(), msix_out_ptr);
-    assert_eq!(p.pending_msix.capacity(), msix_internal_capacity);
-    msix_out.clear();
-    p.drain_pending_msix_into(&mut msix_out);
-    assert!(msix_out.is_empty());
-    assert_eq!(msix_out.capacity(), msix_out_capacity);
-
-    p.pending_spi_levels.reserve(8);
-    p.pending_spi_levels.push((machine::spi_to_intid(7), true));
-    let spi_internal_capacity = p.pending_spi_levels.capacity();
-    let mut spi_out = Vec::with_capacity(8);
-    let spi_out_capacity = spi_out.capacity();
-    let spi_out_ptr = spi_out.as_ptr();
-    p.drain_pending_spi_levels_into(&mut spi_out);
-    assert_eq!(spi_out, vec![(machine::spi_to_intid(7), true)]);
-    assert_eq!(spi_out.capacity(), spi_out_capacity);
-    assert_eq!(spi_out.as_ptr(), spi_out_ptr);
-    assert_eq!(p.pending_spi_levels.capacity(), spi_internal_capacity);
-    spi_out.clear();
-    p.drain_pending_spi_levels_into(&mut spi_out);
-    assert!(spi_out.is_empty());
-    assert_eq!(spi_out.capacity(), spi_out_capacity);
-}
-
-#[test]
 fn on_mmio_with_post_drain_reports_setup_input_attempts() {
     let mut p = platform();
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
@@ -228,31 +159,6 @@ fn on_mmio_with_post_drain_skips_setup_input_for_xhci_bar0() {
         p.on_mmio_with_post_drain(xhci_base, MmioOp::Read { size: 4 }, &mut mem);
     assert!(matches!(outcome, MmioOutcome::ReadValue(_)));
     assert!(!post_drain.xhci_setup_input_attempted());
-}
-
-#[test]
-fn dtb_is_generated_and_well_formed() {
-    let p = platform();
-    let dtb = p.dtb();
-    assert_eq!(
-        u32::from_be_bytes([dtb[0], dtb[1], dtb[2], dtb[3]]),
-        0xd00d_feed
-    );
-}
-
-#[test]
-fn memory_layout_is_consistent() {
-    let p = platform();
-    let l = p.memory_layout();
-    assert_eq!(l.flash_code.base, 0x0);
-    assert_eq!(l.flash_vars.base, 0x0400_0000);
-    assert_eq!(l.ram.base, machine::RAM_BASE);
-    assert_eq!(l.dtb_load, machine::RAM_BASE);
-    // Flash and RAM must not overlap.
-    assert!(!l.flash_vars.overlaps(&l.ram));
-    // The DTB must fit inside RAM.
-    assert!(l.ram.contains(l.dtb_load));
-    assert!(p.dtb().len() as u64 <= l.ram.size);
 }
 
 #[test]

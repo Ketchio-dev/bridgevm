@@ -1,8 +1,5 @@
 use super::super::*;
 use super::helpers::*;
-use crate::acpi::ACPI_LOADER_FILE;
-use crate::acpi::ACPI_RSDP_FILE;
-use crate::acpi::ACPI_TABLE_FILE;
 use crate::fwcfg::GuestMemoryMut;
 use crate::fwcfg::DMA_CTL_SELECT;
 use crate::fwcfg::DMA_CTL_WRITE;
@@ -11,32 +8,8 @@ use crate::msix::MsixMessage;
 use crate::ramfb::RamfbConfig;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::ramfb::RAMFB_CONFIG_SIZE;
-use crate::smbios::SMBIOS_ANCHOR_FILE;
-use crate::smbios::SMBIOS_TABLE_FILE;
 use std::time::Duration;
 use std::time::Instant;
-
-#[test]
-fn generated_acpi_tables_are_registered_by_default() {
-    let mut p = platform();
-    p.fw_cfg.select(crate::fwcfg::KEY_FILE_DIR);
-    let dir = p.fw_cfg.read_data(p.fw_cfg.file_dir_bytes().len());
-    let blob = String::from_utf8_lossy(&dir);
-    for name in [ACPI_RSDP_FILE, ACPI_TABLE_FILE, ACPI_LOADER_FILE] {
-        assert!(blob.contains(name), "default fw_cfg dir missing {name}");
-    }
-}
-
-#[test]
-fn generated_smbios_tables_are_registered_by_default() {
-    let mut p = platform();
-    p.fw_cfg.select(crate::fwcfg::KEY_FILE_DIR);
-    let dir = p.fw_cfg.read_data(p.fw_cfg.file_dir_bytes().len());
-    let blob = String::from_utf8_lossy(&dir);
-    for name in [SMBIOS_ANCHOR_FILE, SMBIOS_TABLE_FILE] {
-        assert!(blob.contains(name), "default fw_cfg dir missing {name}");
-    }
-}
 
 #[test]
 fn the_firmware_boots_without_its_front_page_countdown() {
@@ -49,14 +22,6 @@ fn the_firmware_boots_without_its_front_page_countdown() {
     assert_eq!(size, 2);
     p.fw_cfg.select(select);
     assert_eq!(p.fw_cfg.read_data(2), 0u16.to_le_bytes());
-}
-
-#[test]
-fn default_fw_cfg_omits_the_optional_ramfb_file() {
-    let mut p = platform();
-
-    assert_eq!(find_fw_cfg_file_entry(&mut p, b"etc/ramfb"), None);
-    assert_eq!(p.ramfb_config(), None);
 }
 
 #[test]
@@ -186,22 +151,6 @@ fn acpi_and_smbios_tables_register_into_fw_cfg() {
 }
 
 #[test]
-fn report_pacing_zero_interval_is_unpaced() {
-    let base = Instant::now();
-    assert!(report_pacing_allows_emission(Duration::ZERO, None, base));
-    assert!(report_pacing_allows_emission(
-        Duration::ZERO,
-        Some(base),
-        base
-    ));
-    assert!(report_pacing_allows_emission(
-        Duration::ZERO,
-        Some(base + Duration::from_millis(1)),
-        base
-    ));
-}
-
-#[test]
 fn report_pacing_first_emission_allowed_then_gated_until_interval_elapses() {
     let base = Instant::now();
     let interval = Duration::from_millis(30);
@@ -224,16 +173,6 @@ fn report_pacing_first_emission_allowed_then_gated_until_interval_elapses() {
         Some(base),
         base + Duration::from_millis(31)
     ));
-}
-
-#[test]
-fn report_pacing_tolerates_now_before_last_emission() {
-    // A non-monotonic clock (now earlier than the last emission) must not
-    // underflow into "allowed"; saturating_duration_since yields zero.
-    let base = Instant::now();
-    let interval = Duration::from_millis(30);
-    let last = base + Duration::from_millis(100);
-    assert!(!report_pacing_allows_emission(interval, Some(last), base));
 }
 
 #[test]

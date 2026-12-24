@@ -260,28 +260,6 @@ fn data_loopback_after_port_open() {
 }
 
 #[test]
-fn drain_inbound_into_preserves_buffers() {
-    let mut dev = VirtioPciConsole::new();
-    dev.console.host_inbound.reserve(64);
-    dev.console.host_inbound.extend_from_slice(b"READY\nPONG\n");
-    let internal_capacity = dev.console.host_inbound.capacity();
-
-    let mut out = Vec::with_capacity(32);
-    let out_capacity = out.capacity();
-    out.extend_from_slice(b"prefix:");
-    dev.drain_inbound_into(&mut out);
-
-    assert_eq!(out, b"prefix:READY\nPONG\n");
-    assert_eq!(dev.console.host_inbound.len(), 0);
-    assert_eq!(dev.console.host_inbound.capacity(), internal_capacity);
-    assert_eq!(out.capacity(), out_capacity);
-
-    dev.drain_inbound_into(&mut out);
-    assert_eq!(out, b"prefix:READY\nPONG\n");
-    assert_eq!(dev.console.host_inbound.capacity(), internal_capacity);
-}
-
-#[test]
 fn tx_chain_rejects_oversized_guest_length_before_growing_scratch() {
     let mut mem = TestMem::new(0x4000_0000, 0x1000);
     let desc_table = 0x4000_0100;

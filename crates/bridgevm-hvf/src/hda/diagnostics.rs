@@ -24,13 +24,11 @@
 //!   previous lap (repeat_detector.rs).
 //!
 //! A controller whose host installed its records prints all of them as it is
-//! dropped, after the final report (diagnostics_teardown.rs).
+//! dropped, after the final report.
 
 use super::repeat_detector::RepeatDetector;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-#[path = "diagnostics_teardown.rs"]
-mod teardown;
 
 /// Records a host PCM sink adds after the controller's own, such as
 /// CoreAudio callback timing; read when the controller is dropped.
@@ -246,5 +244,25 @@ impl HdaController {
     /// Install or clear the host sink's records; installed, all print at drop.
     pub fn set_diagnostic_host_records(&mut self, records: Option<HdaHostRecords>) {
         self.diagnostics.host_records = records;
+    }
+}
+
+impl HdaController {
+    /// What the controller prints as it is dropped, before the PCM sink's own
+    /// records (scripts/live-gates/hvf_host_diagnostics.py admits that tail): every diagnostic record
+    /// once a host installed its records, else nothing.
+    pub(crate) fn teardown_records(&self) -> Vec<String> {
+        if self.diagnostics.host_records.is_none() {
+            return Vec::new();
+        }
+        self.diagnostic_records()
+    }
+}
+
+impl Drop for HdaController {
+    fn drop(&mut self) {
+        for record in self.teardown_records() {
+            println!("{record}");
+        }
     }
 }

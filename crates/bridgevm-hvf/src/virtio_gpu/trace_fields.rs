@@ -318,11 +318,3 @@ pub(crate) fn write_hex_prefix(out: &mut String, bytes: &[u8], max_len: usize) {
         out.push_str(" ...");
     }
 }
-
-#[cfg(test)]
-pub(crate) fn hex_prefix(bytes: &[u8], max_len: usize) -> String {
-    let prefix_len = bytes.len().min(max_len);
-    let mut out = String::with_capacity(prefix_len.saturating_mul(3).saturating_add(4));
-    write_hex_prefix(&mut out, bytes, max_len);
-    out
-}
