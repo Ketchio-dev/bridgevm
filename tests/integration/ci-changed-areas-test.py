@@ -115,6 +115,20 @@ class ChangedAreas(unittest.TestCase):
                 self.assertEqual(self.areas(scene + [other]), self.areas([other]))
                 self.assertEqual(self.areas([other])["rust"], "true")
 
+    def test_perf_contract_runs_in_truth_without_selecting_native_suites(self):
+        import yaml
+        path = "tests/integration/vm-bench-contract.py"
+        truth = yaml.safe_load(CI.read_text())["jobs"]["truth"]
+        self.assertNotIn("if", truth)
+        self.assertTrue(any(step.get("run") == "python3 " + path and "if" not in step for step in truth["steps"]))
+        for files in ([path], [path, "scripts/perf/vm_bench.py", "docs/plans/hvf-perf-optimization-plan.md"]):
+            self.assertEqual(self.areas(files), self.areas(["README.md"]))
+        # Both sides of a rename are classified, as are mixed changes.
+        for other in ("tests/integration/vm-bench-contract2.py", "tests/integration/native-owned-runner-child.py",
+                      "apps/macos/Package.swift", "crates/bridgevm-hvf/src/lib.rs", ".github/workflows/ci.yml"):
+            self.assertEqual(self.areas([path, other]), self.areas([other]))
+            self.assertEqual(self.areas([other])["rust"], "true")
+
     def test_python_automation_keeps_its_contracts_and_skips_unrelated_app_suites(self):
         import yaml
         automation = ["scripts/vmctl.py", "scripts/vmctl_frame.py", "scripts/vmctl_windows.py",
