@@ -138,30 +138,6 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
 
     // MARK: validation
 
-    static func whitespaceFree(_ path: String) -> Bool {
-        path.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
-    }
-
-    static func driverPackageError(_ directory: String) -> String? {
-        let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            return "Choose the folder containing the viogpu3d driver package."
-        }
-        guard whitespaceFree(directory) else {
-            return "Choose a driver package folder with no spaces in its path."
-        }
-        let entries = (try? fm.contentsOfDirectory(atPath: directory)) ?? []
-        let lowered = entries.map { $0.lowercased() }
-        guard lowered.contains(where: { $0.hasSuffix(".inf") }) else {
-            return "The driver package folder is missing an .inf file."
-        }
-        guard lowered.contains(where: { $0.hasSuffix(".sys") }) else {
-            return "The driver package folder is missing a .sys file."
-        }
-        return HvfWindowsDriverPreflight.inspect(packageDirectory: directory).userMessage
-    }
-
     private var isoRecoveryHint: String {
         let relativePath = WindowsHVFProductPolicy.installerISO
         let location = request.isoPath == bundlePath + "/" + relativePath ? "\(relativePath) in the VM’s folder" : "its original location"

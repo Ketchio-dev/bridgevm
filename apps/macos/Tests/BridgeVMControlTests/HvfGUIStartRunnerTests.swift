@@ -12,7 +12,7 @@ final class HvfGUIStartRunnerTests: XCTestCase {
             try await f.wait({ !ticket.workerPending }, seconds: 5)
             guard case let .ownedLaunchAccepted(identity) = ticket.outcome else { throw CocoaError(.executableRuntimeMismatch) }
             try await f.wait({ try? f.observeChildren(); f.observeRuntime(); return f.childrenObserved }, seconds: 5)
-            XCTAssertEqual(f.effects.snapshot.keyCreation, [true]); XCTAssertEqual(f.effects.snapshot.existingReads, 0)
+            XCTAssertEqual(f.effects.snapshot.keyCreation, [true])
             XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
             guard case let .accepted(stop) = f.session.requestOwnedStop(target: identity, operationID: UUID()) else {
                 throw CocoaError(.executableRuntimeMismatch)

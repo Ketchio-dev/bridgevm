@@ -159,7 +159,6 @@ extension VMLibrary {
     }
 
     static func windowsHVFInjectionError(requested: Bool) -> String? {
-        guard requested else { return nil }
-        return HvfWindowsDriverPreflight.message(for: HvfWindowsDriverPreflight.provenanceBlocker)
+        requested ? "BridgeVM can’t verify the signing provenance of the Windows 3D driver. Turn off 3D driver injection and create the VM again. [kernel-policy-provenance-unverifiable]" : nil
     }
 }

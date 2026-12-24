@@ -88,7 +88,7 @@ final class HvfWindowsInstallTests: XCTestCase {
 
     func testPlanValidationBlocksInjectionBeforeFilesystemLookups() throws {
         let error = try XCTUnwrap(makePlan(slug: "blocked", inject: true).validationError())
-        XCTAssertTrue(error.contains(HvfWindowsDriverPreflight.provenanceBlocker))
+        XCTAssertTrue(error.contains("kernel-policy-provenance-unverifiable"))
     }
 
     // MARK: validation
@@ -124,21 +124,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         } else {
             XCTFail("injection without a driver package must not validate")
         }
-    }
-
-    func testDriverPackageValidationDemandsInfSysAndNoWhitespace() throws {
-        let temp = try makeTempDir()
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let spaced = temp.appendingPathComponent("has space", isDirectory: true)
-        try FileManager.default.createDirectory(at: spaced, withIntermediateDirectories: true)
-        XCTAssertNotNil(HvfWindowsInstallPlan.driverPackageError(spaced.path))
-
-        let pkg = temp.appendingPathComponent("pkg", isDirectory: true)
-        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
-        XCTAssertNotNil(HvfWindowsInstallPlan.driverPackageError(pkg.path))
-        try Data().write(to: pkg.appendingPathComponent("viogpu3d.inf"))
-        XCTAssertNotNil(HvfWindowsInstallPlan.driverPackageError(pkg.path))
-        try Data().write(to: pkg.appendingPathComponent("viogpu3d.sys")); XCTAssertNotNil(HvfWindowsInstallPlan.driverPackageError(pkg.path))
     }
 
     // MARK: create factory

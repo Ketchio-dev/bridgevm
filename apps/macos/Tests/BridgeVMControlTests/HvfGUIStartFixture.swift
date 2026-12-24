@@ -17,9 +17,9 @@ final class HvfGUIStartGate: @unchecked Sendable {
 }
 
 /// Only synthetic key bytes and this fixture's exact retained child are used.
-final class HvfGUIStartEffects: VTPMStateKeyProviding, VTPMExistingStateKeyReading, @unchecked Sendable {
+final class HvfGUIStartEffects: VTPMStateKeyProviding, @unchecked Sendable {
     struct Snapshot {
-        var probes = 0, launches = 0, existingReads = 0
+        var probes = 0, launches = 0
         var keyCreation: [Bool] = []
         var keyIDs: [String] = []
         var offMain: [Bool] = []
@@ -46,10 +46,6 @@ final class HvfGUIStartEffects: VTPMStateKeyProviding, VTPMExistingStateKeyReadi
     func stateKey(for stableVMID: String, allowCreation: Bool) throws -> Data {
         lock.lock(); stored.keyCreation.append(allowCreation); stored.keyIDs.append(stableVMID); stored.offMain.append(!Thread.isMainThread); lock.unlock()
         keyGate?.wait(); return Data(repeating: 0x42, count: 32)
-    }
-    func existingStateKey(for stableVMID: String) throws -> Data {
-        lock.lock(); stored.existingReads += 1; lock.unlock()
-        throw CocoaError(.fileReadNoPermission)
     }
     func launch(_ process: Process) throws {
         lock.lock(); stored.launches += 1; stored.offMain.append(!Thread.isMainThread)

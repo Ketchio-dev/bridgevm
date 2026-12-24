@@ -1,58 +1,7 @@
 import Foundation
 import Security
 
-protocol VTPMExistingStateKeyReading {
-    /// Never creates a key, probes by writing, prompts, or retries another backend.
-    func existingStateKey(for stableVMID: String) throws -> Data
-}
-
-enum VTPMKeychainBackend: String, Equatable {
-    case dataProtection, legacySearchList
-
-    static let entitlementNames = ["keychain-access-groups", "com.apple.application-identifier",
-                                   "application-identifier", "com.apple.security.application-groups"]
-
-    static func candidate(from values: [String: Any]) throws -> Self {
-        var entitled = false
-        for name in entitlementNames {
-            guard let value = values[name] else { continue }
-            if name == "keychain-access-groups" || name == "com.apple.security.application-groups" {
-                guard let groups = value as? [String], groups.allSatisfy({ !$0.isEmpty }) else {
-                    throw VTPMExistingKeyError.malformedEntitlement(name)
-                }
-                entitled = entitled || !groups.isEmpty
-            } else {
-                guard let identifier = value as? String, !identifier.isEmpty else {
-                    throw VTPMExistingKeyError.malformedEntitlement(name)
-                }
-                entitled = true
-            }
-        }
-        return entitled ? .dataProtection : .legacySearchList
-    }
-}
-
-enum VTPMExistingKeyError: LocalizedError, Equatable {
-    case busy, serviceUnavailable, backendInspectionFailed
-    case malformedEntitlement(String)
-    case missingKey(VTPMKeychainBackend)
-    case interactionRequired(OSStatus)
-    case interactionPolicy(operation: String, status: OSStatus)
-    case interactionRestore(primary: OSStatus, restore: OSStatus)
-
-    var errorDescription: String? {
-        switch self {
-        case .busy: return "Another Keychain operation is in progress. Try again in a moment."
-        case .serviceUnavailable: return "BridgeVM stopped key operations because it couldn’t confirm that Keychain interaction settings were restored."
-        case .backendInspectionFailed: return "BridgeVM couldn’t read its Keychain entitlements."
-        case let .malformedEntitlement(name): return "The app has an invalid Keychain entitlement (\(name))."
-        case let .missingKey(backend): return "The selected Keychain backend (\(backend.rawValue)) has no existing vTPM key. BridgeVM checked only that backend and left it unchanged."
-        case let .interactionRequired(status): return "Keychain needs your confirmation to access the vTPM key. Open BridgeVM to confirm (OSStatus \(status))."
-        case let .interactionPolicy(operation, status): return "Couldn’t set the Keychain interaction policy (\(operation), OSStatus \(status))."
-        case let .interactionRestore(primary, restore): return "Couldn’t restore the Keychain interaction policy (lookup OSStatus \(primary), restore OSStatus \(restore))."
-        }
-    }
-}
+enum VTPMKeychainBackend { case dataProtection, legacySearchList }
 
 enum VTPMExistingKeyLookup {
     static func account(_ stableVMID: String) throws -> String {
@@ -91,24 +40,5 @@ enum VTPMExistingKeyLookup {
             kSecAttrService: KeychainVTPMStateKeyStore.service, kSecAttrAccount: account]
         if backend == .dataProtection { query[kSecUseDataProtectionKeychain] = true }
         return query
-    }
-
-    static func read(account: String, backend: VTPMKeychainBackend, access: VTPMKeychainAccess) throws -> Data {
-        var query = query(account: account, backend: backend)
-        query[kSecReturnData] = true; query[kSecMatchLimit] = kSecMatchLimitOne
-        var result = try access.existingRead(query, backend: backend)
-        guard result.status == errSecSuccess else {
-            if result.data != nil { result.data!.resetBytes(in: result.data!.indices) }
-            if result.status == errSecItemNotFound { throw VTPMExistingKeyError.missingKey(backend) }
-            if result.status == errSecInteractionNotAllowed { throw VTPMExistingKeyError.interactionRequired(result.status) }
-            throw VTPMStateSecurityError.keychainRead(result.status)
-        }
-        guard var key = result.data else { throw VTPMStateSecurityError.keychainRead(errSecDecode) }
-        result.data = nil
-        guard key.count == KeychainVTPMStateKeyStore.keyLength else {
-            let count = key.count; key.resetBytes(in: key.indices)
-            throw VTPMStateSecurityError.invalidKeyLength(count)
-        }
-        return key
     }
 }
