@@ -6,7 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from mcp import Client
 from mcp.client.stdio import StdioServerParameters
@@ -26,6 +26,9 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
         console = Console(root / "display.fb", self.control, ("input", "click"))
         header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
         (root / "display.fb").write_bytes(header + bytes(range(8)))
+        peer = patch("desktop_control.same_user", return_value=True)  # CI runs this on Linux; the check is Darwin's.
+        peer.start()
+        self.addCleanup(peer.stop)
         console.listen(self.path)
         self.child = Mock(poll=Mock(return_value=None), wait=Mock(return_value=0))
         thread = threading.Thread(target=console.serve_socket, args=(self.child,))

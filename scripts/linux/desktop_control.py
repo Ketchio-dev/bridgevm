@@ -30,6 +30,13 @@ class Refused(Exception):
     pass
 
 
+def same_user(connection):
+    # A volume without ownership ignores the socket's mode, so ask the kernel who connected.
+    uid, gid = ctypes.c_uint(), ctypes.c_uint()
+    failed = ctypes.CDLL(None).getpeereid(connection.fileno(), ctypes.byref(uid), ctypes.byref(gid))
+    return not failed and uid.value == os.geteuid()
+
+
 class Console:
     def __init__(self, display, control, allow=()):
         display.touch(0o600)
@@ -170,9 +177,7 @@ class Console:
         return child.wait()
 
     def handle(self, child, connection):
-        # A volume without ownership ignores the socket's mode, so ask the kernel who connected.
-        uid, gid = ctypes.c_uint(), ctypes.c_uint()
-        if ctypes.CDLL(None).getpeereid(connection.fileno(), ctypes.byref(uid), ctypes.byref(gid)) or uid.value != os.geteuid():
+        if not same_user(connection):
             return
         connection.settimeout(2)
         with connection.makefile("rb") as lines:
