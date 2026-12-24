@@ -217,6 +217,61 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
                 self.assertFalse(resize(frame)["ok"])
             self.assertEqual(control.read_bytes(), b"RESIZE 1440x900\nPOINTER click:16384x16384\nKEY left\nPOWERBUTTON\n")
 
+    def test_scroll_is_socket_only_and_cannot_click_or_reuse_a_target(self):
+        result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-scroll"],
+                                cwd=self.root, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--allow-scroll requires --control-socket", result.stderr)
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_scroll=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+
+            def shot():
+                return console.exchange(child, dict(command="screenshot"))["frameId"]
+
+            def send(command, **args):
+                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
+
+            def scroll(frame, **changes):
+                return send("scroll", frameId=frame, **{"x": 0, "y": 0, "direction": "up", **changes})
+
+            self.assertFalse(send("click", frameId=shot(), x=0, y=0)["ok"])
+            self.assertFalse(send("key", key="up")["ok"])
+            self.assertFalse(send("resize", frameId=shot(), mode="1440x900")["ok"])
+            for bad in (dict(direction=1), dict(direction="up\nKEY enter"), dict(direction="left"), dict(direction=[]),
+                        dict(ticks=2), dict(y=True), dict(x=2)):
+                self.assertFalse(scroll(shot(), **bad)["ok"])
+            frame = shot()
+            with display.open("r+b") as fb:
+                fb.seek(8)
+                fb.write(struct.pack("<I", 1))  # Source changed despite unchanged sequence.
+            self.assertEqual(scroll(frame)["error"], "stale-frame")
+            with display.open("r+b") as fb:
+                fb.seek(8)
+                fb.write(struct.pack("<I", 2))
+            console.allow_click = console.allow_resize = True
+            console.allow_scroll = False
+            self.assertFalse(scroll(shot())["ok"])
+            self.assertEqual(control.read_bytes(), b"")
+            console.allow_scroll = True
+            frame = shot()
+            self.assertTrue(scroll(frame)["queued"])
+            self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
+            frame = shot()
+            self.assertTrue(send("resize", frameId=frame, mode="1280x800")["queued"])
+            self.assertFalse(scroll(frame)["ok"])
+            frame = shot()
+            control.rename(self.root / "old")
+            control.touch()
+            self.assertEqual(scroll(frame)["error"], "control-unavailable")
+            self.assertEqual(scroll(frame)["error"], "stale-frame")
+            self.assertEqual(control.read_bytes(), b"")
+            self.assertEqual((self.root / "old").read_bytes(), b"POINTER scroll:1@8192x16384\nRESIZE 1280x800\n")
+
     def test_stdio_key_only_queues_one_named_tap_per_request(self):
         child = self.with_frame(args=("--allow-input",))
         run, = self.root.glob("linux.*")
