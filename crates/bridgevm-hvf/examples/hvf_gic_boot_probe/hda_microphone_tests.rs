@@ -174,7 +174,7 @@ fn a_default_input_change_during_capture_reopens_the_input_and_keeps_the_buffere
     source.ring.publish(&frames(0, 40));
     let mut out = vec![0u8; 20 * MS];
     assert_eq!(read(&mut source, &mut out), 20 * MS);
-    source.input_changes().note_default_input_changed();
+    source.input_changed()();
     wait_for("the reopen", || log.lock().unwrap().len() == 3);
     assert_eq!(*log.lock().unwrap(), ["open", "close", "open"]);
     // The 20 ms already published is still read, below the prime level: the
@@ -189,8 +189,8 @@ fn a_default_input_change_during_capture_reopens_the_input_and_keeps_the_buffere
 fn a_default_input_change_while_the_guest_is_idle_opens_nothing() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let mut source = MicrophoneSource::new(logging_opener(&log), Duration::from_secs(60)).unwrap();
-    let changes = source.input_changes();
-    changes.note_default_input_changed();
+    let change = source.input_changed();
+    change();
     thread::sleep(Duration::from_millis(50));
     assert!(log.lock().unwrap().is_empty(), "opened without a capture");
     // Within the grace the old input's queue closes at once, and nothing opens
@@ -198,7 +198,7 @@ fn a_default_input_change_while_the_guest_is_idle_opens_nothing() {
     source.stream_started();
     wait_for("open", || log.lock().unwrap().len() == 1);
     source.stream_stopped();
-    changes.note_default_input_changed();
+    change();
     wait_for("close", || log.lock().unwrap().len() == 2);
     thread::sleep(Duration::from_millis(50));
     assert_eq!(*log.lock().unwrap(), ["open", "close"]);
@@ -210,13 +210,13 @@ fn a_burst_of_default_input_changes_reopens_once() {
     let gate = Arc::new(Mutex::new(()));
     let open = gated(logging_opener(&log), &gate);
     let mut source = MicrophoneSource::new(open, STOP_GRACE).unwrap();
-    let changes = source.input_changes();
+    let change = source.input_changed();
     // Both changes arrive while the supervisor is still opening the first queue.
     let held = gate.lock().unwrap();
     source.stream_started();
     wait_for("open", || log.lock().unwrap().len() == 1);
-    changes.note_default_input_changed();
-    changes.note_default_input_changed();
+    change();
+    change();
     drop(held);
     wait_for("the reopen", || log.lock().unwrap().len() == 3);
     thread::sleep(Duration::from_millis(50));
@@ -271,7 +271,7 @@ fn an_input_that_cannot_open_prints_one_line_and_the_guest_records_silence() {
         *source.notices.lock().unwrap(),
         [
             "HDA capture: the Mac microphone did not start (AudioQueueNewInput failed with \
-          OSStatus -50 (0xffffffce)); the guest microphone records silence"
+          OSStatus -50 (0xffffffce)); the guest microphone records silence until it does"
         ]
     );
     let mut out = [0u8; 5 * MS];
@@ -280,7 +280,7 @@ fn an_input_that_cannot_open_prints_one_line_and_the_guest_records_silence() {
         source.notices.lock().unwrap().is_empty(),
         "the guest read printed it"
     );
-    // The same capture stream does not retry in a loop.
+    // It is not tried again in a tight loop.
     thread::sleep(Duration::from_millis(50));
     assert_eq!(*opens.lock().unwrap(), 1);
 }
@@ -337,11 +337,39 @@ fn a_new_default_input_that_opens_after_a_failure_says_so() {
     wait_for("the failure", || !source.notices.lock().unwrap().is_empty());
     source.notices.lock().unwrap().clear();
     // The user plugs in another microphone while Windows records: the app's notice must go.
-    source.input_changes().note_default_input_changed();
+    source.input_changed()();
     wait_for("the second open", || *opens.lock().unwrap() == 2);
     wait_for("the notice", || !source.notices.lock().unwrap().is_empty());
     assert_eq!(
         *source.notices.lock().unwrap(),
         ["HDA capture: the Mac microphone is on again"]
     );
+}
+
+/// coreaudiod restarts, or AirPods are still connecting: the first try to open it again fails.
+/// Windows records for the whole call, so nothing else would open it.
+#[test]
+fn a_microphone_that_cannot_reopen_is_tried_again_while_the_guest_records() {
+    let opens = Arc::new(Mutex::new(0));
+    let counter = Arc::clone(&opens);
+    let open: OpenInput = Box::new(move |_ring| {
+        let mut count = counter.lock().unwrap();
+        *count += 1;
+        match *count {
+            2 | 3 => Err("AudioQueueStart failed with OSStatus -66681 (0xfffefb87)".into()),
+            _ => Ok(Box::new(()) as RunningInput),
+        }
+    });
+    let retry = Duration::from_millis(100);
+    let mut source = MicrophoneSource::with(open, STOP_GRACE, retry, || false).unwrap();
+    source.stream_started();
+    wait_for("open", || *opens.lock().unwrap() == 1);
+    let changed = Instant::now();
+    source.input_changed()();
+    wait_for("the open that works", || *opens.lock().unwrap() == 4);
+    assert!(changed.elapsed() >= retry * 2, "spaced out");
+    wait_for("both notices", || source.notices.lock().unwrap().len() == 2);
+    let notices = source.notices.lock().unwrap().clone();
+    assert!(notices[0].starts_with("HDA capture: the Mac microphone did not start"));
+    assert_eq!(notices[1], "HDA capture: the Mac microphone is on again");
 }
