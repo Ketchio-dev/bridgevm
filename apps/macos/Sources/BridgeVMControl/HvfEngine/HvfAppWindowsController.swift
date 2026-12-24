@@ -75,6 +75,12 @@ final class HvfAppWindowsController {
     /// in front, such as an app's main window after its splash screen), and Windows' foreground window is made key.
     private var applying = false
     private var appKitPickedKey = false
+    /// The app window last key on the Mac, and whether Windows put another in front while the user was in another Mac
+    /// app (a started app's first window). AppKit makes the old one key as the user comes back; told to Windows, that
+    /// put the new app behind it.
+    private var macKey: String?
+    private var missedFront = false
+    private var restoredKey = false
     /// The last list showed no window at all (none open, minimized or popped up).
     private(set) var isEmpty = false
     /// The last list showed a shell flyout or a notification (a popup without an owner): Start's bottom row is where
@@ -96,6 +102,7 @@ final class HvfAppWindowsController {
     private var bootObservation: AnyCancellable?
     private var screenObservation: AnyCancellable?
     private var resignObservation: AnyCancellable?
+    private var returnObservation: AnyCancellable?
     #if canImport(AppKit)
     /// The hidden VM window's notices, on screen while one shows.
     private(set) var notices: HvfAppWindowsNoticePanel?
@@ -157,9 +164,20 @@ final class HvfAppWindowsController {
         resignObservation = NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink {
             [weak self] _ in MainActor.assumeIsolated { self?.closeFlyout() }
         }
+        // On the next turn: AppKit has chosen its key window by then.
+        returnObservation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.cameBack() } }
         #endif
         requestList()
         return true
+    }
+
+    /// The user is back from another Mac app: if AppKit made the old app window key again, the one Windows put in front
+    /// meanwhile becomes key instead. A click on another window still reaches Windows, which brings that one forward.
+    private func cameBack() {
+        if missedFront, restoredKey, let foreground, macWindows[foreground]?.activate() == true { macKey = foreground }
+        missedFront = false
+        restoredKey = false
     }
 
     /// The user went to another Mac app: Windows cannot tell, and an open Start stayed on the Mac's screen. The front
@@ -196,6 +214,10 @@ final class HvfAppWindowsController {
         bootObservation = nil
         screenObservation = nil
         resignObservation = nil
+        returnObservation = nil
+        macKey = nil
+        missedFront = false
+        restoredKey = false
         pending = nil
         listAgain = false
         relist?.cancel()
@@ -309,7 +331,11 @@ final class HvfAppWindowsController {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
         if action == .becameKey {
             onKeyWindow?()
+            let restored = id == macKey || macKey.flatMap { macWindows[$0] } == nil
+            macKey = id
             if applying { appKitPickedKey = true; return }
+            if missedFront, restored { restoredKey = true; return } // cameBack
+            missedFront = false
         }
         if case let .moved(mac) = action {
             // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins,
@@ -391,7 +417,10 @@ final class HvfAppWindowsController {
         let activated = front.map { $0 != foreground || made.contains($0) || appKitPickedKey } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
         let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true
-        if madeKey { onKeyWindow?() }
+        if madeKey { onKeyWindow?(); macKey = front }
+        if activated || front == nil {
+            missedFront = front != nil && !madeKey && !HvfAppWindowsNoticePanel.appIsActive()
+        }
         foreground = front
         // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
         // was made again in its place (it opens in front) or made key. Child windows stay above their owners; an open

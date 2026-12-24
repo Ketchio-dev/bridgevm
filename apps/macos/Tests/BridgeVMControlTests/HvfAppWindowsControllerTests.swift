@@ -37,9 +37,11 @@ final class HvfAppWindowsControllerTests: XCTestCase {
 
     private final class FakeFactory: HvfAppWindowFactory {
         var made: [FakeWindow] = []
+        var opensInactive = false // BridgeVM is not the active app
         func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
                         act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
             let fake = FakeWindow(window: window, frame: frame, crop: crop, owner: owner as? FakeWindow, act: act)
+            fake.becomesKey = !opensInactive
             made.append(fake)
             return fake
         }
@@ -652,6 +654,45 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         mail.act(.becameKey) // the user's click
         XCTAssertEqual(rig.agent.last, "WINFOCUS 42")
         rig.controller.leave()
+    }
+
+    /// The user starts Word and goes to Safari while it loads. Word opens in front in Windows; back in BridgeVM, AppKit
+    /// makes Mail, the last key window, key again. That told Windows to put Mail in front of the new Word window.
+    func testAnAppOpenedWhileAwayIsInFrontOnReturn() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        let mailRow = ("42", 0, 0, 640, 480, "Mail"), wordRow = ("43", 50, 50, 640, 480, "Word")
+        let noteRow = ("44", 90, 90, 640, 480, "Notes")
+        try rig.answer([mailRow, noteRow], foreground: "42")
+        let mail = try XCTUnwrap(rig.factory.window("42")), notes = try XCTUnwrap(rig.factory.window("44"))
+        func comeBack(to picked: FakeWindow) {
+            picked.act(.becameKey)
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        func openWordWhileAway() throws -> FakeWindow {
+            rig.factory.opensInactive = true // Safari is in front
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer([wordRow, mailRow, noteRow], foreground: "43")
+            rig.factory.opensInactive = false
+            let word = try XCTUnwrap(rig.factory.window("43"))
+            word.becomesKey = true
+            return word
+        }
+        let word = try openWordWhileAway()
+        let before = word.activations
+        comeBack(to: mail)
+        XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "\(rig.agent)")
+        XCTAssertEqual(word.activations, before + 1)
+        mail.act(.becameKey) // later, the user's choice
+        XCTAssertEqual(rig.agent.last, "WINFOCUS 42")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([mailRow, noteRow], foreground: "42")
+        _ = try openWordWhileAway()
+        comeBack(to: notes) // not the one key before: the user picked it
+        XCTAssertEqual(rig.agent.last, "WINFOCUS 44")
     }
 
     /// Typed text joins the unsent typed text before it (HvfOrderedInputQueue.Event.absorbing), but never across a
