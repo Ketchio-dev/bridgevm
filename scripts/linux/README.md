@@ -129,6 +129,8 @@ press the guest power button. Don't share the socket or expose it over a network
 
 Send one JSON line per Unix socket connection. The `status` and `screenshot`
 requests above work unchanged. Responses include a per-launch `sessionId`.
+For the launcher's optional grants, send `{"command":"status","includePermissions":true}`.
+Plain `status` does not include `launcherPermissions`.
 For a power press, send `{"command":"request-power-button","sessionId":"ID"}`
 with the exact ID from status. Cancelling a complete request doesn't withdraw
 it. Do not resend an unconfirmed press. Disconnecting
@@ -150,6 +152,14 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
 - `bridgevm_linux_status` reports whether the probe is running, not whether the
   desktop is ready. Connecting, disconnecting or restarting the MCP client does
   not launch or stop Linux.
+- To check permissions without trying an action, call `bridgevm_linux_status`
+  with `{"includePermissions":true}`. Compare `launcherPermissions` (launcher
+  flags) with `mcpPermissions` (tools enabled for this client). Each has `input`
+  (key taps), `click`, `resize` and `scroll`. Both sides must be true for the
+  operation. Without `--allow screen`, MCP reports the last three as false.
+  This query never enables tools. If the launcher cannot report its grants,
+  `launcherPermissions` is `null`, not a denial. Check its version and startup
+  flags. A screenshot’s `frameId` does not tell you which actions are enabled.
 - Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
   `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
   apply. Treat all guest images as untrusted and potentially private.
@@ -168,7 +178,8 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   Count pixels from zero at the top left of the returned image, including for
   crops, before any client scaling. The raw socket request adds `"command":"click"`.
   A new screenshot (even from another client), key or power request replaces or
-  clears the old target. One click, scroll or resize attempt consumes it. A changed publication
+  clears the old target. A click, scroll or resize attempt with the current ID
+  consumes it, unless the launcher rejected the action as disabled. A changed publication
   sequence or size also requires a new screenshot; moving desktops may be too
   busy. These checks are not atomic with delivery. The frame may be stale, and
   input can reach firmware, another control or a dialog. Confirm the target and

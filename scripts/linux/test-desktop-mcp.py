@@ -111,6 +111,56 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.control.read_bytes(), b"POWERBUTTON\n")
             self.assertEqual(len(self.requests), 5, "Never replay an ambiguous write")
 
+    async def test_permission_status_is_explicit_read_only_and_separates_grants(self):
+        self.console.allow_resize = self.console.allow_scroll = True
+        plain = dict(ok=True, running=True, sessionId=self.console.session)
+        launcher = dict(input=False, click=False, resize=True, scroll=True)
+        query = dict(command="status", includePermissions=True)
+        async with self.client("input", "resize", "click") as client:
+            self.assertEqual(await self.call(client, STATUS), plain)
+            discovered = await self.call(client, STATUS, includePermissions=True)
+            local = dict(input=True, click=False, resize=False, scroll=False)
+            self.assertEqual(discovered, dict(plain, launcherPermissions=launcher, mcpPermissions=local))
+            self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, "bridgevm_linux_key"})
+            for value in (False, 1, "true"):
+                await self.call(client, STATUS, includePermissions=value, error=True)
+                self.assertFalse(self.console.exchange(Probe(), dict(query, includePermissions=value))["ok"])
+            self.assertEqual(self.requests, [{"command": "status"}, query])
+        async with self.client("screen", "click", "scroll") as client:
+            local = dict(input=False, click=True, resize=False, scroll=True)
+            self.assertEqual((await self.call(client, STATUS, includePermissions=True))["mcpPermissions"], local)
+            for wire in (dict(ok=False, error="invalid-request", sessionId=self.console.session),
+                         dict(plain, launcherPermissions=dict(launcher, input=1)), dict(plain, launcherPermissions={})):
+                self.malformed = json.dumps(wire).encode() + b"\n"
+                failed = await self.call(client, STATUS, includePermissions=True, error=True)
+                self.assertIsNone(failed["launcherPermissions"])
+                self.assertEqual(failed["mcpPermissions"], local)
+                self.assertNotIn("running", failed)
+                self.assertIn("unavailable", failed["error"])
+            self.malformed = None
+            self.assertEqual(await self.call(client, STATUS), plain)
+            self.assertEqual(self.requests[2:], [query] * 4 + [{"command": "status"}])
+            self.assertEqual(self.control.read_bytes(), b"")
+
+    async def test_disabled_actions_do_not_spend_the_frame_but_validation_does(self):
+        self.console.allow_click = True
+        click = "bridgevm_linux_click"
+        async with self.client("screen", "click", "input", "resize", "scroll") as client:
+            shot = await self.call(client, SCREEN)
+            ids = dict(sessionId=shot["sessionId"], frameId=shot["frameId"])
+            await self.call(client, STATUS, includePermissions=True)
+            for name, args in (("bridgevm_linux_key", dict(sessionId=ids["sessionId"], key="right")),
+                               (RESIZE, dict(ids, mode="1440x900")), (SCROLL, dict(ids, x=0, y=0, direction="up"))):
+                refused = await self.call(client, name, error=True, **args)
+                self.assertEqual(refused, dict(ok=False, error="invalid-request", queued=False, sessionId=ids["sessionId"]))
+            self.assertEqual(self.control.read_bytes(), b"")
+            self.assertTrue((await self.call(client, click, **ids, x=0, y=0))["queued"])
+            ids["frameId"] = (await self.call(client, SCREEN))["frameId"]
+            await self.call(client, click, **ids, x=2, y=0, error=True)  # Reached frame validation.
+            stale = await self.call(client, click, **ids, x=0, y=0, error=True)
+            self.assertEqual(stale["error"], "stale-frame")
+            self.assertEqual(self.control.read_bytes(), b"POINTER click:8192x16384\n")
+
     async def test_key_requires_launcher_and_tool_permission_and_current_session(self):
         key = "bridgevm_linux_key"
         args = dict(sessionId=self.console.session, key="right")
