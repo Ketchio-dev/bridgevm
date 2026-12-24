@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use std::sync::LazyLock;
 
 pub(crate) fn parse_local_resource_copy_region(command: &[u8]) -> Option<LocalResourceCopyRegion> {
     if command.len() != VIRGL_RESOURCE_COPY_REGION_BYTES {
@@ -270,7 +271,7 @@ impl VirtioGpu3d {
     }
 }
 
-/// PIPE_RESOURCE_SET_TYPE of a one-plane 32bpp blob.
+/// PIPE_RESOURCE_SET_TYPE of a one-plane blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TypedBlob {
     format: u32,
@@ -282,15 +283,83 @@ pub(crate) struct TypedBlob {
 
 const SET_TYPE_ONE_PLANE: u32 = 49 | 10 << 16;
 
-/// Whether red and blue swap between 32bpp `src` and `dst`; `None`: not handled.
-fn swaps_red_blue(src: u32, dst: u32) -> Option<bool> {
-    let bgr = |format| match format {
-        1 | 2 => Some(true),
-        67 | 134 => Some(false),
-        _ => None,
-    };
-    Some(bgr(src)? != bgr(dst)?)
+/// How a blob row becomes a row of a 32bpp guest surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowConversion {
+    Same,
+    SwapRedBlue,
+    /// R10G10B10A2, red in the low bits.
+    TenBit,
+    /// R16G16B16A16 half floats: linear light, which Windows shows sRGB-encoded.
+    HalfFloat,
 }
+
+/// `None`: not handled.
+fn row_conversion(src: u32, dst: u32) -> Option<RowConversion> {
+    match (src, dst) {
+        (1 | 2, 1 | 2) | (67 | 134, 67 | 134) => Some(RowConversion::Same),
+        (1 | 2, 67 | 134) | (67 | 134, 1 | 2) => Some(RowConversion::SwapRedBlue),
+        (8, 1 | 2) => Some(RowConversion::TenBit),
+        (94, 1 | 2) => Some(RowConversion::HalfFloat),
+        _ => None,
+    }
+}
+
+impl RowConversion {
+    fn source_bytes_per_pixel(self) -> u32 {
+        if self == Self::HalfFloat {
+            8
+        } else {
+            4
+        }
+    }
+
+    /// Convert `row` in place; it ends up four bytes per pixel.
+    fn apply(self, row: &mut Vec<u8>) {
+        match self {
+            Self::Same => {}
+            Self::SwapRedBlue => row.chunks_exact_mut(4).for_each(|p| p.swap(0, 2)),
+            Self::TenBit => row.chunks_exact_mut(4).for_each(|p| {
+                let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                let level = |shift: u32| (((v >> shift & 1023) * 255 + 511) / 1023) as u8;
+                p.copy_from_slice(&[level(20), level(10), level(0), 255]);
+            }),
+            Self::HalfFloat => {
+                let levels = &*HALF_FLOAT_TO_SRGB;
+                let pixels = row.len() / 8;
+                for at in 0..pixels {
+                    let p = at * 8;
+                    let level =
+                        |c: usize| levels[usize::from(u16::from_le_bytes([row[c], row[c + 1]]))];
+                    let bgrx = [level(p + 4), level(p + 2), level(p), 255];
+                    row[at * 4..at * 4 + 4].copy_from_slice(&bgrx);
+                }
+                row.truncate(pixels * 4);
+            }
+        }
+    }
+}
+
+/// The 8-bit sRGB level of every half float; negative and NaN are black.
+static HALF_FLOAT_TO_SRGB: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    (0..=u16::MAX)
+        .map(|bits| {
+            let (exponent, fraction) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+            let linear = match exponent {
+                _ if bits >> 15 != 0 => 0.0,
+                0 => fraction * 2f32.powi(-24),
+                31 if fraction != 0.0 => 0.0,
+                _ => ((1024.0 + fraction) * 2f32.powi(exponent - 25)).min(1.0),
+            };
+            let encoded = if linear <= 0.003_130_8 {
+                linear * 12.92
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            };
+            (encoded * 255.0).round() as u8
+        })
+        .collect()
+});
 
 impl VirtioGpu3d {
     /// The Windows KMD's redirected blt present: a HOST3D blob copied into a
@@ -320,10 +389,12 @@ impl VirtioGpu3d {
                 stride: word(9)?,
                 offset: word(10)?,
             };
+            let bytes = row_conversion(typed.format, 2)?.source_bytes_per_pixel();
+            let row = u64::from(typed.width) * u64::from(bytes);
             // Guest values: only this sum can exceed u64.
             let end = (u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride))
-                .checked_add(u64::from(typed.offset) + u64::from(typed.width) * 4)?;
-            if swaps_red_blue(typed.format, 2).is_none() || end > blob.size {
+                .checked_add(u64::from(typed.offset) + row)?;
+            if row > u64::from(typed.stride) || end > blob.size {
                 return None;
             }
             self.typed_blobs.insert(id, typed);
@@ -358,7 +429,7 @@ impl VirtioGpu3d {
         let Some(dst) = self.resource_3d_info.get(&r.dst_resource_id).copied() else {
             return false;
         };
-        let Some(swap) = swaps_red_blue(src.format, dst.format) else {
+        let Some(conversion) = row_conversion(src.format, dst.format) else {
             return false;
         };
         let fits = |at: u32, len: u32, max: u32| {
@@ -374,18 +445,19 @@ impl VirtioGpu3d {
         let Some(mapped) = self.scanout_map_blob(r.src_resource_id) else {
             return false;
         };
-        let row_bytes = r.width as usize * 4;
+        let bytes = conversion.source_bytes_per_pixel() as usize;
+        let row_bytes = r.width as usize * bytes;
         let mut row = std::mem::take(&mut self.local_copy_scratch);
-        row.resize(row_bytes, 0);
         let backing = &self.local_3d_backing[&r.dst_resource_id];
         let copied = !mapped.host_ptr.is_null()
             && (0..r.height).all(|y| {
                 let at = src.offset as usize
                     + (r.src_y + y) as usize * src.stride as usize
-                    + r.src_x as usize * 4;
+                    + r.src_x as usize * bytes;
                 if at + row_bytes > mapped.size {
                     return false;
                 }
+                row.resize(row_bytes, 0);
                 // SAFETY: inside the mapping, which lives until the unmap below.
                 unsafe {
                     std::ptr::copy_nonoverlapping(
@@ -394,9 +466,7 @@ impl VirtioGpu3d {
                         row_bytes,
                     )
                 };
-                if swap {
-                    row.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-                }
+                conversion.apply(&mut row);
                 resource_32bpp_offset(dst.width, r.dst_x, r.dst_y + y)
                     .is_some_and(|to| write_scattered_backing(mem, backing, to, &row))
             });
