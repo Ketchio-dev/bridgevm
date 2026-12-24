@@ -112,10 +112,12 @@ def reply(command):
         count = (1 + value.count("+")) * (1 if value.startswith(("down:", "up:")) else 2)
     elif verb == "POINTERINPUT":
         action, _, rest = value.partition(":")
-        if action in ("move", "click", "rightclick", "middleclick") and "/" in rest:
+        if action in ("move", "click", "doubleclick", "rightclick", "middleclick") and "/" in rest:
             rest = rest.partition("@")[0]  # Window identity and bounds aren't modifiers.
         payload, _, modifiers = rest.partition(":")
         count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
+        if action == "doubleclick":
+            count = 4
         if action == "scrollunits":
             count += sum(axis != "0" for axis in payload.partition("@")[0].split(","))
         count += 2 * len(modifiers)

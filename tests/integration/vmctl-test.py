@@ -616,12 +616,40 @@ class GuestJSONTests(unittest.TestCase):
         self.assertEqual(guest.run.call_count, 2)
         self.assertEqual(base64.b64decode(guest.run.call_args.args[0].split()[2]), text.encode("utf-8"))
 
+    def test_doubleclick_requires_one_correlated_four_event_batch_and_never_falls_back(self):
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            run = guest.return_value.run
+            args = ["pointer", "work", "doubleclick:1x2"]
+            run.return_value = 0, "BVINPUT_INSERTED req 4"
+            confirmed = self.result(args)
+            self.assertEqual(confirmed["insertedEvents"], 4)
+            self.assertIn("first click may change the target", confirmed["output"])
+            run.assert_called_once_with("POINTERINPUT req " + base64.b64encode(b"doubleclick:1x2").decode())
+            for code, output in [(1, "BVINPUT_FAILED req unsupported-pointer-input"), (0, "BVINPUT_INSERTED req 2"),
+                                 (0, "BVINPUT_INSERTED req 3"), (0, "BVINPUT_INSERTED wrong 4"), (0, ""),
+                                 (0, "BVINPUT_INSERTED req 4\nBVINPUT_FAILED req partial")]:
+                run.reset_mock()
+                run.return_value = code, output
+                failure = self.result(args, 1)
+                self.assertIn("not replayed", failure["error"])
+                self.assertNotIn("insertedEvents", failure)
+                run.assert_called_once()
+            run.reset_mock()
+            run.side_effect = vmctl.ControlError("Timed out waiting for guest reply; command may still run.")
+            self.assertIn("Timed out", self.result(args, 1)["error"])
+            run.assert_called_once()
+            run.reset_mock()
+            for value in ("doubleclick:1x2:c", "doubleclick:2/1x2", "doubleclick:32768x0"):
+                self.result(["pointer", "work", value], 1)
+            run.assert_not_called()
+
     def test_pixel_pointer_uses_one_guest_tools_batch_at_the_requested_pixel(self):
         with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
             run = guest.return_value.run
-            for action, x, y in [("move", 0, 0), ("click", 37, 51), ("rightclick", 1279, 799), ("middleclick", 640, 400)]:
+            for action, x, y in [("move", 0, 0), ("click", 37, 51), ("doubleclick", 37, 51),
+                                 ("rightclick", 1279, 799), ("middleclick", 640, 400)]:
                 run.reset_mock()
-                run.return_value = 0, "BVINPUT_INSERTED req " + ("1" if action == "move" else "2")
+                run.return_value = 0, "BVINPUT_INSERTED req " + {"move": "1", "doubleclick": "4"}.get(action, "2")
                 self.result(["pointer", "work", f"{action}:{x}x{y}", "--pixels", "1280x800"])
                 run.assert_called_once()
                 self.assertEqual(run.call_args.kwargs["frame_size"], (1280, 800))

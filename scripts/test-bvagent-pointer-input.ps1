@@ -4,7 +4,7 @@ Add-Type -Path (Join-Path $root 'bvagent-unicode-input.cs'),(Join-Path $root 'bv
 $cases = @{
     'move' = '32769'; 'press' = '32771'; 'release' = '32773'
     'rightpress' = '32777'; 'rightrelease' = '32785'
-    'click' = '32771,32773'; 'rightclick' = '32777,32785'
+    'click' = '32771,32773'; 'rightclick' = '32777,32785'; 'doubleclick' = '32771,32773,32771,32773'
 }
 foreach ($verb in $cases.Keys) {
     $events = [BridgeVM.BvUnicodeInput]::BuildPointer($verb + ':0x32767')
@@ -26,7 +26,7 @@ foreach ($case in @(@('0x0', 1281, 101), @('32767x32767', 2879, 1099), @('16384x
 }
 $events = [BridgeVM.BvUnicodeInput]::BuildPointer('scroll:-3@2/0x0')
 if ($events[0].Data.Mouse.Flags -ne 0xC001 -or $events[1].Data.Mouse.Flags -ne 0x0800) { throw 'second display scroll' }
-foreach ($bad in 'move:2/2/0x0', 'move:3/0x0', 'move:2/', 'wheel:2/1', '2/move:0x0') {
+foreach ($bad in 'move:2/2/0x0', 'move:3/0x0', 'move:2/', 'wheel:2/1', '2/move:0x0', 'doubleclick:2/0x0') {
     $blocked = $false; try { [void][BridgeVM.BvUnicodeInput]::BuildPointer($bad) } catch { $blocked = $true }
     if (-not $blocked) { throw "second display accepted: $bad" }
 }
@@ -36,7 +36,7 @@ $script:screen = [int[]](1, 1280, 800)
 [BridgeVM.BvUnicodeInput]::PrimaryScreen = [Func[int[]]] { , $script:screen }
 $script:sent = 0
 $sender = [BridgeVM.BvUnicodeInput+Sender] { param($events) $script:sent++; return [uint32]$events.Length }
-foreach ($verb in 'move', 'click', 'rightclick', 'middleclick') {
+foreach ($verb in 'move', 'click', 'doubleclick', 'rightclick', 'middleclick') {
     $events = [BridgeVM.BvUnicodeInput]::BuildPointer($verb + ':1280x800/16384x32767')
     $plain = [BridgeVM.BvUnicodeInput]::BuildPointer($verb + ':16384x32767')
     if ($events.Length -ne $plain.Length) { throw "guarded event count: $verb" }
@@ -46,20 +46,22 @@ foreach ($verb in 'move', 'click', 'rightclick', 'middleclick') {
 }
 $click = 'click:1280x800/16384x16384'
 if ([BridgeVM.BvUnicodeInput]::InsertPointer($click, $sender) -ne 2 -or $script:sent -ne 1) { throw 'guarded click batch' }
-$script:sent = 0
 $targeted = $click + '@123:456:100,200,700,500'
 $script:allow = $true
 [BridgeVM.BvUnicodeInput]::WindowHit = [Func[string,int,int,bool]] {
     param($target, $x, $y)
     return ($script:allow -and $target -ceq '123:456:100,200,700,500' -and $x -eq 640 -and $y -eq 400)
 }
-[void][BridgeVM.BvUnicodeInput]::BuildPointer($targeted)
-$script:allow = $false
-$blocked = $false
-try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($targeted, $sender) } catch { $blocked = $_.Exception.Message.Contains('pointer-input-window') }
-if (-not $blocked -or $script:sent -ne 0) { throw 'window obscured between validation and insertion' }
-$script:allow = $true
-if ([BridgeVM.BvUnicodeInput]::InsertPointer($targeted, $sender) -ne 2 -or $script:sent -ne 1) { throw 'window click batch' }
+foreach ($case in @(@($targeted, 2), @("double$targeted", 4))) {
+    $script:sent = 0
+    [void][BridgeVM.BvUnicodeInput]::BuildPointer($case[0])
+    $script:allow = $false
+    $blocked = $false
+    try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($case[0], $sender) } catch { $blocked = $_.Exception.Message.Contains('pointer-input-window') }
+    if (-not $blocked -or $script:sent -ne 0) { throw 'window obscured between validation and insertion' }
+    $script:allow = $true
+    if ([BridgeVM.BvUnicodeInput]::InsertPointer($case[0], $sender) -ne $case[1] -or $script:sent -ne 1) { throw 'window click batch' }
+}
 $script:sent = 0
 foreach ($bad in ($click + '@'), ($click + '@123:456:100,200,700,500:c'), ($click + '@123:457:100,200,700,500'),
     ($click + '@18446744073709551616:456:100,200,700,500'), 'press:1280x800/1x2', 'click:1280x800/1x2:c', 'move:2/1280x800/1x2', 'click:1280x800/2/1x2',
@@ -105,7 +107,8 @@ foreach ($ticks in @(-127, -1, 1, 127)) {
 }
 foreach ($bad in @('', 'move', 'MOVE:0x0', 'move:0x0:1', 'move:-1x0', 'move:32768x0', 'move:0x32768',
     'move:01x0', 'move:+1x0', 'move:0x 1', 'move:1.0x0', "move:0x0`n", 'move:0x0x0',
-    'doubleclick:0x0',  'wheel:0', 'wheel:128', 'wheel:-128', 'wheel:+1', 'wheel:01', "wheel:1`n",
+    'doubleclick:0x0:s', 'doubleclick:32768x0', 'doubleclick:1280x800/1x2:c',
+    'wheel:0', 'wheel:128', 'wheel:-128', 'wheel:+1', 'wheel:01', "wheel:1`n",
     'wheel:1x0', 'wheel:9999999999999999999999', ('move:' + ('1' * 65)))) {
     $blocked = $false
     try { [BridgeVM.BvUnicodeInput]::BuildPointer($bad) | Out-Null } catch { $blocked = $true }

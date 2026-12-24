@@ -24,7 +24,7 @@ namespace BridgeVM {
             }
             if (command.Length > 64) throw new ArgumentException("pointer-input-length");
             if (command.IndexOf('/') < 0) return BuildAction(command, actions);
-            Match frame = Regex.Match(command, @"\A(move|click|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
+            Match frame = Regex.Match(command, @"\A(move|click|doubleclick|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
             if (!frame.Success && target != null) throw new ArgumentException("pointer-input-format");
             if (!frame.Success) return BuildAction(command, actions);
             Input[] inputs = BuildAction(frame.Groups[1].Value + ":" + frame.Groups[4].Value, actions);
@@ -49,12 +49,14 @@ namespace BridgeVM {
             // `2/` in front of the place (press:2/<x>x<y>, scroll:1@2/<x>x<y>): on the second display.
             Match second = Regex.Match(command, @"\A[a-z]+:([-0-9,]+@)?(2/)[0-9]+x");
             if (second.Success) {
+                if (command.StartsWith("doubleclick:", StringComparison.Ordinal)) throw new ArgumentException("pointer-input-display");
                 int[] at = SecondPlace();
                 if (at == null) throw new ArgumentException("pointer-input-display");
                 return OnDisplay(BuildAction(command.Remove(second.Groups[2].Index, 2), actions), at);
             }
             string[] fields = command.Split(':');
             if (fields.Length == 3) {
+                if (fields[0] == "doubleclick") throw new ArgumentException("pointer-input-modifiers");
                 // Modifiers held for this one action: w Win, c Ctrl, a Alt, s Shift, each at most once and in the
                 // key builder's order. They go down before the pointer events and up after them in reverse, in
                 // the same batch, so nothing interleaves and the guest keeps none down that no held key needs.
@@ -120,6 +122,10 @@ namespace BridgeVM {
                 case "backrelease": return new Input[] { XButton(x, y, 0x8101, 1) };
                 case "forwardpress": return new Input[] { XButton(x, y, 0x8081, 2) };
                 case "forwardrelease": return new Input[] { XButton(x, y, 0x8101, 2) };
+                case "doubleclick":
+                    // One SendInput batch; the application decides whether this is a double-click.
+                    Input press = MouseEvent(x, y, 0x8003), release = MouseEvent(x, y, 0x8005);
+                    return new Input[] { press, release, press, release };
                 case "click": down = 0x8003; up = 0x8005; break;
                 case "rightclick": down = 0x8009; up = 0x8011; break;
                 case "middleclick": down = 0x8021; up = 0x8041; break;

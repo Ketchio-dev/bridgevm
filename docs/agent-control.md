@@ -88,7 +88,7 @@ PowerShell, keyboard input or shutdown.
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
-| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
+| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `doubleclick`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
 
@@ -124,6 +124,14 @@ shortly before dispatch. Updated Guest Tools are required: Windows checks that
 the pixel still belongs to the same top-level window. A separate menu, popup
 or overlay may cause a refusal. These checks aren't atomic. Other windows can
 cover the area, and a multi-display desktop can give the wrong crop.
+
+For `bridgevm_pointer` or `bridgevm_pointer_pixel`, `"action":"doubleclick"`
+requests two left clicks at one point in a single four-event batch. This
+requires updated Guest Tools. A window hit check applies to the batch, not
+each click: **the first click may change the target of the second**.
+`insertedEvents: 4` confirms insertion only, not that the app handled a
+double-click. Inspect a new screenshot. Never replay uncertain input or
+substitute two clicks on older Tools.
 
 For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
 a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed

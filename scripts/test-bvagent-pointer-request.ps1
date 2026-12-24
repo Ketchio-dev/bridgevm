@@ -14,6 +14,14 @@ foreach ($count in @(0, 1, 3)) {
         throw 'partial/invalid insertion accepted or replayed'
     }
 }
+# One request, one sender call. Two events could already have clicked; never send the rest.
+foreach ($count in 0..5) {
+    $script:calls = 0
+    $script:reported = [uint32]$count
+    $result = Invoke-UnicodeInput (Request 'doubleclick:1x2') { $script:calls++; return $script:reported } $false $true
+    if ($script:calls -ne 1 -or (($result.Exit -eq 0) -ne ($count -eq 4))) { throw "doubleclick insertion: $count" }
+    if ($count -eq 4 -and $result.Out -cne "BVINPUT_INSERTED $id 4") { throw 'doubleclick receipt' }
+}
 foreach ($request in @('invalid YQ==', "$id !!!", "$id /w==", "$id ", "$id YQ== extra",
     (Request 'move:32768x0'), (Request 'wheel:0'), (Request 'ctrl+v'), (Request 'move:0x0:1'),
     (Request ("move:0x0`n")), ('x' * 87422))) {
