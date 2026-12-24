@@ -11,10 +11,11 @@ final class HvfPointerModifierInputTests: XCTestCase {
     /// A synthetic AppKit button or scroll event; the view reads only these fields.
     private final class PointerEvent: NSEvent {
         private let flags: NSEvent.ModifierFlags, button: Int, location: NSPoint
-        private let wheel: CGFloat
+        private let wheel: CGFloat, precise: Bool, momentum: Bool, clicks: Int
         init(_ flags: NSEvent.ModifierFlags = [], button: Int = 0, at location: NSPoint = NSPoint(x: 160, y: 100),
-             wheel: CGFloat = 1) {
+             wheel: CGFloat = 1, precise: Bool = false, momentum: Bool = false, clicks: Int = 1) {
             self.flags = flags; self.button = button; self.location = location; self.wheel = wheel
+            self.precise = precise; self.momentum = momentum; self.clicks = clicks
             super.init()
         }
         required init?(coder: NSCoder) { nil }
@@ -23,9 +24,10 @@ final class HvfPointerModifierInputTests: XCTestCase {
         override var locationInWindow: NSPoint { location }
         override var scrollingDeltaX: CGFloat { 0 }
         override var scrollingDeltaY: CGFloat { wheel }
-        override var hasPreciseScrollingDeltas: Bool { false }
+        override var hasPreciseScrollingDeltas: Bool { precise }
         override var phase: NSEvent.Phase { [] }
-        override var momentumPhase: NSEvent.Phase { [] }
+        override var momentumPhase: NSEvent.Phase { momentum ? .changed : [] }
+        override var clickCount: Int { clicks }
     }
 
     /// agent.ctl lines up to the end of negotiation; `deliver` acknowledges everything after them.
@@ -127,11 +129,23 @@ final class HvfPointerModifierInputTests: XCTestCase {
 
     func testHalfAScrollDoesNotTurnIntoZoomWhenCommandGoesDown() throws {
         try withOrderedDisplay(pointer: ["MODIFIERS"]) { view, session, fixture in
-            view.scrollWheel(with: PointerEvent(wheel: 0.5))
-            view.scrollWheel(with: PointerEvent(.command, wheel: 0.5))
+            // 320 points show one guest pixel, so 24,000 points are one notch and these are half of one.
+            view.scrollWheel(with: PointerEvent(wheel: 12_000, precise: true))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 12_000, precise: true))
             XCTAssertEqual(try deliver(fixture, session), [], "A plain scroll must not count toward Ctrl+wheel")
-            view.scrollWheel(with: PointerEvent(.command, wheel: 0.5))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 12_000, precise: true))
             XCTAssertEqual(try deliver(fixture, session), ["scroll:1@16384x16384:c"])
+        }
+    }
+
+    /// A flick, then ⌘C while the page still coasts: the coasting must not become Ctrl+wheel and zoom the page.
+    func testCommandPressedWhileAScrollCoastsDoesNotZoom() throws {
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS", "MODIFIERS"]) { view, session, fixture in
+            view.scrollWheel(with: PointerEvent(wheel: 24_000, precise: true))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 24_000, precise: true, momentum: true))
+            XCTAssertEqual(try deliver(fixture, session).filter { $0.hasSuffix(":c") }, [])
+            view.scrollWheel(with: PointerEvent(.command, wheel: 24_000, precise: true))
+            XCTAssertEqual(try deliver(fixture, session).last?.hasSuffix(":c"), true, "a new scroll with Command does zoom")
         }
     }
 
@@ -143,6 +157,22 @@ final class HvfPointerModifierInputTests: XCTestCase {
         try withOrderedDisplay(pointer: ["MODIFIERS"]) { view, session, fixture in
             view.scrollWheel(with: PointerEvent(.shift))
             XCTAssertEqual(try deliver(fixture, session), ["scroll:1@16384x16384:s"])
+        }
+    }
+
+    /// macOS calls a press a few points from the last one a double-click; Windows wants it within 2 pixels.
+    func testTheSecondPressOfADoubleClickLandsOnTheFirst() throws {
+        try withOrderedDisplay(pointer: []) { view, session, fixture in
+            let drifted = NSPoint(x: 163, y: 98)
+            view.mouseDown(with: PointerEvent())
+            view.mouseUp(with: PointerEvent())
+            view.mouseDown(with: PointerEvent(at: drifted, clicks: 2))
+            view.mouseUp(with: PointerEvent(at: drifted, clicks: 2))
+            view.mouseDown(with: PointerEvent(at: drifted))
+            let presses = try deliver(fixture, session).filter { $0.hasPrefix("press:") }
+            XCTAssertEqual(presses.count, 3, "\(presses)")
+            XCTAssertEqual(presses.prefix(2), ["press:16384x16384", "press:16384x16384"])
+            XCTAssertNotEqual(presses.last, "press:16384x16384", "a new click goes where it is")
         }
     }
 

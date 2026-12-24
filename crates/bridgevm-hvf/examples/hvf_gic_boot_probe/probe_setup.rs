@@ -22,7 +22,7 @@ pub(crate) unsafe fn prepare_platform(
             // A Mac output that cannot start turns sound off; the VM still runs.
             #[cfg(target_os = "macos")]
             match hda_coreaudio::start_output(hda_coreaudio::CoreAudioPcmSink::new, |sink| {
-                sink.install(&mut platform)
+                platform.set_hda_pcm_sink(Some(Box::new(sink)))
             }) {
                 Ok(()) => println!("{}", hda_coreaudio::ENABLED),
                 Err(line) => eprintln!("{line}"),
@@ -47,15 +47,18 @@ pub(crate) unsafe fn prepare_platform(
     }
     let xhci_report_interval = parse_xhci_report_interval_env();
     platform.set_xhci_report_interval(xhci_report_interval);
-    // Only keystrokes need the wider gap; pointer reports follow host events.
+    // Only named keys need the wider gap; pointer reports follow host events.
+    let text_interval = xhci_report_interval.min(XHCI_TEXT_REPORT_INTERVAL);
+    platform.set_xhci_text_report_interval(text_interval);
     let pointer_interval = xhci_report_interval.min(XHCI_POINTER_REPORT_INTERVAL);
     platform.set_xhci_pointer_report_interval(pointer_interval);
     if xhci_report_interval.is_zero() {
         println!("xHCI HID report pacing: disabled (BRIDGEVM_XHCI_REPORT_INTERVAL_MS=0)");
     } else {
         println!(
-            "xHCI HID report pacing: {} ms between reports ({} ms for pointer reports)",
+            "xHCI HID report pacing: {} ms between reports ({} ms for text, {} ms for pointer reports)",
             xhci_report_interval.as_millis(),
+            text_interval.as_millis(),
             pointer_interval.as_millis()
         );
     }

@@ -53,15 +53,15 @@ final class HvfPointerModifiersTests: XCTestCase {
     func testTheReceiptGrantsTheBackAndForwardButtonsOnlyWithTheirMarker() {
         for markers in [[], ["XBUTTONS"], ["MIDDLE"], ["XBUTTONS", "MODIFIERS"]] {
             let id = UUID()
-            var receipt = HvfInputCapabilityReceipt(id: id)
+            var receipt = HvfInputCapabilitiesRequest(id: id)
             let caps = "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
             let lines = ["BVAGENT CMD \(receipt.command) exit=0", caps]
                 + markers.map { "BVINPUT_POINTER \(id.uuidString) \($0)" }
                 + ["BVINPUT_POINTER \(id.uuidString) XBUTTON",
                    "BVINPUT_POINTER 00000000-0000-0000-0000-000000000000 XBUTTONS", "BVAGENT END \(receipt.command)"]
-            XCTAssertEqual(lines.compactMap { receipt.consume($0) }, [.supported])
+            XCTAssertEqual(receipt.consume(lines: lines), .supported)
             let x = markers.contains("XBUTTONS"), modifiers = markers.contains("MODIFIERS")
-            XCTAssertEqual(receipt.xButtons, x, "\(markers)")
+            XCTAssertEqual(receipt.takes(.xButtons), x, "\(markers)")
             for verb in ["backpress", "backrelease", "forwardpress", "forwardrelease"] {
                 XCTAssertEqual(receipt.supports(.pointer("\(verb):1x2")), x, "\(verb) \(markers)")
             }
@@ -73,14 +73,14 @@ final class HvfPointerModifiersTests: XCTestCase {
     func testTheReceiptGrantsModifiersAndTheMiddleButtonOnlyWithTheirMarkers() {
         for markers in [[], ["MODIFIERS"], ["MIDDLE"], ["MODIFIERS", "MIDDLE"], ["SCROLL_UNITS"]] {
             let id = UUID()
-            var receipt = HvfInputCapabilityReceipt(id: id)
+            var receipt = HvfInputCapabilitiesRequest(id: id)
             let lines = ["BVAGENT CMD \(receipt.command) exit=0", "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"]
                 + markers.map { "BVINPUT_POINTER \(id.uuidString) \($0)" } + ["BVINPUT_POINTER \(id.uuidString) MIDDLE_BUTTON",
                 "BVINPUT_POINTER 00000000-0000-0000-0000-000000000000 MODIFIERS", "BVAGENT END \(receipt.command)"]
-            XCTAssertEqual(lines.compactMap { receipt.consume($0) }, [.supported])
+            XCTAssertEqual(receipt.consume(lines: lines), .supported)
             let modifiers = markers.contains("MODIFIERS"), middle = markers.contains("MIDDLE")
-            XCTAssertEqual(receipt.pointerModifiers, modifiers, "\(markers)")
-            XCTAssertEqual(receipt.middleButton, middle, "\(markers)")
+            XCTAssertEqual(receipt.takes(.pointerModifiers), modifiers, "\(markers)")
+            XCTAssertEqual(receipt.takes(.middleButton), middle, "\(markers)")
             XCTAssertEqual(receipt.supports(.pointer("press:1x2:cs")), modifiers, "\(markers)")
             XCTAssertEqual(receipt.supports(.pointer("scroll:1@1x2:c")), modifiers, "\(markers)")
             XCTAssertEqual(receipt.supports(.pointer("middlepress:1x2")), middle, "\(markers)")

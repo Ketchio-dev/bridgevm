@@ -6,9 +6,8 @@ enum HvfRuntimeAccessibilityState {
         "bridgevm.windows.runtime.state." + code(pending: pending, connection: connection)
     }
 
-    static func failureIdentifier(_ failure: String?) -> String {
-        failure == nil ? "bridgevm.windows.runtime.start.failure.none" : "bridgevm.windows.runtime.start.failure"
-    }
+    /// Shown only after a failure.
+    static let failureIdentifier = "bridgevm.windows.runtime.start.failure"
 
     private static func code(pending: Bool, connection: HvfConnectionState) -> String {
         if pending { return "start-pending" }

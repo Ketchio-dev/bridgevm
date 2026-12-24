@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 /// A stopped VM's disk grows from its settings (HvfDiskSizeSetting), and C: extends into the new
 /// space at the next Windows start.
@@ -31,6 +30,7 @@ enum HvfDiskGrow {
 
     static let sparseHelp = "Additional space uses Mac storage as Windows writes to it. You can’t shrink the disk here. Restoring an older snapshot returns the disk to its size at that snapshot."
     static let pendingNote = "BridgeVM will extend the C: drive the next time Windows starts. If needed, open Disk Management in Windows and extend the C: volume."
+    static let linuxNote = "Extend the partition and its file system in Linux to use the added space."
     static let stopFirst = "Shut down Windows before resizing the disk."
 
     /// Whole GiB sizes at least 1 GiB above the current one (the extend acts only on more than
@@ -245,7 +245,7 @@ extension HvfEngineSession {
                 let grown = try await Task.detached {
                     try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB)
                 }.value
-                diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + HvfDiskGrow.pendingNote
+                diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
             } catch {
                 diskGrowNotice = error.localizedDescription
             }
@@ -285,20 +285,6 @@ extension HvfEngineSession {
                 diskExtendProblem = outcome.notice
             } else if !blocked {
                 diskExtendProblem = nil
-            }
-        }
-    }
-}
-
-/// A C: extend that needs the user (`diskExtendProblem`), over the VM display.
-struct HvfDiskExtendNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let text = session.diskExtendProblem {
-            HvfNoticeStrip(identifier: "bridgevm.storage.extend", title: "disk resize notice",
-                           announcement: text, dismiss: { session.diskExtendProblem = nil }) {
-                Text(text)
             }
         }
     }

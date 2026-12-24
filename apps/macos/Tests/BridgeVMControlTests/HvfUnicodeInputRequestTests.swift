@@ -85,11 +85,7 @@ final class HvfUnicodeInputRequestTests: XCTestCase {
                        "a failure line outside a failed envelope claims nothing")
     }
 
-    func testRestartInCompletionBatchAndTimeoutCancelInsteadOfAdvancingInput() throws {
-        for reset in ["BVAGENT READY guest", "BVAGENT re-READY guest", "BVAGENT SERVICE start", "PSCI SYSTEM_RESET: reboot 1/8"] {
-            var request = try makeRequest()
-            XCTAssertEqual(request.consume(lines: receipt(request) + [reset], now: now), .failed(.restarted))
-        }
+    func testAReceiptAfterTheDeadlineIsExpired() throws {
         var request = try makeRequest()
         XCTAssertEqual(request.consume(lines: receipt(request), now: now.addingTimeInterval(30)), .failed(.expired))
         XCTAssertNil(request.consume(lines: [], now: now.addingTimeInterval(31)))

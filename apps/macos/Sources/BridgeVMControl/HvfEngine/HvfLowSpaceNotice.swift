@@ -40,19 +40,6 @@ final class HvfLowSpaceNotice: ObservableObject {
     }
 }
 
-struct HvfLowSpaceNoticeView: View {
-    @ObservedObject var notice: HvfLowSpaceNotice
-
-    var body: some View {
-        if let text = notice.text {
-            HvfNoticeStrip(identifier: "bridgevm.storage.low-space", title: "low disk space notice",
-                           announcement: text, dismiss: { notice.dismiss() }) {
-                Text(text)
-            }
-        }
-    }
-}
-
 extension HvfEngineSession {
     /// From poll(): the low-space notice for the drive with this run's disk, while Windows runs.
     func refreshLowSpace() {

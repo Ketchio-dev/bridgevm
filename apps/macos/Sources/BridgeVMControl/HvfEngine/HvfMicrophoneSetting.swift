@@ -1,5 +1,4 @@
 import AVFoundation
-import SwiftUI
 
 /// macOS's answer to this app's microphone access, as the setting needs it.
 enum HvfMicrophoneStatus: Equatable {
@@ -55,16 +54,9 @@ enum HvfMicrophoneNotice {
     }
 }
 
-/// While the VM's microphone setting is on but macOS has not allowed access.
-struct HvfMicrophoneNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-    var permission: any HvfMicrophonePermission = HvfSystemMicrophonePermission()
-
-    var body: some View {
-        if session.config.microphoneEnabled,
-           let notice = HvfMicrophoneNotice.text(permission.status, runHasMicrophone: session.ownedController?.microphone) {
-            Label(notice, systemImage: "mic.slash").font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("bridgevm.runtime.microphone.notice")
-        }
+extension HvfEngineSession {
+    /// While the VM's microphone setting is on but macOS has not allowed access.
+    func microphoneNotice(_ permission: any HvfMicrophonePermission = HvfSystemMicrophonePermission()) -> String? {
+        config.microphoneEnabled ? HvfMicrophoneNotice.text(permission.status, runHasMicrophone: ownedController?.microphone) : nil
     }
 }

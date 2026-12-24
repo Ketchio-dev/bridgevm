@@ -16,16 +16,23 @@ struct HvfCommandKeyPicker: View {
                 Text("Windows key").tag(HvfCommandKeyMode.windows)
             }
             .accessibilityIdentifier("bridgevm.runtime.command-key")
-            Text(selection == .mac
-                ? "⌘C, ⌘V and other Command shortcuts work in Windows as on your Mac. Press the left Command key alone to open Start."
-                : "Command acts as the Windows key. For example, ⌘E opens File Explorer.")
+            Text(caption)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .disabled(isDisabled)
-        .help("In Mac shortcuts mode (the default), Windows receives Command shortcuts such as ⌘C and ⌘V as Ctrl shortcuts. Use ⌘←/→ for line boundaries, ⌘↑/↓ for document boundaries, ⌥←/→ to move by word, and ⌥⌫ or ⌥⌦ to delete a word. Hold Shift with an arrow shortcut to select text. Press and release the left Command key alone to open Start. The right Command key remains available for input switching. "
+        .help(session.isLinuxGuest ? "" : "In Mac shortcuts mode (the default), Windows receives Command shortcuts such as ⌘C and ⌘V as Ctrl shortcuts. Use ⌘←/→ for line boundaries, ⌘↑/↓ for document boundaries, ⌥←/→ to move by word, and ⌥⌫ or ⌥⌦ to delete a word. Hold Shift with an arrow shortcut to select text. Press and release the left Command key alone to open Start. The right Command key remains available for input switching. "
             + "In Windows key mode, Command acts as the Windows key. For example, ⌘E opens File Explorer. In both modes, other left Option combinations send Alt, and the right Option key types the character your Mac keyboard shows, as AltGr does on a PC. macOS keeps ⌘Q, ⌘H, ⌘M, ⌘Comma, ⌃⌘F, ⌃⌘Space, and ⌘Tab."
             + (session.persistsLibraryPreferences ? " Changes apply at once and are saved for future starts." : ""))
         .settingAlert("Command key settings", $message)
+    }
+
+    private var caption: String {
+        switch (selection, session.isLinuxGuest) {
+        case (.mac, false): "⌘C, ⌘V and other Command shortcuts work in Windows as on your Mac. Press the left Command key alone to open Start."
+        case (_, false): "Command acts as the Windows key. For example, ⌘E opens File Explorer."
+        case (.mac, true): "Command shortcuts reach Linux as Ctrl shortcuts, so ⌘C is Ctrl+C, which stops a program in a terminal. The left Command key alone is the Super key."
+        case (_, true): "Command acts as the Super key, also called the Windows key."
+        }
     }
 
     private func update(_ mode: HvfCommandKeyMode) {

@@ -300,6 +300,131 @@ fn a_device_reset_waits_for_a_blob_copy_reading_the_mapping() {
 }
 
 #[test]
+fn a_late_flush_of_the_old_buffer_does_not_show_the_new_one_early() {
+    for new_height in [H, H - 1] {
+        let Guest {
+            mut dev,
+            mut mem,
+            mut buffers,
+            backend: _backend,
+        } = guest_with_blobs(&[47, 48]);
+        let path = fb_path();
+        dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+        flip(&mut dev, &mut mem, 47);
+        command(&mut dev, &mut mem, &flush_req(47, rect(0, 0, W, H)));
+        let shown = std::fs::read(&path).unwrap();
+        // The new buffer is bound, maybe in a new mode, but not drawn yet.
+        buffers[1].fill(0);
+        dev.request_display_resolution(W, new_height);
+        bind(&mut dev, &mut mem, 48, new_height, RGB10A2);
+        command(&mut dev, &mut mem, &flush_req(47, rect(0, 0, W, H)));
+        assert_eq!(std::fs::read(&path).unwrap(), shown, "height {new_height}");
+        // Its own flush shows it.
+        let want = draw_format(&mut buffers[1], RGB10A2, 0x30);
+        command(&mut dev, &mut mem, &flush_req(48, rect(0, 0, W, H)));
+        let len = (STRIDE * new_height) as usize;
+        assert_eq!(published(&path)[..len], want[..len]);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn a_blob_that_replaces_another_kind_of_scanout_is_published_whole() {
+    let Guest {
+        mut dev,
+        mut mem,
+        mut buffers,
+        backend: _backend,
+    } = guest_with_blobs(&[58, 59]);
+    let path = fb_path();
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    let mut show =
+        |dev: &mut VirtioPciGpu, mem: &mut TestMem, buffer: usize, format, seed, area| {
+            let want = draw_format(&mut buffers[buffer], format, seed);
+            let id = 58 + buffer as u32;
+            bind(dev, mem, id, H, format);
+            command(dev, mem, &flush_req(id, area));
+            want
+        };
+    let (whole, part) = (rect(0, 0, W, H), rect(1, 1, 2, 1));
+    let first = show(&mut dev, &mut mem, 0, FORMAT_B8G8R8A8_UNORM, 0x10, whole);
+    assert_eq!(published(&path), first);
+    // A flip in the same layout changes what the guest says it changed.
+    let flipped = show(&mut dev, &mut mem, 1, FORMAT_B8G8R8A8_UNORM, 0x40, part);
+    let changed = (STRIDE + 4) as usize..(STRIDE + 12) as usize;
+    let mut want = first;
+    want[changed.clone()].copy_from_slice(&flipped[changed]);
+    assert_eq!(published(&path), want);
+    // Another format, then a display that was off: nothing on it is this blob's.
+    let ten_bit = show(&mut dev, &mut mem, 0, RGB10A2, 0x70, part);
+    assert_eq!(published(&path), ten_bit, "another format");
+    flip(&mut dev, &mut mem, 0);
+    let back = show(&mut dev, &mut mem, 1, RGB10A2, 0xa0, part);
+    assert_eq!(published(&path), back, "after no scanout");
+    assert_eq!(dev.scanout().unwrap().bytes, back, "a screen capture");
+    // The guest skips a buffer: what changed since it is not what changed here.
+    bind(&mut dev, &mut mem, 58, H, RGB10A2);
+    let after = show(&mut dev, &mut mem, 1, RGB10A2, 0xc0, part);
+    assert_eq!(published(&path), after, "after a buffer never shown");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_whole_screen_flush_publishes_only_the_rows_that_changed() {
+    for format in BLOB_FORMATS {
+        let Guest {
+            mut dev,
+            mut mem,
+            mut buffers,
+            backend: _backend,
+        } = guest_with_blobs(&[60, 61]);
+        let path = fb_path();
+        dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+        let mut want = draw_format(&mut buffers[0], format, 0x10);
+        draw_format(&mut buffers[1], format, 0x10);
+        let mut flip = |dev: &mut VirtioPciGpu, id| {
+            bind(dev, &mut mem, id, H, format);
+            command(dev, &mut mem, &flush_req(id, rect(0, 0, W, H)));
+            let file = std::fs::read(&path).unwrap();
+            let sequence = u64::from_le_bytes(file[24..32].try_into().unwrap());
+            let row = |at: usize| u16::from_le_bytes(file[at..at + 2].try_into().unwrap());
+            let rows = (row(DAMAGE_RECT_OFFSET + 2), row(DAMAGE_RECT_OFFSET + 6));
+            (sequence, rows, file)
+        };
+        let (sequence, rows, first) = flip(&mut dev, 60);
+        assert_eq!((sequence, rows), (2, (0, H as u16)), "the first frame");
+        // The next buffer holds the same picture: the file stays as it is, and
+        // the display still belongs to the device, not to ramfb.
+        let shown = |dev: &VirtioPciGpu| {
+            let sink = dev.gpu.fb_sink.as_ref().unwrap();
+            let newest = sink.lock_shared().newest;
+            newest.unwrap().1
+        };
+        let before = shown(&dev);
+        assert!(flip(&mut dev, 61).2 == first, "format {format}: rewritten");
+        assert!(shown(&dev) > before);
+        // One pixel of the middle row (the bottom goes in blocks), then the
+        // first and the last rows.
+        let mut other = vec![0; SIZE];
+        let next = draw_format(&mut other, format, 0x90);
+        for (id, changed, rows) in [
+            (60, vec![(STRIDE + 8) as usize], (1, 2)),
+            (61, vec![(STRIDE + 8) as usize, 0, SIZE - 4], (0, 3)),
+        ] {
+            for at in changed {
+                buffers[id as usize - 60][at..at + 4].copy_from_slice(&other[at..at + 4]);
+                want[at..at + 4].copy_from_slice(&next[at..at + 4]);
+            }
+            let (_, damage, file) = flip(&mut dev, id);
+            assert_eq!(damage, rows, "format {format}");
+            assert_eq!(file[64..64 + SIZE], want);
+            assert_eq!(dev.scanout().unwrap().bytes, want, "a screen capture");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn flipping_between_two_blobs_and_back_maps_each_once() {
     let Guest {
         mut dev,

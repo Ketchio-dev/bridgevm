@@ -63,11 +63,52 @@ final class HvfNoticeStripAccessibilityTests: XCTestCase {
         XCTAssertEqual(spoken.lines, [])
     }
 
-    private func hosted(_ view: Host) async -> NSHostingView<Host> {
+    /// Closed, then input recovers and stops again: a new problem, so the strip comes back.
+    func testAClosedInputNoticeReturnsWhenInputStopsAgain() async throws {
+        let (spoken, restore) = listening()
+        defer { restore() }
+        let config = HvfEngineConfig(targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: "/none", watchdogMs: nil,
+            ramMiB: 6144, smpCpus: 4, clipboardSync: true, shareHostDir: nil, shareGuestDir: nil, virtioNet: true,
+            virtioGpu3d: false, nvmeBufferedIO: true, ctlFilePath: "/none/agent.ctl")
+        func enhanced(_ on: Bool) {
+            _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"),
+                                             with: on as NSNumber, with: "AXEnhancedUserInterface")
+        }
+        enhanced(true)
+        defer { enhanced(false) }
+        let session = HvfEngineSession(config: config, repoRoot: URL(fileURLWithPath: "/")) { _ in false }
+        session.inputStopped = true
+        let host = await hosted(HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, true))
+        defer { host.window?.contentView = nil }
+        let close = try XCTUnwrap(element("bridgevm.display.input-stopped.close", in: host))
+        _ = close.perform(NSSelectorFromString("accessibilityPerformPress"))
+        await settle(host)
+        XCTAssertNil(element("bridgevm.display.input-stopped.close", in: host), "closed")
+        session.inputStopped = false; await settle(host)
+        session.inputStopped = true; await settle(host)
+        XCTAssertNotNil(element("bridgevm.display.input-stopped.close", in: host), "shown again")
+        XCTAssertEqual(spoken.lines, [HvfDisplayNoticeStrips.inputStopped, HvfDisplayNoticeStrips.inputStopped])
+    }
+
+    /// The element with identifier `id` in the SwiftUI accessibility tree under `root`.
+    private func element(_ id: String, in root: NSObject) -> NSObject? {
+        func get(_ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return root.responds(to: selector) ? root.perform(selector)?.takeUnretainedValue() : nil
+        }
+        if get("accessibilityIdentifier") as? String == id { return root }
+        return (get("accessibilityChildren") as? [Any] ?? []).lazy.compactMap { $0 as? NSObject }
+            .compactMap { self.element(id, in: $0) }.first
+    }
+
+    private var windows: [NSWindow] = [] // a view doesn't keep its window
+
+    private func hosted<V: View>(_ view: V) async -> NSHostingView<V> {
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 120),
                               styleMask: [], backing: .buffered, defer: true)
         window.contentView = host
+        windows.append(window)
         await settle(host)
         return host
     }

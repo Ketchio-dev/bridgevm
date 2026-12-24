@@ -33,7 +33,7 @@ enum HvfSuspend {
             else if reason.contains("disk changed") || reason.contains("variables changed") { "because the VM’s disk changed while it was suspended. Undo that change" }
             else if reason.contains("another version") { "because another version of BridgeVM saved it. Use that version" }
             else { "from its saved state. Try again" }
-        return "Windows couldn’t continue \(cause), or choose Discard Suspended State in the VM’s menu to start Windows as after a power loss."
+        return "Windows couldn’t continue \(cause), or choose Discard Suspended State to start Windows as after a power loss."
     }
 }
 
@@ -45,7 +45,7 @@ extension HvfEngineSession {
     private var libraryBundlePath: String? { config.libraryContext?.config.bundlePath }
 
     var suspendAvailable: Bool {
-        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
+        libraryBundlePath != nil && !isLinuxGuest && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
     }
 
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
@@ -86,6 +86,20 @@ struct HvfSuspendMenuItem: View {
     }
 }
 
+/// Shown with a refused resume: trying again fails the same way, and discarding was only in the library's menus.
+struct HvfDiscardSuspendedStateButton: View {
+    @ObservedObject var session: HvfEngineSession
+    let library: LibraryModel
+    let config: VMConfig
+
+    var body: some View {
+        if session.startRefusal != nil, library.canDiscardSuspendedState(config) {
+            Button("Discard Suspended State…") { library.confirmDiscardSuspendedState(config) }
+                .accessibilityIdentifier("bridgevm.runtime.discard-suspended")
+        }
+    }
+}
+
 extension LibraryModel {
     func canDiscardSuspendedState(_ config: VMConfig) -> Bool {
         config.engineKind == .hvfEngine && HvfSuspend.isSuspended(bundlePath: config.bundlePath) && busyReason(slug: config.slug) == nil
@@ -96,7 +110,10 @@ extension LibraryModel {
         if let refusal = libraryActionRefusal(for: config) { return refusal }
         do { try FileManager.default.removeItem(at: HvfSuspend.stateURL(bundlePath: config.bundlePath)) }
         catch { return "Couldn’t remove the suspended state. Check access to the VM’s folder, then try again." }
-        hvfRuntimeSessions.existingRecord(slug: config.slug)?.session.startRefusal = nil
+        if let session = hvfRuntimeDetailSession(for: config) {
+            session.startRefusal = nil
+            HvfDisplayDriverFlag.saveIfStopped(session)
+        }
         objectWillChange.send()
         return nil
     }

@@ -69,8 +69,13 @@ import AppKit
 
 extension HvfScrollAccumulator.Delta {
     init(_ event: NSEvent) {
-        self.init(x: Double(event.scrollingDeltaX), y: Double(event.scrollingDeltaY),
-                  precise: event.hasPreciseScrollingDeltas,
+        let precise = event.hasPreciseScrollingDeltas
+        // macOS slows a wheel turned one click at a time to 0.1 line a click; Windows expects a notch for each.
+        func lines(_ delta: CGFloat) -> Double {
+            precise || delta == 0 || abs(delta) >= 1 ? Double(delta) : delta < 0 ? -1 : 1
+        }
+        self.init(x: lines(event.scrollingDeltaX), y: lines(event.scrollingDeltaY),
+                  precise: precise,
                   beginsGesture: !event.phase.isDisjoint(with: [.began, .mayBegin]))
     }
 }

@@ -159,10 +159,10 @@ class HostMediaReadersContract(unittest.TestCase):
 
     def test_records_are_what_the_probe_prints(self):
         lines = [line.strip() for line in (PROBE / "final_report.rs").read_text(encoding="utf-8").splitlines()]
-        stop = lines.index('println!("stop: {}", $stop_reason);')
+        stop = lines.index('println!("stop: {stop_reason}");')
         self.assertEqual(lines[stop - 1], 'println!("=== EDK2 boot probe (with Apple hv_gic) ===");')
         self.assertEqual(lines[stop + 1], 'for record in &host_media { println!("{record}"); }')
-        persisted = lines.index("let host_media = persist_stop_media($platform, &$media, &mut $media_lease);")
+        persisted = lines.index("let host_media = persist_stop_media(platform, media, media_lease);")
         self.assertLess(persisted, stop)
         source = (PROBE / "stop_media.rs").read_text(encoding="utf-8")
         self.assertIn('pub(crate) const HOST_MEDIA_RECORD: &str = "host media: ";', source)

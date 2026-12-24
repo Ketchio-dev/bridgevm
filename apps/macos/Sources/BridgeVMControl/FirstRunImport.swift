@@ -16,6 +16,9 @@ enum FirstRunImport {
         var vtpmRecoveryCodePath: String? = nil
         var memMiB: Int
         var cpuCount: Int
+        var linux = false
+        /// The new disk's size, when `diskPath` is a Linux installer ISO.
+        var diskGiB = 64
     }
 
     enum ValidationError: LocalizedError, Equatable, CustomStringConvertible {
@@ -65,7 +68,10 @@ enum FirstRunImport {
             return .badResources(memMiB: inputs.memMiB, cpuCount: inputs.cpuCount)
         }
         if let sentence = VMLibrary.windowsHVFImportError(targetDiskPath: inputs.diskPath, varsPath: inputs.varsPath) {
-            return .media(sentence)
+            // An installer ISO is fine here: it gets an empty disk to install Linux on.
+            if !(inputs.linux && sentence == VMLibrary.installerISORefusal) {
+                return .media(HvfLinuxGuest.text(sentence, linux: inputs.linux))
+            }
         }
         if let error = FirstRunImportVTPMValidation.validate(inputs, fileManager: fileManager) { return error }
         return nil
@@ -113,6 +119,7 @@ final class FirstRunImportPreparation {
     }
 
     func assignNewShare(in libraryRoot: URL) {
+        if config.isLinux { return }
         config.enableNewWindowsShare(otherRegistrations: VMLibrary.scan(rootURL: libraryRoot).configs)
     }
 
@@ -140,9 +147,15 @@ extension FirstRunImport {
             at: layout.varsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fileManager.createDirectory(at: layout.vtpmURL, withIntermediateDirectories: true)
 
-        try HvfMediaImport.copy(disk: inputs.diskPath, vars: inputs.varsPath,
-            toDisk: layout.diskURL, toVars: layout.varsURL, helper: snapshotHelper, fileManager: fileManager,
-            converting: converting)
+        let installs = inputs.linux && VMLibrary.isInstallerISO(inputs.diskPath)
+        if installs {
+            try HvfLinuxGuest.writeEmptyDisk(to: layout.diskURL, gib: inputs.diskGiB)
+            try HvfLinuxGuest.writeEmptyVars(to: layout.varsURL)
+        } else {
+            try HvfMediaImport.copy(disk: inputs.diskPath, vars: inputs.varsPath,
+                toDisk: layout.diskURL, toVars: layout.varsURL, helper: snapshotHelper, fileManager: fileManager,
+                linux: inputs.linux, converting: converting)
+        }
         let keyCustody = try FirstRunImportVTPMRecovery.materialize(inputs, destinationStableVMID: destination.slug,
             destination: layout.vtpmURL, fileManager: fileManager)
 
@@ -162,6 +175,8 @@ extension FirstRunImport {
             displayWidth: 1280,
             displayHeight: 720
         )
+        if inputs.linux { config.bootMode = HvfLinuxGuest.bootMode }
+        if installs { config.isoPath = URL(fileURLWithPath: inputs.diskPath).standardizedFileURL.path }
         config.diskPath = layout.diskURL.path
         config.memMiB = inputs.memMiB
         config.cpuCount = inputs.cpuCount

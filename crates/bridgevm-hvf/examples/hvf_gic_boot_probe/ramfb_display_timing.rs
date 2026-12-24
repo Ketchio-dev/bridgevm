@@ -7,7 +7,7 @@
 //! precede, so the thread does not print this record: a running exporter
 //! leaves it with the platform (`set_teardown_host_records`), which prints it
 //! once as it drops, after the HDA controller's records, in the post-footer
-//! host tail that scripts/live-gates/hvf_host_display.py admits. The counts
+//! host tail that scripts/live-gates/hvf_host_tail.py admits. The counts
 //! use only the instants the loop already reads; they change nothing the
 //! exporter publishes or when, and the guest cannot observe them.
 

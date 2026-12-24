@@ -31,14 +31,17 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         func orderFront() {}
         func windowsAnswered() { answers += 1 }
         func activate() -> Bool { activations += 1; return becomesKey }
-        func close() { closed = true }
+        var onClose: () -> Void = {}
+        func close() { closed = true; onClose() }
     }
 
     private final class FakeFactory: HvfAppWindowFactory {
         var made: [FakeWindow] = []
+        var opensInactive = false // BridgeVM is not the active app
         func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
                         act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
             let fake = FakeWindow(window: window, frame: frame, crop: crop, owner: owner as? FakeWindow, act: act)
+            fake.becomesKey = !opensInactive
             made.append(fake)
             return fake
         }
@@ -631,6 +634,143 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual([mail.activations, word.activations], [1, 1])
         XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "following Windows sends no WINFOCUS back")
         rig.controller.leave()
+    }
+
+    /// An app's splash screen closes as its main window opens, over Mail. AppKit makes another window key as the key one
+    /// closes; told to Windows as a click there, that took the keys from the new main window and put it behind Mail.
+    func testAKeyWindowClosingMovesNoFocusInWindows() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let mailRow = ("42", 0, 0, 640, 480, "Mail")
+        try rig.answer([("43", 50, 50, 300, 200, "Splash"), mailRow], foreground: "43")
+        let mail = try XCTUnwrap(rig.factory.window("42")), splash = try XCTUnwrap(rig.factory.window("43"))
+        splash.onClose = { mail.act(.becameKey) } // as AppKit does, before close returns
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("44", 20, 20, 800, 600, "Word"), mailRow], foreground: "44")
+        XCTAssertTrue(splash.closed)
+        XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "\(rig.agent)")
+        XCTAssertEqual(rig.factory.window("44")?.activations, 1)
+        mail.act(.becameKey) // the user's click
+        XCTAssertEqual(rig.agent.last, "WINFOCUS 42")
+        rig.controller.leave()
+    }
+
+    /// The user starts Word and goes to Safari while it loads. Word opens in front in Windows; back in BridgeVM, AppKit
+    /// makes Mail, the last key window, key again. That told Windows to put Mail in front of the new Word window.
+    func testAnAppOpenedWhileAwayIsInFrontOnReturn() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        let mailRow = ("42", 0, 0, 640, 480, "Mail"), wordRow = ("43", 50, 50, 640, 480, "Word")
+        let noteRow = ("44", 90, 90, 640, 480, "Notes")
+        try rig.answer([mailRow, noteRow], foreground: "42")
+        let mail = try XCTUnwrap(rig.factory.window("42")), notes = try XCTUnwrap(rig.factory.window("44"))
+        func comeBack(to picked: FakeWindow) {
+            picked.act(.becameKey)
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        func openWordWhileAway() throws -> FakeWindow {
+            rig.factory.opensInactive = true // Safari is in front
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer([wordRow, mailRow, noteRow], foreground: "43")
+            rig.factory.opensInactive = false
+            let word = try XCTUnwrap(rig.factory.window("43"))
+            word.becomesKey = true
+            return word
+        }
+        let word = try openWordWhileAway()
+        let before = word.activations
+        comeBack(to: mail)
+        XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "\(rig.agent)")
+        XCTAssertEqual(word.activations, before + 1)
+        mail.act(.becameKey) // later, the user's choice
+        XCTAssertEqual(rig.agent.last, "WINFOCUS 42")
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([mailRow, noteRow], foreground: "42")
+        _ = try openWordWhileAway()
+        comeBack(to: notes) // not the one key before: the user picked it
+        XCTAssertEqual(rig.agent.last, "WINFOCUS 44")
+    }
+
+    /// The Windows desktop is one Mac display's: a window taken to another one comes back, and the panel says why and
+    /// moves App Windows there when asked.
+    func testAWindowTakenToAnotherDisplayOffersToMoveAppWindowsThere() throws {
+        _ = NSApplication.shared
+        let wasActive = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { true }
+        defer { HvfAppWindowsNoticePanel.appIsActive = wasActive }
+        let rig = try Rig(); defer { rig.clean() }
+        let beside = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        var used = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        rig.controller.screenDesktop = { HvfAppWindowsDesktop(visibleFrame: used, backingScale: 1, retina: nil) }
+        rig.controller.otherDisplay = { point in
+            guard beside.contains(point), used != beside else { return nil }
+            return { used = beside }
+        }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 100, 640, 480, "Notepad")])
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        settle { rig.controller.notices != nil }
+        let notices = try XCTUnwrap(rig.controller.notices), notepad = try XCTUnwrap(rig.factory.window("42"))
+
+        notepad.act(.dragged(CGPoint(x: 700, y: 400)))
+        XCTAssertNil(notices.offer.move, "on the same display")
+        notepad.act(.moved(CGRect(x: 1800, y: 300, width: 640, height: 480)))
+        XCTAssertEqual(rig.agent.last, "WINBOUNDS 42 800 95 640 480", "back on this display")
+        settle { notices.panel.isVisible }
+        XCTAssertTrue(notices.panel.isVisible)
+        try XCTUnwrap(notices.offer.move)()
+        XCTAssertEqual(rig.controller.desktop.visibleFrame, beside)
+        XCTAssertEqual(rig.input.last, "RESIZE 1920x1055")
+        XCTAssertEqual(notepad.frame.minX, 1540, "drawn there at once")
+        settle { !notices.panel.isVisible }
+        XCTAssertFalse(notices.panel.isVisible)
+    }
+
+    /// A title-bar drag tells where it ended (maybe on another display); a click that moved nothing does not.
+    func testADragThatMovedTheWindowTellsWhereItEnded() throws {
+        _ = NSApplication.shared
+        let shown = CGRect(x: 100, y: 100, width: 640, height: 480), moved = shown.offsetBy(dx: 200, dy: 0)
+        let guest = HvfAppWindow(id: "42", guestFrame: shown, title: "Dragged")
+        var actions: [HvfAppWindowAction] = []
+        let mac = HvfAppMacNSWindow(session: nil, window: guest, frame: shown, crop: shown, parent: nil) { actions.append($0) }
+        defer { mac.close() }
+        let window = try XCTUnwrap(NSApp.windows.last { $0.title == "Dragged" && $0.delegate === mac })
+        func send(_ type: NSEvent.EventType, _ point: NSPoint) throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        func drags() -> [HvfAppWindowAction] { actions.filter { if case .dragged = $0 { true } else { false } } }
+        try send(.leftMouseDown, NSPoint(x: 50, y: 470))
+        try send(.leftMouseUp, NSPoint(x: 50, y: 470))
+        XCTAssertEqual(drags(), [])
+        try send(.leftMouseDown, NSPoint(x: 50, y: 470))
+        mac.update(guest, frame: moved, crop: moved) // Windows followed the drag
+        try send(.leftMouseUp, NSPoint(x: 1500, y: 470))
+        XCTAssertEqual(drags(), [.dragged(CGPoint(x: 1800, y: 570))])
+    }
+
+    /// A window minimized before App Windows opened has no picture yet: its Dock tile showed a corner of the desktop.
+    func testAWindowFirstListedMinimizedHasNoDesktopPictureInTheDock() throws {
+        _ = NSApplication.shared
+        let guest = HvfAppWindow(id: "42", guestFrame: CGRect(x: -32000, y: -32000, width: 160, height: 28),
+                                 title: "Mail", minimized: true)
+        let mac = HvfAppMacNSWindow(session: nil, window: guest, frame: guest.guestFrame, crop: guest.guestFrame,
+                                    parent: nil) { _ in }
+        defer { mac.close() }
+        let window = try XCTUnwrap(NSApp.windows.last { $0.title == "Mail" && $0.delegate === mac })
+        XCTAssertNotNil(window.miniwindowImage)
+        let shown = CGRect(x: 0, y: 0, width: 640, height: 480)
+        mac.update(HvfAppWindow(id: "42", guestFrame: shown, title: "Mail"), frame: shown, crop: shown)
+        XCTAssertNil(window.miniwindowImage, "its own picture once it shows")
     }
 
     /// Typed text joins the unsent typed text before it (HvfOrderedInputQueue.Event.absorbing), but never across a
@@ -1351,6 +1491,25 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertFalse(notepad.closed || word.closed)
         XCTAssertEqual(start.activations, 0)
         XCTAssertEqual(rig.factory.made.count, 3)
+        rig.controller.leave()
+    }
+
+    /// The user clicks another Mac app while Start is open: Windows closes Start, as its front app window gets the
+    /// focus. A system dialog that has the keys (listed the same way) and an app window in front are left alone.
+    func testStartClosesWhenAnotherMacAppIsUsed() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let rows = [("90", 400, 150, 640, 720, "Start"), ("42", 0, 0, 640, 480, "Mail")]
+        func leaveBridgeVM(exe: String) throws -> [String] {
+            let sent = rig.agent.count + 1 // the list
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer(rows, foreground: "90", tokens: ["90": "exe=\(Data(exe.utf8).base64EncodedString()) pop=1"])
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            return Array(rig.agent.dropFirst(sent))
+        }
+        try rig.answer([rows[1]], foreground: "42")
+        XCTAssertEqual(try leaveBridgeVM(exe: "PickerHost.exe"), [])
+        XCTAssertEqual(try leaveBridgeVM(exe: "StartMenuExperienceHost.exe"), ["WINFOCUS 42"])
         rig.controller.leave()
     }
 

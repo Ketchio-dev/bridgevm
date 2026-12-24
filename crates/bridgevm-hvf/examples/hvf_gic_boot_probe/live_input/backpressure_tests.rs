@@ -1,9 +1,8 @@
 use super::{InputControlFile, LiveInputCommand, LiveInputController, MAX_PENDING_COMMANDS};
-use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::sync::atomic::{AtomicU64, Ordering};
 struct Fixture {
     input: LiveInputController,
@@ -17,16 +16,7 @@ impl Fixture {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
         file.write_all(contents.as_bytes()).unwrap();
         Self {
-            input: LiveInputController {
-                source: Some(InputControlFile::from_path(path.clone())),
-                offset: 0,
-                lines: Default::default(),
-                host_scanned_to: 0,
-                order: Default::default(),
-                pending: VecDeque::new(),
-                accepted_pointer_moves: 0,
-                next_poll: Instant::now(),
-            },
+            input: LiveInputController::new(Some(InputControlFile::from_path(path.clone()))),
             path,
         }
     }

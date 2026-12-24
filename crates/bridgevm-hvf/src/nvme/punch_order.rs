@@ -7,8 +7,8 @@
 //! that: no ticket, atomic or allocation. Otherwise a WRITE whose bytes
 //! overlap the ranges of a listed, unfinished punch of its namespace waits
 //! for it: on its worker, without the lock, or inline under the lock when it
-//! cannot be deferred. A punch never waits for anything, so nothing
-//! deadlocks.
+//! cannot be deferred. A punch never waits for anything, and a WRITE only for
+//! punches fetched before it, so nothing deadlocks.
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 

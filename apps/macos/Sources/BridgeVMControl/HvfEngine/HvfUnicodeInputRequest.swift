@@ -4,7 +4,7 @@ import Foundation
 struct HvfUnicodeInputRequest {
     /// `notInserted`: the agent's SendInput inserted none of the request's events, as on a Windows secure
     /// desktop (lock or sign-in screen, UAC prompt); unlike any other failure nothing of it reached Windows.
-    enum Failure: Equatable { case expired, restarted, guestRejected, invalidReceipt, notInserted }
+    enum Failure: Equatable { case expired, guestRejected, invalidReceipt, notInserted }
     enum Outcome: Equatable { case inserted, unsupported, failed(Failure) }
     private enum Phase { case header, marker, end, unsupported, rejected, finished }
 
@@ -41,11 +41,6 @@ struct HvfUnicodeInputRequest {
         guard phase != .finished else { return nil }
         guard now < deadline else { return finish(.failed(.expired)) }
         let lines = lines.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
-        // Inspect the entire batch before accepting an earlier completion in it.
-        if lines.contains(where: {
-            $0.hasPrefix("BVAGENT READY") || $0.hasPrefix("BVAGENT re-READY") ||
-            $0.hasPrefix("BVAGENT SERVICE start") || HvfGuestResetRecord.matches($0)
-        }) { return finish(.failed(.restarted)) }
         for line in lines {
             let body = HvfGuestLine.text(line) // the receipts; the envelope's lines are host records
             if let accepted = envelope.header(line) {

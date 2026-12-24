@@ -53,16 +53,13 @@ pub(super) fn handle_window_reply(line: &str, command: &str) -> Option<ReplyProg
             }
             return Some(ReplyProgress::Incomplete);
         }
-        if line == "ERR WINLIST" || line.starts_with("ERR WINLIST ") {
+        if answers(line, "ERR WINLIST") {
             println!("BVAGENT {command} -> {line}");
             return Some(ReplyProgress::Complete);
         }
         return Some(ReplyProgress::Ignored);
     }
-    if line == format!("OK {verb}")
-        || line == format!("ERR {verb}")
-        || line.starts_with(&format!("ERR {verb} "))
-    {
+    if line == format!("OK {verb}") || answers(line, &format!("ERR {verb}")) {
         println!("BVAGENT {command} -> {line}");
         Some(ReplyProgress::Complete)
     } else {
@@ -112,8 +109,7 @@ impl AgentConsoleHarness {
             (self.win_watch, WATCH_ON),
             (self.shell_bar_hidden, SHELL_BAR_HIDE),
         ] {
-            let queued = |req: &ServiceReq| matches!(req, ServiceReq::Ctl(c) if c == command);
-            if on && !self.queue.iter().any(queued) {
+            if on && !self.ctl_queued(command) {
                 self.queue.push_back(ServiceReq::Ctl(command.to_owned()));
             }
         }

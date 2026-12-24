@@ -34,23 +34,16 @@ struct HvfSessionInputRouter {
     private var held: [HvfOrderedInputQueue.Event] = [], heldOut: [HvfOrderedInputQueue.Event] = []
     var state: HvfNegotiatedInputStream.State { failed ? .failed : stream.state }
     var count: Int { stream.count + held.count }
+    /// Whether the agent takes this extension now. The VMM's HID path has none of them, and on a secure desktop
+    /// (`fallback`) the agent sees only the user desktop.
+    func takes(_ marker: HvfInputCapability) -> Bool { eligible && !fallback && stream.takes(marker) }
     /// Whether a generic chord (HvfModifierChord) can reach the guest now: on the legacy route the VMM
     /// shipped with this app builds it; on the ordered route only an agent with the marker does.
-    var modifierChords: Bool { !eligible || fallback || stream.modifierChords }
-    /// Whether a scroll goes as raw units (`scrollunits:`) rather than `scroll:` notches.
-    var scrollUnits: Bool { eligible && !fallback && stream.scrollUnits }
-    /// Whether a pointer action may carry held modifiers (`:<wcas>`) and whether the middle button reaches the
-    /// guest: only an agent with the markers takes them; the VMM's HID path drops modifiers and has no middle button.
-    var pointerModifiers: Bool { eligible && !fallback && stream.pointerModifiers }
-    var middleButton: Bool { eligible && !fallback && stream.middleButton }
-    var xButtons: Bool { eligible && !fallback && stream.xButtons }
-    /// Whether the agent answers `CARET` (the INPUTCAPS marker); the VMM's HID path cannot, and on a secure
-    /// desktop (fallback) the agent sees only the user desktop's caret.
-    var caret: Bool { eligible && !fallback && stream.caret }
-    /// Whether a key can be held from its press to its release now: on the legacy route the VMM shipped with this app
-    /// holds it; on the ordered route only an agent with the HOLD marker. Never behind a Ctrl+Alt+Delete: input there
-    /// reaches input.ctl later, after its release could have gone.
-    var keyHold: Bool { held.isEmpty && (!failed || fallback) && (!eligible || fallback || stream.keyHold) }
+    var modifierChords: Bool { onHID || stream.takes(.modifierChords) }
+    /// Whether a key can be held from its press to its release now, likewise. Never behind a Ctrl+Alt+Delete: input
+    /// there reaches input.ctl later, after its release could have gone.
+    var keyHold: Bool { held.isEmpty && (!failed || fallback) && (onHID || stream.takes(.keyHold)) }
+    private var onHID: Bool { !eligible || fallback || !stream.usesAgent }
     /// The keys input.ctl holds down (HvfLegacyInputActivity): their release goes there too.
     var legacyHeldKeys: [String] { legacy.keys }
 

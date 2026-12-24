@@ -48,14 +48,3 @@ final class HvfAudioNotice: ObservableObject {
         return nil
     }
 }
-
-struct HvfAudioNoticeView: View {
-    @ObservedObject var notice: HvfAudioNotice
-
-    var body: some View {
-        if let text = notice.text {
-            Label(text, systemImage: "speaker.slash").font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("bridgevm.runtime.audio.notice")
-        }
-    }
-}

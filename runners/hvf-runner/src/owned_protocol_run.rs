@@ -88,17 +88,7 @@ pub(super) fn run(
                 // execute cannot return with an unreaped child. Both leases remain through it.
                 drop(prepared);
                 match result {
-                    Ok(run) => {
-                        let budget = run.cycles.len() == args.supervise_max_cycles as usize;
-                        let facts = ledger.borrow();
-                        let last = facts.helper.last.as_ref().and_then(|child| child.status);
-                        // 42: the helper's exit code for a Windows restart.
-                        cause = if budget && matches!(last, None | Some(42)) {
-                            "cycleBudget"
-                        } else {
-                            "normalExit"
-                        };
-                    }
+                    Ok(_) => cause = "normalExit",
                     Err(error) => {
                         eprintln!("runtime failed: {error}");
                         cause = "runtimeFailed";

@@ -12,7 +12,7 @@ protocol ControlPowerAsserting {
 @MainActor
 final class ControlSystemPowerAssertion: ControlPowerAsserting {
     // pmset renders a non-ASCII assertion name as empty; this is a diagnostic, not UI text.
-    static let diagnosticName = "BridgeVM: Windows is running"
+    static let diagnosticName = "BridgeVM: a VM is running"
     private var assertion: IOPMAssertionID?
     func acquire() -> Bool {
         var id: IOPMAssertionID = 0
@@ -65,16 +65,16 @@ final class ControlAppPower: ObservableObject {
               totalMiB > CreateVMMemoryOptions.ceilingMiB(hostBytes: hostBytes) else { return nil }
         guard runningMemoryMiB.count > 1 else {
             return "This VM uses \((totalMiB + 512) / 1024) GB of memory, more than this Mac can spare, "
-                + "so Windows and your Mac may slow down. Give it less memory in Settings."
+                + "so the VM and your Mac may slow down. Give it less memory in Settings."
         }
         return "Your running VMs use \((totalMiB + 512) / 1024) GB of memory together, more than this Mac can spare, "
-            + "so Windows and your Mac may slow down. Shut one down, or give the VMs less memory in Settings."
+            + "so the VMs and your Mac may slow down. Shut one down, or give the VMs less memory in Settings."
     }
-    /// Each running VM and Windows install shows it (HvfKeepAwakeNoticeView) while the Mac can't be
+    /// Each running VM and Windows install shows it (HvfKeepAwakeNotice) while the Mac can't be
     /// kept awake; it goes away once it can, the setting is off or that task ends.
     func keepAwakeNotice(for runtime: UUID) -> String? {
         guard keepAwakeFailed.contains(runtime) else { return nil }
-        return "BridgeVM couldn’t keep your Mac awake, so check its sleep settings before leaving Windows running unattended."
+        return "BridgeVM couldn’t keep your Mac awake, so check its sleep settings before leaving the VM running unattended."
     }
     func setEnabled(_ value: Bool, defaults: UserDefaults = .standard) {
         defaults.set(value, forKey: Self.preferenceKey)

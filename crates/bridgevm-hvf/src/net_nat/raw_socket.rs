@@ -36,8 +36,11 @@ fn ipv4_socket(kind: libc::c_int, protocol: libc::c_int) -> io::Result<OwnedFd> 
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: the new descriptor is transferred exactly once.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    // SAFETY: the new descriptor is transferred exactly once; F_SETFD takes an integer.
+    unsafe {
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        Ok(OwnedFd::from_raw_fd(fd))
+    }
 }
 
 /// An unprivileged ICMP socket. It is a datagram socket, which is all that

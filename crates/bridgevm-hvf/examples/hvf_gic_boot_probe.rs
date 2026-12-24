@@ -36,6 +36,7 @@
 //! The Mac's battery reaches Windows on its own when the Mac has one (host_power.rs). Test override:
 //!   BRIDGEVM_HVF_FAKE_BATTERY=80,0,0 ...                 # percent,charging,ac; or /path/to/file holding it, re-read every 5 s
 
+use std::os::raw::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -43,7 +44,6 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use std::{collections::BTreeMap, os::raw::c_void};
 use std::{process::ExitCode, ptr::null_mut};
 
 use bridgevm_hvf::dtb::VirtFdtConfig;
@@ -88,7 +88,7 @@ probe_modules!(
     "hvf_gic_boot_probe/vblank_wake.rs" => vblank_wake,
     "hvf_gic_boot_probe/kd_serial_bridge.rs" => kd_serial_bridge,
     "hvf_gic_boot_probe/xhci_hid_input.rs" => xhci_hid_input,
-    "hvf_gic_boot_probe/boot_telemetry.rs" => boot_telemetry,
+    "hvf_gic_boot_probe/serial_scan.rs" => serial_scan,
     "hvf_gic_boot_probe/exception_trace.rs" => exception_trace,
     "hvf_gic_boot_probe/guest_memory.rs" => guest_memory,
     "hvf_gic_boot_probe/guest_ram_backing.rs" => guest_ram_backing,
@@ -107,13 +107,13 @@ probe_modules!(
     "hvf_gic_boot_probe/trng_dispatch.rs" => trng_dispatch,
     "hvf_gic_boot_probe/vcpu_coordination.rs" => vcpu_coordination,
     "hvf_gic_boot_probe/vcpu_debug.rs" => vcpu_debug,
+    "hvf_gic_boot_probe/vcpu_exit.rs" => vcpu_exit,
     "hvf_gic_boot_probe/boot_media_setup.rs" => boot_media_setup,
     "hvf_gic_boot_probe/hda_capture_setup.rs" => hda_capture_setup,
     "hvf_gic_boot_probe/ramfb_dirty_watch.rs" => ramfb_dirty_watch,
     "hvf_gic_boot_probe/final_report.rs" => final_report,
     "hvf_gic_boot_probe/hvf_setup.rs" => hvf_setup,
     "hvf_gic_boot_probe/pause_gate.rs" => pause_gate,
-    "hvf_gic_boot_probe/boot_clocks.rs" => boot_clocks,
     "hvf_gic_boot_probe/probe_config.rs" => probe_config,
     "hvf_gic_boot_probe/probe_runtime.rs" => probe_runtime,
     "hvf_gic_boot_probe/probe_setup.rs" => probe_setup,
@@ -135,7 +135,6 @@ use ramfb_sample_loop::RamfbSampleLoop;
 use live_input::LiveInputController;
 use xhci_hid_input::{ScriptedInput, SetupInputHostWake};
 
-pub(crate) use boot_telemetry::*;
 pub(crate) use exception_trace::*;
 pub(crate) use guest_memory::*;
 pub(crate) use host_support::*;
@@ -145,10 +144,12 @@ pub(crate) use probe_env::*;
 pub(crate) use psci_adapter::*;
 pub(crate) use reboot_watchdog::*;
 pub(crate) use secondary_vcpu::*;
+pub(crate) use serial_scan::*;
 pub(crate) use stop_media::*;
 pub(crate) use storage_reporting::*;
 pub(crate) use vcpu_coordination::*;
 pub(crate) use vcpu_debug::*;
+pub(crate) use vcpu_exit::*;
 #[path = "hvf_gic_boot_probe/cancel_stop.rs"]
 mod cancel_stop;
 pub(crate) use cancel_stop::cancel_stop_reason;
@@ -167,14 +168,10 @@ mod platform_lock_holds;
 use platform_lock_holds::lock_platform;
 use platform_lock_holds::HoldSite;
 
-fn probe_exit_code(
-    fatal_vcpu_run_error: bool,
-    fatal_reset_error: bool,
-    exit_for_recreate: bool,
-) -> ExitCode {
-    if fatal_vcpu_run_error || fatal_reset_error {
+fn probe_exit_code(failed: bool, recreate: bool) -> ExitCode {
+    if failed {
         ExitCode::FAILURE
-    } else if exit_for_recreate {
+    } else if recreate {
         // The supervisor contract: 42 = the guest requested SYSTEM_RESET
         // and this process ended cleanly for recreation, storage synced.
         ExitCode::from(RESET_EXIT_CODE)

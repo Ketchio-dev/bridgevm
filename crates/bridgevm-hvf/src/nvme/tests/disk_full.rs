@@ -228,24 +228,24 @@ fn a_write_that_fails_during_the_pause_joins_the_retry() {
     let _ = fs::remove_file(path);
 }
 
-/// Other host errors complete as before: a WRITE with Invalid Field, a sync
-/// with Internal Device Error; nothing is held.
+/// Other host errors complete at once: a WRITE with Write Fault, a sync with
+/// Internal Device Error; nothing is held.
 #[test]
-fn other_host_errors_complete_as_before() {
+fn other_host_errors_reach_the_guest_as_device_errors() {
     for (name, live, op, sqe, status) in [
         (
             "disk-eio-write",
             false,
             Op::Write,
             write(0x71, 1, 0),
-            SC_INVALID_FIELD,
+            SC_WRITE_FAULT,
         ),
         (
             "disk-eio-unlocked",
             true,
             Op::Write,
             write(0x71, 1, 0),
-            SC_INVALID_FIELD,
+            SC_WRITE_FAULT,
         ),
         (
             "disk-eio-flush",

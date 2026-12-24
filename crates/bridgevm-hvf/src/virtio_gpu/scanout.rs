@@ -1,14 +1,14 @@
 //! Scanout binding and flush: SET_SCANOUT, blob scanout, RESOURCE_FLUSH, framebuffer publish.
 
-use super::compositor_2d::composite_resource_to_scanout;
 use super::fb_sink_write::clip_to_frame;
+use super::unlocked_copy::{CopyWork, FlushSource};
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_GUEST;
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_HOST3D;
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::Duration;
 
 mod resize;
 
@@ -30,6 +30,8 @@ pub(crate) struct BlobScanout {
     pub(crate) stride: u32,
     pub(crate) offset: u32,
     pub(crate) mapping: Option<BlobScanoutMapping>,
+    /// Flushed since it was bound, so it is what the display shows.
+    pub(crate) flushed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,23 +67,30 @@ fn publishes_direct(blob: &BlobScanout, width: u32, height: u32) -> bool {
     blob.mapping.is_some() && blob.width >= width && blob.height >= height
 }
 
+/// The mapping of `blob`, which SET_SCANOUT_BLOB checked holds the whole frame.
+fn host_blob_pixels(blob: &BlobScanout) -> Option<&[u8]> {
+    // SAFETY: the mapping stays valid while it is in `scanout_mappings`; a
+    // device reset waits for an unlocked copy's read (unlocked_copy.rs).
+    blob.mapping
+        .map(|mapping| unsafe { std::slice::from_raw_parts(mapping.ptr, mapping.len) })
+}
+
 /// Copy `rect` (within `width` x `frame height`) of the mapped `blob` into an
 /// XRGB8888 `frame` that is `width` pixels wide.
 fn copy_host_blob_rect(blob: &BlobScanout, frame: &mut [u8], width: u32, rect: Rect) {
-    let Some(mapping) = blob.mapping else {
+    let Some(pixels) = host_blob_pixels(blob) else {
         return;
     };
-    // SAFETY: the mapping stays valid while it is in `scanout_mappings`; a
-    // device reset waits for an unlocked copy's read (unlocked_copy.rs).
-    let pixels = unsafe { std::slice::from_raw_parts(mapping.ptr, mapping.len) };
     let x_end = rect.x.saturating_add(rect.width).min(blob.width);
     let y_end = rect.y.saturating_add(rect.height).min(blob.height);
     composite_host_blob_to_scanout(pixels, frame, width, blob, rect, x_end, y_end);
 }
 
 /// Publish `changed` of the mapped `blob`, which covers the `width` x
-/// `height` display, into the display file. Returns what was written: the
-/// file can need the whole frame (its newest frame is another writer's).
+/// `height` display, into the display file. Windows flushes the whole screen
+/// whatever it drew, so only the rows that differ are written. Returns what was
+/// written: the file can need the whole frame (its newest frame is another
+/// writer's).
 pub(crate) fn write_blob_flush(
     sink: &mut FbSink,
     blob: &BlobScanout,
@@ -90,7 +99,15 @@ pub(crate) fn write_blob_flush(
     changed: Rect,
 ) -> Rect {
     let fill = |frame: &mut [u8], region| copy_host_blob_rect(blob, frame, width, region);
-    sink.write_damage_with(width, height, width * 4, DRM_FORMAT_XRGB8888, changed, fill)
+    let shows = |frame_row: &[u8], y| {
+        let at = blob.offset as usize + y as usize * blob.stride as usize;
+        host_blob_pixels(blob).is_some_and(|pixels| {
+            row_shows(&pixels[at..at + frame_row.len()], frame_row, blob.format)
+        })
+    };
+    let stride = width * 4;
+    let fourcc = DRM_FORMAT_XRGB8888;
+    sink.write_damage_with(width, height, stride, fourcc, changed, shows, fill)
         .unwrap_or(changed)
 }
 
@@ -257,7 +274,14 @@ impl VirtioGpu {
             stride,
             offset,
             mapping,
+            flushed: false,
         };
+        // The guest says what changed since the frame it showed before. Only a
+        // flip from such a frame in the same layout has one; else show it all.
+        let layout = |blob: &BlobScanout| (blob.width, blob.height, blob.format);
+        if !previous.is_some_and(|old| old.flushed && layout(&old) == layout(&blob)) {
+            self.invalidate_fb_damage_base();
+        }
         // `scanout` still lags the previous blob. A resize cleared it; a new
         // blob that covers the display stands in for the old one's pixels;
         // otherwise catch up from the old blob before it is replaced.
@@ -297,7 +321,7 @@ impl VirtioGpu {
     /// `scanout` catches up when something reads it. On the 3D device's queue
     /// thread the copy runs without the platform lock (unlocked_copy.rs).
     /// `false`: not such a blob.
-    fn publish_blob_flush(&mut self, rect: Rect) -> bool {
+    fn publish_blob_flush(&mut self, mem: &dyn GuestMemoryMut, rect: Rect) -> bool {
         let (width, height) = (self.width, self.height);
         let Some(blob) = self
             .blob_scanout
@@ -306,14 +330,13 @@ impl VirtioGpu {
             return false;
         };
         let changed = clip_to_frame(rect, width, height);
-        if self.queue_blob_flush(blob, changed) {
-            return true;
-        }
-        let written = match self.fb_sink.as_mut() {
-            Some(sink) => write_blob_flush(sink, &blob, width, height, changed),
-            None => changed,
+        let work = CopyWork::BlobFlush {
+            blob,
+            width,
+            height,
+            fb_sink: self.fb_sink.take(),
         };
-        self.lag_scanout(written);
+        self.start_copy(changed, work, mem);
         true
     }
 
@@ -338,20 +361,8 @@ impl VirtioGpu {
         });
         let resource_id = read_le_u32(request, 40).unwrap_or(0);
         if self.scanout_resource == Some(resource_id) {
-            if self.queue_flush(resource_id, rect) {
-                return Ok(());
-            }
-            if let Some(resource) = self.resources.get(&resource_id) {
-                if let Some(damage) = composite_resource_to_scanout(
-                    &mut self.scanout,
-                    self.width,
-                    self.height,
-                    resource,
-                    self.last_set_scanout_rect,
-                    rect,
-                ) {
-                    self.publish_scanout_fb_damage(damage);
-                }
+            if let Some(resource) = self.resources.remove(&resource_id) {
+                self.start_flush(resource_id, FlushSource::Resource(resource), rect, mem);
                 return Ok(());
             } else if self.three_d.is_3d_resource(resource_id) {
                 self.scanout_3d_flush_count = self.scanout_3d_flush_count.saturating_add(1);
@@ -372,52 +383,16 @@ impl VirtioGpu {
                         );
                     });
                 }
-                let local_readback = self
-                    .three_d
-                    .scanout_3d_info(resource_id)
-                    .zip(self.three_d.local_3d_backing(resource_id))
-                    .map(|(info, backing)| {
-                        let started = Instant::now();
-                        let view = self
-                            .last_set_scanout_rect
-                            .unwrap_or_else(|| full_rect(info.width, info.height));
-                        let damage = composite_local_3d_to_scanout(
-                            mem,
-                            backing,
-                            info,
-                            &mut self.scanout,
-                            self.width,
-                            self.height,
-                            view,
-                            rect,
-                            &mut self.blob_row_scratch,
-                        );
-                        (damage, started.elapsed())
-                    });
-                if let Some((damage, elapsed)) = local_readback {
-                    self.scanout_readback_attempt_count =
-                        self.scanout_readback_attempt_count.saturating_add(1);
-                    let duration_ns = elapsed.as_nanos().min(u128::from(u64::MAX)) as u64;
-                    self.scanout_readback_nanoseconds = self
-                        .scanout_readback_nanoseconds
-                        .saturating_add(duration_ns);
-                    if let Some(damage) = damage {
-                        self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
-                        let bytes = u64::from(damage.width)
-                            .saturating_mul(u64::from(damage.height))
-                            .saturating_mul(4);
-                        self.scanout_readback_bytes =
-                            self.scanout_readback_bytes.saturating_add(bytes);
-                        let count = self.scanout_readback_count;
-                        self.record_trace_fields("scanout_guest_backing", |fields| {
-                            let _ = write!(
-                                fields,
-                                ",\"resource_id\":{resource_id},\"width\":{},\"height\":{},\"bytes\":{bytes},\"duration_ns\":{duration_ns},\"count\":{count}",
-                                damage.width, damage.height
-                            );
-                        });
-                        self.publish_scanout_fb_damage(damage);
-                    }
+                let info = self.three_d.scanout_3d_info(resource_id);
+                let backing = self.three_d.local_3d_backing.get(&resource_id).cloned();
+                if let Some((info, backing)) = info.zip(backing) {
+                    let took = Duration::ZERO;
+                    let source = FlushSource::Guest {
+                        info,
+                        backing,
+                        took,
+                    };
+                    self.start_flush(resource_id, source, rect, mem);
                     return Ok(());
                 }
                 if self.scanout_3d_deferred {
@@ -451,20 +426,52 @@ impl VirtioGpu {
                     }
                 }
             }
-        } else if self
+        } else if let Some(blob) = self
             .blob_scanout
-            .as_ref()
-            .is_some_and(|scanout| scanout.resource_id == resource_id)
+            .as_mut()
+            .filter(|blob| blob.resource_id == resource_id)
         {
-            if !self.publish_blob_flush(rect) {
+            blob.flushed = true;
+            if !self.publish_blob_flush(mem, rect) {
                 self.sync_scanout_lag();
                 self.composite_blob_scanout(mem, rect);
                 self.publish_scanout_fb_damage(rect);
             }
             return Ok(());
+        } else {
+            // Not on screen: a flush after the guest flipped away. The bound
+            // buffer may not be drawn yet; its own flush publishes it.
+            return Ok(());
         }
         self.publish_scanout_fb();
         Ok(())
+    }
+
+    pub(super) fn record_guest_backing_flush(
+        &mut self,
+        resource_id: u32,
+        damage: Rect,
+        took: Duration,
+    ) {
+        let duration_ns = took.as_nanos().min(u128::from(u64::MAX)) as u64;
+        self.scanout_readback_attempt_count = self.scanout_readback_attempt_count.saturating_add(1);
+        self.scanout_readback_nanoseconds = self
+            .scanout_readback_nanoseconds
+            .saturating_add(duration_ns);
+        let (width, height) = (damage.width, damage.height);
+        if width == 0 {
+            return;
+        }
+        self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        self.scanout_readback_bytes = self.scanout_readback_bytes.saturating_add(bytes);
+        let count = self.scanout_readback_count;
+        self.record_trace_fields("scanout_guest_backing", |fields| {
+            let _ = write!(
+                fields,
+                ",\"resource_id\":{resource_id},\"width\":{width},\"height\":{height},\"bytes\":{bytes},\"duration_ns\":{duration_ns},\"count\":{count}"
+            );
+        });
     }
 
     pub(crate) fn composite_blob_scanout(&mut self, mem: &dyn GuestMemoryMut, rect: Rect) {
@@ -542,7 +549,7 @@ impl VirtioGpu {
     }
 }
 
-fn full_rect(width: u32, height: u32) -> Rect {
+pub(super) fn full_rect(width: u32, height: u32) -> Rect {
     Rect {
         x: 0,
         y: 0,

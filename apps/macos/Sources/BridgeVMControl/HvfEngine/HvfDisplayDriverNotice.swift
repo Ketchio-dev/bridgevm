@@ -45,7 +45,8 @@ extension HvfEngineSession {
             agentReady: HvfDisplayDriverInstall.agentReady(self),
             installed: config.libraryContext?.config.virtioDisplayDriverInstalled,
             experimental3D: config.virtioGpu3d, dismissed: displayDriverNoticeDismissed,
-            restartRequired: displayDriverRestartRequired)
+            restartRequired: displayDriverRestartRequired
+                || config.libraryContext?.config.waitingDisplayDriver?.displayDriver == true)
     }
 
     /// The latest known adapter status wins; recovery never resets this run's dismissal.

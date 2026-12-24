@@ -44,13 +44,12 @@ Devices:
   --swtpm-bin CMD            swtpm command (swtpm).
   --swtpm-key-stdin          Read the 32-byte state key from standard input.
 
-Guest agent and boot timing:
+Guest agent:
   --agent-service-control PATH  Run agent commands appended to PATH.
   --agent-service-command CMD   First command (whoami).
   --agent-clipboard-sync     Sync the clipboard.
   --agent-share-host DIR --agent-share-guest DIR   Shared folder.
   --agent-share-ms N (2000)  --agent-share-max-kb N (8192)
-  --boot-timer, --boot-timer-ramfb-ms N, --boot-timer-desktop-agent, --boot-timer-desktop-checksum64 N
 USAGE
 }
 
@@ -82,9 +81,6 @@ parse_args() {
       --nvme-buffered-io) OPTION_ENV+=(BRIDGEVM_NVME_BUFFERED_IO=1); continue ;;
       --swtpm-key-stdin) SWTPM_KEY_STDIN=1; continue ;;
       --agent-clipboard-sync) OPTION_ENV+=(BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC=1); continue ;;
-      --boot-timer) OPTION_ENV+=(BRIDGEVM_BOOT_TIMER=1); continue ;;
-      --boot-timer-desktop-agent)
-        OPTION_ENV+=(BRIDGEVM_BOOT_TIMER=1 BRIDGEVM_BOOT_TIMER_DESKTOP_AGENT=1 BRIDGEVM_VIRTIO_CONSOLE=1); continue ;;
       --no-guest-disk-harvest) continue ;; # Nothing mounts the guest disk any more; older callers still say so.
       -h|--help) usage; exit 0 ;;
     esac
@@ -118,8 +114,6 @@ parse_args() {
       --agent-share-guest) SHARE_GUEST="$1" ;;
       --agent-share-ms) SHARE_MS="$1" ;;
       --agent-share-max-kb) SHARE_MAX_KB="$1" ;;
-      --boot-timer-ramfb-ms) OPTION_ENV+=(BRIDGEVM_BOOT_TIMER=1 "BRIDGEVM_BOOT_TIMER_RAMFB_MS=$1") ;;
-      --boot-timer-desktop-checksum64) OPTION_ENV+=(BRIDGEVM_BOOT_TIMER=1 "BRIDGEVM_BOOT_TIMER_DESKTOP_CHECKSUM64=$1") ;;
       *) usage; echo "FAIL: unknown option: $option" >&2; exit 2 ;;
     esac
     shift
@@ -200,7 +194,7 @@ build_probe_env() {
   [[ "$ENABLE_XHCI" == 1 ]] || PROBE_ENV+=(BRIDGEVM_DISABLE_XHCI=1)
   PROBE_ENV+=(${OPTION_ENV[@]+"${OPTION_ENV[@]}"})
   if [[ -n "$AGENT_CONTROL" ]]; then
-    PROBE_ENV+=(BRIDGEVM_VIRTIO_CONSOLE=1 BRIDGEVM_VIRTIO_CONSOLE_TEST=1 BRIDGEVM_VIRTIO_CONSOLE_TEST_PERIODIC=1
+    PROBE_ENV+=(BRIDGEVM_VIRTIO_CONSOLE=1 BRIDGEVM_VIRTIO_CONSOLE_TEST=1
       "BRIDGEVM_VIRTIO_CONSOLE_CMDS=$AGENT_COMMAND" "BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS=$WATCHDOG_MS"
       BRIDGEVM_VIRTIO_CONSOLE_SERVICE=1 "BRIDGEVM_VIRTIO_CONSOLE_CTL=$AGENT_CONTROL"
       "BRIDGEVM_VIRTIO_CONSOLE_PRINT_DIR=$EVIDENCE_DIR/print")

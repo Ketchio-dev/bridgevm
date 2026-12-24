@@ -128,7 +128,7 @@ fn the_agent_console_surface_appears_only_when_asked_for() {
     // The service timeout follows the watchdog: the agent outliving the
     // boot deadline would keep a dead boot looking alive.
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS"), "700000");
-    assert_eq!(env.len(), 17, "agent console + headless xhci-off");
+    assert_eq!(env.len(), 16, "agent console + headless xhci-off");
     let _ = std::fs::remove_file(&disk);
     let _ = std::fs::remove_file(&vars);
 }
@@ -173,6 +173,8 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             suspend_state: None,
             rollback_dir: None,
             second_display: false,
+            linux_guest: false,
+            installer_iso: None,
             host_diagnostic_stop: false,
         }),
         swtpm_sockets: None,
@@ -259,6 +261,8 @@ fn surfaced_spawns_append_to_the_run_log_across_generations() {
             suspend_state: None,
             rollback_dir: None,
             second_display: false,
+            linux_guest: false,
+            installer_iso: None,
         }),
         swtpm_sockets: None,
     };
@@ -338,6 +342,8 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
         suspend_state: None,
         rollback_dir: None,
         second_display: false,
+        linux_guest: false,
+        installer_iso: None,
     };
     let launch = |surfaces| HelperLaunch {
         helper: "/bin/true".into(),

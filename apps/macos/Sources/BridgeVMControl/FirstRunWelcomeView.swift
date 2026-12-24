@@ -40,7 +40,7 @@ struct FirstRunWelcomeView: View {
                     choice: .installer, action: createAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.create")
                 FirstRunChoiceCard(title: "Import an existing disk", symbol: "externaldrive",
-                    description: "Choose or drop an installed Windows disk. The original stays intact.",
+                    description: "Choose or drop a disk with Windows or ARM64 Linux. To install Linux (experimental), click and choose its ISO.",
                     choice: .disk, action: importAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.import")
             }
@@ -141,7 +141,7 @@ enum FirstRunMediaChoice {
     var rejection: String {
         switch self {
         case .installer: return "Drop one Windows installer ISO here."
-        case .disk: return "Drop one disk with Windows installed here. For an ISO, use Install Windows."
+        case .disk: return "Drop one disk with Windows or Linux installed here. For a Windows ISO, use Install Windows."
         }
     }
 }

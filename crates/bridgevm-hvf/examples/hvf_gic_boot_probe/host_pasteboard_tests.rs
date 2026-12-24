@@ -75,6 +75,14 @@ fn apply_set_does_not_echo_on_following_tick() {
     assert_eq!(poller.on_tick(&mut backend), None);
 }
 
+/// A name copied in Finder, or text from a PDF, is often decomposed (NFD): pasted in Windows, Korean
+/// came out as loose jamo ("ㅎㅏㄴ").
+#[test]
+fn decomposed_mac_text_is_reported_composed() {
+    let mut backend = MockBackend::new(1, Some("\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF}.txt"));
+    assert_eq!(Poller::new().on_tick(&mut backend), Some("한글.txt".to_owned()));
+}
+
 /// The user copied on the Mac the text Windows sent: a copy all the same, which
 /// clip_sync.rs skips while Windows still holds it.
 #[test]

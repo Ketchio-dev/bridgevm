@@ -28,6 +28,8 @@ fn logged_surfaces(evidence_dir: std::path::PathBuf) -> DeviceSurfaces {
         suspend_state: None,
         rollback_dir: None,
         second_display: false,
+        linux_guest: false,
+        installer_iso: None,
         host_diagnostic_stop: false,
     }
 }
@@ -60,10 +62,10 @@ fn failed_or_cancelled_helper_still_syncs_its_selected_media() {
         let prepared = prepare(fixture.manifest(), "sync fixture").unwrap();
         let requested = || cancel && started.exists();
         let control = RuntimeControl::new(&requested, &|_| panic!("unexpected uncertainty"));
-        let outcome = run_prepared_vm(&prepared, &launch, 1, &control);
+        let outcome = run_prepared_vm(&prepared, &launch, &control);
         fs::set_permissions(&selected, fs::Permissions::from_mode(0o600)).unwrap();
         match outcome {
-            Ok(run) => assert!(cancel && run.termination == RunTermination::Cancelled),
+            Ok(run) => assert!(cancel && run == RunTermination::Cancelled),
             Err(error) => assert!(!cancel && error.to_string().contains("VM helper failed")),
         }
         let log = fs::read_to_string(evidence.join("run.log")).unwrap();
@@ -88,8 +90,8 @@ fn pulse_cancellation_during_first_generation_never_launches_another_generation(
     let requested =
         || std::fs::read_to_string(&marker).ok().as_deref() == Some("0\n") && !pulsed.replace(true);
     let control = RuntimeControl::new(&requested, &|_| panic!("unexpected uncertainty"));
-    let outcome = run_prepared_vm(&prepared, &fixture.launch(helper), 4, &control).unwrap();
-    assert_eq!(outcome.termination, RunTermination::Cancelled);
+    let outcome = run_prepared_vm(&prepared, &fixture.launch(helper), &control).unwrap();
+    assert_eq!(outcome, RunTermination::Cancelled);
     assert!(control.is_cancelled());
     assert_eq!(std::fs::read_to_string(marker).unwrap(), "0\n");
     assert!(prepare(fixture.manifest(), "competitor").is_err());
@@ -97,7 +99,27 @@ fn pulse_cancellation_during_first_generation_never_launches_another_generation(
     assert!(prepare(fixture.manifest(), "after cleanup").is_ok());
 }
 
-/// Windows restarts: the media goes to the next helper, up to the budget.
+/// A guest reset hands the media to the next helper: the runtime syncs the
+/// files this one used, the restored generation here, before it starts.
+#[test]
+fn a_guest_reset_syncs_the_selected_media_first() {
+    let fixture = Fixture::new();
+    let (disk, vars) = (fixture.root.join("disk.raw"), fixture.root.join("vars.fd"));
+    let snapshot = fixture.root.join("saved.snapshot");
+    create_snapshot(&disk, &vars, &snapshot, "vm").unwrap();
+    restore_snapshot(&snapshot, &disk, &vars).unwrap();
+    let (selected, _) = LockedPair::open(&disk, &vars).unwrap().paths().unwrap();
+    fs::set_permissions(&selected, fs::Permissions::from_mode(0o000)).unwrap();
+    let launch =
+        fixture.launch(fixture.script("reset.sh", "[ $BRIDGEVM_RESET_GENERATION = 1 ] || exit 42"));
+    let prepared = prepare(fixture.manifest(), "reset sync fixture").unwrap();
+    let outcome = run_prepared_vm(&prepared, &launch, &RuntimeControl::default());
+    fs::set_permissions(&selected, fs::Permissions::from_mode(0o600)).unwrap();
+    let error = outcome.unwrap_err().to_string();
+    assert!(error.contains("flush storage before reset"), "{error}");
+}
+
+/// Windows restarts as often as it likes in one session.
 #[test]
 fn each_guest_reset_starts_the_next_generation() {
     let fixture = Fixture::new();
@@ -105,18 +127,16 @@ fn each_guest_reset_starts_the_next_generation() {
     let helper = fixture.script(
         "reset.sh",
         &format!(
-            "echo $BRIDGEVM_RESET_GENERATION >> '{}'; [ $BRIDGEVM_RESET_GENERATION = 2 ] || exit 42",
+            "echo $BRIDGEVM_RESET_GENERATION >> '{}'; [ $BRIDGEVM_RESET_GENERATION = 120 ] || exit 42",
             marker.display()
         ),
     );
     let prepared = prepare(fixture.manifest(), "reset fixture").unwrap();
     let launch = fixture.launch(helper);
-    let run = run_prepared_vm(&prepared, &launch, 4, &RuntimeControl::default()).unwrap();
-    assert_eq!(run.termination, RunTermination::Completed);
-    assert_eq!(run.cycles.len(), 3);
-    assert_eq!(fs::read_to_string(marker).unwrap(), "0\n1\n2\n");
-    let run = run_prepared_vm(&prepared, &launch, 2, &RuntimeControl::default()).unwrap();
-    assert_eq!(run.cycles.len(), 2);
+    let run = run_prepared_vm(&prepared, &launch, &RuntimeControl::default()).unwrap();
+    assert_eq!(run, RunTermination::Completed);
+    let generations: String = (0..=120).map(|n| format!("{n}\n")).collect();
+    assert_eq!(fs::read_to_string(marker).unwrap(), generations);
 }
 
 #[test]
@@ -128,12 +148,10 @@ fn cancellation_before_first_spawn_preserves_media_and_has_no_helper_effect() {
     let outcome = run_prepared_vm(
         &prepared,
         &fixture.launch(helper),
-        4,
         &RuntimeControl::new(&|| true, &|_| panic!("unexpected uncertainty")),
     )
     .unwrap();
-    assert_eq!(outcome.termination, RunTermination::Cancelled);
-    assert!(outcome.cycles.is_empty());
+    assert_eq!(outcome, RunTermination::Cancelled);
     assert!(!marker.exists());
     assert!(prepare(fixture.manifest(), "competitor").is_err());
 }

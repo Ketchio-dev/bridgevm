@@ -22,6 +22,8 @@ struct Seen {
     /// Sends that found the platform locked.
     locked_sends: AtomicU64,
     released: AtomicBool,
+    /// Attempts made without realtime scheduling.
+    ordinary_attempts: AtomicU64,
 }
 
 impl Seen {
@@ -55,6 +57,9 @@ struct Watched {
 impl TickPort for Watched {
     fn service(&mut self, now: Instant) -> Service {
         self.seen.attempts.fetch_add(1, SeqCst);
+        if !followup_timer::on_realtime_thread() {
+            self.seen.ordinary_attempts.fetch_add(1, SeqCst);
+        }
         if !self.activity.running() {
             self.seen.stopped_attempts.fetch_add(1, SeqCst);
         }
@@ -146,6 +151,8 @@ fn hda_tick_is_parked_without_running_stream() {
     assert_eq!(seen.attempts(), 0, "no lock attempt before RUN");
     run_stream(&platform, true);
     wait_for("ticks while the stream runs", || seen.attempts() >= 5);
+    let ordinary = seen.ordinary_attempts.load(SeqCst);
+    assert_eq!(ordinary, 0, "a loaded or throttled Mac wakes an ordinary thread late");
     run_stream(&platform, false);
     let parked = seen.settled();
     thread::sleep(TICK_INTERVAL * 20);
@@ -297,7 +304,7 @@ fn vcpu_exits_and_the_tick_never_deadlock_or_duplicate_msis() {
     }
     assert!(seen.attempts() > 0);
     // Every MSI the controller emitted reached exactly one sender.
-    let emitted = platform.lock().unwrap().hda_diagnostic_records()[0].clone();
+    let emitted = platform.lock().unwrap().hda_poll_record().unwrap();
     let sent = exit_msis.load(SeqCst) + seen.sends.load(SeqCst);
     assert!(
         emitted.ends_with(&format!(" msis_sent={sent}")),

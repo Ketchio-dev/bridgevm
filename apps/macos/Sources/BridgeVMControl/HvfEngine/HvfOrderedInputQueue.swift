@@ -36,6 +36,8 @@ struct HvfOrderedInputQueue {
     /// A control line waits right behind the newest unsent event (HvfSessionInputDriver.sendAfterInput, App Windows'
     /// WINFOCUS): nothing joins that event any more, or what is typed after the line would go in before it.
     private var tailSealed = false
+    /// The one sent and awaited, then the unsent ones in order.
+    var events: [Event] { ([active].compactMap { $0 } + entries).map(\.ticket.event) }
     var count: Int { entries.count + (active == nil ? 0 : 1) }
 
     mutating func sealTail() { tailSealed = true }

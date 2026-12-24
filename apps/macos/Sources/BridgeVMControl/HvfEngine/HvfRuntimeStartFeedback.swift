@@ -2,7 +2,7 @@ extension HvfEngineSession {
     var runtimePendingWorkText: String? {
         if hasPendingRuntimeMutation { return "VM operation in progress…" }
         if let start = guiStartOperation, start.workerPending {
-            return start.invalidationReason == nil ? "Preparing to start Windows…" : "Waiting for startup cleanup…"
+            return start.invalidationReason == nil ? guestText("Preparing to start Windows…") : "Waiting for startup cleanup…"
         }
         return nil
     }
@@ -15,8 +15,12 @@ extension HvfEngineSession {
             return "BridgeVM couldn’t finish saving the Windows disk at shutdown. Check your Mac’s free space and drive connection."
         }
         if guiStartFailureText == nil, let runEndedText { return runEndedText }
-        guard !runnerDiedWithoutCleanup, ownedController?.supervisionLost == true else { return nil }
-        return "BridgeVM lost contact with Windows, so choose Force Stop to stop the VM."
+        guard !runnerDiedWithoutCleanup, let controller = ownedController, controller.failure != nil,
+              !controller.teardownConfirmed else { return nil }
+        // Without Force Stop (its deadline passed, say) the controls are all off; quitting still ends the run.
+        return controller.supervisionLost && controller.forceStopTarget != nil
+            ? "BridgeVM lost contact with Windows, so choose Force Stop to stop the VM."
+            : "This VM hasn’t finished stopping. Wait a minute. If nothing changes, quit and reopen BridgeVM."
     }
 
     /// A run that ended by itself with a failure: the VM process crashed or was killed, a restart
@@ -38,13 +42,13 @@ extension HvfEngineSession {
     /// What the dashboard, the display window and the Advanced view say about a run that needs
     /// attention: a disk not saved at shutdown or lost contact, else a start that failed.
     var runtimeFailureText: String? {
-        runtimeSupervisionFailureText ?? guiStartFailureText
+        runtimeSupervisionFailureText.map(guestText) ?? guiStartFailureText
             ?? (connectionState == .stopped ? displayDriverRestartNote : nil)
     }
 
     var guiStartFailureText: String? {
-        if let text = guiStartOperation?.outcome?.failureText { return text }
-        return runnerDiedWithoutCleanup ? "Windows stopped unexpectedly, so wait a moment before starting it again." : nil
+        if let text = guiStartOperation?.outcome?.failureText { return guestText(text) }
+        return runnerDiedWithoutCleanup ? guestText("Windows stopped unexpectedly, so wait a moment before starting it again.") : nil
     }
 }
 

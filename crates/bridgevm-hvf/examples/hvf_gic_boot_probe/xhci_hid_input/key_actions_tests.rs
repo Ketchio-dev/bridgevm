@@ -19,7 +19,7 @@ fn text_hex_preserves_case_space_and_shifted_symbols() {
         assert_eq!(action.usage(), usage);
         assert!(matches!(
             action,
-            SetupInputAction::Key { modifier: actual, .. } if *actual == modifier
+            SetupInputAction::Text { modifier: actual, .. } if *actual == modifier
         ));
     }
 }

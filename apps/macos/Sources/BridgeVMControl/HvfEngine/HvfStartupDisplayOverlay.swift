@@ -17,7 +17,7 @@ struct HvfStartupDisplayOverlay: View {
                 } else {
                     Image(systemName: session.runtimeFailureText == nil ? "power" : "exclamationmark.triangle")
                         .font(.largeTitle).accessibilityHidden(true)
-                    Text(session.runtimeFailureText ?? (session.isSuspended ? "Windows is suspended." : "Windows has shut down."))
+                    Text(session.runtimeFailureText ?? session.guestText(session.isSuspended ? "Windows is suspended." : "Windows has shut down."))
                         .multilineTextAlignment(.center).textSelection(.enabled)
                     if let startRefusal {
                         Text(startRefusal).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center)
@@ -45,10 +45,11 @@ struct HvfStartupDisplayOverlay: View {
                         .accessibilityIdentifier("bridgevm.display.stopped.open-library")
                 }
                 // A shutdown from Windows, or a failed start, leaves this window open: start again here.
-                Button(session.isSuspended ? "Resume Windows" : "Start Windows") { startRefusal = session.startFromStoppedWindow(vm, in: library) }
+                Button(session.guestText(session.isSuspended ? "Resume Windows" : "Start Windows")) { startRefusal = session.startFromStoppedWindow(vm, in: library) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("bridgevm.display.stopped.start")
+                HvfDiscardSuspendedStateButton(session: session, library: library, config: library.latestConfiguration(for: vm))
             }
         }
         .fixedSize()
@@ -59,9 +60,9 @@ extension HvfEngineSession {
     /// The display window's spinner text, nil for none: a start being prepared, or Windows starting before
     /// its first frame, which would otherwise leave a plain black window while the firmware runs.
     var startupDisplaySpinnerText: String? {
-        if hasPendingRuntimeStart { return runtimePendingWorkText ?? "Preparing to start Windows…" }
+        if hasPendingRuntimeStart { return runtimePendingWorkText ?? guestText("Preparing to start Windows…") }
         guard connectionState == .booting, !displayShowedFrame, guiStartFailureText == nil else { return nil }
-        return isSuspended ? "Resuming Windows…" : "Starting Windows…"
+        return guestText(isSuspended ? "Resuming Windows…" : "Starting Windows…")
     }
 
     /// The stopped VM window's Start: the saved settings, as the library's Start uses them. Returns why it
@@ -72,7 +73,7 @@ extension HvfEngineSession {
                   e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted) else {
             return "BridgeVM couldn’t read this VM’s saved settings. Press Command-K in the library window and choose Refresh Library, then try again."
         }
-        if case let .refused(reason) = requestGUIStart(configuration: launch) { return reason }
+        if case let .refused(reason) = requestGUIStart(configuration: launch) { return guestText(reason) }
         return nil
     }
 }

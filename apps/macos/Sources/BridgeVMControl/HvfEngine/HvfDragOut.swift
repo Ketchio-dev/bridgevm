@@ -182,20 +182,6 @@ extension HvfEngineSession {
     }
 }
 
-/// Why files dragged out of Windows did not come, over the VM display.
-struct HvfDragOutNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let text = session.dragOutNotice {
-            HvfNoticeStrip(identifier: "bridgevm.runtime.drag-out", title: "dragged files notice",
-                           announcement: text, dismiss: { session.dragOutNotice = nil }) {
-                Text(text)
-            }
-        }
-    }
-}
-
 extension FBLayerView: NSDraggingSource {
     /// The pointer left the display with the left button held: a drag of Windows files goes on as a Mac drag. Over
     /// another window of BridgeVM (an app window beside this one) Windows keeps its drag.

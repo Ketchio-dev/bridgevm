@@ -120,6 +120,17 @@ fn default_fw_cfg_bootorder_targets_the_virtio_blk_pci_installer() {
 }
 
 #[test]
+fn an_installed_disk_starts_before_the_boot_media_when_asked() {
+    let mut p = platform();
+    p.boot_disk_before_media();
+    let bootorder = fw_cfg_file_entry(&mut p, b"bootorder");
+    p.fw_cfg.select(bootorder.0);
+    let order = p.fw_cfg.read_data(bootorder.1);
+    let nvme = format!("/pci@i0cf8/pci8086,5845@{:x}\n", crate::pcie::NVME_BDF.1);
+    assert_eq!(order, [nvme.as_bytes(), VIRTIO_BLK_PCI_BOOTORDER].concat());
+}
+
+#[test]
 fn report_pacing_first_emission_allowed_then_gated_until_interval_elapses() {
     let base = Instant::now();
     let interval = Duration::from_millis(30);

@@ -42,6 +42,13 @@ enum HvfGUIStartWorker {
             let manifest: Data
             do { manifest = try HvfRuntimePreparation.prepare(config: config) }
             catch { return .init(result: .failed(.preparation, error.localizedDescription)) }
+            // What a crash or a force quit during a live snapshot left (all of Windows' memory and a disk clone), or
+            // during a snapshot's delete.
+            if !input.makingSnapshot, let path = config.libraryContext?.config.bundlePath {
+                let bundle = URL(fileURLWithPath: path)
+                try? FileManager.default.removeItem(at: HvfLiveSnapshot.stagingURL(bundle: bundle))
+                HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
+            }
             let runner = input.repoRoot.appendingPathComponent("target/release/hvf-runner")
             guard FileManager.default.isExecutableFile(atPath: runner.path) else {
                 return .init(result: .failed(.helper, "hvf-runner is missing"))

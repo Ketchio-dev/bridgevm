@@ -37,11 +37,15 @@ struct CloneWindowsHVFSheet: View {
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("The duplicate gets its own disk, boot settings, copies of any snapshots and a new TPM. The original VM doesn’t change.")
+                Text(config.isLinux
+                    ? "The duplicate gets its own disk, boot settings and copies of any snapshots. The original VM doesn’t change."
+                    : "The duplicate gets its own disk, boot settings, copies of any snapshots and a new TPM. The original VM doesn’t change.")
                 if config.sharedFolder != nil {
                     Text("The duplicate won’t sync the original VM’s shared folder.")
                 }
-                Text("Sign in with your Windows password the first time. Your PIN won’t work. If BitLocker or device encryption is on, have the recovery key ready.")
+                Text(config.isLinux
+                    ? "Both have the same host name, machine ID and SSH keys until you change them in Linux."
+                    : "Sign in with your Windows password the first time. Your PIN won’t work. If BitLocker or device encryption is on, have the recovery key ready.")
             }
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()

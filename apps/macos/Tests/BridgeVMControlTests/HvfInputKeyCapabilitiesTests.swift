@@ -54,14 +54,6 @@ final class HvfInputKeyCapabilitiesTests: XCTestCase {
         }
     }
 
-    func testResetCannotFinishExpandedReceipt() {
-        for reset in ["BVAGENT SERVICE start", "PSCI SYSTEM_RESET: reboot 1/8"] {
-            var request = HvfInputCapabilitiesRequest(id: id)
-            XCTAssertEqual(request.consume(lines: [header, base, keys, end, reset]), .failed(.restarted))
-            XCTAssertFalse(request.supports(.key("shift+space")))
-        }
-    }
-
     func testServiceResetRenegotiatesInsteadOfRetainingExpandedSupport() {
         var stream = HvfNegotiatedInputStream()
         negotiate(&stream, expanded: true)

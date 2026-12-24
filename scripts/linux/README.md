@@ -1,6 +1,7 @@
 # Run an ARM64 Linux desktop on Apple silicon
 
-This is a developer session, not an installer or a VM library entry. **Guest
+This is a developer session, not an installer or a VM library entry (for one, see
+[Install or import Linux](../../docs/install.md#install-or-import-linux-experimental)). **Guest
 changes are discarded.** Use a trusted, powered-off ARM64 Linux raw disk with an
 installed desktop, NVMe boot support and an EFI fallback loader. An unconfigured
 cloud image may not offer an interactive login. Supply matching UEFI variables

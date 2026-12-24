@@ -51,6 +51,12 @@ pub(crate) const DEFAULT_NVME_DISK_BYTES: usize = 16 * 1024 * 1024;
 /// The boot media's firmware path: virtio-blk is PCI device 3.
 pub(crate) const VIRTIO_BLK_PCI_BOOTORDER: &[u8] = b"/pci@i0cf8/scsi@3/disk@0,0\n\0";
 
+/// The NVMe controller (00:01.0) before the boot media. The firmware connects
+/// only the devices listed here, and takes a path without a namespace as a
+/// prefix for the whole controller.
+pub(crate) const DISK_FIRST_BOOTORDER: &[u8] =
+    b"/pci@i0cf8/pci8086,5845@1\n/pci@i0cf8/scsi@3/disk@0,0\n\0";
+
 /// The assembled Path A platform.
 #[derive(Debug)]
 pub struct VirtPlatform {
@@ -92,11 +98,14 @@ pub struct VirtPlatform {
     // probe: it pushes `Instant::now()` in via `set_host_now`, and while
     // `host_now` is `None` (the unit-test default) the drain paths are unpaced.
     pub(crate) xhci_report_interval: Duration,
+    /// Between two reports of typed text; see `set_xhci_text_report_interval`.
+    pub(crate) xhci_text_report_interval: Duration,
     /// Pointer (DCI5) pacing. Follows `xhci_report_interval` unless set on its
     /// own: a 30 ms gap that protects keystrokes held the cursor at about 33 Hz.
     pub(crate) xhci_pointer_report_interval: Duration,
     pub(crate) host_now: Option<Instant>,
     pub(crate) xhci_dci3_last_emission: Option<Instant>,
+    pub(crate) xhci_dci3_last_was_text: bool,
     pub(crate) xhci_dci5_last_emission: Option<Instant>,
     pub(crate) teardown_records: TeardownRecords,
 }
@@ -235,9 +244,11 @@ impl VirtPlatform {
             nvme_admin_doorbell_rung: false,
             dtb,
             xhci_report_interval: Duration::ZERO,
+            xhci_text_report_interval: Duration::ZERO,
             xhci_pointer_report_interval: Duration::ZERO,
             host_now: None,
             xhci_dci3_last_emission: None,
+            xhci_dci3_last_was_text: false,
             xhci_dci5_last_emission: None,
             teardown_records: TeardownRecords::default(),
         }

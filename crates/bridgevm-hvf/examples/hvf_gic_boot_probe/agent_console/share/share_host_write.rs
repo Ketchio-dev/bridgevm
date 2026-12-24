@@ -53,7 +53,7 @@ impl AgentConsoleHarness {
         {
             return false;
         }
-        let Some(finished) = self.take_finished_get() else {
+        let Some(finished) = self.get_accum.take() else {
             return false;
         };
         // Part of a file whose large copy could not start: nothing was kept, nothing is written.
@@ -67,7 +67,7 @@ impl AgentConsoleHarness {
     pub(in crate::agent_console) fn apply_finished_share_get(
         &mut self,
         name: &str,
-        finished: FinishedGet,
+        finished: GetAccum,
         now: Instant,
     ) {
         if finished.bytes.len() != finished.total {

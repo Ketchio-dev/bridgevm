@@ -61,21 +61,17 @@ pub(crate) fn parse_flag(value: &str) -> Option<bool> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RebootPlan {
-    pub(crate) max_reboots: u64,
-    /// PLAN.md R1: the product reset is process recreation. When set
-    /// (BRIDGEVM_EXIT_ON_RESET), a guest SYSTEM_RESET ends this process
-    /// with exit code 42 for the supervisor instead of resetting in
-    /// process; the in-process reboot path remains the diagnostic mode.
-    pub(crate) exit_on_reset: bool,
-}
-
 pub(crate) const XHCI_REPORT_INTERVAL_ENV: &str = "BRIDGEVM_XHCI_REPORT_INTERVAL_MS";
 
 pub(crate) const XHCI_REPORT_INTERVAL_DEFAULT_MS: u64 = 30;
 
 pub(crate) const XHCI_REPORT_INTERVAL_MAX_MS: u64 = 10_000;
+
+/// Between the reports of typed text: just under one input tick
+/// (`live_input::POLL_INTERVAL`), as the default above is just under two, so a
+/// report is due whenever a tick comes.
+pub(crate) const XHCI_TEXT_REPORT_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(15);
 
 /// Pointer reports are spaced at most 4 ms apart (250 Hz), above any host
 /// event rate; adjacent moves are coalesced before they get here.

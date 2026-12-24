@@ -74,7 +74,7 @@ final class HvfModifierChordCapabilityTests: XCTestCase {
                          "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536", marker,
                          "BVAGENT END INPUTCAPS \(id.uuidString)"]
             XCTAssertEqual(request.consume(lines: lines), .supported, marker)
-            XCTAssertFalse(request.modifierChords, marker)
+            XCTAssertFalse(request.takes(.modifierChords), marker)
             XCTAssertFalse(request.supports(.key("win")), marker)
             XCTAssertTrue(request.supports(.key("ctrl+c")), marker)
         }

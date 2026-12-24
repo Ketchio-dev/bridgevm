@@ -92,6 +92,12 @@ pub struct DeviceSurfaces {
     pub rollback_dir: Option<PathBuf>,
     /// A second 2D virtio-gpu, drawing to `display2.fb` in the evidence directory.
     pub second_display: bool,
+    /// A Linux guest: one virtio-gpu display from the firmware on, and the
+    /// probe's Linux keyboard and pointer input.
+    pub linux_guest: bool,
+    /// A Linux installer ISO, read-only: it starts only while the disk has
+    /// nothing to start, so the installed system boots with it still there.
+    pub installer_iso: Option<PathBuf>,
     /// Only a validated typed E2E launch may enable a fixed host stop request.
     pub host_diagnostic_stop: bool,
 }
@@ -216,7 +222,6 @@ pub fn helper_env(manifest: &LaunchManifest, launch: &HelperLaunch) -> Vec<(&'st
     if let Some(control) = &launch.agent_control {
         env.push(("BRIDGEVM_VIRTIO_CONSOLE", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_TEST", "1".to_string()));
-        env.push(("BRIDGEVM_VIRTIO_CONSOLE_TEST_PERIODIC", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_CMDS", "whoami".to_string()));
         env.push((
             "BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS",

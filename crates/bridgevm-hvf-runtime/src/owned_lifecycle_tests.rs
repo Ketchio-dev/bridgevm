@@ -8,7 +8,7 @@ fn failed_helper_still_produces_matching_actual_reap_fact() {
     let facts = RefCell::new(Vec::new());
     let observe = |event| facts.borrow_mut().push(event);
     let control = RuntimeControl::with_observer(&|| false, &|_| panic!("uncertain"), &observe);
-    assert!(run_prepared_vm(&prepared, &launch, 3, &control).is_err());
+    assert!(run_prepared_vm(&prepared, &launch, &control).is_err());
     let facts = facts.borrow();
     assert_eq!(facts.len(), 2);
     let RuntimeLifecycleEvent::ChildStarted {

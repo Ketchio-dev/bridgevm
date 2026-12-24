@@ -10,6 +10,10 @@ All notable changes to BridgeVM are documented in this file.
   (`put-file`) and copy one back (`get-file`). In MCP each direction is a
   separate `--allow` group, limited to one Mac folder you name with `--files`.
   They can also wait for a window to appear or close. Not yet release-verified.
+- `vmctl.py controls` and its MCP tool list all kinds of controls with their values,
+  not just buttons, and no longer need a separately built helper in Windows.
+  `press-control` presses one of them by name. Needs the Guest Tools of this
+  version. Not yet release-verified.
 - **Open Windows files on Mac**, off by default in the VM's settings, adds
   **Open on Mac** to the menu Windows shows for a file (under **Show more
   options** in Windows 11). Documents, pictures, sound and video open in the
@@ -101,6 +105,18 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Korean text copied on the Mac from a Finder name or a PDF no longer pastes
+  in Windows as separate letters (ㅎㅏㄴ).
+- One folder that Windows can't open, or that a program deletes while the
+  shared folder is being read (an npm install, a build), no longer pauses the
+  whole shared folder. The rest keeps syncing, and the Mac's files in that
+  folder are left alone. The fix arrives with the Guest Tools update BridgeVM
+  installs when Windows starts.
+- When the Mac can't read or write the disk image, Windows now gets a disk
+  error instead of being told its request was invalid.
+- A slow disk write or TRIM no longer holds back later reads from the same
+  virtual CPU, and Windows' disk health queries no longer stop the VM until
+  running disk work ends.
 - A Windows edit or deletion could overwrite a Mac edit of the same size
   and timestamp in the shared folder. For files up to 8 MiB with a known
   synced hash, BridgeVM now checks the Mac contents first and keeps a
@@ -181,6 +197,14 @@ All notable changes to BridgeVM are documented in this file.
   and a window Windows will not make that small keeps the size Windows gives
   it. The fix arrives with the Guest Tools update BridgeVM installs when
   Windows starts.
+- After a VM pause, or long playback on an output whose clock runs slightly
+  fast, sound could keep clicking until it stopped and started again. Playback
+  now rebuilds its 40 ms reserve once it runs dry.
+- On a busy Mac, BridgeVM could fetch Windows' sound too late, which can cause
+  gaps or a short repeated sound. The thread that fetches it now runs with
+  realtime scheduling.
+- If the Mac's sound output stops asking for sound during playback, BridgeVM now
+  reopens it after 2 to 3 seconds instead of staying silent.
 
 ## [0.1.3] - 2026-12-07
 

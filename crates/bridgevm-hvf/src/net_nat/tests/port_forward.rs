@@ -208,6 +208,23 @@ fn free_port() -> u16 {
     probe.local_addr().unwrap().port()
 }
 
+/// Another test's child, forked but not yet exec'd, holds a port closed here for a moment more.
+fn eventually(mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !check() {
+        assert!(Instant::now() < deadline, "not within 10 s");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Sets the forwards until every one of them is open.
+fn open_all(handler: &mut HostSocketOutboundIpv4Handler, forwards: &[PortForward]) {
+    eventually(|| {
+        handler.set_forwards(forwards);
+        handler.forwards.len() == forwards.len()
+    });
+}
+
 fn listening(port: u16) -> bool {
     TcpStream::connect((StdIpv4Addr::LOCALHOST, port)).is_ok()
 }
@@ -217,10 +234,10 @@ fn listening(port: u16) -> bool {
 fn forwards_set_while_windows_runs_open_new_rules_close_removed_ones_and_keep_the_rest() {
     let (first, second) = (free_port(), free_port());
     let rule = |host, guest| PortForward { host, guest };
-    let mut handler = HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST)
-        .with_forwards(&[rule(first, 80)]);
+    let mut handler = HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST);
+    open_all(&mut handler, &[rule(first, 80)]);
     let kept = handler.forwards[0].listener.as_raw_fd();
-    handler.set_forwards(&[rule(first, 80), rule(second, 81)]);
+    open_all(&mut handler, &[rule(first, 80), rule(second, 81)]);
     assert_eq!(handler.forward_host_ports(), [first, second]);
     assert_eq!(
         handler.forwards[0].listener.as_raw_fd(),
@@ -241,7 +258,7 @@ fn forwards_set_while_windows_runs_open_new_rules_close_removed_ones_and_keep_th
         moved,
         "the moved rule keeps its listener"
     );
-    assert!(!listening(first), "a rule gone closes its Mac port");
+    eventually(|| !listening(first)); // a rule gone closes its Mac port
 
     // A rule that was off, its Mac port held by another app, is tried again.
     let held = TcpListener::bind((StdIpv4Addr::LOCALHOST, 0)).unwrap();
@@ -249,7 +266,7 @@ fn forwards_set_while_windows_runs_open_new_rules_close_removed_ones_and_keep_th
     handler.set_forwards(&[rule(second, 82), rule(busy, 83)]);
     assert_eq!(handler.forward_host_ports(), [second]);
     drop(held);
-    handler.set_forwards(&[rule(second, 82), rule(busy, 83)]);
+    open_all(&mut handler, &[rule(second, 82), rule(busy, 83)]);
     assert_eq!(handler.forward_host_ports(), [second, busy]);
     handler.set_forwards(&[]);
     assert!(handler.forwards.is_empty());
@@ -261,12 +278,14 @@ fn a_requested_change_is_taken_once_by_the_live_nat() {
     let mut nat = NatBackend::with_outbound_handler(
         HostSocketOutboundIpv4Handler::with_dns_resolver(StdIpv4Addr::LOCALHOST),
     );
-    request_forwards(vec![PortForward {
-        host: port,
-        guest: 80,
-    }]);
-    nat.poll_host_sockets();
-    assert_eq!(nat.outbound_ipv4.forward_host_ports(), [port]);
+    eventually(|| {
+        request_forwards(vec![PortForward {
+            host: port,
+            guest: 80,
+        }]);
+        nat.poll_host_sockets();
+        nat.outbound_ipv4.forward_host_ports() == [port]
+    });
     nat.outbound_ipv4.set_forwards(&[]);
     nat.poll_host_sockets();
     assert!(nat.outbound_ipv4.forwards.is_empty(), "taken once");

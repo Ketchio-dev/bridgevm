@@ -46,8 +46,7 @@ struct HvfGuestCaretRequest {
     mutating func consume(lines: [String], now: Date) -> Answer? {
         for raw in lines {
             let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-            if line.hasPrefix("BVAGENT READY") || line.hasPrefix("BVAGENT re-READY") ||
-                line.hasPrefix("BVAGENT SERVICE start") || HvfGuestResetRecord.matches(line) { return Answer.none }
+            if HvfSessionInputFailure.endsAgentInstance(line) { return Answer.none }
             if answering {
                 let body = HvfGuestLine.text(line)
                 if body.hasPrefix("BVCARET ") { return HvfGuestCaret.parse(body).map(Answer.caret) ?? Answer.none }

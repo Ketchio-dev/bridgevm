@@ -90,7 +90,10 @@ extension HvfEngineSession {
             return (enabled, nil)
         }
         let previous = config.libraryContext?.config.experimental3DAllowed
-        let message = saveLibraryPreference("3D graphics", machine: true, publish: publish) { $0.experimental3DAllowed = enabled }
+        let message = saveLibraryPreference("3D graphics", machine: true, publish: publish) {
+            $0.experimental3DAllowed = enabled
+            $0.waitingDisplayDriver?.use3D = nil
+        }
         // A write that couldn't be confirmed is in vm.json too; a refused one changed nothing.
         if message == nil || config.libraryContext?.config.experimental3DAllowed != previous {
             HvfDisplayDriverFlag.drop3D(self)
@@ -108,19 +111,6 @@ extension HvfEngineSession {
         case .vulkanOnly:
             return "BridgeVM offered Vulkan but not Direct3D 11; shut down Windows and start the VM again to retry Direct3D 11 forwarding."
         case .standard: return HvfGraphics3DStack.fallbackNotice
-        }
-    }
-}
-
-struct HvfGraphics3DNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let notice = session.graphics3DNotice, let run = session.ownedController?.identity.token {
-            HvfNoticeStrip(identifier: "bridgevm.display.graphics-3d", title: "3D graphics notice", announcement: notice,
-                           dismiss: { session.graphics3DNoticeDismissedRun = run }) {
-                Text(notice)
-            }
         }
     }
 }

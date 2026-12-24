@@ -1,5 +1,6 @@
 //! Acquire every additional key before releasing any existing ownership.
 
+use super::lock::{lock_key, unlock_key};
 use super::*;
 
 impl MediaLease {
@@ -45,8 +46,7 @@ impl MediaLease {
         self.files.retain(|key, file| {
             let keep = keys.contains(key);
             if !keep {
-                // Explicit unlock also releases ownership held by fork/dup copies.
-                let _ = os::lock(file, libc::LOCK_UN);
+                unlock_key(key, file);
             }
             keep
         });
@@ -54,9 +54,6 @@ impl MediaLease {
     }
 }
 
-#[path = "media_lease_lock.rs"]
-mod lock;
-use lock::lock_key;
 #[cfg(test)]
 #[path = "media_lease_update_tests.rs"]
 mod tests;

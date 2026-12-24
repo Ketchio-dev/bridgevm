@@ -44,7 +44,7 @@ enum HvfDisc {
 }
 
 extension HvfEngineSession {
-    var discAvailable: Bool { vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running }
+    var discAvailable: Bool { !isLinuxGuest && vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running }
 
     /// Returns why the request could not be sent, or nil. The probe's `BVDISC` line says how it went.
     func insertDisc(_ url: URL) -> String? {
@@ -111,20 +111,6 @@ struct HvfDiscMenuItem: View {
             if session.disc != nil {
                 Button("Eject Disc Image", systemImage: "eject") { HvfPauseControl<EmptyView>.tell(session.ejectDisc()) }
                     .accessibilityIdentifier("bridgevm.library.vm.eject-disc")
-            }
-        }
-    }
-}
-
-/// The disc's drive letter, or why there is no disc, over the VM display.
-struct HvfDiscNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let text = session.discNotice {
-            HvfNoticeStrip(identifier: "bridgevm.storage.disc", title: "disc notice",
-                           announcement: text, dismiss: { session.discNotice = nil }) {
-                Text(text)
             }
         }
     }

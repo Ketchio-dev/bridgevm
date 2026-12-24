@@ -17,7 +17,7 @@ extension HvfEngineConfig {
     /// The 2D virtio-gpu rides on a guest with the signed display driver and 3D off. vm.json's
     /// `experimental3DAllowed` is the user's "Use 3D graphics (experimental)" choice.
     static func virtioGpu2d(for config: VMConfig) -> Bool {
-        config.virtioDisplayDriverInstalled == true && config.experimental3DAllowed != true
+        config.isLinux || config.virtioDisplayDriverInstalled == true && config.experimental3DAllowed != true
     }
 
     static func libraryVM(_ config: VMConfig, rootURL: URL = VMLibrary.root, e2eHostDiagnosticStopAdmitted: Bool = false) -> HvfEngineConfig? {
@@ -26,6 +26,7 @@ extension HvfEngineConfig {
         // yet; the detail view routes it to the install panel instead.
         if config.installPending == true { return nil }
         let evidenceDir = config.bundlePath + "/logs/hvf"
+        let linux = config.isLinux
         return HvfEngineConfig(
             targetDiskPath: config.diskPath ?? (config.bundlePath + "/disks/hvf-target.raw"),
             uefiVarsPath: config.bundlePath + "/metadata/hvf-vars.fd",
@@ -33,26 +34,28 @@ extension HvfEngineConfig {
             watchdogMs: nil,
             ramMiB: config.hvfRAMMiB,
             smpCpus: config.hvfCPUs,
-            clipboardSync: config.clipboardSyncEnabled ?? true,
-            shareHostDir: config.sharedFolderHostPath,
-            shareGuestDir: config.sharedFolderGuestPath,
+            clipboardSync: !linux && config.clipboardSyncEnabled ?? true,
+            shareHostDir: linux ? nil : config.sharedFolderHostPath,
+            shareGuestDir: linux ? nil : config.sharedFolderGuestPath,
             virtioNet: config.networkEnabled ?? true,
-            virtioGpu3d: config.experimental3DAllowed ?? false,
+            virtioGpu3d: !linux && config.experimental3DAllowed ?? false,
             virtioGpu2d: Self.virtioGpu2d(for: config),
             nvmeBufferedIO: false,
             durableDiskWrites: config.durableDiskWritesEnabled ?? false,
             rollback: config.rollbackEnabled ?? false,
-            microphoneEnabled: config.microphoneEnabled ?? false,
+            microphoneEnabled: !linux && config.microphoneEnabled ?? false,
             portForwards: HvfPortForwards.saved(config.portForwards),
             dataDisks: HvfDataDisks.names(config.dataDisks).map { HvfDataDisks.url($0, bundlePath: config.bundlePath).path },
             guestResolution: config.guestResolution,
             retinaResolution: config.retinaResolution,
             commandKeyMode: HvfCommandKeyMode(saved: config.commandKeyMode),
             ctlFilePath: config.bundlePath + "/metadata/hvf.ctl",
-            vtpmStateDir: config.bundlePath + "/metadata/vtpm",
+            vtpmStateDir: linux ? nil : config.bundlePath + "/metadata/vtpm",
             swtpmBin: VTPMStateSecurity.defaultSwtpmCommand(),
             vtpmKeyID: config.slug,
-            libraryContext: HvfLibraryLaunchContext(config: config, rootURL: rootURL, e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted)
+            libraryContext: HvfLibraryLaunchContext(config: config, rootURL: rootURL, e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted),
+            linuxGuest: linux,
+            installerISO: linux ? config.isoPath : nil
         )
     }
 }

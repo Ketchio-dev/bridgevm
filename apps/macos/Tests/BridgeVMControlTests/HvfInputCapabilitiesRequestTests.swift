@@ -21,7 +21,7 @@ final class HvfInputCapabilitiesRequestTests: XCTestCase {
         XCTAssertEqual(request.consume(lines: ["BVAGENT CMD \(request.command) exit=0", "| " + marker + "\r",
             "| BVAGENT END \(request.command)", "| BVINPUT_TEXT \(id.uuidString) CARET", "| ",
             "BVAGENT END \(request.command)"]), .supported)
-        XCTAssertTrue(request.caret)
+        XCTAssertTrue(request.takes(.caret))
     }
 
     func testExtraCapabilityKeywordFromANewerAgentIsAccepted() {
@@ -47,12 +47,6 @@ final class HvfInputCapabilitiesRequestTests: XCTestCase {
         var incomplete = HvfInputCapabilitiesRequest(id: id)
         XCTAssertEqual(incomplete.consume(lines: ["BVAGENT CMD \(incomplete.command) exit=0",
             "BVAGENT END \(incomplete.command)"]), .failed(.invalidReceipt))
-    }
-
-    func testRestartInvalidatesEarlierSuccessInSameBatch() {
-        var request = HvfInputCapabilitiesRequest(id: id)
-        XCTAssertEqual(request.consume(lines: ["BVAGENT CMD \(request.command) exit=0", marker,
-            "BVAGENT END \(request.command)", "BVAGENT re-READY"]), .failed(.restarted))
     }
 
     func testForeignAndOutOfOrderReceiptsCannotEnableSupport() {

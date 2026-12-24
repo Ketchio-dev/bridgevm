@@ -79,4 +79,71 @@ final class HvfLiveSnapshotTests: XCTestCase {
         let left = try files.contentsOfDirectory(atPath: HvfWindowsSnapshotStore.directory(bundle: bundle).path)
         XCTAssertFalse(left.contains { $0.hasPrefix(snapshot.id) }, "\(left)")
     }
+
+    /// Deleting removed the files one by one: stopped in between, the snapshot stayed in the list without its disk,
+    /// and a file with Windows' memory could stay for good.
+    func testAnInterruptedDeleteLeavesNoBrokenSnapshotAndTheNextStartFinishesIt() throws {
+        let files = FileManager.default
+        let bundle = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("delete-" + UUID().uuidString)
+        defer { try? files.removeItem(at: bundle) }
+        let snapshot = HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("20261224-120000.snapshot")
+        let manifest = snapshot.appendingPathComponent("manifest.json")
+        try files.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        for name in ["disk.raw", "vars.fd", "manifest.json"] { try Data([1]).write(to: snapshot.appendingPathComponent(name)) }
+        let state = HvfLiveSnapshot.stateFile(snapshot)
+        try Data("memory".utf8).write(to: state)
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: bundle).count, 1)
+
+        // A locked file stops the removal part of the way.
+        XCTAssertEqual(chflags(manifest.path, UInt32(UF_IMMUTABLE)), 0)
+        XCTAssertThrowsError(try HvfWindowsSnapshotStore.delete(snapshot, bundle: bundle))
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: bundle), [])
+        let folder = HvfWindowsSnapshotStore.directory(bundle: bundle)
+        for file in try files.subpathsOfDirectory(atPath: folder.path) {
+            _ = chflags(folder.appendingPathComponent(file).path, 0)
+        }
+        HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [])
+    }
+
+    /// The app gave up after 120 s and removed the folder the VMM was still writing to: with much memory on a slow
+    /// drive a live snapshot could never succeed.
+    func testASaveIsGivenUpOnlyWhenNothingIsWrittenAnyMore() throws {
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("save-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let began = Date(timeIntervalSinceNow: -600)
+        XCTAssertTrue(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
+        XCTAssertFalse(HvfLiveSnapshot.saveStalled(staging: staging, began: Date()))
+        let writing = staging.appendingPathComponent("suspend.saving")
+        try Data([1]).write(to: writing)
+        XCTAssertFalse(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -300)], ofItemAtPath: writing.path)
+        XCTAssertTrue(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
+    }
+
+    /// An app crash or force quit after `SAVE` left a file as large as Windows' memory, and a disk clone, for good.
+    func testAStartClearsWhatAnInterruptedSnapshotLeftButNotOneStillBeingMade() async throws {
+        let f = try HvfGUIStartFixture()
+        let bundle = f.root.appendingPathComponent("library/vm/bundle.vmbridge")
+        let staging = HvfLiveSnapshot.stagingURL(bundle: bundle), state = staging.appendingPathComponent("suspend.state")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data("memory".utf8).write(to: state)
+        var config = f.base.config
+        config.libraryContext = HvfLibraryLaunchContext(config: VMConfig(
+            id: "vm", name: "VM", displayName: "VM", backendKind: "hvf-engine", bootMode: "windows-hvf",
+            bundlePath: bundle.path, runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
+            leasesPath: "", guestName: "Windows", displayWidth: 1280, displayHeight: 800, installPending: false,
+            memMiB: 6144, cpuCount: 4, experimental3DAllowed: false), rootURL: f.root)
+        for making in [true, false] {
+            var launched = false
+            _ = await HvfGUIStartWorker.run(.init(config: config, repoRoot: f.root, policy: .attachOrStart,
+                keyProvider: f.effects, processIsRunning: { _ in false },
+                launch: { _ in launched = true; throw CocoaError(.executableNotLoadable) },
+                makingSnapshot: making, effectAdmission: .init(), permit: { true }))
+            XCTAssertTrue(launched)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: state.path), making)
+        }
+        await f.clean()
+    }
 }

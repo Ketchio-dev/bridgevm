@@ -52,25 +52,8 @@ impl AgentConsoleHarness {
     pub(super) fn t_ms(&self, now: Instant) -> u128 {
         now.duration_since(self.start).as_millis()
     }
-    /// Whether this harness must retain the legacy every-exit automation tick.
-    /// Agent-only BOOT_TIMER runs and measurement-safe periodic tests are driven
-    /// by ServiceWake and return false.
-    pub const fn per_exit_tick_needed(&self) -> bool {
-        self.scripted_test && !self.periodic_test
-    }
-    /// A READY hello or proactive PONG is emitted by the logon agent, making
-    /// it a stable desktop signal that is not invalidated by clock pixels.
-    pub fn desktop_ready(&self) -> bool {
-        !matches!(
-            self.state,
-            AgentConsoleState::WaitingReady | AgentConsoleState::TimedOut
-        )
-    }
     pub fn from_env(start: Instant) -> Option<Self> {
-        let scripted_test = env_flag(TEST_ENV);
-        let periodic_test = scripted_test && env_flag(TEST_PERIODIC_ENV);
-        let boot_timer_agent = env_flag(BOOT_TIMER_AGENT_ENV);
-        if !scripted_test && !boot_timer_agent {
+        if !env_flag(TEST_ENV) {
             return None;
         }
         let service = env_flag(SERVICE_ENV);
@@ -96,17 +79,11 @@ impl AgentConsoleHarness {
         Some(Self {
             start,
             timeout: Duration::from_millis(env_u64(TIMEOUT_MS_ENV, DEFAULT_TIMEOUT_MS)),
-            scripted_test,
-            periodic_test,
             framer: LineFramer::new(),
             inbound_scratch: Vec::new(),
             line_scratch: Vec::new(),
             state: AgentConsoleState::WaitingReady,
-            commands: if scripted_test {
-                agent_commands_from_env()
-            } else {
-                Vec::new()
-            },
+            commands: agent_commands_from_env(),
             last_ping: None,
             out_since: None,
             get_accum: None,
@@ -242,17 +219,9 @@ impl AgentConsoleHarness {
                 // complete single-line reply advances to the next command; a
                 // chunked GET stays in-flight until GETEND; a stray line is
                 // ignored.
-                let progress = if let Some(progress) = self.handle_unlabelled_get_fragment(line) {
-                    progress
-                } else {
-                    let command = self.commands[index].clone();
-                    self.handle_reply_line(line, &command)
-                };
-                match progress {
-                    ReplyProgress::Complete => {
-                        self.send_next_command_with_sender(index + 1, now, send);
-                    }
-                    ReplyProgress::Incomplete | ReplyProgress::Ignored => {}
+                let command = self.commands[index].clone();
+                if let ReplyProgress::Complete = self.handle_reply_line(line, &command) {
+                    self.send_next_command_with_sender(index + 1, now, send);
                 }
             }
             AgentConsoleState::Service => {
@@ -300,8 +269,8 @@ impl AgentConsoleHarness {
             self.finish_out(command, rest);
             return ReplyProgress::Complete;
         }
-        if let Some(progress) = self.handle_unlabelled_get_fragment(line) {
-            return progress;
+        if self.take_get_fragment(line) {
+            return ReplyProgress::Incomplete;
         }
         if let Some(rest) = line.strip_prefix("GETEND ") {
             return self.end_get(command, rest);
@@ -348,16 +317,14 @@ impl AgentConsoleHarness {
         }
         ReplyProgress::Ignored
     }
-    pub(super) fn handle_unlabelled_get_fragment(&mut self, line: &str) -> Option<ReplyProgress> {
-        if let Some(rest) = line.strip_prefix("GETBEG ") {
-            self.begin_get(rest);
-            return Some(ReplyProgress::Incomplete);
+    /// A GETBEG or GETCHUNK line, kept for the GETEND; false for any other.
+    pub(super) fn take_get_fragment(&mut self, line: &str) -> bool {
+        match RangePart::parse(line) {
+            Some(RangePart::Begin(rest)) => self.begin_get(rest),
+            Some(RangePart::Chunk(rest)) => self.accum_get_chunk(rest),
+            _ => return false,
         }
-        if let Some(rest) = line.strip_prefix("GETCHUNK ") {
-            self.accum_get_chunk(rest);
-            return Some(ReplyProgress::Incomplete);
-        }
-        None
+        true
     }
     pub(super) fn send_next_command_with_sender(
         &mut self,
@@ -438,7 +405,7 @@ impl AgentConsoleHarness {
         } else {
             MAX_AGENT_GET_BYTES
         };
-        let accum = GetAccum {
+        let mut accum = GetAccum {
             path,
             total,
             nchunks,
@@ -449,7 +416,6 @@ impl AgentConsoleHarness {
         };
         // The guest declares `total`; never reserve or accept past the bound.
         // An oversized GET, or a part of a file, accumulates nothing and ends as a short read.
-        let mut accum = accum;
         accum.bytes.reserve(accum.limit());
         self.get_accum = Some(accum);
     }
@@ -467,16 +433,6 @@ impl AgentConsoleHarness {
             accum.bytes.extend_from_slice(&bytes);
             accum.chunks_seen += 1;
         }
-    }
-    pub(super) fn take_finished_get(&mut self) -> Option<FinishedGet> {
-        self.get_accum.take().map(|accum| FinishedGet {
-            path: accum.path,
-            total: accum.total,
-            nchunks: accum.nchunks,
-            bytes: accum.bytes,
-            chunks_seen: accum.chunks_seen,
-            range: accum.range,
-        })
     }
     /// OUTBEG <exit> <total> <nchunks> — start bounded command-output
     /// reassembly. Oversized declarations are remembered as invalid without

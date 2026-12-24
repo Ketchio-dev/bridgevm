@@ -34,7 +34,7 @@ extension HvfEngineSession {
     /// agent starts again when the VM runs on. Also quiet when Windows can't start from the disk
     /// (HvfBootFailureNotice): no agent will come, and restarting Windows doesn't help.
     private var agentSilenceWatched: Bool {
-        guard pause == .running, restartRequest == nil, !guiStartCleanupOnly,
+        guard !isLinuxGuest, pause == .running, restartRequest == nil, !guiStartCleanupOnly,
               bootFailureNotice.text == nil else { return false }
         switch connectionState {
         case .booting, .connected: return true

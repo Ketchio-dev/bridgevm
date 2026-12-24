@@ -1,5 +1,13 @@
 import Foundation
 
+/// Local submission outcomes do not establish guest delivery or consumption.
+enum HvfTextInputSubmission: Equatable {
+    case refused
+    case acceptedForProcessing
+    /// The existing ASCII path attempted its writes without an acknowledgment.
+    case legacyAttempted
+}
+
 extension HvfEngineSession {
     var textInputTarget: HvfTextInputTargetIdentity { .init(owner: ObjectIdentifier(self), generation: inputDriver.textInputGeneration, binding: inputBinding) }
 
@@ -26,7 +34,9 @@ extension HvfEngineSession {
         if ownedProcessIdentity != nil { liveInputFile.pin(in: config.evidenceDir) }
         legacyPaste = HvfLegacyPasteState()
         heldKeys = HvfHeldKeys()
-        inputDriver.beginOwnedBoot(binding: inputBinding)
+        // Linux has no agent route to wait for: every key, chord and click takes the VMM's own keyboard and mouse.
+        if isLinuxGuest { inputDriver.attachUnknown(binding: inputBinding) }
+        else { inputDriver.beginOwnedBoot(binding: inputBinding) }
     }
 
     /// Pause, Stop, teardown and the display's other target changes (focus loss keeps queued input: displayLostFocus);

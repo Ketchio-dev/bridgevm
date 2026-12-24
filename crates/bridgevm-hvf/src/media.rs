@@ -278,11 +278,7 @@ impl VirtBootMediaConfig {
         cfg.platform_devices.second_display_present = cfg.platform_devices.virtio_gpu_present
             && !env_flag("BRIDGEVM_VIRTIO_GPU_3D")
             && env_flag("BRIDGEVM_SECOND_DISPLAY");
-        // The BOOT_TIMER desktop probe communicates exclusively over the
-        // virtio-console agent port. Make the probe self-contained even for
-        // direct probe invocations that do not use the installed-boot wrapper.
-        cfg.platform_devices.virtio_console_present =
-            env_flag("BRIDGEVM_VIRTIO_CONSOLE") || env_flag("BRIDGEVM_BOOT_TIMER_DESKTOP_AGENT");
+        cfg.platform_devices.virtio_console_present = env_flag("BRIDGEVM_VIRTIO_CONSOLE");
         cfg.platform_devices.virtio_gpu_pci_device_id = virtio_gpu_pci_device_id_from_env();
         cfg.platform_devices.virtio_net_backend = VirtioNetBackendKind::from_env_value(
             env::var("BRIDGEVM_VIRTIO_NET_BACKEND").ok().as_deref(),
@@ -356,7 +352,6 @@ mod tests {
             "BRIDGEVM_VIRTIO_NET",
             "BRIDGEVM_VIRTIO_GPU",
             "BRIDGEVM_VIRTIO_CONSOLE",
-            "BRIDGEVM_BOOT_TIMER_DESKTOP_AGENT",
             "BRIDGEVM_VIRTIO_GPU_PCI_DEVICE_ID",
             "BRIDGEVM_VIRTIO_GPU_3D_BIND_ID",
             "BRIDGEVM_VIRTIO_NET_BACKEND",
@@ -484,7 +479,7 @@ mod tests {
         env::set_var("BRIDGEVM_INSTALLER_ISO", "/installer.iso");
         env::set_var("BRIDGEVM_RAMFB", "1");
         env::set_var("BRIDGEVM_DISABLE_RAMFB_DEVICE", "no");
-        env::set_var("BRIDGEVM_BOOT_TIMER_DESKTOP_AGENT", "false");
+        env::set_var("BRIDGEVM_VIRTIO_CONSOLE", "false");
 
         let cfg = VirtBootMediaConfig::from_probe_env();
 
@@ -559,18 +554,6 @@ mod tests {
         let _guard = ENV_LOCK.lock().unwrap();
         clear_probe_disable_env();
         env::set_var("BRIDGEVM_VIRTIO_CONSOLE", "yes");
-
-        let cfg = VirtBootMediaConfig::from_probe_env();
-
-        assert!(cfg.platform_devices.virtio_console_present);
-        clear_probe_disable_env();
-    }
-
-    #[test]
-    fn boot_timer_agent_signal_implies_virtio_console() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        clear_probe_disable_env();
-        env::set_var("BRIDGEVM_BOOT_TIMER_DESKTOP_AGENT", "yes");
 
         let cfg = VirtBootMediaConfig::from_probe_env();
 

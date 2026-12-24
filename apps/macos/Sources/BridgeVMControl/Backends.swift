@@ -30,7 +30,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var name: String
     var displayName: String
     var backendKind: String          // see BackendKind
-    var bootMode: String?            // "direct-kernel" (default) | "iso-efi"
+    var bootMode: String?            // "windows-hvf", "linux-hvf" (HvfLinuxGuest), or a removed engine's mode
     var bundlePath: String
     var runnerPath: String
     var launchSpecPath: String
@@ -43,13 +43,14 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var displayHeight: Int
     var startWithBridgeVM: Bool? = nil
     var installPending: Bool? = nil  // true for a freshly-created ISO VM not yet installed
-    var isoPath: String? = nil       // Windows install ISO
+    var isoPath: String? = nil       // a Linux VM's installer ISO, read where the user keeps it
     var diskPath: String? = nil      // qcow2/raw install target
     var memMiB: Int? = nil
     var cpuCount: Int? = nil
     var networkEnabled: Bool? = nil  // nil == default on; false disables the guest NIC (HVF only)
     var experimental3DAllowed: Bool? = nil
     var virtioDisplayDriverInstalled: Bool? = nil  // nil == false; true: the Microsoft-signed virtio-win display driver is installed or staged in this guest, so a 3D-off launch attaches the 2D virtio-gpu (HVF only)
+    var waitingDisplayDriver: HvfDisplayDriverFlag.Pending? = nil  // installed or removed before a suspend: applied to the two flags above at the next full stop
     var hardwareCursor: Bool? = nil  // nil == true: with that driver, Windows' pointer shows as the Mac cursor (the app sets viogpudo's HWCursor=1); false: the app writes HWCursor=0 instead (HVF only)
     var clipboardSyncEnabled: Bool? = nil  // nil == default on; false keeps two-way clipboard sync off (HVF only)
     var rollbackEnabled: Bool? = nil  // nil == off; true: changes to the disk are discarded when Windows shuts down (HVF only, HvfRollback.swift)

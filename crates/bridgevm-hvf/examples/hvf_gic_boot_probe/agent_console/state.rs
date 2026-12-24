@@ -4,10 +4,6 @@ use super::*;
 
 pub(super) const TEST_ENV: &str = "BRIDGEVM_VIRTIO_CONSOLE_TEST";
 
-pub(super) const TEST_PERIODIC_ENV: &str = "BRIDGEVM_VIRTIO_CONSOLE_TEST_PERIODIC";
-
-pub(super) const BOOT_TIMER_AGENT_ENV: &str = "BRIDGEVM_BOOT_TIMER_DESKTOP_AGENT";
-
 pub(super) const CMDS_ENV: &str = "BRIDGEVM_VIRTIO_CONSOLE_CMDS";
 
 pub(super) const TIMEOUT_MS_ENV: &str = "BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS";
@@ -72,15 +68,6 @@ pub(super) const MAX_SERVICE_QUEUE_DEPTH: usize = 1024;
 pub struct AgentConsoleHarness {
     pub(super) start: Instant,
     pub(super) timeout: Duration,
-    /// Scripted console tests intentionally preserve their historical
-    /// per-vCPU-exit polling cadence. The BOOT_TIMER-only desktop signal uses
-    /// the probe's periodic ServiceWake instead, so measurement does not add a
-    /// platform-mutex acquisition to every CPU0 exit.
-    pub(super) scripted_test: bool,
-    /// Run scripted commands from the service thread's own tick instead of
-    /// taking the automation lock on every CPU0 exit. This keeps boot measurements honest
-    /// while still allowing a deterministic command after agent handshake.
-    pub(super) periodic_test: bool,
     pub(super) framer: LineFramer,
     pub(super) inbound_scratch: Vec<u8>,
     pub(super) line_scratch: Vec<String>,
@@ -210,15 +197,6 @@ pub(super) struct GetAccum {
     pub(super) range: Option<GetRange>,
     /// The most a whole-file reply may bring (harness_protocol.rs).
     pub(super) bound: usize,
-}
-
-pub(super) struct FinishedGet {
-    pub(super) path: String,
-    pub(super) total: usize,
-    pub(super) nchunks: usize,
-    pub(super) bytes: Vec<u8>,
-    pub(super) chunks_seen: usize,
-    pub(super) range: Option<GetRange>,
 }
 
 /// A GETRANGE reply's GETBEG tail: the range's offset, and the file's size and time after the read.
@@ -385,72 +363,6 @@ pub(super) enum ReplyProgress {
     Complete,
     /// The line didn't match this request; ignore it (stay in-flight).
     Ignored,
-}
-
-pub(super) enum InFlightSnapshot {
-    ClipPoll,
-    ClipPush {
-        guest_bytes: usize,
-    },
-    ClipCaps,
-    ClipImagePush,
-    ClipImagePull,
-    ClipFilesPull,
-    ClipFilesPush,
-    ClipFilesAbort,
-    Ctl(String),
-    Ping,
-    ShareLs,
-    ShareGet {
-        name: String,
-    },
-    SharePut,
-    ShareBigPut,
-    ShareDel {
-        name: String,
-        direction: ShareDelDirection,
-    },
-    TimeSync,
-    Drop,
-    FileOut,
-    AgentUpdate,
-    PrintRange,
-    PrintDel,
-}
-
-impl InFlightSnapshot {
-    pub(super) fn from_req(req: &ServiceReq) -> Self {
-        match req {
-            ServiceReq::ClipPoll => Self::ClipPoll,
-            ServiceReq::ClipPush(text, _) => Self::ClipPush {
-                guest_bytes: to_guest_crlf_len(text),
-            },
-            ServiceReq::ClipCaps => Self::ClipCaps,
-            ServiceReq::ClipImagePush(_) => Self::ClipImagePush,
-            ServiceReq::ClipImagePull { .. } => Self::ClipImagePull,
-            ServiceReq::ClipFilesPull { .. } => Self::ClipFilesPull,
-            ServiceReq::ClipFilesPush(_) => Self::ClipFilesPush,
-            ServiceReq::ClipFilesAbort => Self::ClipFilesAbort,
-            ServiceReq::Ctl(command) => Self::Ctl(command.clone()),
-            ServiceReq::Ping => Self::Ping,
-            ServiceReq::ShareLs => Self::ShareLs,
-            ServiceReq::ShareGet { name } | ServiceReq::ShareRange { name, .. } => {
-                Self::ShareGet { name: name.clone() }
-            }
-            ServiceReq::SharePut { .. } => Self::SharePut,
-            ServiceReq::ShareBigPut(_) => Self::ShareBigPut,
-            ServiceReq::ShareDel { name, direction } => Self::ShareDel {
-                name: name.clone(),
-                direction: *direction,
-            },
-            ServiceReq::TimeSync => Self::TimeSync,
-            ServiceReq::Drop(_) => Self::Drop,
-            ServiceReq::FileOut(_) => Self::FileOut,
-            ServiceReq::AgentUpdate(_) => Self::AgentUpdate,
-            ServiceReq::PrintRange => Self::PrintRange,
-            ServiceReq::PrintDel { .. } => Self::PrintDel,
-        }
-    }
 }
 
 impl LineFramer {

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use crate::virtio_gpu::{read_from_backing_into_from, BackingReadCursor};
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
@@ -51,36 +52,6 @@ pub(crate) fn resource_32bpp_offset(width: u32, x: u32, y: u32) -> Option<u64> {
         .checked_mul(u64::from(width))
         .and_then(|row| row.checked_add(u64::from(x)))
         .and_then(|pixels| pixels.checked_mul(4))
-}
-
-pub(crate) fn read_scattered_backing_into(
-    mem: &dyn GuestMemoryMut,
-    backing: &[BlobMemEntry],
-    mut offset: u64,
-    dst: &mut [u8],
-) -> bool {
-    let mut copied = 0usize;
-    for entry in backing {
-        let entry_len = u64::from(entry.len);
-        if offset >= entry_len {
-            offset -= entry_len;
-            continue;
-        }
-        let available = usize::try_from(entry_len - offset).unwrap_or(usize::MAX);
-        let count = available.min(dst.len().saturating_sub(copied));
-        let Some(gpa) = entry.addr.checked_add(offset) else {
-            return false;
-        };
-        if !mem.read_into(gpa, &mut dst[copied..copied + count]) {
-            return false;
-        }
-        copied += count;
-        if copied == dst.len() {
-            return true;
-        }
-        offset = 0;
-    }
-    copied == dst.len()
 }
 
 /// The entry where the last write into a backing began, and that entry's
@@ -192,13 +163,20 @@ enum CopySource {
 }
 
 impl LocalCopy {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.regions
+            .iter()
+            .map(|copy| u64::from(copy.region.width) * u64::from(copy.region.height) * 4)
+            .sum()
+    }
+
     /// Copy the pixels. The blobs must still be mapped.
     pub(crate) fn run(&self, mem: &dyn GuestMemoryMut) {
         let mut scratch = Vec::new();
         let copied = self.regions.iter().all(|copy| {
-            let mut cursor = BackingWriteCursor::default();
+            let mut cursors = Default::default();
             (0..copy.region.height)
-                .all(|y| copy.copy_row(mem, y, &mut cursor, &mut scratch).is_some())
+                .all(|y| copy.copy_row(mem, y, &mut cursors, &mut scratch).is_some())
         });
         debug_assert!(copied, "the regions were checked before the copy");
     }
@@ -209,7 +187,7 @@ impl RegionCopy {
         &self,
         mem: &dyn GuestMemoryMut,
         y: u32,
-        cursor: &mut BackingWriteCursor,
+        (from_cursor, to_cursor): &mut (BackingReadCursor, BackingWriteCursor),
         scratch: &mut Vec<u8>,
     ) -> Option<()> {
         let r = &self.region;
@@ -217,7 +195,7 @@ impl RegionCopy {
             CopySource::Guest { width, backing } => {
                 scratch.resize(r.width as usize * 4, 0);
                 let from = resource_32bpp_offset(*width, r.src_x, r.src_y + y)?;
-                if !read_scattered_backing_into(mem, backing, from, scratch) {
+                if !read_from_backing_into_from(mem, backing, from, scratch, from_cursor) {
                     return None;
                 }
                 scratch.as_slice()
@@ -238,7 +216,7 @@ impl RegionCopy {
             }
         };
         let to = resource_32bpp_offset(self.dst_width, r.dst_x, r.dst_y + y)?;
-        write_scattered_backing(mem, &self.dst, to, row, cursor).then_some(())
+        write_scattered_backing(mem, &self.dst, to, row, to_cursor).then_some(())
     }
 }
 
@@ -305,16 +283,6 @@ impl VirtioGpu3d {
         } else {
             Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
         })
-    }
-
-    /// Run `copy` now, or leave it for the queue thread (`unlocked_copy`).
-    pub(crate) fn start_local_copy(&mut self, mem: &dyn GuestMemoryMut, copy: LocalCopy) {
-        if self.unlocked_copy {
-            self.queued_copy = Some(copy);
-        } else {
-            copy.run(mem);
-            self.finish_local_copy(copy);
-        }
     }
 
     pub(crate) fn finish_local_copy(&mut self, copy: LocalCopy) {

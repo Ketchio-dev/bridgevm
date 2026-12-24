@@ -55,7 +55,7 @@ struct HvfWindowsSnapshotCard: View {
                 if model.busy { ProgressView().controlSize(.small).accessibilityHidden(true) }
             }
             .disabled((session.hasActiveRuntimeWork && !session.liveSnapshotAvailable) || model.busy)
-            Text(statusText)
+            HvfGuestText(statusText)
                 .font(.caption)
                 .foregroundColor(model.failed ? .red : .secondary)
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.status")

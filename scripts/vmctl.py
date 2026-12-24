@@ -7,6 +7,7 @@ import base64
 from collections import deque
 import fcntl
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ from unicodedata import normalize
 import uuid
 
 from vmctl_frame import CropError, NoChange, capture, dimensions
-from vmctl_windows import ControlError, focus_window, guest_restarted, parse_buttons, window_bounds, window_target, windows
+from vmctl_windows import ControlError, focus_window, guest_restarted, parse_controls, window_bounds, window_target, windows
 
 
 # Passed through as they are: the native CLI has its own options, checks and exit codes.
@@ -35,10 +36,15 @@ RUN_CHANGED = "VM run changed. Check its status, and take a new screenshot befor
 UNCERTAIN = {
     "launch-app": "Could not confirm the launch request. Check Windows before retrying.",
     "focus-window": "Focus not confirmed. Check Windows and Guest Tools. The request may still take effect; it was not repeated.",
+    "press-control": "The press was sent once, but the app hasn't confirmed it. It may have opened a dialog: check the windows. "
+                     "It was not repeated.",
     "pointer": "Windows may still hold the left button down. Check Windows before sending anything else; a click there "
                "releases it. The drag was not replayed.",
     "put-file": "Copy not confirmed. The file may still arrive; check the Windows desktop before copying it again.",
 }
+
+
+REQUESTS = ("launch-app", "focus-window", "press-control")  # Their results say whether one was sent.
 
 
 def native(options, command, *operands):
@@ -221,6 +227,7 @@ class Guest:
         header, end = f"BVAGENT CMD {label} exit=".encode(), f"BVAGENT END {label}".encode()
         while not (line := self.next_line()).startswith(header):
             if refusal and line.rstrip(b"\r") == refusal[0].encode():
+                self.acted = False
                 raise ControlError(refusal[1])
         code, output, size = int(line[len(header):]), [], 0
         while (line := self.next_line()).rstrip(b"\r") != end:
@@ -246,6 +253,21 @@ def b64(text):
     return base64.b64encode(text.encode()).decode()
 
 
+def plain_output(output):
+    """PowerShell writes progress and errors as CLIXML to a redirected stderr. Keep the messages, drop the rest."""
+    if "#< CLIXML" not in output:
+        return output
+
+    def messages(block):
+        text = html.unescape("".join(re.findall(r'<S S="\w+">(.*?)</S>', block[0], re.S)))
+        text = re.sub("_x([0-9A-F]{4})_", lambda match: chr(int(match[1], 16)), text)
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+    output = re.sub(r"^#< CLIXML\r?\n", "", output, flags=re.M)
+    return re.sub(r'<Objs Version="[0-9.]+" xmlns="http://schemas\.microsoft\.com/powershell/2004/04">.*?</Objs>',
+                  messages, output, flags=re.S)
+
+
 def exec_script(guest, options):
     # Universal newline translation would also change multiline literals.
     script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
@@ -257,7 +279,7 @@ def exec_script(guest, options):
     if len(command) > 8157:  # cmd.exe /c wrapper leaves this much of Windows' 8191-character limit
         raise ControlError("PowerShell source exceeds the guest cmd.exe limit; place a larger script in the shared folder and invoke its guest path.")
     code, output = guest.run(command)
-    return report(options, code, output=output)
+    return report(options, code, output=plain_output(output))
 
 
 UNSUPPORTED_APPS = "This version of Guest Tools does not support Windows app requests. Update Guest Tools."
@@ -306,7 +328,7 @@ def launch_app(guest, options):
     return report(options, code or 1, error=UNCERTAIN["launch-app"], requested=None)
 
 
-# Exact optional markers from HvfInputCapabilityReceipt. Never return guest-provided names.
+# Exact optional markers from HvfInputCapability. Never return guest-provided names.
 INPUT_FLAGS = {
     "shiftEnterSpace": "BVINPUT_KEYS {} SHIFT_ENTER_SPACE",
     "ctrlShiftChords": "BVINPUT_CHORDS {} CTRL_SHIFT_CHORDS",
@@ -318,6 +340,7 @@ INPUT_FLAGS = {
     "middleButton": "BVINPUT_POINTER {} MIDDLE",
     "xButtons": "BVINPUT_POINTER {} XBUTTONS",
     "doubleClick": "BVINPUT_POINTER {} DOUBLECLICK",
+    "relativePointer": "BVINPUT_POINTER {} RELATIVE",
     "caret": "BVINPUT_TEXT {} CARET",
     "queuedTextDispatch": "BVINPUT_TEXT {} QUEUED_DISPATCH",
     "drag": "BVINPUT_POINTER {} DRAG",
@@ -383,21 +406,64 @@ def focus(guest, options):
     return report(options, 0, output="Window observed in the foreground.", requested=sent, foreground=True)
 
 
+CONTROL_ERRORS = {
+    "missing": "No visible control has that type and name. List the controls again.",
+    "ambiguous": "More than one control has that type and name. Add its automationId, or use a screenshot and a click.",
+    "changed": "The control changed while it was being found. List the controls again.",
+    "disabled": "The control is disabled.",
+    "unpressable": "The control can't be pressed by name. Use a screenshot and a click.",
+    "too-many": "The window has too many controls to be sure this is the right one. Use a screenshot and a click.",
+    "window": "The window is closed, minimized or belongs to another process. List the windows again.",
+    "desktop": "Windows is locked or shows an administrator prompt. It needs the user.",
+    "elevated": "Windows runs its desktop as administrator, so controls can't be read. Use screenshots.",
+    "timeout": "The app isn't responding. Wait, or check its window for a dialog.",
+}
+
+
+def query_controls(guest, request, **how):
+    # An older relay answers PING itself rather than treating a new verb as a shell command.
+    command = f"PING BVCONTROLS2 {uuid.uuid4()} {request}"
+    update = "Update BridgeVM and Guest Tools to use controls."
+    code, output = guest.run(command, refusal=(f"BVAGENT {command} -> PONG", update), **how)
+    if code == 255:
+        guest.acted = False
+        raise ControlError(update)
+    lines = output.splitlines()
+    reason = lines[-1][4:] if lines and lines[-1].startswith("ERR ") else None
+    if reason is None and code == 0 and lines:
+        return lines
+    if reason is not None and not any(line.startswith("SENT ") for line in lines):
+        guest.acted = False
+    raise ControlError(CONTROL_ERRORS.get(reason, "Windows could not read this window's controls. Use a screenshot."))
+
+
 def controls(guest, options):
-    # Guest Tools checks the foreground window and its bounds before and after reading.
-    # Older relays forward PING rather than treating a new verb as a shell command.
-    request = f"BVCONTROLS1 {uuid.uuid4()} {window_target(options.target).replace(':', ' ')}"
-    update = "Update BridgeVM and Guest Tools to list buttons."
-    code, output = guest.run("PING " + request, refusal=(f"BVAGENT PING {request} -> PONG", update))
-    if code:
-        raise ControlError(update if code == 255 else
-                           "Could not list buttons. Check the foreground window, Guest Tools and desktop button observer.")
-    window, buttons = parse_buttons(output, request)
-    summary = f"Windows buttons: {len(buttons)}"
+    *rows, last = query_controls(guest, "list " + window_target(options.target).replace(":", " "))
+    complete = last == "END complete"
+    try:
+        found = parse_controls(rows if last.startswith("END ") else [*rows, last])
+    except ValueError:
+        raise ControlError("Invalid control list. Check the window and update Guest Tools.") from None
+    summary = f"Windows controls: {len(found)}" + ("" if complete else " (partial: the app was slow or has more)")
     if not options.json:
-        summary += "".join(f"\n{b['width']}x{b['height']} at {b['x']},{b['y']}\t{b['name']!r}\t{b['automationId']!r}"
-                           for b in buttons)
-    return report(options, 0, output=summary, window=window, buttons=buttons)
+        for c in found:
+            shown = "password" if c.get("password") else repr(c["value"]) if "value" in c else ""
+            summary += (f"\n{c['type']}\t{c['name']!r}\t{c.get('automationId', '')!r}\t{'' if c['enabled'] else 'disabled'}\t"
+                        f"{c['width']}x{c['height']} at {c['x']},{c['y']}\t{shown}")
+    return report(options, 0, output=summary, controls=found, complete=complete)
+
+
+def press_control(guest, options):
+    if not (options.name or options.id):
+        raise ControlError("Give the control's name or its automationId.")
+    if not re.fullmatch("[a-z]{1,16}", options.type) or max(len(options.name), len(options.id or "")) > 256:
+        raise ControlError("Use type, name and automationId from controls --json.")
+    lines = query_controls(guest, "press {} {} {} {}".format(
+        window_target(options.target).replace(":", " "), options.type, b64(options.name) or "-", b64(options.id or "") or "-"),
+        action=True)
+    if lines[-1] != "DONE":
+        raise ControlError("unconfirmed")  # Sent: main reports it as uncertain.
+    return report(options, 0, output="Pressed once. Check the app for the result.", requested=True)
 
 
 def transfer(guest, kind, request, command):
@@ -691,8 +757,13 @@ def parser():
     get.add_argument("output", type=Path, help="New file on this Mac (never overwritten)")
     guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
         "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")
-    guest_command("controls", help="List foreground Windows app buttons using the separate desktop button observer").add_argument(
-        "target", metavar="HWND:PID", help="Exact foreground handle and process ID from windows --json")
+    guest_command("controls", help="List a window's visible controls: type, name, state, bounds and value").add_argument(
+        "target", metavar="HWND:PID", help="Handle and process ID pair from windows")
+    press = guest_command("press-control", help="Press one control once by its type and exact name")
+    press.add_argument("target", metavar="HWND:PID", help="Handle and process ID pair from windows")
+    press.add_argument("type", help="Type from controls, e.g. button")
+    press.add_argument("name", help='Exact name from controls ("" for a control without one)')
+    press.add_argument("--id", metavar="AUTOMATION_ID", help="Also require this automationId, if several share the name")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
@@ -744,7 +815,7 @@ def report(options, code, *, output=None, metadata=None, error=None, **fields):
     if options.json:
         result = dict(schema="bridgevm.vmctl.v1", command=options.command, vm=options.vm,
                       ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error)
-        if options.command in ("launch-app", "focus-window"):
+        if options.command in REQUESTS:
             fields.setdefault("requested", False)  # None: sent, but not confirmed.
         print(json.dumps({key: value for key, value in result.items() if value is not None} | fields))
     elif metadata is not None:
@@ -770,7 +841,7 @@ def failed(options, error, **fields):
 
 
 COMMANDS = {"exec": exec_script, "apps": list_apps, "launch-app": launch_app, "windows": list_windows,
-            "focus-window": focus, "controls": controls, "input-capabilities": input_capabilities, "caret": caret,
+            "focus-window": focus, "controls": controls, "press-control": press_control, "input-capabilities": input_capabilities, "caret": caret,
             "key": key, "text": send_text, "pointer": pointer, "resize": resize, "frame-size": frame_size,
             "screenshot": screenshot, "put-file": put_file, "get-file": get_file}
 
@@ -792,7 +863,7 @@ def main(argv=None):
     except OPERATION_ERRORS as error:
         if guest and guest.acted:
             return report(options, 1, error=UNCERTAIN[options.command],
-                          **({"requested": None} if options.command in ("launch-app", "focus-window") else {}))
+                          **({"requested": None} if options.command in REQUESTS else {}))
         return failed(options, error)
     finally:
         if guest:

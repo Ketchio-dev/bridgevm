@@ -32,10 +32,6 @@ impl VirtioPciBlock {
         self.block.interrupt_line_level()
     }
 
-    pub fn recent_request_trace(&self) -> Vec<VirtioBlockRequestTrace> {
-        self.block.recent_request_trace()
-    }
-
     pub fn reset_runtime_state(&mut self) {
         self.block.reset_runtime_state();
         self.msix = MsixTable::new(VIRTIO_BLK_MSIX_VECTOR_COUNT);

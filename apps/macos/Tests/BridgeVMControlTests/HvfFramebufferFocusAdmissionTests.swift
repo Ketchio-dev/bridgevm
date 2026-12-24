@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class HvfFramebufferFocusAdmissionTests: XCTestCase {
-    func testResignationCancelsPreeditBeforeImmediateUnmarkCallback() throws {
+    func testResignationCommitsPreeditOnceBeforeImmediateUnmarkCallback() throws {
         try checkUnmark(afterResigningCurrentWindow: true)
     }
 
@@ -63,19 +63,15 @@ final class HvfFramebufferFocusAdmissionTests: XCTestCase {
             let before = try fixture.commands()
 
             // The notification is synchronously delivered on the main thread.
-            // Do not yield: a following AppKit callback must not beat cancellation.
+            // Do not yield: a following AppKit callback must not beat the commit.
             NotificationCenter.default.post(name: NSWindow.didResignKeyNotification,
                 object: sameWindow ? window : other)
-            XCTAssertEqual(view.hasMarkedText(), !sameWindow, "Known focus loss must invalidate local preedit immediately")
+            XCTAssertEqual(view.hasMarkedText(), !sameWindow, "Known focus loss must end local preedit immediately")
             XCTAssertEqual(session.textInputTarget, target, "Windows keeps its focus when the Mac window loses it")
             view.unmarkText()
             let after = try fixture.commands()
-            if sameWindow {
-                XCTAssertEqual(after, before, "A canceled preedit must not emit a TEXTINPUT command")
-            } else {
-                XCTAssertEqual(after.count, before.count + 1)
-                XCTAssertTrue(after.last?.hasPrefix("TEXTINPUT ") == true)
-            }
+            XCTAssertEqual(after.count, before.count + 1, "sent once, by the focus loss or by the unmark")
+            XCTAssertTrue(after.last?.hasPrefix("TEXTINPUT ") == true)
             XCTAssertNil(try fixture.bytes(fixture.input))
         }
     }

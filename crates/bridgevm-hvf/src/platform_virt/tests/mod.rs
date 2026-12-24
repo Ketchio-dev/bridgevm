@@ -21,7 +21,6 @@ mod fw_cfg_and_pacing;
 mod gpu_3d_fallback;
 mod gpu_queue_kick;
 mod hda_corb_interrupt;
-mod hda_diagnostic_records;
 mod hda_service_poll;
 mod helpers;
 mod host_power;
@@ -295,8 +294,8 @@ fn platform_device_disable_omits_virtio_iso_from_dtb_pci_and_mmio_surfaces() {
         p.on_mmio(legacy_slot.base, MmioOp::Read { size: 4 }, &mut mem),
         MmioOutcome::Unmapped
     );
-    assert_eq!(p.virtio_iso_stats(), None);
-    assert_eq!(p.pci_boot_media_stats(), None);
+    assert!(p.virtio_iso.is_none());
+    assert!(p.pci_boot_media.is_none());
 }
 
 #[test]

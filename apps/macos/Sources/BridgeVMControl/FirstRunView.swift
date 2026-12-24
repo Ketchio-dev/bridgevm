@@ -18,8 +18,9 @@ struct FirstRunView: View {
             if showsImport {
                 let showsInputs = !library.firstRunImportBusy && library.firstRunImport.publishedConfig == nil
                 let status = FirstRunImportStatusView(library: library,
-                    hint: FirstRunImportStatusView.hint(displayName: draft.wrappedValue.displayName, diskPath: draft.wrappedValue.diskPath),
-                    recoveryIssue: recoveryIssue(draft.wrappedValue), importAction: { runImport(draft.wrappedValue) })
+                    hint: FirstRunImportStatusView.hint(displayName: draft.wrappedValue.displayName, diskPath: draft.wrappedValue.diskPath,
+                                                         linux: draft.wrappedValue.linux),
+                    recoveryIssue: recoveryIssue(draft.wrappedValue), installs: draft.wrappedValue.installsLinux, importAction: { runImport(draft.wrappedValue) })
                 VStack(spacing: 0) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
@@ -32,15 +33,18 @@ struct FirstRunView: View {
                                     .keyboardShortcut(.cancelAction)
                                     .accessibilityIdentifier("bridgevm.first-run.back")
                                 }
-                                Text("Import a Windows VM").font(.system(size: 28, weight: .bold))
+                                Text("Import a VM").font(.system(size: 28, weight: .bold))
                                 if showsInputs {
-                                    Text("BridgeVM makes a RAW copy in your library. Your original disk stays intact.").foregroundStyle(.secondary)
+                                    Text(draft.wrappedValue.installsLinux
+                                        ? "BridgeVM creates an empty disk and starts the installer from your ISO. Keep the ISO where it is until Linux is installed."
+                                        : "BridgeVM makes a RAW copy in your library. Your original disk stays intact.").foregroundStyle(.secondary)
                                 }
                             }
                             if showsInputs {
                                 FirstRunImportFields(displayName: draft.displayName, diskPath: draft.diskPath, varsPath: draft.varsPath,
                                     vtpmPath: draft.vtpmPath, vtpmPackagePath: draft.vtpmPackagePath, vtpmCodePath: draft.vtpmCodePath,
-                                    showsOriginalVMFiles: draft.showsOriginalVMFiles, memGiB: draft.memGiB, cpuCount: draft.cpuCount)
+                                    showsOriginalVMFiles: draft.showsOriginalVMFiles, linux: draft.linux,
+                                    installsLinux: draft.wrappedValue.installsLinux, diskGiB: draft.diskGiB, memGiB: draft.memGiB, cpuCount: draft.cpuCount)
                             } else {
                                 status.frame(maxWidth: 620)
                             }
@@ -85,7 +89,7 @@ struct FirstRunView: View {
     }
 
     private func recoveryIssue(_ draft: FirstRunFormDraft) -> FirstRunImport.ValidationError? {
-        guard FirstRunImportVTPMValidation.trimmed(draft.vtpmPath) != nil,
+        guard !draft.linux, FirstRunImportVTPMValidation.trimmed(draft.vtpmPath) != nil,
               case .failure(let error) = FirstRunImportVTPMValidation.recoveryFiles(
                 package: draft.vtpmPackagePath, code: draft.vtpmCodePath) else { return nil }
         return error
@@ -98,12 +102,12 @@ struct FirstRunView: View {
             library.selectedID = LibraryModel.firstRunImportSelectionID
             presentation.wrappedValue.showsImportDraft = false
         }
-        let state = FirstRunImportVTPMValidation.trimmed(draft.vtpmPath)
+        let state = draft.linux ? nil : FirstRunImportVTPMValidation.trimmed(draft.vtpmPath)
         let inputs = FirstRunImport.Inputs(
-            displayName: draft.displayName, diskPath: draft.diskPath, varsPath: draft.varsPath,
+            displayName: draft.displayName, diskPath: draft.diskPath, varsPath: draft.linux ? "" : draft.varsPath,
             vtpmStateDir: state, vtpmRecoveryPackagePath: state == nil ? nil : draft.vtpmPackagePath,
             vtpmRecoveryCodePath: state == nil ? nil : draft.vtpmCodePath,
-            memMiB: draft.memGiB * 1024, cpuCount: draft.cpuCount)
+            memMiB: draft.memGiB * 1024, cpuCount: draft.cpuCount, linux: draft.linux, diskGiB: draft.diskGiB)
         Task { await library.importExistingHvfVM(inputs) }
     }
 }

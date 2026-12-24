@@ -345,7 +345,4 @@ fn a_capture_ioc_gets_its_own_msi_while_playback_is_pending() {
     capture.write(REG_CAPTURE_SD_STS, 1, u64::from(SDSTS_BCIS));
     assert_eq!(drain(&mut capture.ctrl), 0);
     assert!(!capture.ctrl.interrupt_level());
-    // hda poll's msis_sent still counts only playback's and the controller's.
-    let poll = &capture.ctrl.diagnostic_records()[0];
-    assert!(poll.ends_with(" msis_sent=1"), "{poll}");
 }

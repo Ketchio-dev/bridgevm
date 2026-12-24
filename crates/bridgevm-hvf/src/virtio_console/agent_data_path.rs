@@ -80,7 +80,6 @@ impl VirtioConsole {
                 if !bytes.is_empty() {
                     self.agent_connected_confirmed = true;
                 }
-                console_trace!("agent-tx<-guest len={}", bytes.len());
                 self.host_inbound.extend_from_slice(&bytes);
             } else {
                 self.agent_tx_dropped += 1;

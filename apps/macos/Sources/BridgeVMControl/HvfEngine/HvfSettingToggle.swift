@@ -17,7 +17,7 @@ struct HvfSettingToggle: View {
                 .accessibilityIdentifier("bridgevm.runtime." + id)
                 .disabled(!enabled)
             if let caption {
-                Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HvfGuestText(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .settingAlert(title, $message)
@@ -33,10 +33,9 @@ extension HvfVMSettingsSheet {
     }
 
     var microphoneToggle: HvfSettingToggle {
-        let permission = HvfSystemMicrophonePermission(), isOn = session.config.microphoneEnabled
-        let notice = isOn ? HvfMicrophoneNotice.text(permission.status, runHasMicrophone: session.ownedController?.microphone) : nil
-        return HvfSettingToggle(title: "Use microphone", id: "microphone", isOn: isOn,
-            caption: notice ?? "Windows records from your Mac’s default input device.",
+        let permission = HvfSystemMicrophonePermission()
+        return HvfSettingToggle(title: "Use microphone", id: "microphone", isOn: session.config.microphoneEnabled,
+            caption: session.microphoneNotice(permission) ?? "Windows records from your Mac’s default input device.",
             enabled: session.canChange(.saved)) { [session] in
             // The caption says it if the user refuses macOS's question.
             session.applyMicrophoneToggle($0, permission: permission) { _ in }.message
@@ -58,7 +57,8 @@ extension HvfVMSettingsSheet {
     var rollbackToggle: HvfSettingToggle {
         HvfSettingToggle(title: "Discard changes at shutdown", id: "rollback", isOn: session.config.rollback,
             caption: session.config.rollback
-                ? "When Windows shuts down, its disk goes back to how it was at the start, including files saved in Windows. Restarting Windows keeps changes. Shared folders and data disks aren’t affected."
+                ? "When Windows shuts down, its disk goes back to how it was at the start, including files saved in Windows. Restarting Windows keeps changes."
+                    + (session.isLinuxGuest ? "" : " Shared folders and data disks aren’t affected.")
                 : "Windows keeps its changes.",
             enabled: session.canChange(.machine)) { session.applyRollbackToggle($0).message }
     }

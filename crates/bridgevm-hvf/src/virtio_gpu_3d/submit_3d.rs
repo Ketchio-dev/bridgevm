@@ -1,7 +1,6 @@
 //! SUBMIT_3D command-buffer validation and hand-off to the renderer.
 
 use super::*;
-use crate::fwcfg::GuestMemoryMut;
 
 impl VirtioGpu3d {
     pub(crate) fn dispatch_submit(&mut self, cmdbuf: &[u8], hdr: CtrlHdr3d) -> Result<(), u32> {
@@ -27,12 +26,7 @@ impl VirtioGpu3d {
         Ok(())
     }
 
-    pub(crate) fn submit_3d(
-        &mut self,
-        mem: Option<&dyn GuestMemoryMut>,
-        request: &[u8],
-        hdr: CtrlHdr3d,
-    ) -> Result<(), u32> {
+    pub(crate) fn submit_3d(&mut self, request: &[u8], hdr: CtrlHdr3d) -> Result<(), u32> {
         self.last_submit_diagnostic = None;
         if self.backend.is_none() {
             return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
@@ -58,8 +52,8 @@ impl VirtioGpu3d {
         // guest backing as a local scanout resource that virglrenderer has never
         // seen, so forwarding the copy yields "Illegal resource" (b1-kmd-094334).
         // Only buffers made entirely of such copies are claimed.
-        if let Some((mem, copy)) = mem.zip(self.plan_local_copy(cmdbuf)) {
-            self.start_local_copy(mem, copy?);
+        if let Some(copy) = self.plan_local_copy(cmdbuf) {
+            self.queued_copy = Some(copy?);
             self.local_copy_submits = self.local_copy_submits.saturating_add(1);
             self.submits = self.submits.saturating_add(1);
             return Ok(());
@@ -70,11 +64,9 @@ impl VirtioGpu3d {
         if self.set_blob_type(cmdbuf, hdr.ctx_id).is_some() {
             return Ok(());
         }
-        if let Some(mem) = mem {
-            if let Some(copy) = self.plan_blob_present(cmdbuf, hdr.ctx_id) {
-                self.start_local_copy(mem, copy?);
-                return Ok(());
-            }
+        if let Some(copy) = self.plan_blob_present(cmdbuf, hdr.ctx_id) {
+            self.queued_copy = Some(copy?);
+            return Ok(());
         }
         self.dispatch_submit(cmdbuf, hdr)
     }

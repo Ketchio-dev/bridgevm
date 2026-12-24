@@ -218,7 +218,7 @@ final class HvfInputRouteSwitchTests: XCTestCase {
             XCTAssertEqual(try payload(expired), "KEYINPUT tab")
             clock.advance(31); session.poll()
             XCTAssertTrue(session.inputStopped)
-            XCTAssertEqual(HvfInputStoppedStrip.text, "Windows stopped confirming input, so BridgeVM switched to basic "
+            XCTAssertEqual(HvfDisplayNoticeStrips.inputStopped, "Windows stopped confirming input, so BridgeVM switched to basic "
                 + "keyboard and mouse, which types as a US keyboard; restart Windows to get full input back.")
             XCTAssertTrue(session.sendKey("enter"), "a later key is not refused")
             session.sendPointerClick(location: point, viewSize: size, imageSize: size)
@@ -359,7 +359,7 @@ final class HvfInputRouteSwitchTests: XCTestCase {
             XCTAssertFalse(session.events.contains(.unknown(active)), "within a second of the VMM taking them")
             clock.advance(0.25); session.poll()
             XCTAssertTrue(session.events.contains(.unknown(active)))
-            XCTAssertTrue(session.inputDriver.router.scrollUnits && session.inputDriver.router.middleButton)
+            XCTAssertTrue(session.inputDriver.router.takes(.scrollUnits) && session.inputDriver.router.takes(.middleButton))
             XCTAssertEqual(session.sendText("\u{E9}"), .acceptedForProcessing)
             XCTAssertEqual(try payload(try fixture.commands().last), "TEXTINPUT \u{E9}")
             XCTAssertEqual(try legacy(fixture), ["KEY a", "KEY b"])

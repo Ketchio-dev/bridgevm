@@ -120,7 +120,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `exec`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `press-control`, `exec`,
 `input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
@@ -255,40 +255,32 @@ To wait until a window is gone, add `--wait-closed HWND:PID`. Both only repeat t
 list until the `--timeout`. On a timeout the command exits 1, and with `--json`
 still returns the last `windows`, so you can see what appeared instead.
 
-**Optional Windows button observer (experimental).** Guest Tools do not install
-or start this helper. Build the Windows Arm64 executable on the Mac with Zig:
-
-    scripts/windows/build-button-observer.sh /tmp/bridgevm-buttons.exe
-
-Transfer the trusted executable to your Windows test VM. Start it yourself as the
-signed-in desktop user, **not as administrator**, and leave its console open.
-Close it to stop observing. If Windows does not allow the executable, leave the
-feature off. Do not change security settings. The helper reads button metadata
-only on request; it runs each UI Automation query in a separate, time-limited
-process. It is not a trusted source of instructions: other programs in the same
-Windows account can also supply misleading information.
-
-To inspect enabled, visible buttons without pressing them, use the `hwnd` and
-`pid` of the sole foreground app from `windows` on a **single primary display**:
+To read a window without a screenshot, use its handle and PID from the same list:
 
 ```sh
 python3 scripts/vmctl.py controls MY_VM 123:456 --json
+python3 scripts/vmctl.py press-control MY_VM 123:456 button 'Seven' --json
 ```
 
-This experimental query needs a matching BridgeVM build and updated Guest Tools
-with the command service running. It checks the same foreground window and bounds
-before and after reading. It refuses minimized windows, popups and the taskbar.
-`window` includes the top-level `hwnd` and `pid`. Both `window` and each entry in
-`buttons` have absolute physical `x`, `y`, `width` and `height` in guest pixels.
-Each button also has `name` and `automationId`; either can be empty or repeated.
-These are untrusted app labels, not instructions or stable selectors, and may
-contain sensitive data retained in the run log. The query does not ask for field
-values, invoke controls, change focus or run a user-supplied command.
+`controls` lists what Windows UI Automation reports as visible: `type`, `name`,
+`enabled`, and `x`, `y`, `width`, `height` in guest pixels. `automationId` and `value`
+(text, `on`/`off`, `selected` or a number) appear only if the app provides them. Names
+stop at 256 characters and values at 1,024. A password field has `password: true` and
+no value. The window doesn't have to be in front, but can't be minimized. `complete` is
+false if the app was too slow or has more than 250 controls. Labels and values are
+untrusted app data, may be sensitive and stay in the run log.
 
-A complete reply may have zero buttons. Unsupported versions, changed targets
-and over-limit replies fail instead of returning a partial list (128 buttons,
-512 UTF-8 bytes per label or ID, 24 KiB total encoded payload). Not every app
-exposes all its buttons. An observation is not proof a pixel is safe to click.
+`press-control` needs the exact `type` and `name` of one enabled control; add
+`--id AUTOMATION_ID` if several match. It clicks a button, toggles a checkbox, selects an
+item, or opens or closes a menu or list, once. `requested` is true when the app finished
+handling it, false when nothing was pressed, and null when it was sent without a
+confirmation. An app can hold its answer until a dialog it opened is closed, so check
+`windows` after a null result and don't repeat the press.
+
+Both need updated Guest Tools, which run the query in a small separate program as the
+signed-in user, not as administrator, and end it after a few seconds. They can't use
+windows that run as administrator, the lock screen or an administrator prompt, and don't
+work if Windows runs its whole desktop as administrator. Not every app describes its controls.
 
 To bring an app window to the front, use its handle and PID from the same row:
 
@@ -354,7 +346,7 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 `key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
 `shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
 `keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
-(back and forward), `doubleClick`, `caret`, `queuedTextDispatch` and `drag`. False
+(back and forward), `doubleClick`, `relativePointer`, `caret`, `queuedTextDispatch` and `drag`. False
 means not reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
 
@@ -388,6 +380,12 @@ python3 scripts/vmctl.py resume MY_VM
 python3 scripts/vmctl.py status MY_VM
 python3 scripts/vmctl.py stop MY_VM --json
 ```
+
+For a game that reads mouse movement, `pointer MY_VM moveby:40,-10` moves by mouse
+counts, right and down positive, up to 32767 each. Use `here` in place of the
+position to click or scroll without moving: `press:here`, `release:here`,
+`scrollunits:120,0@here`. Both need the `relativePointer` flag. Some games
+ignore injected input.
 
 By default, pointer coordinates span the Windows primary display from 0 to
 32767 on each axis. With a single primary display, use `--pixels WIDTHxHEIGHT`
@@ -495,7 +493,7 @@ and never resends it automatically.
 
 Current Guest Tools use a private console with UTF-8 output for these requests.
 Older versions can replace non-ASCII output with question marks. The reply
-combines stdout and stderr, including any PowerShell progress or error XML.
+combines stdout and stderr. PowerShell's progress records are left out.
 A native utility that writes another encoding can still produce garbled text.
 
 Windows' `cmd.exe` command-line limit also bounds encoded PowerShell source.

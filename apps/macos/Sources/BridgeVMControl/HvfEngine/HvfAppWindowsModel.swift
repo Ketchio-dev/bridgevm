@@ -20,6 +20,11 @@ enum HvfAppWindows {
     static let emptyPausedNotice = "Windows is paused, and no Windows app is open. Resume it, or press "
         + "Control-Command-C to show the Windows desktop."
 
+    /// A window taken to another Mac display comes back: the Windows desktop is as large as one display.
+    static let oneDisplayNotice = "\(displayName) shows Windows on one Mac display at a time, so this window can’t move "
+        + "to the other display alone."
+    static let moveAllTitle = "Move All Windows There"
+
     /// The guest verb for what the user did to a Mac window. A miniaturize or restore the Mac window made to follow
     /// the guest (its last listed state already says so) sends nothing.
     static func verb(for action: HvfAppWindowAction, on window: HvfAppWindow) -> String? {
@@ -29,7 +34,7 @@ enum HvfAppWindows {
         case .close: return "WINCLOSE \(window.id)"
         case .miniaturize: return window.minimized ? nil : "WINMIN \(window.id)"
         case .deminiaturize: return window.minimized ? "WINRESTORE \(window.id)" : nil
-        case .moved: return nil // HvfAppWindowsController.act: it takes the desktop
+        case .moved, .dragged: return nil // HvfAppWindowsController.act: it takes the desktop
         }
     }
 
@@ -79,6 +84,8 @@ enum HvfAppWindowAction: Equatable {
     /// The Mac moved or resized the window (Window › Center, a window manager) and the move settled: its frame, in
     /// screen points.
     case moved(CGRect)
+    /// A drag moved the window in Windows and ended here, in screen points: maybe on another Mac display.
+    case dragged(CGPoint)
 }
 
 /// One guest app window as App Windows shows it.
@@ -105,6 +112,11 @@ struct HvfAppWindow: Equatable {
     /// A restored window Windows lets the user resize (`resize=1`): Window › Move & Resize, Fill and other Mac tiling
     /// resize its Mac window too, and the new size goes to Windows (WINBOUNDS). Others only move on the Mac.
     var resizable: Bool
+    /// Start, Search, Quick Settings or the notification center, open: Windows closes it once another window has the
+    /// keys. By its process: another popup that has them (a system dialog) must stay.
+    var openFlyout = false
+    private static let flyoutHosts: Set<String> = ["startmenuexperiencehost.exe", "searchhost.exe",
+                                                   "shellexperiencehost.exe", "shellhost.exe"]
 
     init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
          owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil, taskbar: Bool = false,
@@ -127,6 +139,7 @@ struct HvfAppWindow: Equatable {
                   title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
                   foreground: record.isForeground, owner: record.owner, popup: record.isPopup, outerFrame: record.outer,
                   taskbar: record.isTaskbar, resizable: record.isResizable)
+        openFlyout = popup && owner == nil && foreground && Self.flyoutHosts.contains(record.exe?.lowercased() ?? "")
     }
 }
 

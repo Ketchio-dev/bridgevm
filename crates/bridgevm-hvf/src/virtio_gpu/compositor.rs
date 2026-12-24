@@ -53,7 +53,6 @@ pub(crate) fn composite_local_3d_to_scanout(
     scanout_height: u32,
     view: Rect,
     rect: Rect,
-    row_pixels: &mut Vec<u8>,
 ) -> Option<Rect> {
     if backing.is_empty() || !format_supported(info.format) {
         return None;
@@ -81,29 +80,30 @@ pub(crate) fn composite_local_3d_to_scanout(
     };
     let resource_stride = u64::from(info.width) * 4;
     let row_bytes = damage.width as usize * 4;
-    row_pixels.resize(row_bytes, 0);
+    let mut row_pixels = vec![0; row_bytes];
+    let mut cursor = BackingReadCursor::default();
     let mut copied_any = false;
     for row in 0..damage.height {
         let row_offset = u64::from(y + row) * resource_stride + u64::from(x) * 4;
         let dst = ((damage.y + row) as usize * scanout_width as usize + damage.x as usize) * 4;
         let target = &mut scanout[dst..dst + row_bytes];
         // A row (even a single pixel) may span guest memory entries.
-        if virtio_gpu_3d::read_scattered_backing_into(mem, backing, row_offset, row_pixels) {
-            convert_row_to_xrgb(row_pixels, target, info.format);
+        if read_from_backing_into_from(mem, backing, row_offset, &mut row_pixels, &mut cursor) {
+            convert_row_to_xrgb(&row_pixels, target, info.format);
             copied_any = true;
             continue;
         }
+        let mut pixels = BackingReadCursor::default();
         for (col, out) in target.chunks_exact_mut(4).enumerate() {
             let offset = row_offset + col as u64 * 4;
             let mut pixel = [0u8; 4];
-            if !virtio_gpu_3d::read_scattered_backing_into(mem, backing, offset, &mut pixel) {
+            if !read_from_backing_into_from(mem, backing, offset, &mut pixel, &mut pixels) {
                 continue;
             }
             out.copy_from_slice(&to_xrgb8888(&pixel, info.format));
             copied_any = true;
         }
     }
-    row_pixels.clear();
     copied_any.then_some(damage)
 }
 
@@ -195,21 +195,51 @@ pub(crate) fn composite_host_blob_to_scanout(
     }
 }
 
-pub(super) fn convert_row_to_xrgb(source: &[u8], target: &mut [u8], format: u32) {
-    use virtio_gpu_3d::{map_pixels, ten_bit_to_xrgb};
+/// What a caller does with a row's pixel conversion, compiled for each format.
+trait RowUse {
+    type Out;
+    fn with(self, convert: impl Fn(u32) -> u32) -> Self::Out;
+}
+
+fn with_row_conversion<U: RowUse>(format: u32, row: U) -> U::Out {
     match format {
-        FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM => {
-            map_pixels(source, target, |v| v & 0x00ff_ffff)
-        }
-        FORMAT_A8R8G8B8_UNORM | FORMAT_X8R8G8B8_UNORM => {
-            map_pixels(source, target, |v| v.swap_bytes() & 0x00ff_ffff)
-        }
-        FORMAT_R8G8B8A8_UNORM | FORMAT_R8G8B8X8_UNORM => {
-            map_pixels(source, target, |v| v.swap_bytes() >> 8)
-        }
-        FORMAT_R10G10B10A2_UNORM => map_pixels(source, target, ten_bit_to_xrgb),
-        _ => target.fill(0),
+        FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM => row.with(|v| v & 0x00ff_ffff),
+        FORMAT_A8R8G8B8_UNORM | FORMAT_X8R8G8B8_UNORM => row.with(|v| v.swap_bytes() & 0x00ff_ffff),
+        FORMAT_R8G8B8A8_UNORM | FORMAT_R8G8B8X8_UNORM => row.with(|v| v.swap_bytes() >> 8),
+        FORMAT_R10G10B10A2_UNORM => row.with(virtio_gpu_3d::ten_bit_to_xrgb),
+        _ => row.with(|_| 0),
     }
+}
+
+pub(super) fn convert_row_to_xrgb(source: &[u8], target: &mut [u8], format: u32) {
+    struct Convert<'a>(&'a [u8], &'a mut [u8]);
+    impl RowUse for Convert<'_> {
+        type Out = ();
+        fn with(self, convert: impl Fn(u32) -> u32) {
+            virtio_gpu_3d::map_pixels(self.0, self.1, convert);
+        }
+    }
+    with_row_conversion(format, Convert(source, target));
+}
+
+/// Whether `shown` is what `convert_row_to_xrgb` makes of `source`.
+pub(super) fn row_shows(source: &[u8], shown: &[u8], format: u32) -> bool {
+    struct Compare<'a>(&'a [u8], &'a [u8]);
+    impl RowUse for Compare<'_> {
+        type Out = bool;
+        fn with(self, convert: impl Fn(u32) -> u32) -> bool {
+            let word = |pixel: &[u8]| u32::from_le_bytes(pixel.try_into().expect("4-byte pixel"));
+            // Blocks without a branch inside are vector code.
+            self.0
+                .chunks(1024)
+                .zip(self.1.chunks(1024))
+                .all(|(source, shown)| {
+                    let pixels = source.chunks_exact(4).zip(shown.chunks_exact(4));
+                    pixels.fold(0, |differs, (a, b)| differs | (convert(word(a)) ^ word(b))) == 0
+                })
+        }
+    }
+    with_row_conversion(format, Compare(source, shown))
 }
 
 pub(crate) fn to_xrgb8888(pixel: &[u8], format: u32) -> [u8; 4] {

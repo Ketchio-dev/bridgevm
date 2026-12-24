@@ -22,10 +22,6 @@ final class HvfGuestResetRecordTests: XCTestCase {
 
     func testRequestsFailAsRestartedWhenARuntimeResetRecordFollowsTheirReceipt() throws {
         for reset in resets {
-            var text = try XCTUnwrap(HvfUnicodeInputRequest(text: "a", now: now))
-            XCTAssertEqual(text.consume(lines: receipt(text.command) + [reset], now: now), .failed(.restarted), reset)
-            var caps = HvfInputCapabilitiesRequest()
-            XCTAssertEqual(caps.consume(lines: support(caps.command) + [reset]), .failed(.restarted), reset)
             var inventory = HvfWindowInventoryRequest(now: now)
             if case .failure(.restarted) = inventory.consume(lines: windows(inventory.command) + [reset], now: now) {}
             else { XCTFail("inventory published across \(reset)") }
@@ -36,15 +32,12 @@ final class HvfGuestResetRecordTests: XCTestCase {
 
     func testStreamsCancelAndNeverSendAcrossARuntimeResetRecord() {
         for reset in resets {
-            var stream = HvfAcknowledgedInputStream()
-            XCTAssertTrue(stream.enqueue(.text("a"), now: now))
-            var command = ""
-            _ = stream.advance(lines: [], now: now) { command = $0; return true }
-            XCTAssertEqual(stream.advance(lines: receipt(command) + [reset], now: now) { _ in false },
-                           .cancelled(.sessionChanged, discarded: 1), reset)
             var negotiated = readyStream()
-            XCTAssertEqual(negotiated.enqueue(.key("enter"), now: now), .queued)
-            XCTAssertEqual(negotiated.poll(serviceReady: true, legacyQuiescent: true, lines: [reset], now: now) {
+            XCTAssertEqual(negotiated.enqueue(.text("a"), now: now), .queued)
+            var command = ""
+            _ = negotiated.poll(serviceReady: true, legacyQuiescent: true, lines: [], now: now) { command = $0; return true }
+            // The receipt in the same batch does not count either.
+            XCTAssertEqual(negotiated.poll(serviceReady: true, legacyQuiescent: true, lines: receipt(command) + [reset], now: now) {
                 _ in XCTFail("sent across \(reset)"); return true
             }, .cancelled(.sessionChanged, discarded: 1), reset)
             XCTAssertEqual(negotiated.state, .disconnected, reset)

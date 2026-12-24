@@ -170,7 +170,7 @@ fn pcie_boot_media_legacy_pio_bar_decodes_without_unimplemented() {
     );
     assert_eq!(read(&mut p, &mut mem, machine::PCIE_PIO.base, 4), 0x60);
     write(&mut p, &mut mem, machine::PCIE_PIO.base + 0x12, 1, 4);
-    assert_eq!(p.pci_boot_media_stats().unwrap().status, 4);
+    assert_eq!(p.pci_boot_media.as_ref().unwrap().stats().status, 4);
 
     fs::remove_file(path).ok();
 }
@@ -354,7 +354,6 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     submit_admin_sqe(&mut p, &mut mem, ASQ, 2, &identify_controller);
     assert!(!p.pending_msix.is_empty());
     assert!(p.nvme_pcie_liveness().nvme_admin_doorbell_rung);
-    assert!(!p.nvme_command_trace().is_empty());
 
     assert_eq!(read_virtio_iso_sector(&mut p, &mut mem, 1, 8), b"WINSETUP");
     let pci_boot_media_bar = machine::PCIE_MMIO_32.base + 0x8000;
@@ -372,8 +371,6 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
         0xfee0_0000
     );
     assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 8, 4), 0x45);
-    assert!(!p.virtio_iso_request_trace().unwrap().is_empty());
-    assert!(!p.pci_boot_media_request_trace().unwrap().is_empty());
 
     p.load_flash_vars(&[0xff; 8]);
     write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x0040_0040);
@@ -411,20 +408,18 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert_eq!(ramfb_size_after_reset, RAMFB_CONFIG_SIZE);
     p.refresh_ramfb();
     assert_eq!(p.ramfb_config(), None);
-    let virtio_iso_stats = p.virtio_iso_stats().unwrap();
+    let virtio_iso_stats = p.virtio_iso.as_ref().unwrap().stats();
     assert_eq!(virtio_iso_stats.request_count, 0);
     assert_eq!(virtio_iso_stats.read_count, 0);
     assert_eq!(virtio_iso_stats.notify_count, 0);
     assert!(!virtio_iso_stats.queue_ready);
     assert_eq!(virtio_iso_stats.status, 0);
-    assert!(p.virtio_iso_request_trace().unwrap().is_empty());
-    let pci_boot_media_stats = p.pci_boot_media_stats().unwrap();
+    let pci_boot_media_stats = p.pci_boot_media.as_ref().unwrap().stats();
     assert_eq!(pci_boot_media_stats.request_count, 0);
     assert_eq!(pci_boot_media_stats.read_count, 0);
     assert_eq!(pci_boot_media_stats.notify_count, 0);
     assert!(!pci_boot_media_stats.queue_ready);
     assert_eq!(pci_boot_media_stats.status, 0);
-    assert!(p.pci_boot_media_request_trace().unwrap().is_empty());
     program_virtio_blk_bar(&mut p, &mut mem, 1, pci_boot_media_msix_bar);
     assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar, 4), 0);
     assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 8, 4), 0);
@@ -439,7 +434,6 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert!(!reset_liveness.nvme_cc_enabled);
     assert!(!reset_liveness.nvme_admin_doorbell_rung);
     assert_eq!(p.pcie_mmio_target(machine::PCIE_MMIO_32.base), None);
-    assert!(p.nvme_command_trace().is_empty());
 
     program_nvme_bar0(&mut p, &mut mem);
     enable_nvme_controller(&mut p, &mut mem, ASQ, ACQ);
@@ -549,4 +543,23 @@ fn flash_vars_snapshot_reflects_guest_programming() {
     write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x0040_0040);
     write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x1234_5678);
     assert_eq!(&p.flash_vars_image()[0..4], &[0x78, 0x56, 0x34, 0x12]);
+}
+
+/// Two completions posted under one hold: one interrupt tells of both.
+#[test]
+fn completions_posted_together_raise_one_nvme_interrupt() {
+    let asq = machine::RAM_BASE + 0x1000;
+    let mut p = platform();
+    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x8000);
+    program_nvme_bar0(&mut p, &mut mem);
+    enable_nvme_msix_vector0(&mut p, &mut mem, 0x0801_0000, 35);
+    enable_nvme_controller(&mut p, &mut mem, asq, asq + 0x1000);
+    p.take_pending_msix();
+    for slot in 0..2 {
+        let sqe = encode_nvme_sqe(0x06, slot as u16, 0, asq + 0x2000, 0x01, 0, 0);
+        assert!(mem.write_bytes(asq + slot * crate::nvme::SQ_ENTRY_SIZE, &sqe));
+    }
+    let doorbell = machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE;
+    write(&mut p, &mut mem, doorbell, 4, 2);
+    assert_eq!(p.take_pending_msix().len(), 1);
 }
