@@ -95,6 +95,7 @@ final class HvfAppWindowsController {
     private var failedLists = 0
     private var bootObservation: AnyCancellable?
     private var screenObservation: AnyCancellable?
+    private var resignObservation: AnyCancellable?
     #if canImport(AppKit)
     /// The hidden VM window's notices, on screen while one shows.
     private(set) var notices: HvfAppWindowsNoticePanel?
@@ -153,9 +154,20 @@ final class HvfAppWindowsController {
             [weak self] _ in
             MainActor.assumeIsolated { if let self, let next = self.screenDesktop?() { self.useDesktop(next) } }
         }
+        resignObservation = NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink {
+            [weak self] _ in MainActor.assumeIsolated { self?.closeFlyout() }
+        }
         #endif
         requestList()
         return true
+    }
+
+    /// The user went to another Mac app: Windows cannot tell, and an open Start stayed on the Mac's screen. The front
+    /// app window gets Windows' focus, as after a click on it, and Windows closes the flyout.
+    private func closeFlyout() {
+        guard let session, windows.contains(where: \.openFlyout),
+              let front = windows.first(where: { !$0.popup && !$0.minimized }) else { return }
+        session.sendCtlAfterInput("WINFOCUS \(front.id)") { $0.hasPrefix("WINFOCUS ") }
     }
 
     /// The Mac screen changed (the Dock, its resolution, the display itself): the guest desktop takes the new size,
@@ -183,6 +195,7 @@ final class HvfAppWindowsController {
         isActive = false
         bootObservation = nil
         screenObservation = nil
+        resignObservation = nil
         pending = nil
         listAgain = false
         relist?.cancel()

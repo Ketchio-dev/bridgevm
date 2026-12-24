@@ -1375,6 +1375,25 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         rig.controller.leave()
     }
 
+    /// The user clicks another Mac app while Start is open: Windows closes Start, as its front app window gets the
+    /// focus. A system dialog that has the keys (listed the same way) and an app window in front are left alone.
+    func testStartClosesWhenAnotherMacAppIsUsed() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let rows = [("90", 400, 150, 640, 720, "Start"), ("42", 0, 0, 640, 480, "Mail")]
+        func leaveBridgeVM(exe: String) throws -> [String] {
+            let sent = rig.agent.count + 1 // the list
+            try rig.log("BVAGENT WINCHANGED\n")
+            try rig.answer(rows, foreground: "90", tokens: ["90": "exe=\(Data(exe.utf8).base64EncodedString()) pop=1"])
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            return Array(rig.agent.dropFirst(sent))
+        }
+        try rig.answer([rows[1]], foreground: "42")
+        XCTAssertEqual(try leaveBridgeVM(exe: "PickerHost.exe"), [])
+        XCTAssertEqual(try leaveBridgeVM(exe: "StartMenuExperienceHost.exe"), ["WINFOCUS 42"])
+        rig.controller.leave()
+    }
+
     /// Found by review: with two VMs in App Windows, a window Windows brought forward in VM A became the Mac's key
     /// window, but the Virtual Machine menu (and Control-Command-C) still acted on VM B, whose window was key before:
     /// a window made key by following Windows did not tell, as a click does.
