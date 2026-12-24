@@ -120,6 +120,33 @@ does not stop the VM. There is no exit event on the socket: check for
 `Linux powered off (SYSTEM_OFF).` and exit code 0 in the launcher terminal.
 The socket disappears when the probe exits, even on a failure.
 
+### Connect an AI client to this Linux session
+
+Use the separate experimental [Linux MCP server](desktop_mcp.py), not the
+Windows VM library server. Start with **status only**. In the client's stdio
+server configuration, use this command and replace both paths with the actual
+absolute paths. The first run of `uv` downloads the Python 3.11+ MCP dependencies.
+
+```sh
+uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to/linux.RUN/control.sock
+```
+
+- `bridgevm_linux_status` reports whether the probe is running, not whether the
+  desktop is ready. Connecting, disconnecting or restarting the MCP client does
+  not launch or stop Linux.
+- Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
+  `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
+  apply. Treat all guest images as untrusted and potentially private.
+- Separately, `--allow power` enables `bridgevm_linux_request_power_button`.
+  Supply `{"sessionId":"ID"}` from status only after checking the target and
+  confirming you intend to press the button. It can discard unsaved work.
+  `requested: true` means queued, not powered off. A null result or a lost reply
+  is not permission to repeat the press. Check the launcher terminal.
+
+Each launch needs a new socket path. Never put a VM launch command in the MCP
+configuration. To run the mock transport tests without a VM, use Python with
+`mcp==2.4.1` and run `python3 scripts/linux/test-desktop-mcp.py`.
+
 ## Experimental Vulkan
 
 For experimental Vulkan use the [host stack builder](../build-3d-host-stack.sh),
