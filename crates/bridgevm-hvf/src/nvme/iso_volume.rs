@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::Arc;
 
 const SECTOR: usize = LBA_SIZE;
 /// 1 MiB, where Windows aligns partitions.
@@ -33,7 +34,8 @@ const MAX_ISO: u64 = 256 << 30;
 pub(crate) struct IsoDisk {
     /// The disk up to the first byte of `disc.iso`.
     head: Vec<u8>,
-    file: File,
+    /// Shared with READs that run without the platform lock (unlocked_io.rs).
+    file: Arc<File>,
     file_len: u64,
     len: u64,
 }
@@ -49,7 +51,7 @@ impl IsoDisk {
         let len = head.len() as u64 + meta.len().next_multiple_of(CLUSTER as u64);
         Ok(Self {
             head,
-            file,
+            file: Arc::new(file),
             file_len: meta.len(),
             len,
         })
@@ -57,6 +59,13 @@ impl IsoDisk {
 
     pub(crate) fn byte_len(&self) -> u64 {
         self.len
+    }
+
+    /// The image file and the offset in it of the `len` bytes at `offset`, when
+    /// they all come from it.
+    pub(crate) fn file_range(&self, offset: u64, len: usize) -> Option<(Arc<File>, u64)> {
+        let at = offset.checked_sub(self.head.len() as u64)?;
+        (at + len as u64 <= self.file_len).then(|| (Arc::clone(&self.file), at))
     }
 
     /// `offset..offset + dst.len()` lies inside the disk. Past the image's end
