@@ -28,7 +28,7 @@ stop control. The CLI selects one exact app-owned target, waits for its durable
 operation and preserves that identity across retries. It neither launches an app
 nor controls attached/legacy processes. The outer Rust command forwards through
 its installed pairing to the native executable. CLI start remains unimplemented.
-The [user guide](../../app-cli-stop.md) and
+The [user guide](../../cli.md) and
 [protocol reference](../../reference/native-owned-runtime.md) state the bounds.
 
 ## Checks and scope
