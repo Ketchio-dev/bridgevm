@@ -118,13 +118,15 @@ final class ViewerInput {
         }
     }
 
-    enum Pointer { case move, press(right: Bool), release(right: Bool), scroll(CGFloat) }
+    enum Pointer { case move, press(right: Bool), release(right: Bool), scroll(CGFloat, beginsGesture: Bool = false) }
 
     func pointer(_ action: Pointer, at point: CGPoint, view: CGSize, image: CGSize,
                  flags: NSEvent.ModifierFlags) {
         // Command-click belongs to the Mac. An interrupted guest drag still needs its release,
         // even if the modifier transition was delivered to another responder.
         if flags.contains(.command) { releaseAll(); return }
+        // A swipe can start in the letterbox. Momentum has no gesture phase and keeps its fraction.
+        if case .scroll(_, true) = action { wheel = 0 }
         // NSView is bottom-up. The tablet and BVFB are top-down.
         var p = CGPoint(x: point.x, y: view.height - point.y)
         if rightButton != nil, let fit = HvfDisplayFit(viewSize: view, imageSize: image) {
@@ -145,7 +147,8 @@ final class ViewerInput {
             send("POINTER \(right ? "right-press" : "press"):\(position)")
         case .release(let right):
             if rightButton == right { releaseButton() }
-        case .scroll(let delta):
+        case .scroll(let delta, _):
+            if wheel * delta < 0 { wheel = 0 } // Don't cancel the first notch after reversing.
             wheel += delta
             let ticks = Int(min(127, max(-127, wheel)))
             wheel -= wheel.rounded(.towardZero)
@@ -269,7 +272,8 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
     override func mouseUp(with event: NSEvent) { pointer(event, .release(right: false)) }
     override func rightMouseUp(with event: NSEvent) { pointer(event, .release(right: true)) }
     override func scrollWheel(with event: NSEvent) {
-        pointer(event, .scroll(event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 32 : 1)))
+        let delta = event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? 32 : 1)
+        pointer(event, .scroll(delta, beginsGesture: event.phase.contains(.began)))
     }
 
     func attach(displayPath: String, control: ViewerControl) {

@@ -10,6 +10,22 @@ private final class OffscreenWindow: NSWindow {
     override var occlusionState: NSWindow.OcclusionState { [.visible] }
 }
 
+private final class TrackpadScroll: NSEvent {
+    private let points: CGFloat, y: CGFloat
+    private let gesture: NSEvent.Phase, flags: NSEvent.ModifierFlags
+    init(_ points: CGFloat, _ phase: NSEvent.Phase = .changed, y: CGFloat = 125, flags: NSEvent.ModifierFlags = []) {
+        self.points = points; self.y = y; gesture = phase; self.flags = flags
+        super.init()
+    }
+    required init?(coder: NSCoder) { nil }
+    override var locationInWindow: NSPoint { NSPoint(x: 50, y: y) }
+    override var modifierFlags: NSEvent.ModifierFlags { flags }
+    override var hasPreciseScrollingDeltas: Bool { true }
+    override var scrollingDeltaY: CGFloat { points }
+    override var phase: NSEvent.Phase { gesture }
+    override var momentumPhase: NSEvent.Phase { gesture.isEmpty ? .began : [] }
+}
+
 @main
 struct ViewerTests {
     @MainActor static func main() throws {
@@ -123,6 +139,20 @@ struct ViewerTests {
         let lines = try String(contentsOf: ctl, encoding: .utf8)
         precondition(lines == "KEY down:shift\nPOINTER press:8192x8192\nPOINTER release:8192x8192\nKEY up:shift\n",
                      "unexpected guest input: \(lines)")
+        // Two short swipes are separate, but momentum belongs to the same swipe.
+        viewer.scrollWheel(with: TrackpadScroll(24, .began))
+        viewer.scrollWheel(with: TrackpadScroll(0, .ended))
+        viewer.scrollWheel(with: TrackpadScroll(0, .began, y: 10)) // Start in the letterbox, then move onto the guest.
+        viewer.scrollWheel(with: TrackpadScroll(16)) // Not a notch in this gesture.
+        viewer.scrollWheel(with: TrackpadScroll(-32)) // A full notch, even after reversing.
+        viewer.scrollWheel(with: TrackpadScroll(-16))
+        viewer.scrollWheel(with: TrackpadScroll(0, .ended))
+        viewer.scrollWheel(with: TrackpadScroll(-16, [], y: 100)) // Momentum completes the last notch.
+        viewer.scrollWheel(with: TrackpadScroll(32, .began, flags: .command))
+        let afterScroll = try String(contentsOf: ctl, encoding: .utf8)
+        precondition(afterScroll == lines + "POINTER scroll:-1@8192x8192\nPOINTER scroll:-1@8192x16384\n",
+                     "trackpad: \(afterScroll)")
+
         // A sidecar can arrive and change without a framebuffer publish. Keep its inode
         // and write BVCR as the device does, including straight-alpha BGRA and hot spot.
         let cursor = file.deletingLastPathComponent().appendingPathComponent("display.cursor")
@@ -178,7 +208,7 @@ struct ViewerTests {
         physical(0x32, type: 41, down: true, flags: [.maskShift, rightOption])
         precondition(window.makeFirstResponder(nil))
         let afterKeys = try String(contentsOf: ctl, encoding: .utf8)
-        precondition(afterKeys == lines + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
+        precondition(afterKeys == afterScroll + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
                      "KEY down:rightalt\nKEY down:shift\nKEY down:isobackslash\n" +
                      "KEY up:isobackslash\nKEY up:rightalt\nKEY up:shift\nKEY down:isograve\nKEY up:isograve\n" +
                      "KEY down:shift\nKEY text-hex:60\nKEY text-hex:2f\nKEY down:rightalt\nKEY down:isobackslash\n" +
