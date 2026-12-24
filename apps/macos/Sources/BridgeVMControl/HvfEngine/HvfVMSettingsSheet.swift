@@ -32,7 +32,7 @@ struct HvfVMSettingsSheet: View {
 
         private var terms: String {
             switch self {
-            case .general: "VM name rename start this VM when BridgeVM opens startup all VMs keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down"
+            case .general: "VM name rename start this VM when BridgeVM opens startup all VMs keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             case .hardware: "memory RAM CPUs cores processors resources use defaults reset virtual disk size expand new data disks add remove storage"
             case .display: "resolution automatic install display driver GPU"
             case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
