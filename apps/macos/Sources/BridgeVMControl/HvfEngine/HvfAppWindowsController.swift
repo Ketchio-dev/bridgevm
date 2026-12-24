@@ -90,6 +90,9 @@ final class HvfAppWindowsController {
     static var relistDelay: TimeInterval = 0.3
     private var watchSeen = false
     private var nextFallback = Date.distantPast
+    /// Lists that failed in a row: one Windows could not answer (busy past the agent's two seconds) is asked again
+    /// after `fallbackInterval`; the third ends the mode.
+    private var failedLists = 0
     private var bootObservation: AnyCancellable?
     private var screenObservation: AnyCancellable?
     #if canImport(AppKit)
@@ -117,6 +120,7 @@ final class HvfAppWindowsController {
         guard !isActive, let session, session.appWindows == nil, Self.canEnter(session) else { return false }
         isActive = true
         session.appWindows = self
+        failedLists = 0
         watchSeen = false // entered again after a Windows restart: the new agent's watch has not started yet
         previousView = session.displayResize.view
         if let now = screenDesktop?() { desktop = now } // the screen may have changed while the mode waited
@@ -228,7 +232,8 @@ final class HvfAppWindowsController {
             if !move(GuestWindowWire.moves(in: line)) { listAgain = true }
         }
         guard listed(lines[from...], now: now) else { return }
-        if pending == nil, listAgain || (!watchSeen && now >= nextFallback) { requestList() }
+        let due = now >= nextFallback
+        if pending == nil, failedLists > 0 ? due : listAgain || (!watchSeen && due) { requestList() }
     }
 
     /// Applies the list under way if `lines` end it; false when it failed and the mode ended.
@@ -238,11 +243,14 @@ final class HvfAppWindowsController {
         nextFallback = now.addingTimeInterval(Self.fallbackInterval)
         switch result {
         case let .success(records):
+            failedLists = 0
             listed = records.map(HvfAppWindow.init)
             apply(HvfAppWindows.shown(listed))
             return true
         case let .failure(error):
             NSLog("App windows list failed: %@", String(describing: error))
+            failedLists += 1
+            if failedLists < 3, error != .expired { return true }
             leave(notice: HvfAppWindows.listFailedNotice)
             return false
         }

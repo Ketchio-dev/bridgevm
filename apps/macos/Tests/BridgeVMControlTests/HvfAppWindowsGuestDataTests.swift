@@ -44,6 +44,7 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         let session: HvfEngineSession
         let factory = FakeFactory()
         var notices: [String] = []
+        var clock: TimeInterval = 1000
         private(set) var controller: HvfAppWindowsController!
 
         /// By default a 1440x900 screen with a 25 pt menu bar: the guest desktop asks for 1440x875 at 1x.
@@ -58,7 +59,7 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
             try "BVAGENT READY host=test t=1\nBVAGENT SERVICE start t=2\n".write(
                 to: root.appendingPathComponent("run.log"), atomically: true, encoding: .utf8)
             session = HvfEngineSession(config: config, repoRoot: root) { _ in true }
-            session.ownedStartNow = { 1000 }
+            session.ownedStartNow = { [unowned self] in clock }
             XCTAssertTrue(session.attachToRunningVM())
             session.displayViewResized(to: CGSize(width: 1280, height: 800), scale: 2, settled: true)
             let desktop = HvfAppWindowsDesktop(visibleFrame: visibleFrame, backingScale: backingScale, retina: nil)
@@ -95,6 +96,7 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
 
         func clean() {
             session.timer?.invalidate()
+            session.ownedStartNow = { 1000 }
             try? FileManager.default.removeItem(at: root)
         }
     }
@@ -122,7 +124,8 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
     }
 
     /// A move= or a row whose frame no Windows window has (Windows' coordinates stay within ±32768) makes no Mac
-    /// window: the move lists the windows again, and the row fails the list as any malformed row does.
+    /// window: the move lists the windows again, and the row fails the list as any malformed row does. The Mac windows stay
+    /// while the list is asked again; the third failure in a row ends the mode.
     func testAbsurdGuestFramesMakeNoMacWindow() throws {
         let rig = try Rig(); defer { rig.clean() }
         XCTAssertTrue(rig.controller.enter())
@@ -133,10 +136,33 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertEqual(notepad.frame, CGRect(x: 0, y: 395, width: 640, height: 480), "not moved")
         XCTAssertEqual(rig.lists.count, 2, "listed again")
 
-        try rig.answer([("42", 0, 0, 2147483647, 2147483647, "Huge"), ("43", 0, 0, 640, 480, "Notepad")])
-        XCTAssertNil(rig.factory.window("42"))
+        for failure in 1...3 {
+            XCTAssertTrue(rig.controller.isActive && !notepad.closed, "before failure \(failure)")
+            try rig.answer([("42", 0, 0, 2147483647, 2147483647, "Huge"), ("43", 0, 0, 640, 480, "Notepad")])
+            XCTAssertNil(rig.factory.window("42"))
+            rig.clock += 1; rig.session.poll()
+        }
         XCTAssertFalse(rig.controller.isActive)
         XCTAssertEqual(rig.notices, [HvfAppWindows.listFailedNotice])
+    }
+
+    /// Windows, busy, could not list its windows once: the Mac windows stay and the next list is followed.
+    func testOneFailedListKeepsTheMode() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        try rig.answer([("43", 0, 0, 640, 480, "Notepad")])
+        let notepad = try XCTUnwrap(rig.factory.window("43"))
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.log("BVAGENT \(try XCTUnwrap(rig.lists.last)) -> ERR WINLIST unavailable\n")
+        XCTAssertTrue(rig.controller.isActive)
+        XCTAssertFalse(notepad.closed)
+        XCTAssertEqual(rig.notices, [])
+        XCTAssertEqual(rig.lists.count, 2, "not asked again at once")
+        rig.clock += 1; rig.session.poll()
+        XCTAssertEqual(rig.lists.count, 3)
+        try rig.answer([("43", 0, 0, 640, 480, "Notes")])
+        XCTAssertEqual(notepad.window.title, "Notes")
+        rig.controller.leave()
     }
 
     /// Notepad is listed again as a popup (an inconsistent row): its Mac window is made again, and so is Save As, owned
