@@ -103,6 +103,13 @@ def reply(command):
         if launch == "STARTAPP " + base64.b64encode(APP_ID.encode()).decode() and str(uuid.UUID(tag)) == tag:
             return command, "BVSTARTAPP ok"
         raise ValueError("Expected the fixture AppID and a launch UUID")
+    if command.startswith("PING BVCONTROLS1 "):
+        _, _, request, hwnd, pid = command.split(" ")
+        if str(uuid.UUID(request)) != request or (hwnd, pid) != ("123", "456"):
+            raise ValueError("Expected the listed foreground target and a canonical UUID")
+        name = base64.b64encode("칠 🙂".encode()).decode()
+        return command, (f"BVCONTROLS1 {request} 123 456 20 10 800 600 2\n"
+                         f"| BUTTON 20 10 60 40 {name} bnVtN0J1dHRvbg==\n| BUTTON 760 570 60 40 - -")
     if command.startswith("INPUTCAPS "):
         return command, ""  # Older Guest Tools: one text receipt per scalar.
     verb, request, payload = command.split()

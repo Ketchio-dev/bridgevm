@@ -1068,6 +1068,73 @@ class GuestJSONTests(unittest.TestCase):
             with self.assertRaisesRegex(vmctl.ControlError, "foreground window"):
                 vmctl.window_bounds(SimpleNamespace(deadline=None), "7:9")
 
+    def test_controls_require_current_service_and_only_one_eligible_foreground_app(self):
+        process = dict(token="run", processID=os.getpid())
+        session = dict(ownership="owned", ownedProcess=process, configurationMatch="same", connectionState="connected")
+        for fields in ({}, dict(guestServiceStarted=False), dict(guestServiceStarted=True, pendingStart=True),
+                       dict(guestServiceStarted=True, lastOwnedExit=dict(process=process))):
+            status = dict(sessions=[dict(session, **fields)], appInstanceID="app")
+            with patch.object(vmctl, "native", return_value=status) as query:
+                failed = self.result(["controls", "work", "7:9"], 1)
+                self.assertIn("Guest Tools", failed["error"])
+                self.assertEqual(query.call_count, 1)
+        app = dict(hwnd="7", pid=9, x=1, y=2, width=30, height=40, foreground=True,
+                   minimized=False, popup=False, taskbar=False)
+        with tempfile.TemporaryDirectory() as folder, patch.object(vmctl, "Guest") as guest:
+            guest.return_value.evidence = Path(folder)
+            (Path(folder) / "run.log").touch()
+            for change in (dict(pid=8), dict(taskbar=True), dict(minimized=True), dict(popup=True), dict(x=16380), {}):
+                rows = [dict(app, **change)] if change else [app, dict(app, hwnd="8")]
+                with patch.object(vmctl, "windows", return_value=rows):
+                    self.result(["controls", "work", "7:9"], 1)
+            guest.return_value.run.assert_not_called()
+
+    def test_controls_fail_closed_on_legacy_replies_restarts_and_expired_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            logs = bundle / "logs/hvf"
+            logs.mkdir(parents=True)
+            log = logs / "run.log"
+            (bundle / "metadata").mkdir()
+            ctl = bundle / "metadata/hvf.ctl"
+            inventory = dict(records=[dict(backendKind="hvf-engine", bundlePath=directory)])
+            for mode in ("legacy", "unknown", "failure", "duplicate", "late duplicate", "restart", "late", "split"):
+                ctl.write_bytes(b"")
+                log.write_bytes(b"BVAGENT re-" if mode == "split" else b"")
+                def observed(*args):
+                    if mode == "late":
+                        now.return_value = 41
+                    if mode == "split":
+                        with log.open("ab") as out:
+                            out.write(b"READY Windows\n")
+                    return 0, 0, 1, 1
+                def reply(_):
+                    now.return_value += 1
+                    command = ctl.read_text().strip()
+                    self.assertRegex(command, r"^PING BVCONTROLS1 [a-f0-9-]{36} 7 9$")
+                    payload = command.removeprefix("PING ") + " 0 0 1 1 0"
+                    code = {"unknown": 255, "failure": 1}.get(mode, 0)
+                    body = f"BVAGENT CMD {command} exit={code}\n| {payload if not code else 'private'}\nBVAGENT END {command}\n"
+                    with log.open("a") as out:
+                        if mode == "legacy":
+                            out.write(f"BVAGENT {command} -> PONG\n")
+                        else:
+                            out.write(body * (2 if mode == "duplicate" else 1))
+                            if mode == "late duplicate":
+                                out.write("x" * 65536 + "\n" + body)
+                            if mode == "restart":
+                                out.write("PSCI SYSTEM_RESET: reboot 1/8\n")
+                with self.subTest(mode=mode), patch.object(vmctl, "native", return_value=inventory), \
+                        patch.object(vmctl.Guest, "current", return_value=("app", "run", os.getpid())), \
+                        patch.object(vmctl, "window_bounds", side_effect=observed), \
+                        patch.object(vmctl.time, "monotonic", return_value=0) as now, patch.object(vmctl.time, "sleep", reply):
+                    failed = self.result(["controls", "work", "7:9"], 1)
+                    self.assertEqual(set(failed), {"error"})
+                    self.assertNotIn("private", failed["error"])
+                    if mode in ("legacy", "unknown"):
+                        self.assertIn("Update", failed["error"])
+                    self.assertEqual(len(ctl.read_text().splitlines()), 0 if mode in ("late", "split") else 1)
+
     def test_focus_rejects_a_split_restart_between_the_inventory_and_action(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)

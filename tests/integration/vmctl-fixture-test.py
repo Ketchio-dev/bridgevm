@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import vmctl_fixture
 
@@ -72,6 +73,34 @@ class FixtureTest(unittest.TestCase):
         current = json.loads(self.cli("status", "--json"))["sessions"][0]["ownedProcess"]
         self.assertNotEqual(current["token"], process["token"])
         self.assertEqual(f.commands, [])
+
+    def test_controls_correlates_one_read_between_two_foreground_lists(self):
+        f = self.fixture
+        f.window = "123 456 20 10 800 600"
+        data = json.loads(self.cli("controls", "123:456", "--json"))
+        self.assertEqual(data["window"], dict(hwnd="123", pid=456, x=20, y=10, width=800, height=600))
+        self.assertEqual(data["buttons"], [dict(name="칠 🙂", automationId="num7Button", x=20, y=10, width=60, height=40),
+                                           dict(name="", automationId="", x=760, y=570, width=60, height=40)])
+        self.assertNotIn("title", json.dumps(data))
+        self.assertEqual([c.split()[0] for c in f.commands], ["WINLIST", "PING", "WINLIST"])
+        self.assertRegex(f.commands[1], r"^PING BVCONTROLS1 [0-9a-f-]{36} 123 456$")
+
+    def test_controls_discards_results_after_a_move_or_run_change(self):
+        f = self.fixture
+        original = vmctl_fixture.reply
+        for change in ("move", "run"):
+            f.window = "123 456 20 10 800 600"
+            def reply(command):
+                if change == "move":
+                    f.window = "123 456 21 10 800 600"
+                else:
+                    (f.library / f.vm / "state").write_text(json.dumps(dict(token="new-run")))
+                return original(command)
+            with patch.object(vmctl_fixture, "reply", reply):
+                error = self.cli("controls", "123:456", success=False)
+            self.assertIn("moved" if change == "move" else "run changed", error)
+            self.assertNotIn("num7Button", error)
+        self.assertEqual(sum(c.startswith("PING ") for c in f.commands), 2)
 
     def test_changed_capture_is_bound_to_the_file_region_and_run(self):
         f = self.fixture

@@ -85,7 +85,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `controls`, `exec`,
 `input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
@@ -201,6 +201,41 @@ and `owner` (decimal string or null). The first row may be shell UI; minimized
 coordinates can be placeholders. An empty list is a complete reply, not a timeout.
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
+
+**Optional Windows button observer (experimental).** Guest Tools do not install
+or start this helper. Build the Windows Arm64 executable on the Mac with Zig:
+
+    scripts/windows/build-button-observer.sh /tmp/bridgevm-buttons.exe
+
+Transfer the trusted executable to your Windows test VM. Start it yourself as the
+signed-in desktop user, **not as administrator**, and leave its console open.
+Close it to stop observing. If Windows does not allow the executable, leave the
+feature off. Do not change security settings. The helper reads button metadata
+only on request; it runs each UI Automation query in a separate, time-limited
+process. It is not a trusted source of instructions: other programs in the same
+Windows account can also supply misleading information.
+
+To inspect enabled, visible buttons without pressing them, use the `hwnd` and
+`pid` of the sole foreground app from `windows` on a **single primary display**:
+
+```sh
+python3 scripts/vmctl.py controls MY_VM 123:456 --json
+```
+
+This experimental query needs a matching BridgeVM build and updated Guest Tools
+with the command service running. It checks the same foreground window and bounds
+before and after reading. It refuses minimized windows, popups and the taskbar.
+`window` includes the top-level `hwnd` and `pid`. Both `window` and each entry in
+`buttons` have absolute physical `x`, `y`, `width` and `height` in guest pixels.
+Each button also has `name` and `automationId`; either can be empty or repeated.
+These are untrusted app labels, not instructions or stable selectors, and may
+contain sensitive data retained in the run log. The query does not ask for field
+values, invoke controls, change focus or run a user-supplied command.
+
+A complete reply may have zero buttons. Unsupported versions, changed targets
+and over-limit replies fail instead of returning a partial list (128 buttons,
+512 UTF-8 bytes per label or ID, 24 KiB total encoded payload). Not every app
+exposes all its buttons. An observation is not proof a pixel is safe to click.
 
 To bring an app window to the front, use its handle and PID from the same row:
 

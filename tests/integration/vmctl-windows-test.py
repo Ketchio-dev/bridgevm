@@ -10,7 +10,34 @@ from unittest.mock import Mock, call, patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from vmctl_windows import WindowError, windows
+from vmctl_windows import WindowError, parse_buttons, window_target, windows
+
+
+class Buttons(unittest.TestCase):
+    def test_canonical_request_and_complete_bounded_rows_only(self):
+        self.assertEqual(window_target(f"{2**63 - 1}:{2**32 - 1}"), (str(2**63 - 1), 2**32 - 1))
+        for target in ("0:1", "01:2", "1:٢", "1:2\n", f"{2**63}:2", f"1:{2**32}"):
+            with self.assertRaises(WindowError):
+                window_target(target)
+        request = f"BVCONTROLS1 {uuid.uuid4()} 7 9"
+        bounds = (4, 8, 100, 50)
+        header = request + " 4 8 100 50 "
+        row = "\nBUTTON 4 8 100 50 - QQ=="
+        self.assertEqual(parse_buttons(header + "0", request, bounds), [])
+        self.assertEqual(len(parse_buttons(header + "128" + row * 128, request, bounds)), 128)
+        large = base64.b64encode(b"a" * 512).decode()
+        self.assertEqual(parse_buttons(header + "1" + row.replace("QQ==", large), request, bounds)[0]["automationId"], "a" * 512)
+        for invalid in (header + "1", header + "0\n", header + "2" + row, header + "129" + row * 129,
+                        header + "40" + row.replace("QQ==", large) * 40, header + "1" + row + " private",
+                        header.replace(request, "BVCONTROLS1 other 7 9") + "0", header.replace("7 9 ", "7 8 ") + "0",
+                        header.replace("100 50 ", "101 50 ") + "0", header + "1" + row.replace("4 8", "3 8"),
+                        header + "1" + row.replace("100 50", "100 51"), header + "1" + row.replace("4 8", "04 8"),
+                        header + "1" + row.replace("100 50", "0 50"), header + "1" + row.replace("QQ==", "QR=="),
+                        header + "1" + row.replace("QQ==", "/w=="), header + "1" + row.replace("QQ==", ""),
+                        header + "1" + row.replace("QQ==", base64.b64encode(b"a" * 513).decode())):
+            with self.assertRaises(WindowError) as error:
+                parse_buttons(invalid, request, bounds)
+            self.assertNotIn("private", str(error.exception))
 
 
 class WindowInventory(unittest.TestCase):
