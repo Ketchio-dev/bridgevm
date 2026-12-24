@@ -40,8 +40,8 @@ def read_request(connection):
 
 
 class SocketConsole(Console):
-    def __init__(self, files, display, control):
-        super().__init__(files, display, control)
+    def __init__(self, files, display, control, *, allow_input=False):
+        super().__init__(files, display, control, allow_input=allow_input)
         self.session = secrets.token_hex(16)
         path = display.parent / "control.sock"
         directory = path.parent.lstat()
@@ -70,7 +70,7 @@ class SocketConsole(Console):
     def exchange(self, child, request):
         if not isinstance(request, dict):
             return {"ok": False, "error": "invalid-request"}
-        if request.get("command") == "request-power-button":
+        if request.get("command") in ("request-power-button", "key"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
         elif request.get("command") not in ("status", "screenshot"):
