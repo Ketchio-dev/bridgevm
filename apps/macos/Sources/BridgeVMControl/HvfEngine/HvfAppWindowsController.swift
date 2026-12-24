@@ -60,6 +60,8 @@ final class HvfAppWindowsController {
     var onKeyWindow: (@MainActor () -> Void)?
     /// The desktop of the screen the mode is on as it is now, read when the Mac screens change (set by the glue).
     var screenDesktop: (@MainActor () -> HvfAppWindowsDesktop?)?
+    /// For a point on a Mac display other than the mode's, what makes that display the mode's (set by the glue).
+    var otherDisplay: (@MainActor (CGPoint) -> (@MainActor () -> Void)?)?
     private weak var session: HvfEngineSession?
     private let factory: any HvfAppWindowFactory
     private(set) var desktop: HvfAppWindowsDesktop
@@ -337,7 +339,9 @@ final class HvfAppWindowsController {
             if missedFront, restored { restoredKey = true; return } // cameBack
             missedFront = false
         }
+        if case let .dragged(point) = action { offerDisplay(at: point); return }
         if case let .moved(mac) = action {
+            offerDisplay(at: CGPoint(x: mac.midX, y: mac.midY))
             // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins,
             // even one back where Windows last listed it (a move there and back). Not a window Windows minimized.
             guard !window.minimized else { return }
@@ -351,6 +355,21 @@ final class HvfAppWindowsController {
         guard let verb = HvfAppWindows.verb(for: action, on: window) else { return }
         let focus = action == .becameKey
         session.sendCtlAfterInput(verb) { focus && $0.hasPrefix("WINFOCUS ") }
+    }
+
+    /// The user took a window to another Mac display: the notice panel says why it comes back and offers to move
+    /// App Windows there.
+    private func offerDisplay(at point: CGPoint) {
+        #if canImport(AppKit)
+        let use = otherDisplay?(point)
+        notices?.offer.move = use.map { use in
+            { [weak self] in
+                self?.notices?.offer.move = nil
+                use()
+                if let self, let next = self.screenDesktop?() { self.useDesktop(next) }
+            }
+        }
+        #endif
     }
 
     /// Virtual Machine › Show/Hide Windows Taskbar: Windows shows its taskbar, which then is listed (its `bar=1` row)
@@ -493,7 +512,8 @@ extension HvfDisplayWindowState {
         guard let makeFactory = HvfAppWindowsController.makeFactory,
               let entered = window?.screen ?? NSScreen.main else { return nil }
         // The screen the mode entered on as it is now, or the main one once that is gone.
-        let number = NSDeviceDescriptionKey("NSScreenNumber"), display = entered.deviceDescription[number] as? NSNumber
+        let number = NSDeviceDescriptionKey("NSScreenNumber")
+        var display = entered.deviceDescription[number] as? NSNumber
         let screenDesktop = { @MainActor [weak session] () -> HvfAppWindowsDesktop? in
             let same = NSScreen.screens.first { display != nil && $0.deviceDescription[number] as? NSNumber == display }
             guard let session, let screen = same ?? NSScreen.main else { return nil }
@@ -508,6 +528,11 @@ extension HvfDisplayWindowState {
             else { self?.hideForAppWindows() }
         }
         controller.screenDesktop = screenDesktop
+        controller.otherDisplay = { point in
+            guard let other = NSScreen.screens.first(where: { $0.frame.contains(point) })?.deviceDescription[number]
+                    as? NSNumber, other != display else { return nil }
+            return { display = other }
+        }
         controller.showTaskbar(HvfDisplayWindowPlacement(config: session.config).taskbar)
         controller.onNotice = { [weak self] in self?.tell($0) }
         controller.onKeyWindow = { [weak self] in if let self { HvfVirtualMachineMenuTarget.shared.became(self) } }

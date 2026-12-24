@@ -695,6 +695,69 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(rig.agent.last, "WINFOCUS 44")
     }
 
+    /// The Windows desktop is one Mac display's: a window taken to another one comes back, and the panel says why and
+    /// moves App Windows there when asked.
+    func testAWindowTakenToAnotherDisplayOffersToMoveAppWindowsThere() throws {
+        _ = NSApplication.shared
+        let wasActive = HvfAppWindowsNoticePanel.appIsActive
+        HvfAppWindowsNoticePanel.appIsActive = { true }
+        defer { HvfAppWindowsNoticePanel.appIsActive = wasActive }
+        let rig = try Rig(); defer { rig.clean() }
+        let beside = CGRect(x: 1440, y: 0, width: 1920, height: 1055)
+        var used = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        rig.controller.screenDesktop = { HvfAppWindowsDesktop(visibleFrame: used, backingScale: 1, retina: nil) }
+        rig.controller.otherDisplay = { point in
+            guard beside.contains(point), used != beside else { return nil }
+            return { used = beside }
+        }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        try rig.answer([("42", 100, 100, 640, 480, "Notepad")])
+        func settle(_ done: () -> Bool) {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        }
+        settle { rig.controller.notices != nil }
+        let notices = try XCTUnwrap(rig.controller.notices), notepad = try XCTUnwrap(rig.factory.window("42"))
+
+        notepad.act(.dragged(CGPoint(x: 700, y: 400)))
+        XCTAssertNil(notices.offer.move, "on the same display")
+        notepad.act(.moved(CGRect(x: 1800, y: 300, width: 640, height: 480)))
+        XCTAssertEqual(rig.agent.last, "WINBOUNDS 42 800 95 640 480", "back on this display")
+        settle { notices.panel.isVisible }
+        XCTAssertTrue(notices.panel.isVisible)
+        try XCTUnwrap(notices.offer.move)()
+        XCTAssertEqual(rig.controller.desktop.visibleFrame, beside)
+        XCTAssertEqual(rig.input.last, "RESIZE 1920x1055")
+        XCTAssertEqual(notepad.frame.minX, 1540, "drawn there at once")
+        settle { !notices.panel.isVisible }
+        XCTAssertFalse(notices.panel.isVisible)
+    }
+
+    /// A title-bar drag tells where it ended (maybe on another display); a click that moved nothing does not.
+    func testADragThatMovedTheWindowTellsWhereItEnded() throws {
+        _ = NSApplication.shared
+        let shown = CGRect(x: 100, y: 100, width: 640, height: 480), moved = shown.offsetBy(dx: 200, dy: 0)
+        let guest = HvfAppWindow(id: "42", guestFrame: shown, title: "Dragged")
+        var actions: [HvfAppWindowAction] = []
+        let mac = HvfAppMacNSWindow(session: nil, window: guest, frame: shown, crop: shown, parent: nil) { actions.append($0) }
+        defer { mac.close() }
+        let window = try XCTUnwrap(NSApp.windows.last { $0.title == "Dragged" && $0.delegate === mac })
+        func send(_ type: NSEvent.EventType, _ point: NSPoint) throws {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        func drags() -> [HvfAppWindowAction] { actions.filter { if case .dragged = $0 { true } else { false } } }
+        try send(.leftMouseDown, NSPoint(x: 50, y: 470))
+        try send(.leftMouseUp, NSPoint(x: 50, y: 470))
+        XCTAssertEqual(drags(), [])
+        try send(.leftMouseDown, NSPoint(x: 50, y: 470))
+        mac.update(guest, frame: moved, crop: moved) // Windows followed the drag
+        try send(.leftMouseUp, NSPoint(x: 1500, y: 470))
+        XCTAssertEqual(drags(), [.dragged(CGPoint(x: 1800, y: 570))])
+    }
+
     /// Typed text joins the unsent typed text before it (HvfOrderedInputQueue.Event.absorbing), but never across a
     /// window verb held behind it: Notepad's "abc" is going in and "d" waits, the user picks Calculator (WINFOCUS 43
     /// held) and types "12" there. Joined, "d12" went into Notepad and WINFOCUS after it (the #1423 interrogation's
