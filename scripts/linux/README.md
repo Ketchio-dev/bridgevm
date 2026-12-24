@@ -97,6 +97,29 @@ there may be no exit event. The launcher still
 waits for the probe and cleans up. Keep the launcher process handle to stop it
 explicitly if needed; SIGINT, SIGTERM and SIGHUP are not guest shutdown requests.
 
+## Reconnect to a running desktop
+
+For separate client lifetimes, start the launcher yourself in a terminal:
+
+```sh
+python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --control-socket --no-network
+```
+
+Keep the launcher running. Use the printed `control.sock` path from this run only.
+Use a short scratch path on a trusted APFS volume: the entire socket path must
+fit in 103 bytes. The socket is private to your Mac account, not isolated from
+other processes running as you. Those processes could see guest pixels and
+press the guest power button. Don't share the socket or expose it over a network.
+
+Send one JSON line per Unix socket connection. The `status` and `screenshot`
+requests above work unchanged. Responses include a per-launch `sessionId`.
+For a power press, send `{"command":"request-power-button","sessionId":"ID"}`
+with the exact ID from status. Cancelling a complete request doesn't withdraw
+it. Do not resend an unconfirmed press. Disconnecting
+does not stop the VM. There is no exit event on the socket: check for
+`Linux powered off (SYSTEM_OFF).` and exit code 0 in the launcher terminal.
+The socket disappears when the probe exits, even on a failure.
+
 ## Experimental Vulkan
 
 For experimental Vulkan use the [host stack builder](../build-3d-host-stack.sh),

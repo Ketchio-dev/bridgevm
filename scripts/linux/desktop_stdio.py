@@ -132,6 +132,9 @@ class Console:
             request = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
         except (ValueError, RecursionError):
             request = None
+        return self.answer(child, request)
+
+    def answer(self, child, request):
         if request == {"command": "status"}:
             return {"ok": True, "running": child.poll() is None}
         if request == {"command": "request-power-button"}:
