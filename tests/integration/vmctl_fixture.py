@@ -70,6 +70,8 @@ def native(root, args):
         if run:
             sessions.append(dict(ownership="owned", configurationMatch="same", connectionState="connected",
                                  guestServiceStarted=True, ownedProcess=dict(processID=pid, token=run["token"])))
+            if "standardAutomationPaths" in run:
+                sessions[0]["standardAutomationPaths"] = run["standardAutomationPaths"]
             if run.get("paused"):
                 sessions[0]["paused"] = True
             if run.get("suspending"):

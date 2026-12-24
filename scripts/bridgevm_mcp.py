@@ -41,6 +41,7 @@ READ = {
                   "Omitted means unknown."),
     "status": ("Observe retained sessions, ownership and Guest Tools. paused includes in-memory pause and saving to disk "
                "(suspending: true). Check bridgevm_readiness for saved memory, even with no session. "
+               "standardAutomationPaths=false means file-based automation cannot target this run. "
                "lastOwnedExit describes the runner, not a Windows shutdown. "
                "audioOutputStartup reports startup only, not whether sound is audible."),
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
@@ -214,6 +215,10 @@ def session_summary(session):
     data = select(session, "ownership configurationMatch connectionState guestServiceStarted paused "
                            "pendingStart suspending graphicsMode d3d11ForwardingAdvertised")
     last = session.get("lastOwnedExit")
+    standard = session.get("standardAutomationPaths")
+    if (type(standard) is bool and data.get("ownership") == "owned" and not data.get("pendingStart")
+            and data.get("connectionState") in ("booting", "connected") and last is None):
+        data["standardAutomationPaths"] = standard
     audio = session.get("audioOutputStartup")
     if (data.get("ownership") == "owned" and data.get("connectionState") in ("booting", "connected")
             and last is None and session.get("pendingStart", False) is False
