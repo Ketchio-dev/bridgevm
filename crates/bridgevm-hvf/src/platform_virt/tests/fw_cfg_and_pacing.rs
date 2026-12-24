@@ -5,6 +5,7 @@ use crate::fwcfg::DMA_CTL_SELECT;
 use crate::fwcfg::DMA_CTL_WRITE;
 use crate::machine;
 use crate::msix::MsixMessage;
+use crate::platform_virt::xhci_input::report_pacing_allows_emission;
 use crate::ramfb::RamfbConfig;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::ramfb::RAMFB_CONFIG_SIZE;

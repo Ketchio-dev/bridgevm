@@ -2,7 +2,7 @@ use super::{
     event::{USB_STS_EINT, XHCI_INTERRUPTER_COUNT},
     ports::{port_reg, post_hcrst_ports},
     trace::xhci_trace,
-    XhciController, USB_CMD_HCRST,
+    XhciController, USB_CMD_CRS, USB_CMD_CSS, USB_CMD_HCRST,
 };
 
 const INTERRUPTER_REG_BASE: u64 = 0x1020;
@@ -63,7 +63,7 @@ impl XhciController {
             0x34 => 0x2042_5355,
             0x38 => 0x0000_0405,
             0x3c => 0x0000_0000,
-            0x40 => self.usb_command,
+            0x40 => self.usb_command & !(USB_CMD_CSS | USB_CMD_CRS),
             0x44 => self.usb_status(),
             0x48 => 0x0000_0001,
             0x54 => self.dnctrl,

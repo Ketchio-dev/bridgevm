@@ -51,6 +51,22 @@ pub(crate) fn icmp_socket() -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
+/// macOS refuses to send a datagram over 9216 bytes until the send buffer is
+/// set larger. Best effort: smaller ones go either way.
+pub(crate) fn allow_large_datagrams(fd: RawFd) {
+    let bytes: libc::c_int = 65_535;
+    // SAFETY: fd is a socket; bytes is a c_int that outlives the call.
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_SNDBUF,
+            (&raw const bytes).cast(),
+            std::mem::size_of_val(&bytes) as libc::socklen_t,
+        )
+    };
+}
+
 /// The stream may still be connecting (`tcp_connect_error`): a connect that
 /// blocks here would stall the NAT for the whole handshake timeout.
 pub(crate) fn nonblocking_tcp_connect(dst: StdIpv4Addr, port: u16) -> io::Result<TcpStream> {

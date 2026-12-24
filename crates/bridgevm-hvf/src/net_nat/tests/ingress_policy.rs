@@ -41,12 +41,16 @@ fn real_dispatch_accepts_mtu_boundary_and_drops_one_byte_over() {
 }
 
 #[test]
-fn real_dispatch_drops_first_and_nonfirst_fragments_before_transport_parse() {
+fn real_dispatch_never_parses_a_fragment_as_a_datagram() {
     let mut backend = NatBackend::new();
     let full = udp_guest_frame(DNS_IP, 53, 53000, b"dns-query");
     backend.transmit(&with_ipv4_fragment_bits(full.clone(), 0x2000));
     backend.transmit(&with_ipv4_fragment_bits(full, 0x0001));
+    let tcp = tcp_guest_frame(DNS_IP, 53, 53000, 1, 0, TCP_FLAG_SYN, &[0; 4]);
+    backend.transmit(&with_ipv4_fragment_bits(tcp, 0x2000));
     let stats = backend.stats();
+    // The first's length is no multiple of eight, the second waits for the rest, and only UDP
+    // is put back together.
     assert_eq!(stats.dropped_ipv4_fragments, 2);
     assert_eq!(stats.dns_queries, 0);
     assert_eq!(backend.queued_outbound_ipv4_len(), 0);
