@@ -103,7 +103,7 @@ A Linux VM has no Guest Tools. List, status, start, pause, resume, stop, screens
 input and resize use the same tools; everything else says that it needs Guest Tools.
 Text is typed as keys: only the characters of a US keyboard, with that layout selected
 in Linux. Linux never confirms input, so check the screen. The separate
-[server for standalone Linux runs](../scripts/linux/README.md#connect-an-ai-client-to-this-linux-session)
+[server for standalone Linux runs](../scripts/linux/README.md#control-a-running-desktop-from-scripts-or-an-ai-client)
 is for Linux started outside the app.
 
 ## If something fails
