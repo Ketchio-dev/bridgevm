@@ -541,6 +541,16 @@ print(Path(__file__).with_name("reply").read_text())
                 self.assertIsNone((await self.call(client, "press_control", error=True, **press))["requested"])
             self.assertEqual(len(self.fixture.commands), 3)
 
+    async def test_a_linux_vm_uses_the_same_input_and_screen_tools(self):
+        (self.fixture.library / self.vm / "linux").touch()
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input", "--allow", "windows") as client:
+            self.assertEqual((await self.call(client, "list"))["records"][0]["guestOS"], "linux")
+            frame = (await self.call(client, "screenshot", vm=self.vm))["metadata"]
+            await self.call(client, "pointer_pixel", vm=self.vm, frameId=frame["frameId"], action="click", x=1, y=0)
+            await self.call(client, "text", vm=self.vm, text="ls\n")
+            self.assertIn("Guest Tools", (await self.call(client, "windows", vm=self.vm, error=True))["error"])
+        self.assertEqual(self.fixture.live, ["POINTER click:24576x16384", "KEY text-hex:6c73", "KEY enter"])
+
     async def test_focus_requires_both_permissions_and_a_fresh_foreground_observation(self):
         target = dict(vm=self.vm, hwnd="123", pid=456)
         for group in ("windows", "focus"):

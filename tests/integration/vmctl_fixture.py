@@ -33,7 +33,8 @@ def native(root, args):
         print(json.dumps(args), file=calls)
 
     if command in ("list", "inspect"):
-        records = [dict(id=name, displayName=name, backendKind="hvf-engine", cpuCount=4, memoryMiB=6144,
+        records = [dict(id=name, displayName=name, backendKind="hvf-engine", cpuCount=4,
+                        guestOS="linux" if (folder / name / "linux").exists() else "windows", memoryMiB=6144,
                         installPending=False, bundlePath=str(folder / name), configPath=str(folder / name / "vm.json"),
                         runtimeState="unobserved", recoveryObservations=[]) for name in selected]
         return dict(schema="bridgevm.app-library.v1", libraryPath=str(folder), complete=True, records=records, issues=[])
@@ -112,6 +113,7 @@ class Fixture:
         self.bridgevm = root / "bridgevm"
         self.library = root / "library"
         self.commands = []
+        self.live = []
         self.received = {}
         self.window = "123 456 -4 50 800 600"
         self.window_flags = "fg=1"
@@ -127,6 +129,7 @@ class Fixture:
             (bundle / "state").write_text(json.dumps({"token": "fixture-run"} if name == VM else {}))
             (bundle / "metadata").mkdir()
             (bundle / "metadata/hvf.ctl").touch()
+            (logs / "input.ctl").touch()
             (logs / "run.log").write_text("BVAGENT SERVICE start\n")
             header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
             (logs / "display.fb").write_bytes(header + bytes.fromhex("0000ff00 ff000000"))
@@ -159,9 +162,17 @@ class Fixture:
                 bundle = self.library / name
                 ctl = files.enter_context((bundle / "metadata/hvf.ctl").open())
                 log = files.enter_context((bundle / "logs/hvf/run.log").open("a"))
-                channels.append((ctl, log))
+                channels.append((ctl, log, files.enter_context((bundle / "logs/hvf/input.ctl").open())))
             while not stop.wait(0.01):
-                for ctl, log in channels:
+                for ctl, log, live in channels:
+                    for line in live:  # The VMM's own keyboard and mouse (device_apply.rs).
+                        self.live.append(line.rstrip("\n"))
+                        verb, value = self.live[-1].split(" ", 1)
+                        if value == "nokey":
+                            print("live input rejected: kind=key parse_error=arbitrary_text", file=log, flush=True)
+                        elif not value.startswith("move:"):
+                            shown = "Key(<redacted>)" if verb == "KEY" else f'Pointer("{value}")'
+                            print(f"live input accepted: command={shown}", file=log, flush=True)
                     for line in ctl:
                         command = line.rstrip("\n")
                         self.commands.append(command)

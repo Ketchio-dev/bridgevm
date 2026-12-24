@@ -49,6 +49,7 @@ extension HvfEngineSession {
     }
 
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
+        if isLinuxGuest { return .refused("BridgeVM can’t suspend a Linux VM yet. Pause it or shut it down instead.") }
         if config.virtioGpu3d { return .refused(HvfSuspend.failedNotice("3D graphics")) }
         guard suspendAvailable else { return .refused("Only a running VM can be suspended.") }
         guard sendHoldingInput(HvfSuspend.command, admit: admit) else {

@@ -87,15 +87,22 @@ def owned_session(options, timeout):
 
 def guest_ready(session):
     if session.get("suspending"):
-        raise ControlError("Windows is being suspended. Wait for the VM to stop, then use Start to continue it.")
+        raise ControlError("The VM is being suspended. Wait for it to stop, then use Start to continue it.")
     if session.get("paused"):
-        raise ControlError("Windows is paused. Choose Resume in BridgeVM before sending guest commands.")
+        raise ControlError("The VM is paused. Resume it before sending anything.")
     # Older apps only report the connection.
     return session.get("connectionState") == "connected" and session.get("guestServiceStarted") is not False
 
 
+def saved_record(options, timeout):
+    record, = query(options, "inspect", timeout)["records"]
+    return record
+
+
 def wait_guest(options):
     deadline = time.monotonic() + options.timeout
+    if saved_record(options, options.timeout).get("guestOS") == "linux":
+        raise ControlError("A Linux VM has no Guest Tools to wait for. Take a screenshot to see whether Linux is ready.")
     identity = None
     while (remaining := deadline - time.monotonic()) > 0:
         current, session = owned_session(options, remaining)
@@ -115,15 +122,20 @@ def wait_guest(options):
 
 class Guest:
     """One VM run, one deadline and one place in its log for a whole vmctl command."""
+    sent = False  # Whether anything has been written.
     acted = False  # Whether an action that is reported as uncertain has been written.
 
     def __init__(self, options):
         self.options = options
         self.deadline = time.monotonic() + options.timeout
         self.identity = None
-        record, = query(options, "inspect", self.remaining())["records"]
+        record = saved_record(options, self.remaining())
         if record["backendKind"] != "hvf-engine":
             raise ControlError("Select one saved own-HVF VM ID from list.")
+        self.linux = record.get("guestOS") == "linux"
+        if self.linux and options.command not in LINUX_COMMANDS:
+            raise ControlError(f"{options.command} needs Guest Tools, which Linux VMs don't have. "
+                               "Use screenshot, key, text, pointer or resize.")
         self.bundle = Path(record["bundlePath"])
         self.evidence = self.bundle / "logs/hvf"
         self.check()
@@ -142,7 +154,7 @@ class Guest:
         left = self.deadline - time.monotonic()
         if left <= 0:
             raise ControlError("Timed out waiting for the guest. A command already sent may still run; it was not "
-                               "retried. Check Windows before trying again.")
+                               "retried. Check the VM before trying again.")
         return left
 
     def check(self):
@@ -196,7 +208,8 @@ class Guest:
 
     def send(self, command, *, control=None, action=False):
         """Write one command, once. Never call this again for the same action."""
-        if not guest_ready(self.check()):
+        session = self.check()
+        if not guest_ready(session) and not (self.linux and session.get("connectionState") == "booting"):
             raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
         with regular(control or self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
             if control:
@@ -204,10 +217,11 @@ class Guest:
                 try:
                     fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    raise ControlError("The VM input channel is busy. Try resizing again.") from None
+                    raise ControlError("The VM input channel is busy. Nothing was sent; try again.") from None
             self.catch_up()
             self.remaining()
             self.acted |= action
+            self.sent = True
             data = (command + "\n").encode()
             if ctl.write(data) != len(data):
                 raise ControlError("Incomplete control write; command was not retried.")
@@ -618,12 +632,86 @@ def insert(guest, verb, value, **how):
     return code, output, receipt and int(receipt[1])
 
 
+# Linux VMs take the VMM's own keyboard, mouse and screen. BridgeVM knows when a device took the input, not what Linux did.
+LINUX_COMMANDS = ("key", "text", "pointer", "resize", "frame-size", "screenshot")
+LINUX_SENT = "Sent to the VM's keyboard or mouse. Linux doesn't confirm input: take a screenshot to check it."
+
+
+def linux_send(guest, *lines):
+    """Write device lines (live_input.rs) once and wait until the VMM has queued them."""
+    guest.send("\n".join(lines), control=guest.evidence / "input.ctl")
+    for line in lines:
+        verb, _, value = line.partition(" ")
+        if value.startswith("move:"):
+            continue  # The VMM doesn't log each move.
+        taken = {"KEY": "command=Key(", "POINTER": f'command=Pointer("{value}")', "RESIZE": f"resize={value}"}[verb]
+        while not (seen := guest.next_line().decode("utf-8", "replace")).startswith("live input accepted: " + taken):
+            if seen.startswith("live input rejected: "):
+                raise ControlError("BridgeVM rejected this input. Check the key, position or size.")
+
+
+def linux_text(guest, options, text):
+    parts = re.findall(r"[ -~]{1,32}|\r?\n|\t", text)
+    if "".join(parts) != text:
+        raise ControlError("A Linux VM takes only the characters on a US keyboard: printable ASCII, Tab and new lines. Nothing was sent.")
+    sent = 0
+    try:
+        for part in parts:
+            named = {"\t": "tab", "\n": "enter", "\r\n": "enter"}.get(part)
+            linux_send(guest, "KEY " + (named or "text-hex:" + part.encode().hex()))
+            sent += len(part)
+    except OPERATION_ERRORS as error:
+        stopped = f"Text stopped after {sent} characters; more may still arrive. It was not repeated. Take a screenshot."
+        return failed(options, ControlError(stopped) if guest.sent else error, confirmedCodepoints=sent)
+    return report(options, 0, output=LINUX_SENT, confirmedCodepoints=sent)
+
+
+def linux_pointer(guest, options):
+    value = options.value
+    if options.expect_window is not None:
+        raise ControlError("Linux VMs don't report their windows. Use --pixels without --expect-window.")
+    if options.pixels is not None:
+        size, _, points = pixel_pointer(value, options.pixels).partition(":")[2].partition("/")
+        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+            if "{}x{}".format(*dimensions(source, min(guest.remaining(), 5))) != size:
+                raise ControlError("The screen size changed. Take a new screenshot.")
+        value = value.partition(":")[0] + ":" + points
+    if options.expect_run is not None:
+        guest.resume(options.expect_run)
+    match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick|drag|scroll):([0-9x@,-]+)", value, re.ASCII)
+    if not match:
+        raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY, drag with XxY,XxY, or scroll:TICKS@XxY.")
+    action, place = match.groups()
+    linux_send(guest, *{"doubleclick": ["POINTER double-click:" + place], "rightclick": ["POINTER right-click:" + place],
+                        "middleclick": ["POINTER middle-press:" + place, "POINTER release:" + place],
+                        "drag": ["POINTER drag:" + place.replace(",", ":")]}.get(action, [f"POINTER {action}:{place}"]))
+    return report(options, 0, output=LINUX_SENT)
+
+
+def linux_resize(guest, options):
+    linux_send(guest, "RESIZE " + options.value)
+    deadline = time.monotonic() + min(guest.remaining(), 10)
+    while time.monotonic() < deadline:
+        with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
+            if "{}x{}".format(*dimensions(source, 5)) == options.value:
+                return report(options, 0, output=f"Linux now shows {options.value}.")
+        time.sleep(0.2)
+    raise ControlError("Linux hasn't switched to the requested size. Take a screenshot to see its size.")
+
+
 def key(guest, options):
+    if guest.linux:
+        if not re.fullmatch(r"((down|up):)?[a-z0-9]+(\+[a-z0-9]+)*", options.value, re.ASCII):
+            raise ControlError("Use a key name or shortcut, for example enter, ctrl+c or win.")
+        linux_send(guest, "KEY " + options.value)
+        return report(options, 0, output=LINUX_SENT)
     code, output, _ = insert(guest, "KEYINPUT", options.value)
     return report(options, code, output=output)
 
 
 def pointer(guest, options):
+    if guest.linux:
+        return linux_pointer(guest, options)
     action, value = options.value.partition(":")[0], options.value
     if options.pixels is not None:
         value = pixel_pointer(value, options.pixels)
@@ -660,6 +748,8 @@ def resize(guest, options):
     size = re.fullmatch(r"([1-9][0-9]{2,4})x([1-9][0-9]{2,4})", options.value)
     if not size:
         raise ControlError("Expected WIDTHxHEIGHT in pixels.")
+    if guest.linux:
+        return linux_resize(guest, options)
     code, output = guest.run(
         "RESIZE " + options.value, label="DISPLAYMODE {} {}".format(*size.groups()), control=guest.evidence / "input.ctl",
         # The VMM does not ask Windows for a mode it cannot advertise.
@@ -675,6 +765,8 @@ def send_text(guest, options):
     text = sys.stdin.buffer.read().decode("utf-8") if options.stdin else options.value
     if not 0 < len(text.encode("utf-16-le")) <= 131072:
         raise ControlError("Text must contain 1..65536 UTF-16 code units.")
+    if guest.linux:
+        return linux_text(guest, options, text)
     sent = 0
 
     def stopped(reason):

@@ -29,7 +29,8 @@ VMCTL = Path(__file__).with_name("vmctl.py")
 DEFAULT_CLI = "/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm"
 DEFAULT_READ = {
     "doctor": "Check native executable discovery, not VM or guest health.",
-    "list": "List permitted saved VM IDs and configurations. Use status for running state.",
+    "list": ("List permitted saved VM IDs and configurations. Use status for running state. guestOS is windows or linux. "
+             "Linux VMs have no Guest Tools: only lifecycle, stop, screenshot, frame_size, key, text, pointer, scroll and resize work."),
     "inspect": "Read the saved configuration summary for one exact VM ID.",
     "settings": "Read saved VM preferences, not live state. Missing preferences are unspecified, not false.",
     "snapshot-list": ("List saved snapshot IDs and dates, newest first. live indicates snapshot memory, not current VM state. "
@@ -45,7 +46,7 @@ DEFAULT_READ = {
                "audioOutputStartup reports startup only, not whether sound is audible. "
                "audioOutputReplacementFailed means output replacement failed with no recovery observed yet."),
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
-    "wait-guest": "Wait for Guest Tools service startup on the same running VM. Does not send a guest command.",
+    "wait-guest": "Wait for Guest Tools service startup on the same running VM. Does not send a guest command. Windows only.",
 }
 NATIVE = {*DEFAULT_READ, "start", "pause", "resume", "suspend", "stop", "snapshot-create"} - {"wait-guest"}
 READ = {*DEFAULT_READ, "frame-size"}  # Reads that don't occupy the guest command lane.
@@ -269,7 +270,7 @@ def session_summary(session):
 def summary(command, report, allowed):
     """Keep app paths, process tokens, config digests and raw installation logs local."""
     if command in ("list", "inspect"):
-        records = [select(r, "id displayName backendKind cpuCount memoryMiB installPending runtimeState")
+        records = [select(r, "id displayName backendKind guestOS cpuCount memoryMiB installPending runtimeState")
                    for r in report["records"] if not allowed or r["id"] in allowed]
         return dict(records=records, complete=report["complete"], issueCodes=sorted({i["code"] for i in report["issues"]}))
     if command == "settings":

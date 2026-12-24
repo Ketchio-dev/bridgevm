@@ -31,6 +31,7 @@ final class HvfLinuxGuestTests: XCTestCase {
             let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
             XCTAssertEqual(saved, imported)
             XCTAssertTrue(saved.isLinux)
+            XCTAssertEqual(NativeLibraryRecord(config: saved, rootURL: library).guestOS, "linux")
             XCTAssertNil(saved.sharedFolderHostPath)
             XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(saved.diskPath))).prefix(raw.count), raw)
 
@@ -107,6 +108,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         let menu = HvfVirtualMachineMenuState(session: session)
         XCTAssertTrue(menu.sendsKeys && menu.pauses && menu.restarts && menu.stops && menu.linux)
         XCTAssertFalse(menu.suspends || menu.takesDisc)
+        XCTAssertEqual(session.requestSuspend(), .refused("BridgeVM can’t suspend a Linux VM yet. Pause it or shut it down instead."))
         session.ownedStartNow = { 1_000_000 }
         session.refreshAgentSilence()
         XCTAssertNil(session.agentSilenceNotice.shown)
