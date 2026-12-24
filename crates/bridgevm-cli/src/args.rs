@@ -65,15 +65,3 @@ pub(crate) enum VirtioGpuTraceProtocolChoice {
     Auto,
     Venus,
 }
-
-impl VirtioGpuTraceProtocolChoice {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Venus => "venus",
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests;
