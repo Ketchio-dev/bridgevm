@@ -20,7 +20,7 @@ enum HvfDockMenu {
     /// are the Windows Apps submenu's (HvfGuestStartAppsController.menuApps, statusText).
     static func entries(state: HvfVirtualMachineMenuState, apps: [HvfGuestStartApp], appsStatus: String) -> [Entry] {
         var entries: [Entry] = []
-        if state.sendsKeys { entries.append(Entry(title: startMenuTitle, action: .startMenu)) }
+        if state.sendsKeys && !state.linux { entries.append(Entry(title: startMenuTitle, action: .startMenu)) }
         if state.windowsAppsUnavailable == nil {
             if apps.isEmpty { entries.append(Entry(title: appsStatus, action: nil)) }
             entries += apps.map { Entry(title: $0.name, action: .startApp($0)) }

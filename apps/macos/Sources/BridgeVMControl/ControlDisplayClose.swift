@@ -39,11 +39,11 @@ enum ControlDisplayClosePlan: Equatable {
 enum ControlDisplayClose {
     static let preferenceKey = "runningDisplayCloseChoice"
     static var quitting = false
-    static func alert(choices: [ControlDisplayCloseChoice]) -> NSAlert {
+    static func alert(choices: [ControlDisplayCloseChoice], linux: Bool = false) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "What should Windows do when you close this window?"
+        alert.messageText = HvfLinuxGuest.text("What should Windows do when you close this window?", linux: linux)
         choices.forEach {
-            let button = alert.addButton(withTitle: $0.title)
+            let button = alert.addButton(withTitle: HvfLinuxGuest.text($0.title, linux: linux))
             if $0 == .cancel { button.keyEquivalent = "\u{1b}" }
         }
         alert.showsSuppressionButton = true

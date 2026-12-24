@@ -26,7 +26,7 @@ enum LibraryDashboardRuntimeState: Equatable {
         if session.pause.holdsInput { self = .paused; return }
         switch session.connectionState {
         case .connected: self = .running
-        case .booting: self = .booting
+        case .booting: self = session.isLinuxGuest ? .running : .booting // no agent says when Linux is up
         // A stop or cleanup that failed (a missed deadline, an unconfirmed cleanup), not a boot.
         case .timedOut: self = .failed
         case .stopping: self = .stopping

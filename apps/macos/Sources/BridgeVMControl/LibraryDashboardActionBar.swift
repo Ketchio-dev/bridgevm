@@ -9,13 +9,14 @@ struct LibraryDashboardActionBar: View {
     let runtimeActive: Bool
     let lifecycleBusy: Bool
     let open: () -> Void
-    let showAdvanced: () -> Void
+    /// nil for a Linux VM: Advanced Controls are about Windows, its TPM and Guest Tools.
+    let showAdvanced: (() -> Void)?
     var showSettings: (() -> Void)?
     /// Shut Down, Restart and Pause while Windows runs, shown as icons beside the primary action.
     let runtime: AnyView
 
     init<Runtime: View>(library: LibraryModel, config: VMConfig, runtimeActive: Bool, lifecycleBusy: Bool,
-                        open: @escaping () -> Void, showAdvanced: @escaping () -> Void, showSettings: (() -> Void)? = nil,
+                        open: @escaping () -> Void, showAdvanced: (() -> Void)?, showSettings: (() -> Void)? = nil,
                         @ViewBuilder runtime: () -> Runtime = { EmptyView() }) {
         self.library = library
         self.config = config
@@ -84,10 +85,12 @@ struct LibraryDashboardActionBar: View {
             if compactSettings { settings.labelStyle(.iconOnly) } else { settings.fixedSize() }
         }
         // Still a button with this identifier: the product journeys press it.
-        Button("Advanced Controls", systemImage: "wrench.and.screwdriver", action: showAdvanced)
-            .labelStyle(.iconOnly)
-            .help("Advanced Controls")
-            .accessibilityIdentifier("bridgevm.dashboard.advanced")
+        if let showAdvanced {
+            Button("Advanced Controls", systemImage: "wrench.and.screwdriver", action: showAdvanced)
+                .labelStyle(.iconOnly)
+                .help("Advanced Controls")
+                .accessibilityIdentifier("bridgevm.dashboard.advanced")
+        }
         LibraryVMActionsMenu(library: library, config: config, size: CGSize(width: 26, height: 26),
             title: "More Actions", identifier: "bridgevm.dashboard.actions", running: runtimeActive)
             .help("More Actions")

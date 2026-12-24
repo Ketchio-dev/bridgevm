@@ -1,0 +1,152 @@
+import SwiftUI
+import XCTest
+@testable import BridgeVMControl
+
+/// An imported Linux VM: what it is saved as, how it starts, and what a session without a guest agent does.
+@MainActor
+final class HvfLinuxGuestTests: XCTestCase {
+    private typealias Owned = HvfOwnedRuntimeControllerTests.Fixture
+
+    private func importLinux(_ disk: Data, named file: String) throws -> (root: URL, config: VMConfig) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("linux-import-" + UUID().uuidString)
+        let library = root.appendingPathComponent("library", isDirectory: true)
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let source = root.appendingPathComponent(file)
+        try disk.write(to: source)
+        let inputs = FirstRunImport.Inputs(displayName: "Fedora", diskPath: source.path, memMiB: 4096, cpuCount: 2, linux: true)
+        let result = FirstRunImportWorker.run(inputs, libraryRoot: library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        guard case let .committed(config) = result else {
+            XCTFail("\(result)")
+            throw CocoaError(.fileReadUnknown)
+        }
+        return (root, config)
+    }
+
+    func testAnImportedLinuxDiskBecomesALibraryVMThatStartsWithoutTheWindowsParts() throws {
+        let (image, raw) = HvfQCOW2TestImage.make()
+        for (bytes, file) in [(raw, "linux.raw"), (image, "linux.qcow2")] {
+            let (root, imported) = try importLinux(bytes, named: file)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let library = root.appendingPathComponent("library")
+            let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
+            XCTAssertEqual(saved, imported)
+            XCTAssertTrue(saved.isLinux)
+            XCTAssertNil(saved.sharedFolderHostPath)
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(saved.diskPath))).prefix(raw.count), raw)
+
+            let vars = URL(fileURLWithPath: saved.bundlePath).appendingPathComponent("metadata/hvf-vars.fd")
+            let store = try Data(contentsOf: vars, options: .alwaysMapped)
+            XCTAssertEqual(store.count, 64 << 20)
+            XCTAssertFalse(HvfWindowsBootSeed.varstoreContainsLiveVariable(store, name: "Boot0000"))
+            XCTAssertNoThrow(try HvfWindowsBootSeed.seed(varStore: store, esp: .init(
+                partitionGUID: Data(count: 16), firstLBA: 1, lastLBA: 2, partitionNumber: 1)), "a store the firmware can add to")
+
+            let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: library))
+            let args = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
+                                              agentAssetsDir: "/assets")
+            for flag in ["--helper-linux-guest", "--virtio-gpu", "--virtio-net", "--helper-hda"] {
+                XCTAssertTrue(args.contains(flag), flag)
+            }
+            for flag in ["--helper-agent-control", "--helper-agent-update", "--helper-vtpm-state", "--helper-suspend-state",
+                         "--agent-clipboard-sync", "--agent-share-host", "--virtio-gpu-3d"] {
+                XCTAssertFalse(args.contains(flag), flag)
+            }
+        }
+    }
+
+    /// The ISO is read in place, and stays attached until the user removes it.
+    func testALinuxInstallerISOGetsAnEmptyDiskAndCanBeRemoved() throws {
+        var iso = Data(count: 0x8001)
+        iso.append(Data("CD001".utf8))
+        let (root, config) = try importLinux(iso, named: "fedora.iso")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("library"), source = root.appendingPathComponent("fedora.iso")
+        XCTAssertTrue(config.isLinux)
+        XCTAssertEqual(config.isoPath, source.path)
+        let disk = try URL(fileURLWithPath: XCTUnwrap(config.diskPath)).resourceValues(forKeys: [.fileSizeKey, .totalFileAllocatedSizeKey])
+        XCTAssertEqual(disk.fileSize, 64 << 30)
+        XCTAssertLessThan(try XCTUnwrap(disk.totalFileAllocatedSize), 1 << 20, "sparse")
+
+        func arguments(_ config: VMConfig) throws -> [String] {
+            try XCTUnwrap(HvfEngineConfig.libraryVM(config, rootURL: library))
+                .runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        }
+        let args = try arguments(config)
+        XCTAssertEqual(args.firstIndex(of: "--helper-installer-iso").map { args[$0 + 1] }, source.path)
+
+        let model = LibraryModel(rootURL: library, migrateLegacy: false)
+        let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: config))
+        XCTAssertNotNil(session.applyInstallerISO(config.diskPath), "not an ISO")
+        XCTAssertNil(session.applyInstallerISO(nil))
+        XCTAssertNil(session.config.installerISO)
+        let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
+        XCTAssertNil(saved.isoPath)
+        XCTAssertFalse(try arguments(saved).contains("--helper-installer-iso"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+    }
+
+    private func linuxSession(_ f: Owned) throws -> HvfEngineSession {
+        var config = f.base.config
+        config.linuxGuest = true
+        let session = HvfEngineSession(config: config, repoRoot: f.base.root) { _ in false }
+        f.bind(session)
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        session.beginOwnedInputBoot()
+        return session
+    }
+
+    func testARunningLinuxTakesKeysAndShutsDownThroughThePowerButton() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        XCTAssertEqual(LibraryDashboardRuntimeState(session: session, observedRunning: true), .running)
+        XCTAssertTrue(session.keyMapping.modifierChords, "no agent has to say it takes chords")
+        XCTAssertTrue(session.sendKeyDown("ctrl+l", keyCode: 37, repeat: false))
+        session.sendKeyUp(keyCode: 37)
+
+        let menu = HvfVirtualMachineMenuState(session: session)
+        XCTAssertTrue(menu.sendsKeys && menu.pauses && menu.restarts && menu.stops && menu.linux)
+        XCTAssertFalse(menu.suspends || menu.takesDisc)
+        session.ownedStartNow = { 1_000_000 }
+        session.refreshAgentSilence()
+        XCTAssertNil(session.agentSilenceNotice.shown)
+        XCTAssertNil(session.copyDroppedFiles([URL(fileURLWithPath: "/etc/hosts")]))
+
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
+        let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nPOWERBUTTON\n")
+        XCTAssertEqual(session.stopWait?.message(linux: true),
+            "BridgeVM pressed the power button in Linux. Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
+    }
+
+    /// Nothing else sends it: Windows' size goes again when its agent starts.
+    func testTheWindowSizeGoesAgainAfterLinuxRestarts() {
+        var resize = HvfDisplayResizeRequest()
+        resize.viewResized(to: .init(points: CGSize(width: 1440, height: 900), scale: 1), at: 0)
+        guard let size = resize.take(at: 1) else { return XCTFail("the first size") }
+        resize.didSend(size)
+        resize.deviceRestarted(dueAt: 11)
+        XCTAssertNil(resize.take(at: 10), "before the new helper reads its input")
+        XCTAssertEqual(resize.take(at: 11), size)
+    }
+
+    func testSettingsOfferOnlyWhatLinuxTakes() {
+        let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true) }
+        XCTAssertEqual(shown, [.general, .hardware, .disk, .network, .keyboard, .snapshots, .allVMs])
+        XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false) },
+                       HvfVMSettingsSheet.Destination.allCases)
+        XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),
+                       "Linux waits. The Windows key opens it.")
+    }
+
+    func testChoosingLinuxNamesTheVMUnlessTheUserDid() {
+        var draft = FirstRunFormDraft()
+        draft.linux = true
+        XCTAssertEqual(draft.displayName, "Linux")
+        draft.linux = false
+        XCTAssertEqual(draft.displayName, "Windows 11")
+        draft.displayName = "Work"
+        draft.linux = true
+        XCTAssertEqual(draft.displayName, "Work")
+    }
+}

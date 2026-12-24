@@ -93,6 +93,8 @@ pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
             suspend_state: args.typed.helper_suspend_state.clone(),
             rollback_dir: args.typed.helper_rollback_dir.clone(),
             second_display: args.typed.helper_second_display,
+            linux_guest: args.typed.helper_linux_guest,
+            installer_iso: args.typed.helper_installer_iso.clone(),
             host_diagnostic_stop: args.typed.helper_host_diagnostic_stop,
         }),
         swtpm_sockets: None,
@@ -140,6 +142,15 @@ mod tests {
         assert!(on.virtio_gpu_2d && on.virtio_gpu_3d.is_none() && on.second_display);
         assert_eq!(on.guest_tools.as_deref(), Some(Path::new("/tools.raw")));
         assert!(parse(&["--virtio-net", "--net-forward", "80"]).is_err());
+        assert!(!on.linux_guest);
+        let mut linux = vec!["--virtio-gpu", "--helper-linux-guest"];
+        linux.extend(["--helper-installer-iso", "/linux.iso"]);
+        let linux = surfaces(&linux);
+        assert!(linux.linux_guest);
+        assert_eq!(
+            linux.installer_iso.as_deref(),
+            Some(Path::new("/linux.iso"))
+        );
     }
 
     /// 3D takes the stack beside the runner, and the trace only when asked for;

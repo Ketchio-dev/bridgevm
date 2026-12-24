@@ -29,7 +29,7 @@ struct HvfAllVMsSettings: View {
     @AppStorage(ControlDisplayClose.preferenceKey) private var closeChoice = ""
     var body: some View {
         Section("All VMs") {
-            HvfSettingToggle(title: "Keep Mac awake while Windows is running or installing", id: "keep-awake", isOn: power.enabled,
+            HvfSettingToggle(title: "Keep Mac awake while a VM is running or installing", id: "keep-awake", isOn: power.enabled,
                 caption: "The display can still turn off, and closing the lid still puts the Mac to sleep.") {
                 power.setEnabled($0)
                 return nil

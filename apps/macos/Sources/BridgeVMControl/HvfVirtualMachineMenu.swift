@@ -71,6 +71,7 @@ struct HvfVirtualMachineMenuState: Equatable {
     var windowsAppsUnavailable: String? = HvfGuestStartApps.notRunning
     var appWindowsOn = false
     var appWindowsAvailable = false // Leave always; Enter while Windows runs with Guest Tools connected
+    var linux = false // hides what only Windows with Guest Tools takes
     var taskbarShown = false // App Windows shows Windows' taskbar (offered while App Windows is on)
 }
 
@@ -78,6 +79,7 @@ extension HvfVirtualMachineMenuState {
     @MainActor init(session: HvfEngineSession?) {
         self.init()
         guard let session else { return }
+        linux = session.isLinuxGuest
         let running = session.vmmControlAvailable && !session.runtimeStartupWorkerPending
         sendsKeys = running && !session.pause.holdsInput
         paused = session.pause.showsResume
@@ -120,7 +122,7 @@ extension HvfDisplayWindowState {
     func perform(_ action: HvfVirtualMachineMenuAction) {
         switch action {
         case .ctrlAltDelete:
-            if !session.sendToolbarKey("ctrl+alt+delete") { tell("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.") }
+            if !session.sendToolbarKey("ctrl+alt+delete") { tell(session.guestText("Couldn’t send Ctrl+Alt+Delete to Windows. Try again in a moment.")) }
         case .screenCapture:
             // Windows+Shift+S opens the Snipping Tool's capture bar, whatever the Command key setting.
             if !session.sendToolbarKey("win+shift+s") { tell("Couldn’t send Windows+Shift+S to open Snipping Tool. Try again in a moment.") }
@@ -159,7 +161,7 @@ extension HvfDisplayWindowState {
     private func confirmReset(_ prompt: HvfResetPrompt) {
         let alert = NSAlert()
         alert.messageText = HvfRestartControl<EmptyView>.title(prompt)
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
+        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt, linux: session.isLinuxGuest)
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Reset").hasDestructiveAction = true
         if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
@@ -293,12 +295,16 @@ struct HvfVirtualMachineMenuItems: View {
 
     var body: some View {
         Button("Send Ctrl+Alt+Delete") { perform(.ctrlAltDelete) }.disabled(!state.sendsKeys)
-        Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys)
+        if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
-        Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
+        if !state.linux { Button("Suspend") { perform(.suspend) }.disabled(!state.suspends) }
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
+        if !state.linux { windowsItems }
+    }
+
+    @ViewBuilder private var windowsItems: some View {
         Divider()
         Button("Insert Disc Image…") { perform(.insertDisc) }.disabled(!state.takesDisc)
         Button("Eject Disc Image") { perform(.ejectDisc) }.disabled(!state.hasDisc)

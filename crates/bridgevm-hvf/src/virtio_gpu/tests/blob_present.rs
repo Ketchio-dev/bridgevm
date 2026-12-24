@@ -329,6 +329,47 @@ fn a_late_flush_of_the_old_buffer_does_not_show_the_new_one_early() {
 }
 
 #[test]
+fn a_blob_that_replaces_another_kind_of_scanout_is_published_whole() {
+    let Guest {
+        mut dev,
+        mut mem,
+        mut buffers,
+        backend: _backend,
+    } = guest_with_blobs(&[58, 59]);
+    let path = fb_path();
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    let mut show =
+        |dev: &mut VirtioPciGpu, mem: &mut TestMem, buffer: usize, format, seed, area| {
+            let want = draw_format(&mut buffers[buffer], format, seed);
+            let id = 58 + buffer as u32;
+            bind(dev, mem, id, H, format);
+            command(dev, mem, &flush_req(id, area));
+            want
+        };
+    let (whole, part) = (rect(0, 0, W, H), rect(1, 1, 2, 1));
+    let first = show(&mut dev, &mut mem, 0, FORMAT_B8G8R8A8_UNORM, 0x10, whole);
+    assert_eq!(published(&path), first);
+    // A flip in the same layout changes what the guest says it changed.
+    let flipped = show(&mut dev, &mut mem, 1, FORMAT_B8G8R8A8_UNORM, 0x40, part);
+    let changed = (STRIDE + 4) as usize..(STRIDE + 12) as usize;
+    let mut want = first;
+    want[changed.clone()].copy_from_slice(&flipped[changed]);
+    assert_eq!(published(&path), want);
+    // Another format, then a display that was off: nothing on it is this blob's.
+    let ten_bit = show(&mut dev, &mut mem, 0, RGB10A2, 0x70, part);
+    assert_eq!(published(&path), ten_bit, "another format");
+    flip(&mut dev, &mut mem, 0);
+    let back = show(&mut dev, &mut mem, 1, RGB10A2, 0xa0, part);
+    assert_eq!(published(&path), back, "after no scanout");
+    assert_eq!(dev.scanout().unwrap().bytes, back, "a screen capture");
+    // The guest skips a buffer: what changed since it is not what changed here.
+    bind(&mut dev, &mut mem, 58, H, RGB10A2);
+    let after = show(&mut dev, &mut mem, 1, RGB10A2, 0xc0, part);
+    assert_eq!(published(&path), after, "after a buffer never shown");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn flipping_between_two_blobs_and_back_maps_each_once() {
     let Guest {
         mut dev,

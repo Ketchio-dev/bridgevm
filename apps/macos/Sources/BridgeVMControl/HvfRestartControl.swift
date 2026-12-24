@@ -38,7 +38,7 @@ struct HvfRestartControl<Content: View>: View {
                 .accessibilityIdentifier(identifier + ".confirm-reset")
             Button("Cancel", role: .cancel) { session.cancelResetConfirmation() }
         } message: { confirmation in
-            Text(Self.message(confirmation.prompt))
+            Text(Self.message(confirmation.prompt, linux: session.isLinuxGuest))
         }
     }
 
@@ -59,8 +59,9 @@ struct HvfRestartControl<Content: View>: View {
         if case .needsResetConfirmation = outcome { asked = true } else { resultMessage = outcome.message }
     }
 
-    static func message(_ prompt: HvfResetPrompt) -> String {
+    static func message(_ prompt: HvfResetPrompt, linux: Bool = false) -> String {
         let reset = "Reset turns the VM off and on again right away. You will lose any unsaved work."
+        if linux { return "To keep your work, restart from inside Linux instead. " + reset }
         switch prompt {
         case .agentUnavailable:
             return "Guest Tools isn’t ready to restart Windows. " + reset

@@ -2,7 +2,7 @@ extension HvfEngineSession {
     var runtimePendingWorkText: String? {
         if hasPendingRuntimeMutation { return "VM operation in progress…" }
         if let start = guiStartOperation, start.workerPending {
-            return start.invalidationReason == nil ? "Preparing to start Windows…" : "Waiting for startup cleanup…"
+            return start.invalidationReason == nil ? guestText("Preparing to start Windows…") : "Waiting for startup cleanup…"
         }
         return nil
     }
@@ -42,13 +42,13 @@ extension HvfEngineSession {
     /// What the dashboard, the display window and the Advanced view say about a run that needs
     /// attention: a disk not saved at shutdown or lost contact, else a start that failed.
     var runtimeFailureText: String? {
-        runtimeSupervisionFailureText ?? guiStartFailureText
+        runtimeSupervisionFailureText.map(guestText) ?? guiStartFailureText
             ?? (connectionState == .stopped ? displayDriverRestartNote : nil)
     }
 
     var guiStartFailureText: String? {
-        if let text = guiStartOperation?.outcome?.failureText { return text }
-        return runnerDiedWithoutCleanup ? "Windows stopped unexpectedly, so wait a moment before starting it again." : nil
+        if let text = guiStartOperation?.outcome?.failureText { return guestText(text) }
+        return runnerDiedWithoutCleanup ? guestText("Windows stopped unexpectedly, so wait a moment before starting it again.") : nil
     }
 }
 

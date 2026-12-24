@@ -45,7 +45,7 @@ extension HvfEngineSession {
     private var libraryBundlePath: String? { config.libraryContext?.config.bundlePath }
 
     var suspendAvailable: Bool {
-        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
+        libraryBundlePath != nil && !isLinuxGuest && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
     }
 
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {

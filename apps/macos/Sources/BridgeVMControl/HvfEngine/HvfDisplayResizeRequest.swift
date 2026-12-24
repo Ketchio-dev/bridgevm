@@ -105,9 +105,9 @@ struct HvfDisplayResizeRequest {
     }
 
     /// The display device starts at its default size, so the latest size is due again now.
-    mutating func deviceRestarted() {
+    mutating func deviceRestarted(dueAt: TimeInterval = -.infinity) {
         sent = nil
-        dueAt = -.infinity
+        self.dueAt = dueAt
     }
 
     /// The size to write now, if any; the caller reports a successful write with `didSend` and a refused
