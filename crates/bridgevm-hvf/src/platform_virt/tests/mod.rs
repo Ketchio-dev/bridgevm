@@ -21,7 +21,6 @@ mod fw_cfg_and_pacing;
 mod gpu_3d_fallback;
 mod gpu_queue_kick;
 mod hda_corb_interrupt;
-mod hda_diagnostic_records;
 mod hda_service_poll;
 mod helpers;
 mod host_power;

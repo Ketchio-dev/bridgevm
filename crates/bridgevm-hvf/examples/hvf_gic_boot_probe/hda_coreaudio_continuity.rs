@@ -36,14 +36,11 @@
 //! producer only marks the stream fed or stopped. Every update is a relaxed
 //! atomic, so the real-time thread never allocates, locks or waits for them.
 
-#[path = "hda_coreaudio_timing.rs"]
-pub mod timing;
 use super::hda_coreaudio_stats::Shared;
 use super::AUDIO_QUEUE_BUFFER_BYTES;
 use super::BYTES_PER_FRAME;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::time::Instant;
-use timing::timed_drain;
+use std::time::{Duration, Instant};
 
 const PREFIX: &str = "hda CoreAudio continuity:";
 const FRAME_BYTES: usize = BYTES_PER_FRAME as usize;
@@ -86,8 +83,10 @@ impl Tally {
     }
 }
 
-#[derive(Default)]
 pub(super) struct ContinuityCounters {
+    base: Instant,
+    /// Nanoseconds after `base`; 0 before the first callback.
+    last_callback: AtomicU64,
     stopping: AtomicBool,
     /// Guest PCM reached the ring since the guest last stopped its stream.
     /// Written before PCM release-publication and read after the consumer's
@@ -100,7 +99,24 @@ pub(super) struct ContinuityCounters {
     gaps: AtomicU64,
     max_gap_frames: AtomicU64,
     stream_stops: AtomicU64,
-    timing: timing::CallbackTiming,
+}
+
+impl Default for ContinuityCounters {
+    fn default() -> Self {
+        Self {
+            base: Instant::now(),
+            last_callback: AtomicU64::new(0),
+            stopping: AtomicBool::new(false),
+            streaming: AtomicBool::new(false),
+            stopped_empty: AtomicBool::new(false),
+            in_span: AtomicBool::new(false),
+            committed: Tally::default(),
+            pending: Tally::default(),
+            gaps: AtomicU64::new(0),
+            max_gap_frames: AtomicU64::new(0),
+            stream_stops: AtomicU64::new(0),
+        }
+    }
 }
 
 impl ContinuityCounters {
@@ -129,21 +145,10 @@ impl ContinuityCounters {
         !self.streaming.load(Relaxed)
     }
 
-    /// The queue pauses; the timing record measures no interval until it
-    /// starts again. Output supervisor only.
-    pub(super) fn note_pause(&self) {
-        self.timing.note_pause();
-    }
-
-    /// The queue starts again after a pause; the timing record measures no
-    /// interval across it. Output supervisor only.
-    pub(super) fn note_restart(&self) {
-        self.timing.note_restart();
-    }
-
     /// When the queue last asked for a buffer. Output supervisor only.
     pub(super) fn last_callback(&self) -> Option<Instant> {
-        self.timing.last_callback()
+        let at = self.last_callback.load(Relaxed);
+        (at != 0).then(|| self.base + Duration::from_nanos(at))
     }
 
     /// Teardown began: later callbacks and still-pending silence never count.
@@ -253,31 +258,35 @@ impl ContinuitySnapshot {
 /// what it received. Runs on CoreAudio's real-time callback thread.
 pub(super) fn fill_and_record(destination: &mut [u8], shared: &Shared) {
     let capacity_bytes = destination.len();
+    let continuity = &shared.continuity;
+    let now = continuity.base.elapsed().as_nanos() as u64;
+    continuity.last_callback.store(now, Relaxed);
     let mut ring = match shared.ring.try_consumer() {
         Some(ring) => ring,
         None => {
-            return shared
-                .continuity
-                .record_callback(CallbackFill::Contended { capacity_bytes });
+            return continuity.record(CallbackFill::Contended { capacity_bytes });
         }
     };
     // The ring was empty at the stop. PCM published since can be resumed
     // frames or a terminal fragment padded by a later reset. Close the old
     // span before draining either, leaving playback state to the consumer.
-    if shared.continuity.stopped_empty.swap(false, Relaxed) {
+    if continuity.stopped_empty.swap(false, Relaxed) {
         shared.prefill.reset();
-        shared.continuity.end_span();
-        shared.continuity.timing.end_playback();
+        continuity.end_span();
     }
-    let stream_idle = shared.continuity.stream_idle();
-    let pcm_bytes = timed_drain(shared, &mut ring, destination, stream_idle);
+    let stream_idle = continuity.stream_idle();
+    let pcm_bytes = shared
+        .prefill
+        .drain(&mut ring, destination, stream_idle, |frames, bytes| {
+            shared.record_trim(frames, bytes)
+        });
     let fill = CallbackFill::Drained {
         pcm_bytes,
         capacity_bytes,
         stream_ended: stream_idle && ring.is_empty(),
     };
     drop(ring);
-    shared.continuity.record_callback(fill);
+    continuity.record(fill);
 }
 
 #[cfg(test)]

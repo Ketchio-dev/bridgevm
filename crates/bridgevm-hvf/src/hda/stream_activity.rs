@@ -75,17 +75,16 @@ impl HdaController {
 
     /// Reinitialize the controller as `fresh`, keeping run-lifetime diagnostics
     /// and the stream-activity handle, which it clears: `fresh` is stopped.
-    /// Moved here from diagnostics.rs when it began keeping the handle.
     /// The host's capture source survives too: the host installed it, as the
     /// activity handle, and a running capture stream is told it stopped.
     pub(crate) fn replace_keeping_diagnostics(&mut self, fresh: Self) {
         self.notify_capture_stopped(self.capture.ctl & SDCTL_RUN != 0);
-        let diagnostics = std::mem::take(&mut self.diagnostics);
+        let polls = std::mem::take(&mut self.polls);
         let activity = Arc::clone(&self.stream_activity);
         let source = self.pcm_source.take();
         let microphone = self.microphone;
         *self = fresh;
-        self.diagnostics = diagnostics;
+        self.polls = polls;
         activity.stop();
         self.stream_activity = activity;
         self.pcm_source = source;

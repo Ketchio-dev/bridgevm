@@ -2,7 +2,7 @@
 //!
 //! The probe drops the platform after the final report's footer, which is
 //! where the HDA controller prints its diagnostic records
-//! (hda/diagnostics_teardown.rs). A host whose own records must also follow
+//! (hda/diagnostics.rs). A host whose own records must also follow
 //! the footer, such as the ramfb display exporter the probe joins before the
 //! report, installs them here. They print from the platform's last field, so
 //! after every device, the HDA controller's records and its CoreAudio sink's

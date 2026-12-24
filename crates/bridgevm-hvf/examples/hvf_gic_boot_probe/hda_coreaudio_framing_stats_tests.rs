@@ -349,8 +349,7 @@ fn a_late_reset_wakes_output_only_after_publishing_the_partial_frame() {
 
 /// One counter of the controller's `hda poll:` record.
 fn poll_field(ctrl: &HdaController, name: &str) -> u64 {
-    let records = ctrl.diagnostic_records();
-    let record = records.iter().find(|r| r.starts_with("hda poll:")).unwrap();
+    let record = ctrl.poll_record();
     let key = format!("{name}=");
     let value = record.split(' ').find_map(|token| token.strip_prefix(&key));
     value.unwrap().parse().unwrap()

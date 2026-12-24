@@ -122,15 +122,13 @@ impl OutputQueue {
         })
     }
 
-    /// Start or resume. The first callback after it measures no interval.
+    /// Start or resume.
     fn play(&self) -> i32 {
-        self.shared.continuity.note_restart();
         unsafe { AudioQueueStart(self.queue, ptr::null()) }
     }
 
     /// Keeps the enqueued buffers; `play` resumes them.
     fn pause(&self) -> i32 {
-        self.shared.continuity.note_pause();
         unsafe { AudioQueuePause(self.queue) }
     }
 

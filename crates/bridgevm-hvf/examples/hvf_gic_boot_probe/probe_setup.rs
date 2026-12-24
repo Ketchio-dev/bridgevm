@@ -22,7 +22,7 @@ pub(crate) unsafe fn prepare_platform(
             // A Mac output that cannot start turns sound off; the VM still runs.
             #[cfg(target_os = "macos")]
             match hda_coreaudio::start_output(hda_coreaudio::CoreAudioPcmSink::new, |sink| {
-                sink.install(&mut platform)
+                platform.set_hda_pcm_sink(Some(Box::new(sink)))
             }) {
                 Ok(()) => println!("{}", hda_coreaudio::ENABLED),
                 Err(line) => eprintln!("{line}"),

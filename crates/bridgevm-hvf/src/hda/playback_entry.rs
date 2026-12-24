@@ -1,18 +1,13 @@
-//! One BDL entry's progress: each DMA chunk goes to the host sink and then to
-//! the stale-replay diagnostics; a finished entry raises IOC when flagged and
-//! advances; the cursor wraps at CBL, and the position buffer follows LPIB.
+//! One BDL entry's progress: each DMA chunk goes to the host sink; a finished
+//! entry raises IOC when flagged and advances; the cursor wraps at CBL, and the
+//! position buffer follows LPIB.
 
 use super::*;
 
 impl HdaController {
-    /// Hand one DMA chunk (`pcm_scratch`, at the current entry cursor) to the
-    /// stale-replay diagnostics as the guest wrote it, then to the host sink at
-    /// the DAC's output amp level.
-    pub(crate) fn emit_pcm_chunk(&mut self, length: u32, (rate, channels, bits): (u32, u8, u8)) {
-        let (index, offset) = (self.stream.bdl_index, self.stream.bdl_offset);
-        self.diagnostics
-            .repeats
-            .note_chunk(index, offset, length, &self.pcm_scratch);
+    /// Hand one DMA chunk (`pcm_scratch`) to the host sink at the DAC's output
+    /// amp level.
+    pub(crate) fn emit_pcm_chunk(&mut self, (rate, channels, bits): (u32, u8, u8)) {
         if let Some(output) = self.pcm_sink.as_mut() {
             apply_output_amp(
                 &mut self.pcm_scratch,
@@ -28,7 +23,7 @@ impl HdaController {
     pub(crate) fn complete_bdl_entry(&mut self, flags: u32) {
         if flags & BDL_IOC != 0 {
             self.stream.sts |= SDSTS_BCIS;
-            self.diagnostics.note_ioc();
+            self.polls.note_ioc();
         }
         self.stream.bdl_offset = 0;
         self.stream.bdl_index = if self.stream.bdl_index >= self.stream.lvi {
