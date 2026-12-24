@@ -2,9 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::virtio_gpu_3d::CompletedFence;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_SUBMIT_3D;
-use crate::virtio_gpu_3d::VIRTIO_GPU_FLAG_FENCE;
 use crate::virtio_queue::pending_entries;
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -138,7 +136,7 @@ impl VirtioGpu {
             &response,
             handle_ns,
         );
-        if control && self.defer_chain_to_copy(queue, head, &mut descs, &mut response) {
+        if control && self.defer_chain_to_copy(queue, head, hdr, &mut descs, &mut response) {
             request.clear();
             self.request_scratch = request;
             return ChainCompletion::Parked;
@@ -167,45 +165,10 @@ impl VirtioGpu {
             self.response_scratch = Vec::new();
             return ChainCompletion::Parked;
         }
-        // Defer only commands that can leave GPU work in flight. Resource/context
-        // lifecycle, capset, and map operations are complete when their backend
-        // call returns, so their fence is already satisfied. In particular,
-        // RESOURCE_CREATE_3D normally carries ctx_id=0; trying to create a context
-        // fence for it is invalid in virglrenderer and floods the host log.
-        if control
-            && hdr.flags & VIRTIO_GPU_FLAG_FENCE != 0
-            && hdr.ctx_id != 0
-            && self.three_d.has_backend()
-            // The WDDM KMD uses numeric context ids for its display-copy path
-            // before any UMD VIOGPU_CTX_INIT/CTX_CREATE. Those commands are
-            // handled synchronously by the local scanout path and have no
-            // renderer context on which virglrenderer could create a fence.
-            && self.three_d.has_live_context(hdr.ctx_id)
-            && command_requires_backend_fence(hdr.typ)
-        {
-            let fence = CompletedFence {
-                ctx_id: hdr.ctx_id,
-                ring_idx: hdr.ring_idx,
-                fence_id: hdr.fence_id,
-            };
-            if self.three_d.create_fence(fence) {
-                self.trace_fence_create(fence, true, "parked");
-                self.pending_fenced.push_back(PendingFencedResponse {
-                    queue_index,
-                    queue: *queue,
-                    head,
-                    descs,
-                    response,
-                    fence,
-                });
-                request.clear();
-                self.request_scratch = request;
-                self.response_scratch = Vec::new();
-                return ChainCompletion::Parked;
-            }
-            // If virgl rejects the requested timeline, the command response is
-            // still delivered; there is no backend fence that can retire it.
-            self.trace_fence_create(fence, false, "immediate");
+        if control && self.park_on_fence(queue, head, hdr, &mut descs, &mut response) {
+            request.clear();
+            self.request_scratch = request;
+            return ChainCompletion::Parked;
         }
         let used_len = Self::scatter_write(mem, &descs, &response);
         self.recycle_queue_scratch(descs, request, response);

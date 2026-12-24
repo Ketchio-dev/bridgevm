@@ -1,6 +1,6 @@
 import Foundation
 
-/// Serial dispatch; an insertion receipt never proves application consumption.
+/// Serial dispatch; its owner ends it at an agent restart (HvfSessionInputRouter, HvfNegotiatedInputStream); an insertion receipt never proves application consumption.
 struct HvfAcknowledgedInputStream {
     enum Update: Equatable {
         case idle, waiting
@@ -11,6 +11,7 @@ struct HvfAcknowledgedInputStream {
     private var queue = HvfOrderedInputQueue()
     private var pending: (ticket: HvfOrderedInputQueue.Ticket, request: HvfUnicodeInputRequest)?
     var count: Int { queue.count }
+    var unconfirmed: [HvfOrderedInputQueue.Event] { queue.events }
 
     mutating func enqueue(_ event: HvfOrderedInputQueue.Event, now: Date) -> Bool {
         guard HvfGuestInputEncoding(event) != nil else { return false }
@@ -20,11 +21,6 @@ struct HvfAcknowledgedInputStream {
     mutating func sealTail() { queue.sealTail() }
 
     mutating func advance(lines: [String], now: Date, queuedTextDispatch: Bool = false, send: (String) -> Bool) -> Update {
-        // A restart cancels even a batch whose earlier lines contain a valid receipt.
-        if lines.contains(where: {
-            $0.hasPrefix("BVAGENT READY") || $0.hasPrefix("BVAGENT re-READY") ||
-            $0.hasPrefix("BVAGENT SERVICE start") || HvfGuestResetRecord.matches($0)
-        }) { return cancel(.sessionChanged) }
         switch queue.poll(now: now) {
         case let .send(ticket):
             // Older agents accept key packets but may lose multiline formatting in the target editor.
@@ -68,7 +64,6 @@ struct HvfAcknowledgedInputStream {
             case let .failed(failure):
                 switch failure {
                 case .expired: return cancel(.expired)
-                case .restarted: return cancel(.sessionChanged)
                 case .guestRejected, .invalidReceipt: return cancel(.transportFailed)
                 case .notInserted: return cancel(.notInserted)
                 }

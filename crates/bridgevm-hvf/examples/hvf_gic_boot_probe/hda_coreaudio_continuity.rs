@@ -42,6 +42,7 @@ use super::hda_coreaudio_stats::Shared;
 use super::AUDIO_QUEUE_BUFFER_BYTES;
 use super::BYTES_PER_FRAME;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
 use timing::timed_drain;
 
 const PREFIX: &str = "hda CoreAudio continuity:";
@@ -138,6 +139,11 @@ impl ContinuityCounters {
     /// interval across it. Output supervisor only.
     pub(super) fn note_restart(&self) {
         self.timing.note_restart();
+    }
+
+    /// When the queue last asked for a buffer. Output supervisor only.
+    pub(super) fn last_callback(&self) -> Option<Instant> {
+        self.timing.last_callback()
     }
 
     /// Teardown began: later callbacks and still-pending silence never count.

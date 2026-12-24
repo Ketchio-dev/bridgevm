@@ -83,11 +83,10 @@ final class HvfNetworkPreferenceSaveTests: XCTestCase {
             let url = fixture.registration(saved), original = try Data(contentsOf: url)
             let library = fixture.library()
             let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
-            let toggle = HvfNetworkToggle(session: session, isOn: .constant(true))
-            XCTAssertFalse(toggle.isDisabled)
+            XCTAssertTrue(session.canChange(.machine))
             session.connectionState = state
-            XCTAssertTrue(toggle.isDisabled, "\(state)")
-            XCTAssertNotNil(session.saveNetworkPreference(false), "\(state)")
+            XCTAssertFalse(session.canChange(.machine), "\(state)")
+            XCTAssertNotNil(session.applyNetworkToggle(false).message, "\(state)")
             XCTAssertTrue(session.applyNetworkToggle(false).isOn, "\(state)")
             XCTAssertEqual(try Data(contentsOf: url), original)
             XCTAssertNil(library.latestConfiguration(for: saved).networkEnabled)
@@ -100,12 +99,12 @@ final class HvfNetworkPreferenceSaveTests: XCTestCase {
         let library = fixture.library()
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         let reservation = try XCTUnwrap(session.reserveRuntimeMutation(kind: .snapshot))
-        XCTAssertTrue(HvfNetworkToggle(session: session, isOn: .constant(true)).isDisabled)
-        XCTAssertNotNil(session.saveNetworkPreference(false))
+        XCTAssertFalse(session.canChange(.machine))
+        XCTAssertNotNil(session.applyNetworkToggle(false).message)
         session.finishRuntimeMutation(reservation)
         session.attachedToExistingProcess = true
-        XCTAssertTrue(HvfNetworkToggle(session: session, isOn: .constant(true)).isDisabled)
-        XCTAssertNotNil(session.saveNetworkPreference(false), "An attached VM is not stopped")
+        XCTAssertFalse(session.canChange(.machine))
+        XCTAssertNotNil(session.applyNetworkToggle(false).message, "An attached VM is not stopped")
         session.attachedToExistingProcess = false
         XCTAssertNil(library.latestConfiguration(for: saved).networkEnabled)
     }
@@ -130,10 +129,9 @@ final class HvfNetworkPreferenceSaveTests: XCTestCase {
         let library = fixture.library()
         let session = library.experimentalHvfRuntimeSession()
         session.connectionState = .booting
-        XCTAssertFalse(HvfNetworkToggle(session: session, isOn: .constant(true)).isDisabled)
-        XCTAssertNil(session.saveNetworkPreference(true))
+        XCTAssertTrue(session.canChange(.machine))
         XCTAssertTrue(session.applyNetworkToggle(true) == (true, nil))
-        XCTAssertFalse(session.config.virtioNet, "The experimental default is unchanged by a view-local toggle")
+        XCTAssertTrue(session.config.virtioNet, "the choice holds for this session only")
         XCTAssertTrue(library.vms.isEmpty)
         session.connectionState = .stopped
     }

@@ -5,7 +5,6 @@ import SwiftUI
 struct HvfStartCloseSettings: View {
     @ObservedObject var session: HvfEngineSession
     @ObservedObject var draft: HvfVMSettingsDraft
-    @State private var message: String?
     var body: some View {
         Section("General") {
             if session.persistsLibraryPreferences {
@@ -16,13 +15,9 @@ struct HvfStartCloseSettings: View {
                 if let message = draft.nameMessage {
                     Label(message, systemImage: "exclamationmark.triangle").font(.callout)
                 }
-                Toggle("Start this VM when BridgeVM opens", isOn: Binding(
-                    get: { session.startsWithBridgeVM },
-                    set: { message = session.setStartWithBridgeVM($0) }))
-                    .disabled(session.hasPendingRuntimeStart || session.hasPendingRuntimeMutation)
-                Text("Hold Option while opening BridgeVM to skip automatic startup.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let message { Text(message).foregroundStyle(.secondary) }
+                HvfSettingToggle(title: "Start this VM when BridgeVM opens", id: "auto-start", isOn: session.startsWithBridgeVM,
+                    caption: "Hold Option while opening BridgeVM to skip automatic startup.",
+                    enabled: session.canChange(.live)) { session.setStartWithBridgeVM($0) }
             }
         }
     }
@@ -34,10 +29,11 @@ struct HvfAllVMsSettings: View {
     @AppStorage(ControlDisplayClose.preferenceKey) private var closeChoice = ""
     var body: some View {
         Section("All VMs") {
-            Toggle("Keep Mac awake while Windows is running or installing", isOn: Binding(
-                get: { power.enabled }, set: { power.setEnabled($0) }))
-            Text("The display can still turn off, and closing the lid still puts the Mac to sleep.")
-                .font(.caption).foregroundStyle(.secondary)
+            HvfSettingToggle(title: "Keep Mac awake while Windows is running or installing", id: "keep-awake", isOn: power.enabled,
+                caption: "The display can still turn off, and closing the lid still puts the Mac to sleep.") {
+                power.setEnabled($0)
+                return nil
+            }
             Picker("When the VM window closes", selection: $closeChoice) {
                 Text("Ask Each Time").tag("")
                 ForEach([ControlDisplayCloseChoice.background, .pause, .suspend, .shutdown], id: \.rawValue) {

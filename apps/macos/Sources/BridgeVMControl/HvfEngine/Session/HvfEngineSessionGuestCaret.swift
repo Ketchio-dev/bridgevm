@@ -30,7 +30,7 @@ final class HvfGuestCaretQuery {
 
 extension HvfEngineSession {
     /// Whether the guest agent says where its text caret is (the INPUTCAPS marker; an older agent is never asked).
-    var guestCaret: Bool { inputDriver.router.caret }
+    var guestCaret: Bool { inputDriver.router.takes(.caret) }
 
     private var guestCaretAskable: Bool {
         guard guestCaret, serviceStarted, case .connected = connectionState else { return false }

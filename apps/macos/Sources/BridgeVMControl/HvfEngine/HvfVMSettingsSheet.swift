@@ -5,7 +5,8 @@ struct HvfVMSettingsSheet: View {
     @ObservedObject var session: HvfEngineSession
     @Environment(\.dismiss) private var dismiss
     @Environment(\.hvfCloseSheet) private var closeSheet
-    var captureHeight: CGFloat = 720
+    /// Shorter on a small screen, where the bottom of a taller sheet could not be reached.
+    var captureHeight: CGFloat = min(720, (NSScreen.main?.visibleFrame.height ?? 720) - 60)
     @StateObject private var draft: HvfVMSettingsDraft
     @State private var query = ""
     @FocusState private var searching: Bool
@@ -20,32 +21,32 @@ struct HvfVMSettingsSheet: View {
     }
 
     enum Destination: String, CaseIterable {
-        case general, hardware, display, sharing, network, input, microphone, disk, snapshots
+        case general, hardware, disk, display, sharing, network, keyboard, snapshots, allVMs
 
-        var title: String { rawValue.capitalized }
+        var title: String { self == .allVMs ? "All VMs" : rawValue.capitalized }
 
-        // Keep the original five navigation shortcuts even when search results replace the links.
+        // The shortcuts stay available when search results replace the links.
         static let shortcuts: [(target: Self, icon: String, key: KeyEquivalent)] = [
-            (.general, "gearshape", "1"), (.display, "display", "2"), (.sharing, "folder", "3"),
-            (.network, "network", "4"), (.snapshots, "clock.arrow.circlepath", "5")
+            (.general, "gearshape", "1"), (.hardware, "cpu", "2"), (.display, "display", "3"),
+            (.sharing, "folder", "4"), (.network, "network", "5"), (.snapshots, "clock.arrow.circlepath", "6")
         ]
 
         private var terms: String {
             switch self {
-            case .general: "VM name rename start this VM when BridgeVM opens startup all VMs keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
-            case .hardware: "memory RAM CPUs cores processors resources use defaults reset virtual disk size expand new data disks add remove storage"
+            case .general: "VM name rename start this VM when BridgeVM opens startup"
+            case .hardware: "memory RAM CPUs cores processors resources use defaults reset use microphone audio recording"
             case .display: "startup resolution automatic install display driver GPU"
             case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
-            case .input: "keyboard Command key Windows Mac shortcuts"
-            case .microphone: "use microphone audio recording"
-            case .disk: "wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+            case .keyboard: "Command key Windows Mac shortcuts"
+            case .disk: "virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
             case .snapshots: "create snapshot name restore revert delete"
+            case .allVMs: "keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }
         }
 
         /// A Linux VM has no guest agent, so what needs one is not offered.
-        func isShown(linux: Bool) -> Bool { !linux || ![.display, .sharing, .microphone].contains(self) }
+        func isShown(linux: Bool) -> Bool { !linux || ![.display, .sharing].contains(self) }
 
         static func matches(_ query: String, displayTerms: String = "") -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
@@ -102,7 +103,7 @@ struct HvfVMSettingsSheet: View {
     private var matches: [Destination] {
         var display = ""
         if session.config.offersRetinaResolution && !session.config.virtioGpu3d { display += " Retina scaling" }
-        if HvfHardwareCursorToggle.isShown(session.config.libraryContext?.config) {
+        if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true {
             display += " use Mac pointer for Windows mouse cursor"
         }
         if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
@@ -175,16 +176,21 @@ struct HvfVMSettingsSheet: View {
         Form {
             HvfStartCloseSettings(session: session, draft: draft)
                 .id(Destination.general)
-            HvfAllVMsSettings()
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
-                HvfDiskSizeSetting(session: session, config: session.config)
-                if !session.isLinuxGuest { HvfDataDiskSettings(session: session) }
+                if !session.isLinuxGuest { microphoneToggle }
             }
             .id(Destination.hardware)
+            Section("Disk") {
+                HvfDiskSizeSetting(session: session, config: session.config)
+                if !session.isLinuxGuest { HvfDataDiskSettings(session: session) }
+                durableWritesToggle
+                rollbackToggle
+            }
+            .id(Destination.disk)
             if !session.isLinuxGuest { displayAndSharing }
             Section("Network") {
-                HvfNetworkToggle(session: session, isOn: binding(\.virtioNet))
+                networkToggle
                 if session.config.virtioNet {
                     HvfPortForwardSetting(session: session, text: $draft.forwards,
                         commit: { draft.commitForwards() })
@@ -192,25 +198,16 @@ struct HvfVMSettingsSheet: View {
                 }
             }
             .id(Destination.network)
-            Section("Input") {
+            Section("Keyboard") {
                 HvfCommandKeyPicker(session: session, selection: binding(\.commandKeyMode))
             }
-            .id(Destination.input)
-            if !session.isLinuxGuest {
-                Section("Microphone") {
-                    HvfMicrophoneToggle(session: session, isOn: binding(\.microphoneEnabled))
-                }
-                .id(Destination.microphone)
-            }
-            Section("Disk") {
-                HvfDurableDiskWritesToggle(session: session, isOn: binding(\.durableDiskWrites))
-                HvfRollbackToggle(session: session, isOn: binding(\.rollback))
-            }
-            .id(Destination.disk)
+            .id(Destination.keyboard)
             Section("Snapshots") {
                 HvfWindowsSnapshotCard(config: session.config, session: session)
             }
             .id(Destination.snapshots)
+            HvfAllVMsSettings()
+                .id(Destination.allVMs)
         }
         .formStyle(.grouped)
         .environment(\.hvfLinuxGuest, session.isLinuxGuest)
@@ -218,14 +215,10 @@ struct HvfVMSettingsSheet: View {
 
     @ViewBuilder private var displayAndSharing: some View {
         Section("Display") {
-            if session.config.offersRetinaResolution && !session.config.virtioGpu3d {
-                HvfRetinaResolutionToggle(session: session, setting: binding(\.retinaResolution))
-                help(HvfRetinaResolutionToggle.caption(session.config.retinaResolution))
-            }
             HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
-            help("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")
+            if session.config.offersRetinaResolution && !session.config.virtioGpu3d { retinaToggle }
+            if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true { macPointerToggle }
             HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
-            HvfHardwareCursorToggle(session: session)
             HvfGraphics3DSetting(session: session)
         }
         .id(Destination.display)
@@ -233,8 +226,12 @@ struct HvfVMSettingsSheet: View {
             HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
                 hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
             if let message = draft.shareMessage { validationMessage(message) }
-            HvfClipboardSyncToggle(session: session, isOn: binding(\.clipboardSync))
-            HvfGuestSharingToggles(session: session)
+            clipboardToggle
+            if session.persistsLibraryPreferences {
+                printToggle
+                linksToggle
+                filesToggle
+            }
         }
         .id(Destination.sharing)
     }
@@ -260,7 +257,10 @@ struct HvfVMSettingsSheet: View {
     }
 
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."
-    var runningNoticeText: String? { session.hasActiveRuntimeWork ? session.guestText(session.settingsWait(Self.runningNotice)) : nil }
+    var runningNoticeText: String? {
+        if session.hasActiveRuntimeWork { return session.guestText(session.settingsWait(Self.runningNotice)) }
+        return session.isSuspended ? HvfSuspend.resumeFirst : nil
+    }
 
     private func validationMessage(_ text: String) -> some View {
         Label {
@@ -269,10 +269,6 @@ struct HvfVMSettingsSheet: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
         .font(.callout)
-    }
-
-    private func help(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
     }
 }
 

@@ -18,10 +18,4 @@ final class HvfRuntimeAccessibilityStateTests: XCTestCase {
         XCTAssertEqual(state(pending: true, .stopped), "bridgevm.windows.runtime.state.start-pending")
         XCTAssertEqual(state(pending: true, .connected(host: "private")), "bridgevm.windows.runtime.state.start-pending")
     }
-
-    func testOnlyTheIdentifierSaysThatThereIsNoStartupError() {
-        XCTAssertEqual(HvfRuntimeAccessibilityState.failureIdentifier(nil), "bridgevm.windows.runtime.start.failure.none")
-        XCTAssertEqual(HvfRuntimeAccessibilityState.failureIdentifier("Windows didn’t start."),
-                       "bridgevm.windows.runtime.start.failure")
-    }
 }

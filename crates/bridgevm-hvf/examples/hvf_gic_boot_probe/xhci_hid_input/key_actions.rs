@@ -124,7 +124,7 @@ fn text_key(byte: u8) -> Option<SetupInputAction> {
     let (modifier, (name, usage)) = find(PLAIN)
         .map(|key| (0, key))
         .or_else(|| Some((0x02, find(SHIFTED)?)))?;
-    Some(SetupInputAction::Key {
+    Some(SetupInputAction::Text {
         name,
         modifier,
         usage,

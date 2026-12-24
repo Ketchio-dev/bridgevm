@@ -54,6 +54,7 @@ use crate::virtio_queue::write_used;
 use crate::virtio_queue::Descriptor;
 use crate::virtio_queue::{DESC_F_NEXT, DESC_F_WRITE, DESC_SIZE};
 pub(crate) use async_present::*;
+pub(crate) use backing_copy_cursor::{read_from_backing_into_from, BackingReadCursor};
 pub(crate) use compositor::*;
 pub(crate) use cursor::{CursorState, GuestCursor};
 pub use device::*;

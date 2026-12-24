@@ -101,7 +101,7 @@ final class HvfLinuxGuestTests: XCTestCase {
 
     func testSettingsOfferOnlyWhatLinuxTakes() {
         let shown = HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: true) }
-        XCTAssertEqual(shown, [.general, .hardware, .network, .input, .disk, .snapshots])
+        XCTAssertEqual(shown, [.general, .hardware, .disk, .network, .keyboard, .snapshots, .allVMs])
         XCTAssertEqual(HvfVMSettingsSheet.Destination.allCases.filter { $0.isShown(linux: false) },
                        HvfVMSettingsSheet.Destination.allCases)
         XCTAssertEqual(HvfLinuxGuest.text("Windows waits. The Windows key opens it.", linux: true),

@@ -4,21 +4,16 @@ import Foundation
 struct HvfRecoverableInputStream {
     private var stream = HvfNegotiatedInputStream()
     private var cleanup = HvfPointerCleanup()
-    private var queued: [HvfOrderedInputQueue.Event] = [] // The stream's unsent events, a merged move or scroll included.
-    private var active: HvfOrderedInputQueue.Event?
-    private var heldBeforeActive = HvfPointerHeldState()
+    /// What was held before the event in flight went out; nil with none in flight.
+    private var heldBeforeSent: HvfPointerHeldState?
     /// Events that did not reach Windows, in their original order (`takeNotInserted`).
     private var notInserted: [HvfOrderedInputQueue.Event] = []
     var isRecovering: Bool { cleanup.recovering && !cleanup.blocked }
     var state: HvfNegotiatedInputStream.State { cleanup.blocked ? .failed : (isRecovering ? .negotiating : stream.state) }
     var count: Int { stream.count + cleanup.count }
-    var modifierChords: Bool { stream.modifierChords }
-    var scrollUnits: Bool { stream.scrollUnits }
-    var pointerModifiers: Bool { stream.pointerModifiers }
-    var middleButton: Bool { stream.middleButton }
-    var xButtons: Bool { stream.xButtons }
-    var caret: Bool { stream.caret }
-    var keyHold: Bool { stream.keyHold }
+    /// Whether input goes to the agent now, not to the VMM.
+    var usesAgent: Bool { stream.state == .ready }
+    func takes(_ marker: HvfInputCapability) -> Bool { stream.takes(marker) }
     /// A press Windows inserted whose release it has not, a held key's included: a `notInserted` release leaves it
     /// held here.
     var owesRelease: Bool { !cleanup.held.releases.isEmpty }
@@ -29,7 +24,7 @@ struct HvfRecoverableInputStream {
     /// Once cleanup takes over it supplies any necessary releases itself.
     func hasPress(button: Int, verb: String) -> Bool {
         guard state == .ready else { return false }
-        return cleanup.held.holds(button: button) || queued.contains { event in
+        return cleanup.held.holds(button: button) || stream.unconfirmed.contains { event in
             guard case let .pointer(value) = event else { return false }
             return value.hasPrefix(verb + ":")
         }
@@ -42,41 +37,30 @@ struct HvfRecoverableInputStream {
 
     mutating func enqueue(_ event: HvfOrderedInputQueue.Event, now: Date) -> HvfNegotiatedInputStream.Admission {
         guard !cleanup.blocked, !isRecovering else { return .refused }
-        let held = stream.count, admission = stream.enqueue(event, now: now)
-        if admission == .queued {
-            let merged = stream.count == held ? queued.popLast()?.absorbing(event) : nil
-            queued.append(merged ?? event)
-        }
-        return admission
+        return stream.enqueue(event, now: now)
     }
 
     mutating func poll(serviceReady: Bool, legacyQuiescent: Bool, lines: [String], now: Date,
                        send: (String) -> Bool) -> HvfAcknowledgedInputStream.Update? {
         guard !cleanup.blocked else { return nil }
         if isRecovering { return cleanup.poll(serviceReady: serviceReady, lines: lines, now: now, send: send) }
+        let before = stream.unconfirmed
         let update = stream.poll(serviceReady: serviceReady, legacyQuiescent: legacyQuiescent,
                                  lines: lines, now: now, send: send)
         switch update {
         case .sent:
-            guard !queued.isEmpty else { cleanup.blocked = true; return stream.reset(.transportFailed) }
-            let event = queued.removeFirst()
-            active = event
-            heldBeforeActive = cleanup.held
-            cleanup.held.sent(event)
+            heldBeforeSent = cleanup.held
+            cleanup.held.sent(before[0])
         case .inserted:
-            if let active { cleanup.held.inserted(active) }
-            active = nil
+            cleanup.held.inserted(before[0])
+            heldBeforeSent = nil
         case let .cancelled(reason, _):
             if reason.permitsLegacyRetry {
-                // An active request that reached Windows in part would not be eligible for retry.
-                if let active {
-                    notInserted.append(active)
-                    cleanup.held = heldBeforeActive
-                }
-                notInserted += queued
+                // A request that reached Windows in part would not be eligible for retry.
+                notInserted += before
+                if let heldBeforeSent { cleanup.held = heldBeforeSent }
             }
-            queued.removeAll()
-            active = nil
+            heldBeforeSent = nil
             if reason == .transportFailed || reason == .expired { cleanup.begin(now: now) }
         default: break
         }
@@ -91,8 +75,7 @@ struct HvfRecoverableInputStream {
     @discardableResult
     mutating func reset(_ reason: HvfOrderedInputQueue.Failure, now: Date = Date()) -> HvfAcknowledgedInputStream.Update {
         let update = stream.reset(reason)
-        queued.removeAll()
-        active = nil
+        heldBeforeSent = nil
         if reason == .targetChanged {
             cleanup.begin(now: now)
         } else {

@@ -23,7 +23,7 @@ final class HvfRollbackTests: XCTestCase {
         try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
         let state = HvfSuspend.stateURL(bundlePath: saved.bundlePath)
         try Data("state".utf8).write(to: state)
-        XCTAssertTrue(HvfRollbackToggle(session: session, isOn: .constant(true)).isDisabled)
+        XCTAssertFalse(session.canChange(.machine))
         XCTAssertTrue(session.applyRollbackToggle(false) == (true, HvfSuspend.resumeFirst))
         XCTAssertTrue(FileManager.default.fileExists(atPath: copies.path), "the suspended Windows continues on them")
         try FileManager.default.removeItem(at: state)

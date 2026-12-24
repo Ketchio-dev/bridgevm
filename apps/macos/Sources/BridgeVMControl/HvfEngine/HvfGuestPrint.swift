@@ -95,6 +95,7 @@ protocol HvfPrintPresenter: AnyObject {
 
 #if canImport(AppKit) && canImport(PDFKit)
 import AppKit
+import SwiftUI
 import PDFKit
 
 /// The macOS print panel for a Windows print job, as a sheet on the app's window so the VM keeps running, with
@@ -300,5 +301,16 @@ extension HvfEngineSession {
             $0.printToMac = enabled ? ($0.printToMac == nil ? nil : true) : false
         }
         return (printToMacWanted, message)
+    }
+}
+
+struct HvfGuestPrintNoticeView: View {
+    @ObservedObject var notice: HvfGuestPrintNotice
+
+    var body: some View {
+        if let text = notice.text {
+            Label(text, systemImage: "printer").font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("bridgevm.runtime.print-to-mac.notice")
+        }
     }
 }

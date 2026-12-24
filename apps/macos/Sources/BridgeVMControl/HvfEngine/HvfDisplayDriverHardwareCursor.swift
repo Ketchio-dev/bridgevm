@@ -12,7 +12,7 @@ import Foundation
 /// `BVAGENT SERVICE start` on 2D virtio-gpu boots whose device has taken no cursor image (the first
 /// boot with the device, and every VM installed before), and the install action sends it after an
 /// `installed` result (a driver update rewrites the INF's 0). The VM's `hardwareCursor` setting
-/// (HvfHardwareCursorToggle.swift) turned off writes 0 instead and never 1.
+/// turned off writes 0 instead and never 1.
 extension HvfDisplayDriverInstall {
     /// One agent line that prints `BVCURSOR result=<set|already|no-device|failed> [detail=...]`.
     static let hardwareCursorCommand = hardwareCursorCommand(value: 1)

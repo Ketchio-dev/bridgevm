@@ -12,7 +12,7 @@ struct HvfDiskSizeSetting: View {
     @State private var confirmationSize: Int?
 
     private var plan: HvfDiskGrow.Plan? { HvfDiskGrow.plan(config: config, repoRoot: session.repoRoot) }
-    private var stopped: Bool { session.libraryPreferencesEditable && !session.hasActiveRuntimeWork }
+    private var stopped: Bool { session.machineSettingsEditable && !session.hasActiveRuntimeWork }
 
     /// Sizes are binary and labelled GiB, as in the create sheet and the dashboard.
     static func sizeText(_ bytes: UInt64) -> String { HvfDiskGrow.gibText(bytes) }
@@ -88,7 +88,7 @@ struct HvfDiskSizeSetting: View {
             return "Enter a whole number from \(range.lowerBound.formatted(.number.locale(locale))) to \(range.upperBound.formatted(.number.locale(locale))) GiB."
         }
         if let notice = session.diskGrowNotice { return notice }
-        if !stopped { return session.settingsWait(HvfDiskGrow.stopFirst) }
+        if !stopped { return session.isSuspended ? HvfSuspend.resumeFirst : session.settingsWait(HvfDiskGrow.stopFirst) }
         if currentBytes != nil, range == nil {
             return "To expand the disk, free up more than 10 GiB on the drive that holds this VM."
         }

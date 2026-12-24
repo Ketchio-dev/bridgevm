@@ -2,7 +2,7 @@ use super::*;
 
 fn asked(watch: &Watch, signals: Signals, now: Instant, running: bool) -> (Option<Rebuild>, bool) {
     let mut asked = false;
-    let decision = watch.rebuild(signals, now, || {
+    let decision = watch.rebuild(signals, now, None, || {
         asked = true;
         running
     });
@@ -73,6 +73,22 @@ fn a_stopped_queue_rebuilds_only_once_it_should_have_started() {
         asked(&watch, quiet, t0 + 10 * START_GRACE, false),
         (None, false)
     );
+}
+
+#[test]
+fn a_running_queue_whose_callbacks_stopped_is_rebuilt() {
+    let t0 = Instant::now();
+    let watch = Watch::started(t0);
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let ask = |now, last| watch.rebuild(Signals::default(), now, last, || true);
+    assert_eq!(ask(at(3_000), Some(at(2_990))), None);
+    assert_eq!(
+        ask(at(4_990), Some(at(2_990))),
+        Some(Rebuild::StoppedRunning)
+    );
+    // Nothing since this start: a new queue is not replaced again and again.
+    assert_eq!(ask(at(60_000), None), None);
+    assert_eq!(ask(at(60_000), Some(t0 - Duration::from_millis(10))), None);
 }
 
 /// A queue that records what happens to it, in order.

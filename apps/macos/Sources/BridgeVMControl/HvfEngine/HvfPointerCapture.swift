@@ -1,25 +1,10 @@
-#if canImport(AppKit)
-import AppKit
-
-/// Owns each pressed button's release; notification objects need not create windows in tests.
+/// Owns each pressed button's release until its mouse-up; the view cancels it when its window or focus goes
+/// (FBLayerView.releaseGuestInputForFocusLoss).
 @MainActor
-final class HvfPointerCapture: NSObject {
-    private let center: NotificationCenter
+final class HvfPointerCapture {
     private var pendingReleases: [Int: () -> Void] = [:]
 
-    init(center: NotificationCenter = .default) {
-        self.center = center
-        super.init()
-    }
-
-    func arm(window: AnyObject?, button: Int = 0, release: @escaping () -> Void) {
-        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-        pendingReleases[button] = release
-        if let window {
-            center.addObserver(self, selector: #selector(cancel),
-                               name: NSWindow.didResignKeyNotification, object: window)
-        }
-    }
+    func arm(button: Int = 0, release: @escaping () -> Void) { pendingReleases[button] = release }
 
     func isArmed(button: Int) -> Bool { pendingReleases[button] != nil }
 
@@ -30,15 +15,11 @@ final class HvfPointerCapture: NSObject {
     func disarm(button: Int? = nil) {
         if let button { pendingReleases.removeValue(forKey: button) }
         else { pendingReleases.removeAll() }
-        if pendingReleases.isEmpty {
-            center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-        }
     }
 
-    @objc func cancel() {
+    func cancel() {
         let releases = pendingReleases.sorted { $0.key < $1.key }.map(\.value)
         disarm()
         for release in releases { release() }
     }
 }
-#endif

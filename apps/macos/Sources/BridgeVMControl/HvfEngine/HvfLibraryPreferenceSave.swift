@@ -14,13 +14,31 @@ extension HvfEngineSession {
         !hasActiveRuntimeWork && !hasRetainedAttachment && !workAdmissionGate.isChecking
     }
 
+    /// A suspended Windows continues only on the machine it was saved on (the VMM's suspend.rs): new CPUs, memory,
+    /// disks, network, display device or firmware resolution would make its next start fail.
+    var machineSettingsEditable: Bool { libraryPreferencesEditable && !isSuspended }
+
+    /// When a Settings control can change: `saved` while stopped, `machine` also not while suspended, `live` also
+    /// while Windows runs (HvfHostSettingLiveSave).
+    enum SettingKind { case saved, machine, live }
+    func canChange(_ kind: SettingKind) -> Bool {
+        guard persistsLibraryPreferences else { return true }
+        switch kind {
+        case .saved: return libraryPreferencesEditable
+        case .machine: return machineSettingsEditable
+        case .live: return libraryPreferencesEditable || HvfHostSettingLiveSave.liveSlug(self) != nil
+        }
+    }
+
     /// Returns nil once vm.json holds `change` (or already did), otherwise the refusal or warning.
     /// Only the keys `change` sets differ from the saved registration; nothing else is migrated.
-    func saveLibraryPreference(_ setting: String, publish: RegistrationPublish,
+    /// `machine`: the change waits while Windows is suspended (`machineSettingsEditable`).
+    func saveLibraryPreference(_ setting: String, machine: Bool = false, publish: RegistrationPublish,
                                change: (inout VMConfig) -> Void) -> String? {
         guard let context = config.libraryContext else { return nil }
         let stopFirst = "Shut down Windows before changing this setting."
         guard libraryPreferencesEditable else { return settingsWait(stopFirst) }
+        if machine, isSuspended { return HvfSuspend.resumeFirst }
         var current = context.config
         current.id = context.config.slug
         var updated = current
@@ -77,6 +95,7 @@ extension VMConfig {
         copy.retinaResolution = other.retinaResolution
         copy.commandKeyMode = other.commandKeyMode
         copy.virtioDisplayDriverInstalled = other.virtioDisplayDriverInstalled
+        copy.waitingDisplayDriver = other.waitingDisplayDriver
         copy.experimental3DAllowed = other.experimental3DAllowed
         copy.hardwareCursor = other.hardwareCursor
         copy.openGuestLinksOnMac = other.openGuestLinksOnMac
@@ -126,10 +145,20 @@ extension HvfEngineConfig {
 extension View {
     /// Why a setting was not saved, or what the save could not confirm.
     func settingAlert(_ title: String, _ message: Binding<String?>) -> some View {
-        alert(title, isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })) {
-            Button("OK") { message.wrappedValue = nil }
+        modifier(HvfSettingAlert(title: title, message: message))
+    }
+}
+
+private struct HvfSettingAlert: ViewModifier {
+    let title: String
+    @Binding var message: String?
+    @Environment(\.hvfLinuxGuest) private var linux
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK") { message = nil }
         } message: {
-            Text(message.wrappedValue ?? "")
+            Text(HvfLinuxGuest.text(message ?? "", linux: linux))
         }
     }
 }

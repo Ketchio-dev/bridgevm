@@ -124,22 +124,70 @@ impl LiveInputCommand {
         matches!(self, Self::Reset)
     }
 
-    /// Taken by the run loop, never applied to a device.
-    fn is_run_control(&self) -> bool {
-        matches!(self, Self::Reset | Self::Pause(_) | Self::Suspend | Self::Save(_))
+    fn is_suspend(&self) -> bool {
+        matches!(self, Self::Suspend)
     }
 
-    /// Lines for the VMM itself that must not wait behind guest input.
-    fn host_control(line: &[u8]) -> Option<Self> {
-        match line {
-            b"POWERBUTTON" => Some(Self::PowerButton),
-            b"RESET" => Some(Self::Reset),
-            b"PAUSE" => Some(Self::Pause(true)),
-            b"RESUME" => Some(Self::Pause(false)),
-            b"SUSPEND" => Some(Self::Suspend),
-            b"DISC eject" => Some(Self::Disc(None)),
-            _ => None,
-        }
+    /// Taken by the run loop, never applied to a device.
+    fn is_run_control(&self) -> bool {
+        matches!(self, Self::Reset | Self::Pause(_) | Self::Save(_))
+    }
+
+    /// Input, and the checkpoint that shows its effect, keep their place in
+    /// the control file. Every other line may be read ahead of them.
+    fn keeps_place(line: &str) -> bool {
+        ["KEY ", "POINTER ", "SNAPSHOT "]
+            .iter()
+            .any(|verb| line.starts_with(verb))
+    }
+
+    /// `None` for a line that is not a command, after saying so.
+    fn parse(line: &str) -> Option<Self> {
+        Some(if let Some(value) = line.strip_prefix("KEY ") {
+            Self::Key(value.to_string())
+        } else if let Some(value) = line.strip_prefix("POINTER ") {
+            Self::Pointer(value.to_string())
+        } else if let Some(value) = line.strip_prefix("RESIZE ") {
+            let Some((width, height, scale)) = parse_resize(value) else {
+                eprintln!("live input rejected: kind=resize parse_error");
+                return None;
+            };
+            Self::Resize {
+                width,
+                height,
+                scale,
+            }
+        } else if let Some(value) = line.strip_prefix("RESIZE2 ") {
+            let Some((width, height, None)) = parse_resize(value) else {
+                eprintln!("live input rejected: kind=resize2 parse_error");
+                return None;
+            };
+            Self::ResizeSecond(width, height)
+        } else if let Some(value) = line.strip_prefix("SNAPSHOT ") {
+            let label = value.trim();
+            if label.is_empty() {
+                eprintln!("live input rejected: kind=snapshot empty_label");
+                return None;
+            }
+            Self::Snapshot(label.to_string())
+        } else if let Some(directory) = line.strip_prefix("SAVE ") {
+            Self::Save(directory.into())
+        } else if let Some(path) = line.strip_prefix("DISC insert ") {
+            Self::Disc(Some(path.into()))
+        } else {
+            match line {
+                "POWERBUTTON" => Self::PowerButton,
+                "RESET" => Self::Reset,
+                "PAUSE" => Self::Pause(true),
+                "RESUME" => Self::Pause(false),
+                "SUSPEND" => Self::Suspend,
+                "DISC eject" => Self::Disc(None),
+                _ => {
+                    eprintln!("live input rejected: unknown_command");
+                    return None;
+                }
+            }
+        })
     }
 }
 
@@ -167,9 +215,11 @@ pub struct LiveInputController {
     accepted_pointer_moves: u64,
     next_poll: Instant,
     /// File offset up to which a full-queue read-ahead already queued every
-    /// host control line (POWERBUTTON, RESET, PAUSE, RESUME, SUSPEND).
-    power_scanned_to: u64,
+    /// line that need not keep its place behind input.
+    host_scanned_to: u64,
     order: report_order::ReportOrder,
+    /// A SUSPEND was read; whether the input before it is done with.
+    suspend: Option<bool>,
 }
 
 impl LiveInputController {
@@ -183,8 +233,9 @@ impl LiveInputController {
             offset: restart_resume::initial_offset(source.as_mut()),
             source,
             lines: Default::default(),
-            power_scanned_to: 0,
+            host_scanned_to: 0,
             order: Default::default(),
+            suspend: None,
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -223,7 +274,7 @@ impl LiveInputController {
         true
     }
 
-    /// With a full queue this still reads ahead for POWERBUTTON and RESET lines.
+    /// With a full queue this still reads ahead for lines that are not input.
     fn read_new_commands(&mut self) {
         let Some(mut source) = self.source.take() else {
             return;
@@ -243,43 +294,7 @@ impl LiveInputController {
         if line.is_empty() || line.len() > MAX_COMMAND_BYTES {
             return;
         }
-        let command = if let Some(value) = line.strip_prefix("KEY ") {
-            LiveInputCommand::Key(value.to_string())
-        } else if let Some(value) = line.strip_prefix("POINTER ") {
-            LiveInputCommand::Pointer(value.to_string())
-        } else if let Some(value) = line.strip_prefix("RESIZE ") {
-            match parse_resize(value) {
-                Some((width, height, scale)) => LiveInputCommand::Resize {
-                    width,
-                    height,
-                    scale,
-                },
-                None => {
-                    eprintln!("live input rejected: kind=resize parse_error");
-                    return;
-                }
-            }
-        } else if let Some(value) = line.strip_prefix("RESIZE2 ") {
-            let Some((width, height, None)) = parse_resize(value) else {
-                eprintln!("live input rejected: kind=resize2 parse_error");
-                return;
-            };
-            LiveInputCommand::ResizeSecond(width, height)
-        } else if let Some(value) = line.strip_prefix("SNAPSHOT ") {
-            let label = value.trim();
-            if label.is_empty() {
-                eprintln!("live input rejected: kind=snapshot empty_label");
-                return;
-            }
-            LiveInputCommand::Snapshot(label.to_string())
-        } else if let Some(directory) = line.strip_prefix("SAVE ") {
-            LiveInputCommand::Save(directory.into())
-        } else if let Some(path) = line.strip_prefix("DISC insert ") {
-            LiveInputCommand::Disc(Some(path.into()))
-        } else if let Some(command) = LiveInputCommand::host_control(line.as_bytes()) {
-            command
-        } else {
-            eprintln!("live input rejected: unknown_command");
+        let Some(command) = LiveInputCommand::parse(line) else {
             return;
         };
         if command.is_pointer_move()

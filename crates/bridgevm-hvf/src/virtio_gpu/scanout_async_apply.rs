@@ -1,6 +1,6 @@
 //! Apply a completed asynchronous present to the display and evidence feed.
 
-use super::scanout_readback::full_frame_readback;
+use super::scanout_readback::{full_frame_readback, readback_to_blue_first};
 use super::*;
 use crate::virtio_gpu_3d::ScanoutPresentResult;
 use std::fmt::Write as _;
@@ -33,6 +33,9 @@ impl VirtioGpu {
         let len = scanout_len(width, height);
         if self.scanout_readback_scratch.len() < len {
             return;
+        }
+        if let Some(info) = self.three_d.scanout_3d_info(request.resource_id) {
+            readback_to_blue_first(&mut self.scanout_readback_scratch, info.format);
         }
         let rect = request.source.local_damage(rect);
         let swap_readback = full_frame_readback(width, height, self.width, self.height, rect);

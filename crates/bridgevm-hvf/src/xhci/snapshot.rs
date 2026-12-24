@@ -3,16 +3,15 @@
 //! Slot and endpoint contexts, rings and buffers live in guest RAM; the controller saves only its
 //! registers and its positions in them.
 //!
-//! Host input is not resumed as it was. Reports the guest has not read yet are still delivered, but
-//! the process that would send the `up` of a held key or button is gone, so nothing stays held: the
-//! restored queues always end with every key and button released. Reports are queued again through
-//! the normal queue functions, which also keeps the queued/emitted counters that VirtPlatform
-//! drains by in step with the queues.
+//! Host input is not resumed. Reports the guest had not read are dropped: after a live snapshot the
+//! VM ran on and read them itself, and a suspend has waited for a guest that was reading. The
+//! process that would send the `up` of a held key or button is gone too, so a restore releases every
+//! key and button. The releases go through the normal queue functions, which keeps the
+//! queued/emitted counters that VirtPlatform drains by in step with the queues.
 
 use super::{
     event::{Interrupter, XHCI_INTERRUPTER_COUNT},
     hid_endpoint::HidEndpoint,
-    pointer_input_report::MAX_POINTER_INPUT_ACTIONS,
     ports::PortState,
     PointerInputAction, PointerPosition, SetupInputAction, XhciController, XhciHidSemanticStats,
 };
@@ -49,14 +48,11 @@ impl XhciController {
             slot1_ep0_dequeue,
             slot1_ep0_dcs,
             slot1_dci3_dequeue,
-            slot1_dci3_ring_base,
             slot1_dci3_dcs,
-            slot1_dci3_two_entry_queue_rearm,
             slot1_dci5_dequeue,
-            slot1_dci5_ring_base,
             slot1_dci5_dcs,
-            boot_keyboard_report_queue: _, // queued_keyboard_reports
-            hold_keyboard_reports: _,      // set only during a guest access
+            boot_keyboard_report_queue,
+            hold_keyboard_reports: _, // set only during a guest access
             setup_input_report_stats: _,
             pointer_input_report_queue,
             pointer_input_report_stats: _,
@@ -90,17 +86,18 @@ impl XhciController {
         out.write_u64(*slot1_ep0_dequeue);
         out.write_bool(*slot1_ep0_dcs);
         out.write_u64(*slot1_dci3_dequeue);
-        out.write_u64(*slot1_dci3_ring_base);
+        // Older versions kept each ring's base, and more of the keyboard's, to
+        // go back to completed transfers; restore skips them.
+        out.write_u64(0);
         out.write_bool(*slot1_dci3_dcs);
-        out.write_bool(*slot1_dci3_two_entry_queue_rearm);
-        // Older versions kept a second copy of the ring here; restore skips it.
-        out.write_u64(*slot1_dci3_dequeue);
-        out.write_bool(*slot1_dci3_dcs);
-        out.write_u64(*slot1_dci3_ring_base);
-        out.write_bool(*slot1_dci3_dcs);
-        out.write_bool(*slot1_dci3_dequeue != 0);
+        out.write_bool(false);
+        out.write_u64(0);
+        out.write_bool(false);
+        out.write_u64(0);
+        out.write_bool(false);
+        out.write_bool(false);
         out.write_u64(*slot1_dci5_dequeue);
-        out.write_u64(*slot1_dci5_ring_base);
+        out.write_u64(0);
         out.write_bool(*slot1_dci5_dcs);
         // The HID protocol the guest selected is kept with the counters.
         out.write_u8(hid_semantic_stats.current_protocol);
@@ -109,24 +106,19 @@ impl XhciController {
         }
         out.write_u8(*usb_configuration);
 
-        let (reports, held) = self.queued_keyboard_reports();
+        // An unread report may be the release of a key the guest saw go down.
+        let reports: Vec<_> = boot_keyboard_report_queue.unread().collect();
         write_reports(&mut out, &reports);
-        out.write_blob(&held);
-
-        let mut pointer_queue = pointer_input_report_queue.clone();
-        let mut reports = Vec::new();
-        while let Some(report) = pointer_queue.peek() {
-            reports.push(report.bytes());
-            pointer_queue.pop_front();
-        }
-        write_reports(&mut out, &reports);
+        out.write_blob(&boot_keyboard_report_queue.held_report(None));
+        // Older versions kept the unread pointer reports here.
+        write_reports::<6>(&mut out, &[]);
         out.write_blob(&pointer_input_report_queue.idle_report());
         out.write_bool(*event_interrupt); // since version 2
         out.into_inner()
     }
 
-    /// Needs a controller built like the saved one. Queued input reaches the guest at the next
-    /// input drain, not here.
+    /// Needs a controller built like the saved one. The releases reach the guest at the next input
+    /// drain, not here.
     pub fn restore_state(&mut self, data: &[u8]) {
         let mut input = StateReader::new(data);
         let version = input.read_u32();
@@ -157,10 +149,12 @@ impl XhciController {
             slot1_ep0_dequeue: input.read_u64(),
             slot1_ep0_dcs: input.read_bool(),
             slot1_dci3_dequeue: input.read_u64(),
-            slot1_dci3_ring_base: input.read_u64(),
-            slot1_dci3_dcs: input.read_bool(),
-            slot1_dci3_two_entry_queue_rearm: input.read_bool(),
+            slot1_dci3_dcs: {
+                input.read_u64();
+                input.read_bool()
+            },
             slot1_dci5_dequeue: {
+                input.read_bool();
                 input.read_u64();
                 input.read_bool();
                 input.read_u64();
@@ -168,8 +162,10 @@ impl XhciController {
                 input.read_bool();
                 input.read_u64()
             },
-            slot1_dci5_ring_base: input.read_u64(),
-            slot1_dci5_dcs: input.read_bool(),
+            slot1_dci5_dcs: {
+                input.read_u64();
+                input.read_bool()
+            },
             boot_keyboard_report_queue: Default::default(),
             hold_keyboard_reports: false,
             setup_input_report_stats: Default::default(),
@@ -184,136 +180,30 @@ impl XhciController {
             usb_configuration: input.read_u8(),
         };
 
-        let reports = read_reports(&mut input);
-        let held = read_report(&mut input);
-        self.requeue_keyboard_reports(&reports, held);
-        let reports = read_reports(&mut input);
-        let current = read_report(&mut input);
-        self.requeue_pointer_reports(&reports, current);
+        let reports: Vec<KeyboardReport> = read_reports(&mut input);
+        let held: KeyboardReport = read_report(&mut input);
+        if !reports.is_empty() || held != [0; 8] {
+            self.queue_setup_input_actions(&[NO_KEY])
+                .expect("the keyboard queue is empty");
+            // The press half of this tap says nothing new.
+            self.boot_keyboard_report_queue.pop_front();
+            self.setup_input_report_stats.queued_reports -= 1;
+        }
+        let _: Vec<PointerReport> = read_reports(&mut input);
+        // The last report the guest read.
+        let [buttons, x_low, x_high, y_low, y_high, _]: PointerReport = read_report(&mut input);
+        if buttons != 0 {
+            let x = u16::from_le_bytes([x_low, x_high]);
+            let y = u16::from_le_bytes([y_low, y_high]);
+            let position =
+                PointerPosition::new(x, y).expect("invalid pointer position in xHCI snapshot");
+            self.queue_pointer_input_actions(&[PointerInputAction::Release(position)])
+                .expect("the pointer queue is empty");
+        }
         // Version 1 does not say. A message sent just before it may not have reached the guest's
         // handler, which needs EINT; the bit set without one is harmless.
         self.event_interrupt = version == 1 || input.read_bool();
         input.finish();
-    }
-
-    /// The keyboard reports the guest has not read, and the report of the keys held after them.
-    fn queued_keyboard_reports(&self) -> (Vec<KeyboardReport>, KeyboardReport) {
-        let mut probe = self.clone();
-        let mut reports = Vec::new();
-        while let Some(report) = probe.boot_keyboard_report_queue.peek() {
-            reports.push(report.bytes());
-            probe.boot_keyboard_report_queue.pop_front();
-        }
-        // A tap of no key reports exactly the held keys.
-        probe
-            .queue_setup_input_actions(&[NO_KEY])
-            .expect("the keyboard queue is empty");
-        let held = probe
-            .boot_keyboard_report_queue
-            .peek()
-            .expect("a tap was queued")
-            .bytes();
-        (reports, held)
-    }
-
-    /// Queues each undelivered key report as a tap, so typed text still arrives and every key is
-    /// released. A key the guest already sees as held goes up with the first of these reports.
-    fn requeue_keyboard_reports(&mut self, reports: &[KeyboardReport], held: KeyboardReport) {
-        // Taps are queued as (key, release) pairs and read from the front, so an odd count starts
-        // with a report whose partner is gone: a tap's release, or one `down` or `up`.
-        let (single, pairs) = reports.split_at(reports.len() % 2);
-        let mut taps: Vec<_> = single.iter().map(|report| tap(report, &[0; 8])).collect();
-        taps.extend(pairs.chunks_exact(2).map(|pair| tap(&pair[0], &pair[1])));
-        let rearm = self.slot1_dci3_two_entry_queue_rearm;
-        if !taps.is_empty() {
-            self.queue_setup_input_actions(&taps)
-                .expect("restored keys fit the empty queue");
-            // Queueing arms the ring rearm; these reports had already been through that.
-            self.slot1_dci3_two_entry_queue_rearm = rearm;
-        } else if held != [0; 8] {
-            self.queue_setup_input_actions(&[NO_KEY])
-                .expect("a release fits the empty queue");
-        }
-        // An all-keys-up report (saved or synthesized) is a release, not a tap.
-        // Drop the empty press half so it doesn't consume the next guest poll.
-        let queue = &mut self.boot_keyboard_report_queue;
-        if queue.peek().is_some_and(|report| report.bytes() == [0; 8]) {
-            queue.pop_front();
-            self.setup_input_report_stats.queued_reports -= 1;
-        }
-    }
-
-    /// Queues the undelivered pointer reports again, then a release when a button would stay down.
-    fn requeue_pointer_reports(&mut self, reports: &[PointerReport], current: PointerReport) {
-        // What the guest saw last: queue it and mark it delivered.
-        self.queue_pointer_input_actions(&[press(&current)])
-            .expect("the pointer queue is empty");
-        let delivered = self
-            .pointer_input_report_queue
-            .peek()
-            .expect("a report was queued");
-        self.record_pointer_input_report_emitted(delivered);
-        self.pointer_input_report_queue.pop_front();
-
-        let mut actions = Vec::new();
-        let mut buttons = current[0];
-        let mut rest = reports;
-        while let [report, tail @ ..] = rest {
-            rest = tail;
-            if report[5] != 0 {
-                actions.push(PointerInputAction::Scroll {
-                    position: position(report),
-                    delta: report[5] as i8,
-                });
-            } else {
-                // A click is one action but two reports; keeping it whole keeps the sequence
-                // within the action limit it was queued under.
-                let release = [buttons, report[1], report[2], report[3], report[4], 0];
-                if report[0] == buttons | 1 && tail.first() == Some(&release) {
-                    actions.push(PointerInputAction::Click(position(report)));
-                    rest = &tail[1..];
-                    continue;
-                }
-                actions.push(press(report));
-            }
-            buttons = report[0];
-        }
-        if buttons != 0 {
-            // Releasing matters more than the last action of a full queue.
-            actions.truncate(MAX_POINTER_INPUT_ACTIONS - 1);
-            let last = reports.last().unwrap_or(&current);
-            actions.push(PointerInputAction::Release(position(last)));
-        }
-        if !actions.is_empty() {
-            self.queue_pointer_input_actions(&actions)
-                .expect("restored pointer actions fit the empty queue");
-        }
-    }
-}
-
-/// The tap that `report` adds to the keys of `base`.
-fn tap(report: &KeyboardReport, base: &KeyboardReport) -> SetupInputAction {
-    let usage = report[2..]
-        .iter()
-        .rev()
-        .find(|usage| !base[2..].contains(usage) && **usage != 0);
-    SetupInputAction::Key {
-        name: "restored",
-        modifier: report[0],
-        usage: usage.copied().unwrap_or(0),
-    }
-}
-
-fn position(report: &PointerReport) -> PointerPosition {
-    let x = u16::from_le_bytes([report[1], report[2]]);
-    let y = u16::from_le_bytes([report[3], report[4]]);
-    PointerPosition::new(x, y).expect("invalid pointer position in xHCI snapshot")
-}
-
-fn press(report: &PointerReport) -> PointerInputAction {
-    PointerInputAction::Press {
-        position: position(report),
-        buttons: report[0],
     }
 }
 

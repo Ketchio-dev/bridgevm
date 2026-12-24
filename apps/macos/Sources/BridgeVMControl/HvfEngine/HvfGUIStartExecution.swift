@@ -27,6 +27,8 @@ final class HvfGUIStartExecution {
         let processIsRunning: (String) -> Bool
         let launch: (Process) throws -> Void
         var retryAfterRunnerDeath: Bool = false
+        /// A live snapshot of the last run is still being made from its staging folder.
+        var makingSnapshot = false
         let effectAdmission: HvfRuntimeEffectAdmission
         let permit: @MainActor () -> Bool
     }
@@ -48,6 +50,7 @@ final class HvfGUIStartExecution {
         let input = Input(config: config, repoRoot: session.repoRoot, policy: policy,
             keyProvider: session.vtpmKeyProvider, processIsRunning: session.processIsRunning,
             launch: session.processLaunch, retryAfterRunnerDeath: session.runnerDiedWithoutCleanup,
+            makingSnapshot: session.preparingSnapshot,
             effectAdmission: ticket.effectAdmission,
             permit: { session.admitGUIStartEffect(ticket) })
         let worker = session.guiStartWorker

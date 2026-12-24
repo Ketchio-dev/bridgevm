@@ -10,7 +10,7 @@ struct HvfResourceSetting: View {
     @Binding var cpus: Int
     @State private var message: String?
 
-    var isDisabled: Bool { session.persistsLibraryPreferences && !session.libraryPreferencesEditable }
+    var isDisabled: Bool { !session.canChange(.machine) }
     private var ramRange: ClosedRange<Int> {
         session.persistsLibraryPreferences
             ? CreateVMMemoryOptions.current.settingsRangeMiB(keeping: ramMiB) : 1024...65_536
@@ -23,7 +23,7 @@ struct HvfResourceSetting: View {
     private var defaultRAM: Int { CreateVMMemoryOptions.current.recommendedMiB }
     private var defaultCPUs: Int { VMResourceLimits.defaultCPU }
     var canUseDefaults: Bool {
-        session.persistsLibraryPreferences && !isDisabled && !session.isSuspended
+        session.persistsLibraryPreferences && !isDisabled
             && (ramMiB != defaultRAM || cpus != defaultCPUs)
     }
 
@@ -54,10 +54,6 @@ struct HvfResourceSetting: View {
                     .disabled(!canUseDefaults)
                     .help("Reset only memory and CPUs to the values used for a new VM on this Mac.")
                     .accessibilityIdentifier("bridgevm.runtime.resources.defaults")
-                }
-                if session.isSuspended {
-                    Text("Resume Windows and shut it down before resetting memory and CPUs.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -101,7 +97,7 @@ extension HvfEngineSession {
         if (memoryChanges && !memoryRange.contains(memMiB)) || (cpuChanges && !cpuRange.contains(cpus)) {
             message = Self.resourceLimitsMessage(memoryMiB: memoryRange, cpus: cpuRange)
         } else {
-            message = saveLibraryPreference("Memory and CPUs", publish: publish) {
+            message = saveLibraryPreference("Memory and CPUs", machine: true, publish: publish) {
                 if memoryChanges { $0.memMiB = memMiB }
                 if cpuChanges { $0.cpuCount = cpus }
             }

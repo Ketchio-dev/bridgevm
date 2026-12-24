@@ -1,4 +1,5 @@
 use super::*;
+use bridgevm_hvf::xhci::SetupInputAction;
 use std::sync::mpsc;
 
 #[test]
@@ -174,6 +175,7 @@ impl IdleGuest {
         platform.set_xhci_report_interval(Duration::from_millis(
             crate::XHCI_REPORT_INTERVAL_DEFAULT_MS,
         ));
+        platform.set_xhci_text_report_interval(crate::probe_env::XHCI_TEXT_REPORT_INTERVAL);
         Self {
             sim: SimulatedWake::new(),
             input: crate::live_input::LiveInputController::without_file(),
@@ -220,7 +222,7 @@ impl IdleGuest {
 
     fn tap(&mut self) {
         self.platform
-            .queue_xhci_setup_input_actions(&[bridgevm_hvf::xhci::SetupInputAction::Enter])
+            .queue_xhci_setup_input_actions(&[SetupInputAction::Enter])
             .unwrap();
         self.vcpu0_exit(true);
     }
@@ -273,6 +275,30 @@ fn an_idle_guest_gets_every_key_up_on_time() {
 }
 
 #[test]
+fn an_idle_guest_gets_a_text_report_on_every_tick() {
+    let mut guest = IdleGuest::new();
+    guest.poll_keyboard();
+    let text = SetupInputAction::Text {
+        name: "a",
+        modifier: 0,
+        usage: 4,
+    };
+    guest
+        .platform
+        .queue_xhci_setup_input_actions(&[text; 8])
+        .unwrap();
+    guest.vcpu0_exit(true);
+    for sent in 2..=16 {
+        guest.poll_keyboard();
+        let last = guest.sim.now;
+        guest.sleep_until_sent(sent);
+        let gap = guest.sim.now - last;
+        assert!(gap >= crate::probe_env::XHCI_TEXT_REPORT_INTERVAL);
+        assert!(gap < POLL_INTERVAL + Duration::from_millis(1), "{gap:?}");
+    }
+}
+
+#[test]
 fn guest_exits_around_the_wake_do_not_lose_it() {
     // The app redraws one frame after the key, just when the timer is due: an
     // exit can also come once the deadline has passed but before its wake.
@@ -305,22 +331,7 @@ fn a_key_down_sent_by_another_vcpu_after_a_stall_is_released_on_time() {
     assert!(longest < STALLED_RETRY + Duration::from_millis(1), "{longest:?}");
 }
 
-/// Whether the kernel has a time constraint set for the calling thread.
-fn on_realtime_thread() -> bool {
-    let mut policy = [0u32; libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT as usize];
-    let (mut count, mut default) = (libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT, 0);
-    // SAFETY: reads the calling thread's policy into locals of the size given.
-    let status = unsafe {
-        libc::thread_policy_get(
-            libc::pthread_mach_thread_np(libc::pthread_self()),
-            libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
-            policy.as_mut_ptr().cast(),
-            &mut count,
-            &mut default,
-        )
-    };
-    status == 0 && default == 0
-}
+use super::followup_timer::on_realtime_thread;
 
 /// The one test that waits for the real timer. It only says that wakes come,
 /// and not early; how late they are depends on the test host.

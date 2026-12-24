@@ -120,7 +120,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `controls`, `exec`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `exec`,
 `input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
@@ -250,6 +250,11 @@ coordinates can be placeholders. An empty list is a complete reply, not a timeou
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
 
+To wait for an app or dialog, add `--wait-title TEXT` (part of a title, in any case).
+To wait until a window is gone, add `--wait-closed HWND:PID`. Both only repeat the
+list until the `--timeout`. On a timeout the command exits 1, and with `--json`
+still returns the last `windows`, so you can see what appeared instead.
+
 **Optional Windows button observer (experimental).** Guest Tools do not install
 or start this helper. Build the Windows Arm64 executable on the Mac with Zig:
 
@@ -325,6 +330,21 @@ inserting the input. If Windows identifies a different top-level window there
 can miss disabled overlays, isn't atomic and can't confirm app delivery.
 Each window operation shares one `--timeout` across its checks. If a click is
 unconfirmed, check Windows rather than resending it.
+
+## Copy a file in or out
+
+```sh
+python3 scripts/vmctl.py put-file MY_VM ~/Documents/notes.txt --json
+python3 scripts/vmctl.py get-file MY_VM 'C:\Users\Public\Documents\result.txt' /tmp/result.txt --json
+```
+
+`put-file` copies to the Windows user's desktop, as dropping the file on the VM
+window does. It never replaces a file: `file.name` is the name Windows used,
+such as `notes (2).txt`, or null with an app too old to report it. `get-file`
+copies one file, not a folder, to a new Mac path and keeps the macOS quarantine
+mark. File contents don't go into the run log. Use a longer `--timeout` for
+large files. If `put-file` times out, the file may still arrive: check the
+desktop before copying again.
 
 ## Guest commands and input
 

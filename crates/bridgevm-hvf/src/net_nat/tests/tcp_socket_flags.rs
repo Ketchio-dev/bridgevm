@@ -45,6 +45,18 @@ fn outbound_connections_use_the_macs_tcp_keepalive() {
     );
 }
 
+/// A child of the VMM that kept a connection would hold it open after Windows closed it.
+#[test]
+fn a_child_process_does_not_inherit_guest_connections() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stream =
+        super::super::nonblocking_tcp_connect(std::net::Ipv4Addr::LOCALHOST, port).unwrap();
+    // SAFETY: F_GETFD takes no argument; the stream owns the descriptor.
+    let flags = unsafe { libc::fcntl(stream.as_raw_fd(), libc::F_GETFD) };
+    assert_ne!(flags & libc::FD_CLOEXEC, 0);
+}
+
 /// The std socket type on an ICMP descriptor sends and receives real pings.
 #[cfg(target_os = "macos")]
 #[test]

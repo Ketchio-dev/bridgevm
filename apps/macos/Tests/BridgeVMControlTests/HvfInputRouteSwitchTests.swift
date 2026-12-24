@@ -359,7 +359,7 @@ final class HvfInputRouteSwitchTests: XCTestCase {
             XCTAssertFalse(session.events.contains(.unknown(active)), "within a second of the VMM taking them")
             clock.advance(0.25); session.poll()
             XCTAssertTrue(session.events.contains(.unknown(active)))
-            XCTAssertTrue(session.inputDriver.router.scrollUnits && session.inputDriver.router.middleButton)
+            XCTAssertTrue(session.inputDriver.router.takes(.scrollUnits) && session.inputDriver.router.takes(.middleButton))
             XCTAssertEqual(session.sendText("\u{E9}"), .acceptedForProcessing)
             XCTAssertEqual(try payload(try fixture.commands().last), "TEXTINPUT \u{E9}")
             XCTAssertEqual(try legacy(fixture), ["KEY a", "KEY b"])

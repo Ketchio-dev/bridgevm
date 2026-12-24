@@ -31,21 +31,13 @@ struct HvfEngineView: View {
     var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                header
-                statusCard
-                screenshotCard
                 keyboardCard
-                readinessCard
-                if session.config.vtpmStateDir != nil { vtpmLifecycleCard }
-                configCard
-                HvfRuntimeDiagnosticsSettings(
-                    evidenceDir: $evidenceDir, ctlFilePath: $ctlFilePath,
-                    watchdogEnabled: $watchdogEnabled, watchdogMs: $watchdogMs,
-                    nvmeBufferedIO: $nvmeBufferedIO, ctlInput: $ctlInput, sendCtl: sendCtl
-                ) { label, text, chooseDirectory in
-                    pathRow(label, text: text, chooseDirectory: chooseDirectory)
-                }
+                HvfRuntimeStatusCard(session: session, stateText: stateText,
+                    stateIdentifier: HvfRuntimeAccessibilityState.identifier(pending: session.runtimePendingWorkText != nil,
+                                                                             connection: session.connectionState))
                 eventFeedCard
+                if session.config.vtpmStateDir != nil { vtpmLifecycleCard }
+                startOptionsCard
             }
             .padding(20)
         }
@@ -107,19 +99,35 @@ struct HvfEngineView: View {
         }
     }
 
-    private var header: some View {
-        HvfRuntimeHeader(title: session.config.libraryContext?.config.name ?? session.displayTitle, state: stateText, stateColor: stateColor,
-                         ramMiB: session.config.ramMiB, cpus: session.config.smpCpus)
-    }
-    private var configCard: some View {
+    /// The only place these can be chosen; the dashboard's Start uses the VM's saved settings.
+    private var startOptionsCard: some View {
         LibraryCard {
             VStack(alignment: .leading, spacing: 12) {
+                Text("For troubleshooting. These apply only to a start from here and aren’t saved.")
+                    .font(.callout).foregroundStyle(.secondary)
                 pathRow("Target disk", text: $targetDiskPath, chooseDirectory: false)
                 pathRow("UEFI variables", text: $uefiVarsPath, chooseDirectory: false)
+                pathRow("Evidence folder", text: $evidenceDir, chooseDirectory: true)
+                pathRow("Control file", text: $ctlFilePath, chooseDirectory: false)
+                HStack {
+                    Toggle("Stop the VM after", isOn: $watchdogEnabled)
+                    Stepper("\(watchdogMs / 1000) seconds", value: $watchdogMs, in: 60_000...86_400_000, step: 30_000)
+                        .disabled(!watchdogEnabled)
+                }
+                Toggle("Buffered NVMe", isOn: $nvmeBufferedIO)
+                Divider()
+                HvfRuntimeReadinessView(model: readiness, configuration: currentConfig(), repoRoot: session.repoRoot)
+                if let startRefusal {
+                    Text(startRefusal).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                        .accessibilityIdentifier(HvfRuntimeAccessibilityState.failureIdentifier)
+                }
+                Button("Start with These Options", action: start)
+                    .disabled((session.hasActiveRuntimeWork && !session.runnerDiedWithoutCleanup) || !bootConfigReady)
+                    .accessibilityIdentifier("bridgevm.windows.runtime.start")
             }
             .padding(6)
         } label: {
-            Label("Boot configuration", systemImage: "gearshape.2")
+            Label("Start with other options", systemImage: "gearshape.2")
         }
     }
 
@@ -135,10 +143,6 @@ struct HvfEngineView: View {
         } label: {
             Label("Windows keyboard", systemImage: "keyboard")
         }
-    }
-
-    private var readinessCard: some View {
-        HvfRuntimeReadinessView(model: readiness, configuration: currentConfig(), repoRoot: session.repoRoot)
     }
 
     private var vtpmLifecycleCard: some View {
@@ -200,50 +204,20 @@ struct HvfEngineView: View {
         }
     }
 
-    private var statusCard: some View {
-        HvfRuntimeStatusCard(session: session, ready: bootConfigReady, stateText: stateText,
-            stateIdentifier: HvfRuntimeAccessibilityState.identifier(pending: pendingWorkText != nil, connection: session.connectionState),
-            refusal: startRefusal, start: start)
-    }
-
-    private var screenshotCard: some View {
-        LibraryCard {
-            #if canImport(AppKit)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("The Windows display opens in a separate window.")
-                        Text("Connection: \(displayConnectionStateText)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        HvfDisplayWindowController.open(session: session, title: session.displayTitle)
-                    } label: {
-                        Label("Open Display", systemImage: "macwindow")
-                    }.accessibilityIdentifier("bridgevm.runtime.display.open")
-                }
-            }
-            .padding(6)
-            #else
-            Text("Screenshots require AppKit.").foregroundColor(.secondary)
-            #endif
-        } label: {
-            Label("Live display", systemImage: "display")
-        }
-    }
-
     private var eventFeedCard: some View {
         LibraryCard {
-            if session.events.isEmpty {
-                // Not an empty 220 pt black pane.
-                Text("No Guest Tools activity yet. Messages from Guest Tools appear here while Windows runs.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("bridgevm.runtime.events.empty")
-            } else {
-                eventFeed
+            VStack(alignment: .leading, spacing: 10) {
+                if session.events.isEmpty {
+                    // Not an empty 220 pt black pane.
+                    Text("No Guest Tools activity yet. Messages from Guest Tools appear here while Windows runs.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("bridgevm.runtime.events.empty")
+                } else {
+                    eventFeed
+                }
+                HvfRuntimeGuestCommand(ctlInput: $ctlInput, sendCtl: sendCtl)
             }
+            .padding(6)
         } label: {
             Label("Guest Tools activity", systemImage: "list.bullet.rectangle")
         }
@@ -266,24 +240,10 @@ struct HvfEngineView: View {
         .cornerRadius(6)
     }
 
-    private var pendingWorkText: String? { session.runtimePendingWorkText }
-    private var stateText: String { displayConnectionStateText }
-
-    private var stateColor: Color {
-        if pendingWorkText != nil { return .orange }
+    private var stateText: String {
+        if let pending = session.runtimePendingWorkText { return pending }
         switch session.connectionState {
-        case .stopped: return .secondary
-        case .booting: return .orange
-        case .connected: return .green
-        case .stopping: return .orange
-        case .timedOut: return .red
-        }
-    }
-
-    private var displayConnectionStateText: String {
-        if let pendingWorkText { return pendingWorkText }
-        switch session.connectionState {
-        case .stopped: return "Stopped"
+        case .stopped: return session.isSuspended ? "Suspended" : "Stopped"
         case .booting: return "Booting Windows"
         case let .connected(host): return "Connected to \(host)"
         case .stopping: return "Shutting down"
@@ -299,7 +259,7 @@ struct HvfEngineView: View {
 
     private func pathRow(_ label: String, text: Binding<String>, chooseDirectory: Bool, identifier: String = "", chooseIdentifier: String = "") -> some View {
         HStack {
-            Text(label).frame(width: 92, alignment: .leading)
+            Text(label).frame(width: 104, alignment: .leading)
             TextField("", text: text, prompt: Text("\(label) path"))
                 .labelsHidden()
                 .accessibilityLabel(label)
@@ -377,9 +337,6 @@ struct HvfEngineView: View {
                                ctlFilePath: "\(evidence)/bvagent.ctl")
     }
 }
-
-#if canImport(AppKit)
-#endif
 
 extension HvfEngineView {
     func beginVTPMConfirmation(_ kind: HvfRuntimeMutationKind) {
