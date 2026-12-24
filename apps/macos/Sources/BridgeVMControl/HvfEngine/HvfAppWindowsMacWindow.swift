@@ -92,6 +92,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private let act: @MainActor (HvfAppWindowAction) -> Void
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
+    private var icon: NSImage?
     /// While any app window is placed where Windows has it (AppKit moves child windows with their parent), and the
     /// frame this one was last placed at: a move or resize the Mac made itself is told to Windows (`.moved`) once it
     /// settles for `reportDelay` (Window › Center animates through two dozen frames).
@@ -209,7 +210,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             return // Windows' parked placeholder is no frame to show
         }
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
-        window.miniwindowImage = nil // its own picture from now on
+        window.miniwindowImage = icon // for the next time; without one, its own picture
         let shape = view.map { Self.shape($0.visibleFrame, in: $0.crop) }
         view?.show(display: guest.display)
         view?.crop = crop
@@ -318,6 +319,12 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         placedFrame = window.frame
         asked = true
         act(.moved(window.frame))
+    }
+
+    /// The Dock's own picture of it is taken after Windows minimized it, and shows what was behind it.
+    func setIcon(_ image: CGImage) {
+        icon = NSImage(cgImage: image, size: .zero)
+        window.miniwindowImage = icon
     }
 
     func windowsAnswered() {

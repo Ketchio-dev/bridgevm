@@ -54,6 +54,38 @@ final class HvfAppWindowsGuestDataTests: XCTestCase {
         XCTAssertEqual(rig.notices, [HvfAppWindows.listFailedNotice])
     }
 
+    /// A minimized window's Dock tile: its app's icon, asked for once. Only a picture of the right size is shown.
+    func testAMinimizedWindowGetsItsAppsIconOnce() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        defer { rig.controller.leave() }
+        let rows = [("43", 0, 0, 640, 480, "Mail")]
+        var asked: Int { rig.agent.filter { $0 == "WINICON 43" }.count }
+        try rig.answer(rows)
+        XCTAssertEqual(asked, 0)
+        for _ in 1...2 {
+            try rig.log("BVAGENT WINCHANGED\n"); try rig.answer(rows, tokens: ["43": "min=1"])
+            try rig.log("BVAGENT WINCHANGED\n"); try rig.answer(rows)
+        }
+        XCTAssertEqual(asked, 1)
+        let mail = try XCTUnwrap(rig.factory.window("43"))
+        func packed(_ count: Int) throws -> String {
+            var pixels = Data(count: count)
+            pixels.replaceSubrange(0..<4, with: [0, 0, 255, 255]) // the top left one: opaque red, as BGRA
+            return (try (pixels as NSData).compressed(using: .zlib) as Data).base64EncodedString()
+        }
+        let feed = rig.session.events.count, size = 128 * 128 * 4
+        for bad in ["none", "", try packed(size - 4), try packed(size + 4), try packed(64 << 20)] {
+            try rig.log("BVAGENT CMD WINICON 43 exit=1\n| \(bad)\nBVAGENT END WINICON 43\n")
+            XCTAssertNil(mail.icon)
+        }
+        try rig.log("BVAGENT CMD WINICON 43 exit=0\n| \(try packed(size))\nBVAGENT END WINICON 43\n")
+        let icon = NSBitmapImageRep(cgImage: try XCTUnwrap(mail.icon))
+        let corner = try XCTUnwrap(icon.colorAt(x: 0, y: 0)), rest = try XCTUnwrap(icon.colorAt(x: 5, y: 5))
+        XCTAssertEqual([corner.redComponent, corner.blueComponent, corner.alphaComponent, rest.alphaComponent], [1, 0, 1, 0])
+        XCTAssertEqual(rig.session.events.count, feed, "no picture in the activity feed")
+    }
+
     /// Windows, busy, could not list its windows once: the Mac windows stay and the next list is followed.
     func testOneFailedListKeepsTheMode() throws {
         let rig = try Rig(); defer { rig.clean() }

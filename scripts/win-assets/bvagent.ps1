@@ -243,6 +243,7 @@ try {
 } catch {
     Log ('WINDOW INVENTORY unavailable: ' + $_.Exception.Message)
     function Get-BvWindowInventoryLines { throw 'window-inventory-unavailable' }
+    function Get-BvWindowIcon { return @{ Exit = 1; Out = 'none' } }
     function Invoke-BvControls { return @{ Exit = 1; Out = 'ERR unavailable' } }
 } finally {
     $ErrorActionPreference = $bvInventoryErrorAction
@@ -3536,6 +3537,7 @@ while ($true) {
                         Write-Line $h 'ERR WINLIST unavailable' 'ERR'
                     }
                 }
+                'WINICON' { Write-CommandResult $h (Get-BvWindowIcon $arg) }
                 'WINBOUNDS' {
                     # WINBOUNDS <hwnd> <x> <y> <w> <h> -> BvWindow.SetBounds, no z change.
                     $p = $arg -split ' '

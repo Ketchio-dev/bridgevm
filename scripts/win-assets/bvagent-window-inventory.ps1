@@ -407,6 +407,16 @@ function Invoke-BvControls([string]$Request) {
     }
 }
 
+# WINICON <hwnd>: the window's app icon (BridgeVM.WindowIcon), base64; exit 1 without one.
+function Get-BvWindowIcon([string]$Handle) {
+    try {
+        [void](Get-BvWindowInventoryType)
+        $icon = [BridgeVM.WindowIcon]::Read([long]$Handle)
+        if ($null -ne $icon) { return @{ Exit = 0; Out = [Convert]::ToBase64String($icon) } }
+    } catch { }
+    return @{ Exit = 1; Out = 'none' }
+}
+
 function Get-BvWindowInventoryLines {
     $ErrorActionPreference = 'Stop'
     $inventory = Get-BvWindowInventoryType

@@ -85,7 +85,7 @@ each incremental product log read to 1 MiB. The implementation now includes:
   duplicate handles, expired requests and resource-limit violations.
 - A controller that checks service readiness, clears inventory on an observed
   restart or disconnect, and a user-triggered refresh panel in
-  `apps/macos/Sources/BridgeVMControl/HvfEngine/HvfWindowInventoryPanel.swift`.
+  `apps/macos/Sources/BridgeVMControl/HvfEngine/HvfWindowInventoryController.swift`.
   The panel explicitly identifies itself as read-only.
 
 The native controller tests exercise synthetic process/log state: partial

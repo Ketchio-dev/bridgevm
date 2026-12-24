@@ -22,6 +22,8 @@ protocol HvfAppMacWindow: AnyObject {
     /// Windows answered the frame this window asked it for (WINBOUNDS): where it put the window comes with its move
     /// notice, and the window ends there.
     func windowsAnswered()
+    /// Its app's icon, for its tile in the Dock.
+    func setIcon(_ icon: CGImage)
     func close()
 }
 
@@ -88,6 +90,8 @@ final class HvfAppWindowsController {
     private var missedFront = false
     private var restoredKey = false
     private var wasListed = false
+    /// The windows whose icon was asked for: once each, as it is first minimized.
+    private var iconsAsked: Set<String> = []
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
     /// Windows maximizing or restoring the window that has the focus tells only that it moved (the watch hears no
@@ -273,6 +277,7 @@ final class HvfAppWindowsController {
         for window in macWindows.values { window.close() }
         macWindows = [:]
         wasListed = false
+        iconsAsked = []
         listed = []
         windows = []
         #if canImport(AppKit)
@@ -478,6 +483,7 @@ final class HvfAppWindowsController {
                 place(window)
             case let .close(id):
                 macWindows.removeValue(forKey: id)?.close()
+                iconsAsked.remove(id)
             }
         }
         // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
@@ -504,6 +510,16 @@ final class HvfAppWindowsController {
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
         updateNotices()
+        for window in next where window.minimized && iconsAsked.insert(window.id).inserted {
+            session?.sendCtl(HvfAppWindows.iconVerb + window.id)
+        }
+    }
+
+    /// The agent's answer to a WINICON; without an icon (an older agent's error too) the Dock keeps its own picture.
+    func iconReported(_ body: String, label: String) {
+        guard label.hasPrefix(HvfAppWindows.iconVerb), let window = macWindows[String(label.dropFirst(HvfAppWindows.iconVerb.count))],
+              let icon = HvfAppWindows.icon(body) else { return }
+        window.setIcon(icon)
     }
 
     /// The window Windows has in front, unless that is a popup.

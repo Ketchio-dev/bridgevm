@@ -29,6 +29,8 @@ enum HvfAppWindowsRig {
         func order(behind other: any HvfAppMacWindow) { behind = (other as? FakeWindow)?.window.id }
         func orderFront() {}
         func windowsAnswered() { answers += 1 }
+        var icon: CGImage?
+        func setIcon(_ icon: CGImage) { self.icon = icon }
         func activate() -> Bool { activations += 1; return becomesKey }
         var onClose: () -> Void = {}
         func close() { closed = true; onClose() }
