@@ -16,7 +16,6 @@ use crate::pcie::VIRTIO_CONSOLE_BDF;
 use crate::pcie::VIRTIO_GPU_BDF;
 use crate::pcie::VIRTIO_NET_BDF;
 use crate::pcie::XHCI_BDF;
-use crate::virtio_blk::VirtioMmioBlockResult;
 use crate::virtio_blk::INSTALLER_ISO_SLOT;
 
 impl VirtPlatform {
@@ -142,10 +141,7 @@ impl VirtPlatform {
                         new_irq,
                     ));
                 }
-                return match result {
-                    VirtioMmioBlockResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-                    VirtioMmioBlockResult::WriteAck => MmioOutcome::WriteAck,
-                };
+                return result;
             }
         }
         match op {
@@ -223,7 +219,6 @@ impl VirtPlatform {
                 MmioOp::Read { .. } | MmioOp::Write { .. } => {}
             }
         }
-        if target.bdf == VIRTIO_GPU_BDF {}
         match (target.bdf, target.bar_index) {
             (NVME_BDF, 0) => self.nvme_access(target.offset, op, mem),
             (HDA_BDF, 0) => self.hda_access(target.offset, op, mem),
@@ -257,7 +252,7 @@ impl VirtPlatform {
                 // Host-visible shm window (BAR2). Real backing appears only via
                 // hv_vm_map when a blob is mapped; a CPU access that exits here
                 // hit a region with no mapped blob. RAZ/WI keeps the guest
-                // alive; the venus-start trace above records it.
+                // alive.
                 match op {
                     MmioOp::Read { .. } => MmioOutcome::ReadValue(0),
                     MmioOp::Write { .. } => MmioOutcome::WriteAck,

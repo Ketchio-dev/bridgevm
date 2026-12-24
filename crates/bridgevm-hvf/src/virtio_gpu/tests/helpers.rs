@@ -1,6 +1,7 @@
 use super::super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::pcie::VIRTIO_GPU_MSIX_TABLE_OFFSET;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::virtio_gpu_3d;
 use crate::virtio_gpu_3d::MockBackend;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_CREATE;
@@ -84,15 +85,15 @@ pub(super) fn pci_write(
     mem: &mut TestMem,
 ) {
     assert_eq!(
-        dev.access(offset, VirtioPciGpuOp::Write { size, value }, mem),
-        VirtioGpuResult::WriteAck
+        dev.access(offset, MmioOp::Write { size, value }, mem),
+        MmioOutcome::WriteAck
     );
 }
 
 pub(super) fn pci_read(dev: &mut VirtioPciGpu, offset: u64, size: u8, mem: &mut TestMem) -> u64 {
-    match dev.access(offset, VirtioPciGpuOp::Read { size }, mem) {
-        VirtioGpuResult::ReadValue(value) => value,
-        VirtioGpuResult::WriteAck => panic!("read returned write ack"),
+    match dev.access(offset, MmioOp::Read { size }, mem) {
+        MmioOutcome::ReadValue(value) => value,
+        other => panic!("read returned {other:?}"),
     }
 }
 
@@ -119,26 +120,26 @@ pub(super) fn program_msix_vector(dev: &mut VirtioPciGpu, vector: u16, address: 
     assert_eq!(
         dev.msix_bar_access(
             off,
-            VirtioPciGpuOp::Write {
+            MmioOp::Write {
                 size: 8,
                 value: address,
             },
         ),
-        VirtioGpuResult::WriteAck
+        MmioOutcome::WriteAck
     );
     assert_eq!(
         dev.msix_bar_access(
             off + 8,
-            VirtioPciGpuOp::Write {
+            MmioOp::Write {
                 size: 4,
                 value: u64::from(data),
             },
         ),
-        VirtioGpuResult::WriteAck
+        MmioOutcome::WriteAck
     );
     assert_eq!(
-        dev.msix_bar_access(off + 12, VirtioPciGpuOp::Write { size: 4, value: 0 },),
-        VirtioGpuResult::WriteAck
+        dev.msix_bar_access(off + 12, MmioOp::Write { size: 4, value: 0 },),
+        MmioOutcome::WriteAck
     );
 }
 
@@ -386,13 +387,13 @@ pub(super) fn program_config_msix_vector(dev: &mut VirtioPciGpu, vector: u16) {
     assert_eq!(
         dev.access(
             PCI_COMMON_CFG_OFFSET + COMMON_CONFIG_MSIX_VECTOR,
-            VirtioPciGpuOp::Write {
+            MmioOp::Write {
                 size: 2,
                 value: u64::from(vector),
             },
             &mut mem,
         ),
-        VirtioGpuResult::WriteAck
+        MmioOutcome::WriteAck
     );
 }
 

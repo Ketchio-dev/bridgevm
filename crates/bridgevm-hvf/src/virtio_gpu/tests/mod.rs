@@ -2,6 +2,7 @@ use super::display::*;
 use super::*;
 use crate::msix::MsixMessage;
 use crate::pcie::VIRTIO_GPU_MSIX_VECTOR_COUNT;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_HOST3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_GET_CAPSET_INFO;
 use helpers::*;
@@ -315,35 +316,27 @@ fn host_resize_display_event_clears_when_guest_acks() {
     let mut mem = TestMem::new(0x4000_0000, 0x1000);
     // events_read (config offset 0) advertises the DISPLAY event.
     assert_eq!(
-        dev.access(
-            PCI_DEVICE_CFG_OFFSET,
-            VirtioPciGpuOp::Read { size: 4 },
-            &mut mem,
-        ),
-        VirtioGpuResult::ReadValue(u64::from(VIRTIO_GPU_EVENT_DISPLAY))
+        dev.access(PCI_DEVICE_CFG_OFFSET, MmioOp::Read { size: 4 }, &mut mem,),
+        MmioOutcome::ReadValue(u64::from(VIRTIO_GPU_EVENT_DISPLAY))
     );
 
     // The driver acks by writing the bit into events_clear (config offset 4).
     assert_eq!(
         dev.access(
             PCI_DEVICE_CFG_OFFSET + 4,
-            VirtioPciGpuOp::Write {
+            MmioOp::Write {
                 size: 4,
                 value: u64::from(VIRTIO_GPU_EVENT_DISPLAY),
             },
             &mut mem,
         ),
-        VirtioGpuResult::WriteAck
+        MmioOutcome::WriteAck
     );
 
     // events_read no longer reports the acked event.
     assert_eq!(
-        dev.access(
-            PCI_DEVICE_CFG_OFFSET,
-            VirtioPciGpuOp::Read { size: 4 },
-            &mut mem,
-        ),
-        VirtioGpuResult::ReadValue(0)
+        dev.access(PCI_DEVICE_CFG_OFFSET, MmioOp::Read { size: 4 }, &mut mem,),
+        MmioOutcome::ReadValue(0)
     );
 }
 

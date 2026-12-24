@@ -6,6 +6,7 @@ use crate::msix::{MsixMessage, MsixTable};
 use crate::pcie::{
     VIRTIO_GPU_MSIX_PBA_OFFSET, VIRTIO_GPU_MSIX_TABLE_OFFSET, VIRTIO_GPU_MSIX_VECTOR_COUNT,
 };
+use crate::platform_virt::{MmioOp, MmioOutcome};
 
 pub(crate) fn valid_msix_vector(vector: u16) -> u16 {
     if vector < VIRTIO_GPU_MSIX_VECTOR_COUNT || vector == VIRTIO_MSI_NO_VECTOR {
@@ -51,7 +52,7 @@ impl VirtioPciGpu {
         self.gpu.interrupt_line_level()
     }
 
-    pub fn msix_bar_access(&mut self, offset: u64, op: VirtioPciGpuOp) -> VirtioGpuResult {
+    pub fn msix_bar_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
         msix_bar_access(
             &mut self.msix,
             VIRTIO_GPU_MSIX_TABLE_OFFSET,

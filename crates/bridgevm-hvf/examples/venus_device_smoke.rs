@@ -11,10 +11,11 @@ mod smoke {
         time::{Duration, Instant},
     };
 
+    use bridgevm_hvf::platform_virt::{MmioOp, MmioOutcome};
     use bridgevm_hvf::{
         fwcfg::GuestMemoryMut,
         venus_backend::VenusBackend,
-        virtio_gpu::{VirtioGpuResult, VirtioPciGpu, VirtioPciGpuOp},
+        virtio_gpu::VirtioPciGpu,
         virtio_gpu_3d::{
             GpuShmMapPort, VIRTIO_GPU_BLOB_MEM_HOST3D, VIRTIO_GPU_CMD_CTX_CREATE,
             VIRTIO_GPU_CMD_CTX_DESTROY, VIRTIO_GPU_CMD_GET_CAPSET, VIRTIO_GPU_CMD_GET_CAPSET_INFO,
@@ -241,8 +242,8 @@ mod smoke {
 
     fn pci_write(dev: &mut VirtioPciGpu, offset: u64, size: u8, value: u64, mem: &mut TestMem) {
         assert_eq!(
-            dev.access(offset, VirtioPciGpuOp::Write { size, value }, mem),
-            VirtioGpuResult::WriteAck
+            dev.access(offset, MmioOp::Write { size, value }, mem),
+            MmioOutcome::WriteAck
         );
     }
 

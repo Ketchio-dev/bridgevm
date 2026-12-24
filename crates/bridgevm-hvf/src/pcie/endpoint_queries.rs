@@ -26,16 +26,9 @@ impl PcieEcam {
         }
     }
 
-    /// Function-level MSI-X control for the first NVMe endpoint.
-    pub fn nvme_msix_control(&self) -> MsixFunctionControl {
-        self.function_at(NVME_BDF)
-            .and_then(Function::msix_control)
-            .unwrap_or_default()
-    }
-
-    /// Function-level MSI-X control for the xHCI endpoint.
-    pub fn xhci_msix_control(&self) -> MsixFunctionControl {
-        self.function_at(XHCI_BDF)
+    /// Function-level MSI-X control of the endpoint at `bdf`.
+    pub fn msix_control(&self, bdf: (u8, u8, u8)) -> MsixFunctionControl {
+        self.function_at(bdf)
             .and_then(Function::msix_control)
             .unwrap_or_default()
     }
@@ -44,34 +37,6 @@ impl PcieEcam {
     pub fn hda_msi_config(&self) -> HdaMsiConfig {
         self.function_at(HDA_BDF)
             .and_then(Function::msi_config)
-            .unwrap_or_default()
-    }
-
-    /// Function-level MSI-X control for the virtio-net endpoint.
-    pub fn virtio_net_msix_control(&self) -> MsixFunctionControl {
-        self.function_at(VIRTIO_NET_BDF)
-            .and_then(Function::msix_control)
-            .unwrap_or_default()
-    }
-
-    /// Function-level MSI-X control for the virtio-gpu endpoint.
-    pub fn virtio_gpu_msix_control(&self) -> MsixFunctionControl {
-        self.function_at(VIRTIO_GPU_BDF)
-            .and_then(Function::msix_control)
-            .unwrap_or_default()
-    }
-
-    /// Function-level MSI-X control for the second display's virtio-gpu.
-    pub fn second_display_msix_control(&self) -> MsixFunctionControl {
-        self.function_at(SECOND_DISPLAY_BDF)
-            .and_then(Function::msix_control)
-            .unwrap_or_default()
-    }
-
-    /// Function-level MSI-X control for the virtio-console endpoint.
-    pub fn virtio_console_msix_control(&self) -> MsixFunctionControl {
-        self.function_at(VIRTIO_CONSOLE_BDF)
-            .and_then(Function::msix_control)
             .unwrap_or_default()
     }
 

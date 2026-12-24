@@ -6,6 +6,7 @@ use crate::msix::MsixTable;
 use crate::pcie::VIRTIO_BLK_MSIX_PBA_OFFSET;
 use crate::pcie::VIRTIO_BLK_MSIX_TABLE_OFFSET;
 use crate::pcie::VIRTIO_BLK_MSIX_VECTOR_COUNT;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use std::io;
 use std::path::Path;
 
@@ -40,51 +41,44 @@ impl VirtioPciBlock {
         self.msix = MsixTable::new(VIRTIO_BLK_MSIX_VECTOR_COUNT);
     }
 
-    pub fn access(
-        &mut self,
-        offset: u64,
-        op: VirtioPciBlockOp,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioMmioBlockResult {
-        let is_write = matches!(op, VirtioPciBlockOp::Write { .. });
+    pub fn access(&mut self, offset: u64, op: MmioOp, mem: &mut dyn GuestMemoryMut) -> MmioOutcome {
+        let is_write = matches!(op, MmioOp::Write { .. });
         let Some(mmio_offset) = pci_to_mmio_offset(offset, is_write) else {
             return match op {
-                VirtioPciBlockOp::Read { .. } => VirtioMmioBlockResult::ReadValue(0),
-                VirtioPciBlockOp::Write { .. } => VirtioMmioBlockResult::WriteAck,
+                MmioOp::Read { .. } => MmioOutcome::ReadValue(0),
+                MmioOp::Write { .. } => MmioOutcome::WriteAck,
             };
         };
         match op {
-            VirtioPciBlockOp::Read { size } if offset == PCI_ISR_CFG_OFFSET => {
-                VirtioMmioBlockResult::ReadValue(mask_to_size(
+            MmioOp::Read { size } if offset == PCI_ISR_CFG_OFFSET => {
+                MmioOutcome::ReadValue(mask_to_size(
                     u64::from(std::mem::take(&mut self.block.interrupt_status)),
                     size,
                 ))
             }
-            VirtioPciBlockOp::Read { size } => self.block.access(mmio_offset, false, size, 0, mem),
-            VirtioPciBlockOp::Write { size, value } => {
-                self.block.access(mmio_offset, true, size, value, mem)
-            }
+            MmioOp::Read { size } => self.block.access(mmio_offset, false, size, 0, mem),
+            MmioOp::Write { size, value } => self.block.access(mmio_offset, true, size, value, mem),
         }
     }
 
     pub fn legacy_io_access(
         &mut self,
         offset: u64,
-        op: VirtioPciBlockOp,
+        op: MmioOp,
         mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioMmioBlockResult {
+    ) -> MmioOutcome {
         match op {
-            VirtioPciBlockOp::Read { size } => {
-                VirtioMmioBlockResult::ReadValue(self.block.legacy_pci_io_read(offset, size))
+            MmioOp::Read { size } => {
+                MmioOutcome::ReadValue(self.block.legacy_pci_io_read(offset, size))
             }
-            VirtioPciBlockOp::Write { size, value } => {
+            MmioOp::Write { size, value } => {
                 self.block.legacy_pci_io_write(offset, size, value, mem);
-                VirtioMmioBlockResult::WriteAck
+                MmioOutcome::WriteAck
             }
         }
     }
 
-    pub fn msix_bar_access(&mut self, offset: u64, op: VirtioPciBlockOp) -> VirtioMmioBlockResult {
+    pub fn msix_bar_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
         msix_bar_access(
             &mut self.msix,
             VIRTIO_BLK_MSIX_TABLE_OFFSET,

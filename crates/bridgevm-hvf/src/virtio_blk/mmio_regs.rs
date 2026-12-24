@@ -2,10 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-
-pub type VirtioMmioBlockResult = VirtioPciResult;
-
-pub type VirtioPciBlockOp = VirtioPciOp;
+use crate::platform_virt::MmioOutcome;
 
 impl VirtioMmioBlock {
     pub fn access(
@@ -15,12 +12,12 @@ impl VirtioMmioBlock {
         size: u8,
         value: u64,
         mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioMmioBlockResult {
+    ) -> MmioOutcome {
         if !is_write {
-            return VirtioMmioBlockResult::ReadValue(self.read(offset, size));
+            return MmioOutcome::ReadValue(self.read(offset, size));
         }
         self.write(offset, size, value, mem);
-        VirtioMmioBlockResult::WriteAck
+        MmioOutcome::WriteAck
     }
 
     pub(crate) fn read(&self, offset: u64, size: u8) -> u64 {

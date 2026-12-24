@@ -53,3 +53,36 @@ pub(crate) fn env_flag(name: &str) -> bool {
         || value.eq_ignore_ascii_case("yes")
         || value.eq_ignore_ascii_case("on")
 }
+
+/// For a setting that shipped on: ON unless the variable says 0, false, no or
+/// off. Exported but empty means "not configured", not off.
+#[cfg(feature = "venus")]
+pub(crate) fn env_flag_default_on(name: &str) -> bool {
+    env_value_default_on(std::env::var(name).ok().as_deref())
+}
+
+#[cfg(feature = "venus")]
+fn env_value_default_on(value: Option<&str>) -> bool {
+    let value = value.unwrap_or_default().trim();
+    !["0", "false", "no", "off"]
+        .iter()
+        .any(|off| value.eq_ignore_ascii_case(off))
+}
+
+#[cfg(all(test, feature = "venus"))]
+#[test]
+fn only_an_explicit_off_word_disables_a_shipped_default() {
+    for on in [
+        None,
+        Some(""),
+        Some("  "),
+        Some("1"),
+        Some("TRUE"),
+        Some("maybe"),
+    ] {
+        assert!(env_value_default_on(on), "{on:?}");
+    }
+    for off in ["0", " 0 ", "false", "off", "No"] {
+        assert!(!env_value_default_on(Some(off)), "{off:?}");
+    }
+}

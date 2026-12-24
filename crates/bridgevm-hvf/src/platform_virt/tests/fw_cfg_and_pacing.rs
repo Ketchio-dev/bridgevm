@@ -117,13 +117,10 @@ fn fw_cfg_dma_write_updates_ramfb_config() {
 fn default_fw_cfg_bootorder_targets_the_virtio_blk_pci_installer() {
     let mut p = platform();
     let bootorder = fw_cfg_file_entry(&mut p, b"bootorder");
-    assert_eq!(bootorder.1, bootorder::VIRTIO_BLK_PCI_BOOTORDER.len());
+    assert_eq!(bootorder.1, VIRTIO_BLK_PCI_BOOTORDER.len());
 
     p.fw_cfg.select(bootorder.0);
-    assert_eq!(
-        p.fw_cfg.read_data(bootorder.1),
-        bootorder::VIRTIO_BLK_PCI_BOOTORDER
-    );
+    assert_eq!(p.fw_cfg.read_data(bootorder.1), VIRTIO_BLK_PCI_BOOTORDER);
 }
 
 #[test]

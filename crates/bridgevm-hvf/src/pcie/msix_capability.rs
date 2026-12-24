@@ -17,13 +17,11 @@ use super::*;
 pub struct MsixCapability {
     /// Number of interrupt vectors in the table (1..=2048).
     pub table_size: u16,
-    /// BAR index (BIR) holding the MSI-X table.
-    pub table_bir: u8,
-    /// Byte offset of the table within `table_bir`'s BAR (must be 8-byte aligned).
+    /// BAR index (BIR) holding the table and the Pending Bit Array.
+    pub bir: u8,
+    /// Byte offset of the table within that BAR (must be 8-byte aligned).
     pub table_offset: u32,
-    /// BAR index (BIR) holding the Pending Bit Array.
-    pub pba_bir: u8,
-    /// Byte offset of the PBA within `pba_bir`'s BAR (must be 8-byte aligned).
+    /// Byte offset of the PBA within that BAR (must be 8-byte aligned).
     pub pba_offset: u32,
 }
 
@@ -38,27 +36,13 @@ impl MsixCapability {
     pub const MAX_TABLE_SIZE: u16 = 2048;
 
     /// Build a capability with `table_size` vectors whose table and PBA live in
-    /// `bir` at `table_offset` / `pba_offset`. Panics on an out-of-range table
-    /// size, an out-of-range BIR (0..=5), or a misaligned offset — the same
-    /// fail-fast style as the rest of the platform model.
+    /// `bir` at `table_offset` / `pba_offset`.
     pub fn new(table_size: u16, bir: u8, table_offset: u32, pba_offset: u32) -> Self {
-        Self::with_birs(table_size, bir, table_offset, bir, pba_offset)
-    }
-
-    /// Build a capability whose table and PBA may live in different BARs.
-    pub fn with_birs(
-        table_size: u16,
-        table_bir: u8,
-        table_offset: u32,
-        pba_bir: u8,
-        pba_offset: u32,
-    ) -> Self {
         assert!(
             (1..=Self::MAX_TABLE_SIZE).contains(&table_size),
             "MSI-X table size {table_size} out of range 1..=2048"
         );
-        assert!((table_bir as usize) < NUM_BARS, "table BIR out of range");
-        assert!((pba_bir as usize) < NUM_BARS, "PBA BIR out of range");
+        assert!((bir as usize) < NUM_BARS, "MSI-X BIR out of range");
         assert!(
             table_offset % 8 == 0,
             "MSI-X table offset must be 8-byte aligned"
@@ -69,9 +53,8 @@ impl MsixCapability {
         );
         Self {
             table_size,
-            table_bir,
+            bir,
             table_offset,
-            pba_bir,
             pba_offset,
         }
     }
@@ -86,17 +69,12 @@ impl MsixCapability {
     /// The Table Offset/BIR dword: BIR in bits 0..2, offset (8-byte aligned) in
     /// the upper bits.
     pub fn table_offset_bir(&self) -> u32 {
-        (self.table_offset & !0x7) | u32::from(self.table_bir & 0x7)
+        (self.table_offset & !0x7) | u32::from(self.bir & 0x7)
     }
 
     /// The PBA Offset/BIR dword.
     pub fn pba_offset_bir(&self) -> u32 {
-        (self.pba_offset & !0x7) | u32::from(self.pba_bir & 0x7)
-    }
-
-    /// Total bytes the MSI-X table occupies in its BAR.
-    pub fn table_byte_size(&self) -> u32 {
-        u32::from(self.table_size) * Self::ENTRY_BYTES
+        (self.pba_offset & !0x7) | u32::from(self.bir & 0x7)
     }
 
     /// Serialise the 12-byte capability with `next` as the next-cap pointer

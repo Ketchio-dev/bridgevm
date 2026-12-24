@@ -2,10 +2,8 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::virtio_console::VirtioConsoleResult;
 use crate::virtio_console::VirtioConsoleStats;
 use crate::virtio_console::VirtioPciConsole;
-use crate::virtio_console::VirtioPciConsoleOp;
 
 impl VirtPlatform {
     pub fn virtio_console_stats(&self) -> Option<VirtioConsoleStats> {
@@ -43,20 +41,9 @@ impl VirtPlatform {
         let Some(dev) = self.virtio_console.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-console-pci");
         };
-        let is_write = matches!(op, MmioOp::Write { .. });
-        let result = match op {
-            MmioOp::Read { size } => dev.msix_bar_access(offset, VirtioPciConsoleOp::Read { size }),
-            MmioOp::Write { size, value } => {
-                dev.msix_bar_access(offset, VirtioPciConsoleOp::Write { size, value })
-            }
-        };
-        if is_write {
-            self.flush_virtio_console_pending_msix();
-        }
-        match result {
-            VirtioConsoleResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioConsoleResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        let result = dev.msix_bar_access(offset, op);
+        self.flush_virtio_console_pending_msix();
+        result
     }
 
     pub(crate) fn virtio_console_access(
@@ -68,17 +55,9 @@ impl VirtPlatform {
         let Some(dev) = self.virtio_console.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-console-pci");
         };
-        let result = match op {
-            MmioOp::Read { size } => dev.access(offset, VirtioPciConsoleOp::Read { size }, mem),
-            MmioOp::Write { size, value } => {
-                dev.access(offset, VirtioPciConsoleOp::Write { size, value }, mem)
-            }
-        };
+        let result = dev.access(offset, op, mem);
         dev.poll(mem);
         self.flush_virtio_console_pending_msix();
-        match result {
-            VirtioConsoleResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioConsoleResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        result
     }
 }

@@ -13,10 +13,6 @@ pub(crate) enum PlatformNetBackend {
     Loopback(LoopbackTestBackend),
 }
 
-pub(crate) fn make_virtio_net_backend(kind: VirtioNetBackendKind) -> PlatformNetBackend {
-    PlatformNetBackend::new(kind)
-}
-
 impl PlatformNetBackend {
     pub(crate) fn new(kind: VirtioNetBackendKind) -> Self {
         match kind {

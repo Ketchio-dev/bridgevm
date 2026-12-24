@@ -1,6 +1,9 @@
-//! PL011 UART and PL031 RTC register access plus host-side UART byte I/O.
+//! The small on-board devices: UART, RTC, power button, host power page and TPM.
 
 use super::*;
+use crate::host_power::HostPower;
+use crate::tpm_ppi::{TpmPpi, TpmPpiStats};
+use crate::tpm_tis::{TpmTis, TpmTisStats};
 
 impl VirtPlatform {
     pub(crate) fn uart_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
@@ -47,5 +50,65 @@ impl VirtPlatform {
     /// Number of preloaded PL011 input bytes still waiting to be read.
     pub fn uart_input_len(&self) -> usize {
         self.uart.input_len()
+    }
+
+    /// Press the ACPI power button once. Windows reads the GED selector and
+    /// applies its power-button action, which needs no guest agent.
+    pub fn press_power_button(&mut self) {
+        self.acpi_ged
+            .press_power_button(&mut self.pending_spi_levels);
+    }
+
+    pub(crate) fn acpi_ged_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
+        match op {
+            MmioOp::Read { size } => {
+                let events = self
+                    .acpi_ged
+                    .mmio_read(offset, size, &mut self.pending_spi_levels);
+                if events != 0 {
+                    println!("BVPOWER guest read events={events:#x}");
+                }
+                MmioOutcome::ReadValue(events)
+            }
+            MmioOp::Write { .. } => MmioOutcome::WriteAck,
+        }
+    }
+
+    /// Show a new reading of the Mac's power source. A change raises the GED
+    /// event that makes Windows re-read its AC adapter and battery. Does
+    /// nothing when the VM has no battery device.
+    pub fn set_host_power(&mut self, power: HostPower) {
+        let Some(page) = self.host_power.as_mut() else {
+            return;
+        };
+        let events = page.update(power);
+        if events != 0 {
+            self.acpi_ged.raise(events, &mut self.pending_spi_levels);
+        }
+    }
+
+    /// The page is read-only: the guest cannot change what the Mac reports.
+    pub(crate) fn host_power_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
+        let Some(page) = self.host_power.as_ref() else {
+            return MmioOutcome::Unmapped;
+        };
+        match op {
+            MmioOp::Read { size } => MmioOutcome::ReadValue(page.mmio_read(offset, size)),
+            MmioOp::Write { .. } => MmioOutcome::WriteAck,
+        }
+    }
+
+    pub fn tpm_tis_stats(&self) -> Option<TpmTisStats> {
+        self.tpm_tis.as_ref().map(TpmTis::stats)
+    }
+
+    pub fn tpm_ppi_stats(&self) -> Option<TpmPpiStats> {
+        self.tpm_ppi.as_ref().map(TpmPpi::stats)
+    }
+
+    pub fn tpm_memory_overwrite_requested(&self) -> bool {
+        self.tpm_ppi
+            .as_ref()
+            .is_some_and(TpmPpi::memory_overwrite_requested)
     }
 }

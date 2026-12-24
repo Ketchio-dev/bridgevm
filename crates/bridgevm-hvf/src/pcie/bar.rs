@@ -30,23 +30,20 @@ pub(crate) enum BarKind {
 }
 
 impl Bar {
-    /// Construct a 32-bit, non-prefetchable memory BAR with a power-of-two size.
-    pub(crate) fn memory32(size: u32) -> Self {
-        assert!(
-            size >= 0x10,
-            "PCI memory BAR size must be at least 16 bytes"
-        );
-        assert!(
-            size.is_power_of_two(),
-            "PCI memory BAR size must be a power of two"
-        );
+    fn new(size: u32, type_bits: u32, kind: BarKind) -> Self {
+        assert!(size >= 0x10 && size.is_power_of_two(), "BAR size {size:#x}");
         Self {
             value: 0,
             size_mask: !(size - 1),
-            type_bits: 0,
+            type_bits,
             sizing_probe: false,
-            kind: BarKind::Memory32,
+            kind,
         }
+    }
+
+    /// A 32-bit, non-prefetchable memory BAR.
+    pub(crate) fn memory32(size: u32) -> Self {
+        Self::new(size, 0, BarKind::Memory32)
     }
 
     pub(crate) fn memory64(size: u32) -> (Self, Self) {
@@ -57,58 +54,26 @@ impl Bar {
         Self::memory64_with_type_bits(size, 0x0c)
     }
 
-    pub(crate) fn memory64_with_type_bits(size: u32, low_type_bits: u32) -> (Self, Self) {
-        assert!(
-            size >= 0x10,
-            "PCI memory BAR size must be at least 16 bytes"
-        );
-        assert!(
-            size.is_power_of_two(),
-            "PCI memory BAR size must be a power of two"
-        );
+    fn memory64_with_type_bits(size: u32, low_type_bits: u32) -> (Self, Self) {
         (
+            Self::new(size, low_type_bits, BarKind::Memory64Low),
             Self {
-                value: 0,
-                size_mask: !(size - 1),
-                type_bits: low_type_bits,
-                sizing_probe: false,
-                kind: BarKind::Memory64Low,
-            },
-            Self {
-                value: 0,
                 size_mask: 0xFFFF_FFFF,
-                type_bits: 0,
-                sizing_probe: false,
                 kind: BarKind::Memory64High,
+                ..Self::default()
             },
         )
     }
 
-    /// Construct an I/O BAR with a power-of-two size.
     pub(crate) fn io(size: u32) -> Self {
-        assert!(size >= 0x4, "PCI I/O BAR size must be at least 4 bytes");
-        assert!(
-            size.is_power_of_two(),
-            "PCI I/O BAR size must be a power of two"
-        );
-        Self {
-            value: 0,
-            size_mask: !(size - 1),
-            type_bits: 0x1,
-            sizing_probe: false,
-            kind: BarKind::Io,
-        }
+        Self::new(size, 0x1, BarKind::Io)
     }
 
     /// Read back the BAR. After an all-ones sizing write the latched value is
-    /// the size mask; otherwise it is the programmed base. Unimplemented BARs
-    /// always read `0`.
+    /// the size mask; otherwise it is the programmed base. An unimplemented
+    /// BAR never latches a value and reads `0`.
     pub(crate) fn read(&self) -> u32 {
-        if self.size_mask == 0 {
-            0
-        } else {
-            self.value
-        }
+        self.value
     }
 
     /// Apply a 32-bit BAR write. Writing all-ones latches the size mask (the
