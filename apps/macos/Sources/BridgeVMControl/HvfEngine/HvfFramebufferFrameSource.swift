@@ -153,7 +153,7 @@ final class HvfFramebufferFrameSource {
         for view in views.allObjects { view.invalidateDisplay() }
     }
 
-    /// Reads the newest frame into the display's IOSurfaces, or into a CGImage once they cannot be made.
+    /// Reads the newest frame into the display's IOSurfaces, or into a CGImage when unavailable.
     private func readFrame(_ mapping: HvfFramebufferMapping) -> (HvfFramebufferFrameReader.Outcome, Any?) {
         if surfaces != nil {
             let read = frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq,
@@ -163,7 +163,10 @@ final class HvfFramebufferFrameSource {
                 surfaces = nil
                 NSLog("BridgeVM display: no IOSurface for the frame; showing it as an image instead")
             }
-            return (read, nil)
+            // The stopped display link has no next tick to wait for a free surface. Take the
+            // retained frame as an image now, without extending a busy writer's read budget.
+            guard case .destinationBusy = read, session?.connectionState == .stopped else { return (read, nil) }
+            surfaces?.reset() // The image won't be part of the surfaces' damage history.
         }
         var copy = HvfFramebufferImageCopy()
         let read = frameReader.read(mapping.pointer, length: mapping.length, shown: lastProcessedSeq, into: &copy)
