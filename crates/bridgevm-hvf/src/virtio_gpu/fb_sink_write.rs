@@ -143,10 +143,12 @@ impl FbSink {
             return Ok(Wrote::Held);
         }
         let new_mapping = self.ensure_mapping(needed, &mut shared)?;
-        let same_layout =
-            ours && !new_mapping && self.layout_matches(width, height, stride, fourcc);
+        let can_apply_damage = self.damage_base_valid
+            && ours
+            && !new_mapping
+            && self.layout_matches(width, height, stride, fourcc);
         self.begin_frame(&mut shared.seq, width, height, stride, fourcc);
-        let changed = match damage.filter(|_| same_layout) {
+        let changed = match damage.filter(|_| can_apply_damage) {
             Some(rect) => clip_to_frame(rect, width, height),
             None => full_frame(width, height),
         };
@@ -161,6 +163,7 @@ impl FbSink {
             self.set_frame_request_marker(self.accepts_frame_requests);
         }
         self.finish_frame(&mut shared.seq);
+        self.damage_base_valid = true;
         shared.newest = Some((self.writer, Instant::now()));
         crate::display_fb::activity::note_frame();
         Ok(Wrote::Frame)
