@@ -111,6 +111,7 @@ PowerShell, keyboard input or shutdown.
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
 | `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume an in-memory pause. While status reports `suspending: true`, wait for the run to end. Check readiness for saved memory, then use Start to continue it. |
 | `stop` | `bridgevm_stop`. Save first: the app can cancel the runner after 180 seconds, losing unsaved work. |
+| `frame-info` | `bridgevm_frame_size` (`vm` only). Read `metadata.width` and `metadata.height` of the last published 2D frame without reading pixels or sending a guest command. No screenshot or input permission. |
 | `screen` | `bridgevm_screenshot` (optional `crop`, e.g. `{"x":100,"y":50,"width":640,"height":480}` in guest pixels from the top left). Returns PNG image content up to 8 MiB plus width, height, sequence and scope in `metadata`. Crops also report `sourceWidth`, `sourceHeight`, `cropX` and `cropY`. Out-of-bounds requests fail without an image. This is the last published 2D frame, not proof of what is on screen or a current 3D image. |
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
@@ -154,6 +155,10 @@ listed app window. Success means it was observed in front, not that it will
 stay there. This can bring a corresponding Mac app window forward and changes
 where typing goes. Windows may refuse. If `requested` is null, check the list
 again; don't repeat the action. Take a new screenshot after a focus request.
+
+Use `--allow frame-info` when you only need [frame dimensions](vmctl.md#check-frame-size-without-a-screenshot).
+These can differ from the saved startup mode. They do not establish Windows DPI,
+display count or what is currently visible. The tool grants no frame or change ID.
 
 With `screen`, a full screenshot or fixed crop returns `metadata.changeId`.
 If read-only captures overlap, only the latest one started can return an ID.
