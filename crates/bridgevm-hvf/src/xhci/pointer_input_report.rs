@@ -78,6 +78,16 @@ pub struct XhciPointerInputReportStats {
     pub busy_rejections: u64,
 }
 
+impl XhciPointerInputReportStats {
+    /// Reports of every kind that have left since start-up.
+    pub const fn emitted_reports(&self) -> u64 {
+        self.emitted_move_reports
+            .saturating_add(self.emitted_button_reports)
+            .saturating_add(self.emitted_release_reports)
+            .saturating_add(self.emitted_wheel_reports)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PointerInputReportKind {
     Move,

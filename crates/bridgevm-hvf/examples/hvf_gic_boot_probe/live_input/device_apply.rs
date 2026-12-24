@@ -32,41 +32,29 @@ impl LiveInputController {
         if self.pending.iter().any(LiveInputCommand::is_run_control) {
             return;
         }
+        self.order.observe(platform, now);
         let Some(command) = self.pending.front() else {
             drain_linux_keyboard(platform, mem, now);
             return;
         };
+        // Keep file order across the two endpoints: Shift before the press it
+        // modifies, a whole text before the click that moves the focus.
+        let waits = match command {
+            LiveInputCommand::Key(_) => self.order.pointer_waiting(),
+            LiveInputCommand::Pointer(_) => {
+                self.order.keyboard_waiting() && !command.is_plain_move()
+            }
+            _ => false,
+        };
+        if waits {
+            drain_linux_keyboard(platform, mem, now);
+            return;
+        }
         platform.set_host_now(now);
         let result = match command {
-            LiveInputCommand::Key(value) => match key_actions::parse_command(value) {
-                Ok(KeyCommand::Tap(actions)) => platform
-                    .queue_xhci_setup_input_actions_with_mem(&actions, mem)
-                    .map(|()| true)
-                    .map_err(|error| matches!(error, XhciSetupInputQueueError::Busy)),
-                // A press already held, or a release of a key not held, is accepted and changes nothing.
-                Ok(KeyCommand::Hold { action, down }) => platform
-                    .queue_xhci_setup_input_hold_with_mem(action, down, mem)
-                    .map(|()| true)
-                    .map_err(|error| matches!(error, XhciSetupInputQueueError::Busy)),
-                Err(error) => {
-                    eprintln!("live input rejected: kind=key parse_error={}", error);
-                    Ok(false)
-                }
-            },
-            LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value, true) {
-                Ok(actions) => {
-                    { platform.queue_xhci_pointer_input_actions_with_mem(&actions, mem) }
-                        .map(|()| true)
-                        .map_err(|error| matches!(error, XhciPointerInputQueueError::Busy))
-                }
-                Err(error) => {
-                    eprintln!(
-                        "live input rejected: kind=pointer parse_error={}",
-                        error.name()
-                    );
-                    Ok(false)
-                }
-            },
+            LiveInputCommand::Key(_) | LiveInputCommand::Pointer(_) => {
+                queue_input(command, platform, mem)
+            }
             LiveInputCommand::Resize {
                 width,
                 height,
@@ -115,24 +103,16 @@ impl LiveInputController {
         match result {
             Ok(accepted) => {
                 if accepted {
-                    if command.is_pointer_move() {
-                        self.accepted_pointer_moves = self.accepted_pointer_moves.saturating_add(1);
-                        if self.accepted_pointer_moves % 1024 == 0 {
-                            println!(
-                                "live input accepted: kind=pointer_move total={}",
-                                self.accepted_pointer_moves
-                            );
-                        }
-                    } else {
-                        println!("live input accepted: command={command:?}");
-                    }
+                    note_accepted(command, &mut self.accepted_pointer_moves);
                 }
                 self.pending.pop_front();
             }
-            Err(true) if matches!(command, LiveInputCommand::Key(_)) => {
-                drain_linux_keyboard(platform, mem, now);
+            Err(true) => {
+                if matches!(command, LiveInputCommand::Key(_)) {
+                    drain_linux_keyboard(platform, mem, now);
+                }
+                self.pass_busy_endpoint(platform, mem);
             }
-            Err(true) => {}
             Err(false) => {
                 eprintln!("live input rejected: command={command:?} queue_error=invalid");
                 self.pending.pop_front();
@@ -142,6 +122,37 @@ impl LiveInputController {
 }
 
 impl LiveInputController {
+    /// The front command's endpoint is busy. The first command behind it for
+    /// the other endpoint goes ahead if it is a plain move, so that typing does
+    /// not freeze the mouse, or if the guest does not read the busy endpoint.
+    /// Each endpoint keeps its own order, and nothing passes another command.
+    fn pass_busy_endpoint(&mut self, platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut) {
+        let keyboard = matches!(self.pending.front(), Some(LiveInputCommand::Key(_)));
+        let same_endpoint = |command: &LiveInputCommand| match command {
+            LiveInputCommand::Key(_) => keyboard,
+            LiveInputCommand::Pointer(_) => !keyboard,
+            _ => false,
+        };
+        let Some(index) = self.pending.iter().position(|next| !same_endpoint(next)) else {
+            return;
+        };
+        let command = &self.pending[index];
+        let unread = match command {
+            LiveInputCommand::Pointer(_) => !self.order.keyboard_waiting(),
+            LiveInputCommand::Key(_) => !self.order.pointer_waiting(),
+            _ => return,
+        };
+        if !(unread || command.is_plain_move()) {
+            return;
+        }
+        match queue_input(command, platform, mem) {
+            Ok(true) => note_accepted(command, &mut self.accepted_pointer_moves),
+            Ok(false) => {}
+            Err(_) => return, // busy, or judged once it is in front
+        }
+        self.pending.remove(index);
+    }
+
     /// True when a RESET line was read since the last call: the run loop then
     /// ends the boot as a guest SYSTEM_RESET does, so the runtime recreates
     /// the helper.
@@ -199,6 +210,58 @@ fn drain_linux_keyboard(platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMu
     if platform.pending_keyboard_reports() != 0 && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD") {
         platform.set_host_now(now);
         platform.drain_xhci_setup_input_reports(mem);
+    }
+}
+
+/// Queue a KEY or POINTER command: `Ok(false)` if it was rejected, `Err(true)`
+/// if its endpoint is busy.
+fn queue_input(
+    command: &LiveInputCommand,
+    platform: &mut VirtPlatform,
+    mem: &mut dyn GuestMemoryMut,
+) -> Result<bool, bool> {
+    match command {
+        LiveInputCommand::Key(value) => match key_actions::parse_command(value) {
+            Ok(KeyCommand::Tap(actions)) => platform
+                .queue_xhci_setup_input_actions_with_mem(&actions, mem)
+                .map(|()| true)
+                .map_err(|error| matches!(error, XhciSetupInputQueueError::Busy)),
+            // A press already held, or a release of a key not held, is accepted and changes nothing.
+            Ok(KeyCommand::Hold { action, down }) => platform
+                .queue_xhci_setup_input_hold_with_mem(action, down, mem)
+                .map(|()| true)
+                .map_err(|error| matches!(error, XhciSetupInputQueueError::Busy)),
+            Err(error) => {
+                eprintln!("live input rejected: kind=key parse_error={}", error);
+                Ok(false)
+            }
+        },
+        LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value, true) {
+            Ok(actions) => {
+                { platform.queue_xhci_pointer_input_actions_with_mem(&actions, mem) }
+                    .map(|()| true)
+                    .map_err(|error| matches!(error, XhciPointerInputQueueError::Busy))
+            }
+            Err(error) => {
+                eprintln!(
+                    "live input rejected: kind=pointer parse_error={}",
+                    error.name()
+                );
+                Ok(false)
+            }
+        },
+        _ => unreachable!("only KEY and POINTER commands queue reports"),
+    }
+}
+
+fn note_accepted(command: &LiveInputCommand, pointer_moves: &mut u64) {
+    if !command.is_pointer_move() {
+        println!("live input accepted: command={command:?}");
+        return;
+    }
+    *pointer_moves = pointer_moves.saturating_add(1);
+    if *pointer_moves % 1024 == 0 {
+        println!("live input accepted: kind=pointer_move total={pointer_moves}");
     }
 }
 

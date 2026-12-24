@@ -81,6 +81,7 @@ impl XhciSetupInputTrigger {
             return false;
         }
         self.mark_attempted_at_controller_generation(platform);
+        platform.set_host_now(now); // Pace the release from trigger-now, not stale pre-run time.
         let before_stats = platform.xhci_setup_input_report_stats();
         match platform.queue_xhci_setup_input_actions_with_mem(&self.actions, mem) {
             Ok(()) => {
