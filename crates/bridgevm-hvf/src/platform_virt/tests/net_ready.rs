@@ -21,19 +21,16 @@ fn pcie_virtio_net_opt_in_routes_tx_msix_and_reset_clears_runtime_state() {
     let bar1 = machine::PCIE_MMIO_32.base + 0x5_0000;
 
     assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::VIRTIO_NET_BDF.1,
-                crate::pcie::VIRTIO_NET_BDF.2,
-                crate::pcie::REG_VENDOR_DEVICE,
-            ),
-            MmioOp::Read { size: 4 },
+        read(
+            &mut p,
             &mut mem,
+            cfg_gpa(crate::pcie::VIRTIO_NET_BDF, crate::pcie::REG_VENDOR_DEVICE,),
+            4
         ),
-        MmioOutcome::ReadValue(0x1041_1af4)
+        0x1041_1af4
     );
-    program_virtio_net_bar4(&mut p, &mut mem, bar4);
-    program_virtio_net_bar1(&mut p, &mut mem, bar1);
+    program_virtio_net_bar(&mut p, &mut mem, 4, bar4);
+    program_virtio_net_bar(&mut p, &mut mem, 1, bar1);
     assert_eq!(
         p.pcie_mmio_target(bar4),
         Some(PcieMmioTarget {
@@ -66,7 +63,7 @@ fn pcie_virtio_net_opt_in_routes_tx_msix_and_reset_clears_runtime_state() {
         TestVirtQueue { desc, avail, used },
         NET_TX_QUEUE,
     );
-    virtio_net_write(&mut p, &mut mem, bar4, 0x14, 1, 0x0f);
+    write(&mut p, &mut mem, bar4 + 0x14, 1, 0x0f);
     enable_virtio_net_msix_vector(&mut p, &mut mem, bar1, NET_TX_QUEUE, MSI_ADDRESS, MSI_DATA);
     assert!(mem.write_bytes(hdr, &[0; NET_VIRTIO_HDR_LEN]));
     assert!(mem.write_bytes(payload, frame));
@@ -83,13 +80,12 @@ fn pcie_virtio_net_opt_in_routes_tx_msix_and_reset_clears_runtime_state() {
     assert!(mem.write_bytes(avail + 2, &1u16.to_le_bytes()));
     assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
 
-    assert_eq!(
-        p.on_mmio(
-            bar4 + NET_NOTIFY_CFG_OFFSET + u64::from(NET_TX_QUEUE) * 4,
-            MmioOp::Write { size: 4, value: 0 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        bar4 + NET_NOTIFY_CFG_OFFSET + u64::from(NET_TX_QUEUE) * 4,
+        4,
+        0,
     );
 
     let net = p.virtio_net.as_ref().expect("virtio-net device present");
@@ -123,20 +119,14 @@ fn pcie_virtio_net_opt_in_routes_tx_msix_and_reset_clears_runtime_state() {
     assert_eq!(stats.status, 0);
 
     assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::VIRTIO_NET_BDF.1,
-                crate::pcie::VIRTIO_NET_BDF.2,
-                crate::pcie::REG_VENDOR_DEVICE,
-            ),
-            MmioOp::Read { size: 4 },
+        read(
+            &mut p,
             &mut mem,
+            cfg_gpa(crate::pcie::VIRTIO_NET_BDF, crate::pcie::REG_VENDOR_DEVICE,),
+            4
         ),
-        MmioOutcome::ReadValue(0x1041_1af4)
+        0x1041_1af4
     );
-    program_virtio_net_bar1(&mut p, &mut mem, bar1);
-    assert_eq!(
-        p.on_mmio(bar1 + 12, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(1)
-    );
+    program_virtio_net_bar(&mut p, &mut mem, 1, bar1);
+    assert_eq!(read(&mut p, &mut mem, bar1 + 12, 4), 1);
 }

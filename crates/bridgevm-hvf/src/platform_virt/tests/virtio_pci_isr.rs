@@ -3,7 +3,7 @@
 //! subtract that window's base (release builds keep overflow checks).
 
 use super::super::*;
-use super::helpers::{pcie_cfg_gpa, platform_with_devices};
+use super::helpers::{cfg_gpa, platform_with_devices};
 use crate::machine;
 use crate::pcie;
 
@@ -30,7 +30,7 @@ fn platform_with_bar4(bdf: (u8, u8, u8)) -> (VirtPlatform, FlatGuestRam) {
     ] {
         let op = MmioOp::Write { size, value };
         assert_eq!(
-            platform.on_mmio(pcie_cfg_gpa(bdf.1, bdf.2, reg), op, &mut mem),
+            platform.on_mmio(cfg_gpa(bdf, reg), op, &mut mem),
             MmioOutcome::WriteAck
         );
     }

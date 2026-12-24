@@ -1,7 +1,7 @@
 //! The ACPI power button reaches the guest through the GED selector and SPI 9.
 
 use super::super::*;
-use super::helpers::platform;
+use super::helpers::{platform, read};
 use crate::machine;
 
 const GED_INTID: u32 = 41;
@@ -33,8 +33,5 @@ fn guest_reset_lowers_an_unread_power_button_line() {
     p.press_power_button();
     p.reset().unwrap();
     assert_eq!(p.take_pending_spi_levels(), [(GED_INTID, false)]);
-    assert_eq!(
-        p.on_mmio(machine::ACPI_GED.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0)
-    );
+    assert_eq!(read(&mut p, &mut mem, machine::ACPI_GED.base, 4), 0);
 }

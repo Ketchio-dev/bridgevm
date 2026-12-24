@@ -2,7 +2,7 @@
 //! takes only HDA's MSI; the activity handle survives platform resets.
 
 use super::super::*;
-use super::helpers::{pcie_cfg_gpa, platform_with_devices};
+use super::helpers::{cfg_gpa, platform_with_devices};
 use crate::fwcfg::GuestMemoryMut;
 use crate::hda::*;
 use crate::machine;
@@ -35,7 +35,7 @@ fn running() -> (VirtPlatform, FlatGuestRam) {
     });
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x1_0000);
     let msi = u16::from(pcie::HDA_MSI_CAP_OFFSET);
-    let cfg = |reg| pcie_cfg_gpa(pcie::HDA_BDF.1, pcie::HDA_BDF.2, reg);
+    let cfg = |reg| cfg_gpa(pcie::HDA_BDF, reg);
     let command = u64::from(pcie::CMD_MEMORY_SPACE | pcie::CMD_BUS_MASTER);
     for index in 0..2u64 {
         let mut descriptor = [0u8; 16];

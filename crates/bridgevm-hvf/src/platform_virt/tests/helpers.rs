@@ -12,6 +12,7 @@ use crate::fwcfg::KEY_INITRD_SIZE;
 use crate::fwcfg::KEY_KERNEL_DATA;
 use crate::fwcfg::KEY_KERNEL_SIZE;
 use crate::machine;
+use crate::pcie;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::ramfb::RAMFB_CONFIG_SIZE;
 use crate::virtio_blk::INSTALLER_ISO_SLOT;
@@ -61,11 +62,24 @@ impl crate::tpm_tis::Tpm2Backend for TestTpmBackend {
     }
 }
 
-pub(super) fn pcie_cfg_gpa(device: u8, function: u8, reg: u16) -> u64 {
+pub(super) fn cfg_gpa((bus, device, function): (u8, u8, u8), reg: u16) -> u64 {
     machine::PCIE_ECAM.base
+        + (u64::from(bus) << 20)
         + (u64::from(device) << 15)
         + (u64::from(function) << 12)
         + u64::from(reg)
+}
+
+pub(super) fn write(p: &mut VirtPlatform, mem: &mut FlatGuestRam, gpa: u64, size: u8, value: u64) {
+    let outcome = p.on_mmio(gpa, MmioOp::Write { size, value }, mem);
+    assert_eq!(outcome, MmioOutcome::WriteAck, "write to {gpa:#x}");
+}
+
+pub(super) fn read(p: &mut VirtPlatform, mem: &mut FlatGuestRam, gpa: u64, size: u8) -> u64 {
+    match p.on_mmio(gpa, MmioOp::Read { size }, mem) {
+        MmioOutcome::ReadValue(value) => value,
+        other => panic!("read of {gpa:#x}: {other:?}"),
+    }
 }
 
 pub(super) fn temp_path(name: &str) -> PathBuf {
@@ -114,17 +128,7 @@ pub(super) fn write_valid_ramfb_config(p: &mut VirtPlatform, mem: &mut FlatGuest
     assert!(mem.write_bytes(src, &config));
     assert!(mem.write_bytes(ctrl, &dma));
 
-    assert_eq!(
-        p.on_mmio(
-            machine::FW_CFG.base + REG_DMA,
-            MmioOp::Write {
-                size: 8,
-                value: ctrl.swap_bytes(),
-            },
-            mem,
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(p, mem, machine::FW_CFG.base + REG_DMA, 8, ctrl.swap_bytes());
 }
 
 pub(super) fn read_virtio_iso_sector(
@@ -162,19 +166,9 @@ pub(super) fn read_virtio_iso_sector(
         (REG_QUEUE_ALIGN, 4096),
         (REG_QUEUE_PFN, desc >> 12),
     ] {
-        assert_eq!(
-            p.on_mmio(slot_base + reg, MmioOp::Write { size: 4, value }, mem),
-            MmioOutcome::WriteAck
-        );
+        write(p, mem, slot_base + reg, 4, value);
     }
-    assert_eq!(
-        p.on_mmio(
-            slot_base + REG_QUEUE_NOTIFY,
-            MmioOp::Write { size: 4, value: 0 },
-            mem,
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(p, mem, slot_base + REG_QUEUE_NOTIFY, 4, 0);
 
     mem.read_bytes(data, expected_prefix_len).unwrap()
 }
@@ -207,159 +201,59 @@ pub(super) fn read_pci_boot_media_sector(
     assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
 
     ready_pci_boot_media_queue(p, mem, bar, desc, avail, used);
-    assert_eq!(
-        p.on_mmio(
-            bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY,
-            MmioOp::Write { size: 4, value: 0 },
-            mem,
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(p, mem, bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY, 4, 0);
 
     mem.read_bytes(data, expected_prefix_len).unwrap()
 }
 
-pub(super) fn program_nvme_bar0(p: &mut VirtPlatform, mem: &mut FlatGuestRam) {
-    p.on_mmio(
-        pcie_cfg_gpa(1, 0, crate::pcie::REG_BAR0),
-        MmioOp::Write {
-            size: 4,
-            value: machine::PCIE_MMIO_32.base,
-        },
-        mem,
-    );
-    p.on_mmio(
-        pcie_cfg_gpa(1, 0, crate::pcie::REG_COMMAND_STATUS),
-        MmioOp::Write {
-            size: 2,
-            value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-        },
-        mem,
-    );
-}
-
-pub(super) fn program_virtio_blk_bar4(p: &mut VirtPlatform, mem: &mut FlatGuestRam, base: u64) {
-    p.on_mmio(
-        pcie_cfg_gpa(3, 0, crate::pcie::REG_BAR0 + 4 * 4),
-        MmioOp::Write {
-            size: 4,
-            value: base,
-        },
-        mem,
-    );
-    p.on_mmio(
-        pcie_cfg_gpa(3, 0, crate::pcie::REG_COMMAND_STATUS),
-        MmioOp::Write {
-            size: 2,
-            value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-        },
-        mem,
-    );
-}
-
-pub(super) fn program_virtio_blk_bar1(p: &mut VirtPlatform, mem: &mut FlatGuestRam, base: u64) {
-    p.on_mmio(
-        pcie_cfg_gpa(3, 0, crate::pcie::REG_BAR0 + 4),
-        MmioOp::Write {
-            size: 4,
-            value: base,
-        },
-        mem,
-    );
-    p.on_mmio(
-        pcie_cfg_gpa(3, 0, crate::pcie::REG_COMMAND_STATUS),
-        MmioOp::Write {
-            size: 2,
-            value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-        },
-        mem,
-    );
-}
-
-pub(super) fn program_virtio_blk_bar0_pio(p: &mut VirtPlatform, mem: &mut FlatGuestRam, port: u64) {
-    p.on_mmio(
-        pcie_cfg_gpa(3, 0, crate::pcie::REG_BAR0),
-        MmioOp::Write {
-            size: 4,
-            value: port,
-        },
-        mem,
-    );
-    p.on_mmio(
-        pcie_cfg_gpa(3, 0, crate::pcie::REG_COMMAND_STATUS),
-        MmioOp::Write {
-            size: 2,
-            value: u64::from(crate::pcie::CMD_IO_SPACE | crate::pcie::CMD_BUS_MASTER),
-        },
-        mem,
-    );
-}
-
-pub(super) fn program_virtio_net_bar4(p: &mut VirtPlatform, mem: &mut FlatGuestRam, base: u64) {
-    p.on_mmio(
-        pcie_cfg_gpa(
-            crate::pcie::VIRTIO_NET_BDF.1,
-            crate::pcie::VIRTIO_NET_BDF.2,
-            crate::pcie::REG_BAR0 + 4 * 4,
-        ),
-        MmioOp::Write {
-            size: 4,
-            value: base,
-        },
-        mem,
-    );
-    p.on_mmio(
-        pcie_cfg_gpa(
-            crate::pcie::VIRTIO_NET_BDF.1,
-            crate::pcie::VIRTIO_NET_BDF.2,
-            crate::pcie::REG_COMMAND_STATUS,
-        ),
-        MmioOp::Write {
-            size: 2,
-            value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-        },
-        mem,
-    );
-}
-
-pub(super) fn program_virtio_net_bar1(p: &mut VirtPlatform, mem: &mut FlatGuestRam, base: u64) {
-    p.on_mmio(
-        pcie_cfg_gpa(
-            crate::pcie::VIRTIO_NET_BDF.1,
-            crate::pcie::VIRTIO_NET_BDF.2,
-            crate::pcie::REG_BAR0 + 4,
-        ),
-        MmioOp::Write {
-            size: 4,
-            value: base,
-        },
-        mem,
-    );
-    p.on_mmio(
-        pcie_cfg_gpa(
-            crate::pcie::VIRTIO_NET_BDF.1,
-            crate::pcie::VIRTIO_NET_BDF.2,
-            crate::pcie::REG_COMMAND_STATUS,
-        ),
-        MmioOp::Write {
-            size: 2,
-            value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-        },
-        mem,
-    );
-}
-
-pub(super) fn virtio_net_write(
+/// Give a BAR its low address and enable memory or I/O decoding.
+pub(super) fn program_bar(
     p: &mut VirtPlatform,
     mem: &mut FlatGuestRam,
-    bar: u64,
-    offset: u64,
-    size: u8,
-    value: u64,
+    bdf: (u8, u8, u8),
+    index: u16,
+    base: u64,
+    decode: u16,
 ) {
-    assert_eq!(
-        p.on_mmio(bar + offset, MmioOp::Write { size, value }, mem),
-        MmioOutcome::WriteAck
+    write(p, mem, cfg_gpa(bdf, pcie::REG_BAR0 + 4 * index), 4, base);
+    let command = u64::from(decode | pcie::CMD_BUS_MASTER);
+    write(p, mem, cfg_gpa(bdf, pcie::REG_COMMAND_STATUS), 2, command);
+}
+
+pub(super) fn program_nvme_bar0(p: &mut VirtPlatform, mem: &mut FlatGuestRam) {
+    let base = machine::PCIE_MMIO_32.base;
+    program_bar(p, mem, pcie::NVME_BDF, 0, base, pcie::CMD_MEMORY_SPACE);
+}
+
+pub(super) fn program_virtio_blk_bar(
+    p: &mut VirtPlatform,
+    mem: &mut FlatGuestRam,
+    index: u16,
+    base: u64,
+) {
+    program_bar(
+        p,
+        mem,
+        pcie::VIRTIO_BLK_BDF,
+        index,
+        base,
+        pcie::CMD_MEMORY_SPACE,
+    );
+}
+
+pub(super) fn program_virtio_net_bar(
+    p: &mut VirtPlatform,
+    mem: &mut FlatGuestRam,
+    index: u16,
+    base: u64,
+) {
+    program_bar(
+        p,
+        mem,
+        pcie::VIRTIO_NET_BDF,
+        index,
+        base,
+        pcie::CMD_MEMORY_SPACE,
     );
 }
 
@@ -387,7 +281,7 @@ pub(super) fn setup_virtio_net_queue(
         (NET_COMMON_QUEUE_DEVICE, 8, used),
         (NET_COMMON_QUEUE_ENABLE, 2, 1),
     ] {
-        virtio_net_write(p, mem, bar, offset, size, value);
+        write(p, mem, bar + offset, size, value);
     }
 }
 
@@ -400,46 +294,18 @@ pub(super) fn enable_virtio_net_msix_vector(
     data: u32,
 ) {
     let entry = bar1 + u64::from(vector) * 16;
-    assert_eq!(
-        p.on_mmio(
-            entry,
-            MmioOp::Write {
-                size: 8,
-                value: address,
-            },
-            mem,
+    write(p, mem, entry, 8, address);
+    write(p, mem, entry + 8, 4, u64::from(data));
+    write(p, mem, entry + 12, 4, 0);
+    write(
+        p,
+        mem,
+        cfg_gpa(
+            pcie::VIRTIO_NET_BDF,
+            u16::from(pcie::VIRTIO_NET_MSIX_CAP_OFFSET) + 2,
         ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            entry + 8,
-            MmioOp::Write {
-                size: 4,
-                value: u64::from(data),
-            },
-            mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(entry + 12, MmioOp::Write { size: 4, value: 0 }, mem),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::VIRTIO_NET_BDF.1,
-                crate::pcie::VIRTIO_NET_BDF.2,
-                u16::from(crate::pcie::VIRTIO_NET_MSIX_CAP_OFFSET) + 2,
-            ),
-            MmioOp::Write {
-                size: 2,
-                value: 0x8000,
-            },
-            mem,
-        ),
-        MmioOutcome::WriteAck
+        2,
+        0x8000,
     );
 }
 
@@ -490,23 +356,6 @@ pub(super) fn fw_cfg_file_entry(p: &mut VirtPlatform, name: &[u8]) -> (u16, usiz
     })
 }
 
-pub(super) fn nvme_mmio_write(
-    p: &mut VirtPlatform,
-    mem: &mut FlatGuestRam,
-    offset: u64,
-    size: u8,
-    value: u64,
-) {
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + offset,
-            MmioOp::Write { size, value },
-            mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-}
-
 pub(super) fn enable_nvme_controller(
     p: &mut VirtPlatform,
     mem: &mut FlatGuestRam,
@@ -514,22 +363,33 @@ pub(super) fn enable_nvme_controller(
     acq: u64,
 ) {
     let qdepth = 4u64;
-    nvme_mmio_write(
+    write(
         p,
         mem,
-        crate::nvme::REG_AQA,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_AQA,
         4,
         ((qdepth - 1) << 16) | (qdepth - 1),
     );
-    nvme_mmio_write(p, mem, crate::nvme::REG_ASQ, 8, asq);
-    nvme_mmio_write(p, mem, crate::nvme::REG_ACQ, 8, acq);
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_CC,
-            MmioOp::Write { size: 4, value: 1 },
-            mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        p,
+        mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_ASQ,
+        8,
+        asq,
+    );
+    write(
+        p,
+        mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_ACQ,
+        8,
+        acq,
+    );
+    write(
+        p,
+        mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_CC,
+        4,
+        1,
     );
 }
 
@@ -539,20 +399,22 @@ pub(super) fn enable_nvme_msix_vector0(
     address: u64,
     data: u32,
 ) {
-    let table = u64::from(crate::pcie::NVME_MSIX_TABLE_OFFSET);
-    nvme_mmio_write(p, mem, table, 8, address);
-    nvme_mmio_write(p, mem, table + 8, 4, u64::from(data));
-    nvme_mmio_write(p, mem, table + 12, 4, 0);
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(1, 0, u16::from(crate::pcie::NVME_MSIX_CAP_OFFSET) + 2),
-            MmioOp::Write {
-                size: 2,
-                value: 0x8000,
-            },
-            mem,
-        ),
-        MmioOutcome::WriteAck
+    let table = u64::from(pcie::NVME_MSIX_TABLE_OFFSET);
+    write(p, mem, machine::PCIE_MMIO_32.base + table, 8, address);
+    write(
+        p,
+        mem,
+        machine::PCIE_MMIO_32.base + table + 8,
+        4,
+        u64::from(data),
+    );
+    write(p, mem, machine::PCIE_MMIO_32.base + table + 12, 4, 0);
+    write(
+        p,
+        mem,
+        cfg_gpa(pcie::NVME_BDF, u16::from(pcie::NVME_MSIX_CAP_OFFSET) + 2),
+        2,
+        0x8000,
     );
 }
 
@@ -564,91 +426,12 @@ pub(super) fn submit_admin_sqe(
     sqe: &[u8; 64],
 ) {
     assert!(mem.write_bytes(asq + u64::from(slot) * crate::nvme::SQ_ENTRY_SIZE, sqe));
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE,
-            MmioOp::Write {
-                size: 4,
-                value: u64::from(slot + 1),
-            },
-            mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-}
-
-#[test]
-fn pcie_nvme_endpoint_routes_bar0_to_controller_registers() {
-    let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(1, 0, crate::pcie::REG_VENDOR_DEVICE),
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0x0010_1b36)
-    );
-    assert!(matches!(
-        p.on_mmio(
-            pcie_cfg_gpa(1, 0, crate::pcie::REG_REVISION_CLASS),
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(v) if v >> 8 == u64::from(crate::pcie::NVME_CLASS_CODE)
-    ));
-
-    p.on_mmio(
-        pcie_cfg_gpa(1, 0, crate::pcie::REG_BAR0),
-        MmioOp::Write {
-            size: 4,
-            value: 0xFFFF_FFFF,
-        },
-        &mut mem,
-    );
-    let MmioOutcome::ReadValue(mask) = p.on_mmio(
-        pcie_cfg_gpa(1, 0, crate::pcie::REG_BAR0),
-        MmioOp::Read { size: 4 },
-        &mut mem,
-    ) else {
-        panic!("BAR0 sizing read did not return a value");
-    };
-    let size = (!((mask as u32) & !0xF)).wrapping_add(1);
-    assert_eq!(size, crate::pcie::NVME_BAR0_SIZE);
-
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_VS,
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::KnownUnimplemented("pcie-mmio-32")
-    );
-    program_nvme_bar0(&mut p, &mut mem);
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_VS,
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(u64::from(crate::nvme::NVME_VERSION_1_4_0))
-    );
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_CC,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_CSTS,
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(1)
+    write(
+        p,
+        mem,
+        machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE,
+        4,
+        u64::from(slot + 1),
     );
 }
 

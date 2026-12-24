@@ -45,16 +45,12 @@ fn platform_device_disable_omits_ramfb_fw_cfg_surface() {
 
     assert_eq!(find_fw_cfg_file_entry(&mut p, b"etc/ramfb"), None);
     assert!(mem.write_bytes(ctrl, &config));
-    assert_eq!(
-        p.on_mmio(
-            machine::FW_CFG.base + REG_DMA,
-            MmioOp::Write {
-                size: 8,
-                value: ctrl.swap_bytes()
-            },
-            &mut mem
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        machine::FW_CFG.base + REG_DMA,
+        8,
+        ctrl.swap_bytes(),
     );
     assert_eq!(p.ramfb_config(), None);
 }
@@ -221,62 +217,26 @@ fn opt_in_hda_pci_bar_routes_controller_mmio() {
     });
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x10000);
     let bar = machine::PCIE_MMIO_32.base + 0x70_000;
-    let cfg = |reg| pcie_cfg_gpa(crate::pcie::HDA_BDF.1, crate::pcie::HDA_BDF.2, reg);
+    let cfg = |reg| cfg_gpa(crate::pcie::HDA_BDF, reg);
 
     assert_eq!(
-        p.on_mmio(
-            cfg(crate::pcie::REG_VENDOR_DEVICE),
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0x2668_8086)
+        read(&mut p, &mut mem, cfg(crate::pcie::REG_VENDOR_DEVICE), 4),
+        0x2668_8086
+    );
+    write(&mut p, &mut mem, cfg(crate::pcie::REG_BAR0), 4, bar);
+    write(
+        &mut p,
+        &mut mem,
+        cfg(crate::pcie::REG_COMMAND_STATUS),
+        2,
+        u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
     );
     assert_eq!(
-        p.on_mmio(
-            cfg(crate::pcie::REG_BAR0),
-            MmioOp::Write {
-                size: 4,
-                value: bar
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+        read(&mut p, &mut mem, bar + crate::hda::REG_GCAP, 2),
+        0x1101
     );
-    assert_eq!(
-        p.on_mmio(
-            cfg(crate::pcie::REG_COMMAND_STATUS),
-            MmioOp::Write {
-                size: 2,
-                value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar + crate::hda::REG_GCAP,
-            MmioOp::Read { size: 2 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0x1101)
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar + crate::hda::REG_GCTL,
-            MmioOp::Write { size: 4, value: 1 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            bar + crate::hda::REG_STATESTS,
-            MmioOp::Read { size: 2 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(1)
-    );
+    write(&mut p, &mut mem, bar + crate::hda::REG_GCTL, 4, 1);
+    assert_eq!(read(&mut p, &mut mem, bar + crate::hda::REG_STATESTS, 2), 1);
 }
 
 #[test]
@@ -287,77 +247,29 @@ fn poll_hda_routes_stream_ioc_through_standard_msi_aggregation() {
     });
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x10000);
     let hda_bar = machine::PCIE_MMIO_32.base + 0x70_000;
-    let cfg = |reg| pcie_cfg_gpa(crate::pcie::HDA_BDF.1, crate::pcie::HDA_BDF.2, reg);
+    let cfg = |reg| cfg_gpa(crate::pcie::HDA_BDF, reg);
 
-    assert_eq!(
-        p.on_mmio(
-            cfg(crate::pcie::REG_BAR0),
-            MmioOp::Write {
-                size: 4,
-                value: hda_bar,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            cfg(crate::pcie::REG_COMMAND_STATUS),
-            MmioOp::Write {
-                size: 2,
-                value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(&mut p, &mut mem, cfg(crate::pcie::REG_BAR0), 4, hda_bar);
+    write(
+        &mut p,
+        &mut mem,
+        cfg(crate::pcie::REG_COMMAND_STATUS),
+        2,
+        u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
     );
 
     let msi = u16::from(crate::pcie::HDA_MSI_CAP_OFFSET);
     let message_address = 0x0000_0001_0808_4000u64;
-    assert_eq!(
-        p.on_mmio(
-            cfg(msi + 4),
-            MmioOp::Write {
-                size: 4,
-                value: message_address as u32 as u64,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg(msi + 4),
+        4,
+        message_address as u32 as u64,
     );
-    assert_eq!(
-        p.on_mmio(
-            cfg(msi + 8),
-            MmioOp::Write {
-                size: 4,
-                value: message_address >> 32,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            cfg(msi + 12),
-            MmioOp::Write {
-                size: 2,
-                value: 0x61,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
-    assert_eq!(
-        p.on_mmio(
-            cfg(msi + 2),
-            MmioOp::Write {
-                size: 2,
-                value: 0x0001,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
-    );
+    write(&mut p, &mut mem, cfg(msi + 8), 4, message_address >> 32);
+    write(&mut p, &mut mem, cfg(msi + 12), 2, 0x61);
+    write(&mut p, &mut mem, cfg(msi + 2), 2, 0x0001);
 
     let bdl = machine::RAM_BASE + 0x1000;
     let pcm = machine::RAM_BASE + 0x2000;

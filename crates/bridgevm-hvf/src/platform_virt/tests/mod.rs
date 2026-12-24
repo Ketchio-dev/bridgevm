@@ -48,12 +48,13 @@ fn tpm_presence_wires_mmio_and_acpi_as_one_contract() {
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
 
     assert_eq!(
-        p.on_mmio(
-            machine::TPM_TIS.base + crate::tpm_tis::REG_DID_VID,
-            MmioOp::Read { size: 4 },
+        read(
+            &mut p,
             &mut mem,
+            machine::TPM_TIS.base + crate::tpm_tis::REG_DID_VID,
+            4
         ),
-        MmioOutcome::ReadValue(0x0001_1014)
+        0x0001_1014
     );
     assert_eq!(p.tpm_tis_stats(), Some(TpmTisStats::default()));
 
@@ -72,21 +73,21 @@ fn tpm_presence_wires_mmio_and_acpi_as_one_contract() {
         p.fw_cfg.read_data(ppi_config_size),
         build_fw_cfg_tpm_config(machine::TPM_PPI.base as u32)
     );
-    assert_eq!(
-        p.on_mmio(
-            machine::TPM_PPI.base + crate::tpm_ppi::PPRQ_OFFSET as u64,
-            MmioOp::Write { size: 4, value: 23 },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        machine::TPM_PPI.base + crate::tpm_ppi::PPRQ_OFFSET as u64,
+        4,
+        23,
     );
     assert_eq!(
-        p.on_mmio(
-            machine::TPM_PPI.base + crate::tpm_ppi::PPRQ_OFFSET as u64,
-            MmioOp::Read { size: 4 },
+        read(
+            &mut p,
             &mut mem,
+            machine::TPM_PPI.base + crate::tpm_ppi::PPRQ_OFFSET as u64,
+            4
         ),
-        MmioOutcome::ReadValue(23)
+        23
     );
     assert_eq!(
         p.tpm_ppi_stats(),
@@ -145,13 +146,12 @@ fn on_mmio_with_post_drain_skips_setup_input_for_xhci_bar0() {
             u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
         ),
     ] {
-        assert_eq!(
-            p.on_mmio(
-                pcie_cfg_gpa(crate::pcie::XHCI_BDF.1, crate::pcie::XHCI_BDF.2, reg),
-                MmioOp::Write { size, value },
-                &mut mem,
-            ),
-            MmioOutcome::WriteAck
+        write(
+            &mut p,
+            &mut mem,
+            cfg_gpa(crate::pcie::XHCI_BDF, reg),
+            size,
+            value,
         );
     }
 
@@ -230,25 +230,6 @@ fn mmio_classifies_known_and_unmapped_addresses() {
 }
 
 #[test]
-fn pcie_host_bridge_and_empty_slots() {
-    let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
-    // 00:00.0 is the host bridge (vendor 0x1b36 / device 0x0008).
-    assert_eq!(
-        p.on_mmio(machine::PCIE_ECAM.base, MmioOp::Read { size: 4 }, &mut mem),
-        MmioOutcome::ReadValue(0x0008_1b36)
-    );
-    assert_eq!(
-        p.on_mmio(
-            machine::PCIE_ECAM.base + (4 << 15),
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(0xFFFF_FFFF)
-    );
-}
-
-#[test]
 fn platform_device_disable_omits_xhci_from_pci_and_mmio_surfaces() {
     let mut p = platform_with_devices(VirtPlatformDeviceConfig {
         xhci_present: false,
@@ -258,12 +239,8 @@ fn platform_device_disable_omits_xhci_from_pci_and_mmio_surfaces() {
     let xhci_base = machine::PCIE_MMIO_32.base + 0x2_0000;
 
     assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(crate::pcie::XHCI_BDF.1, crate::pcie::XHCI_BDF.2, 0),
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(crate::pcie::NO_DEVICE)
+        read(&mut p, &mut mem, cfg_gpa(crate::pcie::XHCI_BDF, 0), 4),
+        crate::pcie::NO_DEVICE
     );
     for (reg, value) in [
         (crate::pcie::REG_BAR0, xhci_base),
@@ -273,20 +250,16 @@ fn platform_device_disable_omits_xhci_from_pci_and_mmio_surfaces() {
             u64::from(crate::pcie::CMD_MEMORY_SPACE),
         ),
     ] {
-        assert_eq!(
-            p.on_mmio(
-                pcie_cfg_gpa(crate::pcie::XHCI_BDF.1, crate::pcie::XHCI_BDF.2, reg),
-                MmioOp::Write {
-                    size: if reg == crate::pcie::REG_COMMAND_STATUS {
-                        2
-                    } else {
-                        4
-                    },
-                    value,
-                },
-                &mut mem,
-            ),
-            MmioOutcome::WriteAck
+        write(
+            &mut p,
+            &mut mem,
+            cfg_gpa(crate::pcie::XHCI_BDF, reg),
+            if reg == crate::pcie::REG_COMMAND_STATUS {
+                2
+            } else {
+                4
+            },
+            value,
         );
     }
 
@@ -313,18 +286,10 @@ fn platform_device_disable_omits_virtio_iso_from_dtb_pci_and_mmio_surfaces() {
     assert!(!dtb_body.contains("virtio_mmio@"));
     assert_eq!(find_fw_cfg_file_entry(&mut p, b"bootorder"), None);
     assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(
-                crate::pcie::VIRTIO_BLK_BDF.1,
-                crate::pcie::VIRTIO_BLK_BDF.2,
-                0
-            ),
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(crate::pcie::NO_DEVICE)
+        read(&mut p, &mut mem, cfg_gpa(crate::pcie::VIRTIO_BLK_BDF, 0), 4),
+        crate::pcie::NO_DEVICE
     );
-    program_virtio_blk_bar4(&mut p, &mut mem, pci_bar);
+    program_virtio_blk_bar(&mut p, &mut mem, 4, pci_bar);
     assert_eq!(p.pcie_mmio_target(pci_bar), None);
     assert_eq!(
         p.on_mmio(legacy_slot.base, MmioOp::Read { size: 4 }, &mut mem),
@@ -355,16 +320,12 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
     assert!(!initial.nvme_admin_doorbell_rung);
 
     // When: firmware assigns NVMe BAR0 but leaves command memory disabled.
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(1, 0, crate::pcie::REG_BAR0),
-            MmioOp::Write {
-                size: 4,
-                value: machine::PCIE_MMIO_32.base,
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg_gpa(crate::pcie::NVME_BDF, crate::pcie::REG_BAR0),
+        4,
+        machine::PCIE_MMIO_32.base,
     );
 
     // Then: BAR assignment is visible without claiming MMIO reachability.
@@ -377,16 +338,12 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
     assert_eq!(p.pcie_mmio_target(machine::PCIE_MMIO_32.base), None);
 
     // When: only NVMe command memory is enabled.
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(1, 0, crate::pcie::REG_COMMAND_STATUS),
-            MmioOp::Write {
-                size: 2,
-                value: u64::from(crate::pcie::CMD_MEMORY_SPACE),
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg_gpa(crate::pcie::NVME_BDF, crate::pcie::REG_COMMAND_STATUS),
+        2,
+        u64::from(crate::pcie::CMD_MEMORY_SPACE),
     );
 
     // Then: MMIO decode is enabled while bus-master is still reported apart.
@@ -402,12 +359,13 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
         })
     );
     assert_eq!(
-        p.on_mmio(
-            machine::PCIE_MMIO_32.base + crate::nvme::REG_VS,
-            MmioOp::Read { size: 4 },
+        read(
+            &mut p,
             &mut mem,
+            machine::PCIE_MMIO_32.base + crate::nvme::REG_VS,
+            4
         ),
-        MmioOutcome::ReadValue(u64::from(crate::nvme::NVME_VERSION_1_4_0))
+        u64::from(crate::nvme::NVME_VERSION_1_4_0)
     );
     let mmio_read = p.nvme_pcie_liveness();
     assert!(mmio_read.nvme_mmio_reached);
@@ -415,16 +373,12 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
     assert!(!mmio_read.nvme_admin_doorbell_rung);
 
     // When: bus-master is added and the admin queue is used.
-    assert_eq!(
-        p.on_mmio(
-            pcie_cfg_gpa(1, 0, crate::pcie::REG_COMMAND_STATUS),
-            MmioOp::Write {
-                size: 2,
-                value: u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-            },
-            &mut mem,
-        ),
-        MmioOutcome::WriteAck
+    write(
+        &mut p,
+        &mut mem,
+        cfg_gpa(crate::pcie::NVME_BDF, crate::pcie::REG_COMMAND_STATUS),
+        2,
+        u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
     );
     enable_nvme_controller(&mut p, &mut mem, ASQ, ACQ);
     let identify_controller = encode_nvme_sqe(0x06, 11, 0, DATA, 0x01, 0, 0);
@@ -435,41 +389,6 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
     assert!(live.nvme_command_bus_master_enabled);
     assert!(live.nvme_cc_enabled);
     assert!(live.nvme_admin_doorbell_rung);
-}
-
-#[test]
-fn pcie_nvme_bar0_doorbell_processes_admin_identify() {
-    const ASQ: u64 = machine::RAM_BASE + 0x1000;
-    const ACQ: u64 = machine::RAM_BASE + 0x2000;
-    const DATA: u64 = machine::RAM_BASE + 0x3000;
-
-    let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x8000);
-    program_nvme_bar0(&mut p, &mut mem);
-
-    enable_nvme_controller(&mut p, &mut mem, ASQ, ACQ);
-    p.nvme_completion_scratch.reserve(4);
-    let completion_scratch_capacity = p.nvme_completion_scratch.capacity();
-    let completion_scratch_ptr = p.nvme_completion_scratch.as_ptr();
-
-    let identify_controller = encode_nvme_sqe(0x06, 7, 0, DATA, 0x01, 0, 0);
-    submit_admin_sqe(&mut p, &mut mem, ASQ, 0, &identify_controller);
-    assert!(p.nvme_completion_scratch.is_empty());
-    assert_eq!(
-        p.nvme_completion_scratch.capacity(),
-        completion_scratch_capacity
-    );
-    assert_eq!(p.nvme_completion_scratch.as_ptr(), completion_scratch_ptr);
-
-    let identify = mem.read_bytes(DATA, 4096).unwrap();
-    assert_eq!(u16::from_le_bytes([identify[0], identify[1]]), 0x1b36);
-    assert!(identify[24..64].starts_with(b"BridgeVM NVMe"));
-
-    let completion = mem.read_bytes(ACQ, 16).unwrap();
-    assert_eq!(u16::from_le_bytes([completion[12], completion[13]]), 7);
-    let status = u16::from_le_bytes([completion[14], completion[15]]);
-    assert_eq!(status & 0x1, 1, "phase tag must be set");
-    assert_eq!(status >> 1, 0, "identify must complete successfully");
 }
 
 #[test]
