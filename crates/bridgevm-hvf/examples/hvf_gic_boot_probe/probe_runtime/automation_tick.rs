@@ -116,9 +116,10 @@ impl BootGeneration {
                 }
             }
         }
-        automation
-            .pointer_deadline_wake
-            .arm(locked_platform, &mut automation.setup_input_host_wake);
+        probe
+            .services
+            .input_control_wake
+            .schedule_pointer(locked_platform, probe.guest_ram, std::time::Instant::now());
         // Framebuffer checkpoints read and write the frame after the lock
         // is released (display_checkpoints.rs).
         let checkpoints = crate::display_checkpoints::DisplayCheckpoints::take(
@@ -145,7 +146,7 @@ impl BootGeneration {
             &*probe.guest_ram,
             ramfb_dump::print_checkpoint_with_virtio_gpu,
         );
-        probe.services.input_control_wake.schedule_followup(followup);
+        probe.services.input_control_wake.schedule_followup(followup, std::time::Instant::now());
         stop.reason(&mut automation.ramfb_sample_loop, vcpu)
     }
 }

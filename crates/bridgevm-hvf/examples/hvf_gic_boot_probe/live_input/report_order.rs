@@ -46,13 +46,9 @@ impl ReportOrder {
             keys.emitted_key_reports + keys.emitted_release_reports,
             now,
         );
-        let pointer = platform.xhci_pointer_input_report_stats();
         self.pointer.observe(
             platform.has_pending_pointer_reports(),
-            pointer.emitted_move_reports
-                + pointer.emitted_button_reports
-                + pointer.emitted_release_reports
-                + pointer.emitted_wheel_reports,
+            platform.xhci_pointer_input_report_stats().emitted_reports(),
             now,
         );
     }

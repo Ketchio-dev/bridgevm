@@ -96,38 +96,57 @@ fn a_blocked_endpoint_backs_off_until_progress_or_new_input() {
     assert_eq!(delay(1200, Some((16, 1, 1))), Some(POLL_INTERVAL));
 }
 
-#[test]
-fn the_earliest_deadline_stands_and_leaves_no_timer() {
-    let timer = Arc::new(FollowupTimer::new().unwrap());
-    let (wake, fired) = mpsc::channel();
-    let waiting = Arc::clone(&timer);
-    std::thread::spawn(move || loop {
-        waiting.wait();
-        if wake.send(Instant::now()).is_err() {
-            return;
+/// The timer in simulated time: a test takes the wake asked for instead of
+/// waiting for it, so a loaded test host cannot make it late.
+pub(super) struct SimulatedWake {
+    pub(super) wake: InputControlWake,
+    pub(super) now: Instant,
+}
+
+/// How long after its deadline a simulated wake reaches vCPU0.
+pub(super) const LATE: Duration = Duration::from_micros(50);
+
+impl SimulatedWake {
+    pub(super) fn new() -> Self {
+        let mut wake = InputControlWake::new();
+        wake.followup = Some(Arc::new(FollowupTimer::new().unwrap()));
+        Self {
+            wake,
+            now: Instant::now(),
         }
-    });
-    // A boot key the guest never reads asks for the slow retry on every exit.
-    let start = Instant::now();
-    timer.wake_by(start + Duration::from_secs(60));
-    std::thread::sleep(Duration::from_millis(5));
-    let soon = Instant::now() + POLL_INTERVAL;
-    timer.wake_by(soon);
-    for later in 1..1_000 {
-        timer.wake_by(soon + Duration::from_micros(later));
     }
-    let woken = fired.recv_timeout(Duration::from_secs(5)).expect("a sooner deadline counts");
-    assert!(woken >= soon);
-    assert!(fired.recv_timeout(POLL_INTERVAL * 2).is_err(), "one wake covers them all");
-    timer.wake_by(Instant::now());
-    fired.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    /// The deadline asked for, which stays set.
+    pub(super) fn due(&self) -> Option<Instant> {
+        let timer = self.wake.followup.as_ref().unwrap();
+        let due = timer.take_due();
+        if let Some(due) = due {
+            timer.wake_by(due);
+        }
+        due
+    }
+
+    /// Sleep until the wake asked for, or until `end` if that comes first.
+    pub(super) fn sleep(&mut self, end: Option<Instant>) -> bool {
+        match (self.due(), end) {
+            (Some(due), end) if end.is_none_or(|end| due < end) => {
+                self.wake.followup.as_ref().unwrap().take_due();
+                self.now = self.now.max(due) + LATE;
+                true
+            }
+            (_, Some(end)) => {
+                self.now = self.now.max(end);
+                false
+            }
+            (_, None) => panic!("no wake is left for a waiting report"),
+        }
+    }
 }
 
 /// vCPU0 asleep in an idle Linux guest: only the follow-up timer makes it leave
 /// hv_vcpu_run, and every report the guest gets costs it a few MMIO exits.
 struct IdleGuest {
-    wake: InputControlWake,
-    exits: mpsc::Receiver<()>,
+    sim: SimulatedWake,
     input: crate::live_input::LiveInputController,
     platform: VirtPlatform,
     mem: bridgevm_hvf::platform_virt::FlatGuestRam,
@@ -138,11 +157,6 @@ struct IdleGuest {
 impl IdleGuest {
     fn new() -> Self {
         use crate::xhci_hid_input::test_support::*;
-        let (exit, exits) = mpsc::channel();
-        let mut wake = InputControlWake::new();
-        wake.start_followups(move || {
-            let _ = exit.send(());
-        });
         let (mut platform, mut mem) = new_platform_and_ram();
         program_xhci_bar0(&mut platform, &mut mem);
         let first_event = configure_dci3_interrupt_in_over_bar0(&mut platform, &mut mem);
@@ -150,8 +164,7 @@ impl IdleGuest {
             crate::XHCI_REPORT_INTERVAL_DEFAULT_MS,
         ));
         Self {
-            wake,
-            exits,
+            sim: SimulatedWake::new(),
             input: crate::live_input::LiveInputController::from_env(),
             platform,
             mem,
@@ -166,15 +179,17 @@ impl IdleGuest {
     }
 
     fn drain(&mut self) {
-        self.platform.set_host_now(Instant::now());
+        self.platform.set_host_now(self.sim.now);
         self.platform.drain_xhci_setup_input_reports(&mut self.mem);
     }
 
     /// The automation pass and the pre-run drain after one vCPU0 exit.
     fn vcpu0_exit(&mut self, input_wake: bool) {
+        let now = self.sim.now;
         self.input
-            .tick(&mut self.platform, &mut self.mem, Instant::now(), input_wake);
-        self.wake.schedule_followup(self.input.followup(&self.platform));
+            .tick(&mut self.platform, &mut self.mem, now, input_wake);
+        let work = self.input.followup(&self.platform);
+        self.sim.wake.schedule_followup(work, now);
         self.drain();
     }
 
@@ -184,7 +199,7 @@ impl IdleGuest {
         use crate::xhci_hid_input::test_support::*;
         write_dci3_normal_trb(&mut self.mem, DCI3_RING + TRB_SIZE * self.tds, DCI3_KEY_BUFFER);
         self.tds += 1;
-        self.platform.set_host_now(Instant::now());
+        self.platform.set_host_now(self.sim.now);
         ring_dci3_doorbell(&mut self.platform, &mut self.mem);
         self.drain();
         let event = (self.first_event + self.sent()) % 16;
@@ -201,102 +216,104 @@ impl IdleGuest {
 
     /// Sleep in the guest for `time`, leaving it only for the timer.
     fn sleep(&mut self, time: Duration) {
-        let end = Instant::now() + time;
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            if self.exits.recv_timeout(left).is_ok() {
-                let input_wake = self.wake.canceled(EXIT_CANCELED, &AtomicBool::new(false));
-                self.vcpu0_exit(input_wake);
-            }
+        let end = self.sim.now + time;
+        while self.sim.sleep(Some(end)) {
+            self.vcpu0_exit(true);
         }
     }
 
     /// Sleep in the guest until the timer has brought out `reports` in all.
     fn sleep_until_sent(&mut self, reports: u64) {
         while self.sent() < reports {
-            self.exits
-                .recv_timeout(Duration::from_secs(2))
-                .expect("no wake is left for a waiting key-up");
-            let input_wake = self.wake.canceled(EXIT_CANCELED, &AtomicBool::new(false));
-            self.vcpu0_exit(input_wake);
+            self.sim.sleep(None);
+            self.vcpu0_exit(true);
         }
     }
 
     /// Taps with `redraw` running in the guest after each key-down; the longest hold.
-    fn longest_hold(&mut self, taps: u64, redraw: impl Fn(&mut Self, Instant)) -> Duration {
+    fn longest_hold(&mut self, taps: u64, redraw: impl Fn(&mut Self)) -> Duration {
         self.poll_keyboard();
         let mut longest = Duration::ZERO;
         for tap in 0..taps {
             self.tap();
-            let down = Instant::now();
+            let down = self.sim.now;
             assert_eq!(self.sent(), tap * 2 + 1);
             self.poll_keyboard();
             self.vcpu0_exit(false);
-            redraw(self, down);
+            redraw(self);
             self.sleep_until_sent(tap * 2 + 2);
-            longest = longest.max(down.elapsed());
+            longest = longest.max(self.sim.now - down);
             self.poll_keyboard();
             self.vcpu0_exit(false);
             self.sleep(POLL_INTERVAL * 3);
+            assert_eq!(self.sim.due(), None, "an idle guest is left alone");
         }
-        println!("longest hold {longest:?}");
         longest
     }
 }
 
-/// Above the 32 ms cadence for a loaded test host, well below key repeat.
-const LONGEST_HOLD: Duration = Duration::from_millis(100);
+/// Two ticks: the first is too early for the paced key-up.
+const TWO_TICKS: Duration = Duration::from_millis(33);
 
 #[test]
 fn an_idle_guest_gets_every_key_up_on_time() {
-    let hold = IdleGuest::new().longest_hold(30, |_, _| {});
-    assert!(hold < LONGEST_HOLD, "{hold:?}");
+    let hold = IdleGuest::new().longest_hold(30, |_| {});
+    assert!(hold < TWO_TICKS, "{hold:?}");
 }
 
 #[test]
 fn guest_exits_around_the_wake_do_not_lose_it() {
-    // The app redraws one frame after the key, just when the timer is due.
-    let hold = IdleGuest::new().longest_hold(30, |guest, down| {
-        while down.elapsed() < POLL_INTERVAL + Duration::from_millis(2) {
-            if down.elapsed() > POLL_INTERVAL - Duration::from_millis(2) {
-                guest.vcpu0_exit(false);
-            }
+    // The app redraws one frame after the key, just when the timer is due: an
+    // exit can also come once the deadline has passed but before its wake.
+    let hold = IdleGuest::new().longest_hold(30, |guest| {
+        let due = guest.sim.due().unwrap();
+        for exit in [due - LATE, due, due + LATE] {
+            guest.sim.now = exit;
+            guest.vcpu0_exit(false);
         }
     });
-    assert!(hold < LONGEST_HOLD, "{hold:?}");
+    assert!(hold < TWO_TICKS, "{hold:?}");
 }
 
 #[test]
 fn a_key_down_sent_by_another_vcpu_after_a_stall_is_released_on_time() {
-    let mut guest = IdleGuest::new();
-    guest.tap();
-    // Nothing reads the keyboard for a while, so the retries slow down.
-    guest.sleep(Duration::from_millis(150));
-    // A secondary vCPU's doorbell sends the key-down; vCPU0 stays asleep.
-    guest.poll_keyboard();
-    assert_eq!(guest.sent(), 1);
-    let down = Instant::now();
-    guest.poll_keyboard();
-    guest.sleep_until_sent(2);
-    let hold = down.elapsed();
-    println!("hold after a stall {hold:?}");
-    assert!(hold < LONGEST_HOLD, "{hold:?}");
+    let mut longest = Duration::ZERO;
+    for offset in 0..64 {
+        let mut guest = IdleGuest::new();
+        guest.tap();
+        // Nothing reads the keyboard for a while, so the retries slow down.
+        guest.sleep(Duration::from_millis(150 + offset));
+        // A secondary vCPU's doorbell sends the key-down; vCPU0 stays asleep.
+        guest.poll_keyboard();
+        assert_eq!(guest.sent(), 1);
+        let down = guest.sim.now;
+        guest.poll_keyboard();
+        guest.sleep_until_sent(2);
+        longest = longest.max(guest.sim.now - down);
+    }
+    assert!(longest < STALLED_RETRY + Duration::from_millis(1), "{longest:?}");
 }
 
+/// The one test that waits for the real timer. It only says that wakes come,
+/// and not early; how late they are depends on the test host.
 #[test]
-fn a_wake_consumed_elsewhere_leaves_the_next_one_working() {
+fn the_real_timer_wakes_vcpu0_again_and_again() {
     let (exit, exits) = mpsc::channel();
     let mut wake = InputControlWake::new();
     wake.start_followups(move || {
         let _ = exit.send(());
     });
-    let woken = || exits.recv_timeout(Duration::from_secs(2)).is_ok();
+    let woken = || exits.recv_timeout(Duration::from_secs(60)).is_ok();
     assert!(woken(), "a resumed VM can start with a key-up queued");
     // The watchdog stops that boot; the next one shares this timer.
     assert!(!wake.canceled(EXIT_CANCELED, &AtomicBool::new(true)));
-    wake.schedule_followup(Some((0, 0, 2)));
-    assert!(woken(), "after a watchdog stop");
+    wake.wake_by(Instant::now() + Duration::from_secs(600));
+    let soon = Instant::now() + POLL_INTERVAL;
+    wake.wake_by(soon);
+    assert!(woken(), "a sooner deadline replaces a later one");
+    assert!(Instant::now() >= soon);
     // An append was already flagged when the timer came due.
     assert!(wake.fired.load(Ordering::SeqCst));
-    wake.schedule_followup(Some((0, 0, 1)));
+    wake.schedule_followup(Some((0, 0, 1)), Instant::now());
     assert!(woken(), "with an earlier wake not yet consumed");
 }

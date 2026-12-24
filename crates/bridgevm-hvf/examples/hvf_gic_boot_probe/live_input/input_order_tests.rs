@@ -218,3 +218,17 @@ fn a_resize_or_the_power_button_does_not_wait_for_reports() {
     assert!(desktop.input.pending.is_empty());
     assert!(desktop.platform.pending_keyboard_reports() > 30);
 }
+
+#[test]
+fn a_key_waits_for_a_gesture_longer_than_the_unread_limit() {
+    let mut desktop = Desktop::new(true, true);
+    // 24 reports, 30 ms apart: each one shows that the guest is reading.
+    desktop
+        .platform
+        .set_xhci_pointer_report_interval(Duration::from_millis(30));
+    let clicks = format!("POINTER {}", ["click:1x2"; 12].join(","));
+    desktop.run(&[&clicks, "KEY enter"], SECOND * 2);
+    let mut expected = [Pointer(1), Pointer(0)].repeat(12);
+    expected.extend([Key(0, 0x28), KEYS_UP]);
+    assert_eq!(desktop.order(), expected);
+}

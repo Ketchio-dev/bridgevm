@@ -9,7 +9,7 @@ use std::io::{Error, ErrorKind, Result};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// vCPU0 asks and one thread waits, on the same deadline. A request either
 /// finds a wake still to come, whose tick asks again, or sets a new one.
@@ -25,10 +25,14 @@ impl FollowupTimer {
         if queue < 0 {
             return Err(Error::last_os_error());
         }
-        Ok(Self {
-            queue: unsafe { OwnedFd::from_raw_fd(queue) },
+        Ok(Self::on(unsafe { OwnedFd::from_raw_fd(queue) }))
+    }
+
+    fn on(queue: OwnedFd) -> Self {
+        Self {
+            queue,
             due: Mutex::new(None),
-        })
+        }
     }
 
     /// Wake by `deadline`; an earlier one already set stands.
@@ -67,5 +71,62 @@ impl FollowupTimer {
             assert_eq!(error.kind(), ErrorKind::Interrupted, "follow-up timer: {error}");
         }
         *self.due.lock().expect("follow-up deadline") = None;
+    }
+}
+
+/// Give the calling thread realtime scheduling, which needs no privilege. On a
+/// loaded Mac this thread was up to 56 ms late to run after its timer fired,
+/// 51 ms with user-interactive QoS. It only flags a wake and asks for the exit.
+pub(super) fn run_on_time() {
+    let ticks = crate::frame_workgroup::MachTicks::new();
+    let mut policy = libc::thread_time_constraint_policy_data_t {
+        period: 0,
+        computation: ticks.of(Duration::from_micros(500)) as u32,
+        constraint: ticks.of(Duration::from_millis(1)) as u32,
+        preemptible: 1,
+    };
+    // SAFETY: changes only the calling thread; `policy` has the size given.
+    let status = unsafe {
+        libc::thread_policy_set(
+            libc::pthread_mach_thread_np(libc::pthread_self()),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
+            std::ptr::from_mut(&mut policy).cast(),
+            libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT,
+        )
+    };
+    if status != 0 {
+        eprintln!("input follow-up wakes: realtime scheduling refused: {status}");
+    }
+}
+
+#[cfg(test)]
+impl FollowupTimer {
+    /// The wake asked for, as if it had just come.
+    pub(super) fn take_due(&self) -> Option<Instant> {
+        self.due.lock().unwrap().take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_earliest_deadline_stands() {
+        let timer = FollowupTimer::new().unwrap();
+        let soon = Instant::now() + Duration::from_secs(600);
+        timer.wake_by(soon + Duration::from_secs(60));
+        timer.wake_by(soon);
+        timer.wake_by(soon + Duration::from_micros(1));
+        assert_eq!(timer.take_due(), Some(soon));
+        assert_eq!(timer.take_due(), None);
+    }
+
+    #[test]
+    fn a_deadline_that_could_not_be_set_is_not_promised() {
+        // Not a kqueue, so every request fails.
+        let timer = FollowupTimer::on(std::fs::File::open("/dev/null").unwrap().into());
+        timer.wake_by(Instant::now());
+        assert_eq!(timer.take_due(), None, "a later request must try again");
     }
 }
