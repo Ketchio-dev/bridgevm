@@ -1,6 +1,6 @@
 use super::*;
 
-use diagnostics::HdaDiagnostics;
+use diagnostics::PollCounts;
 use std::sync::Arc;
 
 use std::{
@@ -233,10 +233,7 @@ pub struct HdaController {
     /// Interrupt sources (INTSTS bits) asserted at the last MSI latch.
     pub(crate) interrupt_asserted: u32,
     pub(crate) interrupt_pending: bool,
-    /// The latched message was raised by playback or the controller, not
-    /// capture alone: `hda poll:` msis_sent keeps counting only those.
-    pub(crate) interrupt_pending_beyond_capture: bool,
-    pub(crate) diagnostics: HdaDiagnostics,
+    pub(crate) polls: PollCounts,
     pub(crate) stream_activity: Arc<HdaStreamActivity>,
 }
 
@@ -359,8 +356,7 @@ impl HdaController {
             pcm_sink_overridden: false,
             interrupt_asserted: 0,
             interrupt_pending: false,
-            interrupt_pending_beyond_capture: false,
-            diagnostics: HdaDiagnostics::default(),
+            polls: PollCounts::default(),
             stream_activity: Arc::default(),
         }
     }
@@ -444,15 +440,14 @@ impl HdaController {
         };
         if rising != 0 {
             self.interrupt_pending = true;
-            self.interrupt_pending_beyond_capture |= rising & !INTCTL_CAPTURE_STREAM != 0;
         }
         self.interrupt_asserted = sources;
 
         if enabled && self.interrupt_pending {
             self.interrupt_pending = false;
-            let counted = std::mem::take(&mut self.interrupt_pending_beyond_capture);
-            self.diagnostics
-                .note_msi(counted && self.stream.ctl & SDCTL_RUN != 0);
+            if self.stream.ctl & SDCTL_RUN != 0 {
+                self.polls.note_msi();
+            }
             out.push(MsixMessage {
                 vector: MSI_CONTROLLER_VECTOR,
                 address,
@@ -464,10 +459,6 @@ impl HdaController {
     pub fn mmio_read(&self, offset: u64, size: u8) -> u64 {
         if size == 0 || size > 8 {
             return 0;
-        }
-        let running = self.stream.ctl & SDCTL_RUN != 0;
-        if let Some(internal) = self.layout_offset(offset) {
-            self.diagnostics.note_register_read(internal, size, running);
         }
         let mut value = 0;
         for byte in 0..size {
@@ -633,6 +624,11 @@ impl HdaController {
         }
     }
 
+    /// The `hda poll:` record so far.
+    pub fn poll_record(&self) -> String {
+        self.polls.record()
+    }
+
     /// Advance playback and capture DMA by elapsed host time. `None` is the
     /// deterministic unit-test mode and advances one 10 ms quantum.
     pub fn poll(&mut self, mem: &mut dyn GuestMemoryMut, now: Option<Instant>) {
@@ -645,12 +641,17 @@ impl HdaController {
             self.last_poll = now;
             return;
         }
-        self.note_diagnostic_poll(now, mem);
         let elapsed = match now {
-            Some(now) => match capture_dma::elapsed_since(&mut self.last_poll, now) {
-                Some(elapsed) => elapsed,
-                None => return,
-            },
+            Some(now) => {
+                let gap = self
+                    .last_poll
+                    .map(|last| now.saturating_duration_since(last));
+                self.polls.note_poll(gap);
+                match capture_dma::elapsed_since(&mut self.last_poll, now) {
+                    Some(elapsed) => elapsed,
+                    None => return,
+                }
+            }
             None => TEST_POLL_QUANTUM,
         };
         self.poll_for_duration(mem, elapsed);
