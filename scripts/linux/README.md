@@ -57,3 +57,18 @@ build the probe with `--features venus` and sign it again. Pass
 renderer in Linux: the probe can fall back to 2D. The separate
 [Fedora smoke test](fedora-smoke.sh) uses a fresh Fedora cloud base and a
 NoCloud seed to verify guest rendering and devices without an interactive login.
+
+To check that a Wayland **application** actually receives input, add
+`--app-input` after `--desktop --devices` in the smoke test:
+
+```sh
+scripts/linux/fedora-smoke.sh --desktop --devices --app-input "$FEDORA_RAW" "$PROBE" "$SCRATCH"
+```
+
+Use a trusted, unbooted Fedora 45 Cloud Base Generic ARM64 raw image. This
+separate two-boot check needs network access to install packages on a disposable
+clone. Optionally append the pinned Venus prefix. Look for `GTK input 3/3` and
+`Fedora devices host OK` in `devices.log`. A focused GTK window changes color
+after the Right arrow and again after a primary click. The host checks both
+repaints before requesting a resize. Without this flag, the USB check verifies
+Linux input events, not application handling.
