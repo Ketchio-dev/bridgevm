@@ -83,6 +83,111 @@ fn check_recovery(deferred: bool, asynchronous: bool) {
     assert_eq!(dev.gpu.queue_scanout_deadline(), None);
 }
 
+// The EDID offers 1024x768 even when the active display is 1280x800.
+// Binding that source view doesn't resize the display or the host texture.
+fn check_smaller_cpu_view(deferred: bool, asynchronous: bool) {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    dev.set_3d_scanout_deferred(deferred);
+    dev.set_3d_scanout_async_present(asynchronous);
+    backend.lock().unwrap().async_present = asynchronous;
+    let path =
+        trace_test_path(&format!("smaller-view-{deferred}-{asynchronous}")).with_extension("fb");
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    let set = set_scanout_req(31, 1024, 768);
+    let reply = submit_control(&mut dev, &mut mem, &set, 24);
+    assert_eq!(read_le_u32(&reply, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    assert_eq!(dev.display_resolution(), (1280, 800));
+    assert!(dev.gpu.three_d.local_3d_backing(31).is_none());
+    let area = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let right = area(1024, 0, 256, 768);
+    let below = area(0, 768, 1024, 32);
+    let mut pixels = vec![0x55; scanout_len(1280, 800)];
+    let corner = (767 * 1280 + 1023) * 4;
+    pixels[corner..corner + 4].fill(0x77);
+    backend.lock().unwrap().scanout_images.insert(31, pixels);
+    flush(&mut dev, &mut mem, area(0, 0, 1280, 800));
+    drain(&mut dev);
+    let file = std::fs::read(&path).unwrap();
+    let frame = dev.scanout().unwrap();
+    assert_eq!((frame.width, frame.height, frame.stride), (1280, 800, 5120));
+    assert_eq!(&file[64..], frame.bytes);
+    assert_eq!(&frame.bytes[corner..corner + 4], &[0x77; 4]);
+    assert_eq!(&file[64 + 4096..64 + 4100], &[0; 4], "right of view");
+    let bottom = 768 * 5120;
+    assert_eq!(&frame.bytes[bottom..bottom + 4], &[0; 4], "below view");
+
+    // Two unrelated flushes must not union into a visible rectangle.
+    flush(&mut dev, &mut mem, area(0, 0, 0, 768));
+    flush(&mut dev, &mut mem, right);
+    flush(&mut dev, &mut mem, below);
+    drain(&mut dev);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), file);
+
+    // Recovery must wait for visible damage, then restore only this view.
+    {
+        let mut host = backend.lock().unwrap();
+        host.scanout_images.get_mut(&31).unwrap()[..4].fill(0xa0);
+        host.fail_next_scanout_read = true;
+    }
+    flush(&mut dev, &mut mem, area(0, 0, 1, 1));
+    drain(&mut dev);
+    flush(&mut dev, &mut mem, right);
+    flush(&mut dev, &mut mem, below);
+    drain(&mut dev);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
+    assert_eq!(std::fs::read(&path).unwrap(), file);
+    flush(&mut dev, &mut mem, area(1023, 767, 2, 2));
+    drain(&mut dev);
+    let recovered = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(&recovered[64..68], &[0xa0; 4]);
+    assert_eq!(&recovered[68..], &file[68..]);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 3);
+}
+
+#[test]
+fn smaller_cpu_view_inline() {
+    check_smaller_cpu_view(false, false);
+}
+
+#[test]
+fn smaller_cpu_view_deferred() {
+    check_smaller_cpu_view(true, false);
+}
+
+#[test]
+fn smaller_cpu_view_async() {
+    check_smaller_cpu_view(true, true);
+}
+
+#[test]
+fn smaller_cpu_view_clips_old_pending_damage_before_union() {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    dev.set_3d_scanout_async_present(true);
+    backend.lock().unwrap().async_present = true;
+    let pixel = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    // This pending pixel falls outside the next view of the same resource.
+    flush(&mut dev, &mut mem, Rect { x: 1024, ..pixel });
+    let set = set_scanout_req(31, 1024, 768);
+    let reply = submit_control(&mut dev, &mut mem, &set, 24);
+    assert_eq!(read_le_u32(&reply, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    flush(&mut dev, &mut mem, pixel);
+    drain(&mut dev);
+    let frame = dev.scanout().unwrap();
+    assert_eq!(&frame.bytes[..8], &[0, 1, 2, 3, 0, 0, 0, 0]);
+}
+
 #[test]
 fn failed_inline_readback_recovers_on_next_flush() {
     check_recovery(false, false);

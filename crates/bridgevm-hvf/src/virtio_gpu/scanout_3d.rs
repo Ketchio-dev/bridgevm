@@ -65,14 +65,30 @@ impl VirtioGpu {
         }
     }
 
+    // The active display and host texture can both exceed SET_SCANOUT.
+    // Only zero-origin CPU views match the native transfer's coordinates.
+    fn visible_cpu_damage(&self, rect: Rect) -> Option<Rect> {
+        let Some(view) = self.last_set_scanout_rect else {
+            return Some(rect);
+        };
+        if self.scanout_iosurface || view.x != 0 || view.y != 0 {
+            return Some(rect);
+        }
+        let visible = clip_to_frame(
+            rect,
+            view.width.min(self.width),
+            view.height.min(self.height),
+        );
+        (visible.width != 0).then_some(visible)
+    }
+
     pub(super) fn readback_damage(&self, rect: Rect) -> Option<Rect> {
-        // The renderer already reads the frame. Use the whole view once on
-        // recovery, but don't turn empty or unrelated damage into a repaint.
+        // Recheck the binding at dispatch. Only visible damage may trigger
+        // a full-view repaint after a failed read or skipped flip.
+        let visible = self.visible_cpu_damage(rect)?;
         match self.last_set_scanout_rect {
-            Some(view) if self.skipped_3d_frame && !self.scanout_iosurface => {
-                (clip_to_frame(rect, view.width, view.height).width != 0).then_some(view)
-            }
-            _ => Some(rect),
+            Some(view) if self.skipped_3d_frame && !self.scanout_iosurface => Some(view),
+            _ => Some(visible),
         }
     }
 
@@ -88,10 +104,16 @@ impl VirtioGpu {
     }
 
     pub(crate) fn defer_3d_scanout(&mut self, resource_id: u32, rect: Rect) {
+        // Clip before union: two off-view flushes can bound a visible region.
+        let Some(rect) = self.visible_cpu_damage(rect) else {
+            return;
+        };
         self.deferred_scanout_flush_count = self.deferred_scanout_flush_count.saturating_add(1);
         let pending = match self.pending_3d_scanout.take() {
             Some((pending_id, pending_rect)) if pending_id == resource_id => {
-                (resource_id, union_rect(pending_rect, rect))
+                // A same-resource rebind may have shrunk the view.
+                let pending = self.visible_cpu_damage(pending_rect);
+                (resource_id, pending.map_or(rect, |r| union_rect(r, rect)))
             }
             // A different resource means the scanout switched; the stale
             // pending frame is superseded, not unioned.
