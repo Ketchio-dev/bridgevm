@@ -435,6 +435,104 @@ class GuestJSONTests(unittest.TestCase):
         self.assertEqual(value.pop("exitCode"), status)
         return value
 
+    def test_caret_requires_negotiated_support_and_exactly_one_bounded_answer(self):
+        core = "BVINPUT_CAPS caps 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
+        marker = "BVINPUT_TEXT caps CARET"
+        with patch.object(vmctl, "Guest") as guest:
+            run = guest.return_value.run
+            for caps in (core, marker + "\n" + core, core + "\nBVINPUT_TEXT other CARET", marker):
+                with self.subTest(caps=caps), patch.object(vmctl.uuid, "uuid4", return_value="caps"):
+                    run.reset_mock()
+                    run.return_value = 0, caps
+                    self.assertEqual(set(self.result(["caret", "work"], 1)), {"error"})
+                    run.assert_called_once_with("INPUTCAPS caps")
+            for answer in ("BVCARET 0 1 0 0", "BVCARET 1 2 -1 4", "BVCARET 16385 0 1 1", "BVCARET ١ 2 3 4",
+                           "BVCARET 1  2 3 4", "BVCARET 000001 2 3 4", "BVCARET none\nBVCARET none", "private"):
+                with self.subTest(answer=answer), patch.object(vmctl.uuid, "uuid4", side_effect=["caps", "query"]):
+                    run.reset_mock()
+                    run.side_effect = [(0, core + "\n" + marker), (0, answer)]
+                    result = self.result(["caret", "work"], 1)
+                    self.assertEqual(set(result), {"error"})
+                    self.assertNotIn(answer, result["error"])
+                    self.assertEqual(run.call_count, 2)
+                    run.assert_called_with("CARET query")
+
+    def test_caret_does_not_expose_native_errors_or_retry_in_plain_mode(self):
+        failure = SimpleNamespace(returncode=1, stderr="", stdout="private")
+        with patch.object(vmctl.subprocess, "run", return_value=failure) as run, \
+                patch("sys.stdout", new=io.StringIO()) as out, patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertEqual(vmctl.main(["caret", "work"]), 1)
+            run.assert_called_once()
+            self.assertEqual(out.getvalue(), "")
+            self.assertNotIn("private", err.getvalue())
+        for status in (WaitGuestTests().status(), WaitGuestTests().status(guestServiceStarted=False),
+                       WaitGuestTests().status(guestServiceStarted=True, paused=True)):
+            with patch.object(vmctl.subprocess, "run", return_value=status) as run:
+                self.assertEqual(set(self.result(["caret", "work"], 1)), {"error"})
+                run.assert_called_once()
+
+    def test_caret_rejects_restarts_replacement_and_duplicate_frames_through_final_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            log, ctl = bundle / "logs/hvf/run.log", bundle / "metadata/hvf.ctl"
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+
+            def current(*, after_reply=False):
+                phase = len(ctl.read_text().splitlines())
+                if not after_reply and phase == 1 and change == "gap restart":
+                    with log.open("a") as out:
+                        out.write("PSCI SYSTEM_RESET: reboot 1/2\n")
+                if after_reply:
+                    if change == ("caps split" if phase == 1 else "answer split"):
+                        with log.open("a") as out:
+                            out.write("READY guest\r\n")
+                    if phase == 2:
+                        if change == "run":
+                            return "app", "new", os.getpid()
+                        if change == "log":
+                            log.rename(bundle / "previous")
+                            log.touch()
+                        if change == "truncated":
+                            log.write_bytes(b"")
+                return "app", "run", os.getpid()
+
+            def reply(_):
+                command = ctl.read_text().splitlines()[-1]
+                verb, request = command.split()
+                caps = verb == "INPUTCAPS"
+                body = (f"BVINPUT_CAPS {request} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\r\n"
+                        f"| BVINPUT_TEXT {request} CARET" if caps else "BVCARET 16384 0 0 1")
+                status = 255 if not caps and change == "failed" else 0
+                frame = f"BVAGENT CMD {command} exit={status}\r\n| {body}\r\nBVAGENT END {command}\r\n"
+                with log.open("a") as out:
+                    if change == "initial split" and caps:
+                        out.write("start t=1\n")
+                    out.write("BVAGENT CMD CARET old exit=0\n| BVCARET none\nBVAGENT END CARET old\n")
+                    out.write(frame)
+                    if change == ("caps split" if caps else "answer split"):
+                        out.write("BVAGENT re-")
+                    if change == ("duplicate caps" if caps else "duplicate answer"):
+                        out.write("x" * 65536 + "\n" + frame)
+                    if not caps and change == "unfinished":
+                        out.write("PSCI SYSTEM_RESET: reboot 1/")
+
+            before_query = ("initial split", "caps split", "duplicate caps", "gap restart")
+            for change in (*before_query, "success", "answer split", "log", "truncated", "run", "failed",
+                           "duplicate answer", "unfinished"):
+                log.write_text("BVAGENT SERVICE " if change == "initial split" else "")
+                ctl.write_text("")
+                with self.subTest(change=change), patch.object(vmctl, "native", return_value=inventory), \
+                        patch.object(vmctl.Guest, "current", side_effect=current), patch.object(vmctl.time, "sleep", side_effect=reply):
+                    result = self.result(["caret", "work"], int(change != "success"))
+                    if change == "success":
+                        self.assertEqual(result["caret"], dict(x=16384, y=0, width=0, height=1))
+                    else:
+                        self.assertEqual(set(result), {"error"})
+                    verbs = [line.split()[0] for line in ctl.read_text().splitlines()]
+                    self.assertEqual(verbs, ["INPUTCAPS"] if change in before_query else ["INPUTCAPS", "CARET"])
+
     def test_input_capabilities_reports_only_correlated_extensions_without_sending_input(self):
         def answer(command):
             self.assertRegex(command, r"^INPUTCAPS [0-9a-f-]{36}$")

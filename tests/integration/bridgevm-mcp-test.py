@@ -48,7 +48,7 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             records = (await self.call(client, "list"))["records"]
             self.assertEqual([r["id"] for r in records], list(vmctl_fixture.IDS))
             self.assertNotIn("bundlePath", records[0])
-            for command in ("start", "screenshot", "exec", "snapshot_create", "text"):
+            for command in ("start", "screenshot", "exec", "snapshot_create", "text", "caret"):
                 await self.call(client, command, vm=self.vm, error=True)
             await self.call(client, "status", vm="--help", error=True)
             await self.call(client, "inspect", vm=self.vm, library="/tmp", error=True)
@@ -163,6 +163,39 @@ print(json.dumps(report))
             self.assertFalse(result["inputCapabilities"]["flags"]["keyHold"])
             self.assertNotIn("private", json.dumps(result))
             self.assertEqual([c.split()[0] for c in self.fixture.commands], ["INPUTCAPS", "INPUTCAPS"])
+
+    async def test_caret_is_separate_from_input_info_screen_and_input(self):
+        async with self.client("--vm", self.vm, "--allow", "input-info", "--allow", "screen", "--allow", "input") as client:
+            await self.call(client, "caret", vm=self.vm, error=True)
+        async with self.client("--vm", self.vm, "--allow", "caret") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_caret"].annotations.read_only_hint)
+            for command in ("input_capabilities", "key", "text", "pointer", "pointer_pixel", "screenshot", "exec"):
+                self.assertNotIn("bridgevm_" + command, tools)
+            await self.call(client, "caret", vm="other-vm", error=True)
+            await self.call(client, "caret", vm=self.vm, x=10, error=True)
+            self.assertEqual(self.fixture.calls, [])
+
+            def reply(command):
+                verb, request = command.split()
+                if verb == "INPUTCAPS":
+                    return command, (f"BVINPUT_CAPS {request} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
+                                     f"| BVINPUT_TEXT {request} CARET\n| private")
+                return command, answer
+
+            with patch.object(vmctl_fixture, "reply", reply):
+                answer = "BVCARET 32 87 0 14"
+                result = await self.call(client, "caret", vm=self.vm)
+                self.assertEqual(result["caret"], dict(x=32, y=87, width=0, height=14))
+                self.assertNotIn("private", str(result))
+                answer = "BVCARET none"
+                self.assertIsNone((await self.call(client, "caret", vm=self.vm))["caret"])
+                answer = "BVCARET none\n| BVCARET private"
+                refused = await self.call(client, "caret", vm=self.vm, error=True)
+                self.assertNotIn("private", str(refused))
+                self.assertNotIn("caret", refused)
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["INPUTCAPS", "CARET"] * 3)
+            self.assertEqual(len({c.split()[1] for c in self.fixture.commands}), 6)
 
     async def test_guest_desktop_permissions_and_launch_receipt(self):
         async with self.client("--vm", self.vm, "--allow", "apps") as client:
@@ -397,13 +430,14 @@ print(json.dumps(report))
         self.fixture.window = "123 456 1 0 1 1"
         root = self.fixture.bridgevm.parent
         target = dict(hwnd="123", pid=456)
-        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows") as client:
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "caret") as client:
             pending = asyncio.create_task(self.call(client, "screenshot", vm=self.vm, window=target))
             try:
                 async with asyncio.timeout(5):
                     while not (root / "held").exists():
                         await asyncio.sleep(.02)
                 await self.call(client, "windows", vm=self.vm, error=True)
+                await self.call(client, "caret", vm=self.vm, error=True)
                 await self.call(client, "screenshot", vm=self.vm, window=target, error=True)
                 await self.call(client, "status", vm=self.vm)
                 self.assertEqual(self.fixture.commands, [])

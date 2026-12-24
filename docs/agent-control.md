@@ -97,9 +97,16 @@ PowerShell, keyboard input or shutdown.
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
 | `focus` + `windows` | `bridgevm_focus_window` (`hwnd`: decimal string, `pid`: integer). Bring a listed Windows app window forward or restore it if minimized. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
+| `caret` | `bridgevm_caret` (`vm` only). Query the Windows user desktop’s text caret without reading text or taking a screenshot. Returns `caret` with `x`, `y`, `width`, `height` in physical virtual-desktop pixels, or `null` if none was reported. |
 | `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `doubleclick`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
+
+`--allow caret` is independent of `input-info`, `screen` and `input`. It grants
+no screenshot or click permission, and none of those groups grants a caret query.
+The [caret query](vmctl.md#guest-commands-and-input) requires Guest Tools to
+advertise support. A position can be stale; neither a rectangle nor `null`
+proves focus, identifies a secure desktop or tells you where it is safe to type.
 
 With `apps`, `launch` and `windows`, call `bridgevm_apps`, pass an exact returned ID to
 `bridgevm_launch_app` (for example `{"vm":"dev-vm","appId":"Fixture.Editor"}` if listed),
@@ -238,7 +245,7 @@ and replies may remain in guest or host logs. Keep client confirmations enabled.
 An error, cancellation or lost reply does not undo guest work. Check status or the
 app's snapshot list before trying again; never automatically replay a write.
 `requested: true` is acceptance, not completion. Status and other host observations
-can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows` and `bridgevm_input_capabilities`
+can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows`, `bridgevm_caret` and `bridgevm_input_capabilities`
 use the guest command channel and are refused while it is busy. For long operations, allow up to 225 seconds
 for shutdown or 30 minutes for a snapshot, plus cleanup. For installation, disk
 import or restoring the newest snapshot, use the native CLI or app directly.

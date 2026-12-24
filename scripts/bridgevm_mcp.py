@@ -60,6 +60,7 @@ GROUPS = {
     "focus": {},  # Only useful alongside the window inventory.
     "windows": {"windows": "List guest windows in front-to-back order. Titles may include sensitive or misleading text."},
     "input-info": {"input-capabilities": "Query Guest Tools input support without inserting input. Reported features are not proof of delivery or focus."},
+    "caret": {"caret": "Query the Windows user desktop's text caret in physical pixels, or null if none reported. Not a focus or secure desktop check."},
     "input": {
         "key": ("Tap a lowercase named key (enter, left, f5) or shortcut (ctrl+a, ctrl+7, win+r). "
                 "For literal digits, letters or punctuation use bridgevm_text (text=\"7\", not key=\"7\"). "
@@ -74,7 +75,7 @@ GROUPS = {
     },
     "exec": {"exec": "Run short PowerShell in Windows as the Guest Tools user (up to 2991 UTF-16 units). Commands and replies can be logged; never send secrets."},
 }
-GUEST = {"wait-guest", "exec", "key", "text", "pointer", "resize", "screenshot", "apps", "launch-app", "windows", "focus-window", "input-capabilities"}
+GUEST = {"wait-guest", "exec", "key", "text", "pointer", "resize", "screenshot", "apps", "launch-app", "windows", "focus-window", "input-capabilities", "caret"}
 
 
 def tools(options):
@@ -132,7 +133,7 @@ def tools(options):
                                     "properties": {"hwnd": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
                                                    "pid": {"type": "integer", "minimum": 1, "maximum": 4294967295}},
                                     "required": ["hwnd", "pid"], "additionalProperties": False}
-        readonly = command in READ or command in ("screenshot", "apps", "windows", "input-capabilities")
+        readonly = command in READ or command in ("screenshot", "apps", "windows", "input-capabilities", "caret")
         name = "bridgevm_" + command.replace("-", "_")
         result[name] = types.Tool(name=name, description=description,
             inputSchema={"type": "object", "properties": fields, "required": required, "additionalProperties": False},
