@@ -35,6 +35,9 @@ const MAX_REPLY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_WAITING: usize = 16;
 
+/// The agent has answered in this run: a held power button press need not wait longer.
+pub static LINUX_ANSWERED: AtomicBool = AtomicBool::new(false);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
     SetTime,
@@ -164,6 +167,7 @@ impl QemuGuestAgent {
                 self.syncing = None;
                 if !std::mem::replace(&mut self.ready, true) {
                     println!("BVQGA ready");
+                    LINUX_ANSWERED.store(true, Ordering::Relaxed);
                 }
                 // Replies keep the order of the requests: this one's is lost.
                 if let Some((Call::Job, _)) = self.in_flight.take() {

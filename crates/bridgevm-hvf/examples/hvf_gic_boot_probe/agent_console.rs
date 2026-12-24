@@ -130,7 +130,7 @@ use print_jobs::*;
 use protocol::*;
 pub use desktop_scale::{request_desktop_scale, DESKTOP_SCALES};
 pub use desktop_switch::request_desktop_mode;
-pub use qemu_guest_agent::QemuGuestAgent;
+pub use qemu_guest_agent::{QemuGuestAgent, LINUX_ANSWERED};
 pub use service_thread::ServiceThread;
 pub use service_wake::ServiceWake;
 use share::*;
