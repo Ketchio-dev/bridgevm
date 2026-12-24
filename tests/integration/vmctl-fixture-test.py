@@ -8,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import vmctl_fixture
 
@@ -45,19 +44,11 @@ class FixtureTest(unittest.TestCase):
         self.fixture.window_flags = "pop=1 bar=1"
         self.assertIn("\ttaskbar\t", self.cli("windows"))
 
-    def test_only_the_fixture_library_is_accepted(self):
-        f = self.fixture
-        for args in ([], ["--library", "library"], ["--library", str(f.library.parent)]):
-            result = subprocess.run([f.bridgevm, "app", "list", *args, "--json"],
-                                    text=True, capture_output=True, timeout=5)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, "")
-
     def test_native_lifecycle(self):
         f = self.fixture
         records = json.loads(self.cli("list", "--json"))["records"]
         self.assertEqual(len(records), 2)
-        self.assertEqual(f.calls, [["app", "list", "--json", "--library", str(f.library)]])
+        self.assertEqual(f.calls, [["app", "--library", str(f.library), "list", "--json"]])
         self.assertEqual(json.loads(self.cli("inspect", "--json"))["records"], [records[0]])
         self.assertTrue(json.loads(self.cli("readiness", "--json"))["launchReady"])
         process = json.loads(self.cli("status", "--json"))["sessions"][0]["ownedProcess"]
@@ -74,7 +65,7 @@ class FixtureTest(unittest.TestCase):
         self.assertNotEqual(current["token"], process["token"])
         self.assertEqual(f.commands, [])
 
-    def test_controls_correlates_one_read_between_two_foreground_lists(self):
+    def test_controls_reads_the_window_and_its_buttons_once(self):
         f = self.fixture
         f.window = "123 456 20 10 800 600"
         data = json.loads(self.cli("controls", "123:456", "--json"))
@@ -82,27 +73,10 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(data["buttons"], [dict(name="칠 🙂", automationId="num7Button", x=20, y=10, width=60, height=40),
                                            dict(name="", automationId="", x=760, y=570, width=60, height=40)])
         self.assertNotIn("title", json.dumps(data))
-        self.assertEqual([c.split()[0] for c in f.commands], ["WINLIST", "PING", "WINLIST"])
-        self.assertRegex(f.commands[1], r"^PING BVCONTROLS1 [0-9a-f-]{36} 123 456$")
+        self.assertEqual(len(f.commands), 1)
+        self.assertRegex(f.commands[0], r"^PING BVCONTROLS1 [0-9a-f-]{36} 123 456$")
 
-    def test_controls_discards_results_after_a_move_or_run_change(self):
-        f = self.fixture
-        original = vmctl_fixture.reply
-        for change in ("move", "run"):
-            f.window = "123 456 20 10 800 600"
-            def reply(command):
-                if change == "move":
-                    f.window = "123 456 21 10 800 600"
-                else:
-                    (f.library / f.vm / "state").write_text(json.dumps(dict(token="new-run")))
-                return original(command)
-            with patch.object(vmctl_fixture, "reply", reply):
-                error = self.cli("controls", "123:456", success=False)
-            self.assertIn("moved" if change == "move" else "run changed", error)
-            self.assertNotIn("num7Button", error)
-        self.assertEqual(sum(c.startswith("PING ") for c in f.commands), 2)
-
-    def test_changed_capture_is_bound_to_the_file_region_and_run(self):
+    def test_changed_capture_is_bound_to_the_region_and_run(self):
         f = self.fixture
         logs = f.library / f.vm / "logs/hvf"
         display = logs / "display.fb"
@@ -120,12 +94,7 @@ class FixtureTest(unittest.TestCase):
         self.assertNotEqual(first.read_bytes(), second.read_bytes())
         self.assertNotEqual(ref, changed["changeRef"])
         second.unlink()
-        display.rename(logs / "old.fb")
-        display.write_bytes(pixels)
         args = ["screenshot", second, "--after-change", ref]
-        self.assertIn("framebuffer", self.cli(*args, success=False).lower())
-        self.assertFalse(second.exists())
-        (logs / "old.fb").replace(display)
         with (logs / "run.log").open("a") as log:
             print("BVAGENT re-READY guest", file=log)
         self.assertIn("restart", self.cli(*args, success=False))

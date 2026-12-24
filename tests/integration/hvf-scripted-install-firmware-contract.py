@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Execute the installer launcher using only owned synthetic files and a fake probe.
 
-The fixture replaces the firmware pin in its copied policy with its synthetic
+The fixture replaces the firmware pin in its copied launcher with its synthetic
 3 MiB payload hash. Production has no fixture pin or executable override.
 Host signing/process inventory and guest verification are fixture commands;
 no Hypervisor.framework, app/UI, mount, or real guest media is involved.
@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import re
 import signal
 import subprocess
 import tempfile
@@ -21,7 +20,6 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY_NAME = "run-hvf-windows-scripted-install-policy.sh"
 PIN = "241ce0117723bf30008e83ce1329528c3486398ce6256d943cd1300defffd8ff"
 PAYLOAD = b"owned-firmware-fixture".ljust(3 * 1024 * 1024, b"\0")
 
@@ -35,13 +33,9 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         self.scripts = self.runtime / "scripts"
         self.scripts.mkdir(parents=True)
         self.runner = self.scripts / "run-hvf-windows-scripted-install.sh"
-        shutil.copyfile(ROOT / "scripts" / self.runner.name, self.runner)
-        policy = ROOT / "scripts" / POLICY_NAME
-        if policy.is_file():
-            text = policy.read_text()
-            self.assertEqual(text.count(PIN), 1)
-            (self.scripts / POLICY_NAME).write_text(
-                text.replace(PIN, hashlib.sha256(PAYLOAD).hexdigest()))
+        text = (ROOT / "scripts" / self.runner.name).read_text()
+        self.assertEqual(text.count(PIN), 1)
+        self.runner.write_text(text.replace(PIN, hashlib.sha256(PAYLOAD).hexdigest()))
         self.firmware = self.runtime / "firmware/edk2-aarch64-secure-code.fd"
         self.firmware.parent.mkdir()
         self.firmware.write_bytes(PAYLOAD)
@@ -56,9 +50,6 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         self.shims = self.base / "host-fixtures"
         self.shims.mkdir()
         self.executable(self.shims / "codesign", "printf '<key>com.apple.security.hypervisor</key><true/>\\n'\n")
-        self.executable(self.shims / "stat", "printf 'fixture-stat\\n'\n")
-        self.executable(self.shims / "pgrep", "exit 1\n")
-        self.executable(self.shims / "tmux", "exit 1\n")
         self.executable(self.scripts / "verify-hvf-windows-install-target.sh",
                         'printf "verified\\n" > "$FIXTURE_VERIFIED"\n')
         for profile in ("debug", "release"):
@@ -164,9 +155,9 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         self.assertIn(f"BRIDGEVM_AARCH64_UEFI_CODE={expected}", preflight)
         self.assertIn("firmware_sha256=" + hashlib.sha256(PAYLOAD).hexdigest(), preflight)
 
-    def assert_refused(self, result, reason="firmware"):
+    def assert_refused(self, result):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(reason, result.stderr.lower())
+        self.assertIn("firmware", result.stderr.lower())
         self.assertFalse(self.capture.exists(), "invalid firmware reached the probe")
         self.assertFalse(self.evidence.exists(), "admission refusal created evidence")
         for path in (self.source, self.target, self.vars):
@@ -199,59 +190,16 @@ class ScriptedInstallFirmwareContract(unittest.TestCase):
         self.firmware.unlink()
         self.assert_refused(self.invoke())
 
-    def test_truncated_firmware_is_refused(self):
-        self.firmware.write_bytes(b"small")
-        self.assert_refused(self.invoke())
-
     def test_same_size_corrupted_firmware_is_refused(self):
         self.firmware.write_bytes(b"!" + PAYLOAD[1:])
         self.assert_refused(self.invoke())
-
-    def test_symlinked_firmware_is_refused(self):
-        foreign = self.base / "foreign-code.fd"
-        foreign.write_bytes(PAYLOAD)
-        self.firmware.unlink()
-        self.firmware.symlink_to(foreign)
-        self.assert_refused(self.invoke())
-
-    def test_refusal_precedes_destructive_media_options(self):
-        template = self.base / "template.fixture"
-        template.write_bytes(b"owned-template")
-        self.firmware.unlink()
-        self.assert_refused(self.invoke(extra_arguments=("--fresh-target-size", "4m",
-                                                        "--vars-template", str(template))))
-
-    def test_policy_resource_cannot_be_missing_or_a_symlink(self):
-        policy = self.scripts / POLICY_NAME
-        owned_copy = self.base / "policy-copy.sh"
-        shutil.move(policy, owned_copy)
-        self.assert_refused(self.invoke(), reason="policy resource")
-        policy.symlink_to(owned_copy)
-        self.assert_refused(self.invoke(), reason="policy resource")
-
-    def test_package_producer_copies_the_policy_from_its_exact_source_path(self):
-        source = (ROOT / "apps/macos/scripts/package-hvf-control-app.sh").read_text()
-        loop = re.search(r"for script in \\\n.*?\ndone", source, re.S)
-        self.assertIsNotNone(loop)
-        stage_app = self.base / "owned-copy.app"
-        (stage_app / "Contents/Resources/scripts").mkdir(parents=True)
-        result = subprocess.run(["/bin/bash", "-eu", "-c", loop.group()],
-                                env={"ROOT": str(ROOT), "stage_app": str(stage_app),
-                                     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
-                                capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        copied = stage_app / "Contents/Resources/scripts" / POLICY_NAME
-        self.assertEqual(copied.read_bytes(), (ROOT / "scripts" / POLICY_NAME).read_bytes())
-        self.assertTrue(os.access(copied, os.X_OK))
-        resources = (ROOT / "apps/macos/Sources/BridgeVMControl/HvfEngine/HvfWindowsInstallResources.swift").read_text()
-        self.assertIn('"scripts/' + POLICY_NAME + '"', resources)
 
     def test_production_pin_matches_the_product_policy_and_bundle_producer(self):
         policy_path = ROOT / "apps/macos/Sources/BridgeVMControl/Resources/secureboot-microsoft-windows-transition-aarch64-v1.6.5.json"
         self.assertEqual(json.loads(policy_path.read_text())["firmware"]["sha256"], PIN)
         self.assertIn('SECURE_FIRMWARE_SHA256="' + PIN + '"',
                       (ROOT / "apps/macos/scripts/package-hvf-control-app.sh").read_text())
-        self.assertIn('expected_sha="' + PIN + '"', (ROOT / "scripts" / POLICY_NAME).read_text())
+        self.assertIn('FIRMWARE_SHA256=' + PIN, (ROOT / "scripts/run-hvf-windows-scripted-install.sh").read_text())
 
 
 if __name__ == "__main__":

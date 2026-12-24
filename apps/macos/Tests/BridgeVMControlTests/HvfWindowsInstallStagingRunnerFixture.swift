@@ -18,7 +18,7 @@ enum HvfWindowsInstallStagingRunnerFixture {
         return line
     }
 
-    /// Copy the actual launcher/policy; the copied pin authenticates synthetic bytes only.
+    /// Copy the actual launcher; the copied pin authenticates synthetic bytes only.
     static func installRunner(repo: URL, scratch: URL) throws -> URL {
         let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -29,18 +29,15 @@ enum HvfWindowsInstallStagingRunnerFixture {
         for directory in [scripts, probe.deletingLastPathComponent(), firmware.deletingLastPathComponent(), tools] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
-        try FileManager.default.copyItem(
-            at: checkout.appendingPathComponent("scripts/run-hvf-windows-scripted-install.sh"),
-            to: scripts.appendingPathComponent("run-hvf-windows-scripted-install.sh"))
         let payload = Data(repeating: 0x31, count: 3 * 1024 * 1024)
         try payload.write(to: firmware)
         let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
         let pin = "241ce0117723bf30008e83ce1329528c3486398ce6256d943cd1300defffd8ff"
-        let policyName = "run-hvf-windows-scripted-install-policy.sh"
-        let policy = try String(contentsOf: checkout.appendingPathComponent("scripts/" + policyName), encoding: .utf8)
-        XCTAssertEqual(policy.components(separatedBy: pin).count, 2)
-        try policy.replacingOccurrences(of: pin, with: digest)
-            .write(to: scripts.appendingPathComponent(policyName), atomically: false, encoding: .utf8)
+        let name = "run-hvf-windows-scripted-install.sh"
+        let runner = try String(contentsOf: checkout.appendingPathComponent("scripts/" + name), encoding: .utf8)
+        XCTAssertEqual(runner.components(separatedBy: pin).count, 2)
+        try runner.replacingOccurrences(of: pin, with: digest)
+            .write(to: scripts.appendingPathComponent(name), atomically: false, encoding: .utf8)
         try executable(probe, """
             for name in BRIDGEVM_NVME_DISK BRIDGEVM_NVME_DISK2 BRIDGEVM_AARCH64_UEFI_CODE BRIDGEVM_AARCH64_UEFI_VARS BRIDGEVM_RAMFB_DUMP_DIR; do
               printf '%s=%s\\n' "$name" "${!name}"

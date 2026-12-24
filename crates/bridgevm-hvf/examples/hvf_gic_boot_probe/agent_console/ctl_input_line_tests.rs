@@ -59,7 +59,7 @@ fn maximum_text_input_line_is_queued_and_sent_verbatim() {
     let expected = format!("TEXTINPUT {ID} ... len=87431");
     assert_eq!(queued_ctl(&h), [expected.as_str(), "PING"]);
 
-    // Sent raw, not RUN-wrapped: the relay's input classifier accepted it.
+    // Sent raw, never RUN-wrapped: a shell line would log the text.
     let req = h.queue.pop_front().unwrap();
     assert!(h.write_service_req_line(&req, Instant::now()));
     assert!(h.service_line_scratch == format!("{line}\n"));

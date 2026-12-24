@@ -13,9 +13,7 @@ of the write-back line differs. A current-format log still passes.
 from __future__ import annotations
 
 import importlib.util
-import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -195,33 +193,6 @@ class HostMediaReadersContract(unittest.TestCase):
             except lane.AudioTeardownError:
                 return False
         self.assert_binds(reader)
-
-    def runner_gate(self, setup: str, output: str) -> None:
-        def reader(directory: Path) -> bool:
-            script = ('set -euo pipefail; source scripts/run-hvf-windows-installed-boot-runner.sh; EVIDENCE_DIR="$1"; '
-                      f'RUN_STATUS=0; {setup}; cat "$EVIDENCE_DIR/{output}"')
-            text = subprocess.run(["bash", "-c", script, "gate", str(directory)], cwd=ROOT, check=True, timeout=30,
-                                  env={**os.environ, "ROOT": str(ROOT)}, capture_output=True, text=True).stdout
-            self.assertEqual(text.count("nvme_writeback="), 1, text)
-            return "nvme_writeback=true\n" in text
-        self.assert_binds(reader)
-
-    def test_runner_agent_service_gate(self):
-        self.runner_gate('AGENT_SERVICE_CONTROL="$1/app.ctl"; AGENT_SERVICE_COMMAND=whoami; write_agent_service_gate',
-                         "agent-service-gate.txt")
-
-    def test_runner_host_pause_resume_gate(self):
-        observation = r"service_ready=true\nduring_state=T\nlog_stable_while_stopped=true\n" \
-            r"continue_signal_sent=true\npost_resume_command_ok=true\n"
-        self.runner_gate(f"HOST_PAUSE_RESUME_PROOF_MS=200; HOST_PAUSE_RESUME_CONTROL_STATUS=0; "
-                         f"printf '{observation}' > \"$(host_pause_resume_observation_path)\"; "
-                         "write_host_pause_resume_gate", "host-pause-resume-gate.txt")
-
-    def test_runner_uses_the_shell_binding(self):
-        runner = (ROOT / "scripts/run-hvf-windows-installed-boot-runner.sh").read_text(encoding="utf-8")
-        self.assertEqual(runner.count('/bin/bash "$ROOT/scripts/hvf-terminal-report.sh" --require-nvme-write-back '
-                                      '"$EVIDENCE_DIR/run.log" && nvme_writeback="true"'), 2)
-        self.assertNotIn("written back", runner)
 
     def test_snapshot_lifecycle_shutdown(self):
         def reader(directory: Path) -> bool:

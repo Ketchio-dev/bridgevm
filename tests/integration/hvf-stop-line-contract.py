@@ -70,8 +70,7 @@ class HvfStopLineContract(unittest.TestCase):
                      "T17InstallTimeoutDiagnostic.swift"):
             self.assertIn("HvfStopLine.systemOff", swift[name], name)
         self.assertIn("HvfStopLine.systemResetPrefix", swift["T17FirstBootDiagnostic.swift"])
-        for name in ("windows_product_e2e_guest_evidence.py", "hvf_guest_shutdown.py"):
-            self.assertIn("hvf_stop_line", python[name], name)
+        self.assertIn("hvf_stop_line", python["windows_product_e2e_guest_evidence.py"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

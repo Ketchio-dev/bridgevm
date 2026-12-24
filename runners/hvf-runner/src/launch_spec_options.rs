@@ -22,7 +22,7 @@ fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> 
     })
 }
 
-/// scripts/run-hvf-windows-installed-boot-runner.sh's prefix.
+/// scripts/run-hvf-windows-installed-boot.sh's prefix.
 fn dev_prefix() -> Option<PathBuf> {
     let var = |name| {
         std::env::var_os(name)

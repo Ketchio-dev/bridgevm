@@ -135,7 +135,7 @@ class BitLockerGuestContract(unittest.TestCase):
 
     def test_assets_are_packaged_beside_the_other_product_e2e_assets(self) -> None:
         package = (ROOT / "apps/macos/scripts/package-hvf-control-app.sh").read_text(encoding="utf-8")
-        block = package[package.index("for asset in \\\n  bv-ppsspp-title.json"):]
+        block = package[package.index("for asset in \\\n  winpeshl.ini"):]
         names = block[:block.index("\ndo\n")].replace("\\\n", " ").split()
         for name in ("bv-product-e2e-bitlocker-launch.ps1", "bv-product-e2e-bitlocker.ps1", "bv-product-e2e-tpm.cs"):
             self.assertEqual(names.count(name), 1, name)

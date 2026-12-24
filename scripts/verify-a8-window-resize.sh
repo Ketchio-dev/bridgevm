@@ -223,7 +223,7 @@ ENV=(BRIDGEVM_PREBUILT_PROBE="$LANE_PROBE")
 [[ -z "$GUEST_EPOCH" ]] || ENV+=(BRIDGEVM_GUEST_RTC_EPOCH="$GUEST_EPOCH")
 env "${ENV[@]}" scripts/run-hvf-windows-installed-boot.sh \
   --target "$WORK/disk.raw" --vars "$WORK/vars.fd" \
-  --evidence-dir "$EVIDENCE" --release --skip-build --no-guest-disk-harvest \
+  --evidence-dir "$EVIDENCE" --release --skip-build \
   --watchdog-ms $((BOOT_TIMEOUT * 4000)) --ram-mib 6144 --smp-cpus 4 --enable-xhci \
   --virtio-gpu --display-export-fb "$FB" --input-control "$INPUT" \
   --agent-service-control "$CTL" > "$OUT/launcher.out" 2>&1 &

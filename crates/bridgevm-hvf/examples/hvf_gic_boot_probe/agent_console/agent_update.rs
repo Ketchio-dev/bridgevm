@@ -409,7 +409,7 @@ pub(super) fn waits_for_replacement_agent(req: &ServiceReq) -> bool {
     if matches!(verb, "CLIPSET" | "CLIPGET") {
         return true;
     }
-    !super::protocol::is_direct_agent_command(command)
+    !is_raw_verb(verb)
         && verb != "CLIPPASTE"
         && !super::clip_paste::is_legacy_paste(command)
         && !is_shutdown_program(verb)

@@ -4,7 +4,6 @@ extension HvfWindowsInstallPlan {
         "scripts/stage-hvf-windows-guest-payload.sh",
         "scripts/hvf-disk-image-utils.sh",
         "scripts/run-hvf-windows-scripted-install.sh",
-        "scripts/run-hvf-windows-scripted-install-policy.sh",
         "scripts/verify-hvf-windows-install-target.sh",
         "target/release/examples/hvf_gic_boot_probe",
         "scripts/win-assets/winpeshl.ini",

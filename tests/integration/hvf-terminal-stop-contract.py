@@ -27,7 +27,6 @@ LIVE_GATES = ROOT / "scripts/live-gates"
 sys.path.insert(0, str(LIVE_GATES))
 import t17_terminal_report_tail as report_tail  # noqa: E402
 import windows_product_e2e_guest_evidence as guest_evidence  # noqa: E402
-from hvf_guest_shutdown import guest_shutdown_observed  # noqa: E402
 from hvf_stop_line import SYSTEM_OFF  # noqa: E402
 
 BANNER = "=== EDK2 boot probe (with Apple hv_gic) ==="
@@ -125,8 +124,7 @@ class TerminalStopContract(unittest.TestCase):
         for name in ("T17ProductRunner.swift", "A9ImportProductRunner.swift"):
             self.assertIn("HvfStopLine.systemOffObserved(in:", swift[name], name)
             self.assertNotIn("contains(HvfStopLine.systemOff)", swift[name], name)
-        for name in ("windows_product_e2e_guest_evidence.py", "hvf_guest_shutdown.py"):
-            self.assertIn("system_off_offset(", (LIVE_GATES / name).read_text(encoding="utf-8"), name)
+        self.assertIn("system_off_offset(", (LIVE_GATES / "windows_product_e2e_guest_evidence.py").read_text(encoding="utf-8"))
 
     def test_terminal_stop_is_the_final_host_record(self):
         binding = importlib.import_module("hvf_terminal_report")
@@ -138,15 +136,6 @@ class TerminalStopContract(unittest.TestCase):
             self.assertTrue(stop is None or stop[1] != SYSTEM_OFF, name)
             self.assertIsNone(binding.system_off_offset(text.encode()), name)
         self.assertEqual(binding.terminal_stop(report(RECREATE, tail=TEARDOWN).encode())[1], RECREATE)
-
-    def test_guest_shutdown_needs_the_final_report(self):
-        with tempfile.TemporaryDirectory() as temp:
-            log = Path(temp) / "run.log"
-            for name, text in {**GENUINE, **FORGED, "record split by a carriage return": SPLIT}.items():
-                log.write_bytes(text.encode())
-                self.assertEqual(guest_shutdown_observed(0, log), name in GENUINE, name)
-                self.assertFalse(guest_shutdown_observed(1, log), name)
-            self.assertFalse(guest_shutdown_observed(0, Path(temp) / "missing.log"))
 
     def test_t17_guest_evidence_binds_shutdown_to_the_final_report(self):
         self.verify_t17(GENUINE["teardown after the footer"])
