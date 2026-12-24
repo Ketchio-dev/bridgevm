@@ -8,6 +8,11 @@ import XCTest
 /// App Windows against a real session on temporary run.log/agent.ctl/input.ctl files and a fake window factory.
 @MainActor
 final class HvfAppWindowsControllerTests: XCTestCase {
+    override class func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated { HvfDisplayWindowPlacement.experimentalName = "BridgeVM display test \(getpid())" }
+    }
+
     private final class FakeWindow: HvfAppMacWindow {
         var window: HvfAppWindow
         var frame: CGRect
