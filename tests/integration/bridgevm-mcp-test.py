@@ -66,6 +66,7 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("sharedFolderHostPath", saved)
             self.assertNotIn("sharedFolderGuestPath", saved)
             self.assertNotIn("microphoneEnabled", saved)
+            self.assertNotIn("commandKeyMode", saved)  # No saved override.
             self.assertNotIn("configPath", saved)
             inventory = await self.call(client, "snapshot_list", vm=self.vm)
             self.assertEqual(inventory["snapshots"], [{"id": "20261212-120000.snapshot",
@@ -334,6 +335,65 @@ print(json.dumps(report))
             self.assertIn("restarted", result["error"])
             await self.call(client, "pointer_pixel", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
+
+    async def test_command_key_is_a_separate_save_with_an_exact_mode_receipt(self):
+        async with self.client("--vm", self.vm, "--allow", "input", "--allow", "resolution", "--allow", "resources") as client:
+            await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="mac", error=True)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, option, mode, library, root, output = sys.argv
+assert (app, cmd, option, library, output) == ('app', 'set-command-key', '--command-key', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+reply = json.loads(Path(__file__).with_name('reply').read_text())
+print(json.dumps(reply))
+sys.exit(0 if reply['complete'] else 1)
+''')
+        async with self.client("--vm", self.vm, "--allow", "command-key") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            tool = tools["bridgevm_set_command_key"]
+            self.assertTrue(tool.annotations.destructive_hint)
+            self.assertFalse(tool.annotations.read_only_hint)
+            self.assertEqual(tool.input_schema["properties"]["commandKeyMode"]["enum"], ["mac", "windows"])
+            for name in ("key", "text", "pointer", "set_resolution", "start", "stop"):
+                self.assertNotIn("bridgevm_" + name, tools)
+            for bad in (None, True, "Mac", "win", "mac "):
+                await self.call(client, "set_command_key", vm=self.vm, commandKeyMode=bad, error=True)
+            await self.call(client, "set_command_key", vm=self.vm, error=True)
+            await self.call(client, "set_command_key", vm="other-vm", commandKeyMode="mac", error=True)
+            self.assertEqual(self.fixture.calls, [])
+
+            reply = self.fixture.bridgevm.with_name("reply")
+            receipt = dict(schema="bridgevm.app-set-command-key.v1", scope="saved-configuration", vmID=self.vm,
+                           complete=True, changed=True, commandKeyMode="windows", savedDigest="private")
+            for mode, changed in (("windows", True), ("mac", True), ("mac", False)):
+                reply.write_text(json.dumps(dict(receipt, commandKeyMode=mode, changed=changed)))
+                result = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode=mode)
+                self.assertEqual(result["commandKeyMode"], mode)
+                self.assertIs(result["changed"], changed)
+                self.assertNotIn("savedDigest", result)
+            mismatches = (dict(commandKeyMode="mac"), dict(commandKeyMode=None), dict(changed=1),
+                          dict(vmID="other-vm"), dict(schema="bridgevm.app-set-resolution.v1"), dict(scope="live"))
+            for overrides in mismatches:
+                reply.write_text(json.dumps(dict(receipt, **overrides)))
+                failure = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="windows", error=True)
+                self.assertNotIn("commandKeyMode", failure)
+            # Pending app changes can prevent saving even the default. Never infer success from the mode.
+            reply.write_text(json.dumps(dict(receipt, commandKeyMode="mac", complete=False, changed=False,
+                                             unavailableReason="pendingSetting")))
+            refused = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="mac", error=True)
+            self.assertEqual(refused["unavailableReason"], "pendingSetting")
+            self.assertIs(refused["changed"], False)
+            receipt.pop("changed")
+            reply.write_text(json.dumps(dict(receipt, complete=False, unavailableReason="unconfirmed")))
+            uncertain = await self.call(client, "set_command_key", vm=self.vm, commandKeyMode="windows", error=True)
+            self.assertNotIn("changed", uncertain)
+            self.assertIn("bridgevm_settings", uncertain["error"])
+            expected = ["windows", "mac", "mac"] + ["windows"] * len(mismatches) + ["mac", "windows"]
+            self.assertEqual([call[4] for call in self.fixture.calls], expected)
+            self.assertEqual(self.fixture.commands, [])
 
     async def test_startup_resolution_is_separate_from_live_resize_and_checks_the_mode(self):
         async with self.client("--vm", self.vm, "--allow", "input", "--allow", "resources") as client:

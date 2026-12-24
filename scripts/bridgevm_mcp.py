@@ -24,7 +24,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from vmctl import STARTUP_RESOLUTIONS
+from vmctl import COMMAND_KEY_MODES, STARTUP_RESOLUTIONS
 
 
 VMCTL = Path(__file__).with_name("vmctl.py")
@@ -43,8 +43,9 @@ READ = {
 TOGGLES = {"set-network": ("--network", "networkEnabled"),
            "set-durable-disk-writes": ("--durable-disk-writes", "durableDiskWritesEnabled"),
            "set-auto-start": ("--auto-start", "startWithBridgeVM")}
-SAVES = (*TOGGLES, "set-resources", "set-resolution")
+SAVES = (*TOGGLES, "set-resources", "set-resolution", "set-command-key")
 GROUPS = {
+    "command-key": {"set-command-key": "Save how the Mac Command key maps in Windows: mac restores Mac shortcuts; windows uses the Windows key. Shut down Windows and keep BridgeVM open. Does not send input or change bridgevm_key."},
     "resolution": {"set-resolution": "Save a Windows startup mode or clear the override with auto. Shut down Windows and keep BridgeVM open. Window size may take precedence. Not a live resize or firmware reset."},
     "auto-start": {"set-auto-start": "Save whether this VM starts automatically when BridgeVM opens. This can resume a later suspension. Shut down Windows and keep BridgeVM open. Does not start the VM now."},
     "durability": {"set-durable-disk-writes": "Save whether Windows waits for storage on every disk flush next boot. False restores ordered flushes; host power loss can lose about the last second of writes. Shut down Windows and keep BridgeVM open."},
@@ -102,6 +103,7 @@ def tools(options):
                    "ticks": {"type": "integer", "minimum": -128, "maximum": 127, "not": {"const": 0}}},
         "resize": {"width": dimension, "height": dimension},
         **{name: {field: {"type": "boolean"}} for name, (_, field) in TOGGLES.items()},
+        "set-command-key": {"commandKeyMode": {"type": "string", "enum": list(COMMAND_KEY_MODES)}},
         "set-resolution": {"guestResolution": {"type": "string", "enum": list(STARTUP_RESOLUTIONS)}},
         "set-resources": {"cpuCount": {"type": "integer", "minimum": 1, "maximum": 64},
                           "memoryMiB": {"type": "integer", "minimum": 1, "maximum": 65536}},
@@ -211,6 +213,8 @@ def summary(command, report, allowed):
             data[key] = [select(issue, "code scope summary") for issue in report[key]]
         return data
     data = select(report, "vmID scope runtimeState complete started requested operation disposition")
+    if command == "set-command-key":
+        data.update(select(report, "commandKeyMode changed"))
     if command == "set-resolution":
         data.update(select(report, "guestResolution changed"))
     if command == "set-resources":
@@ -293,6 +297,8 @@ async def invoke(options, command, args, frames=None):
             if command in TOGGLES:
                 flag, field = TOGGLES[command]
                 cli.extend([flag, "on" if args[field] else "off"])
+            if command == "set-command-key":
+                cli.extend(["--command-key", args["commandKeyMode"]])
             if command == "set-resolution":
                 cli.extend(["--resolution", args["guestResolution"]])
             if command == "set-resources":
@@ -306,6 +312,7 @@ async def invoke(options, command, args, frames=None):
             if not native_matches(command, vm, report, code == 0):
                 return failure("Inconsistent native reply. Check BridgeVM before retrying.")
             if ((command in TOGGLES and report.get(field) is not args[field]) or
+                    (command == "set-command-key" and report.get("commandKeyMode") != args["commandKeyMode"]) or
                     (command == "set-resolution" and report.get("guestResolution") != args["guestResolution"])):
                 return failure("Unexpected setting reply. Read bridgevm_settings; the request was not repeated.")
             if command == "set-resources" and any(type(report.get(k)) is not int or report[k] != args[k]
