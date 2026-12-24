@@ -21,6 +21,8 @@ SERVER = Path(__file__).with_name("desktop_mcp.py")
 STATUS = "bridgevm_linux_status"
 SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
+RESIZE = "bridgevm_linux_resize"
+SCROLL = "bridgevm_linux_scroll"
 
 
 class Probe:
@@ -168,6 +170,83 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.malformed = None
             await self.call(client, click, error=True, **args)
             self.assertEqual(self.control.read_bytes(), b"POINTER click:24576x16384\n" * 2)
+
+    async def test_resize_requires_both_grants_and_a_single_use_frame(self):
+        modes = ["1280x800", "1440x900", "1600x900", "1920x1080"]
+        async with self.client("resize") as client:
+            self.assertEqual([t.name for t in (await client.list_tools()).tools], [STATUS])
+        async with self.client("screen", "resize") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(set(tools), {STATUS, SCREEN, RESIZE})
+            self.assertEqual(tools[RESIZE].input_schema["properties"]["mode"]["enum"], modes)
+            self.assertTrue(tools[RESIZE].annotations.destructive_hint)
+            self.assertNotIn("frameId", await self.call(client, SCREEN))
+            self.console.allow_resize = True
+            shot = await self.call(client, SCREEN, crop=dict(x=1, y=0, width=1, height=1))
+            args = dict(sessionId=shot["sessionId"], frameId=shot["frameId"], mode=modes[0])
+            for bad in (dict(mode="1280x800@100"), dict(mode="800x600"), dict(mode="1280x800\nRESET"),
+                        dict(mode=[modes[0]]), dict(width=42), dict(frameId="")):
+                await self.call(client, RESIZE, error=True, **dict(args, **bad))
+            self.assertEqual(len(self.requests), 2)
+            await self.call(client, RESIZE, error=True, **dict(args, sessionId="0" * 32))
+            # A new publication at the same source size is harmless for resize, even from a crop.
+            with (self.path.parent / "display.fb").open("r+b") as fb:
+                fb.seek(24)
+                fb.write(struct.pack("<Q", 4))
+            self.assertTrue((await self.call(client, RESIZE, **args))["queued"])
+            self.assertEqual((await self.call(client, RESIZE, error=True, **args))["error"], "stale-frame")
+            for mode in modes[1:]:
+                shot = await self.call(client, SCREEN)
+                args.update(frameId=shot["frameId"], mode=mode)
+                if mode == modes[-1]:
+                    self.malformed = b'{"ok":true,"queued":true}'
+                    self.assertIsNone((await self.call(client, RESIZE, error=True, **args))["queued"])
+                    self.malformed = None
+                else:
+                    self.assertTrue((await self.call(client, RESIZE, **args))["queued"])
+            self.assertEqual(len([r for r in self.requests if r["command"] == "resize"]), 6)
+            self.assertEqual(self.control.read_bytes(), b"RESIZE 1280x800\nRESIZE 1440x900\nRESIZE 1600x900\nRESIZE 1920x1080\n")
+
+    async def test_scroll_is_one_signed_notch_at_the_latest_image_pixel(self):
+        async with self.client("scroll") as client:
+            self.assertEqual([t.name for t in (await client.list_tools()).tools], [STATUS])
+        async with self.client("screen", "scroll") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(set(tools), {STATUS, SCREEN, SCROLL})
+            self.assertEqual(tools[SCROLL].input_schema["properties"]["direction"]["enum"], ["up", "down"])
+            self.assertTrue(tools[SCROLL].annotations.destructive_hint)
+            self.assertNotIn("frameId", await self.call(client, SCREEN))
+            self.console.allow_scroll = True
+
+            async def target(**region):
+                shot = await self.call(client, SCREEN, **region)
+                return dict(sessionId=shot["sessionId"], frameId=shot["frameId"], x=0, y=0, direction="up")
+
+            crop = dict(x=1, y=0, width=1, height=1)
+            args = await target(crop=crop)
+            for bad in (dict(direction="UP"), dict(direction="down\nRESET"), dict(direction=-1), dict(ticks=1),
+                        dict(hold=True), dict(x=False), dict(y=0.0), dict(x=-1), dict(frameId="")):
+                await self.call(client, SCROLL, error=True, **dict(args, **bad))
+            self.assertEqual(len(self.requests), 2)
+            await self.call(client, SCROLL, error=True, **dict(args, sessionId="0" * 32))
+            await self.call(client, SCROLL, error=True, **dict(args, x=1))  # Outside crop, inside source.
+            args = await target()
+            with (self.path.parent / "display.fb").open("r+b") as fb:
+                fb.seek(24)
+                fb.write(struct.pack("<Q", 4))
+            self.assertEqual((await self.call(client, SCROLL, error=True, **args))["error"], "stale-frame")
+            self.assertEqual(self.control.read_bytes(), b"")
+            args = await target(crop=crop)
+            self.assertTrue((await self.call(client, SCROLL, **args))["queued"])
+            await self.call(client, SCROLL, error=True, **args)
+            args = dict(await target(), direction="down")
+            self.malformed = b'{"ok":true,"queued":true}'
+            before = len(self.requests)
+            self.assertIsNone((await self.call(client, SCROLL, error=True, **args))["queued"])
+            self.assertEqual(len(self.requests), before + 1)
+            self.malformed = None
+            await self.call(client, SCROLL, error=True, **args)
+            self.assertEqual(self.control.read_bytes(), b"POINTER scroll:1@24576x16384\nPOINTER scroll:-1@8192x16384\n")
 
     async def test_replacement_is_not_enough_to_authorize_another_launch(self):
         async with self.client("power") as client:

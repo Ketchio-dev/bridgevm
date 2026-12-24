@@ -24,6 +24,16 @@ The defaults are two virtual CPUs, 3072 MiB of RAM and NAT networking. For a
 larger offline guest, append `--cpus 4 --memory-mib 4096 --no-network` to the
 launcher command. `--no-network` omits the virtual network adapter entirely.
 
+**Experimental audio output** is off by default. Add `--audio-output` at launch to
+request playback through the Mac’s default sound output, with or without a
+viewer. Closing the viewer doesn’t turn off sound. The launcher doesn’t
+enable a microphone or save audio to a file.
+
+Linux needs an Intel HDA driver (`snd-hda-intel`) and must route sound to the
+virtual HDA device. The probe accepts 48 kHz, 16-bit stereo PCM. If the Mac
+output doesn’t open, Linux keeps running. Check the `HDA CoreAudio output:`
+startup line in the private `run.log`; it doesn’t confirm playback.
+
 `--cpus` accepts 1–123 (the probe’s interrupt controller limit). `--memory-mib`
 accepts 128–261376 (the probe minimum up to the start of PCIe configuration
 space). These are configuration limits, not a guarantee that the Mac can supply
@@ -168,12 +178,36 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   Count pixels from zero at the top left of the returned image, including for
   crops, before any client scaling. The raw socket request adds `"command":"click"`.
   A new screenshot (even from another client), key or power request replaces or
-  clears the old target. One click attempt consumes it. A changed publication
+  clears the old target. One click, scroll or resize attempt consumes it. A changed publication
   sequence or size also requires a new screenshot; moving desktops may be too
   busy. These checks are not atomic with delivery. The frame may be stale, and
   input can reach firmware, another control or a dialog. Confirm the target and
   check the result visually: `queued: true` means only a control-file write.
   Never repeat an unconfirmed click.
+- To move the pointer and send **one vertical wheel notch**, start with
+  `--control-socket --allow-scroll` and give MCP **both** `--allow screen --allow scroll`.
+  This does not grant clicks, keys or resize. Call `bridgevm_linux_scroll` with
+  `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60,"direction":"down"}`.
+  Only `up` (+1) and `down` (−1) are accepted. Same-account socket clients add
+  `"command":"scroll"`. Use unscaled pixels from the top left of the latest
+  screenshot or crop. As for click, a changed publication or size invalidates
+  the target. Each attempt consumes the shared frame ID. `queued: true` confirms
+  only a write. A wheel event can change a control instead of scrolling a page.
+  Check a fresh screenshot before acting again. Never replay an uncertain request.
+- For display changes, start with `--control-socket --allow-resize` and give MCP
+  **both** `--allow screen --allow resize`. This grants neither clicks nor keys.
+  Call `bridgevm_linux_resize` with the IDs from the latest full screenshot or crop:
+  `{"sessionId":"ID","frameId":"FRAME","mode":"1440x900"}`. Same-account socket
+  clients can do this directly by adding `"command":"resize"`. The only modes are
+  `1280x800`, `1440x900`, `1600x900` and `1920x1080`. Resize shares the single-use
+  target with click and scroll. It requires unchanged source dimensions, not unchanged pixels:
+  a repaint at the same size is fine. A new screenshot, key or power request
+  invalidates the earlier target across all clients.
+  `queued: true` confirms only a write, **not** a mode switch. The launcher does not
+  wait for Linux. Take a new screenshot and check `metadata.sourceWidth`,
+  `metadata.sourceHeight` and the actual content before acting. The image may be
+  stale, Linux may not switch, and requesting the current mode may do nothing.
+  Never replay an uncertain request.
 - Separately, `--allow power` enables `bridgevm_linux_request_power_button`.
   Supply `{"sessionId":"ID"}` from status only after checking the target and
   confirming you intend to press the button. It can discard unsaved work.

@@ -33,6 +33,7 @@ impl LiveInputController {
             return;
         }
         let Some(command) = self.pending.front() else {
+            drain_linux_keyboard(platform, mem, now);
             return;
         };
         platform.set_host_now(now);
@@ -128,17 +129,10 @@ impl LiveInputController {
                 }
                 self.pending.pop_front();
             }
-            Err(true) => {
-                // Automation samples followup() before the pre-run drain. If a
-                // Linux keyboard TD is ready now, count that progress before
-                // backing off. Leave the blocked key at the head of the FIFO.
-                if matches!(command, LiveInputCommand::Key(_))
-                    && platform.pending_keyboard_reports() != 0
-                    && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD")
-                {
-                    platform.drain_xhci_setup_input_reports(mem);
-                }
+            Err(true) if matches!(command, LiveInputCommand::Key(_)) => {
+                drain_linux_keyboard(platform, mem, now);
             }
+            Err(true) => {}
             Err(false) => {
                 eprintln!("live input rejected: command={command:?} queue_error=invalid");
                 self.pending.pop_front();
@@ -196,6 +190,15 @@ impl LiveInputController {
             _ => true,
         });
         last
+    }
+}
+
+// The next pre-run drain is after followup() samples the backlog. Count a
+// ready Linux report now, even if the tap already left the command FIFO.
+fn drain_linux_keyboard(platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut, now: Instant) {
+    if platform.pending_keyboard_reports() != 0 && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD") {
+        platform.set_host_now(now);
+        platform.drain_xhci_setup_input_reports(mem);
     }
 }
 

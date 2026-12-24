@@ -168,7 +168,7 @@ final class HvfAudioNoticeTests: XCTestCase {
         let moved = "HDA CoreAudio output: sound now plays on the Mac's current default output (the Mac's default output changed)"
         for event in BvAgentEvent.parse(lines: [moved]) { session.handle(event) }
         XCTAssertEqual(session.audioNotice.text, "The Mac microphone didn’t start, so Windows recorded silence. Windows tries again the next time an app starts recording.")
-        let output = "HDA CoreAudio output: off for this run, the Mac's audio output did not start (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); Windows runs without sound, restart the VM to try again"
+        let output = "HDA CoreAudio output: off for this run, the Mac's audio output did not start (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); the VM will run without sound. Restart it to try again."
         for event in BvAgentEvent.parse(lines: [output]) { session.handle(event) }
         XCTAssertEqual(session.audioNotice.text, "Windows has no sound this time because the Mac’s audio output didn’t start. Restart the VM to try again.")
         session.resetObservedRuntimeState(clearEvents: true)

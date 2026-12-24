@@ -104,18 +104,26 @@ def main():
     parser.add_argument("--cpus", type=int, default=2, help="virtual CPUs, 1–123 (default: 2)")
     parser.add_argument("--memory-mib", type=int, default=3072, help="guest RAM in MiB, 128–261376 (default: 3072)")
     parser.add_argument("--no-network", action="store_true", help="omit the guest network adapter (default: NAT)")
+    parser.add_argument("--audio-output", action="store_true",
+                        help="request Linux playback on the Mac’s default output (off by default, no microphone)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
     mode.add_argument("--stdio", action="store_true", help="headless JSON lines on stdin/stdout (see scripts/linux/README.md)")
     mode.add_argument("--control-socket", action="store_true", help="print a private session socket for local tools")
     parser.add_argument("--allow-input", action="store_true", help="allow single named guest key taps with --stdio or --control-socket")
     parser.add_argument("--allow-click", action="store_true", help="allow one left click per screenshot with --control-socket")
+    parser.add_argument("--allow-resize", action="store_true", help="allow a display mode request with --control-socket")
+    parser.add_argument("--allow-scroll", action="store_true", help="allow one vertical wheel notch per screenshot with --control-socket")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
     if args.allow_input and not (args.stdio or args.control_socket):
         parser.error("--allow-input requires --stdio or --control-socket")
     if args.allow_click and not args.control_socket:
         parser.error("--allow-click requires --control-socket")
+    if args.allow_resize and not args.control_socket:
+        parser.error("--allow-resize requires --control-socket")
+    if args.allow_scroll and not args.control_socket:
+        parser.error("--allow-scroll requires --control-socket")
     if args.stdio and os.isatty(1):
         parser.error("--stdio needs a pipe for stdout. Use --viewer for an interactive session.")
     # ProbeConfig clamps CPUs to machine::MAX_CPUS and requires at least 128 MiB.
@@ -137,7 +145,9 @@ def main():
                 sys.path.insert(0, str(SCRIPTS))
                 if args.control_socket:
                     from desktop_socket import SocketConsole
-                    console = SocketConsole(files, display, control, allow_input=args.allow_input, allow_click=args.allow_click)
+                    console = SocketConsole(files, display, control, allow_input=args.allow_input,
+                                            allow_click=args.allow_click, allow_resize=args.allow_resize,
+                                            allow_scroll=args.allow_scroll)
                 else:
                     from desktop_stdio import Console
                     console = Console(files, display, control, allow_input=args.allow_input)
@@ -164,6 +174,8 @@ def main():
                 BRIDGEVM_DISPLAY_EXPORT_FB=display, BRIDGEVM_DISABLE_XHCI="0", BRIDGEVM_INPUT_CONTROL=control,
                 BRIDGEVM_LINUX_KEYBOARD="1",
             )
+            if args.audio_output:
+                env.update(BRIDGEVM_HDA="1", BRIDGEVM_HDA_COREAUDIO="1")
             if not args.no_network:
                 env.update(BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat")
             if args.venus_prefix:

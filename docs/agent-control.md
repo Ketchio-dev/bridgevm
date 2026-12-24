@@ -211,6 +211,26 @@ the button, then verify each result in a new crop. Stop if anything is
 ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
 including anything covering that rectangle, not a private view of an app.
 
+To find Calculator buttons by label as well, add `controls` and start the
+[button observer](vmctl.md#windows-apps). If Calculator is already in front,
+only `windows`, `controls`, `screen` and `input` are needed. For each button:
+
+1. Call `bridgevm_controls`. Pass only the returned window's `hwnd` and `pid`
+   as `window` to `bridgevm_screenshot`. Compare its `metadata.cropX`, `cropY`,
+   `width` and `height` with the observed window's `x`, `y`, `width` and `height`.
+   If they differ, discard both observations and check again.
+2. Convert the absolute button center to the returned image's coordinates:
+
+   ```python
+   x = button["x"] + button["width"] // 2 - metadata["cropX"]
+   y = button["y"] + button["height"] // 2 - metadata["cropY"]
+   ```
+
+   For a crop starting at (20, 10), the guest point (50, 30) is **(30, 20)**
+   in the image. Verify the button there before passing that point and
+   `metadata.frameId` to `bridgevm_pointer_pixel`. The window check does not
+   verify the button. Stop if the label or target is ambiguous.
+
 With `--vm dev-vm --allow resolution`, call `bridgevm_set_resolution` with
 `{"vm":"dev-vm","guestResolution":"1920x1080"}`. Use a mode listed in the tool
 schema. Read `bridgevm_settings` first: the tool can't restore a custom mode

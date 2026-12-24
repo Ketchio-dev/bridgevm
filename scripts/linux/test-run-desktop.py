@@ -161,6 +161,117 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertIn(b"--allow-in", result.stderr)
             self.assertFalse(list(self.root.glob("linux.*")))
 
+    def test_resize_is_socket_only_and_shares_the_click_target(self):
+        result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-resize"],
+                                cwd=self.root, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--allow-resize requires --control-socket", result.stderr)
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_click=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+
+            def shot():
+                return console.exchange(child, dict(command="screenshot"))["frameId"]
+
+            def send(command, **args):
+                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
+
+            def resize(frame, mode="1440x900"):
+                return send("resize", frameId=frame, mode=mode)
+
+            self.assertFalse(resize(shot())["ok"])  # Click alone never grants resize.
+            console.allow_resize = True
+            console.allow_click = False
+            self.assertFalse(send("click", frameId=shot(), x=0, y=0)["ok"])
+            self.assertFalse(send("key", key="left")["ok"])
+            for bad in ("1280x800@100", "1280x800\nPOWERBUTTON", "1280X800", "800x600", None, ["1440x900"]):
+                self.assertFalse(resize(shot(), bad)["ok"])
+            old = shot()
+            current = shot()
+            self.assertEqual(resize(old)["error"], "stale-frame")
+            with display.open("r+b") as fb:
+                fb.seek(8)
+                fb.write(struct.pack("<I", 1))
+            self.assertEqual(resize(current)["error"], "stale-frame")
+            frame = shot()
+            original = display.rename(self.root / "original")
+            display.write_bytes(original.read_bytes())
+            self.assertEqual(resize(frame)["error"], "frame-unavailable")
+            original.replace(display)
+            self.assertEqual(control.read_bytes(), b"")
+            console.allow_click = True
+            frame = shot()
+            self.assertTrue(resize(frame)["queued"])
+            self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
+            frame = shot()
+            self.assertTrue(send("click", frameId=frame, x=0, y=0)["queued"])
+            self.assertFalse(resize(frame)["ok"])
+            console.allow_input = True
+            for command, fields in (("key", {"key": "left"}), ("request-power-button", {})):
+                frame = shot()
+                self.assertTrue(send(command, **fields)["ok"])
+                self.assertFalse(resize(frame)["ok"])
+            self.assertEqual(control.read_bytes(), b"RESIZE 1440x900\nPOINTER click:16384x16384\nKEY left\nPOWERBUTTON\n")
+
+    def test_scroll_is_socket_only_and_cannot_click_or_reuse_a_target(self):
+        result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-scroll"],
+                                cwd=self.root, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--allow-scroll requires --control-socket", result.stderr)
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_scroll=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+
+            def shot():
+                return console.exchange(child, dict(command="screenshot"))["frameId"]
+
+            def send(command, **args):
+                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
+
+            def scroll(frame, **changes):
+                return send("scroll", frameId=frame, **{"x": 0, "y": 0, "direction": "up", **changes})
+
+            self.assertFalse(send("click", frameId=shot(), x=0, y=0)["ok"])
+            self.assertFalse(send("key", key="up")["ok"])
+            self.assertFalse(send("resize", frameId=shot(), mode="1440x900")["ok"])
+            for bad in (dict(direction=1), dict(direction="up\nKEY enter"), dict(direction="left"), dict(direction=[]),
+                        dict(ticks=2), dict(y=True), dict(x=2)):
+                self.assertFalse(scroll(shot(), **bad)["ok"])
+            frame = shot()
+            with display.open("r+b") as fb:
+                fb.seek(8)
+                fb.write(struct.pack("<I", 1))  # Source changed despite unchanged sequence.
+            self.assertEqual(scroll(frame)["error"], "stale-frame")
+            with display.open("r+b") as fb:
+                fb.seek(8)
+                fb.write(struct.pack("<I", 2))
+            console.allow_click = console.allow_resize = True
+            console.allow_scroll = False
+            self.assertFalse(scroll(shot())["ok"])
+            self.assertEqual(control.read_bytes(), b"")
+            console.allow_scroll = True
+            frame = shot()
+            self.assertTrue(scroll(frame)["queued"])
+            self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
+            frame = shot()
+            self.assertTrue(send("resize", frameId=frame, mode="1280x800")["queued"])
+            self.assertFalse(scroll(frame)["ok"])
+            frame = shot()
+            control.rename(self.root / "old")
+            control.touch()
+            self.assertEqual(scroll(frame)["error"], "control-unavailable")
+            self.assertEqual(scroll(frame)["error"], "stale-frame")
+            self.assertEqual(control.read_bytes(), b"")
+            self.assertEqual((self.root / "old").read_bytes(), b"POINTER scroll:1@8192x16384\nRESIZE 1280x800\n")
+
     def test_stdio_key_only_queues_one_named_tap_per_request(self):
         child = self.with_frame(args=("--allow-input",))
         run, = self.root.glob("linux.*")
@@ -391,6 +502,30 @@ cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
             if child.poll() is None:
                 child.terminate()
             child.communicate(timeout=10)
+
+    def test_audio_output_is_explicit_and_playback_only_in_each_session_mode(self):
+        probe = self.root / "probe"
+        probe.write_text(PROBE + "env | grep '^BRIDGEVM_HDA' | sort\n" + REPORT)
+        probe.chmod(0o700)
+        env = dict(os.environ, BRIDGEVM_HDA="yes", BRIDGEVM_HDA_COREAUDIO="yes", BRIDGEVM_HDA_MICROPHONE="1",
+                   BRIDGEVM_HDA_CAPTURE_TEST_WAV="never.wav", BRIDGEVM_HDA_PCM_OUT="never.pcm",
+                   BRIDGEVM_HDA_COREAUDIO_TEST_REBUILD_MS="1")
+        for mode in ((), ("--viewer", "/usr/bin/true"), ("--stdio",), ("--control-socket",)):
+            for audio in ((), ("--audio-output",)):
+                with self.subTest(mode=mode, audio=audio), tempfile.TemporaryDirectory(prefix="") as scratch:
+                    result = subprocess.run(
+                        [sys.executable, "-B", LAUNCHER.resolve(), "disk", probe, scratch, "--vars", "vars",
+                         "--no-network", *mode, *audio], cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    run, = Path(scratch).glob("linux.*")
+                    log = (run / "run.log").read_text().splitlines()
+                    self.assertEqual([line for line in log if line.startswith("BRIDGEVM_HDA")],
+                                     ["BRIDGEVM_HDA=1", "BRIDGEVM_HDA_COREAUDIO=1"] if audio else [])
+                    self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
+                    if "--stdio" in mode:
+                        self.assertEqual(json.loads(result.stdout),
+                                         {"event": "exit", "probeExitCode": 0, "cleanPowerOff": True})
 
     def test_resource_selection_and_network_device(self):
         self.launch('''[[ $BRIDGEVM_SMP_CPUS == 2 && $BRIDGEVM_RAM_MIB == 3072 ]] || exit 91

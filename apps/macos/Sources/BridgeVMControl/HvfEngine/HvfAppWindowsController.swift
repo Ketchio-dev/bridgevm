@@ -154,6 +154,11 @@ final class HvfAppWindowsController {
     /// listed again, as Windows moves them to fit its new desktop.
     func useDesktop(_ next: HvfAppWindowsDesktop) {
         guard next != desktop else { return }
+        // Moves held behind input are already in guest pixels. A new desktop size or scale
+        // invalidates them; a change of screen origin alone does not.
+        if isActive, next.pixels != desktop.pixels || next.visibleFrame.size != desktop.visibleFrame.size {
+            session?.inputDriver.dropAfterInput { $0.hasPrefix("WINBOUNDS ") }
+        }
         desktop = next
         #if canImport(AppKit)
         notices?.place(in: noticeFrame())
