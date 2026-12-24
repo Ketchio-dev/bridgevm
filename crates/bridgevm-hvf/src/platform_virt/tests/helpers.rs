@@ -181,7 +181,6 @@ pub(super) fn read_pci_boot_media_sector(
     expected_prefix_len: usize,
 ) -> Vec<u8> {
     const PCI_NOTIFY_CFG_OFFSET: u64 = 0x3000;
-    const REG_QUEUE_NOTIFY: u64 = 0x050;
     const DESC_F_NEXT: u16 = 1;
     const DESC_F_WRITE: u16 = 2;
     const VIRTIO_BLK_T_IN: u32 = 0;
@@ -201,7 +200,7 @@ pub(super) fn read_pci_boot_media_sector(
     assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
 
     ready_pci_boot_media_queue(p, mem, bar, desc, avail, used);
-    write(p, mem, bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY, 4, 0);
+    write(p, mem, bar + PCI_NOTIFY_CFG_OFFSET, 4, 0);
 
     mem.read_bytes(data, expected_prefix_len).unwrap()
 }

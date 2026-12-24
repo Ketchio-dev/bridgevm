@@ -1,4 +1,5 @@
-//! The exposed BAR MMIO-register aliases, not full modern PCI initialization.
+//! Bring-up as a driver does it: virtio 1.x through the common configuration
+//! registers (Linux), and the legacy I/O BAR (EDK2).
 use super::*;
 use crate::platform_virt::{MmioOp, MmioOutcome};
 use std::io::Write;
@@ -10,11 +11,18 @@ impl Drop for MediaFile {
     }
 }
 
-fn write(dev: &mut VirtioPciBlock, mem: &mut TestMem, offset: u64, value: u64) {
+fn write(dev: &mut VirtioPciBlock, mem: &mut TestMem, offset: u64, size: u8, value: u64) {
     assert_eq!(
-        dev.access(offset, MmioOp::Write { size: 4, value }, mem),
+        dev.access(offset, MmioOp::Write { size, value }, mem),
         MmioOutcome::WriteAck
     );
+}
+
+fn read(dev: &mut VirtioPciBlock, mem: &mut TestMem, offset: u64, size: u8) -> u64 {
+    match dev.access(offset, MmioOp::Read { size }, mem) {
+        MmioOutcome::ReadValue(value) => value,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn fixture(label: &str, legacy: bool) -> (VirtioPciBlock, TestMem, MediaFile, u64) {
@@ -46,30 +54,44 @@ fn fixture(label: &str, legacy: bool) -> (VirtioPciBlock, TestMem, MediaFile, u6
         }
     } else {
         for value in [0, 1, 3] {
-            write(&mut dev, &mut mem, REG_STATUS, value);
+            write(&mut dev, &mut mem, COMMON_DEVICE_STATUS, 1, value);
         }
-        for (selector, accepted) in [
-            (0, u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE)),
-            (1, 1),
-        ] {
-            write(&mut dev, &mut mem, REG_DEVICE_FEATURES_SEL, selector);
-            let offered = dev.access(REG_DEVICE_FEATURES, MmioOp::Read { size: 4 }, &mut mem);
-            assert_eq!(offered, MmioOutcome::ReadValue(accepted));
-            write(&mut dev, &mut mem, REG_DRIVER_FEATURES_SEL, selector);
-            write(&mut dev, &mut mem, REG_DRIVER_FEATURES, accepted);
+        for selector in [0, 1] {
+            write(
+                &mut dev,
+                &mut mem,
+                COMMON_DEVICE_FEATURE_SELECT,
+                4,
+                selector,
+            );
+            let offered = read(&mut dev, &mut mem, COMMON_DEVICE_FEATURE, 4);
+            write(
+                &mut dev,
+                &mut mem,
+                COMMON_DRIVER_FEATURE_SELECT,
+                4,
+                selector,
+            );
+            write(&mut dev, &mut mem, COMMON_DRIVER_FEATURE, 4, offered);
+            if selector == 1 {
+                // Linux refuses a modern device without it.
+                assert_eq!(offered, u64::from(VIRTIO_F_VERSION_1));
+            }
         }
-        write(&mut dev, &mut mem, REG_STATUS, 0x0b);
-        write(&mut dev, &mut mem, REG_QUEUE_SEL, 0);
-        write(&mut dev, &mut mem, REG_QUEUE_NUM, 8);
+        write(&mut dev, &mut mem, COMMON_DEVICE_STATUS, 1, 0x0b);
+        assert_eq!(read(&mut dev, &mut mem, COMMON_NUM_QUEUES, 2), 1);
+        write(&mut dev, &mut mem, COMMON_QUEUE_SELECT, 2, 0);
+        let size = read(&mut dev, &mut mem, COMMON_QUEUE_SIZE, 2);
+        assert_eq!(size, u64::from(QUEUE_MAX));
         for (register, address) in [
-            (REG_QUEUE_DESC_LOW, desc),
-            (REG_QUEUE_DRIVER_LOW, avail),
-            (REG_QUEUE_DEVICE_LOW, used),
+            (COMMON_QUEUE_DESC, desc),
+            (COMMON_QUEUE_DRIVER, avail),
+            (COMMON_QUEUE_DEVICE, used),
         ] {
-            write(&mut dev, &mut mem, register, address & 0xffff_ffff);
-            write(&mut dev, &mut mem, register + 4, address >> 32);
+            write(&mut dev, &mut mem, register, 4, address & 0xffff_ffff);
+            write(&mut dev, &mut mem, register + 4, 4, address >> 32);
         }
-        write(&mut dev, &mut mem, REG_QUEUE_READY, 1);
+        write(&mut dev, &mut mem, COMMON_QUEUE_ENABLE, 2, 1);
     }
     mem.write(0x4000_4000, &VIRTIO_BLK_T_IN.to_le_bytes());
     for (index, addr, len, flags, next) in [
@@ -112,10 +134,9 @@ fn complete(dev: &VirtioPciBlock, mem: &TestMem, used: u64) {
 }
 
 #[test]
-fn modern_alias_queue_waits_for_driver_ok() {
+fn modern_queue_waits_for_driver_ok() {
     let (mut dev, mut mem, _media, used) = fixture("modern-premature", false);
     let before = mem.bytes.clone();
-    // Defensive invalid-driver notification, through the model's BAR aliases.
     notify(&mut dev, &mut mem);
     assert!(
         mem.bytes == before,
@@ -123,15 +144,15 @@ fn modern_alias_queue_waits_for_driver_ok() {
     );
     assert_eq!(dev.stats().request_count, 0);
     assert!(!dev.interrupt_line_level());
-    write(&mut dev, &mut mem, REG_STATUS, 0x0f);
+    write(&mut dev, &mut mem, COMMON_DEVICE_STATUS, 1, 0x0f);
     notify(&mut dev, &mut mem);
     complete(&dev, &mem, used);
 }
 
 #[test]
-fn modern_alias_ready_queue_completes_once() {
+fn modern_ready_queue_completes_once() {
     let (mut dev, mut mem, _media, used) = fixture("modern-ready", false);
-    write(&mut dev, &mut mem, REG_STATUS, 0x0f);
+    write(&mut dev, &mut mem, COMMON_DEVICE_STATUS, 1, 0x0f);
     notify(&mut dev, &mut mem);
     complete(&dev, &mem, used);
     notify(&mut dev, &mut mem);
@@ -144,4 +165,14 @@ fn legacy_pio_queue_may_complete_before_driver_ok() {
     assert_eq!(dev.stats().status & 4, 0);
     dev.legacy_io_access(0x10, MmioOp::Write { size: 2, value: 0 }, &mut mem);
     complete(&dev, &mem, used);
+}
+
+#[test]
+fn a_suspended_modern_queue_completes_after_the_restore() {
+    let (mut dev, mut mem, media, used) = fixture("modern-restore", false);
+    write(&mut dev, &mut mem, COMMON_DEVICE_STATUS, 1, 0x0f);
+    let mut restored = VirtioPciBlock::open_read_only(&media.0).unwrap();
+    restored.restore_state(&dev.snapshot_state());
+    notify(&mut restored, &mut mem);
+    complete(&restored, &mem, used);
 }

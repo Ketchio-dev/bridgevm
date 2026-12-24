@@ -16,7 +16,7 @@ pub(super) fn setup() -> (VirtioMmioBlock, TestMem) {
     let mut media = vec![0x31; 512];
     media.extend_from_slice(&[0x72; 512]);
     std::fs::write(&path, media).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only_modern(&path).unwrap();
+    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     dev.queue_num = 8;
     dev.queue_desc = TABLE;

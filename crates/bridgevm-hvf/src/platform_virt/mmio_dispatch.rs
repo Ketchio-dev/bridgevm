@@ -173,6 +173,7 @@ impl VirtPlatform {
                 self.flush_nvme_pending_msix();
                 self.flush_xhci_pending_msix();
                 self.flush_hda_pending_msi();
+                self.flush_pci_boot_media_pending_msix();
                 self.flush_virtio_net_pending_msix();
                 self.flush_virtio_gpu_pending_msix();
                 self.flush_second_display_pending_msix();
