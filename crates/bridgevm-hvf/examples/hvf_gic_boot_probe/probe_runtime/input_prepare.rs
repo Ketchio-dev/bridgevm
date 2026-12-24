@@ -8,13 +8,12 @@ use std::time::Instant;
 /// live input's tick. Returns whether that tick left input to apply.
 pub(crate) fn prepare_live_input(
     platform: &Arc<Mutex<VirtPlatform>>,
-    smp_trace: Option<&SmpTrace>,
     automation_gate: &mut AutomationGate,
     live_input: &mut LiveInputController,
     input_wake: bool,
 ) -> bool {
     {
-        let platform_guard = lock_platform(platform, smp_trace, 0, HoldSite::Automation);
+        let platform_guard = lock_platform(platform, HoldSite::Automation);
         automation_gate.note_checked();
         if let Some(deadline) = platform_guard.xhci_pointer_report_deadline() {
             report_overdue(deadline);

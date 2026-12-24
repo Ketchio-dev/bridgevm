@@ -46,7 +46,7 @@ fn an_nvme_exit_that_keeps_the_lock_across_ticks_is_charged_with_each() {
         let vcpu = scope.spawn(move || {
             // A doorbell write whose I/O, a flush say, outlasts 20 ms.
             let doorbell = HoldSite::Mmio(NVME_BAR + 0x1000);
-            let held = holds_ref.lock(platform_ref, None, 1, doorbell);
+            let held = holds_ref.lock(platform_ref, doorbell);
             held_tx.send(()).unwrap();
             thread::sleep(Duration::from_millis(25));
             release_rx.recv().unwrap();

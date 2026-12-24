@@ -82,7 +82,6 @@ impl BootGeneration {
         let pending = self.drain_stats.prepare_primary_pre_run(
             probe.platform,
             probe.guest_ram,
-            self.smp_trace.as_deref(),
             probe.services.kd_serial_bridge.as_mut(),
             self.drain_trace,
             DrainContext::pre_run(self.exits, drain_pc),
@@ -102,8 +101,6 @@ impl BootGeneration {
         .then(|| {
             lock_platform(
                 probe.platform,
-                self.smp_trace.as_deref(),
-                0,
                 HoldSite::Automation,
             )
             .nvme_disk_full()
@@ -126,8 +123,6 @@ impl BootGeneration {
             || {
                 lock_platform(
                     probe.platform,
-                    self.smp_trace.as_deref(),
-                    0,
                     HoldSite::Automation,
                 )
                 .retry_nvme_held(probe.guest_ram)
@@ -244,8 +239,6 @@ impl BootGeneration {
             .ok_or_else(|| std::io::Error::other("the VM is not stopped"))?;
         let mut platform = lock_platform(
             probe.platform,
-            self.smp_trace.as_deref(),
-            0,
             HoldSite::Automation,
         );
         crate::suspend::save(
@@ -291,9 +284,6 @@ impl BootGeneration {
             }
         };
         self.exits = probe.supervision.boot_progress.count_exit(self.exits);
-        if let Some(trace) = self.smp_trace.as_deref() {
-            trace.cpu0_progress(self.exits);
-        }
         if let Some((reason, reset)) = self
             .secondary_vcpus
             .as_ref()
@@ -307,8 +297,7 @@ impl BootGeneration {
     }
 
     /// Which host wakes this exit answers, each wake's fired flag consumed
-    /// in this order, and a cancel's attribution (wake_coordinator). Returns
-    /// whether an automation wake merged into the exit, and whether the
+    /// in this order. Returns whether an automation wake merged into the exit, and whether the
     /// input-control wake was one of them.
     #[inline]
     fn wake_cancels(&mut self, services: &ProbeServices, reason: u32) -> (bool, bool) {
@@ -332,19 +321,6 @@ impl BootGeneration {
             || setup_input_wake_canceled
             || service_wake_canceled
             || vblank_wake_canceled;
-        if reason == EXIT_CANCELED {
-            self.wake_cancel_claims
-                .add(self.wake_coordinator.attribute_cancel(&[
-                    (sample_tick_canceled, WakeReason::RamfbSample),
-                    (setup_input_wake_canceled, WakeReason::SetupInput),
-                    (service_wake_canceled, WakeReason::AgentConsole),
-                    (vblank_wake_canceled, WakeReason::Vblank),
-                    (
-                        watchdog_fired.load(Ordering::SeqCst),
-                        WakeReason::RebootWatchdog,
-                    ),
-                ]));
-        }
         (automation_tick_canceled, input_wake)
     }
 
@@ -460,7 +436,6 @@ impl BootGeneration {
                         target,
                         entry,
                         context,
-                        self.smp_trace.as_deref(),
                     ),
                     None => PSCI_NOT_SUPPORTED,
                 };

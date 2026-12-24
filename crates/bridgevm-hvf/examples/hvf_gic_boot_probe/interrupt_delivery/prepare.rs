@@ -88,12 +88,11 @@ impl RunLoopDrainStats {
         &mut self,
         platform: &Arc<Mutex<VirtPlatform>>,
         mem: &mut dyn GuestMemoryMut,
-        smp_trace: Option<&SmpTrace>,
         bridge: Option<&mut kd_serial_bridge::KdSerialBridge>,
         trace: DrainTrace,
         context: DrainContext,
     ) -> Result<PendingDrainDelivery, SpiDeliveryError> {
-        let mut platform = lock_platform(platform, smp_trace, 0, HoldSite::PreRun);
+        let mut platform = lock_platform(platform, HoldSite::PreRun);
         if let Some(bridge) = bridge {
             bridge.pump(&mut platform);
         }
@@ -103,12 +102,10 @@ impl RunLoopDrainStats {
         &mut self,
         platform: &Arc<Mutex<VirtPlatform>>,
         mem: &mut dyn GuestMemoryMut,
-        smp_trace: Option<&SmpTrace>,
-        cpu: u64,
         trace: DrainTrace,
         context: DrainContext,
     ) -> Result<PendingDrainDelivery, SpiDeliveryError> {
-        let mut platform = lock_platform(platform, smp_trace, cpu, HoldSite::PreRun);
+        let mut platform = lock_platform(platform, HoldSite::PreRun);
         self.prepare_pending_delivery(&mut platform, mem, trace, context)
     }
 }

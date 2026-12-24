@@ -19,19 +19,17 @@ impl BootGeneration {
         input_wake: bool,
     ) -> Option<String> {
         let (vcpu, exits, last_pc) = (probe.vcpu, self.exits, self.last_pc);
-        let smp_trace = self.smp_trace.as_deref();
         let automation = &mut self.automation;
         let live_input = &mut probe.services.live_input;
         let input_prepared = prepare_live_input(
             probe.platform,
-            smp_trace,
             &mut automation.gate,
             live_input,
             input_wake,
         );
         let panicked = {
             let mut platform_guard =
-                lock_platform(probe.platform, smp_trace, 0, HoldSite::Automation);
+                lock_platform(probe.platform, HoldSite::Automation);
             let locked_platform = &mut *platform_guard;
             if input_prepared {
                 live_input.apply_pending(
@@ -69,7 +67,7 @@ impl BootGeneration {
         }
         // Boot telemetry on host time (boot_clocks).
         let times = crate::boot_clocks::tick_times(&crate::boot_clocks::Live);
-        let mut platform_guard = lock_platform(probe.platform, smp_trace, 0, HoldSite::Automation);
+        let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
         if automation
             .agent_console

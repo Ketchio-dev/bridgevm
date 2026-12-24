@@ -200,7 +200,6 @@ pub(crate) struct SecondaryVcpuSpawnConfig {
     pub(crate) platform: Arc<Mutex<VirtPlatform>>,
     pub(crate) drain_trace: DrainTrace,
     pub(crate) pre_run_drain_gate: Arc<PreRunDrainGate>,
-    pub(crate) smp_trace: Option<Arc<SmpTrace>>,
     pub(crate) max_exits: u64,
 }
 
@@ -214,7 +213,6 @@ pub(crate) struct SecondaryVcpuThreadContext {
     pub(crate) drain_trace: DrainTrace,
     pub(crate) pre_run_drain_gate: Arc<PreRunDrainGate>,
     pub(crate) controls: Vec<Arc<VcpuControl>>,
-    pub(crate) smp_trace: Option<Arc<SmpTrace>>,
     pub(crate) max_exits: u64,
 }
 
@@ -228,7 +226,6 @@ impl SecondaryVcpuSet {
             platform,
             drain_trace,
             pre_run_drain_gate,
-            smp_trace,
             max_exits,
         } = config;
         // Own each handle as soon as it is spawned: a later spawn failure
@@ -248,7 +245,6 @@ impl SecondaryVcpuSet {
             let terminal = Arc::clone(&set.terminal);
             let platform = Arc::clone(&platform);
             let pre_run_drain_gate = Arc::clone(&pre_run_drain_gate);
-            let smp_trace = smp_trace.clone();
             let handle = thread::Builder::new()
                 .name(format!("bridgevm-hvf-vcpu{}", control.index))
                 .spawn(move || {
@@ -266,8 +262,7 @@ impl SecondaryVcpuSet {
                             drain_trace,
                             pre_run_drain_gate,
                             controls: controls_for_thread,
-                            smp_trace,
-                            max_exits,
+                                            max_exits,
                         },
                     )
                 })

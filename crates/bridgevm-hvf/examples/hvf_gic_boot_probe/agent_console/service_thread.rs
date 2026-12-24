@@ -272,7 +272,7 @@ trait AgentDevice: Send + 'static {
 
 impl AgentDevice for Arc<Mutex<VirtPlatform>> {
     fn drain_into(&self, rx: &Mutex<Vec<u8>>) -> usize {
-        let mut platform = crate::lock_platform(self, None, 0, crate::HoldSite::AgentService);
+        let mut platform = crate::lock_platform(self, crate::HoldSite::AgentService);
         drain(rx, |out| platform.virtio_console_agent_drain_inbound_into(out))
     }
 }

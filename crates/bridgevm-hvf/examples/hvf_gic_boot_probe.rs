@@ -43,7 +43,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError,
+    Arc, Condvar, Mutex, OnceLock,
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -111,12 +111,10 @@ probe_modules!(
     "hvf_gic_boot_probe/psci_adapter.rs" => psci_adapter,
     "hvf_gic_boot_probe/reboot_watchdog.rs" => reboot_watchdog,
     "hvf_gic_boot_probe/secondary_vcpu.rs" => secondary_vcpu,
-    "hvf_gic_boot_probe/smp_trace.rs" => smp_trace,
     "hvf_gic_boot_probe/storage_reporting.rs" => storage_reporting,
     "hvf_gic_boot_probe/trng_dispatch.rs" => trng_dispatch,
     "hvf_gic_boot_probe/vcpu_coordination.rs" => vcpu_coordination,
     "hvf_gic_boot_probe/vcpu_debug.rs" => vcpu_debug,
-    "hvf_gic_boot_probe/wake_coordinator.rs" => wake_coordinator,
     "hvf_gic_boot_probe/boot_media_setup.rs" => boot_media_setup,
     "hvf_gic_boot_probe/hda_capture_setup.rs" => hda_capture_setup,
     "hvf_gic_boot_probe/ramfb_dirty_watch.rs" => ramfb_dirty_watch,
@@ -160,13 +158,11 @@ pub(crate) use probe_env::*;
 pub(crate) use psci_adapter::*;
 pub(crate) use reboot_watchdog::*;
 pub(crate) use secondary_vcpu::*;
-pub(crate) use smp_trace::*;
 pub(crate) use stop_media::*;
 pub(crate) use storage_reporting::*;
 pub(crate) use vcpu_coordination::*;
 pub(crate) use vcpu_debug::*;
-pub(crate) use wake_coordinator::*;
-#[path = "hvf_gic_boot_probe/wake_coordinator/cancel_stop.rs"]
+#[path = "hvf_gic_boot_probe/cancel_stop.rs"]
 mod cancel_stop;
 pub(crate) use cancel_stop::cancel_stop_reason;
 #[path = "hvf_gic_boot_probe/display_checkpoints.rs"]

@@ -291,7 +291,7 @@ impl Resume {
             report(*index, reports)?;
         }
         checkpoint::discard(&self.path)?;
-        lock_platform(platform, None, 0, HoldSite::Automation).drop_saved_tpm_volatile()?;
+        lock_platform(platform, HoldSite::Automation).drop_saved_tpm_volatile()?;
         // Every vCPU takes the offset at the gate, before its first run.
         crate::pause_gate::GATE.continue_from(self.state.guest_count, crate::host_time_ticks());
         crate::pause_gate::GATE.release_secondaries();

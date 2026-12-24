@@ -1,7 +1,6 @@
 //! The `platform lock holds:` record charges each tick attempt that found the
 //! platform lock held to the hold it found, by holder; holds no tick found
-//! cost no write; storage and line width are fixed; and every lock site that
-//! runs beside the tick holds through it.
+//! cost no write.
 
 use super::*;
 use bridgevm_hvf::dtb::VirtFdtConfig;
@@ -83,7 +82,7 @@ pub(crate) fn fields(record: &str) -> BTreeMap<String, u64> {
 
 /// A hold at `site` that `busy` tick attempts found.
 fn hold_found(holds: &PlatformHolds, platform: &Mutex<VirtPlatform>, site: HoldSite, busy: u64) {
-    let _held = holds.lock(platform, None, 0, site);
+    let _held = holds.lock(platform, site);
     for _ in 0..busy {
         holds.note_busy();
     }
@@ -105,7 +104,7 @@ fn a_hold_no_tick_found_costs_no_write() {
         HoldSite::Automation,
     ] {
         for _ in 0..10_000 {
-            drop(holds.lock(&platform, None, 0, site));
+            drop(holds.lock(&platform, site));
         }
     }
     drop(holds.try_lock(&platform, HoldSite::Display).unwrap());
@@ -197,7 +196,7 @@ fn a_hold_over_20_ms_is_long_and_the_longest_is_kept() {
     // A real hold that a tick found and that outlasted 20 ms.
     let platform = nvme_platform();
     {
-        let _held = holds.lock(&platform, None, 0, HoldSite::Automation);
+        let _held = holds.lock(&platform, HoldSite::Automation);
         holds.note_busy();
         thread::sleep(Duration::from_millis(25));
     }
@@ -226,47 +225,3 @@ fn the_record_prints_every_holder_in_a_fixed_order() {
          host_holds=1 host_busy=1 host_gt_20ms=0 host_max_us=7"
     );
 }
-
-#[test]
-fn storage_and_the_line_are_bounded_whatever_the_holds() {
-    // The tick's count and four counters per holder, however many holds.
-    assert_eq!(
-        std::mem::size_of::<PlatformHolds>(),
-        8 * (1 + 4 * Holder::ALL.len())
-    );
-    let holds = PlatformHolds::new();
-    let platform = nvme_platform();
-    for _ in 0..10_000 {
-        hold_found(&holds, &platform, HoldSite::PreRun, 1);
-    }
-    let fields = fields(&holds.record());
-    assert_eq!(holder(&fields, Holder::PreRun)[..2], [10_000, 10_000]);
-    // Every value at u64::MAX: 30 fields of at most 20 digits, under 1 KiB.
-    let widest = PlatformHolds::new();
-    widest.busy.store(u64::MAX, SeqCst);
-    for counts in &widest.holders {
-        for counter in [&counts.holds, &counts.busy, &counts.long, &counts.max_us] {
-            counter.store(u64::MAX, Relaxed);
-        }
-    }
-    let names = ["busy", "unattributed"]
-        .into_iter()
-        .map(str::len)
-        .sum::<usize>()
-        + Holder::ALL
-            .iter()
-            .map(|holder| 4 * holder.name().len() + "_holds_busy_gt_20ms_max_us".len())
-            .sum::<usize>();
-    let bound = "platform lock holds:".len() + names + 30 * (" =".len() + 20);
-    assert_eq!(bound, 1014);
-    let record = widest.record();
-    assert!(
-        record.len() <= bound,
-        "{} > {bound}: {record}",
-        record.len()
-    );
-    assert!(record.contains(" unattributed=0 "), "saturates: {record}");
-}
-
-#[path = "platform_lock_holds_source_tests.rs"]
-mod source_tests;

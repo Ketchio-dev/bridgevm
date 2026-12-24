@@ -17,8 +17,6 @@ impl BootGeneration {
             msix: config.trace_msix,
             spi: config.trace_spi,
         };
-        let smp_trace =
-            (config.smp_cpus > 1 && config.smp_trace_enabled).then(|| Arc::new(SmpTrace::new()));
         let pre_run_drain_gate = Arc::new(PreRunDrainGate::from_env());
         let secondary_vcpus = (config.smp_cpus > 1).then(|| {
             SecondaryVcpuSet::spawn(SecondaryVcpuSpawnConfig {
@@ -29,7 +27,6 @@ impl BootGeneration {
                 platform: Arc::clone(probe.platform),
                 drain_trace,
                 pre_run_drain_gate: Arc::clone(&pre_run_drain_gate),
-                smp_trace: smp_trace.clone(),
                 max_exits: config.max_exits,
             })
         });
@@ -40,9 +37,6 @@ impl BootGeneration {
             (watchdog_generation, boot_generation),
         );
         let watchdog_fired = Arc::new(AtomicBool::new(false));
-        // One cancellation ledger per vCPU generation; see wake_coordinator.
-        let wake_coordinator = Arc::new(WakeCoordinator::new());
-        wake_coordinator.begin_generation();
         if config.watchdog_enabled {
             spawn_boot_watchdog(
                 vcpu,
@@ -52,17 +46,14 @@ impl BootGeneration {
                 Arc::clone(&watchdog_fired),
             );
         }
-        preload_uart(probe.platform, smp_trace.as_deref());
+        preload_uart(probe.platform);
         let triggers = BootTriggers::from_env();
         let drain_stats = RunLoopDrainStats::new(config.trace_run_loop);
         let automation = BootAutomation::start(probe, triggers, pointer_deadline_wake);
         Self {
             drain_trace,
-            smp_trace,
             secondary_vcpus,
             watchdog_fired,
-            wake_coordinator,
-            wake_cancel_claims: ClaimTally::default(),
             automation,
             unimpl: BTreeMap::new(),
             drain_stats,

@@ -27,7 +27,7 @@ pub(crate) fn print_present_health(platform: &bridgevm_hvf::platform_virt::VirtP
     );
 }
 macro_rules! persist_and_report_stop {
-    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $stop_reason:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $wake_coordinator:ident, $wake_cancel_claims:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $secondary_stop:ident, $drain_stats:ident, $unimpl:ident, $uart_triggers:ident, $xhci_hid_boot_key_triggers:ident, $xhci_setup_input_triggers:ident, $xhci_pointer_input_triggers:ident, $smp_trace:ident $(,)?) => {{
+    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $stop_reason:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $secondary_stop:ident, $drain_stats:ident, $unimpl:ident, $uart_triggers:ident, $xhci_hid_boot_key_triggers:ident, $xhci_setup_input_triggers:ident, $xhci_pointer_input_triggers:ident $(,)?) => {{
         let mut platform_guard = $platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let $platform = &mut *platform_guard;
         let serial = $platform.uart_output().to_vec();
@@ -48,11 +48,6 @@ macro_rules! persist_and_report_stop {
         }
 
         print_vcpu_registers(0, $vcpu, $exits);
-        report_wake_attribution(&$wake_coordinator, &$wake_cancel_claims);
-        if let Some(trace) = &$smp_trace {
-            println!("SMP trace: overflow={}", trace.trace_overflow());
-            trace.dump();
-        }
         println!("=== EDK2 boot probe (with Apple hv_gic) ===");
         println!("stop: {}", $stop_reason);
         for record in &host_media { println!("{record}"); }

@@ -37,7 +37,6 @@ use crate::hvf_setup::{create_gic, create_vm};
 use crate::probe_config::ProbeConfig;
 use crate::probe_setup::prepare_platform;
 use crate::vars_autosave::{stop_before_final_save, VarsAutosaveThread};
-use crate::wake_coordinator::ClaimTally;
 use boot_env::BootTriggers;
 use bridgevm_hvf::nvme::NvmeIoWorker;
 use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
@@ -256,7 +255,7 @@ impl BootSupervision {
 }
 
 /// A host stop (TERM, a diagnostic stop, the watchdog or a stall kill) ends
-/// a pause and the run (wake_coordinator/cancel_stop.rs).
+/// a pause and the run (cancel_stop.rs).
 #[derive(Clone, Copy)]
 struct HostStop<'a> {
     watchdog_fired: &'a AtomicBool,
@@ -368,8 +367,8 @@ struct Probe<'a> {
 }
 
 /// BRIDGEVM_UART_RX: serial input queued before the boot's first instruction.
-fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>, smp_trace: Option<&SmpTrace>) {
-    let mut platform_guard = lock_platform(platform, smp_trace, 0, HoldSite::UartPreload);
+fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>) {
+    let mut platform_guard = lock_platform(platform, HoldSite::UartPreload);
     let platform = &mut *platform_guard;
     if let Ok(input) = std::env::var("BRIDGEVM_UART_RX") {
         platform.push_uart_input(input.as_bytes());
@@ -382,11 +381,8 @@ fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>, smp_trace: Option<&SmpTrace
 /// in-process reboot.
 struct BootGeneration {
     drain_trace: DrainTrace,
-    smp_trace: Option<Arc<SmpTrace>>,
     secondary_vcpus: Option<SecondaryVcpuSet>,
     watchdog_fired: Arc<AtomicBool>,
-    wake_coordinator: Arc<WakeCoordinator>,
-    wake_cancel_claims: ClaimTally,
     automation: BootAutomation,
     /// Unmodelled MMIO by device.
     unimpl: BTreeMap<&'static str, u64>,
@@ -607,9 +603,6 @@ unsafe fn run_boots(
         // The report's names; the agent console stays in `generation` and is
         // joined when this iteration ends, after the report.
         let BootGeneration {
-            smp_trace,
-            wake_coordinator,
-            wake_cancel_claims,
             automation:
                 BootAutomation {
                     triggers,
@@ -642,8 +635,6 @@ unsafe fn run_boots(
             vtimer_exits,
             psci_calls,
             surplus_canceled_exits,
-            wake_coordinator,
-            wake_cancel_claims,
             boot_timer,
             boot_timer_elapsed,
             secondary_stop,
@@ -653,7 +644,6 @@ unsafe fn run_boots(
             xhci_hid_boot_key_triggers,
             xhci_setup_input_triggers,
             xhci_pointer_input_triggers,
-            smp_trace,
         );
         break 'reboot;
     }

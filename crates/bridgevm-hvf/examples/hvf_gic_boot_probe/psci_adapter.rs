@@ -2,7 +2,7 @@
 //!
 //! The specification rules live in the library so they can be tested without
 //! Hypervisor.framework. This file owns only the probe-side concerns: locking
-//! a target's state, tracing transitions, and assembling the topology that
+//! a target's state and assembling the topology that
 //! `AFFINITY_INFO` searches.
 
 use std::sync::{atomic::Ordering, Arc};
@@ -48,7 +48,6 @@ pub(crate) fn psci_cpu_on(
     target_mpidr: u64,
     entry: u64,
     context: u64,
-    smp_trace: Option<&SmpTrace>,
 ) -> u64 {
     let Some(target_index) = psci_target_index(target_mpidr, controls) else {
         return PSCI_INVALID_PARAMS;
@@ -56,15 +55,12 @@ pub(crate) fn psci_cpu_on(
     let control = &controls[target_index];
     // The state check and the Off -> OnPending transition share one critical
     // section, so two racing CPU_ON calls cannot both receive SUCCESS.
-    let mut state = lock_vcpu_state(control, smp_trace, 0, "target vCPU PSCI state mutex");
+    let mut state = control.state.lock().expect("target vCPU PSCI state mutex");
     match psci::cpu_on_decision(to_psci_state(*state)) {
         psci::CpuOnDecision::Reject(status) => status,
         psci::CpuOnDecision::Start => {
             control.entry.store(entry, Ordering::SeqCst);
             control.context.store(context, Ordering::SeqCst);
-            if let Some(trace) = smp_trace {
-                trace.state_transition(control.index, PsciState::Off, PsciState::OnPending);
-            }
             *state = PsciState::OnPending;
             drop(state);
             control.condvar.notify_one();
@@ -126,7 +122,7 @@ mod tests {
             .collect();
 
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x1234, 0x5678, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x1234, 0x5678),
             PSCI_SUCCESS
         );
         assert_eq!(*controls[0].state.lock().unwrap(), PsciState::OnPending);
@@ -141,8 +137,7 @@ mod tests {
                 &controls,
                 0x8000_0000 | machine::cpu_mpidr(1),
                 0x9,
-                0xa,
-                None
+                0xa
             ),
             bridgevm_hvf::psci::status::ON_PENDING
         );
@@ -154,12 +149,12 @@ mod tests {
 
         *controls[0].state.lock().unwrap() = PsciState::On;
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x9, 0xa, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x9, 0xa),
             bridgevm_hvf::psci::status::ALREADY_ON
         );
 
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(3), 0x9, 0xa, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(3), 0x9, 0xa),
             PSCI_INVALID_PARAMS
         );
     }
@@ -215,7 +210,7 @@ mod tests {
             .collect();
 
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x8000, 0xfeed, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x8000, 0xfeed),
             PSCI_SUCCESS
         );
 

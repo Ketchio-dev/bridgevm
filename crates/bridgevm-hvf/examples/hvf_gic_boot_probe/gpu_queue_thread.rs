@@ -79,7 +79,7 @@ struct ProbePort<M> {
 
 impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
     fn service(&mut self, out: &mut Vec<MsixMessage>) -> bool {
-        let mut platform = lock_platform(&self.platform, None, 0, HoldSite::GpuQueue);
+        let mut platform = lock_platform(&self.platform, HoldSite::GpuQueue);
         self.copy = platform.service_virtio_gpu_queue_taking_msix(&mut self.memory, out);
         self.needs_scanout = platform.has_virtio_gpu_queue_scanout();
         self.copy.is_some()
@@ -90,7 +90,7 @@ impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
             return false;
         };
         copy.run(&self.memory);
-        let mut platform = lock_platform(&self.platform, None, 0, HoldSite::GpuQueue);
+        let mut platform = lock_platform(&self.platform, HoldSite::GpuQueue);
         self.copy = platform.finish_virtio_gpu_copy_taking_msix(copy, &mut self.memory, out);
         self.needs_scanout = platform.has_virtio_gpu_queue_scanout();
         self.copy.is_some()
@@ -100,7 +100,7 @@ impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
         if !self.needs_scanout {
             return None;
         }
-        lock_platform(&self.platform, None, 0, HoldSite::GpuQueue)
+        lock_platform(&self.platform, HoldSite::GpuQueue)
             .service_virtio_gpu_queue_scanout()
     }
 
@@ -144,7 +144,7 @@ impl GpuQueueThread {
             return Self::inert();
         }
         let unlocked = {
-            let mut locked = lock_platform(platform, None, 0, HoldSite::GpuQueue);
+            let mut locked = lock_platform(platform, HoldSite::GpuQueue);
             if !locked.set_virtio_gpu_queue_wake(Arc::clone(&wake)) {
                 return Self::inert();
             }

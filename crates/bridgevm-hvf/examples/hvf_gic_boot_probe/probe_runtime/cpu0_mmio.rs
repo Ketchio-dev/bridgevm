@@ -94,8 +94,6 @@ impl BootGeneration {
         let (outcome, pending, nvme_io, gpu_copy) = {
             let mut platform_guard = lock_platform(
                 probe.platform,
-                self.smp_trace.as_deref(),
-                0,
                 HoldSite::Mmio(ipa),
             );
             let platform = &mut *platform_guard;
@@ -148,7 +146,7 @@ impl BootGeneration {
         }) {
             let pending = {
                 let mut platform_guard =
-                    lock_platform(platform, self.smp_trace.as_deref(), 0, HoldSite::Mmio(ipa));
+                    lock_platform(platform, HoldSite::Mmio(ipa));
                 self.drain_stats.prepare_pending_delivery(
                     &mut platform_guard,
                     probe.guest_ram,
@@ -160,10 +158,9 @@ impl BootGeneration {
         }
         // A virtio-gpu 2D copy runs here, unlocked; the
         // second hold posts it (gpu_unlocked_copy.rs).
-        let smp_trace = self.smp_trace.as_deref();
         if let Err(error) = self.drain_stats.run_gpu_copies(
             gpu_copy,
-            || lock_platform(platform, smp_trace, 0, HoldSite::Mmio(ipa)),
+            || lock_platform(platform, HoldSite::Mmio(ipa)),
             probe.guest_ram,
             self.drain_trace,
             DrainContext::data_abort(self.exits, self.last_pc),

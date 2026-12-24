@@ -39,13 +39,13 @@
 use std::fmt::Write as _;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use bridgevm_hvf::machine;
 use bridgevm_hvf::pcie::{NVME_BDF, VIRTIO_GPU_BDF};
 
-use crate::{lock_with_optional_trace, SmpTrace, VirtPlatform};
+use crate::VirtPlatform;
 
 /// A charged hold longer than this is counted as long: a whole 20 ms cyclic
 /// buffer without an HDA poll.
@@ -54,14 +54,9 @@ pub(crate) const LONG_HOLD_US: u64 = 20_000;
 /// The probe's platform-lock holds.
 pub(crate) static PLATFORM_HOLDS: PlatformHolds = PlatformHolds::new();
 
-/// Lock the probe's platform at `site`, with wait tracing under SMP tracing.
-pub(crate) fn lock_platform<'a>(
-    platform: &'a Arc<Mutex<VirtPlatform>>,
-    smp_trace: Option<&SmpTrace>,
-    cpu: u64,
-    site: HoldSite,
-) -> HeldPlatform<'a> {
-    PLATFORM_HOLDS.lock(platform, smp_trace, cpu, site)
+/// Lock the probe's platform at `site`.
+pub(crate) fn lock_platform(platform: &Mutex<VirtPlatform>, site: HoldSite) -> HeldPlatform<'_> {
+    PLATFORM_HOLDS.lock(platform, site)
 }
 
 /// `try_lock` the probe's platform at `site`.
@@ -92,24 +87,6 @@ pub(crate) enum HoldSite {
     /// The virtio-gpu queue thread's control-queue pass and its start
     /// (gpu_queue_thread.rs).
     GpuQueue,
-}
-
-impl HoldSite {
-    /// What a poisoned lock's panic names, as each site always has.
-    pub(crate) fn context(self, cpu: u64) -> &'static str {
-        match (self, cpu) {
-            (Self::UartPreload, _) => "cpu0 UART preload platform mutex",
-            (Self::PreRun, 0) => "cpu0 pre-run platform mutex",
-            (Self::PreRun, _) => "secondary pre-run platform mutex",
-            (Self::Mmio(_), 0) => "cpu0 data-abort platform mutex",
-            (Self::Mmio(_), _) => "secondary data-abort platform mutex",
-            (Self::Automation, _) => "cpu0 automation platform mutex",
-            (Self::Display, _) => "ramfb display platform mutex",
-            (Self::AgentService, _) => "agent service platform mutex",
-            (Self::VarsAutosave, _) => "UEFI vars autosave platform mutex",
-            (Self::GpuQueue, _) => "virtio-gpu queue thread platform mutex",
-        }
-    }
 }
 
 /// The record's holders, in print order.
@@ -235,13 +212,9 @@ impl PlatformHolds {
     pub(crate) fn lock<'a>(
         &'a self,
         platform: &'a Mutex<VirtPlatform>,
-        smp_trace: Option<&SmpTrace>,
-        cpu: u64,
         site: HoldSite,
     ) -> HeldPlatform<'a> {
-        let context = site.context(cpu);
-        let guard = lock_with_optional_trace(platform, smp_trace, cpu, "platform mutex", context);
-        self.hold(guard, site)
+        self.hold(platform.lock().expect("platform mutex"), site)
     }
 
     /// `try_lock` `platform`, charged here.
