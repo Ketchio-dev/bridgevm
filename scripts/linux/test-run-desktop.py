@@ -285,6 +285,40 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertEqual(control.read_bytes(), b"")
             self.assertEqual((self.root / "old").read_bytes(), b"POINTER scroll:1@8192x16384\nRESIZE 1280x800\n")
 
+    def test_drag_is_one_line_and_an_interrupted_one_blocks_later_input(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_click=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+
+            def send(command, can_reply=None, **changes):
+                frame = console.exchange(child, dict(command="screenshot"))["frameId"]
+                args = dict(command=command, sessionId=console.session, frameId=frame, x=0, y=0)
+                return console.exchange(child, dict(args, **changes), can_reply=can_reply)
+
+            drag = dict(toX=1, toY=0)
+            for command, bad in (("drag", {}), ("drag", dict(toX=1)), ("drag", dict(drag, toX=2)),
+                                 ("drag", dict(drag, toY=False)), ("drag", dict(drag, hold=True)),
+                                 ("double-click", drag), ("double-click", dict(x=2)), ("click", drag)):
+                self.assertEqual(send(command, **bad)["error"], "invalid-request", (command, bad))
+            # Refused because the client left: nothing is written, so nothing is pressed.
+            self.assertEqual(send("drag", can_reply=lambda: False, **drag)["error"], "control-unavailable")
+            self.assertEqual(control.read_bytes(), b"")
+            writes, write = [], os.write
+            with patch("desktop_stdio.os.write", side_effect=lambda fd, data: writes.append(data) or write(fd, data)):
+                self.assertTrue(send("double-click")["queued"])
+                self.assertTrue(send("drag", **drag)["queued"])
+            self.assertEqual(writes, [b"POINTER double-click:8192x16384\n", b"POINTER drag:8192x16384:24576x16384\n"])
+            # A cut line has no newline and nothing may complete it.
+            with patch("desktop_stdio.os.write", side_effect=lambda fd, data: write(fd, data[:20])):
+                self.assertEqual(send("drag", **drag)["error"], "unconfirmed")
+            for command, extra in (("click", {}), ("drag", drag)):
+                self.assertEqual(send(command, **extra)["error"], "unconfirmed")
+            self.assertEqual(control.read_bytes(), b"".join(writes) + writes[1][:20])
+
     def test_stdio_key_only_queues_one_named_tap_per_request(self):
         child = self.with_frame(args=("--allow-input",))
         run, = self.root.glob("linux.*")

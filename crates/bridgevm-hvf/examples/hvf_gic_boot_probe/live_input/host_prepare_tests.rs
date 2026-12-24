@@ -12,12 +12,12 @@ use std::path::PathBuf;
 #[path = "host_prepare_held_writer_tests.rs"]
 mod held_writer_tests;
 
-struct InputFile {
+pub(super) struct InputFile {
     writer: File,
     path: PathBuf,
 }
 impl InputFile {
-    fn new(label: &str, bytes: &[u8]) -> Self {
+    pub(super) fn new(label: &str, bytes: &[u8]) -> Self {
         for nonce in 0..128 {
             let path = std::env::temp_dir().join(format!(
                 "bridgevm-input-host-{label}-{}-{nonce}.ctl",
@@ -39,7 +39,7 @@ impl InputFile {
         }
         panic!("no fresh input control file available");
     }
-    fn controller(&self, now: Instant) -> LiveInputController {
+    pub(super) fn controller(&self, now: Instant) -> LiveInputController {
         LiveInputController {
             source: Some(InputControlFile::from_path(self.path.clone())),
             offset: 0,

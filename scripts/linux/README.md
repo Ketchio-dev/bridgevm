@@ -232,6 +232,14 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   input can reach firmware, another control or a dialog. Confirm the target and
   check the result visually: `queued: true` means only a control-file write.
   Never repeat an unconfirmed click.
+- The same two click grants enable `bridgevm_linux_double_click` (same arguments) and
+  `bridgevm_linux_drag`, a left-button drag:
+  `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60,"toX":300,"toY":60}`. Both ends must
+  be inside the latest returned image. All click rules above apply. Raw socket commands
+  are `double-click` and `drag`. Each gesture is one control line that includes its
+  release. A drag takes about half a second: send nothing else until a new screenshot
+  shows the result. Build the probe from the same version. An older one ignores both
+  gestures, though the launcher still answers `queued: true`.
 - To move the pointer and send **one vertical wheel notch**, start with
   `--control-socket --allow-scroll` and give MCP **both** `--allow screen --allow scroll`.
   This does not grant clicks, keys or resize. Call `bridgevm_linux_scroll` with

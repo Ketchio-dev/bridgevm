@@ -3,7 +3,8 @@ use super::XhciController;
 pub(super) const HID_ABSOLUTE_POINTER_REPORT_LEN: u32 = 6;
 pub const XHCI_HID_ABSOLUTE_POINTER_REPORT_BYTES: u32 = HID_ABSOLUTE_POINTER_REPORT_LEN;
 const POINTER_AXIS_MAX: u16 = 0x7fff;
-const MAX_POINTER_INPUT_ACTIONS: usize = 16;
+/// A gesture repeats a report to hold it for that many pacing intervals.
+pub(super) const MAX_POINTER_INPUT_ACTIONS: usize = 128;
 const MAX_POINTER_INPUT_REPORTS: usize = MAX_POINTER_INPUT_ACTIONS * 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

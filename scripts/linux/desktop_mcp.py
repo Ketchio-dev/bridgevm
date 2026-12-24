@@ -33,6 +33,9 @@ POWER = "bridgevm_linux_request_power_button"
 KEY = "bridgevm_linux_key"
 TEXT = "bridgevm_linux_text"
 CLICK = "bridgevm_linux_click"
+DOUBLE_CLICK = "bridgevm_linux_double_click"
+DRAG = "bridgevm_linux_drag"
+CLICKS = {CLICK: "click", DOUBLE_CLICK: "double-click", DRAG: "drag"}
 RESIZE = "bridgevm_linux_resize"
 SCROLL = "bridgevm_linux_scroll"
 DIRECTIONS = ("up", "down")
@@ -86,6 +89,15 @@ def tools(allow):
                                 "top left. Use sessionId and frameId from that image. Requires --allow-click on the "
                                 "launcher. Can confirm dialogs. Not proof of delivery. Never replay a lost click.",
                                 dict(sessionId=session, frameId=session, x=pixel, y=pixel), ["sessionId", "frameId", "x", "y"])
+        rules = ("Same IDs, pixels, single-use target and --allow-click grant as bridgevm_linux_click. queued is not proof "
+                 "of delivery: wait a second, then take a new screenshot. Never replay an uncertain request.")
+        available[DOUBLE_CLICK] = tool(DOUBLE_CLICK, "Queue one left double-click at a point of the latest screenshot. " + rules,
+                                       dict(sessionId=session, frameId=session, x=pixel, y=pixel),
+                                       ["sessionId", "frameId", "x", "y"])
+        available[DRAG] = tool(DRAG, "Queue one left-button drag from x,y to toX,toY, both in the latest screenshot. Takes "
+                               "about half a second and ends with a release. Can move or drop items. " + rules,
+                               dict(sessionId=session, frameId=session, x=pixel, y=pixel, toX=pixel, toY=pixel),
+                               ["sessionId", "frameId", "x", "y", "toX", "toY"])
     if "screen" in allow and "resize" in allow:
         available[RESIZE] = tool(RESIZE, "Queue a Linux display mode request with the latest screenshot's sessionId "
                                  "and frameId. Requires --allow-resize on the launcher. Check source size and content "
@@ -120,15 +132,16 @@ def request(name, args):
     if (name == TEXT and args.keys() == {"sessionId", "text"} and valid_session(args["sessionId"])
             and isinstance(args["text"], str) and re.fullmatch(f"[ -~]{{1,{MAX_TEXT}}}", args["text"])):
         return {"command": "text", **args}
-    if name in (CLICK, SCROLL):
-        fields = {"sessionId", "frameId", "x", "y"}
+    if name in CLICKS or name == SCROLL:
+        points = {"x", "y", "toX", "toY"} if name == DRAG else {"x", "y"}
+        fields = {"sessionId", "frameId"} | points
         if name == SCROLL:
             fields.add("direction")
             if args.get("direction") not in DIRECTIONS:
                 raise ValueError
         if (args.keys() == fields and valid_session(args["sessionId"]) and valid_session(args["frameId"])
-                and all(type(args[k]) is int and 0 <= args[k] < 16384 for k in ("x", "y"))):
-            return {"command": "scroll" if name == SCROLL else "click", **args}
+                and all(type(args[k]) is int and 0 <= args[k] < 16384 for k in points)):
+            return {"command": CLICKS.get(name, "scroll"), **args}
     if (name == RESIZE and args.keys() == {"sessionId", "frameId", "mode"}
             and valid_session(args["sessionId"]) and valid_session(args["frameId"]) and args["mode"] in MODES):
         return {"command": "resize", **args}
@@ -252,7 +265,7 @@ def response(name, sent, reply):
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
                          "already-requested", "stale-session", "stale-frame", "control-unavailable", "unconfirmed"):
             raise ValueError
-        if name in (KEY, TEXT, CLICK, RESIZE, SCROLL):
+        if name in (KEY, TEXT, *CLICKS, RESIZE, SCROLL):
             return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
         return result(dict(reply, requested=None) if name == POWER else reply)
@@ -262,7 +275,7 @@ def response(name, sent, reply):
         return result(reply)
     if name == SCREEN and reply.keys() - {"frameId"} == {"ok", "metadata", "pngBase64", "sessionId"}:
         return screenshot(reply, sent.get("crop"))
-    if (name in (KEY, CLICK, RESIZE, SCROLL) and reply.keys() == {"ok", "queued", "sessionId"}
+    if (name in (KEY, *CLICKS, RESIZE, SCROLL) and reply.keys() == {"ok", "queued", "sessionId"}
             and reply["sessionId"] == sent["sessionId"] and reply["queued"] is True):
         return result(reply)
     if (name == TEXT and reply.keys() == {"ok", "queued", "charactersQueued", "sessionId"}
@@ -326,7 +339,7 @@ async def serve(path, pinned, available):
                 return permission_status(None, available)
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
-            if name in (KEY, TEXT, CLICK, RESIZE, SCROLL):
+            if name in (KEY, TEXT, *CLICKS, RESIZE, SCROLL):
                 return result(dict(ok=False, queued=None, error="Request unconfirmed. Do not repeat it."))
             if name == POWER:
                 return result(dict(ok=False, requested=None, error="Power button press unconfirmed. Do not repeat it."))
