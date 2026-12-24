@@ -7,8 +7,8 @@ final class HvfFramebufferMapping {
     let length: Int
     private let descriptor: Int32
 
-    init?(path: String) {
-        guard let mapped = HvfFramebufferMappedRegion.open(path) else { return nil }
+    init?(path: String, growing original: HvfFramebufferMapping? = nil) {
+        guard let mapped = HvfFramebufferMappedRegion.open(path, growing: original) else { return nil }
         descriptor = mapped.descriptor
         pointer = mapped.pointer
         length = mapped.length

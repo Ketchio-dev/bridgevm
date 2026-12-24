@@ -72,7 +72,7 @@ final class HvfFramebufferFrameSource {
             return .iosurface
         }
 
-        guard ensureMapping(), let mapping = framebufferMapping else {
+        guard ensureMapping(), var mapping = framebufferMapping else {
             freshFrameWait.reset()
             invalidate()
             return .unmapped
@@ -93,7 +93,16 @@ final class HvfFramebufferFrameSource {
                 if !askedFirst, framebufferMapping === mapping { frameRequester.post(mapping, path: framebufferPath) }
             }
         }
-        let (read, contents) = readFrame(mapping)
+        var (read, contents) = readFrame(mapping)
+        // Even the frame we just asked for can be larger than the mapping. Retry once on the
+        // same backing before treating the display as lost and cancelling input in every view.
+        if case .invalid = read, let path = framebufferPath,
+           let grown = HvfFramebufferMapping(path: path, growing: mapping) {
+            resetMapping()
+            framebufferMapping = grown
+            mapping = grown
+            (read, contents) = readFrame(mapping)
+        }
         guard case let .frame(width, height, sequence, published) = read else {
             if case .invalid = read {
                 resetMapping(); invalidate()
