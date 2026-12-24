@@ -214,6 +214,42 @@ fn stream(sink: Sink) -> (HdaController, FlatGuestRam) {
 }
 
 #[test]
+fn a_stop_on_an_empty_ring_re_primes_even_if_run_resumes_before_the_callback() {
+    let shared = Arc::new(Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES));
+    let (mut ctrl, mut mem) = stream(Sink {
+        producer: PcmProducer::default(),
+        shared: Arc::clone(&shared),
+        written: Arc::default(),
+    });
+    const FULL: usize = AUDIO_QUEUE_BUFFER_BYTES as usize;
+    let callback = || {
+        let mut buffer = [0; FULL];
+        fill_and_record(&mut buffer, &shared);
+        buffer.iter().filter(|&&b| b == 0x5a).count()
+    };
+    ctrl.poll_for_duration(&mut mem, Duration::from_millis(40));
+    for _ in 0..PREFILL_BYTES / FULL {
+        assert_eq!(callback(), FULL);
+    }
+    assert!(shared.ring.is_empty());
+
+    // The last callback drained while RUN was still set. No callback sees RUN clear.
+    ctrl.mmio_write(REG_SD_CTL, 1, 0, &mut mem);
+    ctrl.mmio_write(REG_SD_CTL, 1, 1 << 1, &mut mem);
+    ctrl.poll_for_duration(&mut mem, Duration::from_millis(5));
+    assert_eq!(shared.ring.len(), FULL / 2);
+    let first = callback();
+    ctrl.poll_for_duration(&mut mem, Duration::from_millis(35));
+    // Wait for prefill, then render the whole sound without a silent half-buffer inside it.
+    assert_eq!(
+        [first, callback(), callback(), callback(), callback()],
+        [0, FULL, FULL, FULL, FULL]
+    );
+    assert!(shared.ring.is_empty());
+    assert_eq!(shared.continuity.snapshot().gaps, 0);
+}
+
+#[test]
 fn a_guest_stop_after_vm_pause_restarts_output_to_flush_the_short_sound() {
     let shared = Arc::new(Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES));
     let (mut ctrl, mut mem) = stream(Sink {
@@ -253,6 +289,43 @@ fn a_guest_stop_after_vm_pause_restarts_output_to_flush_the_short_sound() {
     control.set_paused(true);
     ctrl.mmio_write(REG_SD_CTL, 1, 1, &mut mem); // Empty reset must not restart output.
     assert_eq!(gate.step(control.writes(), idle), None);
+}
+
+#[test]
+fn an_empty_ring_stop_keeps_a_split_frame_until_run_resumes_or_srst_pads_it() {
+    for reset in [false, true] {
+        let shared = Shared::new(16, 8);
+        let mut producer = PcmProducer::default();
+        let callback = || {
+            let mut buffer = [0; 8];
+            fill_and_record(&mut buffer, &shared);
+            buffer
+        };
+        // Drain a primed stream, leaving only the next frame's left channel private.
+        producer.write(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], &shared, 16);
+        assert_eq!(callback(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        producer.stream_stopped(&shared);
+        assert!(shared.ring.is_empty());
+
+        let expected = if reset {
+            producer.stream_reset(&shared);
+            assert_eq!(callback(), [9, 10, 0, 0, 0, 0, 0, 0]); // SRST drains the padded tail.
+            producer.write(&[11, 12, 13, 14], &shared, 16);
+            [11, 12, 13, 14]
+        } else {
+            // RUN resumes before any callback sees the stop.
+            producer.write(&[11, 12], &shared, 16);
+            [9, 10, 11, 12]
+        };
+        assert_eq!(callback(), [0; 8], "one frame waits for prefill");
+        assert_eq!(shared.ring.len(), 4);
+        producer.stream_stopped(&shared);
+        let drained = callback();
+        assert_eq!(drained[..4], expected);
+        assert_eq!(drained[4..], [0; 4]);
+        assert!(shared.ring.is_empty());
+        assert_eq!(stats(&shared), [3, 0, 0, 0, 0]);
+    }
 }
 
 #[test]

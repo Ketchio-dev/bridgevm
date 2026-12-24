@@ -14,9 +14,9 @@
 //! - a span opens at the first callback that delivers guest PCM, so warm-up
 //!   silence before the guest streams, and the start-threshold silence before
 //!   playback is primed (`hda_coreaudio_prefill.rs`), is never counted;
-//! - a span closes when a callback empties the ring after the guest
-//!   stopped its stream (`HdaPcmSink::stream_stopped`) and wrote no PCM since,
-//!   and at teardown; silence after a span's last PCM is never counted.
+//! - a span closes when the stopped stream drains, including a stop with
+//!   the ring already empty, and at teardown; silence after a span's last
+//!   PCM is never counted.
 //!
 //! Record fields, all counted inside spans before teardown began:
 //!
@@ -116,6 +116,7 @@ pub(super) struct ContinuityCounters {
     /// Written before PCM release-publication and read after the consumer's
     /// acquire snapshot. A stop may land at any time, independently of PCM.
     streaming: AtomicBool,
+    stopped_empty: AtomicBool,
     in_span: AtomicBool,
     committed: Tally,
     pending: Tally,
@@ -140,6 +141,11 @@ impl ContinuityCounters {
     /// A generation ended, including reset after a DMA halt; not a RUN-stop count.
     pub(super) fn note_stream_reset(&self) {
         self.streaming.store(false, Relaxed);
+    }
+
+    /// Unlike streaming, this boundary survives the next PCM publication.
+    pub(super) fn note_stopped_empty(&self) {
+        self.stopped_empty.store(true, Relaxed);
     }
 
     pub(super) fn stream_idle(&self) -> bool {
@@ -197,8 +203,7 @@ impl ContinuityCounters {
             .div_ceil(FRAME_BYTES) as u64;
         if stream_ended {
             // The next sound’s prefill silence is not a gap in this one.
-            self.pending.take();
-            self.in_span.store(false, Relaxed);
+            self.end_span();
             return;
         }
         if silent_frames == 0 {
@@ -210,6 +215,11 @@ impl ContinuityCounters {
             underrun_frames: silent_frames,
             contention_callbacks: u64::from(contended),
         });
+    }
+
+    fn end_span(&self) {
+        self.pending.take();
+        self.in_span.store(false, Relaxed);
     }
 
     fn commit_pending(&self) {
@@ -277,6 +287,14 @@ pub(super) fn fill_and_record(destination: &mut [u8], shared: &Shared) {
                 .record_callback(CallbackFill::Contended { capacity_bytes });
         }
     };
+    // The ring was empty at the stop. PCM published since can be resumed
+    // frames or a terminal fragment padded by a later reset. Close the old
+    // span before draining either, leaving playback state to the consumer.
+    if shared.continuity.stopped_empty.swap(false, Relaxed) {
+        shared.prefill.reset();
+        shared.continuity.end_span();
+        shared.continuity.timing.end_playback();
+    }
     let stream_idle = shared.continuity.stream_idle();
     let pcm_bytes = timed_drain(shared, &mut ring, destination, stream_idle);
     let fill = CallbackFill::Drained {
