@@ -20,9 +20,13 @@ struct HvfSharedFolderSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Toggle("Share a folder", isOn: Binding(get: { enabled }, set: setEnabled))
-                .accessibilityIdentifier("bridgevm.runtime.share.enabled")
-                .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Share a folder", isOn: Binding(get: { enabled }, set: setEnabled))
+                    .accessibilityIdentifier("bridgevm.runtime.share.enabled")
+                    .help(session.persistsLibraryPreferences ? "The folder you choose while the VM is stopped is saved for future starts." : "")
+                Text("Files sync both ways. Windows can delete or replace files in the shared folder on your Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if enabled {
                 // In the grouped settings form a titled field also draws its title as a row label, so
                 // each field hides it; the title still names the field for VoiceOver.
