@@ -36,7 +36,7 @@ READ = {
     "settings": "Read saved VM preferences, not live state. Missing preferences are unspecified, not false.",
     "snapshot-list": "List saved snapshot IDs, dates and live-state flags, newest first. Does not verify or restore snapshots.",
     "readiness": "Check launch prerequisites without starting. Launch blockers and release blockers differ.",
-    "status": "Observe the app's retained sessions, ownership, pause and Guest Tools state.",
+    "status": "Observe retained sessions, ownership, pause and Guest Tools state. lastOwnedExit describes the runner, not a Windows shutdown.",
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
     "wait-guest": "Wait for Guest Tools service startup on the same running VM. Does not send a guest command.",
 }
@@ -168,6 +168,27 @@ def native_matches(command, vm, report, success):
     return (report.get(field) is True) == success
 
 
+def session_summary(session):
+    data = select(session, "ownership configurationMatch connectionState guestServiceStarted paused "
+                           "pendingStart suspending graphicsMode d3d11ForwardingAdvertised")
+    last = session.get("lastOwnedExit")
+    if not isinstance(last, dict) or session.get("pendingStart"):
+        return data
+    # An attachment can retain an older exit. During teardown the exited runner can still be owned.
+    if data.get("ownership") == "owned":
+        owned, exited = session.get("ownedProcess"), last.get("process")
+        if not isinstance(owned, dict) or not isinstance(exited, dict):
+            return data
+        if not all(owned.get(k) and owned[k] == exited.get(k) for k in ("token", "processID")):
+            return data
+    elif data.get("ownership") != "owned-exit-observed":
+        return data
+    reason, status = last.get("reason"), last.get("status")
+    if reason in ("exit", "uncaughtSignal", "unknown") and type(status) is int and -(2**31) <= status < 2**31:
+        data["lastOwnedExit"] = dict(reason=reason, status=status)
+    return data
+
+
 def summary(command, report, allowed):
     """Keep app paths, process tokens, config digests and raw installation logs local."""
     if command in ("list", "inspect"):
@@ -177,7 +198,7 @@ def summary(command, report, allowed):
     if command == "settings":
         return select(report, "vmID scope backendKind displayWidth displayHeight cpuCount memoryMiB installPending "
                       "startWithBridgeVM networkEnabled experimental3DAllowed virtioDisplayDriverInstalled hardwareCursor "
-                      "retinaResolution microphoneEnabled clipboardSyncEnabled durableDiskWritesEnabled rollbackEnabled "
+                      "retinaResolution microphoneEnabled clipboardSyncEnabled sharedFolderConfigured durableDiskWritesEnabled rollbackEnabled "
                       "printToMac openGuestFilesOnMac openGuestLinksOnMac guestResolution commandKeyMode")
     if command == "snapshot-list":
         return dict(vmID=report["vmID"], scope=report["scope"], complete=report["complete"],
@@ -202,8 +223,7 @@ def summary(command, report, allowed):
         data.update(select(report, TOGGLES[command][1] + " changed"))
     if command == "status":
         data["savedConfiguration"] = report["savedConfiguration"]["state"]
-        data["sessions"] = [select(s, "ownership configurationMatch connectionState guestServiceStarted paused "
-                                     "pendingStart suspending graphicsMode d3d11ForwardingAdvertised") for s in report["sessions"]]
+        data["sessions"] = [session_summary(s) for s in report["sessions"]]
     if report.get("observation"):
         data["observation"] = select(report["observation"], "phase canCancel")
     reason = report.get("unavailableReason")
