@@ -11,10 +11,11 @@ final class HvfPointerModifierInputTests: XCTestCase {
     /// A synthetic AppKit button or scroll event; the view reads only these fields.
     private final class PointerEvent: NSEvent {
         private let flags: NSEvent.ModifierFlags, button: Int, location: NSPoint
-        private let wheel: CGFloat
+        private let wheel: CGFloat, precise: Bool, momentum: Bool, clicks: Int
         init(_ flags: NSEvent.ModifierFlags = [], button: Int = 0, at location: NSPoint = NSPoint(x: 160, y: 100),
-             wheel: CGFloat = 1) {
+             wheel: CGFloat = 1, precise: Bool = false, momentum: Bool = false, clicks: Int = 1) {
             self.flags = flags; self.button = button; self.location = location; self.wheel = wheel
+            self.precise = precise; self.momentum = momentum; self.clicks = clicks
             super.init()
         }
         required init?(coder: NSCoder) { nil }
@@ -23,9 +24,10 @@ final class HvfPointerModifierInputTests: XCTestCase {
         override var locationInWindow: NSPoint { location }
         override var scrollingDeltaX: CGFloat { 0 }
         override var scrollingDeltaY: CGFloat { wheel }
-        override var hasPreciseScrollingDeltas: Bool { false }
+        override var hasPreciseScrollingDeltas: Bool { precise }
         override var phase: NSEvent.Phase { [] }
-        override var momentumPhase: NSEvent.Phase { [] }
+        override var momentumPhase: NSEvent.Phase { momentum ? .changed : [] }
+        override var clickCount: Int { clicks }
     }
 
     /// agent.ctl lines up to the end of negotiation; `deliver` acknowledges everything after them.
@@ -127,10 +129,11 @@ final class HvfPointerModifierInputTests: XCTestCase {
 
     func testHalfAScrollDoesNotTurnIntoZoomWhenCommandGoesDown() throws {
         try withOrderedDisplay(pointer: ["MODIFIERS"]) { view, session, fixture in
-            view.scrollWheel(with: PointerEvent(wheel: 0.5))
-            view.scrollWheel(with: PointerEvent(.command, wheel: 0.5))
+            // 320 points show one guest pixel, so 24,000 points are one notch and these are half of one.
+            view.scrollWheel(with: PointerEvent(wheel: 12_000, precise: true))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 12_000, precise: true))
             XCTAssertEqual(try deliver(fixture, session), [], "A plain scroll must not count toward Ctrl+wheel")
-            view.scrollWheel(with: PointerEvent(.command, wheel: 0.5))
+            view.scrollWheel(with: PointerEvent(.command, wheel: 12_000, precise: true))
             XCTAssertEqual(try deliver(fixture, session), ["scroll:1@16384x16384:c"])
         }
     }
