@@ -118,6 +118,28 @@ fn network_requires_an_explicit_choice_for_one_exact_id() {
 }
 
 #[test]
+fn durable_disk_writes_forwards_only_one_explicit_choice() {
+    let verb = ["bridgevm", "app", "set-durable-disk-writes"];
+    let flag = "--durable-disk-writes";
+    for choice in ["on", "off"] {
+        let options = ["개발-vm", flag, choice, "--library", "/VMs", "--json"];
+        let args = [&verb[..], &options].concat();
+        let expected = [&["--cli", verb[2]][..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &[flag, "on", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec![flag, "true"],
+        vec![flag, "off", flag, "on"],
+        vec![flag, "on", "--network", "off"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn resources_require_both_values_for_one_exact_id() {
     let verb = ["bridgevm", "app", "set-resources"];
     let values = ["--cpus", "3", "--memory-mib", "4096"];

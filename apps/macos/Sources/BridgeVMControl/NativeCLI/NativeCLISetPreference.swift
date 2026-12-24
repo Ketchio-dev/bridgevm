@@ -6,7 +6,7 @@ struct NativeCLISetPreference: Encodable {
     let vmID: String
     /// Requested values; only complete confirms them. Omitted changed means the reply was inconclusive.
     let cpuCount, memoryMiB: Int?
-    let networkEnabled: Bool?
+    let networkEnabled, durableDiskWritesEnabled: Bool?
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
@@ -16,20 +16,31 @@ struct NativeCLISetPreference: Encodable {
     var exitStatus: Int32 { complete ? 0 : (unavailableReason == "hostResourceLimit" ? 2 : 1) }
 
     static func run(rootURL: URL, id: String, cpuCount: Int, memoryMiB: Int) -> Self {
-        run(rootURL: rootURL, id: id, operation: .resources, cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: nil)
+        run(rootURL: rootURL, id: id, operation: .resources, cpuCount: cpuCount, memoryMiB: memoryMiB)
     }
 
     static func run(rootURL: URL, id: String, networkEnabled: Bool) -> Self {
-        run(rootURL: rootURL, id: id, operation: .network, cpuCount: nil, memoryMiB: nil, networkEnabled: networkEnabled)
+        run(rootURL: rootURL, id: id, operation: .network, networkEnabled: networkEnabled)
+    }
+
+    static func run(rootURL: URL, id: String, durableDiskWritesEnabled: Bool) -> Self {
+        run(rootURL: rootURL, id: id, operation: .durableDiskWrites, durableDiskWritesEnabled: durableDiskWritesEnabled)
     }
 
     private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
-                            cpuCount: Int?, memoryMiB: Int?, networkEnabled: Bool?) -> Self {
+                            cpuCount: Int? = nil, memoryMiB: Int? = nil, networkEnabled: Bool? = nil,
+                            durableDiskWritesEnabled: Bool? = nil) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
             let showChoices = operation == .resources && reason == "hostResourceLimit"
-            return Self(schema: operation == .network ? "bridgevm.app-set-network.v1" : "bridgevm.app-set-resources.v1",
+            let schema = switch operation {
+            case .resources: "bridgevm.app-set-resources.v1"
+            case .network: "bridgevm.app-set-network.v1"
+            case .durableDiskWrites: "bridgevm.app-set-durable-disk-writes.v1"
+            }
+            return Self(schema: schema,
                         vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
-                        networkEnabled: networkEnabled, complete: reason == nil, changed: changed, unavailableReason: reason,
+                        networkEnabled: networkEnabled, durableDiskWritesEnabled: durableDiskWritesEnabled,
+                        complete: reason == nil, changed: changed, unavailableReason: reason,
                         maximumCPUCount: showChoices ? NativeRuntimeSettingsRequest.cpuLimit : nil,
                         memoryChoicesMiB: showChoices ? CreateVMMemoryOptions.current.choicesMiB : nil)
         }
@@ -43,7 +54,8 @@ struct NativeCLISetPreference: Encodable {
                 library: library.identity, vmID: id, savedConfiguration: saved))
             request = .init(schema: operation, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: status.appInstanceID, vmID: id, savedDigest: digest,
-                cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled)
+                cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled,
+                durableDiskWritesEnabled: durableDiskWritesEnabled)
         } catch {
             return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
@@ -72,6 +84,7 @@ struct NativeCLISetPreference: Encodable {
         guard let reason = unavailableReason else {
             let value: String
             if let networkEnabled { value = "networking \(networkEnabled ? "on" : "off")" }
+            else if let durableDiskWritesEnabled { value = "durable disk writes \(durableDiskWritesEnabled ? "on" : "off")" }
             else if let cpuCount, let memoryMiB { value = "\(cpuCount) CPUs, \(memoryMiB) MiB" }
             else { return "" }
             return "\(NativeCLITextValue.escaped(vmID)): \(value) for the next start (\(changed == true ? "saved" : "unchanged")).\n"

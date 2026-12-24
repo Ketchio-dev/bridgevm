@@ -38,6 +38,14 @@ extension NativeCLI {
       JSON schema: bridgevm.app-set-network.v1. Exit 0 confirms the requested
       setting, 1 means refused or unconfirmed, 2 means invalid input.
 
+    set-durable-disk-writes ID --durable-disk-writes on|off
+      Shut down Windows and keep BridgeVM open. Starting with the next boot,
+      on makes Windows wait for each disk flush to reach your Mac’s storage.
+      Off (the default) keeps flushes ordered, but if your Mac loses power,
+      Windows may lose about the last second of writes.
+      JSON schema: bridgevm.app-set-durable-disk-writes.v1. Exit 0 confirms the
+      setting, 1 means refused or unconfirmed, 2 means invalid input.
+
     Readiness runs the app's start checks without opening Keychain or starting
     Windows. Unexamined recovery records are reported without changing them.
     Readiness JSON schema: bridgevm.app-readiness.v1.

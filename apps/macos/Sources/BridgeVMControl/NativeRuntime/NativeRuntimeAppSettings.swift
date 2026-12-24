@@ -25,8 +25,8 @@ extension LibraryModel {
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
         let unchanged: Bool
         let apply: (HvfEngineSession, HvfEngineSession.RegistrationPublish) -> Bool
-        switch (request.schema, request.cpuCount, request.memoryMiB, request.networkEnabled) {
-        case let (.resources, cpus?, memory?, nil):
+        switch (request.schema, request.cpuCount, request.memoryMiB, request.networkEnabled, request.durableDiskWritesEnabled) {
+        case let (.resources, cpus?, memory?, nil, nil):
             guard NativeRuntimeSettingsRequest.supported(cpuCount: cpus, memoryMiB: memory, keeping: saved)
             else { return .hostResourceLimit }
             unchanged = saved.hvfCPUs == cpus && saved.hvfRAMMiB == memory
@@ -34,11 +34,17 @@ extension LibraryModel {
                 let result = session.applyResources(memMiB: memory, cpus: cpus, publish: publish)
                 return result.message == nil && result.memMiB == memory && result.cpus == cpus
             }
-        case let (.network, nil, nil, enabled?):
+        case let (.network, nil, nil, enabled?, nil):
             unchanged = (saved.networkEnabled ?? true) == enabled
             apply = { session, publish in
                 let result = session.applyNetworkToggle(enabled, publish: publish)
                 return result.message == nil && result.isOn == enabled && session.config.virtioNet == enabled
+            }
+        case let (.durableDiskWrites, nil, nil, nil, enabled?):
+            unchanged = (saved.durableDiskWritesEnabled ?? false) == enabled
+            apply = { session, publish in
+                let result = session.applyDurableDiskWritesToggle(enabled, publish: publish)
+                return result.message == nil && result.isOn == enabled && session.config.durableDiskWrites == enabled
             }
         default: throw NativeRuntimeError.invalidMessage
         }

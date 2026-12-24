@@ -74,6 +74,10 @@ extension NativeCLI {
             let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, networkEnabled: enabled)
             try output(result, json: options.json, text: result.text)
             return result.exitStatus
+        case let .setDurableDiskWrites(id, enabled):
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, durableDiskWritesEnabled: enabled)
+            try output(result, json: options.json, text: result.text)
+            return result.exitStatus
         case .settings(let id):
             let settings = try NativeCLISettings(rootURL: options.libraryRoot, id: id)
             try output(settings, json: options.json, text: settings.text)

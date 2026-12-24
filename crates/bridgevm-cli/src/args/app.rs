@@ -32,7 +32,7 @@ impl Args for AppArgs {
             .mut_subcommands(|verb| verb.arg(library.clone()))
             .arg(library)
             .arg(json)
-            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -216,6 +216,12 @@ pub(crate) enum AppCommand {
         id: String,
         #[arg(long, value_parser = ["on", "off"])]
         network: String,
+    },
+    /// Choose whether each Windows disk flush waits for durable storage on the next boot. Requires the app open and Windows shut down.
+    SetDurableDiskWrites {
+        id: String,
+        #[arg(long, value_parser = ["on", "off"])]
+        durable_disk_writes: String,
     },
     /// Save CPU count and memory together for a shut-down Windows VM. Requires the app open.
     SetResources {
