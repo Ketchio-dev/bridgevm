@@ -6,7 +6,6 @@ use std::{
     net::{IpAddr, Ipv4Addr as StdIpv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     os::fd::AsRawFd,
     path::PathBuf,
-    sync::OnceLock,
     time::Instant,
 };
 
@@ -87,8 +86,8 @@ fn reset_flow(
         TCP_FLAG_RST | TCP_FLAG_ACK,
         &[],
     );
-    stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
-    stats.socket_errors = stats.socket_errors.saturating_add(1);
+    stats.tcp_segments_out += 1;
+    stats.socket_errors += 1;
     note_tcp_reset(stats, reason, key, Some(&flow.stream), Some(error));
 }
 
@@ -167,11 +166,6 @@ impl HostSocketOutboundIpv4Handler {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn udp_flow_count(&self) -> usize {
-        self.udp_flows.len()
-    }
-
     /// Answers the wake thread's kick and marks the flows whose sockets it saw
     /// become readable (or finish connecting).
     pub(crate) fn take_ready_sockets(&mut self) {
@@ -215,9 +209,8 @@ impl HostSocketOutboundIpv4Handler {
         now: u64,
     ) -> io::Result<&mut IcmpFlow> {
         get_or_insert_lru(&mut self.icmp_flows, key, self.max_icmp_flows, || {
-            RawIcmpSocket::new_nonblocking().map(|socket| {
-                #[cfg(target_os = "macos")]
-                let _ = watch_socket(&self.wake, socket.fd, false);
+            icmp_socket().map(|socket| {
+                let _ = watch_socket(&self.wake, socket.as_raw_fd(), false);
                 IcmpFlow {
                     socket,
                     guest_ip,
@@ -240,15 +233,7 @@ impl HostSocketOutboundIpv4Handler {
         flow.guest_ip = packet.src;
         flow.last_activity = now;
         flow.socket
-            .send_to(packet.payload, StdIpv4Addr::from(packet.dst))
-            .inspect(|bytes_sent| {
-                if trace_icmp_enabled() {
-                    eprintln!(
-                        "bridgevm icmp forward dst={} guest_id=0x{guest_identifier:04x} bytes={bytes_sent}",
-                        StdIpv4Addr::from(packet.dst),
-                    );
-                }
-            })?;
+            .send_to(packet.payload, (StdIpv4Addr::from(packet.dst), 0))?;
         self.evict_idle_flows();
         Ok(())
     }
@@ -484,7 +469,7 @@ impl HostSocketOutboundIpv4Handler {
                             &recv_scratch[..len],
                         );
                         if key.public_dst == DNS_IP && key.public_dst_port == 53 {
-                            stats.dns_replies = stats.dns_replies.saturating_add(1);
+                            stats.dns_replies += 1;
                             if std::mem::take(dns_unreachable) {
                                 crate::host_log::out(DNS_REACHABLE_LINE);
                             }
@@ -498,16 +483,16 @@ impl HostSocketOutboundIpv4Handler {
                                 break;
                             }
                         } else {
-                            stats.udp_datagrams_out = stats.udp_datagrams_out.saturating_add(1);
+                            stats.udp_datagrams_out += 1;
                         }
                     }
                     Err(e) if would_block(&e) => {
-                        stats.udp_recv_again = stats.udp_recv_again.saturating_add(1);
+                        stats.udp_recv_again += 1;
                         flow.readable = !flow.watched;
                         break;
                     }
                     Err(_) => {
-                        stats.socket_errors = stats.socket_errors.saturating_add(1);
+                        stats.socket_errors += 1;
                         break;
                     }
                 }
@@ -540,7 +525,7 @@ impl HostSocketOutboundIpv4Handler {
                 TCP_FLAG_RST | TCP_FLAG_ACK,
                 &[],
             );
-            stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+            stats.tcp_segments_out += 1;
             note_tcp_reset(stats, reset.reason, &reset.key, None, reset.error);
         }
         let now = self.now_ms();
@@ -570,7 +555,7 @@ impl HostSocketOutboundIpv4Handler {
                     match flow.syn_due(now) {
                         Some(true) => {
                             flow.queue_syn(key, guest_mac, reply_queue);
-                            stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+                            stats.tcp_segments_out += 1;
                         }
                         Some(false) => remove_scratch.push(*key),
                         None => {}
@@ -583,13 +568,13 @@ impl HostSocketOutboundIpv4Handler {
                             active = true;
                             flow.state = TcpProxyState::Established;
                             flow.queue_syn_ack(key, guest_mac, reply_queue);
-                            stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+                            stats.tcp_segments_out += 1;
                             None
                         }
                         Ok(Some(errno)) => Some(HostError::os(errno)),
                         Err(e) => Some(HostError::from(&e)),
                         Ok(None) => {
-                            stats.tcp_connect_again = stats.tcp_connect_again.saturating_add(1);
+                            stats.tcp_connect_again += 1;
                             flow.readable = !flow.watched;
                             None
                         }
@@ -604,8 +589,8 @@ impl HostSocketOutboundIpv4Handler {
                             TCP_FLAG_RST | TCP_FLAG_ACK,
                             &[],
                         );
-                        stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
-                        stats.socket_errors = stats.socket_errors.saturating_add(1);
+                        stats.tcp_segments_out += 1;
+                        stats.socket_errors += 1;
                         note_tcp_reset(
                             stats,
                             TcpResetReason::Connect,
@@ -644,7 +629,7 @@ impl HostSocketOutboundIpv4Handler {
                             window,
                             &[],
                         );
-                        stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+                        stats.tcp_segments_out += 1;
                         flow.pending_ack = false;
                         active = true;
                     }
@@ -700,33 +685,24 @@ impl HostSocketOutboundIpv4Handler {
         let recv_scratch = &mut self.icmp_recv_scratch;
         for (key, flow) in &mut self.icmp_flows {
             for _ in 0..Self::MAX_ICMP_RECV_PER_POLL {
-                match flow.socket.recv_from(recv_scratch) {
-                    Ok((len, _)) => {
+                match flow.socket.recv(recv_scratch) {
+                    Ok(len) => {
                         flow.last_activity = now;
-                        let recv = &recv_scratch[..len];
-                        let first_byte = recv.first().copied().unwrap_or(0);
-                        let trace_icmp = trace_icmp_enabled();
                         if let Some(frame) = build_rewritten_icmp_echo_reply_frame(
                             guest_mac,
                             GATEWAY_MAC,
                             key.dst_ip,
                             flow.guest_ip,
-                            recv,
+                            &mut recv_scratch[..len],
                             key.guest_identifier,
                         ) {
-                            if trace_icmp {
-                                trace_icmp_recv(len, first_byte, "accepted");
-                            }
                             reply_queue.push_back(frame);
-                            stats.icmp_external_replies =
-                                stats.icmp_external_replies.saturating_add(1);
-                        } else if trace_icmp {
-                            trace_icmp_recv(len, first_byte, icmp_reply_rejection_reason(recv));
+                            stats.icmp_external_replies += 1;
                         }
                     }
                     Err(e) if would_block(&e) => break,
                     Err(_) => {
-                        stats.socket_errors = stats.socket_errors.saturating_add(1);
+                        stats.socket_errors += 1;
                         break;
                     }
                 }
@@ -802,27 +778,4 @@ impl OutboundIpv4Handler for HostSocketOutboundIpv4Handler {
     fn dns_server_changes(&self) -> u64 {
         self.dns.changes
     }
-}
-
-pub(crate) fn icmp_reply_rejection_reason(reply: &[u8]) -> &'static str {
-    let Some(offset) = icmp_reply_payload_offset(reply) else {
-        return "malformed";
-    };
-    let icmp = &reply[offset..];
-    if icmp[0] != 0 {
-        return "not_echo_reply";
-    }
-    if icmp[1] != 0 {
-        return "nonzero_code";
-    }
-    "rejected"
-}
-
-pub(crate) fn trace_icmp_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("BRIDGEVM_TRACE_ICMP").is_some())
-}
-
-pub(crate) fn trace_icmp_recv(len: usize, first_byte: u8, outcome: &str) {
-    eprintln!("bridgevm icmp recv bytes={len} first=0x{first_byte:02x} {outcome}");
 }

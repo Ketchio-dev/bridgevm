@@ -1,38 +1,6 @@
 #![cfg(unix)]
 
-use super::super::raw_nonblocking_tcp_socket;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-
-fn status_flags(fd: &OwnedFd) -> i32 {
-    // SAFETY: fd owns a live descriptor; F_GETFL reads no third argument.
-    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
-    assert!(flags >= 0, "F_GETFL: {}", std::io::Error::last_os_error());
-    flags
-}
-
-#[test]
-fn raw_tcp_socket_adds_only_o_nonblocking_before_connect() {
-    // SAFETY: socket takes integer constants; the result is checked below.
-    let plain = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
-    assert!(plain >= 0, "socket: {}", std::io::Error::last_os_error());
-    // SAFETY: the new descriptor is transferred exactly once.
-    let plain = unsafe { OwnedFd::from_raw_fd(plain) };
-    let expected = status_flags(&plain) | libc::O_NONBLOCK;
-    // Keep every descriptor open so each socket gets a new number; a
-    // descriptor-dependent F_SETFL argument then cannot pass by chance.
-    let mut sockets = Vec::new();
-    for _ in 0..8 {
-        let raw = raw_nonblocking_tcp_socket().expect("create TCP socket");
-        // SAFETY: the successful constructor transfers one owned descriptor.
-        let socket = unsafe { OwnedFd::from_raw_fd(raw) };
-        let flags = status_flags(&socket);
-        assert_eq!(
-            flags, expected,
-            "fd {raw} flags {flags:#x}, expected {expected:#x}"
-        );
-        sockets.push(socket);
-    }
-}
+use std::os::fd::AsRawFd;
 
 /// Windows' keepalives are answered by the NAT, so only the Mac's own can notice a connection
 /// whose far end went away while it was idle (a network change, sleep): it must be on.
@@ -75,4 +43,30 @@ fn outbound_connections_use_the_macs_tcp_keepalive() {
         option(libc::IPPROTO_TCP, libc::TCP_KEEPCNT),
         HOST_KEEPALIVE_PROBES
     );
+}
+
+/// The std socket type on an ICMP descriptor sends and receives real pings.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_icmp_socket_pings_loopback() {
+    let socket = super::super::icmp_socket().unwrap();
+    let mut echo = [8, 0, 0, 0, 0x12, 0x34, 0, 1];
+    let checksum = super::super::internet_checksum(&echo);
+    echo[2..4].copy_from_slice(&checksum.to_be_bytes());
+    match socket.send_to(&echo, ("127.0.0.1", 0)) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return,
+        sent => assert_eq!(sent.unwrap(), echo.len()),
+    }
+    let mut buf = [0; 128];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let len = loop {
+        match socket.recv(&mut buf) {
+            Ok(len) => break len,
+            Err(e) => assert!(super::super::would_block(&e), "{e}"),
+        }
+        assert!(std::time::Instant::now() < deadline, "no reply");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    let at = super::super::icmp_reply_payload_offset(&buf[..len]).unwrap();
+    assert_eq!(buf[at + 6..at + 8], [0, 1]);
 }

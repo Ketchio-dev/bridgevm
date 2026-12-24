@@ -306,8 +306,8 @@ impl TcpFlow {
     ) -> HostRead {
         if std::mem::take(&mut self.send.resend) && self.send.in_flight() != 0 {
             self.resend_oldest(key, guest_mac, reply_queue, scratch);
-            stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
-            stats.tcp_fast_retransmits = stats.tcp_fast_retransmits.saturating_add(1);
+            stats.tcp_segments_out += 1;
+            stats.tcp_fast_retransmits += 1;
         }
         if self
             .send
@@ -319,8 +319,8 @@ impl TcpFlow {
                 self.resend_oldest(key, guest_mac, reply_queue, scratch);
                 self.send.recover = Some(self.send.next);
                 self.send.rto_ms = (self.send.rto_ms * 2).min(MAX_RTO_MS);
-                stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
-                stats.tcp_timeout_retransmits = stats.tcp_timeout_retransmits.saturating_add(1);
+                stats.tcp_segments_out += 1;
+                stats.tcp_timeout_retransmits += 1;
             } else if self.send.window == 0 && !self.send.fin_sent {
                 // One below the window, so the guest answers with its current one.
                 let seq = self.send.una.wrapping_sub(1);
@@ -336,8 +336,8 @@ impl TcpFlow {
                     &[],
                 );
                 self.send.rto_ms = (self.send.rto_ms * 2).min(MAX_RTO_MS);
-                stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
-                stats.tcp_zero_window_probes = stats.tcp_zero_window_probes.saturating_add(1);
+                stats.tcp_segments_out += 1;
+                stats.tcp_zero_window_probes += 1;
             }
         }
         let mut result = HostRead::Idle;
@@ -346,7 +346,7 @@ impl TcpFlow {
             let spare = unacked.capacity() - unacked.len();
             let room = self.send.room().min(spare + *unacked_budget);
             if room == 0 {
-                stats.tcp_window_full = stats.tcp_window_full.saturating_add(1);
+                stats.tcp_window_full += 1;
                 break;
             }
             if !self.readable {
@@ -357,7 +357,7 @@ impl TcpFlow {
                 Ok(0) => (TCP_FLAG_FIN | TCP_FLAG_ACK, 0),
                 Ok(len) => (TCP_FLAG_PSH | TCP_FLAG_ACK, len),
                 Err(e) if would_block(&e) => {
-                    stats.tcp_read_again = stats.tcp_read_again.saturating_add(1);
+                    stats.tcp_read_again += 1;
                     self.readable = !self.watched;
                     break;
                 }
@@ -379,7 +379,7 @@ impl TcpFlow {
                 window,
                 payload,
             );
-            stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+            stats.tcp_segments_out += 1;
             append_within_budget(&mut self.send.unacked, payload, unacked_budget);
             if len == 0 {
                 // The FIN takes one sequence number.

@@ -1,7 +1,10 @@
+//! Host sockets std cannot open: a TCP connect that does not block, and
+//! unprivileged ICMP.
+
 use std::{
     io,
-    net::{Ipv4Addr as StdIpv4Addr, TcpStream},
-    os::fd::{FromRawFd, RawFd},
+    net::{Ipv4Addr as StdIpv4Addr, TcpStream, UdpSocket},
+    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
 };
 
 pub(crate) fn would_block(err: &io::Error) -> bool {
@@ -11,149 +14,75 @@ pub(crate) fn would_block(err: &io::Error) -> bool {
     )
 }
 
-pub(crate) use super::tcp_connection_state::tcp_connect_error;
-
-#[cfg(target_os = "macos")]
-#[derive(Debug)]
-pub(crate) struct RawIcmpSocket {
-    pub(crate) fd: RawFd,
-}
-
-#[cfg(target_os = "macos")]
-impl RawIcmpSocket {
-    pub(crate) fn new_nonblocking() -> io::Result<Self> {
-        // SAFETY: socket is called with valid constants; errors are returned via errno.
-        let fd = unsafe { socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if let Err(err) = set_raw_icmp_socket_nonblocking(fd) {
-            let _ = raw_close(fd);
-            return Err(err);
-        }
-        Ok(Self { fd })
-    }
-
-    pub(crate) fn send_to(&self, message: &[u8], dst: StdIpv4Addr) -> io::Result<usize> {
-        let addr = RawSockAddrIn::new(dst, 0);
-        // SAFETY: message and addr point to valid memory for the duration of the call.
-        let rc = unsafe {
-            sendto(
-                self.fd,
-                message.as_ptr().cast(),
-                message.len(),
-                0,
-                (&addr as *const RawSockAddrIn).cast::<RawSockAddr>(),
-                std::mem::size_of::<RawSockAddrIn>() as RawSockLen,
-            )
-        };
-        if rc >= 0 {
-            Ok(rc as usize)
-        } else {
-            Err(io::Error::last_os_error())
-        }
-    }
-
-    pub(crate) fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, StdIpv4Addr)> {
-        // SAFETY: zeroed sockaddr_in is a valid writable buffer for recvfrom.
-        let mut addr = unsafe { std::mem::zeroed::<RawSockAddrIn>() };
-        let mut len = std::mem::size_of::<RawSockAddrIn>() as RawSockLen;
-        // SAFETY: buf and addr point to valid writable memory for the duration of the call.
-        let rc = unsafe {
-            recvfrom(
-                self.fd,
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-                0,
-                (&mut addr as *mut RawSockAddrIn).cast::<RawSockAddr>(),
-                &mut len,
-            )
-        };
-        if rc >= 0 {
-            Ok((rc as usize, StdIpv4Addr::from(addr.sin_addr.to_ne_bytes())))
-        } else {
-            Err(io::Error::last_os_error())
+pub(crate) fn tcp_connect_error(stream: &TcpStream) -> io::Result<Option<i32>> {
+    match stream.take_error()? {
+        Some(err) => Ok(Some(err.raw_os_error().unwrap_or(1))),
+        None => {
+            // A zero-length peek can succeed before the connection completes.
+            // An established peer, not receipt of application data, proves readiness.
+            match stream.peer_addr() {
+                Ok(_) => Ok(Some(0)),
+                Err(err) if would_block(&err) => Ok(None),
+                Err(err) if err.kind() == io::ErrorKind::NotConnected => Ok(None),
+                Err(err) => Ok(Some(err.raw_os_error().unwrap_or(1))),
+            }
         }
     }
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn raw_icmp_nonblocking_flags(flags: i32) -> i32 {
-    flags | O_NONBLOCK
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn set_raw_icmp_socket_nonblocking(fd: RawFd) -> io::Result<()> {
-    // SAFETY: fcntl is declared with C's variadic ABI, which is required for
-    // F_SETFL on arm64 macOS.
-    let flags = unsafe { fcntl(fd, F_GETFL) };
-    if flags < 0 {
+fn ipv4_socket(kind: libc::c_int, protocol: libc::c_int) -> io::Result<OwnedFd> {
+    // SAFETY: socket takes integer constants; the result is checked below.
+    let fd = unsafe { libc::socket(libc::AF_INET, kind, protocol) };
+    if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: fcntl operates on the socket fd created above.
-    if unsafe { fcntl(fd, F_SETFL, raw_icmp_nonblocking_flags(flags)) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    // SAFETY: the new descriptor is transferred exactly once.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-#[cfg(target_os = "macos")]
-impl Drop for RawIcmpSocket {
-    fn drop(&mut self) {
-        let _ = raw_close(self.fd);
-    }
+/// An unprivileged ICMP socket. It is a datagram socket, which is all that
+/// `UdpSocket` needs of it.
+pub(crate) fn icmp_socket() -> io::Result<UdpSocket> {
+    let socket = UdpSocket::from(ipv4_socket(libc::SOCK_DGRAM, libc::IPPROTO_ICMP)?);
+    socket.set_nonblocking(true)?;
+    Ok(socket)
 }
 
-#[cfg(not(target_os = "macos"))]
-#[derive(Debug)]
-pub(crate) struct RawIcmpSocket;
-
-#[cfg(not(target_os = "macos"))]
-impl RawIcmpSocket {
-    pub(crate) fn new_nonblocking() -> io::Result<Self> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "unprivileged ICMP datagram sockets are only enabled on macOS",
-        ))
-    }
-
-    pub(crate) fn send_to(&self, _message: &[u8], _dst: StdIpv4Addr) -> io::Result<usize> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "icmp unsupported",
-        ))
-    }
-
-    pub(crate) fn recv_from(&self, _buf: &mut [u8]) -> io::Result<(usize, StdIpv4Addr)> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "icmp unsupported",
-        ))
-    }
-}
-
-#[cfg(unix)]
+/// The stream may still be connecting (`tcp_connect_error`): a connect that
+/// blocks here would stall the NAT for the whole handshake timeout.
 pub(crate) fn nonblocking_tcp_connect(dst: StdIpv4Addr, port: u16) -> io::Result<TcpStream> {
-    let fd = raw_nonblocking_tcp_socket()?;
-    set_host_keepalive(fd);
-    let connect_result = raw_connect_ipv4(fd, dst, port);
-    if let Err(err) = connect_result {
-        if !raw_connect_in_progress(&err) {
-            let _ = raw_close(fd);
-            return Err(err);
+    let stream = TcpStream::from(ipv4_socket(libc::SOCK_STREAM, 0)?);
+    stream.set_nonblocking(true)?;
+    set_host_keepalive(stream.as_raw_fd());
+    let address = sockaddr(dst, port);
+    // SAFETY: address is an initialized IPv4 sockaddr of the length passed.
+    let connected = unsafe {
+        libc::connect(
+            stream.as_raw_fd(),
+            (&raw const address).cast(),
+            std::mem::size_of_val(&address) as libc::socklen_t,
+        )
+    };
+    if connected != 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EINPROGRESS) {
+            return Err(error);
         }
     }
-    // SAFETY: fd is a valid TCP socket created above and ownership is moved into TcpStream.
-    let stream = unsafe { TcpStream::from_raw_fd(fd) };
-    stream.set_nonblocking(true)?;
     Ok(stream)
 }
 
-#[cfg(not(unix))]
-pub(crate) fn nonblocking_tcp_connect(dst: StdIpv4Addr, port: u16) -> io::Result<TcpStream> {
-    let stream = TcpStream::connect(SocketAddrV4::new(dst, port))?;
-    stream.set_nonblocking(true)?;
-    Ok(stream)
+pub(crate) fn sockaddr(ip: StdIpv4Addr, port: u16) -> libc::sockaddr_in {
+    // SAFETY: sockaddr_in consists of integer fields; zero is a valid initializer.
+    let mut address: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    #[cfg(target_os = "macos")]
+    {
+        address.sin_len = std::mem::size_of_val(&address) as u8;
+    }
+    address.sin_family = libc::AF_INET as libc::sa_family_t;
+    address.sin_port = port.to_be();
+    address.sin_addr.s_addr = u32::from_ne_bytes(ip.octets());
+    address
 }
 
 /// The NAT answers Windows' own keepalive probes itself (host_socket.rs), so a connection whose
@@ -197,174 +126,3 @@ pub(crate) fn set_host_keepalive(_fd: RawFd) {}
 pub(crate) const HOST_KEEPALIVE_IDLE_S: i32 = 60;
 pub(crate) const HOST_KEEPALIVE_INTERVAL_S: i32 = 10;
 pub(crate) const HOST_KEEPALIVE_PROBES: i32 = 6;
-
-#[cfg(unix)]
-pub(crate) fn raw_nonblocking_tcp_socket() -> io::Result<RawFd> {
-    // SAFETY: socket is called with valid constants; errors are returned via errno.
-    let fd = unsafe { socket(AF_INET, SOCK_STREAM, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: fcntl operates on the socket fd created above.
-    let flags = unsafe { fcntl(fd, F_GETFL) };
-    if flags < 0 || unsafe { fcntl(fd, F_SETFL, flags | O_NONBLOCK) } < 0 {
-        let err = io::Error::last_os_error();
-        let _ = raw_close(fd);
-        return Err(err);
-    }
-    Ok(fd)
-}
-
-#[cfg(unix)]
-pub(crate) fn raw_connect_ipv4(fd: RawFd, dst: StdIpv4Addr, port: u16) -> io::Result<()> {
-    let addr = RawSockAddrIn::new(dst, port);
-    // SAFETY: addr points to a properly initialized IPv4 sockaddr for this platform.
-    let rc = unsafe {
-        connect(
-            fd,
-            (&addr as *const RawSockAddrIn).cast::<RawSockAddr>(),
-            std::mem::size_of::<RawSockAddrIn>() as RawSockLen,
-        )
-    };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn raw_connect_in_progress(err: &io::Error) -> bool {
-    matches!(
-        err.raw_os_error(),
-        Some(ERRNO_EINPROGRESS) | Some(ERRNO_EALREADY) | Some(ERRNO_EWOULDBLOCK)
-    )
-}
-
-#[cfg(unix)]
-pub(crate) fn raw_close(fd: RawFd) -> io::Result<()> {
-    // SAFETY: close is called with a raw fd; errors are surfaced through errno.
-    let rc = unsafe { close(fd) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) type RawSockLen = u32;
-#[cfg(target_os = "macos")]
-#[repr(C)]
-pub(crate) struct RawSockAddr {
-    pub(crate) sa_len: u8,
-    pub(crate) sa_family: u8,
-    pub(crate) sa_data: [u8; 14],
-}
-#[cfg(target_os = "macos")]
-#[repr(C)]
-pub(crate) struct RawSockAddrIn {
-    pub(crate) sin_len: u8,
-    pub(crate) sin_family: u8,
-    pub(crate) sin_port: u16,
-    pub(crate) sin_addr: u32,
-    pub(crate) sin_zero: [u8; 8],
-}
-#[cfg(target_os = "macos")]
-impl RawSockAddrIn {
-    pub(crate) fn new(dst: StdIpv4Addr, port: u16) -> Self {
-        Self {
-            sin_len: std::mem::size_of::<Self>() as u8,
-            sin_family: AF_INET as u8,
-            sin_port: port.to_be(),
-            sin_addr: u32::from_ne_bytes(dst.octets()),
-            sin_zero: [0; 8],
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) type RawSockLen = u32;
-#[cfg(target_os = "linux")]
-#[repr(C)]
-pub(crate) struct RawSockAddr {
-    pub(crate) sa_family: u16,
-    pub(crate) sa_data: [u8; 14],
-}
-#[cfg(target_os = "linux")]
-#[repr(C)]
-pub(crate) struct RawSockAddrIn {
-    pub(crate) sin_family: u16,
-    pub(crate) sin_port: u16,
-    pub(crate) sin_addr: u32,
-    pub(crate) sin_zero: [u8; 8],
-}
-#[cfg(target_os = "linux")]
-impl RawSockAddrIn {
-    pub(crate) fn new(dst: StdIpv4Addr, port: u16) -> Self {
-        Self {
-            sin_family: AF_INET as u16,
-            sin_port: port.to_be(),
-            sin_addr: u32::from_ne_bytes(dst.octets()),
-            sin_zero: [0; 8],
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) const AF_INET: i32 = 2;
-#[cfg(target_os = "linux")]
-pub(crate) const AF_INET: i32 = 2;
-#[cfg(unix)]
-pub(crate) const SOCK_STREAM: i32 = 1;
-#[cfg(target_os = "macos")]
-pub(crate) const SOCK_DGRAM: i32 = 2;
-#[cfg(target_os = "macos")]
-pub(crate) const IPPROTO_ICMP: i32 = 1;
-#[cfg(unix)]
-pub(crate) const F_GETFL: i32 = 3;
-#[cfg(unix)]
-pub(crate) const F_SETFL: i32 = 4;
-#[cfg(target_os = "macos")]
-pub(crate) const O_NONBLOCK: i32 = 0x0004;
-#[cfg(target_os = "linux")]
-pub(crate) const O_NONBLOCK: i32 = 0o4000;
-#[cfg(target_os = "macos")]
-pub(crate) const ERRNO_EINPROGRESS: i32 = 36;
-#[cfg(target_os = "linux")]
-pub(crate) const ERRNO_EINPROGRESS: i32 = 115;
-#[cfg(target_os = "macos")]
-pub(crate) const ERRNO_EALREADY: i32 = 37;
-#[cfg(target_os = "linux")]
-pub(crate) const ERRNO_EALREADY: i32 = 114;
-#[cfg(target_os = "macos")]
-pub(crate) const ERRNO_EWOULDBLOCK: i32 = 35;
-#[cfg(target_os = "linux")]
-pub(crate) const ERRNO_EWOULDBLOCK: i32 = 11;
-
-#[cfg(unix)]
-unsafe extern "C" {
-    fn socket(domain: i32, ty: i32, protocol: i32) -> RawFd;
-    fn connect(fd: RawFd, addr: *const RawSockAddr, len: RawSockLen) -> i32;
-    // C fcntl is variadic; Apple arm64 passes variadic arguments on the stack.
-    fn fcntl(fd: RawFd, cmd: i32, ...) -> i32;
-    fn close(fd: RawFd) -> i32;
-    #[cfg(target_os = "macos")]
-    fn sendto(
-        fd: RawFd,
-        buf: *const std::ffi::c_void,
-        len: usize,
-        flags: i32,
-        addr: *const RawSockAddr,
-        addr_len: RawSockLen,
-    ) -> isize;
-    #[cfg(target_os = "macos")]
-    fn recvfrom(
-        fd: RawFd,
-        buf: *mut std::ffi::c_void,
-        len: usize,
-        flags: i32,
-        addr: *mut RawSockAddr,
-        addr_len: *mut RawSockLen,
-    ) -> isize;
-}

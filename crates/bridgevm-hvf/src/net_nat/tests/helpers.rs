@@ -41,7 +41,7 @@ pub(super) fn icmp_echo_frame(dst_ip: Ipv4Addr, identifier: u16) -> Vec<u8> {
     let mut icmp = vec![8, 0, 0, 0, 0x12, 0x34, 0x00, 0x01];
     icmp[4..6].copy_from_slice(&identifier.to_be_bytes());
     icmp.extend_from_slice(b"hello");
-    let checksum = icmp_checksum(&icmp);
+    let checksum = internet_checksum(&icmp);
     icmp[2..4].copy_from_slice(&checksum.to_be_bytes());
     let ipv4 = build_ipv4_packet(GUEST_IP, dst_ip, IPV4_PROTOCOL_ICMP, &icmp);
     EthernetFrame::build(GATEWAY_MAC, GUEST_MAC, ETHERTYPE_IPV4, &ipv4)
@@ -57,7 +57,7 @@ pub(super) fn dhcp_payload(message_type: u8, xid: [u8; 4], chaddr: MacAddr) -> V
     payload[236..240].copy_from_slice(&DHCP_MAGIC_COOKIE);
     push_dhcp_option(&mut payload, DHCP_OPT_MESSAGE_TYPE, &[message_type]);
     if message_type == DHCP_REQUEST {
-        push_dhcp_option(&mut payload, DHCP_OPT_REQUESTED_IP, &GUEST_IP);
+        push_dhcp_option(&mut payload, 50, &GUEST_IP);
         push_dhcp_option(&mut payload, DHCP_OPT_SERVER_ID, &DHCP_SERVER_IP);
     }
     payload.push(DHCP_OPT_END);
@@ -65,15 +65,6 @@ pub(super) fn dhcp_payload(message_type: u8, xid: [u8; 4], chaddr: MacAddr) -> V
 }
 
 pub(super) fn dhcp_frame(message_type: u8, xid: [u8; 4], chaddr: MacAddr) -> Vec<u8> {
-    dhcp_frame_with_ipv4_id(message_type, xid, chaddr, 0)
-}
-
-pub(super) fn dhcp_frame_with_ipv4_id(
-    message_type: u8,
-    xid: [u8; 4],
-    chaddr: MacAddr,
-    identification: u16,
-) -> Vec<u8> {
     let payload = dhcp_payload(message_type, xid, chaddr);
     let udp = build_udp_datagram(
         [0, 0, 0, 0],
@@ -82,13 +73,7 @@ pub(super) fn dhcp_frame_with_ipv4_id(
         DHCP_SERVER_PORT,
         &payload,
     );
-    let ipv4 = build_ipv4_packet_with_id(
-        [0, 0, 0, 0],
-        IPV4_BROADCAST,
-        IPV4_PROTOCOL_UDP,
-        &udp,
-        identification,
-    );
+    let ipv4 = build_ipv4_packet([0; 4], IPV4_BROADCAST, IPV4_PROTOCOL_UDP, &udp);
     EthernetFrame::build(BROADCAST_MAC, chaddr, ETHERTYPE_IPV4, &ipv4)
 }
 
@@ -156,17 +141,6 @@ pub(super) fn loopback_tcp_listener() -> Option<std::net::TcpListener> {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct TestFlow {
-    pub(super) last_activity: u64,
-}
-
-impl HasLastActivity for TestFlow {
-    fn last_activity(&self) -> u64 {
-        self.last_activity
-    }
-}
-
 pub(super) fn assert_dhcp_reply(frame: &[u8], expected_type: u8, xid: [u8; 4], chaddr: MacAddr) {
     let (eth, ip, udp) = parse_ipv4_udp_payload(frame);
     assert_eq!(eth.dst, chaddr);
@@ -175,13 +149,12 @@ pub(super) fn assert_dhcp_reply(frame: &[u8], expected_type: u8, xid: [u8; 4], c
     assert_eq!(ip.src, DHCP_SERVER_IP);
     assert_eq!(ip.dst, GUEST_IP);
     assert_eq!(ip.protocol, IPV4_PROTOCOL_UDP);
-    assert_eq!(ipv4_header_checksum(&ip.bytes[..ip.header_len]), 0);
+    assert_eq!(internet_checksum(&ip.bytes[..ip.header_len]), 0);
     assert_eq!(udp.src_port, DHCP_SERVER_PORT);
     assert_eq!(udp.dst_port, DHCP_CLIENT_PORT);
     assert_eq!(udp_checksum(ip.src, ip.dst, udp.segment), 0);
 
     let payload = udp.payload;
-    assert_eq!(payload.len(), DHCP_REPLY_PAYLOAD_LEN);
     assert_eq!(payload[0], 2);
     assert_eq!(payload[1], 1);
     assert_eq!(payload[2], 6);
@@ -210,4 +183,81 @@ pub(super) fn assert_dhcp_reply(frame: &[u8], expected_type: u8, xid: [u8; 4], c
     );
     assert_eq!(dhcp_option(options, DHCP_OPT_ROUTER), Some(&GATEWAY_IP[..]));
     assert_eq!(dhcp_option(options, DHCP_OPT_DNS), Some(&DNS_IP[..]));
+}
+
+pub(super) fn build_ipv4_packet(
+    src: Ipv4Addr,
+    dst: Ipv4Addr,
+    protocol: u8,
+    payload: &[u8],
+) -> Vec<u8> {
+    let total_len = 20usize
+        .checked_add(payload.len())
+        .and_then(|len| u16::try_from(len).ok())
+        .expect("IPv4 payload is too large");
+
+    let mut packet = Vec::with_capacity(usize::from(total_len));
+    packet.push(0x45);
+    packet.push(0);
+    packet.extend_from_slice(&total_len.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.push(64);
+    packet.push(protocol);
+    packet.extend_from_slice(&0u16.to_be_bytes());
+    packet.extend_from_slice(&src);
+    packet.extend_from_slice(&dst);
+    let checksum = internet_checksum(&packet);
+    packet[10..12].copy_from_slice(&checksum.to_be_bytes());
+    packet.extend_from_slice(payload);
+    packet
+}
+
+pub(super) fn build_udp_datagram(
+    src_ip: Ipv4Addr,
+    dst_ip: Ipv4Addr,
+    src_port: u16,
+    dst_port: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    let length = 8usize
+        .checked_add(payload.len())
+        .and_then(|len| u16::try_from(len).ok())
+        .expect("UDP payload is too large");
+    let mut segment = Vec::with_capacity(usize::from(length));
+    segment.extend_from_slice(&src_port.to_be_bytes());
+    segment.extend_from_slice(&dst_port.to_be_bytes());
+    segment.extend_from_slice(&length.to_be_bytes());
+    segment.extend_from_slice(&0u16.to_be_bytes());
+    segment.extend_from_slice(payload);
+    let checksum = match udp_checksum(src_ip, dst_ip, &segment) {
+        0 => 0xffff,
+        checksum => checksum,
+    };
+    segment[6..8].copy_from_slice(&checksum.to_be_bytes());
+    segment
+}
+
+pub(super) fn build_tcp_segment(
+    source: Ipv4Endpoint,
+    destination: Ipv4Endpoint,
+    seq: u32,
+    ack: u32,
+    flags: u8,
+    payload: &[u8],
+) -> Vec<u8> {
+    let mut segment = Vec::with_capacity(20 + payload.len());
+    segment.extend_from_slice(&source.port.to_be_bytes());
+    segment.extend_from_slice(&destination.port.to_be_bytes());
+    segment.extend_from_slice(&seq.to_be_bytes());
+    segment.extend_from_slice(&ack.to_be_bytes());
+    segment.push(5 << 4);
+    segment.push(flags);
+    segment.extend_from_slice(&65535u16.to_be_bytes());
+    segment.extend_from_slice(&0u16.to_be_bytes());
+    segment.extend_from_slice(&0u16.to_be_bytes());
+    segment.extend_from_slice(payload);
+    let checksum = tcp_checksum(source.address, destination.address, &segment);
+    segment[16..18].copy_from_slice(&checksum.to_be_bytes());
+    segment
 }

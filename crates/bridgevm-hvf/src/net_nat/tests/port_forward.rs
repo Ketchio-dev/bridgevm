@@ -124,9 +124,9 @@ fn a_guest_port_that_refuses_closes_the_host_connection() {
         Err(error) => assert_eq!(error.kind(), ErrorKind::ConnectionReset),
         Ok(n) => panic!("read {n} bytes from a refused forward"),
     }
-    assert!(nat.outbound_ipv4_handler().tcp_flows.is_empty());
+    assert!(nat.outbound_ipv4.tcp_flows.is_empty());
     // Said for the app's notice (Windows isn't accepting connections there), until one opens.
-    assert!(nat.outbound_ipv4_handler().forwards[0].unanswered);
+    assert!(nat.outbound_ipv4.forwards[0].unanswered);
     let _second = client(port);
     let (nat_port, nat_isn) = syn(&mut nat);
     nat.transmit(&tcp_guest_frame(
@@ -138,7 +138,7 @@ fn a_guest_port_that_refuses_closes_the_host_connection() {
         TCP_FLAG_SYN | TCP_FLAG_ACK,
         &[],
     ));
-    assert!(!nat.outbound_ipv4_handler().forwards[0].unanswered);
+    assert!(!nat.outbound_ipv4.forwards[0].unanswered);
     assert_eq!(
         forward_unanswered_line(GUEST_PORT),
         "BVNET forward-unanswered guest=8080"
@@ -156,7 +156,7 @@ fn an_unanswered_syn_is_resent_then_the_host_connection_closes() {
     syn(&mut nat);
     let started = Instant::now();
     let mut resent = 0;
-    while !nat.outbound_ipv4_handler().tcp_flows.is_empty() {
+    while !nat.outbound_ipv4.tcp_flows.is_empty() {
         assert!(
             started.elapsed() < Duration::from_secs(30),
             "never given up"
@@ -171,7 +171,7 @@ fn an_unanswered_syn_is_resent_then_the_host_connection_closes() {
     }
     assert!(resent >= 3, "{resent} resends");
     assert!(
-        nat.outbound_ipv4_handler().forwards[0].unanswered,
+        nat.outbound_ipv4.forwards[0].unanswered,
         "said for the app's notice"
     );
     let mut buf = [0u8; 16];
@@ -266,13 +266,10 @@ fn a_requested_change_is_taken_once_by_the_live_nat() {
         guest: 80,
     }]);
     nat.poll_host_sockets();
-    assert_eq!(nat.outbound_ipv4_handler().forward_host_ports(), [port]);
-    nat.outbound_ipv4_handler_mut().set_forwards(&[]);
+    assert_eq!(nat.outbound_ipv4.forward_host_ports(), [port]);
+    nat.outbound_ipv4.set_forwards(&[]);
     nat.poll_host_sockets();
-    assert!(
-        nat.outbound_ipv4_handler().forwards.is_empty(),
-        "taken once"
-    );
+    assert!(nat.outbound_ipv4.forwards.is_empty(), "taken once");
 }
 
 #[test]
@@ -307,7 +304,7 @@ fn a_guest_syn_to_the_gateway_opens_no_host_connection() {
         &[],
     ));
     nat.poll_host_sockets();
-    assert!(nat.outbound_ipv4_handler().tcp_flows.is_empty());
+    assert!(nat.outbound_ipv4.tcp_flows.is_empty());
     assert_eq!(nat.stats().tcp_noflow_drops, 1);
 }
 
@@ -327,16 +324,16 @@ fn a_kept_rule_says_an_unanswered_port_again_after_a_live_change() {
         TCP_FLAG_RST | TCP_FLAG_ACK,
         &[],
     ));
-    assert!(nat.outbound_ipv4_handler().forwards[0].unanswered);
+    assert!(nat.outbound_ipv4.forwards[0].unanswered);
     let kept = PortForward {
         host: 0,
         guest: GUEST_PORT,
     };
-    nat.outbound_ipv4_handler_mut().set_forwards(&[kept]);
+    nat.outbound_ipv4.set_forwards(&[kept]);
     assert_eq!(
-        nat.outbound_ipv4_handler().forward_host_ports(),
+        nat.outbound_ipv4.forward_host_ports(),
         [port],
         "kept listener"
     );
-    assert!(!nat.outbound_ipv4_handler().forwards[0].unanswered);
+    assert!(!nat.outbound_ipv4.forwards[0].unanswered);
 }
