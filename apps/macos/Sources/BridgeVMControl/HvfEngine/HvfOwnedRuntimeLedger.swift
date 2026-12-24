@@ -13,6 +13,7 @@ struct HvfOwnedRuntimeLedger {
     private var helper = HvfOwnedRuntimeRole()
     private var swtpm = HvfOwnedRuntimeRole()
     var helperRunning: Bool { helper.live != nil }
+    var liveHelperGeneration: UInt64? { helper.live?.generation }
 
     init(identity: HvfOwnedRuntimeIdentity, manifestSHA256: String) {
         self.identity = identity; self.manifestSHA256 = manifestSHA256
