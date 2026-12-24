@@ -135,7 +135,8 @@ or Tab in text: look at what was typed in a screenshot, then send the `enter` ke
   queues none. Never replay an uncertain one: it could type the text twice.
 - Reports are paced at 30 ms, so 32 characters take about two seconds or longer.
   Later keys, text, clicks and scrolls wait behind it while Linux is reading
-  the keyboard. Resizes and power requests do **not** wait. Before clicking or
+  the keyboard. Power requests do **not** wait. A resize doesn't wait for text
+  being typed, but does wait behind other queued input. Before clicking or
   scrolling, still take screenshots until all the text appears.
   If focus moves meanwhile, the rest goes to the new target. A guest USB reset or
   restart can discard characters.
