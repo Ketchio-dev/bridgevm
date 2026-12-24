@@ -214,6 +214,42 @@ fn stream(sink: Sink) -> (HdaController, FlatGuestRam) {
 }
 
 #[test]
+fn a_stop_on_an_empty_ring_re_primes_even_if_run_resumes_before_the_callback() {
+    let shared = Arc::new(Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES));
+    let (mut ctrl, mut mem) = stream(Sink {
+        producer: PcmProducer::default(),
+        shared: Arc::clone(&shared),
+        written: Arc::default(),
+    });
+    const FULL: usize = AUDIO_QUEUE_BUFFER_BYTES as usize;
+    let callback = || {
+        let mut buffer = [0; FULL];
+        fill_and_record(&mut buffer, &shared);
+        buffer.iter().filter(|&&b| b == 0x5a).count()
+    };
+    ctrl.poll_for_duration(&mut mem, Duration::from_millis(40));
+    for _ in 0..PREFILL_BYTES / FULL {
+        assert_eq!(callback(), FULL);
+    }
+    assert!(shared.ring.is_empty());
+
+    // The last callback drained while RUN was still set. No callback sees RUN clear.
+    ctrl.mmio_write(REG_SD_CTL, 1, 0, &mut mem);
+    ctrl.mmio_write(REG_SD_CTL, 1, 1 << 1, &mut mem);
+    ctrl.poll_for_duration(&mut mem, Duration::from_millis(5));
+    assert_eq!(shared.ring.len(), FULL / 2);
+    let first = callback();
+    ctrl.poll_for_duration(&mut mem, Duration::from_millis(35));
+    // Wait for prefill, then render the whole sound without a silent half-buffer inside it.
+    assert_eq!(
+        [first, callback(), callback(), callback(), callback()],
+        [0, FULL, FULL, FULL, FULL]
+    );
+    assert!(shared.ring.is_empty());
+    assert_eq!(shared.continuity.snapshot().gaps, 0);
+}
+
+#[test]
 fn a_guest_stop_after_vm_pause_restarts_output_to_flush_the_short_sound() {
     let shared = Arc::new(Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES));
     let (mut ctrl, mut mem) = stream(Sink {

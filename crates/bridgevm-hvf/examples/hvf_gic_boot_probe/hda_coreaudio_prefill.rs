@@ -44,6 +44,10 @@ impl Prefill {
         }
     }
 
+    pub(super) fn reset(&self) {
+        self.primed.store(false, Relaxed);
+    }
+
     /// Drain the ring into one callback buffer once playback is primed, and
     /// return the PCM bytes copied. Callback thread only, under the consumer guard.
     pub(in crate::hda_coreaudio) fn drain(
