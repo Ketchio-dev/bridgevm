@@ -13,7 +13,7 @@ enum HvfWindowsInstallISOCheck {
     static func problem(isoPath: String) -> String? {
         // A file that can't be read (its drive was ejected, say) gets Create's own sentence for that.
         guard VMLibrary.isReadableRegularFile(isoPath) else { return CreateFailure.isoUnreadable }
-        // Attaching a file that is already open in Finder fails, after about ten seconds: read the user's own mount.
+        // Attaching a file that is already open in Finder fails: read the user's own mount.
         if let mounts = mountsOfOpenImage(isoPath) { return mounts.contains(where: hasArmBootLoader) ? nil : notArm64 }
         // Disk Arbitration wants a mount point the user owns: the user's temporary folder, as the script.
         let mountRoot = FileManager.default.temporaryDirectory
