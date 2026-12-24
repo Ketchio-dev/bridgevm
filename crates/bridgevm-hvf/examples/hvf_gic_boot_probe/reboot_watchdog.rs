@@ -2,16 +2,10 @@
 
 use crate::*;
 
-#[path = "reboot_watchdog/boot_progress.rs"]
-mod boot_progress;
-#[path = "reboot_watchdog/boot_progress_kill.rs"]
-mod boot_progress_kill;
 #[path = "reboot_watchdog/host_diagnostic_stop.rs"]
 mod host_diagnostic_stop;
 #[path = "reboot_watchdog/host_term_stop.rs"]
 mod host_term_stop;
-pub(crate) use boot_progress::*;
-pub(crate) use boot_progress_kill::*;
 pub(crate) use host_diagnostic_stop::*;
 pub(crate) use host_term_stop::*;
 

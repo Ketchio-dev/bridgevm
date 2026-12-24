@@ -7,7 +7,7 @@ use std::time::Instant;
 fn before_term_the_watcher_sleeps_instead_of_polling() {
     // The real kqueue wait, and TERM never comes. A TERM another test raises
     // in this process can only end the waiting early.
-    let (requested, run) = (AtomicBool::new(false), BootProgressWatchdog::new());
+    let (requested, run) = (AtomicBool::new(false), AtomicBool::new(true));
     let (term, waits) = (TermEvent::new(), AtomicUsize::new(0));
     let counted = || {
         waits.fetch_add(1, Ordering::SeqCst);
@@ -17,7 +17,7 @@ fn before_term_the_watcher_sleeps_instead_of_polling() {
         scope.spawn(|| watch(&requested, &run, counted, || {}));
         std::thread::sleep(Duration::from_millis(1100));
         let woke = waits.load(Ordering::SeqCst);
-        run.disarm();
+        run.store(false, Ordering::SeqCst);
         // A 10 ms poll wakes about 110 times in this window.
         assert!(woke <= 3, "the watcher woke {woke} times in 1.1 s before TERM");
     });
@@ -29,7 +29,7 @@ fn after_term_the_watcher_kicks_vcpu0_promptly_and_keeps_kicking() {
     // the TERM, or kicked once and went back to its wait, would take ARMED_CHECK (1 s). Half a
     // second tells the two apart and holds on a loaded CI runner (a 50 ms window did not).
     let prompt = ARMED_CHECK / 2;
-    let (requested, run) = (AtomicBool::new(false), BootProgressWatchdog::new());
+    let (requested, run) = (AtomicBool::new(false), AtomicBool::new(true));
     let (term_tx, term_rx) = mpsc::channel::<()>();
     let (kick_tx, kick_rx) = mpsc::channel::<Instant>();
     // Stands in for the kqueue: the injected TERM ends the wait, as the
@@ -46,7 +46,7 @@ fn after_term_the_watcher_kicks_vcpu0_promptly_and_keeps_kicking() {
         term_tx.send(()).unwrap();
         let first = kick_rx.recv_timeout(prompt);
         let second = kick_rx.recv_timeout(prompt);
-        run.disarm(); // before any assert: the scope joins the watcher
+        run.store(false, Ordering::SeqCst); // before any assert: the scope joins the watcher
         assert!(!early, "kicked before TERM");
         let first = first.expect("no prompt kick after TERM");
         assert!(first - sent < prompt);

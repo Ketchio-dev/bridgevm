@@ -161,7 +161,7 @@ impl Guest {
         mmio_write(&mut platform, &mut self.mem, BAR + register, size, value);
     }
 
-    /// A vCPU exit's drain at `now`, as interrupt_delivery/prepare.rs runs it
+    /// A vCPU exit's drain at `now`, as interrupt_delivery.rs runs it
     /// with that host time: HDA polls, and the MSIs it queued are delivered.
     pub(super) fn exit_poll(&mut self, now: Instant) {
         let messages = {

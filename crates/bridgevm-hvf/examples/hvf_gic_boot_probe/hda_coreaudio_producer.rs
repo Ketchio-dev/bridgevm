@@ -1,7 +1,6 @@
 //! Producer-side PCM framing, fed by the CoreAudio sink's HdaPcmSink entry
 //! points. The callback never observes partial frames.
 
-use super::hda_coreaudio_atomic_ring::PcmQueue;
 use super::hda_coreaudio_frames::{PcmFrames, Publication};
 use super::hda_coreaudio_stats::Shared;
 use super::{CoreAudioPcmSink, BITS_PER_CHANNEL, CHANNELS, RING_CAPACITY_BYTES, SAMPLE_RATE};

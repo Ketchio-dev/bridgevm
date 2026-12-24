@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::super::super::tests::{cleanup, config, frame, read_fb, scratch_path};
+use super::super::super::tests::{cleanup, config, frame, scratch_path};
 use super::super::{timing, wake::uptime_ns, RamfbDisplayThread};
 use super::{exporter_with, published, wait_for, SharedConfig, SharedRam};
 use bridgevm_hvf::display_fb::DisplayFramebuffer;
@@ -64,12 +64,14 @@ fn marker(path: &Path) -> u32 {
         .map_or(0, |word| u32::from_le_bytes(word.try_into().unwrap()))
 }
 
-#[path = "ramfb_display_request_measurement.rs"]
-mod measurement;
-use measurement::{field, receipt, settled};
+/// The published sequence once no frame is being written.
+fn settled(path: &Path) -> Option<u64> {
+    let (sequence, _) = published(path)?;
+    (sequence & 1 == 0).then_some(sequence)
+}
 
 #[test]
-fn publishes_within_one_ms_of_a_frame_request() {
+fn a_frame_request_publishes_at_once() {
     let path = scratch_path();
     let ram = SharedRam::with(&frame(1));
     let (thread, _config) = exporter_with(&path, NO_DEADLINE, &ram, Some(config()));
@@ -78,39 +80,26 @@ fn publishes_within_one_ms_of_a_frame_request() {
     });
     wait_for("the writer to answer requests", || marker(&path) == MARKER);
     let mut latencies = Vec::new();
-    let mut diagnostics = Vec::new();
     for redraw in 0..20u8 {
         ram.draw(&frame(redraw + 10));
-        let before = settled(&path).unwrap();
         let posted = Instant::now();
-        let request_stamp = request(&path);
-        while settled(&path).is_none_or(|sequence| sequence == before) {
-            assert!(
-                posted.elapsed() < Duration::from_secs(1),
-                "request {redraw} unanswered"
-            );
+        request(&path);
+        let sequence = 4 + 2 * u64::from(redraw);
+        let done = loop {
+            // The completion instant, which no observer's scheduling delays.
+            let (published, done) = timing::lock(&thread.timing).publication_receipt();
+            if published == sequence / 2 {
+                break done.unwrap();
+            }
+            assert!(posted.elapsed() < Duration::from_secs(1), "{redraw}");
             std::thread::yield_now();
-        }
-        let observed = posted.elapsed();
-        assert_eq!(published(&path), Some((before + 2, frame(redraw + 10))));
-        let sample = receipt(&thread, &path, before, posted, request_stamp, observed);
-        latencies.push(sample.1);
-        diagnostics.push(sample);
+        };
+        assert_eq!(published(&path), Some((sequence, frame(redraw + 10))));
+        latencies.push(done - posted);
     }
-    let record = timing::lock(&thread.timing).record();
     latencies.sort();
     let median = latencies[latencies.len() / 2];
-    assert!(
-        median <= Duration::from_millis(1),
-        "producer median {median:?} of {latencies:?}; observer/producer/header {diagnostics:?}; {record}"
-    );
-    // The record keeps its grammar: one tick per request after the first
-    // frame, each late by the time since the app stamped its request.
-    assert_eq!(
-        (field(&record, "ticks="), field(&record, "published=")),
-        (21, 21)
-    );
-    assert!(field(&record, "late_le_1ms=") >= 11, "{record}");
+    assert!(median <= Duration::from_millis(1), "{latencies:?}");
     drop(thread);
     cleanup(&path);
 }

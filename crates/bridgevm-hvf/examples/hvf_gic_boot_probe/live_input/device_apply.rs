@@ -213,6 +213,9 @@ fn drain_linux_keyboard(platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMu
     }
 }
 
+/// The app counts the accepted and rejected lines this file prints as commands
+/// taken (HvfLegacyInputActivity.swift): change their wording on both sides.
+///
 /// Queue a KEY or POINTER command: `Ok(false)` if it was rejected, `Err(true)`
 /// if its endpoint is busy.
 fn queue_input(
@@ -243,10 +246,7 @@ fn queue_input(
                     .map_err(|error| matches!(error, XhciPointerInputQueueError::Busy))
             }
             Err(error) => {
-                eprintln!(
-                    "live input rejected: kind=pointer parse_error={}",
-                    error.name()
-                );
+                eprintln!("live input rejected: kind=pointer parse_error={error}");
                 Ok(false)
             }
         },

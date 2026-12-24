@@ -15,14 +15,14 @@ fn hda_tick_advances_stream_without_vcpu_exits() {
     let mut guest = Guest::new(start);
     // The RUN write; from here on no vCPU exit polls the controller.
     guest.write(REG_SD_CTL, 1, RUN_IOCE);
-    let (gate, mut counts) = (Mutex::new(()), TickCounts::default());
+    let gate = Mutex::new(());
     for tick in 0..=50u32 {
         let late = match tick {
             0 | 50 => 0,
             _ => LATENESS_US[tick as usize % LATENESS_US.len()],
         };
         let now = start + TICK_INTERVAL * tick + Duration::from_micros(late);
-        tick_once(&mut guest, &gate, now, &mut counts).unwrap();
+        tick_once(&mut guest, &gate, now).unwrap();
     }
     // 250 ms of DMA from the first tick's time base, to one frame.
     let played = guest.played.load(SeqCst);
@@ -43,7 +43,6 @@ fn hda_tick_advances_stream_without_vcpu_exits() {
     let r = guest.records();
     let per_poll = [r["ioc_completions"], r["msis_sent"], r["max_iocs_per_poll"]];
     assert_eq!(per_poll, [25, 25, 1]);
-    assert_eq!((counts.ticks, counts.msis, counts.busy), (51, 25, 0));
 }
 
 /// T17 r92's running-poll gaps beyond its exit bursts: 54 of 20-50 ms (here
@@ -57,7 +56,7 @@ fn r92_gaps() -> Vec<Duration> {
 
 /// Replays the schedule from RUN: bursts of exits 0.1 ms apart around each
 /// gap, and, with the tick, a deadline-paced tick 0.25 ms late every 5 ms.
-fn replay(with_tick: bool) -> (Guest, TickCounts) {
+fn replay(with_tick: bool) -> Guest {
     let start = Instant::now();
     let mut guest = Guest::new(start);
     guest.write(REG_SD_CTL, 1, RUN_IOCE);
@@ -78,7 +77,7 @@ fn replay(with_tick: bool) -> (Guest, TickCounts) {
         .map(|tick| start + TICK_INTERVAL * tick + late)
         .take_while(|tick| with_tick && *tick <= at)
         .collect();
-    let (gate, mut counts) = (Mutex::new(()), TickCounts::default());
+    let gate = Mutex::new(());
     let (mut exits, mut ticks) = (exits.into_iter().peekable(), ticks.into_iter().peekable());
     // Events in host-time order; an exit first when both fall at once.
     loop {
@@ -91,26 +90,25 @@ fn replay(with_tick: bool) -> (Guest, TickCounts) {
         if exit_first {
             guest.exit_poll(exits.next().unwrap());
         } else {
-            tick_once(&mut guest, &gate, ticks.next().unwrap(), &mut counts).unwrap();
+            tick_once(&mut guest, &gate, ticks.next().unwrap()).unwrap();
         }
     }
-    (guest, counts)
+    guest
 }
 
 #[test]
 fn hda_tick_bounds_gaps_under_live_burst_schedule() {
     // Exits alone give r92's buckets, so the replay has the run's shape.
-    let (guest, counts) = replay(false);
+    let guest = replay(false);
     let r = guest.records();
     let buckets = [r["gap_le_50ms"], r["gap_le_100ms"], r["gap_gt_100ms"]];
     assert_eq!(buckets, [54, 1, 1], "{r:?}");
     assert_eq!([r["capped_polls"], r["capped_lost_ms"]], [1, 116]);
     assert!(r["repeat_passes"] > 0, "stale laps replayed: {r:?}");
     assert!(r["msis_sent"] < r["ioc_completions"], "IOCs shared MSIs");
-    assert_eq!(counts, TickCounts::default());
     // With the tick no running poll waits past one interval of lateness:
     // nothing over 10 ms, nothing capped, no lap replayed, an MSI per IOC.
-    let (guest, counts) = replay(true);
+    let guest = replay(true);
     let r = guest.records();
     let over_10ms = [
         r["gap_le_20ms"],
@@ -127,5 +125,5 @@ fn hda_tick_bounds_gaps_under_live_burst_schedule() {
     );
     assert_eq!(r["msis_sent"], r["ioc_completions"]);
     assert_eq!(r["max_iocs_per_poll"], 1);
-    assert!(counts.msis > 0 && counts.ticks > 400, "{counts:?}");
+    assert!(r["msis_sent"] > 0);
 }

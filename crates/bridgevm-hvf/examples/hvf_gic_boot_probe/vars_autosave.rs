@@ -68,7 +68,7 @@ impl VarsAutosave {
         now: Instant,
     ) -> bool {
         let (changes, copy) = {
-            let platform = lock_platform(platform, None, 0, HoldSite::VarsAutosave);
+            let platform = lock_platform(platform, HoldSite::VarsAutosave);
             let changes = platform.flash_vars_changes();
             if changes != self.seen {
                 self.seen = changes;

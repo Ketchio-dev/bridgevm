@@ -457,7 +457,7 @@ pub(crate) fn pause_and_wait(
 /// when one did not stop: all run on.
 pub(crate) fn stop_vcpus(secondaries: Option<&crate::SecondaryVcpuSet>) -> bool {
     let kick = || {
-        for control in secondaries.map_or(&[][..], |set| set.controls.as_slice()) {
+        for control in secondaries.map_or(&[][..], |set| set.shared.controls.as_slice()) {
             control.request_exit_if_published();
         }
     };

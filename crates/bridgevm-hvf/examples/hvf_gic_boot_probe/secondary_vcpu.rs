@@ -5,63 +5,31 @@ use bridgevm_hvf::checkpoint::VcpuRegisterBundle;
 use bridgevm_hvf::nvme::{NvmeIo, NvmeIoWorker};
 use bridgevm_hvf::virtio_gpu::GpuCopy;
 
-pub(crate) fn secondary_vcpu_thread(
-    control: Arc<VcpuControl>,
-    context: SecondaryVcpuThreadContext,
-) {
-    let SecondaryVcpuThreadContext {
-        shutdown,
-        terminal,
-        primary_vcpu,
-        ram_base,
-        ram_size,
-        platform,
-        drain_trace,
-        pre_run_drain_gate,
-        controls,
-        smp_trace,
-        max_exits,
-        generation,
-    } = context;
+pub(crate) fn secondary_vcpu_thread(control: &VcpuControl, shared: &SecondaryShared) {
     let mut vcpu: HvVcpuT = 0;
     let mut exit: *mut HvVcpuExit = null_mut();
     let mut _vcpu_guard: Option<HvVcpuGuard> = None;
     let mut guest_ram = MappedRam {
         base: machine::RAM_BASE,
-        ptr: ram_base as *mut u8,
-        len: ram_size,
+        ptr: shared.ram_base as *mut u8,
+        len: shared.ram_size,
     };
     // This vCPU's NVMe transfer thread; joined when this thread ends, which
     // the primary waits for before the RAM backing goes.
-    let mut nvme_io_worker = vcpu_nvme_io_worker(control.index, ram_base, ram_size);
-    let mut drain_stats = RunLoopDrainStats::new(false);
+    let mut nvme_io_worker = vcpu_nvme_io_worker(control.index, shared.ram_base, shared.ram_size);
+    let mut drain = InterruptDrain::default();
     let mut exits = 0u64;
 
-    macro_rules! lock_secondary_state {
-        () => {
-            lock_vcpu_state(
-                &control,
-                smp_trace.as_deref(),
-                control.index,
-                "secondary vCPU state mutex",
-            )
-        };
-    }
-    let mut state = lock_secondary_state!();
+    let lock_state = || control.state.lock().expect("secondary vCPU state mutex");
+    let mut state = lock_state();
     loop {
-        while *state == PsciState::Off && !shutdown.load(Ordering::SeqCst) {
-            if let Some(trace) = smp_trace.as_deref() {
-                trace.secondary_waiting_off(control.index);
-            }
+        while *state == PsciState::Off && !shared.shutdown.load(Ordering::SeqCst) {
             state = control
                 .condvar
                 .wait(state)
                 .expect("secondary vCPU state condvar");
-            if let Some(trace) = smp_trace.as_deref() {
-                trace.secondary_woke(control.index, *state);
-            }
         }
-        if shutdown.load(Ordering::SeqCst) {
+        if shared.shutdown.load(Ordering::SeqCst) {
             break;
         }
         match *state {
@@ -71,25 +39,19 @@ pub(crate) fn secondary_vcpu_thread(
                 let context = control.context.load(Ordering::SeqCst);
                 drop(state);
                 if vcpu == 0 {
-                    let (created_vcpu, created_exit, guard) = create_secondary_hvf_vcpu(&control);
+                    let (created_vcpu, created_exit, guard) = create_secondary_hvf_vcpu(control);
                     vcpu = created_vcpu;
                     exit = created_exit;
                     _vcpu_guard = Some(guard);
                     control.publish_vcpu(vcpu);
-                    if let Some(trace) = smp_trace.as_deref() {
-                        trace.secondary_vcpu_created(control.index, vcpu, exit);
-                    }
                 }
                 apply_secondary_cpu_on_reset(vcpu, control.mpidr, entry, context);
                 let resume = control.resume.lock().expect("secondary resume mutex").take();
                 if resume.is_some_and(|resume| !resume.run(vcpu)) {
-                    state = lock_secondary_state!();
+                    state = lock_state();
                     break;
                 }
-                if let Some(trace) = smp_trace.as_deref() {
-                    trace.state_transition(control.index, PsciState::OnPending, PsciState::On);
-                }
-                state = lock_secondary_state!();
+                state = lock_state();
                 *state = PsciState::On;
                 drop(state);
             }
@@ -100,43 +62,19 @@ pub(crate) fn secondary_vcpu_thread(
             exit,
             guest_ram: &mut guest_ram,
             nvme_io_worker: &mut nvme_io_worker,
-            platform: &platform,
-            drain_stats: &mut drain_stats,
-            drain_trace,
-            control: &control,
-            controls: &controls,
-            shutdown: &shutdown,
-            terminal: &terminal,
-            primary_vcpu,
+            drain: &mut drain,
+            control,
+            shared,
             exits: &mut exits,
-            pre_run_drain_gate: &pre_run_drain_gate,
-            smp_trace: smp_trace.as_deref(),
-            max_exits,
         });
-        state = lock_secondary_state!();
+        state = lock_state();
         if stop {
             break;
         }
     }
-    let final_psci_state = *state;
     drop(state);
     if vcpu != 0 {
-        // This thread owns `vcpu`. Capture after the terminal stop and before
-        // withdrawal/destruction; the primary reads only the published value.
-        let final_state = VcpuFinalState::capture_on_owner_thread(
-            control.index,
-            generation,
-            final_psci_state,
-            control.mpidr,
-            exits,
-            vcpu,
-        );
-        if !control.publish_final_state(final_state) {
-            println!(
-                "secondary vCPU{} final-state publication rejected: already published",
-                control.index
-            );
-        }
+        print_vcpu_registers(control.index, vcpu, exits);
         // Withdraw under the same mutex used by shutdown before the guard can
         // destroy the HVF object. This closes both the stale-value and
         // load-versus-destroy races on early secondary-thread exits.
@@ -211,26 +149,15 @@ pub(crate) struct SecondaryRunLoopContext<'a> {
     pub(crate) exit: *mut HvVcpuExit,
     pub(crate) guest_ram: &'a mut MappedRam,
     pub(crate) nvme_io_worker: &'a mut NvmeIoWorker,
-    pub(crate) platform: &'a Arc<Mutex<VirtPlatform>>,
-    pub(crate) drain_stats: &'a mut RunLoopDrainStats,
-    pub(crate) drain_trace: DrainTrace,
-    pub(crate) control: &'a Arc<VcpuControl>,
-    pub(crate) controls: &'a [Arc<VcpuControl>],
-    pub(crate) shutdown: &'a AtomicBool,
-    pub(crate) terminal: &'a SecondaryTerminalSignal,
-    pub(crate) primary_vcpu: HvVcpuT,
+    pub(crate) drain: &'a mut InterruptDrain,
+    pub(crate) control: &'a VcpuControl,
+    pub(crate) shared: &'a SecondaryShared,
     pub(crate) exits: &'a mut u64,
-    pub(crate) pre_run_drain_gate: &'a PreRunDrainGate,
-    pub(crate) smp_trace: Option<&'a SmpTrace>,
-    pub(crate) max_exits: u64,
 }
 
 /// Runs this secondary until it parks (PSCI CPU_OFF: `false`) or must stop
 /// (shutdown, a terminal PSCI call, an error: `true`).
 pub(crate) fn run_secondary_until_parked(mut context: SecondaryRunLoopContext<'_>) -> bool {
-    if let Some(trace) = context.smp_trace {
-        trace.secondary_run_loop_entered(context.control.index, *context.exits);
-    }
     // A pause waits for every vCPU in this loop to park (pause_gate.rs).
     let _in_run_loop = crate::pause_gate::GATE.enter_run_loop();
     let mut offset_version = 0u64;
@@ -259,19 +186,24 @@ impl SecondaryRunLoopContext<'_> {
         if let Next::Run = self.on_exit(reason)? {
             return Ok(());
         }
-        if *self.exits >= self.max_exits {
-            return Err(self.control.stop_unexpected_secondary(
-                self.primary_vcpu,
-                SecondaryUnexpectedStop::ExitCap(self.max_exits),
-            ));
+        let max_exits = self.shared.max_exits;
+        if *self.exits >= max_exits {
+            return Err(self.fail(format_args!("exit cap {max_exits}")));
         }
         Ok(())
+    }
+
+    /// This vCPU cannot go on: the whole VM stops.
+    #[cold]
+    fn fail(&self, why: std::fmt::Arguments<'_>) -> bool {
+        self.control.fail(self.shared.primary_vcpu, why);
+        true
     }
 
     /// Shutdown and the pause gate, then the pre-run drain when one is due.
     fn before_run(&mut self, offset_version: &mut u64) -> Result<(), bool> {
         let (vcpu, index) = (self.vcpu, self.control.index);
-        if self.shutdown.load(Ordering::SeqCst) {
+        if self.shared.shutdown.load(Ordering::SeqCst) {
             return Err(true);
         }
         // SAFETY: this thread owns `vcpu` and is outside hv_vcpu_run.
@@ -280,7 +212,7 @@ impl SecondaryRunLoopContext<'_> {
             |offset| unsafe { crate::pause_gate::set_vtimer_offset(vcpu, offset) },
             || (index, VcpuRegisterBundle::capture(vcpu)),
         );
-        if self.shutdown.load(Ordering::SeqCst) {
+        if self.shared.shutdown.load(Ordering::SeqCst) {
             return Err(true);
         }
         crate::vcpu_latency::before_run();
@@ -288,37 +220,14 @@ impl SecondaryRunLoopContext<'_> {
         unsafe {
             hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
         }
-        if let Some(trace) = self.smp_trace {
-            if *self.exits == 0 {
-                let mut cpsr = 0u64;
-                let mut x0 = 0u64;
-                let mut mpidr = 0u64;
-                unsafe {
-                    hv_vcpu_get_reg(vcpu, HV_REG_CPSR, &mut cpsr);
-                    hv_vcpu_get_reg(vcpu, HV_REG_X0, &mut x0);
-                    hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_MPIDR_EL1, &mut mpidr);
-                }
-                trace.secondary_before_first_run(index, drain_pc, cpsr, x0, mpidr);
-            }
-        }
-        if self.pre_run_drain_gate.should_drain_secondary_pre_run() {
-            if let Some(trace) = self.smp_trace {
-                trace.secondary_pre_run_drain(index, *self.exits, drain_pc);
-            }
-            let pending = self.drain_stats.prepare_secondary_pre_run(
-                self.platform,
-                self.guest_ram,
-                self.smp_trace,
-                index,
-                self.drain_trace,
-                DrainContext::pre_run(*self.exits, drain_pc),
-            );
-            self.deliver(pending)?;
-            if let Some(trace) = self.smp_trace {
-                trace.secondary_post_run_drain(index, *self.exits);
-            }
-        } else {
-            self.drain_stats.record_pre_run_skip();
+        // One drain after any secondary's MMIO; vCPU0 drains before every run.
+        if self.shared.pre_run_drain_pending.swap(false, Ordering::AcqRel) {
+            let context = DrainContext::pre_run(*self.exits, drain_pc);
+            let prepared = {
+                let mut platform = lock_platform(&self.shared.platform, HoldSite::PreRun);
+                self.drain.prepare(&mut platform, self.guest_ram, context)
+            };
+            self.deliver(prepared, context)?;
         }
         Ok(())
     }
@@ -326,25 +235,14 @@ impl SecondaryRunLoopContext<'_> {
     /// One hv_vcpu_run, counted; a failed run ends the thread.
     #[inline]
     fn run_once(&mut self) -> Result<u32, bool> {
-        let (vcpu, exit, index) = (self.vcpu, self.exit, self.control.index);
-        let run_index = *self.exits + 1;
+        let (vcpu, exit) = (self.vcpu, self.exit);
         let run_status = unsafe { hv_vcpu_run(vcpu) };
-        if let Some(trace) = self.smp_trace {
-            trace.secondary_run_result(index, run_index, run_status, exit);
+        if run_status != 0 {
+            return Err(self.fail(format_args!("hv_vcpu_run error {run_status:#x}")));
         }
-        let reason = if run_status == 0 {
-            unsafe { (*exit).reason }
-        } else {
-            let r = run_status;
-            println!("secondary vCPU{} hv_vcpu_run error {r:#x}", index);
-            self.control.record_run_error(self.primary_vcpu);
-            return Err(true);
-        };
+        let reason = unsafe { (*exit).reason };
         *self.exits += 1;
         self.control.exits.store(*self.exits, Ordering::Relaxed);
-        if let Some(trace) = self.smp_trace {
-            trace.secondary_progress();
-        }
         Ok(reason)
     }
 
@@ -353,7 +251,7 @@ impl SecondaryRunLoopContext<'_> {
     fn on_exit(&mut self, reason: u32) -> Result<Next, bool> {
         let vcpu = self.vcpu;
         match reason {
-            EXIT_CANCELED if self.shutdown.load(Ordering::SeqCst) => return Err(true),
+            EXIT_CANCELED if self.shared.shutdown.load(Ordering::SeqCst) => return Err(true),
             EXIT_CANCELED => return Ok(Next::Run),
             EXIT_VTIMER => {
                 unsafe {
@@ -362,12 +260,7 @@ impl SecondaryRunLoopContext<'_> {
                 return Ok(Next::Run);
             }
             EXIT_EXCEPTION => {}
-            _ => {
-                return Err(self.control.stop_unexpected_secondary(
-                    self.primary_vcpu,
-                    SecondaryUnexpectedStop::ExitReason(reason),
-                ));
-            }
+            _ => return Err(self.fail(format_args!("stopped on exit reason {reason}"))),
         }
         let esr = unsafe { (*self.exit).exception.syndrome };
         let ec = (esr >> 26) & 0x3f;
@@ -386,16 +279,15 @@ impl SecondaryRunLoopContext<'_> {
                     }
                     Ok(Next::CheckExitCap)
                 } else {
-                    Err(self.control.stop_unexpected_secondary(
-                        self.primary_vcpu,
-                        SecondaryUnexpectedStop::SysReg(trap, esr, pc),
-                    ))
+                    Err(self.fail(format_args!(
+                        "unsupported system register trap {} ESR {esr:#x} @ PC {pc:#x}",
+                        trap.describe()
+                    )))
                 }
             }
-            _ => Err(self.control.stop_unexpected_secondary(
-                self.primary_vcpu,
-                SecondaryUnexpectedStop::Exception(ec, esr, pc),
-            )),
+            _ => Err(self.fail(format_args!(
+                "exception EC {ec:#x} ESR {esr:#x} @ PC {pc:#x}"
+            ))),
         }
     }
 
@@ -403,20 +295,16 @@ impl SecondaryRunLoopContext<'_> {
     #[inline]
     fn deliver(
         &mut self,
-        pending: Result<PendingDrainDelivery, SpiDeliveryError>,
+        prepared: Result<(), DeliveryError>,
+        context: DrainContext,
     ) -> Result<(), bool> {
-        let delivered = self
-            .drain_stats
-            .finish_prepared_interrupt_delivery(pending, self.drain_trace);
-        delivered.map_err(|error| {
-            error.stop_secondary(|| self.control.record_run_error(self.primary_vcpu));
-            true
-        })
+        let delivered = prepared.and_then(|()| self.drain.finish(context));
+        delivered.map_err(|error| self.fail(format_args!("{error}")))
     }
 
     /// A data abort: a framebuffer page's first write, or MMIO to a device.
     fn on_data_abort(&mut self, esr: u64, pc: u64) -> Result<Next, bool> {
-        let (vcpu, index) = (self.vcpu, self.control.index);
+        let vcpu = self.vcpu;
         let ipa = unsafe { (*self.exit).exception.physical_address };
         if self.guest_ram.host_ptr(ipa, 1).is_some()
             && crate::ramfb_dirty_watch::FB_WATCH.take_write_fault(ipa, esr)
@@ -431,16 +319,13 @@ impl SecondaryRunLoopContext<'_> {
                     pc,
                     unsafe { &(*self.exit).exception },
                     self.guest_ram,
-                    self.platform,
+                    &self.shared.platform,
                 )
                 .is_some();
-                trace_isv0_data_abort(esr, pc, ipa, ignored);
                 if ignored {
                     return Ok(Next::CheckExitCap);
                 }
-                self.control.record_run_error(self.primary_vcpu);
-                println!("secondary vCPU{} {error} @ PC {pc:#x}", index);
-                return Err(true);
+                return Err(self.fail(format_args!("{error} @ PC {pc:#x}")));
             }
         };
         let (size, is_write) = (access.size, access.write);
@@ -465,15 +350,14 @@ impl SecondaryRunLoopContext<'_> {
         }
         let (outcome, pending, nvme_io, gpu_copy) = {
             let mut platform_guard =
-                lock_platform(self.platform, self.smp_trace, index, HoldSite::Mmio(ipa));
+                lock_platform(&self.shared.platform, HoldSite::Mmio(ipa));
             platform_guard.set_host_now(std::time::Instant::now());
             let (outcome, post_drain) =
                 platform_guard.on_mmio_with_post_drain(ipa, op, self.guest_ram);
             refresh_on_ecam_write(&platform_guard, ipa, is_write);
-            let pending = self.drain_stats.prepare_pending_delivery_after_mmio(
+            let pending = self.drain.prepare_after_mmio(
                 &mut platform_guard,
                 self.guest_ram,
-                self.drain_trace,
                 DrainContext::data_abort(*self.exits, pc),
                 post_drain,
             );
@@ -487,7 +371,7 @@ impl SecondaryRunLoopContext<'_> {
             (outcome, pending, nvme_io, gpu_copy)
         };
         self.finish_mmio_work(ipa, pc, pending, nvme_io, gpu_copy)?;
-        self.pre_run_drain_gate.mark_secondary_pending();
+        self.shared.pre_run_drain_pending.store(true, Ordering::Release);
         match outcome {
             MmioOutcome::ReadValue(v) if !is_write => {
                 unsafe { write_mmio_read(vcpu, access, v) };
@@ -510,12 +394,13 @@ impl SecondaryRunLoopContext<'_> {
         &mut self,
         ipa: u64,
         pc: u64,
-        pending: Result<PendingDrainDelivery, SpiDeliveryError>,
+        pending: Result<(), DeliveryError>,
         nvme_io: Option<NvmeIo>,
         gpu_copy: Option<GpuCopy>,
     ) -> Result<(), bool> {
-        let (platform, smp_trace, index) = (self.platform, self.smp_trace, self.control.index);
-        self.deliver(pending)?;
+        let platform = &self.shared.platform;
+        let context = DrainContext::data_abort(*self.exits, pc);
+        self.deliver(pending, context)?;
         // NVMe reads, writes and TRIM run on this vCPU's worker, unlocked.
         // Finished within NVME_IO_WAIT, this exit's second hold posts
         // them; otherwise the drain FLUSH_DONE_HOOK asks for does.
@@ -525,27 +410,24 @@ impl SecondaryRunLoopContext<'_> {
         }) {
             let pending = {
                 let mut platform_guard =
-                    lock_platform(platform, smp_trace, index, HoldSite::Mmio(ipa));
-                self.drain_stats.prepare_pending_delivery(
+                    lock_platform(platform, HoldSite::Mmio(ipa));
+                self.drain.prepare(
                     &mut platform_guard,
                     self.guest_ram,
-                    self.drain_trace,
-                    DrainContext::data_abort(*self.exits, pc),
+                    context,
                 )
             };
-            self.deliver(pending)?;
+            self.deliver(pending, context)?;
         }
         // A virtio-gpu 2D copy runs here, unlocked; the second hold
         // posts it (gpu_unlocked_copy.rs).
-        if let Err(error) = self.drain_stats.run_gpu_copies(
+        if let Err(error) = self.drain.run_gpu_copies(
             gpu_copy,
-            || lock_platform(platform, smp_trace, index, HoldSite::Mmio(ipa)),
+            || lock_platform(platform, HoldSite::Mmio(ipa)),
             self.guest_ram,
-            self.drain_trace,
-            DrainContext::data_abort(*self.exits, pc),
+            context,
         ) {
-            error.stop_secondary(|| self.control.record_run_error(self.primary_vcpu));
-            return Err(true);
+            return Err(self.fail(format_args!("{error}")));
         }
         Ok(())
     }
@@ -553,7 +435,7 @@ impl SecondaryRunLoopContext<'_> {
     /// SMCCC through HVC: this vCPU's PSCI calls and ARM TRNG; a terminal
     /// PSCI call is forwarded to the primary run loop.
     fn on_hvc(&mut self, pc: u64) -> Result<Next, bool> {
-        let (vcpu, control, smp_trace) = (self.vcpu, self.control, self.smp_trace);
+        let (vcpu, control) = (self.vcpu, self.control);
         let mut func = 0u64;
         unsafe {
             hv_vcpu_get_reg(vcpu, HV_REG_X0, &mut func);
@@ -573,15 +455,7 @@ impl SecondaryRunLoopContext<'_> {
                 }
             }
             PSCI_CPU_OFF => {
-                let mut state = lock_vcpu_state(
-                    control,
-                    smp_trace,
-                    control.index,
-                    "secondary PSCI state mutex",
-                );
-                if let Some(trace) = smp_trace {
-                    trace.state_transition(control.index, *state, PsciState::Off);
-                }
+                let mut state = control.state.lock().expect("secondary PSCI state mutex");
                 *state = PsciState::Off;
                 return Err(false);
             }
@@ -596,7 +470,7 @@ impl SecondaryRunLoopContext<'_> {
                     hv_vcpu_set_reg(
                         vcpu,
                         HV_REG_X0,
-                        psci_cpu_on(self.controls, target, entry, context, smp_trace),
+                        psci_cpu_on(&self.shared.controls, target, entry, context),
                     );
                 }
             }
@@ -606,12 +480,12 @@ impl SecondaryRunLoopContext<'_> {
                 unsafe {
                     hv_vcpu_get_reg(vcpu, HV_REG_X0 + 1, &mut target);
                     hv_vcpu_get_reg(vcpu, HV_REG_X0 + 2, &mut level);
-                    let result = psci_affinity_info(self.controls, target, level);
+                    let result = psci_affinity_info(&self.shared.controls, target, level);
                     hv_vcpu_set_reg(vcpu, HV_REG_X0, result);
                 }
             }
             value if psci_terminal_action(value).is_some() => {
-                if self.terminal.record(value) {
+                if self.shared.terminal.record(value) {
                     println!(
                         "secondary vCPU{} forwarded PSCI {:#x} to the primary run loop",
                         control.index,
@@ -622,7 +496,7 @@ impl SecondaryRunLoopContext<'_> {
                 // until all secondary threads are joined. Waking it is
                 // required so CPU0 can observe the terminal request.
                 unsafe {
-                    hv_vcpus_exit(&self.primary_vcpu, 1);
+                    hv_vcpus_exit(&self.shared.primary_vcpu, 1);
                 }
                 return Err(true);
             }

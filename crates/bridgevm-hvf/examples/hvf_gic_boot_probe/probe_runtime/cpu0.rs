@@ -1,25 +1,16 @@
 //! vCPU0's run loop and exit dispatch for one boot. An exit either stops
 //! the boot, goes straight back to HVF or passes through automation.
 
-#[path = "automation_stop.rs"]
-mod automation_stop;
 #[path = "automation_tick.rs"]
 mod automation_tick;
 #[cfg(test)]
 #[path = "automation_tick_tests.rs"]
 mod automation_tick_tests;
-#[path = "cpu0_debug_exits.rs"]
-mod cpu0_debug_exits;
 #[path = "cpu0_mmio.rs"]
 mod cpu0_mmio;
-#[path = "input_prepare.rs"]
-mod input_prepare;
 
 use super::{psci_stop_reason, BootGeneration, Probe, ProbeServices};
 use crate::*;
-
-/// An interrupt delivery prepared under the platform lock.
-type PreparedDelivery = Result<PendingDrainDelivery, SpiDeliveryError>;
 
 /// Where vCPU0's exit loop goes after an exit it handled; the `Err` of a
 /// handler's result is the reason this boot stops.
@@ -62,9 +53,7 @@ impl BootGeneration {
     #[inline]
     unsafe fn before_run(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
         let vcpu = probe.vcpu;
-        let mut drain_pc = 0u64;
-        hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
-        self.last_pre_run_pc = drain_pc;
+        hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut self.last_pc);
         self.pause_if_requested(probe)?;
         if std::mem::take(&mut self.suspend_requested) {
             self.suspend(probe)?;
@@ -82,15 +71,15 @@ impl BootGeneration {
         // asynchronous present after the post-MMIO drain but before
         // this pre-run site; treating the two drains as duplicates can
         // strand the newest frame until the guest exits again.
-        let pending = self.drain_stats.prepare_primary_pre_run(
-            probe.platform,
-            probe.guest_ram,
-            self.smp_trace.as_deref(),
-            probe.services.kd_serial_bridge.as_mut(),
-            self.drain_trace,
-            DrainContext::pre_run(self.exits, drain_pc),
-        );
-        self.deliver(probe.fatal_vcpu_run_error, pending)
+        let context = DrainContext::pre_run(self.exits, self.last_pc);
+        let prepared = {
+            let mut platform = lock_platform(probe.platform, HoldSite::PreRun);
+            if let Some(bridge) = probe.services.kd_serial_bridge.as_mut() {
+                bridge.pump(&mut platform);
+            }
+            self.drain.prepare(&mut platform, probe.guest_ram, context)
+        };
+        self.deliver(probe.fatal_vcpu_run_error, prepared, context)
     }
 
     /// An input.ctl PAUSE read at the end of the last pass, or guest disk
@@ -105,8 +94,6 @@ impl BootGeneration {
         .then(|| {
             lock_platform(
                 probe.platform,
-                self.smp_trace.as_deref(),
-                0,
                 HoldSite::Automation,
             )
             .nvme_disk_full()
@@ -129,8 +116,6 @@ impl BootGeneration {
             || {
                 lock_platform(
                     probe.platform,
-                    self.smp_trace.as_deref(),
-                    0,
                     HoldSite::Automation,
                 )
                 .retry_nvme_held(probe.guest_ram)
@@ -179,7 +164,7 @@ impl BootGeneration {
                 );
                 // The secondaries leave the gate only to end.
                 if let Some(set) = self.secondary_vcpus.as_ref() {
-                    set.shutdown.store(true, Ordering::SeqCst);
+                    set.shared.shutdown.store(true, Ordering::SeqCst);
                 }
                 crate::pause_gate::GATE.release_secondaries();
                 Err("suspended to disk".into())
@@ -229,7 +214,7 @@ impl BootGeneration {
         let controls = self
             .secondary_vcpus
             .as_ref()
-            .map_or(&[][..], |set| set.controls.as_slice());
+            .map_or(&[][..], |set| set.shared.controls.as_slice());
         let off = |control: &VcpuControl| {
             *control.state.lock().expect("secondary vCPU state mutex") == PsciState::Off
         };
@@ -247,8 +232,6 @@ impl BootGeneration {
             .ok_or_else(|| std::io::Error::other("the VM is not stopped"))?;
         let mut platform = lock_platform(
             probe.platform,
-            self.smp_trace.as_deref(),
-            0,
             HoldSite::Automation,
         );
         crate::suspend::save(
@@ -274,53 +257,57 @@ impl BootGeneration {
 
     /// Completes a prepared interrupt delivery; a failed one stops the run.
     #[inline]
-    fn deliver(&mut self, fatal: &mut bool, pending: PreparedDelivery) -> Result<(), String> {
-        self.drain_stats
-            .finish_prepared_interrupt_delivery(pending, self.drain_trace)
-            .map_err(|error| error.stop_primary(fatal, &mut self.last_pc))
+    fn deliver(
+        &mut self,
+        fatal: &mut bool,
+        prepared: Result<(), DeliveryError>,
+        context: DrainContext,
+    ) -> Result<(), String> {
+        let delivered = prepared.and_then(|()| self.drain.finish(context));
+        *fatal |= delivered.is_err();
+        delivered
     }
 
     /// One hv_vcpu_run, counted; a terminal PSCI call a secondary forwarded
     /// stops the boot here.
     #[inline]
     unsafe fn run_vcpu0(&mut self, probe: &mut Probe<'_>) -> Result<u32, String> {
-        let reason = match run_hvf_vcpu_once(probe.vcpu, probe.exit, self.secondary_vcpus.as_ref())
-        {
-            Ok(reason) => reason,
-            Err(r) => {
-                hv_vcpu_get_reg(probe.vcpu, HV_REG_PC, &mut self.last_pc);
-                *probe.fatal_vcpu_run_error = true;
-                return Err(r.to_string());
-            }
+        let status = hv_vcpu_run(probe.vcpu);
+        let secondaries = self.secondary_vcpus.as_ref();
+        let error = if status != 0 {
+            Some(format!("hv_vcpu_run error {status:#x}"))
+        } else {
+            // A failing secondary wakes vCPU0, or cancels its next run.
+            secondaries
+                .and_then(SecondaryVcpuSet::failed_cpu)
+                .map(|index| format!("secondary vCPU{index} fatal run error"))
         };
-        self.exits = probe.supervision.boot_progress.count_exit(self.exits);
-        if let Some(trace) = self.smp_trace.as_deref() {
-            trace.cpu0_progress(self.exits);
+        if let Some(error) = error {
+            hv_vcpu_get_reg(probe.vcpu, HV_REG_PC, &mut self.last_pc);
+            *probe.fatal_vcpu_run_error = true;
+            return Err(error);
         }
-        self.stop_reason_code = Some(reason);
-        if let Some((reason, reset)) = self
-            .secondary_vcpus
-            .as_ref()
-            .and_then(SecondaryVcpuSet::psci_stop_reason)
-        {
-            self.psci_calls += 1;
-            self.requested_system_reset = reset;
-            return Err(reason);
+        self.exits += 1;
+        if let Some(action) = secondaries.and_then(|set| set.shared.terminal.action()) {
+            return Err(self.psci_stop(action));
         }
-        Ok(reason)
+        Ok((*probe.exit).reason)
+    }
+
+    /// The stop for a guest SYSTEM_OFF or SYSTEM_RESET, from any vCPU.
+    fn psci_stop(&mut self, action: PsciTerminalAction) -> String {
+        self.psci_calls += 1;
+        self.requested_system_reset = action == PsciTerminalAction::SystemReset;
+        psci_stop_reason(action)
     }
 
     /// Which host wakes this exit answers, each wake's fired flag consumed
-    /// in this order, and a cancel's attribution (wake_coordinator). Returns
-    /// whether an automation wake merged into the exit, and whether the
+    /// in this order. Returns whether an automation wake merged into the exit, and whether the
     /// input-control wake was one of them.
     #[inline]
     fn wake_cancels(&mut self, services: &ProbeServices, reason: u32) -> (bool, bool) {
         let watchdog_fired = &self.watchdog_fired;
         let automation = &self.automation;
-        let sample_tick_canceled = automation
-            .ramfb_sample_loop
-            .canceled_by_sample_tick(reason, watchdog_fired);
         let setup_input_wake_canceled = automation
             .setup_input_host_wake
             .canceled_by_host_wake(reason, watchdog_fired);
@@ -332,23 +319,9 @@ impl BootGeneration {
         let vblank_wake_canceled = services
             .gpu_vblank_wake
             .canceled_by_vblank_wake(reason, watchdog_fired);
-        let automation_tick_canceled = sample_tick_canceled
-            || setup_input_wake_canceled
+        let automation_tick_canceled = setup_input_wake_canceled
             || service_wake_canceled
             || vblank_wake_canceled;
-        if reason == EXIT_CANCELED {
-            self.wake_cancel_claims
-                .add(self.wake_coordinator.attribute_cancel(&[
-                    (sample_tick_canceled, WakeReason::RamfbSample),
-                    (setup_input_wake_canceled, WakeReason::SetupInput),
-                    (service_wake_canceled, WakeReason::AgentConsole),
-                    (vblank_wake_canceled, WakeReason::Vblank),
-                    (
-                        watchdog_fired.load(Ordering::SeqCst),
-                        WakeReason::RebootWatchdog,
-                    ),
-                ]));
-        }
         (automation_tick_canceled, input_wake)
     }
 
@@ -378,6 +351,10 @@ impl BootGeneration {
             return Ok(AfterExit::Automation);
         }
         match reason {
+            // The in-kernel GIC owns the vtimer and delivers PPI 27 with no
+            // userspace exit. Never "recover" it by unmasking it or rewriting
+            // CNTV_CVAL on canceled exits: that kept the PPI from going
+            // pending, and UEFI parked in its boot countdown.
             EXIT_VTIMER => {
                 hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut self.last_pc);
                 self.vtimer_exits += 1;
@@ -404,11 +381,9 @@ impl BootGeneration {
         hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut self.last_pc);
         let last_pc = self.last_pc;
         match ec {
-            EC_DATA_ABORT => return self.on_data_abort(probe, esr, ec),
+            EC_DATA_ABORT => return self.on_data_abort(probe, esr),
             EC_HVC => self.on_hvc(vcpu)?,
             EC_SYS_REG_TRAP => self.on_sys_reg_trap(vcpu, esr)?,
-            EC_WATCHPOINT_LOWER | EC_WATCHPOINT_SAME => self.on_watchpoint(vcpu),
-            EC_SOFTSTEP_LOWER | EC_SOFTSTEP_SAME => self.on_softstep(probe),
             _ => {
                 return Err(format!(
                     "exception EC {ec:#x} ESR {esr:#x} @ PC {last_pc:#x}"
@@ -416,6 +391,21 @@ impl BootGeneration {
             }
         }
         Ok(AfterExit::Automation)
+    }
+
+    /// A trapped system register: the debug and PMU registers are emulated,
+    /// anything else stops the run.
+    unsafe fn on_sys_reg_trap(&mut self, vcpu: HvVcpuT, esr: u64) -> Result<(), String> {
+        let last_pc = self.last_pc;
+        let trap = SysRegTrap::decode(esr);
+        if !emulate_debug_os_lock_sysreg(vcpu, trap) {
+            return Err(format!(
+                "unsupported system register trap {} ESR {esr:#x} @ PC {last_pc:#x}",
+                trap.describe()
+            ));
+        }
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, last_pc.wrapping_add(4));
+        Ok(())
     }
 
     /// SMCCC through HVC: PSCI (DTB method = "hvc") + ARM TRNG (RngDxe uses it).
@@ -443,11 +433,10 @@ impl BootGeneration {
                 hv_vcpu_get_reg(vcpu, HV_REG_X0 + 3, &mut context);
                 let result = match self.secondary_vcpus.as_ref() {
                     Some(secondary_vcpus) => psci_cpu_on(
-                        &secondary_vcpus.controls,
+                        &secondary_vcpus.shared.controls,
                         target,
                         entry,
                         context,
-                        self.smp_trace.as_deref(),
                     ),
                     None => PSCI_NOT_SUPPORTED,
                 };
@@ -467,7 +456,7 @@ impl BootGeneration {
                 let controls = self
                     .secondary_vcpus
                     .as_ref()
-                    .map(|vcpus| vcpus.controls.as_slice())
+                    .map(|vcpus| vcpus.shared.controls.as_slice())
                     .unwrap_or(&[]);
                 let result = psci_affinity_info(controls, target, level);
                 hv_vcpu_set_reg(vcpu, HV_REG_X0, result);
@@ -475,18 +464,12 @@ impl BootGeneration {
             id if crate::trng_dispatch::is_trng_function(id) => {
                 crate::trng_dispatch::handle_trng_hvc(vcpu, id);
             }
-            value if psci_terminal_action(value) == Some(PsciTerminalAction::SystemOff) => {
-                self.psci_calls += 1;
-                return Err(psci_stop_reason(PsciTerminalAction::SystemOff));
-            }
-            value if psci_terminal_action(value) == Some(PsciTerminalAction::SystemReset) => {
-                self.psci_calls += 1;
-                self.requested_system_reset = true;
-                return Err(psci_stop_reason(PsciTerminalAction::SystemReset));
-            }
-            _ => {
-                hv_vcpu_set_reg(vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
-            } // NOT_SUPPORTED
+            _ => match psci_terminal_action(func) {
+                Some(action) => return Err(self.psci_stop(action)),
+                None => {
+                    hv_vcpu_set_reg(vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
+                }
+            },
         }
         // HVF reports the HVC exit PC already PAST the `hvc` instruction
         // (unlike a data abort, where the PC is AT the faulting insn). So
@@ -509,7 +492,7 @@ impl BootGeneration {
         let mut host_pause = None;
         let automation_stop_reason = if self.automation.gate.should_check(
             automation_tick_canceled
-                || self.automation.ramfb_sample_loop.checkpoint_due_at(tick)
+                || self.automation.ramfb_sample_loop.due(tick)
                 || self.automation.live_display_exporter.due(tick)
                 || probe.services.live_input.poll_due(tick),
         ) {

@@ -8,8 +8,7 @@
 //! one when:
 //!
 //! - the default output changed (a kAudioHardwarePropertyDefaultOutputDevice
-//!   listener, or the test hook BRIDGEVM_HDA_COREAUDIO_TEST_REBUILD_MS, which
-//!   reports a change every so many milliseconds while the queue plays);
+//!   listener);
 //! - starting the paused queue failed;
 //! - a callback could not enqueue its buffer while playing, so the queue lost
 //!   one of its three buffers;

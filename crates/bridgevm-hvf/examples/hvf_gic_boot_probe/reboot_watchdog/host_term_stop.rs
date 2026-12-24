@@ -9,7 +9,6 @@
 //! before the report. The supervisor's KILL stays the backstop for a run that
 //! cannot finish.
 
-use super::boot_progress::BootProgressWatchdog;
 use crate::{hv_vcpus_exit, HvVcpuT};
 use std::io::ErrorKind;
 use std::mem::MaybeUninit;
@@ -27,8 +26,8 @@ pub(crate) const HOST_TERM_STOP_REASON: &str = "host stop requested (SIGTERM)";
 /// The kick period after TERM, and the poll period without a kqueue.
 const WATCH_INTERVAL: Duration = Duration::from_millis(10);
 
-/// The longest one wait for TERM lasts before the watcher checks the run is
-/// still armed. An idle guest otherwise costs this thread no wake-ups.
+/// The longest one wait for TERM lasts before the watcher checks the VM is
+/// still running. An idle guest otherwise costs this thread no wake-ups.
 const ARMED_CHECK: Duration = Duration::from_secs(1);
 
 extern "C" fn record_host_term(_: libc::c_int) {
@@ -64,18 +63,18 @@ pub(crate) fn install_host_term_handler() {
     }
 }
 
-pub(crate) fn start_host_term_watcher(vcpu: HvVcpuT, run: Arc<BootProgressWatchdog>) {
+pub(crate) fn start_host_term_watcher(vcpu: HvVcpuT, running: Arc<AtomicBool>) {
     let spawned = std::thread::Builder::new()
         .name("host-term-stop".into())
         .spawn(move || {
             let term = TermEvent::new();
             let kick = || {
                 // SAFETY: Category 8 - `vcpu` remains a live probe-owned HVF
-                // handle while the run is armed; this only asks its owning
+                // handle while the VM runs; this only asks its owning
                 // thread to leave `hv_vcpu_run`.
                 unsafe { hv_vcpus_exit(&vcpu, 1) };
             };
-            watch(&HOST_TERM_REQUESTED, &run, || term.wait(), kick);
+            watch(&HOST_TERM_REQUESTED, &running, || term.wait(), kick);
         });
     if let Err(error) = spawned {
         println!("HOST-TERM: watcher unavailable ({error}); TERM waits for the next exit");
@@ -83,23 +82,23 @@ pub(crate) fn start_host_term_watcher(vcpu: HvVcpuT, run: Arc<BootProgressWatchd
 }
 
 /// Blocks in `wait` until TERM, then kicks vCPU0 every few milliseconds until
-/// the run is disarmed at its terminal stop, so a kick that lands between two
+/// the run's terminal stop, so a kick that lands between two
 /// `hv_vcpu_run` calls, or during a guest reset, cannot be lost.
 fn watch(
     requested: &AtomicBool,
-    run: &BootProgressWatchdog,
+    running: &AtomicBool,
     mut wait: impl FnMut() -> bool,
     mut kick: impl FnMut(),
 ) {
     // The kqueue can report TERM before the handler's store is visible here.
     let mut seen = false;
-    while run.is_armed() && !seen && !requested.load(Ordering::SeqCst) {
+    while running.load(Ordering::SeqCst) && !seen && !requested.load(Ordering::SeqCst) {
         seen = wait();
     }
-    if run.is_armed() {
+    if running.load(Ordering::SeqCst) {
         println!("HOST-TERM: SIGTERM received; ending run through final report");
     }
-    while run.is_armed() {
+    while running.load(Ordering::SeqCst) {
         kick();
         std::thread::sleep(WATCH_INTERVAL);
     }

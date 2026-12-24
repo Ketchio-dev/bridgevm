@@ -4,8 +4,6 @@ use bridgevm_hvf::machine;
 use bridgevm_hvf::pcie;
 use bridgevm_hvf::platform_virt::{FlatGuestRam, MmioOp, MmioOutcome, VirtPlatform};
 
-pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 pub(crate) const RAM_LEN: usize = 0x10_000;
 pub(crate) const COMMAND_RING: u64 = machine::RAM_BASE + 0x1000;
 pub(crate) const ERST: u64 = machine::RAM_BASE + 0x2000;
@@ -249,21 +247,6 @@ pub(crate) fn assert_success_dci3_transfer_event_for_trb(
     let control = read_u32(mem, event_gpa + 12);
     assert_eq!((control >> 10) & 0x3f, TRB_TYPE_TRANSFER_EVENT);
     assert_eq!((control >> 16) & 0x1f, DCI3);
-    assert_eq!(control >> 24, ENABLE_SLOT_ID);
-    assert_eq!(control & 1, 1);
-}
-
-pub(crate) fn assert_success_dci5_transfer_event_for_trb(
-    mem: &FlatGuestRam,
-    event_gpa: u64,
-    trb_gpa: u64,
-) {
-    assert_eq!(read_u64(mem, event_gpa), trb_gpa);
-    assert_eq!(read_u32(mem, event_gpa + 8) & 0x00ff_ffff, 2);
-    assert_eq!(read_u32(mem, event_gpa + 8) >> 24, 13);
-    let control = read_u32(mem, event_gpa + 12);
-    assert_eq!((control >> 10) & 0x3f, TRB_TYPE_TRANSFER_EVENT);
-    assert_eq!((control >> 16) & 0x1f, DCI5);
     assert_eq!(control >> 24, ENABLE_SLOT_ID);
     assert_eq!(control & 1, 1);
 }

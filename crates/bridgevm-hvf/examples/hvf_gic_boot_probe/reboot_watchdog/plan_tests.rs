@@ -29,24 +29,6 @@ fn reboot_plan_advances_the_count_for_system_reset() {
 }
 
 #[test]
-fn in_process_reboot_preserves_the_fixed_reset_order() {
-    let run = include_str!("../probe_runtime.rs");
-    let reboot = &run[run.find("SystemResetDecision::Reboot {").unwrap()..];
-    let mut remaining = reboot;
-    for step in [
-        "hv_gic_reset()",
-        "system_reset_failure(gic_reset_status, &platform)",
-        "reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb)",
-        "reset_vcpu_for_boot(vcpu)",
-        "arm_watchpoint_for_boot(vcpu, watch_addr)",
-        "continue 'reboot;",
-    ] {
-        let position = remaining.find(step).unwrap_or_else(|| panic!("missing or reordered {step}"));
-        remaining = &remaining[position + step.len()..];
-    }
-}
-
-#[test]
 fn reboot_guard_parses_env_and_caps_system_reset_loop() {
     assert_eq!(
         RebootPlan::from_env_value(Some("0x2")),

@@ -99,9 +99,6 @@ class TerminalStopContract(unittest.TestCase):
         self.assertEqual(lines[count + 1:count + 4],
                          ['println!("--- serial (tail) ---\\n{rendered}\\n--- end ---");', "}};", "}"])
         self.assertEqual((source.count(BANNER), source.count("--- serial (tail) ---")), (1, 1))
-        # Between banner and count the only guest-derived records are these prefixed symbol lines.
-        self.assertIn('.filter(|line| line.starts_with("add-symbol-file "))',
-                      (PROBE / "boot_telemetry.rs").read_text(encoding="utf-8"))
         runtime = (PROBE / "probe_runtime.rs").read_text(encoding="utf-8")
         self.assertEqual(runtime.count("persist_and_report_stop!("), 1)
         self.assertRegex(runtime, r"persist_and_report_stop!\([^;]*\);\s*break 'reboot;")
