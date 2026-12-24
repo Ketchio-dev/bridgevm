@@ -150,7 +150,7 @@ impl BootGeneration {
             return Ok(());
         }
         println!("BVSUSPEND saving");
-        let saved = crate::suspend::state_path()
+        let saved = probe.config.suspend_state.clone()
             .ok_or_else(|| std::io::Error::other("this VM has no suspend file"))
             .and_then(|path| self.save_stopped(probe, &path).map(|()| path));
         match saved {

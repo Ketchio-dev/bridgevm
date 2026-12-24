@@ -104,22 +104,12 @@ pub(crate) fn reset_vcpu(vcpu: HvVcpuT, mpidr: u64, entry: u64, x0: u64) {
         let dfr0 = read_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1) & !(0xf << 8) | (0x1 << 8);
         hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, dfr0);
         hv_vcpu_set_reg(vcpu, HV_REG_PC, entry);
-        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, boot_cpsr());
+        hv_vcpu_set_reg(vcpu, HV_REG_CPSR, BOOT_CPSR);
         hv_vcpu_set_reg(vcpu, HV_REG_X0, x0);
         hv_vcpu_set_vtimer_mask(vcpu, false);
     }
 }
 
-/// EL1h with DAIF masked -- or EL2h when the VM was created with EL2
-/// enabled. ArmVirtQemu checks CurrentEL at entry and supports both; a vCPU
-/// left at EL1 inside an EL2-enabled VM hangs before the first serial byte
-/// (measured 2026-08-07: 1506 exits, no PL011 output, ramfb never active),
-/// because the EL1 boot path takes EL2-trapped accesses with no handler.
-pub(crate) fn boot_cpsr() -> u64 {
-    if crate::env_flag("BRIDGEVM_ENABLE_EL2") {
-        0x3c9
-    } else {
-        0x3c5
-    }
-}
+/// EL1h with DAIF masked.
+const BOOT_CPSR: u64 = 0x3c5;
 

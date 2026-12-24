@@ -7,7 +7,7 @@
 //!   debt, since a full sync of one file does not make another durable. A
 //!   sudden host power loss leaves the guest file system consistent and loses
 //!   at most about the last second of acknowledged writes. A flush run inline
-//!   (no worker: checkpoints, `BRIDGEVM_NVME_ASYNC_FLUSH=0`; or disabling the
+//!   (no worker: checkpoints; or disabling the
 //!   write cache) has no timer to follow a barrier, so it is a full sync.
 //! - `durable` (the user's per-VM opt-in): `F_FULLFSYNC` for every flush, so
 //!   no acknowledged write is lost to a power loss.
@@ -52,11 +52,9 @@ pub(crate) fn mode() -> FlushMode {
     *MODE.get_or_init(|| FlushMode::parse(std::env::var("BRIDGEVM_NVME_FLUSH").ok().as_deref()))
 }
 
-/// The guest-visible flush mode, for the boot log; `inline` without the
-/// flush worker.
-pub fn host_sync_label(inline: bool) -> &'static str {
+/// The guest-visible flush mode, for the boot log.
+pub fn host_sync_label() -> &'static str {
     match mode() {
-        FlushMode::Ordered if inline => "durable (F_FULLFSYNC: inline flushes have no timer)",
         FlushMode::Ordered => "ordered (F_BARRIERFSYNC, F_FULLFSYNC within 1 s)",
         FlushMode::Durable => "durable (F_FULLFSYNC)",
         FlushMode::Fast => "fast (fsync)",

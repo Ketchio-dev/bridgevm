@@ -27,12 +27,6 @@ extern "C" {
     pub(crate) fn hv_vm_config_create() -> *mut c_void;
     pub(crate) fn hv_vm_config_set_ipa_size(config: *mut c_void, ipa_bit_length: u32) -> HvReturn;
     pub(crate) fn hv_vm_config_get_max_ipa_size(ipa_bit_length: *mut u32) -> HvReturn;
-    pub(crate) fn hv_vm_config_get_el2_supported(el2_supported: *mut bool) -> HvReturn;
-    pub(crate) fn hv_vm_config_get_el2_enabled(
-        config: *mut c_void,
-        el2_enabled: *mut bool,
-    ) -> HvReturn;
-    pub(crate) fn hv_vm_config_set_el2_enabled(config: *mut c_void, el2_enabled: bool) -> HvReturn;
     pub(crate) fn hv_vm_destroy() -> HvReturn;
     pub(crate) fn hv_vm_map(addr: *mut c_void, ipa: u64, size: usize, flags: u64) -> HvReturn;
     pub(crate) fn hv_vm_unmap(ipa: u64, size: usize) -> HvReturn;
