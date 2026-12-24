@@ -8,6 +8,7 @@ use crate::xhci_hid_input::test_support::{
     new_platform_and_ram, program_xhci_bar0, read_bytes, write_dci3_normal_trb,
     write_dci5_normal_trb, DCI3_KEY_BUFFER, DCI3_RING, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
 };
+use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -168,6 +169,30 @@ fn a_key_waits_for_the_gesture_before_it() {
     let mut expected = vec![Pointer(1); 5];
     expected.extend([Pointer(0), LETTER, KEYS_UP]);
     assert_eq!(desktop.order(), expected);
+}
+
+/// Windows under load can take seconds to come back for its next key report.
+#[test]
+fn a_click_waits_for_text_a_slow_guest_is_still_reading() {
+    let mut desktop = Desktop::new(true, true);
+    desktop.run(&["KEY text-hex:6161", "POINTER click:1x2"], POLL_INTERVAL);
+    assert_eq!(desktop.order(), [LETTER]);
+    // The transfer posted after that report is taken back: the guest is busy.
+    let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
+    assert!(desktop.mem.write_bytes(next, &[0; TRB_SIZE as usize]));
+    desktop.run(&[], SECOND * 3);
+    assert_eq!(desktop.order(), [LETTER], "no click before the rest of the text");
+    desktop.post(0);
+    desktop.run(&[], SECOND);
+    assert_eq!(desktop.order(), [LETTER, KEYS_UP, LETTER, KEYS_UP, Pointer(1), Pointer(0)]);
+
+    // One that never comes back holds the click only for so long.
+    desktop.run(&["KEY text-hex:61"], POLL_INTERVAL);
+    desktop.polls[0] = false;
+    let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
+    assert!(desktop.mem.write_bytes(next, &[0; TRB_SIZE as usize]));
+    desktop.run(&["POINTER click:1x2"], SECOND * 6);
+    assert_eq!(desktop.order()[6..], [LETTER, Pointer(1), Pointer(0)]);
 }
 
 #[test]
