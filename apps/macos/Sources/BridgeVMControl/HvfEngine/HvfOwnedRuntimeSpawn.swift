@@ -25,8 +25,8 @@ enum HvfOwnedRuntimeLaunch {
                       key: Data?, launch: (Process) throws -> Void) throws -> HvfOwnedRuntimeSpawn {
         let token = UUID()
         let digest = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
-        var hello = try HvfOwnedRuntimeCodec.frame(HvfOwnedRuntimeHello(schemaVersion: 1, kind: "hello",
-            runToken: token.uuidString.lowercased(), sequence: 0, manifestSHA256: digest,
+        var hello = try HvfOwnedRuntimeCodec.frame(HvfOwnedRuntimeHello(
+            runToken: token.uuidString.lowercased(), manifestSHA256: digest,
             keyHex: key.map { $0.map { String(format: "%02x", $0) }.joined() }))
         defer { hello.resetBytes(in: hello.indices) }
         let channel = try HvfOwnedRuntimeChannel()

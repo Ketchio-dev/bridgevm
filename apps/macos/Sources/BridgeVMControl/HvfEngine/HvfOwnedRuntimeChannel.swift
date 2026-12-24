@@ -61,11 +61,7 @@ final class HvfOwnedRuntimeChannel: @unchecked Sendable {
     }
 
     private func emit(_ event: HvfOwnedRuntimeChannelEvent) throws {
-        switch continuation.yield(event) {
-        case .enqueued: return
-        case .dropped, .terminated: throw HvfOwnedRuntimeProtocolError.channelClosed
-        @unknown default: throw HvfOwnedRuntimeProtocolError.channelClosed
-        }
+        guard case .enqueued = continuation.yield(event) else { throw HvfOwnedRuntimeProtocolError.channelClosed }
     }
 
     private final class PendingHello: @unchecked Sendable {
@@ -103,37 +99,26 @@ final class HvfOwnedRuntimeChannel: @unchecked Sendable {
                     guard now < writeDeadline else { throw HvfOwnedRuntimeProtocolError.timedOut }
                     do {
                         try HvfOwnedRuntimePipeIO.write(writing, offset: &offset, to: input.fileHandleForWriting)
-                        guard ProcessInfo.processInfo.systemUptime < writeDeadline else { throw HvfOwnedRuntimeProtocolError.timedOut }
                         if offset == writing.count { helloWritten = true; writing.resetBytes(in: writing.indices) }
                     } catch HvfOwnedRuntimeProtocolError.writeClosed where helloWritten {
                         // A natural terminal event can already be buffered when STOP races stdin closure.
-                        inputEndedDeadline = ProcessInfo.processInfo.systemUptime + 2
+                        inputEndedDeadline = now + 2
                         offset = writing.count; writing.resetBytes(in: writing.indices); queued = nil
                     }
                 }
-                let beforeRead = ProcessInfo.processInfo.systemUptime
-                if let deadline = partialDeadline, beforeRead >= deadline { throw HvfOwnedRuntimeProtocolError.timedOut }
-                if let deadline = inputEndedDeadline, beforeRead >= deadline { throw HvfOwnedRuntimeProtocolError.timedOut }
+                guard now < min(partialDeadline ?? .infinity, inputEndedDeadline ?? .infinity) else {
+                    throw HvfOwnedRuntimeProtocolError.timedOut
+                }
                 if let chunk = try HvfOwnedRuntimePipeIO.read(output.fileHandleForReading) {
-                    let afterRead = ProcessInfo.processInfo.systemUptime
-                    if let deadline = partialDeadline, afterRead >= deadline { throw HvfOwnedRuntimeProtocolError.timedOut }
-                    if let deadline = inputEndedDeadline, afterRead >= deadline { throw HvfOwnedRuntimeProtocolError.timedOut }
                     if chunk.isEmpty {
                         guard reading.isEmpty else { throw HvfOwnedRuntimeProtocolError.invalidFrame }
                         try emit(.eof); return
                     }
-                    if reading.isEmpty { partialDeadline = afterRead + 2 }
+                    if reading.isEmpty { partialDeadline = now + 2 }
                     reading.append(chunk)
                     while let body = try HvfOwnedRuntimeCodec.takeFrame(from: &reading) {
-                        let message = try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeEvent.self, payload: body)
-                        if ProcessInfo.processInfo.systemUptime >= min(partialDeadline ?? .infinity, inputEndedDeadline ?? .infinity) {
-                            throw HvfOwnedRuntimeProtocolError.timedOut
-                        }
-                        try emit(.message(message))
-                        partialDeadline = reading.isEmpty ? nil : afterRead + 2
-                    }
-                    guard reading.count <= HvfOwnedRuntimeCodec.maximumPayload + 4 else {
-                        throw HvfOwnedRuntimeProtocolError.invalidFrame
+                        try emit(.message(HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeEvent.self, payload: body)))
+                        partialDeadline = reading.isEmpty ? nil : now + 2
                     }
                 }
                 try HvfOwnedRuntimePipeIO.wait(read: output.fileHandleForReading,

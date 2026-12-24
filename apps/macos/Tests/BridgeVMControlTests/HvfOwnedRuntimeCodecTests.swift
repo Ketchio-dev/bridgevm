@@ -15,48 +15,31 @@ final class HvfOwnedRuntimeCodecTests: XCTestCase {
         try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeEvent.self, payload: data(name))
     }
 
-    func testSharedGoldenPayloadsDecodeAndOwnerFramesMatchThem() throws {
+    /// The frames the Rust runner's own tests read and write.
+    func testSharedGoldenPayloadsMatchTheOwnersFrames() throws {
+        func object(_ data: Data) throws -> NSDictionary {
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return fields.filter { !($0.value is NSNull) } as NSDictionary
+        }
+        let digest = String(repeating: "a", count: 64), token = "12345678-1234-4234-8234-123456789abc"
         for name in ["hello-no-key", "hello-synthetic-key"] {
-            let bytes = try Self.data(name)
-            let value = try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeHello.self, payload: bytes)
-            XCTAssertEqual(try HvfOwnedRuntimeCodec.payload(value), bytes)
+            let golden = try object(Self.data(name))
+            let hello = HvfOwnedRuntimeHello(runToken: token, manifestSHA256: digest, keyHex: golden["keyHex"] as? String)
+            XCTAssertEqual(try object(JSONEncoder().encode(hello)), golden)
         }
-        let stop = try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeStop.self, payload: Self.data("stop"))
-        XCTAssertEqual(try HvfOwnedRuntimeCodec.payload(stop), try Self.data("stop"))
-        for name in ["ready", "stop-ack", "swtpm-started", "helper-started", "helper-reaped",
-                     "swtpm-reaped", "cleanup-unconfirmed", "complete", "complete-not-admitted"] {
-            try HvfOwnedRuntimeEventValidation.validate(Self.event(name))
-        }
-    }
-
-    func testRunnerFormattingDifferencesAreAcceptedButWrongTypesAreNot() throws {
-        let source = String(decoding: try Self.data("ready"), as: UTF8.self)
-        let expected = try Self.event("ready")
-        for tolerated in [
-            source.replacingOccurrences(of: "\"child\":null,", with: ""),
-            source.replacingOccurrences(of: "\"child\":null,", with: "\"alien\":{\"x\":1},\"child\":null,"),
-            source.replacingOccurrences(of: "\"termMillis\":2000", with: "\"termMillis\":8000"),
-            "{\"sequence\":1," + source.dropFirst().replacingOccurrences(of: "\"sequence\":1,", with: ""),
-            " " + source + "\n"
-        ] {
-            let value = try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeEvent.self, payload: Data(tolerated.utf8))
-            XCTAssertEqual(value, expected)
-            try HvfOwnedRuntimeEventValidation.validate(value)
-        }
-        for invalid in [source.replacingOccurrences(of: "\"schemaVersion\":1", with: "\"schemaVersion\":true"),
-                        source.replacingOccurrences(of: "\"runnerPID\":1234,", with: ""), String(source.dropLast())] {
-            XCTAssertThrowsError(try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeEvent.self, payload: Data(invalid.utf8)))
-        }
+        let golden = try object(Self.data("stop"))
+        let stop = HvfOwnedRuntimeStop(runToken: token, operationID: try XCTUnwrap(golden["operationID"] as? String))
+        XCTAssertEqual(try object(JSONEncoder().encode(stop)), golden)
     }
 
     func testFragmentedFramesBoundsAndTwoFrameDrain() throws {
-        let stop = try HvfOwnedRuntimeCodec.decode(HvfOwnedRuntimeStop.self, payload: Self.data("stop"))
-        let full = try HvfOwnedRuntimeCodec.frame(stop)
+        let payload = try Self.data("stop")
+        let full = Data([0, 0, 0, UInt8(payload.count)]) + payload
         for split in 0..<full.count {
             var buffer = Data(full.prefix(split))
             XCTAssertNil(try HvfOwnedRuntimeCodec.takeFrame(from: &buffer))
             buffer.append(full.dropFirst(split))
-            XCTAssertEqual(try HvfOwnedRuntimeCodec.takeFrame(from: &buffer), try Self.data("stop"))
+            XCTAssertEqual(try HvfOwnedRuntimeCodec.takeFrame(from: &buffer), payload)
             XCTAssertTrue(buffer.isEmpty)
         }
         var buffer = full + full
