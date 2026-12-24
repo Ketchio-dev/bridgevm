@@ -362,7 +362,7 @@ fn queue_input(
                 Ok(false)
             }
         },
-        LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value, true) {
+        LiveInputCommand::Pointer(value) => match parse_pointer_input_actions(value) {
             Ok(actions) => {
                 { platform.queue_xhci_pointer_input_actions_with_mem(&actions, mem) }
                     .map(|()| true)

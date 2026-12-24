@@ -352,7 +352,7 @@ struct BootGeneration {
 /// This boot's automation: scripted input, framebuffer samples and exports,
 /// and the agent console's service thread.
 struct BootAutomation {
-    scripted_input: Vec<ScriptedInput>,
+    scripted_input: Option<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     gate: AutomationGate,
     serial_stop_scans: SerialStopScans,
@@ -517,7 +517,7 @@ unsafe fn run_boots(
             &guest_ram,
             (vcpu, generation.exits),
             &stop.reason,
-            &generation.automation.scripted_input,
+            generation.automation.scripted_input.as_ref(),
         );
         return stop.kind;
     }

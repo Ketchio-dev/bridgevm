@@ -1,50 +1,14 @@
-//! Input scripted for a boot (`BRIDGEVM_XHCI_*_INPUT*`): keys or a pointer
-//! sequence, sent once the guest's serial log shows a marker.
+//! Keys scripted for a boot (`BRIDGEVM_XHCI_SETUP_INPUT_*`), sent once the
+//! guest's serial log shows a marker. scripts/linux/fedora-smoke.sh uses it.
 
 use std::time::{Duration, Instant};
 
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::platform_virt::VirtPlatform;
-use bridgevm_hvf::xhci::{PointerInputAction, SetupInputAction};
+use bridgevm_hvf::xhci::SetupInputAction;
 
-use super::{parse_pointer_input_actions, parse_setup_input_actions};
+use super::parse_setup_input_actions;
 use crate::IncrementalSerialScan;
-
-#[derive(Debug)]
-enum Actions {
-    Keys(Vec<SetupInputAction>),
-    Pointer(Vec<PointerInputAction>),
-}
-
-impl Actions {
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Keys(_) => "setup-input",
-            Self::Pointer(_) => "pointer-input",
-        }
-    }
-
-    fn progress(&self, platform: &VirtPlatform) -> Progress {
-        match self {
-            Self::Keys(_) => {
-                let stats = platform.xhci_setup_input_report_stats();
-                Progress {
-                    queued: stats.queued_reports,
-                    sent: stats.emitted_key_reports + stats.emitted_release_reports,
-                    controller: stats.controller_reset_generation,
-                }
-            }
-            Self::Pointer(_) => {
-                let stats = platform.xhci_pointer_input_report_stats();
-                Progress {
-                    queued: stats.queued_reports,
-                    sent: stats.emitted_reports(),
-                    controller: stats.controller_reset_generation,
-                }
-            }
-        }
-    }
-}
 
 /// The endpoint's report counts, and how often the guest reset the controller,
 /// which drops the reports still queued.
@@ -55,9 +19,19 @@ struct Progress {
     controller: u64,
 }
 
+impl Progress {
+    fn of(platform: &VirtPlatform) -> Self {
+        let stats = platform.xhci_setup_input_report_stats();
+        Self {
+            queued: stats.queued_reports,
+            sent: stats.emitted_key_reports + stats.emitted_release_reports,
+            controller: stats.controller_reset_generation,
+        }
+    }
+}
+
 pub(crate) struct ScriptedInput {
-    name: &'static str,
-    actions: Actions,
+    actions: Vec<SetupInputAction>,
     marker: Vec<u8>,
     scan: IncrementalSerialScan,
     marker_seen_at: Option<Instant>,
@@ -71,33 +45,20 @@ pub(crate) struct ScriptedInput {
 }
 
 impl ScriptedInput {
-    /// This boot's scripted input. A bad one is reported and left out.
-    pub(crate) fn all_from_env() -> Vec<Self> {
-        [
-            ("setup-input", "BRIDGEVM_XHCI_SETUP_INPUT"),
-            ("setup-input-2", "BRIDGEVM_XHCI_SETUP_INPUT2"),
-            ("setup-input-3", "BRIDGEVM_XHCI_SETUP_INPUT3"),
-            ("pointer-input", "BRIDGEVM_XHCI_POINTER_INPUT"),
-        ]
-        .into_iter()
-        .filter_map(|(name, prefix)| {
-            let var = |suffix: &str| std::env::var(format!("{prefix}_{suffix}")).ok();
-            let parsed = Self::parse(
-                name,
-                &var("ACTIONS")?,
-                var("SERIAL_MARKER").as_deref(),
-                var("FIRE_DELAY_MS").as_deref(),
-                var("RAMFB_DELAY_MS").as_deref(),
-            );
-            parsed
-                .map_err(|error| println!("xHCI {name} rejected: parse_error={error}"))
-                .ok()
-        })
-        .collect()
+    /// This boot's scripted keys. A bad script is reported and left out.
+    pub(crate) fn from_env() -> Option<Self> {
+        let var = |suffix: &str| std::env::var(format!("BRIDGEVM_XHCI_SETUP_INPUT_{suffix}")).ok();
+        Self::parse(
+            &var("ACTIONS")?,
+            var("SERIAL_MARKER").as_deref(),
+            var("FIRE_DELAY_MS").as_deref(),
+            var("RAMFB_DELAY_MS").as_deref(),
+        )
+        .map_err(|error| println!("xHCI setup-input rejected: parse_error={error}"))
+        .ok()
     }
 
     pub(super) fn parse(
-        name: &'static str,
         actions: &str,
         marker: Option<&str>,
         delay_ms: Option<&str>,
@@ -108,12 +69,7 @@ impl ScriptedInput {
             parsed.map_err(|_| "delay_invalid")
         };
         Ok(Self {
-            name,
-            actions: if name == "pointer-input" {
-                Actions::Pointer(parse_pointer_input_actions(actions, false)?)
-            } else {
-                Actions::Keys(parse_setup_input_actions(actions)?)
-            },
+            actions: parse_setup_input_actions(actions)?,
             marker: marker.unwrap_or("BdsDxe: starting Boot").into(),
             scan: IncrementalSerialScan::default(),
             marker_seen_at: None,
@@ -147,11 +103,11 @@ impl ScriptedInput {
             }
             self.send(platform, mem, now, labels);
         }
-        let (kind, fired_at) = (self.actions.kind(), self.fired_at?);
+        let fired_at = self.fired_at?;
         self.captures.retain(|&delay| {
             let due = now >= fired_at + delay;
             if due {
-                labels.push(format!("{kind}-delay-{}ms", delay.as_millis()));
+                labels.push(format!("setup-input-delay-{}ms", delay.as_millis()));
             }
             !due
         });
@@ -161,7 +117,7 @@ impl ScriptedInput {
     /// When to queue the actions, once the marker is seen. Queued actions are
     /// queued again only if a controller reset dropped every one of them.
     fn due_at(&mut self, platform: &VirtPlatform, now: Instant) -> Option<Instant> {
-        let controller = self.actions.progress(platform).controller;
+        let controller = Progress::of(platform).controller;
         if self.attempt.is_some_and(|attempt| attempt.controller == controller)
             || !self.scan.contains_new(platform.uart_output(), &self.marker)
         {
@@ -177,42 +133,31 @@ impl ScriptedInput {
         now: Instant,
         labels: &mut Vec<String>,
     ) {
-        let before = self.actions.progress(platform);
+        let before = Progress::of(platform);
         let idle = before.queued == before.sent;
-        // Another script's keys are still going out; a reset's losses are not.
-        if !idle && self.attempt.is_none() && matches!(self.actions, Actions::Keys(_)) {
+        // input.ctl's keys are still going out; a reset's losses are not.
+        if !idle && self.attempt.is_none() {
             return;
         }
         self.attempt = Some(before);
         platform.set_host_now(now); // Pace from now, not from the last exit.
-        let queued = match &self.actions {
-            Actions::Keys(actions) => platform
-                .queue_xhci_setup_input_actions_with_mem(actions, mem)
-                .map_err(|error| format!("{error:?}")),
-            Actions::Pointer(actions) => platform
-                .queue_xhci_pointer_input_actions_with_mem(actions, mem)
-                .map_err(|error| format!("{error:?}")),
-        };
-        let (kind, name) = (self.actions.kind(), self.name);
-        if let Err(error) = queued {
-            println!("xHCI {kind} injection {name} rejected: queue_error={error}");
+        if let Err(error) = platform.queue_xhci_setup_input_actions_with_mem(&self.actions, mem) {
+            println!("xHCI setup-input injection setup-input rejected: queue_error={error:?}");
             return;
         }
         if idle {
-            labels.push(format!("{kind}-before"));
+            labels.push("setup-input-before".into());
         }
         self.note_sent(platform, now);
     }
 
     fn note_sent(&mut self, platform: &VirtPlatform, now: Instant) {
-        let sent = self.actions.progress(platform).sent;
+        let sent = Progress::of(platform).sent;
         if self.attempt.is_some_and(|attempt| sent > attempt.sent) {
             self.fired_at = Some(now);
             // scripts/linux/fedora-devices.py waits for this line.
             println!(
-                "xHCI {} injection {} fired: actions={:?}",
-                self.actions.kind(),
-                self.name,
+                "xHCI setup-input injection setup-input fired: actions={:?}",
                 self.actions
             );
         }
@@ -220,9 +165,7 @@ impl ScriptedInput {
 
     pub(crate) fn print_summary(&self) {
         println!(
-            "xHCI {} injection {}: fired={} attempted={} marker_seen={}",
-            self.actions.kind(),
-            self.name,
+            "xHCI setup-input injection setup-input: fired={} attempted={} marker_seen={}",
             self.fired_at.is_some(),
             self.attempt.is_some(),
             self.scan.found
