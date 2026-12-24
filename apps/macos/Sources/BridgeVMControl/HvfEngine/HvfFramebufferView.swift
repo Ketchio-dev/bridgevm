@@ -345,7 +345,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// (a full queue behind a request in flight) arms nothing, so its mouse-up sends no lone release to Windows.
     private func armRelease(after outcome: String, at location: CGPoint, button: Int) {
         guard HvfEngineSession.pressAdmitted(outcome), let release = pointerRelease(at: location, button: button) else { return }
-        pointerCapture.arm(window: window, button: button, release: release)
+        pointerCapture.arm(button: button, release: release)
     }
 
     private func notePress(_ outcome: String) {
