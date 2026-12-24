@@ -153,16 +153,13 @@ impl Destination {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn write(&self, bytes: &[u8]) -> io::Result<Option<u128>> {
-        self.write_at(bytes, None)
+        self.write_at_unless_changed(bytes, None, None, false, || {})
     }
 
-    /// `mtime`: the guest file's modification time, which the Mac copy keeps.
-    pub(super) fn write_at(&self, bytes: &[u8], mtime: Option<std::time::SystemTime>) -> io::Result<Option<u128>> {
-        self.write_at_unless_changed(bytes, mtime, None, false, || {})
-    }
-
-    /// As `write_at`, but with `mac` (a preferred guest copy) not over a Mac file that is no
+    /// `mtime` is the guest file's modification time, which the Mac copy keeps. With `mac` (a
+    /// preferred guest copy) this does not write over a Mac file that is no
     /// longer as `mac` says: MacChanged. `recovery` instead requires a Windows copy even
     /// without a Mac change; preservation failure must remain a retryable write failure.
     pub(super) fn write_at_unless_changed(&self, bytes: &[u8], mtime: Option<std::time::SystemTime>,

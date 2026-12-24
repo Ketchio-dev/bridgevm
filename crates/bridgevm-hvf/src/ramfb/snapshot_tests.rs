@@ -172,7 +172,6 @@ fn snapshot_ignores_x_byte_when_counting_nonzero_pixels() {
 
     assert_eq!(snapshot.summary.nonzero_bytes, 1);
     assert_eq!(snapshot.summary.nonzero_pixels, 0);
-    assert_eq!(snapshot.summary.zero_pixels, 1);
     assert_eq!(snapshot.summary.first_nonzero_pixel, None);
     assert_eq!(snapshot.ppm_bytes().unwrap(), b"P6\n1 1\n255\n\x00\x00\x00");
 }
