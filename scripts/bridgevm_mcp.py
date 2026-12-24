@@ -217,7 +217,7 @@ def session_summary(session):
     last = session.get("lastOwnedExit")
     standard = session.get("standardAutomationPaths")
     if (type(standard) is bool and data.get("ownership") == "owned" and not data.get("pendingStart")
-            and data.get("connectionState") in ("booting", "connected") and last is None):
+            and data.get("connectionState") in ("booting", "connected", "stopping", "timedOut") and last is None):
         data["standardAutomationPaths"] = standard
     audio = session.get("audioOutputStartup")
     if (data.get("ownership") == "owned" and data.get("connectionState") in ("booting", "connected")
