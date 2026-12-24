@@ -56,10 +56,9 @@ final class HvfWindowsImportNoVarsTests: XCTestCase {
         if suppliedVars { try supplied.write(to: vars) }
         XCTAssertNil(VMLibrary.windowsHVFImportError(targetDiskPath: source.path,
             varsPath: suppliedVars ? vars.path : ""))
-        guard case .created(let config)? = VMLibrary.createWindowsHVF(name: "Import",
-            targetDiskPath: source.path, varsPath: suppliedVars ? vars.path : "",
-            libraryRoot: root.appendingPathComponent("library"), persist: false,
-            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("expected imported VM") }
+        let config = try FirstRunImport.register(.init(displayName: "Import", diskPath: source.path,
+            varsPath: suppliedVars ? vars.path : "", memMiB: 4096, cpuCount: 2), slug: "import",
+            libraryRoot: root.appendingPathComponent("library"), snapshotHelper: HvfMediaImportTestSupport.helper)
         let result = try Data(contentsOf: URL(fileURLWithPath: config.bundlePath + "/metadata/hvf-vars.fd"))
         XCTAssertEqual(result.count, 64 * 1024 * 1024)
         XCTAssertEqual(result.prefix(64), (suppliedVars ? supplied : seed).prefix(64))
@@ -74,10 +73,6 @@ final class HvfWindowsImportNoVarsTests: XCTestCase {
         }
         XCTAssertEqual(notice(bundlePath: config.bundlePath),
             !suppliedVars && !hasGPT ? noESP : nil)
-        var state = CreateVMCreationState()
-        let presentation = state.complete(.created(config), adopt: { _ in true })
-        XCTAssertEqual(presentation.dismiss, suppliedVars || hasGPT)
-        XCTAssertEqual(presentation.message, !suppliedVars && !hasGPT ? noESP : "")
         XCTAssertEqual(try Data(contentsOf: source), bytes)
         XCTAssertEqual(try fm.attributesOfItem(atPath: source.path)[.modificationDate] as? Date, date)
     }
@@ -93,9 +88,8 @@ final class HvfWindowsImportNoVarsTests: XCTestCase {
         bytes.replaceSubrange(1024..<1040, with: Data(count: 16))
         try bytes.write(to: source)
         let before = try fm.attributesOfItem(atPath: source.path)[.modificationDate] as? Date
-        guard case .created(let config)? = VMLibrary.createWindowsHVF(name: "Data",
-            targetDiskPath: source.path, varsPath: "", libraryRoot: root.appendingPathComponent("library"),
-            persist: false, snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("data disk must import") }
+        let config = try FirstRunImport.register(.init(displayName: "Data", diskPath: source.path, memMiB: 4096, cpuCount: 2),
+            slug: "data", libraryRoot: root.appendingPathComponent("library"), snapshotHelper: HvfMediaImportTestSupport.helper)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: config.bundlePath + "/metadata/hvf-vars.fd")),
             try HvfWindowsBootSeed.bundledSeed())
         XCTAssertEqual(notice(bundlePath: config.bundlePath), noESP)

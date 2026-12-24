@@ -61,18 +61,18 @@ and pinned native dependencies; follow the complete
 [build and packaging guide](docs/install.md#build-the-current-source), because `cargo build` and `swift build` alone do not prepare a
 Windows-installation app.
 
-On first launch, choose the setup path that matches your Windows media. You
-can also drop a Windows installer ISO or an installed disk from Finder onto the
-matching card to open its setup form.
+On first launch, or with **New VM** later, choose one of three setup paths. You
+can also drop an installer ISO or a disk from Finder onto the matching card on
+the first screen to open its form.
 
 | Starting point | What you provide |
 | --- | --- |
 | **Install Windows** | Choose your licensed Windows 11 Arm ISO ([download from Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64); an x64 ISO is refused). Use **Download Drivers** to fetch and verify the signed Red Hat storage, serial and network drivers (about 95 MB), or open **Use drivers you already have** and choose your own signed Arm64 driver folder and SHA-256 manifest. Choose **Create**, then **Start Installation** in the VM detail view, and leave the Mac awake until installation finishes. When it does, choose **Start** and finish Windows setup in the VM window. |
-| **Import an existing disk** | Choose your installed Windows 11 Arm disk, select **Import**, then choose **Start** in the library. Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size VHD and Parallels `.hdd` disks, and you can drop a file or a Parallels `.pvm` on the disk field. Disk import needs no driver payload, but Windows on that disk must already have the VirtIO Serial driver (for the guest tools) and the NetKVM driver (for networking). After the first start, choose **Install Guest Tools**, shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows to enable clipboard sharing and shared folders. |
+| **Import a Disk** | Choose your installed Windows 11 Arm disk, select **Create**, then choose **Start** in the library. Import accepts RAW, QCOW2, Hyper-V VHDX, fixed-size VHD and Parallels `.hdd` disks, and you can drop a file or a Parallels `.pvm` on the disk field. Disk import needs no driver payload, but Windows on that disk must already have the VirtIO Serial driver (for the guest tools) and the NetKVM driver (for networking). After the first start, choose **Install Guest Tools**, shut down Windows and start it again, then run **install.cmd** from the **BVTOOLS** drive in Windows to enable clipboard sharing and shared folders. |
+| **Linux (Experimental)** | Choose an ARM64 Linux installer ISO, or a RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. [What works in Linux](docs/install.md#install-or-import-linux-experimental). |
 
-In **Create a Windows VM**, switching between installation and import keeps
-your selections. To undo an optional UEFI variables selection, click the × next
-to its filename. BridgeVM keeps the disk selected and uses default boot settings.
+Switching between the choices keeps your selections. To undo an optional UEFI
+variables selection, clear its path: BridgeVM then uses default boot settings.
 
 If **Install Windows** reports that the ISO isn’t for Arm or the setup drivers
 are unusable, choose **New VM…**. BridgeVM keeps the original VM and preselects
@@ -97,8 +97,8 @@ To rename a saved Windows VM, shut down Windows, open **Settings**, edit
 **VM name** under **General**, and click **Done**. The VM keeps its disk,
 snapshots and TPM identity.
 
-You can choose **Finish Then Quit** during a first-run import, while
-**Create VM** prepares files for an import or ISO installation, or during a
+You can choose **Finish Then Quit** during a disk import, while **New VM**
+prepares the files for a Windows installation, or during a
 powered-off snapshot operation. You can cancel
 the quit from the progress view or VM settings. If Windows takes longer to shut
 down, press Return to keep waiting or choose **Cancel Quit** to check the VM.

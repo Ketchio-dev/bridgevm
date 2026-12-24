@@ -222,15 +222,7 @@ extension LibraryModel {
 
 extension ControlAppTermination.Presenter {
     static let alerts = Self(
-        confirmQuit: { count in
-            let alert = NSAlert()
-            alert.messageText = "Shut down Windows and quit BridgeVM?"
-            let target = count == 1 ? "the running VM" : "all \(count) running VMs"
-            alert.informativeText = "BridgeVM will ask Windows to shut down in \(target) and quit when shutdown is complete. Windows apps may ask you to save your work."
-            alert.addButton(withTitle: "Shut Down and Quit")
-            alert.addButton(withTitle: "Cancel")
-            return alert.runModal() == .alertFirstButtonReturn
-        },
+        confirmQuit: { quitAlert(running: $0).runModal() == .alertFirstButtonReturn },
         decideAtDeadline: { afterForce, names, stillRunning in
             let alert = shutdownDelayAlert(afterForce: afterForce, names: names)
             // Every run may still stop while the question is open: then the quit goes on by itself.
@@ -245,19 +237,7 @@ extension ControlAppTermination.Presenter {
             default: return .keepWaiting
             }
         },
-        confirmWithInstallations: { running, installs in
-            let alert = NSAlert()
-            alert.messageText = "Cancel Windows installation and quit BridgeVM?"
-            let target = installs == 1 ? "the installation" : "all \(installs) installations"
-            alert.informativeText = "BridgeVM will cancel \(target) and wait for cleanup. Any installation already saving its result will finish first."
-            if running > 0 {
-                let machines = running == 1 ? "the running VM" : "all \(running) running VMs"
-                alert.informativeText += " Windows will also shut down in \(machines)."
-            }
-            alert.addButton(withTitle: "Cancel Installation and Quit")
-            alert.addButton(withTitle: "Keep Using BridgeVM").keyEquivalent = "\u{1b}"
-            return alert.runModal() == .alertFirstButtonReturn
-        },
+        confirmWithInstallations: { quitAlert(running: $0, installs: $1).runModal() == .alertFirstButtonReturn },
         confirmAfterPreparation: {
             let alert = NSAlert()
             alert.messageText = "Finish preparing VM files and quit BridgeVM?"
@@ -273,19 +253,36 @@ extension ControlAppTermination.Presenter {
             }
         })
 
-    /// With two VMs running, the alert says which one Windows is still shutting down in.
+    /// The question before any stop.
+    static func quitAlert(running: Int, installs: Int = 0) -> NSAlert {
+        let alert = NSAlert()
+        if installs > 0 {
+            alert.messageText = "Cancel Windows installation and quit BridgeVM?"
+            let target = installs == 1 ? "the installation" : "all \(installs) installations"
+            alert.informativeText = "BridgeVM will cancel \(target) and wait for cleanup. Any installation already saving its result will finish first."
+            if running > 0 {
+                alert.informativeText += running == 1 ? " The running VM will also shut down." : " The \(running) running VMs will also shut down."
+            }
+        } else {
+            alert.messageText = "Shut down \(running == 1 ? "the running VM" : "the \(running) running VMs") and quit BridgeVM?"
+            alert.informativeText = "BridgeVM quits when shutdown is complete. Apps in the VM may ask you to save your work first."
+        }
+        alert.addButton(withTitle: installs > 0 ? "Cancel Installation and Quit" : "Shut Down and Quit")
+        alert.addButton(withTitle: installs > 0 ? "Keep Using BridgeVM" : "Cancel").keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    /// With two VMs running, the alert says which one is still shutting down.
     static func shutdownDelayAlert(afterForce: Bool, names: [String] = []) -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         let quoted = names.map { "“\($0)”" }
-        let list = quoted.count > 1 ? quoted.dropLast().joined(separator: ", ") + " and " + quoted[quoted.count - 1]
-            : quoted.first
-        alert.messageText = afterForce
-            ? list.map { "\($0) \(quoted.count > 1 ? "are" : "is") still stopping." } ?? "The VM is still stopping."
-            : list.map { "Windows is still shutting down in \($0)." } ?? "Windows is still shutting down."
+        let subject = quoted.count > 1 ? quoted.dropLast().joined(separator: ", ") + " and " + quoted[quoted.count - 1] + " are"
+            : (quoted.first ?? "The VM") + " is"
+        alert.messageText = subject + (afterForce ? " still stopping." : " still shutting down.")
         alert.informativeText = afterForce
-            ? "Quitting now stops the VM immediately. Work that Windows has not saved may be lost."
-            : "A Windows app may be waiting for you to save. Choose Cancel Quit to return to the VM, or keep waiting for Windows to shut down. Forcing a stop may lose unsaved work."
+            ? "Quitting now stops the VM immediately. Unsaved work may be lost."
+            : "An app may be waiting for you to save. Choose Cancel Quit to go back to the VM. Force Stop and Quit may lose unsaved work."
         alert.addButton(withTitle: "Keep Waiting")
         alert.addButton(withTitle: afterForce ? "Quit Anyway" : "Force Stop and Quit").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel Quit").keyEquivalent = "\u{1b}"

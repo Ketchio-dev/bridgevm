@@ -42,6 +42,9 @@ enum ControlDisplayClose {
     static func alert(choices: [ControlDisplayCloseChoice], linux: Bool = false) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = HvfLinuxGuest.text("What should Windows do when you close this window?", linux: linux)
+        if choices.contains(.suspend) {
+            alert.informativeText = "Pause keeps the VM in your Mac’s memory. Suspend saves it to disk and frees that memory."
+        }
         choices.forEach {
             let button = alert.addButton(withTitle: $0.title)
             if $0 == .cancel { button.keyEquivalent = "\u{1b}" }

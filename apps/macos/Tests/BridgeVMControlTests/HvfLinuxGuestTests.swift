@@ -192,13 +192,13 @@ final class HvfLinuxGuestTests: XCTestCase {
     }
 
     func testChoosingLinuxNamesTheVMUnlessTheUserDid() {
-        var draft = FirstRunFormDraft()
-        draft.linux = true
-        XCTAssertEqual(draft.displayName, "Linux")
-        draft.linux = false
-        XCTAssertEqual(draft.displayName, "Windows 11")
-        draft.displayName = "Work"
-        draft.linux = true
-        XCTAssertEqual(draft.displayName, "Work")
+        var draft = NewVMDraft()
+        draft.kind = .linux
+        XCTAssertEqual(draft.name, "Linux")
+        draft.kind = .importDisk
+        XCTAssertEqual(draft.name, "Windows 11")
+        draft.name = "Work"
+        draft.kind = .linux
+        XCTAssertEqual(draft.name, "Work")
     }
 }
