@@ -26,7 +26,7 @@ extension HvfDisplayTick {
         switch read {
         case .unchanged: self = .repeated
         case .invalid: self = .unmapped
-        case .busy, .frame: self = .busy
+        case .busy, .destinationBusy, .frame: self = .busy
         }
     }
 }

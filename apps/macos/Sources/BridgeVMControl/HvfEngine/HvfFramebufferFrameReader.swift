@@ -35,9 +35,10 @@ struct HvfFramebufferFrameReader {
         case frame(width: Int, height: Int, sequence: UInt64, published: UInt64)
         /// The published frame is the one already shown.
         case unchanged
-        /// The writer held the frame for the whole budget, or the destination could not take it: keep
-        /// what is shown.
+        /// The writer held the frame for the whole budget.
         case busy
+        /// The destination could not take the frame (for example, no writable surface).
+        case destinationBusy
         /// Not a BVFB file, or a geometry the mapping cannot hold.
         case invalid
     }
@@ -95,7 +96,7 @@ struct HvfFramebufferFrameReader {
             pixels: pointer.advanced(by: 64), width: width, height: height, stride: stride, sequence: sequence,
             damage: HvfFramebufferDamage.trusted(pointer, sequence: sequence, shown: shown, width: width, height: height))
         guard destination.copy(frame) else {
-            return .busy
+            return .destinationBusy
         }
         let published = Self.publishTime(pointer)
         // No pixel, damage or time read above may be satisfied after the sequence is re-read.

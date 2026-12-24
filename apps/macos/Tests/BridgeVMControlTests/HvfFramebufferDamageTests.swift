@@ -112,6 +112,32 @@ final class HvfFramebufferDamageTests: XCTestCase {
         }
     }
 
+    func testStoppedDisplayTakesTheLastFrameEvenWhenAllSurfacesAreBusy() throws {
+        try withDisplay { view, publish in
+            let session = try XCTUnwrap(view.session)
+            view.frameSource.surfaces?.inUse = { IOSurfaceIsInUse($0) }
+            var held: [IOSurfaceRef] = []
+            defer { held.forEach { IOSurfaceDecrementUseCount($0) } }
+            for sequence: UInt64 in [2, 4, 6] {
+                _ = try publish(Frame(Array(repeating: Self.gray, count: 8), sequence: sequence))
+                let surface = try Fixture.contents(view) as! IOSurfaceRef
+                IOSurfaceIncrementUseCount(surface)
+                held.append(surface)
+            }
+            let last = Frame([0xb1, 1, 2, 3, 4, 5, 6, 7], sequence: 8)
+            try last.write(try XCTUnwrap(view.frameSource.framebufferPath))
+            XCTAssertEqual(view.refreshFrame(at: 4), .busy)
+            // No further publish. The stopped display link gets just this one tick.
+            session.connectionState = .stopped
+            XCTAssertEqual(view.refreshFrame(at: 5), .presented(sequence: 8, previous: 6, published: 0))
+            XCTAssertEqual(try Self.shown(view), last.pixels)
+            session.connectionState = .booting
+            let next = try publish(last.changing([2: 0xab], sequence: 10, damage: [2, 0, 1, 1]))
+            XCTAssertEqual(try Self.shown(view), next.pixels)
+            XCTAssertEqual(CFGetTypeID(try Fixture.contents(view)), IOSurfaceGetTypeID())
+        }
+    }
+
     func testTheCopiedRegionsAndOpaquePixels() throws {
         try withDisplay { view, publish in
             _ = try publishTrustedFrames(publish)
@@ -177,6 +203,7 @@ final class HvfFramebufferDamageTests: XCTestCase {
             shareGuestDir: nil, virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: true,
             ctlFilePath: root.appendingPathComponent("agent.ctl").path)
         let session = HvfEngineSession(config: config, repoRoot: root) { _ in false }
+        session.connectionState = .booting
         let view = FBLayerView(session: session)
         defer { view.teardown() }
         view.frameSource.surfaces?.inUse = { _ in false }  // the tests decide when WindowServer holds a surface
