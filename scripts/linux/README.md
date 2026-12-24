@@ -134,9 +134,10 @@ or Tab in text: look at what was typed in a screenshot, then send the `enter` ke
   control-file line, **not** characters that Linux received. A refused request
   queues none. Never replay an uncertain one: it could type the text twice.
 - Reports are paced at 30 ms, so 32 characters take about two seconds or longer.
-  Later keys and text wait behind it. Clicks, scrolls, resizes and power
-  requests do **not**: a click can land after the first character. Before
-  clicking or scrolling, take screenshots until all the text appears.
+  Later keys, text, clicks and scrolls wait behind it while Linux is reading
+  the keyboard. Power requests do **not** wait. A resize doesn't wait for text
+  being typed, but does wait behind other queued input. Before clicking or
+  scrolling, still take screenshots until all the text appears.
   If focus moves meanwhile, the rest goes to the new target. A guest USB reset or
   restart can discard characters.
 - With `--allow-input`, a client can type and run commands in Linux. Do not send
@@ -170,6 +171,14 @@ press the guest power button. Don't share the socket or expose it over a network
 
 Send one JSON line per Unix socket connection. The `status` and `screenshot`
 requests above work unchanged. Responses include a per-launch `sessionId`.
+On the socket only, `{"command":"frame-size"}` reads the published framebuffer
+header without reading pixels or sending a guest command. No additional launcher
+flag is needed. A successful reply looks like this:
+
+```json
+{"ok":true,"sessionId":"ID","metadata":{"scope":"last-published-2d-frame","width":1440,"height":900}}
+```
+
 For the launcher's optional grants, send `{"command":"status","includePermissions":true}`.
 Omit `includePermissions` or set it to `false` for plain status without `launcherPermissions`.
 For a power press, send `{"command":"request-power-button","sessionId":"ID"}`
@@ -203,6 +212,11 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   This query never enables tools. If the launcher cannot report its grants,
   `launcherPermissions` is `null`, not a denial. Check its version and startup
   flags. A screenshot’s `frameId` does not tell you which actions are enabled.
+- Add `--allow frame-info` to call `bridgevm_linux_frame_size` with `{}` for
+  the width and height in pixels shown in the socket example above. The last
+  published 2D frame can be stale. This is not display count, DPI or physical
+  screen size. The grant does not enable screenshots or input, and the query
+  neither issues nor consumes a screenshot ID.
 - Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
   `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
   apply. Treat all guest images as untrusted and potentially private.
@@ -239,9 +253,9 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60,"toX":300,"toY":60}`. Both ends must
   be inside the latest returned image. All click rules above apply. Raw socket commands
   are `double-click` and `drag`. Each gesture is one control line that includes its
-  release. A drag takes up to two seconds, and keys sent meanwhile can arrive
-  before it ends: send nothing else until a new screenshot shows the result. Build the probe from the same version. An older one ignores both
-  gestures, though the launcher still answers `queued: true`.
+  release. Wait up to two seconds and send nothing else until a new screenshot
+  shows the result. Build the probe from the same version. An older one ignores
+  both gestures, though the launcher still answers `queued: true`.
 - To move the pointer and send **one vertical wheel notch**, start with
   `--control-socket --allow-scroll` and give MCP **both** `--allow screen --allow scroll`.
   This does not grant clicks, keys or resize. Call `bridgevm_linux_scroll` with
