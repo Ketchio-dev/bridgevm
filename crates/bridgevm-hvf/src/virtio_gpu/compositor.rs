@@ -196,26 +196,26 @@ pub(crate) fn composite_host_blob_to_scanout(
 }
 
 pub(super) fn convert_row_to_xrgb(source: &[u8], target: &mut [u8], format: u32) {
-    if matches!(format, FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM) {
-        compositor_bgr::convert_bgr_row_to_xrgb(source, target);
-    } else {
-        for (pixel, out) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
-            out.copy_from_slice(&to_xrgb8888(pixel, format));
+    use virtio_gpu_3d::{map_pixels, ten_bit_to_xrgb};
+    match format {
+        FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM => {
+            map_pixels(source, target, |v| v & 0x00ff_ffff)
         }
+        FORMAT_A8R8G8B8_UNORM | FORMAT_X8R8G8B8_UNORM => {
+            map_pixels(source, target, |v| v.swap_bytes() & 0x00ff_ffff)
+        }
+        FORMAT_R8G8B8A8_UNORM | FORMAT_R8G8B8X8_UNORM => {
+            map_pixels(source, target, |v| v.swap_bytes() >> 8)
+        }
+        FORMAT_R10G10B10A2_UNORM => map_pixels(source, target, ten_bit_to_xrgb),
+        _ => target.fill(0),
     }
 }
 
 pub(crate) fn to_xrgb8888(pixel: &[u8], format: u32) -> [u8; 4] {
-    match format {
-        FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM => [pixel[0], pixel[1], pixel[2], 0],
-        FORMAT_A8R8G8B8_UNORM | FORMAT_X8R8G8B8_UNORM => [pixel[3], pixel[2], pixel[1], 0],
-        FORMAT_R8G8B8A8_UNORM | FORMAT_R8G8B8X8_UNORM => [pixel[2], pixel[1], pixel[0], 0],
-        FORMAT_R10G10B10A2_UNORM => {
-            let [b, g, r] = virtio_gpu_3d::ten_bit_to_bgr(pixel);
-            [b, g, r, 0]
-        }
-        _ => [0, 0, 0, 0],
-    }
+    let mut out = [0; 4];
+    convert_row_to_xrgb(&pixel[..4], &mut out, format);
+    out
 }
 
 pub(crate) fn read_from_blob_backing_into(
