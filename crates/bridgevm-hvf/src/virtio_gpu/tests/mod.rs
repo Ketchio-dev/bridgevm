@@ -21,6 +21,7 @@ mod present_and_fences;
 mod queue_pending;
 mod queue_wake;
 mod read_into;
+mod readback_failure;
 mod resize;
 mod transfer_offset;
 mod unlocked_copy;

@@ -174,7 +174,7 @@ pub struct VirtioGpu {
     pub(crate) scanout_async_present: bool,
     pub(crate) async_present: AsyncPresentMailbox,
     pub(crate) async_present_pending: Option<(ScanoutPresentPending, PresentRequest, Rect)>,
-    /// A CPU page flip skipped a frame that later damage is relative to.
+    /// A skipped flip or failed CPU readback left the display behind guest damage.
     pub(crate) skipped_3d_frame: bool,
     pub(crate) pending_3d_scanout: Option<(u32, Rect)>,
     pub(crate) pending_3d_scanout_fresh: bool,
