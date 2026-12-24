@@ -115,7 +115,7 @@ impl InputControlWake {
         self.wake_by(deadline);
     }
 
-    fn wake_by(&self, deadline: Instant) {
+    pub fn wake_by(&self, deadline: Instant) {
         if let Some(timer) = &self.followup {
             timer.wake_by(deadline);
         }

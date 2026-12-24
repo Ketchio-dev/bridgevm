@@ -315,7 +315,10 @@ impl ProbeServices {
         // Recreating the controller per boot generation replays every command
         // already consumed from an append-only control file, which can repeat
         // destructive guest actions such as a TPM-clear reboot request.
-        let live_input = LiveInputController::from_env();
+        let mut live_input = LiveInputController::from_env();
+        if config.qemu_guest_agent && config.suspended().is_none() {
+            live_input.linux_starts(Instant::now());
+        }
         Self {
             live_input,
             kd_serial_bridge,

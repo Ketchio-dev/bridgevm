@@ -76,6 +76,9 @@ impl BootGeneration {
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
+        if let Some(due) = live_input.power_button_due() {
+            probe.services.input_control_wake.wake_by(due);
+        }
         // On every tick: scripted input above also queues keys.
         let followup = live_input.followup(locked_platform);
         let (serial, scans) = (locked_platform.uart_output(), &mut automation.serial_stop_scans);
