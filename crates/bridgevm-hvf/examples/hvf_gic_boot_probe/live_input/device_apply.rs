@@ -128,7 +128,17 @@ impl LiveInputController {
                 }
                 self.pending.pop_front();
             }
-            Err(true) => {}
+            Err(true) => {
+                // Automation samples followup() before the pre-run drain. If a
+                // Linux keyboard TD is ready now, count that progress before
+                // backing off. Leave the blocked key at the head of the FIFO.
+                if matches!(command, LiveInputCommand::Key(_))
+                    && platform.pending_keyboard_reports() != 0
+                    && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD")
+                {
+                    platform.drain_xhci_setup_input_reports(mem);
+                }
+            }
             Err(false) => {
                 eprintln!("live input rejected: command={command:?} queue_error=invalid");
                 self.pending.pop_front();
