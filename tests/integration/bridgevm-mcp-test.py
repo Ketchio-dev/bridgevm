@@ -4,6 +4,7 @@ import base64
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -417,6 +418,29 @@ print(json.dumps(report))
             self.assertIn("window", denied["error"])
             self.assertEqual(sum(c.startswith("POINTERINPUT ") for c in self.fixture.commands), 1)
             self.assertIn("new screenshot", (await self.call(client, "pointer_pixel", error=True, **click))["error"])
+
+    async def test_button_center_is_relative_to_the_captured_window(self):
+        self.fixture.window = "123 456 20 10 800 600"
+        display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+        header = struct.pack("<6IQ32x", 0x42564642, 1, 1024, 768, 4096, 0x34325258, 4)
+        display.write_bytes(header + bytes(4096 * 768))
+        async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "controls",
+                               "--allow", "screen", "--allow", "input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertNotIn("bridgevm_exec", tools)
+            target = dict(hwnd="123", pid=456)
+            info = await self.call(client, "controls", vm=self.vm, **target)
+            button, = [b for b in info["buttons"] if b["automationId"] == "num7Button"]
+            meta = (await self.call(client, "screenshot", vm=self.vm, window=target))["metadata"]
+            self.assertEqual(info["window"], dict(meta["window"], x=meta["cropX"], y=meta["cropY"],
+                                                 width=meta["width"], height=meta["height"]))
+            x = button["x"] + button["width"] // 2 - meta["cropX"]
+            y = button["y"] + button["height"] // 2 - meta["cropY"]
+            self.assertEqual((x, y), (30, 20))
+            await self.call(client, "pointer_pixel", vm=self.vm, frameId=meta["frameId"], action="click", x=x, y=y)
+            self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]),
+                             b"click:1024x768/1616x1301@123:456:20,10,800,600")
+            self.assertIn("subtract cropX and cropY", tools["bridgevm_controls"].description)
 
     async def test_doubleclick_is_one_batch_and_keeps_the_window_hit_guard(self):
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
