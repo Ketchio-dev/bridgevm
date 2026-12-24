@@ -269,13 +269,16 @@ impl BootGeneration {
         }
         self.exits += 1;
         if let Some(&action) = secondaries.and_then(|set| set.shared.terminal.get()) {
-            return Err(self.psci_stop(action));
+            return Err(self.psci_stop(probe, action));
         }
         Ok((*probe.exit).reason)
     }
 
     /// The stop for a guest SYSTEM_OFF or SYSTEM_RESET, from any vCPU.
-    fn psci_stop(&mut self, action: PsciTerminalAction) -> String {
+    fn psci_stop(&mut self, probe: &Probe<'_>, mut action: PsciTerminalAction) -> String {
+        if action == PsciTerminalAction::SystemOff && probe.services.live_input.restarts(Instant::now()) {
+            action = PsciTerminalAction::SystemReset;
+        }
         self.terminal = Some(action);
         psci_stop_reason(action)
     }
@@ -370,7 +373,7 @@ impl BootGeneration {
             Handled::CpuOff => {
                 hv_vcpu_set_reg(probe.vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
             }
-            Handled::Terminal(action) => return Err(self.psci_stop(action)),
+            Handled::Terminal(action) => return Err(self.psci_stop(probe, action)),
         }
         Ok(AfterExit::Automation)
     }

@@ -227,9 +227,9 @@ Choose **Import an existing disk**, then **Linux (experimental)**, and one of:
 The VM has a display, keyboard, mouse, sound output, NAT networking with port
 forwards, pause, suspend and snapshots. Linux needs its virtio GPU,
 virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
-images leave the sound driver out. **Shut Down** presses the virtual power button,
-so a desktop may ask first. **Restart** in BridgeVM resets the VM: restart from
-inside Linux to keep your work.
+images leave the sound driver out. **Shut Down** and **Restart** press the virtual
+power button, so a desktop may ask first; for a restart BridgeVM starts the VM
+again once Linux has shut down.
 
 After a suspend, or a snapshot of the running VM, the clock in Linux may be behind:
 `sudo hwclock --hctosys` in Linux, or a restart, sets it. Keep an attached installer ISO

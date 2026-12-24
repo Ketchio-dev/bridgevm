@@ -119,6 +119,19 @@ final class HvfLinuxGuestTests: XCTestCase {
             "BridgeVM pressed the power button in Linux. Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
     }
 
+    func testRestartPressesThePowerButtonAndOffersAResetOnlyAfterwards() throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        XCTAssertEqual(session.requestRestart(), .requested(.windowsAsked))
+        XCTAssertEqual(session.requestRestart(), .needsResetConfirmation(.windowsHasNotRestarted))
+        XCTAssertEqual(session.requestWindowsRestart(), .requested(.windowsAsked))
+        let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
+        XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "POWERBUTTON restart\nPOWERBUTTON restart\n")
+        session.guestBootChanged()
+        XCTAssertNil(session.restartRequest)
+    }
+
     func testALinuxVMSuspendsAndSaysItsClockMayBeBehindAfterwards() throws {
         let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         defer { fixture.clean() }

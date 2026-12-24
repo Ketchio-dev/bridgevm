@@ -433,7 +433,7 @@ final class HvfEngineSession: ObservableObject {
         !guiStartCleanupOnly && inputDriver.router.binding == inputBinding && writeLiveInput(line, admit: admit)
     }
 
-    private func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
+    func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
         do {
             try liveInputFile.appendLine(line, in: config.evidenceDir, admit: admit)
             liveInputWriteFailureReported = false

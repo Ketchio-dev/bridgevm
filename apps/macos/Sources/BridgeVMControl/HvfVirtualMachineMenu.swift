@@ -160,8 +160,8 @@ extension HvfDisplayWindowState {
     /// The dashboard's Reset confirmation (HvfRestartControl), as a sheet on the VM window.
     private func confirmReset(_ prompt: HvfResetPrompt) {
         let alert = NSAlert()
-        alert.messageText = HvfRestartControl<EmptyView>.title(prompt)
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt, linux: session.isLinuxGuest)
+        alert.messageText = session.guestText(HvfRestartControl<EmptyView>.title(prompt))
+        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Reset").hasDestructiveAction = true
         if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
