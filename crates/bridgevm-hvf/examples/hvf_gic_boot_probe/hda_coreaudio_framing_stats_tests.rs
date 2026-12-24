@@ -1,13 +1,14 @@
 //! Framing and loss counters, and A5 in the capped-gap case.
 
 use super::super::hda_coreaudio_continuity::fill_and_record;
+use super::super::hda_coreaudio_idle::{IdleGate, Step, IDLE_PAUSE};
 use super::super::hda_coreaudio_prefill::PREFILL_BYTES;
 use super::super::hda_coreaudio_producer::PcmProducer;
 use super::super::{AUDIO_QUEUE_BUFFER_BYTES, RING_CAPACITY_BYTES};
 use super::*;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::hda::{HdaController, HdaPcmSink, REG_GCTL, REG_SD_BDPL};
-use bridgevm_hvf::hda::{REG_SD_CBL, REG_SD_CTL, REG_SD_FMT, REG_SD_LVI};
+use bridgevm_hvf::hda::{REG_SD_CBL, REG_SD_CTL, REG_SD_FMT, REG_SD_LPIB, REG_SD_LVI};
 use bridgevm_hvf::platform_virt::FlatGuestRam;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -173,6 +174,15 @@ impl HdaPcmSink for Sink {
         let shared = &self.shared;
         self.producer
             .write_format(samples, format, shared, RING_CAPACITY_BYTES);
+        shared.output.note_pcm();
+    }
+
+    fn stream_stopped(&mut self) {
+        self.producer.stream_stopped(&self.shared);
+    }
+
+    fn stream_reset(&mut self) {
+        self.producer.stream_reset(&self.shared);
     }
 }
 
@@ -201,6 +211,67 @@ fn stream(sink: Sink) -> (HdaController, FlatGuestRam) {
     ctrl.set_pcm_sink(Some(Box::new(sink)));
     ctrl.mmio_write(REG_SD_CTL, 1, 1 << 1, &mut mem);
     (ctrl, mem)
+}
+
+#[test]
+fn a_guest_stop_after_vm_pause_restarts_output_to_flush_the_short_sound() {
+    let shared = Arc::new(Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES));
+    let (mut ctrl, mut mem) = stream(Sink {
+        producer: PcmProducer::default(),
+        shared: Arc::clone(&shared),
+        written: Arc::default(),
+    });
+    let start = Instant::now();
+    ctrl.poll(&mut mem, Some(start));
+    let last_dma = start + Duration::from_millis(10);
+    ctrl.poll(&mut mem, Some(last_dma));
+    let mut buffer = [0; AUDIO_QUEUE_BUFFER_BYTES as usize];
+    fill_and_record(&mut buffer, &shared);
+    assert_eq!(buffer, [0; 1920], "below prefill while RUN is set");
+    assert_eq!(shared.ring.len(), 1920);
+
+    // VM pause quiesces HDA DMA without clearing RUN. The output goes idle.
+    let control = &shared.output;
+    let mut gate = IdleGate::new(control.writes(), last_dma);
+    let resume = last_dma + IDLE_PAUSE;
+    assert_eq!(gate.step(control.writes(), resume), Some(Step::Pause));
+    control.set_paused(true);
+    // VM time excludes the pause. The pre-run poll has no whole frame due,
+    // then Windows clears RUN before any more PCM can wake the output.
+    ctrl.poll(&mut mem, Some(last_dma + Duration::from_micros(1)));
+    assert_eq!(gate.step(control.writes(), resume), None);
+    ctrl.mmio_write(REG_SD_CTL, 1, 0, &mut mem);
+    assert_eq!(ctrl.mmio_read(REG_SD_LPIB, 4), 1920);
+    assert_eq!(gate.step(control.writes(), resume), Some(Step::Start));
+    control.set_paused(false);
+    fill_and_record(&mut buffer, &shared);
+    assert_eq!(buffer, [0x5a; 1920]);
+    assert!(shared.ring.is_empty());
+    assert_eq!(shared.continuity.snapshot().stream_stops, 1);
+    let idle = resume + IDLE_PAUSE;
+    assert_eq!(gate.step(control.writes(), idle), Some(Step::Pause));
+    control.set_paused(true);
+    ctrl.mmio_write(REG_SD_CTL, 1, 1, &mut mem); // Empty reset must not restart output.
+    assert_eq!(gate.step(control.writes(), idle), None);
+}
+
+#[test]
+fn a_late_reset_wakes_output_only_after_publishing_the_partial_frame() {
+    let shared = Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES);
+    let mut producer = PcmProducer::default();
+    producer.write(&[1, 2], &shared, RING_CAPACITY_BYTES);
+    let control = &shared.output;
+    let before = control.writes();
+    control.set_paused(true);
+    producer.stream_stopped(&shared);
+    assert_eq!(control.writes(), before, "RUN pause keeps the tail private");
+    producer.stream_reset(&shared);
+    assert_ne!(control.writes(), before, "reset made the tail playable");
+    control.set_paused(false);
+    let mut out = [0; 4];
+    fill_and_record(&mut out, &shared);
+    assert_eq!(out, [1, 2, 0, 0]);
+    assert_eq!(stats(&shared), [0; 5], "padding is not a guest frame");
 }
 
 /// One counter of the controller's `hda poll:` record.

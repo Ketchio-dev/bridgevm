@@ -5,9 +5,9 @@
 //! VM whose guest played nothing kept the Mac from idle sleep. The supervisor
 //! (hda_coreaudio_output.rs) pauses the queue once the guest has written no PCM
 //! for between `IDLE_PAUSE` and twice that, and starts it again at the next
-//! write. A pause keeps the queue's buffers and the ring, so nothing the guest
-//! wrote is lost. A guest stream that stops has already flushed the ring by then
-//! (hda_coreaudio_prefill.rs); one that runs writes PCM, silent or not, every poll.
+//! write. A VM pause can leave a short sound below prefill with RUN still set.
+//! A later guest stop or reset with buffered PCM counts as a write too, so the
+//! queue can drain even if the guest never supplies another frame.
 
 use super::hda_coreaudio_rebuild::Signals;
 use std::sync::atomic::{
@@ -90,7 +90,7 @@ pub(super) struct OutputControl {
 }
 
 impl OutputControl {
-    /// The sink wrote guest PCM. Producer only.
+    /// The sink wrote PCM or requested a drain of buffered PCM. Producer only.
     pub(super) fn note_pcm(&self) {
         self.writes.fetch_add(1, SeqCst);
         // Paired with `set_paused`: either the supervisor's next read of the
