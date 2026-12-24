@@ -121,13 +121,8 @@ fn default_fw_cfg_bootorder_targets_the_virtio_blk_pci_installer() {
 
 #[test]
 fn an_installed_disk_starts_before_the_boot_media_when_asked() {
-    let mut p = VirtPlatform::new_with_config(VirtPlatformConfig {
-        fdt: crate::dtb::VirtFdtConfig::default(),
-        devices: VirtPlatformDeviceConfig {
-            disk_boots_first: true,
-            ..Default::default()
-        },
-    });
+    let mut p = platform();
+    p.boot_disk_before_media();
     let bootorder = fw_cfg_file_entry(&mut p, b"bootorder");
     p.fw_cfg.select(bootorder.0);
     let order = p.fw_cfg.read_data(bootorder.1);

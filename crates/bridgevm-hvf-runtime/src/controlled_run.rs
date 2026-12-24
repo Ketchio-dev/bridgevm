@@ -1,8 +1,7 @@
 //! Prepared media remains borrowed through every helper's observed teardown.
 
-#[path = "controlled_generation.rs"]
-mod generation;
-use crate::{HelperLaunch, PreparedVm, RuntimeControl, RuntimeError};
+use crate::owned_child::OwnedChild;
+use crate::{spawn_helper, ChildRole, HelperLaunch, PreparedVm, RuntimeControl, RuntimeError};
 use bridgevm_hvf::snapshot_pair::managed::LockedPair;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -12,37 +11,26 @@ use std::path::Path;
 /// The other side of this contract is the probe's `RESET_EXIT_CODE`.
 const RESET_EXIT_CODE: i32 = 42;
 
-/// One completed helper generation.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ResetCycle {
-    pub pid: u32,
-    pub generation: u64,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunTermination {
     Completed,
     Cancelled,
 }
 
-#[derive(Debug)]
-pub struct ControlledRun {
-    pub cycles: Vec<ResetCycle>,
-    pub termination: RunTermination,
-}
-
+/// Runs the VM until its guest turns off, a new helper for every guest restart.
 pub fn run_prepared_vm(
     prepared: &PreparedVm,
     launch: &HelperLaunch,
-    max_cycles: u32,
     control: &RuntimeControl<'_>,
-) -> Result<ControlledRun, RuntimeError> {
-    let mut cycles = Vec::new();
-    for generation in 0..u64::from(max_cycles) {
-        if control.is_cancelled() {
-            break;
-        }
-        let (pid, exit) = generation::run(prepared, launch, generation, control)?;
+) -> Result<RunTermination, RuntimeError> {
+    let io = |context| move |source| RuntimeError::Io { context, source };
+    let mut generation = 0;
+    while !control.is_cancelled() {
+        let child =
+            spawn_helper(prepared.manifest(), launch, generation).map_err(io("spawn VM helper"))?;
+        // No fallible work may separate spawn from ownership transfer.
+        let mut child = OwnedChild::adopt(child, ChildRole::Helper, Some(generation), control);
+        let exit = child.wait(control).map_err(io("wait for VM helper"))?;
         let reset_requested = exit.status.code() == Some(RESET_EXIT_CODE);
         if exit.cancelled || !(reset_requested || exit.status.success()) {
             sync_after_unclean_exit(prepared, launch);
@@ -50,45 +38,35 @@ pub fn run_prepared_vm(
         if exit.cancelled || control.is_cancelled() {
             break;
         }
-        if !reset_requested && !exit.status.success() {
-            return Err(RuntimeError::Io {
-                context: "VM helper failed",
-                source: std::io::Error::other(format!("exit status {}", exit.status)),
-            });
-        }
-        cycles.push(ResetCycle { pid, generation });
         if !reset_requested {
-            break;
+            if exit.status.success() {
+                return Ok(RunTermination::Completed);
+            }
+            let status = std::io::Error::other(format!("exit status {}", exit.status));
+            return Err(io("VM helper failed")(status));
         }
         // The next helper must read what this one wrote, even after a power loss.
-        let manifest = prepared.manifest();
-        for path in [manifest.disk(), manifest.uefi_vars()] {
-            File::open(path)
-                .and_then(|file| file.sync_all())
-                .map_err(|source| RuntimeError::Io {
-                    context: "flush storage before reset",
-                    source,
-                })?;
-        }
+        sync_media(prepared).map_err(io("flush storage before reset"))?;
+        generation += 1;
     }
-    Ok(ControlledRun {
-        cycles,
-        termination: if control.is_cancelled() {
-            RunTermination::Cancelled
-        } else {
-            RunTermination::Completed
-        },
-    })
+    Ok(RunTermination::Cancelled)
 }
 
 /// A helper that did not end by itself through its own stop save (it was
 /// cancelled, failed or was killed) may have acknowledged a guest FLUSH after
-/// F_BARRIERFSYNC and died before the F_FULLFSYNC it owed. `sync_all` is
-/// F_FULLFSYNC on macOS. The helper used the pair's selected generation,
-/// which after a snapshot restore is not the logical path; the writer leases
-/// `prepare` holds keep a restore from changing it here. A failure is
+/// F_BARRIERFSYNC and died before the F_FULLFSYNC it owed. A failure is
 /// reported as the helper reports a failed final save.
 fn sync_after_unclean_exit(prepared: &PreparedVm, launch: &HelperLaunch) {
+    if sync_media(prepared).is_err() {
+        report_final_save_failed(launch);
+    }
+}
+
+/// F_FULLFSYNC (`sync_all` on macOS) of the disk and UEFI variables the helper
+/// used: the pair's selected generation, which after a snapshot restore is not
+/// the logical path. The writer leases `prepare` holds keep a restore from
+/// changing it here.
+fn sync_media(prepared: &PreparedVm) -> std::io::Result<()> {
     let manifest = prepared.manifest();
     let logical = [Path::new(manifest.disk()), Path::new(manifest.uefi_vars())];
     // The pair is held through the sync: its paths are valid only while it lives.
@@ -103,17 +81,15 @@ fn sync_after_unclean_exit(prepared: &PreparedVm, launch: &HelperLaunch) {
             logical
         }
     };
-    let mut failed = false;
+    let mut result = Ok(());
     for path in paths {
         if let Err(error) = File::open(path).and_then(|file| file.sync_all()) {
             let path = path.display();
             eprintln!("flush storage after the VM helper stopped: {path}: {error}");
-            failed = true;
+            result = Err(error);
         }
     }
-    if failed {
-        report_final_save_failed(launch);
-    }
+    result
 }
 
 /// The helper's own line for a failed final save, in the run.log the app

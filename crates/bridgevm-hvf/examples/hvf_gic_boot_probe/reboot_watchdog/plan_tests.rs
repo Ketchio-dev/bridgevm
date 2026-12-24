@@ -11,37 +11,7 @@ fn a_run_has_no_exit_cap_unless_one_is_requested() {
 }
 
 #[test]
-fn reboot_plan_advances_the_count_for_system_reset() {
-    assert_eq!(
-        decide_system_reset(0, RebootPlan { max_reboots: 2, exit_on_reset: false }),
-        SystemResetDecision::Reboot {
-            next_reboot_count: 1,
-        }
-    );
-}
-
-#[test]
-fn reboot_guard_parses_env_and_caps_system_reset_loop() {
-    assert_eq!(
-        RebootPlan::from_env_value(Some("0x2")),
-        RebootPlan { max_reboots: 2, exit_on_reset: false }
-    );
-    assert_eq!(
-        RebootPlan::from_env_value(Some("bad")),
-        RebootPlan {
-            max_reboots: DEFAULT_MAX_REBOOTS,
-            exit_on_reset: false
-        }
-    );
-    assert!(matches!(
-        decide_system_reset(0, RebootPlan { max_reboots: 0, exit_on_reset: false }),
-        SystemResetDecision::Stop { .. }
-    ));
-    assert!(matches!(
-        decide_system_reset(1, RebootPlan { max_reboots: 1, exit_on_reset: false }),
-        SystemResetDecision::Stop { .. }
-    ));
-
+fn a_finished_boots_watchdog_no_longer_matches() {
     let generation = AtomicU64::new(7);
     assert!(watchdog_generation_matches(&generation, 7));
     assert!(!watchdog_generation_matches(&generation, 6));
@@ -50,20 +20,3 @@ fn reboot_guard_parses_env_and_caps_system_reset_loop() {
     invalidate_watchdog_generation(&generation);
     assert!(!watchdog_generation_matches(&generation, boot_generation));
 }
-
-#[test]
-fn exit_on_reset_overrides_the_in_process_reboot_path_entirely() {
-    // Even with reboot budget remaining, the product mode exits for
-    // process recreation: PLAN.md R1 makes in-process reset diagnostic-only.
-    assert_eq!(
-        decide_system_reset(
-            0,
-            RebootPlan {
-                max_reboots: 8,
-                exit_on_reset: true
-            }
-        ),
-        SystemResetDecision::ExitForRecreate
-    );
-}
-
