@@ -56,9 +56,14 @@ final class NativeCLISetTests: XCTestCase {
             XCTAssertTrue(parsed.json)
             XCTAssertTrue(try NativeCLIOptions.parse(arguments: [args[0], "--help"]).showHelp)
             let other = args[2] == "--network" ? ["--retina", "on"] : ["--network", "on"]
-            for bad in [Array(args.prefix(2)), args.dropLast(), args.dropLast() + ["maybe"], args + args.suffix(2), args + other,
-                        [args[0], "../vm"] + args.dropFirst(2), ["start"] + args.dropFirst()] {
-                XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: Array(bad)), "Accepted \(bad)")
+            let missingValue: [String] = args.dropLast(), otherVM: [String] = [args[0], "../vm"]
+            var refused: [[String]] = [Array(args.prefix(2)), missingValue, args + other]
+            refused.append(missingValue + ["maybe"])
+            refused.append(args + args.suffix(2))
+            refused.append(otherVM + args.dropFirst(2))
+            refused.append(["start"] + args.dropFirst())
+            for bad in refused {
+                XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: bad), "Accepted \(bad)")
             }
         }
     }

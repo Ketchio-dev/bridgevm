@@ -88,6 +88,7 @@ if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
     $name = 'BridgeVM Agent Task Contract ' + [guid]::NewGuid().ToString('N')
     $agent = 'C:\BridgeVM Contract\bvagent.ps1'
     $script:started = @()
+    Import-Module ScheduledTasks # loaded later, it would replace this stand-in
     function Start-ScheduledTask([string]$TaskName) { $script:started += $TaskName }
     try {
         foreach ($round in 1, 2) {
