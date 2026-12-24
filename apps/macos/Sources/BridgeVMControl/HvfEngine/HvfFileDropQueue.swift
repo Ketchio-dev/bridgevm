@@ -19,6 +19,9 @@ final class HvfFileDropQueue: ObservableObject {
 
     /// A Linux VM gets its drops another way (HvfLinuxFileDrop), without progress.
     var linux = false
+    /// How long Linux's agent may be silent before its copies count as lost.
+    var linuxLostSeconds: TimeInterval = 30
+    private var linuxLost: Task<Void, Never>?
 
     private struct Job {
         let id: String
@@ -115,10 +118,18 @@ final class HvfFileDropQueue: ObservableObject {
         if HvfGuestResetRecord.matches(line) {
             return abandon(HvfLinuxGuest.text("Windows restarted before the copy finished. Try again.", linux: linux))
         }
+        if line == "BVQGA ready" { linuxLost?.cancel() }
+        if line == "BVQGA lost" {
+            linuxLost?.cancel()
+            linuxLost = Task { [weak self, linuxLostSeconds] in
+                try? await Task.sleep(nanoseconds: UInt64(linuxLostSeconds * 1_000_000_000))
+                if !Task.isCancelled { self?.abandon(HvfLinuxFileDrop.unconfirmed) }
+            }
+        }
         if linux, let ended = HvfLinuxFileDrop.ended(line),
            let index = jobs.firstIndex(where: { $0.id == ended.id && $0.sent }) {
             let job = jobs[index]
-            let done = HvfLinuxFileDrop.result(exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
+            let done = HvfLinuxFileDrop.result(job.id, exit: ended.exit, amount: amount(job.files.total, job.bytes.total))
             return finish(index, Notice(text: done.text + left(job), failed: done.failed || job.unreadable > 0))
         }
         let fields = line.split(separator: " ").map(String.init)
