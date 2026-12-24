@@ -107,8 +107,8 @@ pub(crate) fn write_scattered_backing(
             return false;
         }
         // `host_ptr` is the GuestMemoryMut contract for a stable writable view
-        // of this exact guest-RAM span. The source is our private scratch row,
-        // so it cannot alias the destination mapping.
+        // of this exact guest-RAM span. The source is our private scratch row
+        // or a renderer's HOST3D mapping, so it cannot alias guest RAM.
         unsafe {
             std::ptr::copy_nonoverlapping(src[copied..].as_ptr(), host_ptr, count);
         }
@@ -285,7 +285,7 @@ const SET_TYPE_ONE_PLANE: u32 = 49 | 10 << 16;
 
 /// How a blob row becomes a row of a 32bpp guest surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RowConversion {
+pub(crate) enum RowConversion {
     Same,
     SwapRedBlue,
     /// R10G10B10A2, red in the low bits.
@@ -295,7 +295,7 @@ enum RowConversion {
 }
 
 /// `None`: not handled.
-fn row_conversion(src: u32, dst: u32) -> Option<RowConversion> {
+pub(crate) fn row_conversion(src: u32, dst: u32) -> Option<RowConversion> {
     match (src, dst) {
         (1 | 2, 1 | 2) | (67 | 134, 67 | 134) => Some(RowConversion::Same),
         (1 | 2, 67 | 134) | (67 | 134, 1 | 2) => Some(RowConversion::SwapRedBlue),
@@ -314,39 +314,49 @@ impl RowConversion {
         }
     }
 
-    /// Convert `row` in place; it ends up four bytes per pixel.
-    fn apply(self, row: &mut Vec<u8>) {
+    /// The converted `row` of the source: itself, or `scratch`.
+    pub(crate) fn apply<'a>(self, row: &'a [u8], scratch: &'a mut Vec<u8>) -> &'a [u8] {
+        scratch.resize(row.len() / self.source_bytes_per_pixel() as usize * 4, 0);
         match self {
-            Self::Same => {}
-            Self::SwapRedBlue => row.chunks_exact_mut(4).for_each(|p| p.swap(0, 2)),
-            Self::TenBit => row.chunks_exact_mut(4).for_each(|p| {
-                let [b, g, r] = ten_bit_to_bgr(p);
-                p.copy_from_slice(&[b, g, r, 255]);
-            }),
+            Self::Same => return row,
+            Self::SwapRedBlue => map_pixels(row, scratch, swap_red_blue),
+            Self::TenBit => map_pixels(row, scratch, |v| ten_bit_to_xrgb(v) | 0xff00_0000),
             Self::HalfFloat => {
-                let levels = &*HALF_FLOAT_TO_SRGB;
-                let pixels = row.len() / 8;
-                for at in 0..pixels {
-                    let p = at * 8;
-                    let level =
-                        |c: usize| levels[usize::from(u16::from_le_bytes([row[c], row[c + 1]]))];
-                    let bgrx = [level(p + 4), level(p + 2), level(p), 255];
-                    row[at * 4..at * 4 + 4].copy_from_slice(&bgrx);
+                let levels: &[u8; 1 << 16] = &HALF_FLOAT_TO_SRGB;
+                for (pixel, out) in row.chunks_exact(8).zip(scratch.chunks_exact_mut(4)) {
+                    let v = u64::from_le_bytes(pixel.try_into().expect("8-byte pixel"));
+                    let level = |shift: u32| u32::from(levels[usize::from((v >> shift) as u16)]);
+                    let shown = 0xff00_0000 | level(0) << 16 | level(16) << 8 | level(32);
+                    out.copy_from_slice(&shown.to_le_bytes());
                 }
-                row.truncate(pixels * 4);
             }
         }
+        scratch
     }
 }
 
-/// Eight bits per channel of an R10G10B10A2 pixel, red in its low bits.
-pub(crate) fn ten_bit_to_bgr(pixel: &[u8]) -> [u8; 3] {
-    let v = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
-    [20, 10, 0].map(|shift| (((v >> shift & 1023) * 255 + 511) / 1023) as u8)
+/// Convert a row of 32-bit pixels, each read once and as a whole word, which
+/// the compiler turns into vector code.
+pub(crate) fn map_pixels(source: &[u8], target: &mut [u8], convert: impl Fn(u32) -> u32) {
+    for (pixel, out) in source.chunks_exact(4).zip(target.chunks_exact_mut(4)) {
+        let word = u32::from_le_bytes(pixel.try_into().expect("4-byte pixel"));
+        out.copy_from_slice(&convert(word).to_le_bytes());
+    }
+}
+
+pub(crate) fn swap_red_blue(v: u32) -> u32 {
+    v.swap_bytes().rotate_right(8)
+}
+
+/// An R10G10B10A2 pixel, red in its low bits, as X8R8G8B8.
+pub(crate) fn ten_bit_to_xrgb(v: u32) -> u32 {
+    // Bits 16..24 are exactly (level * 255 + 511) / 1023 for all 1,024 levels.
+    let level = |shift: u32| (v >> shift & 1023) * 16336 + 32768;
+    (level(0) & 0x00ff_0000) | (level(10) >> 8 & 0xff00) | level(20) >> 16
 }
 
 /// The 8-bit sRGB level of every half float; negative and NaN are black.
-static HALF_FLOAT_TO_SRGB: LazyLock<Vec<u8>> = LazyLock::new(|| {
+static HALF_FLOAT_TO_SRGB: LazyLock<Box<[u8; 1 << 16]>> = LazyLock::new(|| {
     (0..=u16::MAX)
         .map(|bits| {
             let (exponent, fraction) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
@@ -363,7 +373,9 @@ static HALF_FLOAT_TO_SRGB: LazyLock<Vec<u8>> = LazyLock::new(|| {
             };
             (encoded * 255.0).round() as u8
         })
-        .collect()
+        .collect::<Box<[u8]>>()
+        .try_into()
+        .expect("one level per half float")
 });
 
 impl VirtioGpu3d {
@@ -452,30 +464,24 @@ impl VirtioGpu3d {
         };
         let bytes = conversion.source_bytes_per_pixel() as usize;
         let row_bytes = r.width as usize * bytes;
-        let mut row = std::mem::take(&mut self.local_copy_scratch);
+        let mut scratch = std::mem::take(&mut self.local_copy_scratch);
         let backing = &self.local_3d_backing[&r.dst_resource_id];
-        let copied = !mapped.host_ptr.is_null()
-            && (0..r.height).all(|y| {
+        let copied = !mapped.host_ptr.is_null() && {
+            // SAFETY: the mapping lives until the unmap below.
+            let pixels = unsafe { std::slice::from_raw_parts(mapped.host_ptr, mapped.size) };
+            (0..r.height).all(|y| {
                 let at = src.offset as usize
                     + (r.src_y + y) as usize * src.stride as usize
                     + r.src_x as usize * bytes;
-                if at + row_bytes > mapped.size {
+                let Some(row) = pixels.get(at..at + row_bytes) else {
                     return false;
-                }
-                row.resize(row_bytes, 0);
-                // SAFETY: inside the mapping, which lives until the unmap below.
-                unsafe {
-                    std::ptr::copy_nonoverlapping(
-                        mapped.host_ptr.add(at),
-                        row.as_mut_ptr(),
-                        row_bytes,
-                    )
                 };
-                conversion.apply(&mut row);
+                let row = conversion.apply(row, &mut scratch);
                 resource_32bpp_offset(dst.width, r.dst_x, r.dst_y + y)
-                    .is_some_and(|to| write_scattered_backing(mem, backing, to, &row))
-            });
-        self.local_copy_scratch = row;
+                    .is_some_and(|to| write_scattered_backing(mem, backing, to, row))
+            })
+        };
+        self.local_copy_scratch = scratch;
         self.scanout_unmap_blob(r.src_resource_id);
         copied
     }
