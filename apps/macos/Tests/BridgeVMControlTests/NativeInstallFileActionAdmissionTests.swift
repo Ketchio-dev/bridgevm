@@ -15,7 +15,7 @@ final class NativeInstallFileActionAdmissionTests: XCTestCase {
                 vmID: config.slug, operationID: UUID()) else {
                 return XCTFail("Expected CLI preparation reservation")
             }
-            XCTAssertEqual(try operation.observation().phase, .preparingPlan)
+            XCTAssertEqual(operation.observation().phase, .preparingPlan)
             XCTAssertNil(library.windowsInstallSessions.record(for: config.slug))
             let before = try fixture.snapshot()
             fixture.assertRefused([entry], config: config, library: library)

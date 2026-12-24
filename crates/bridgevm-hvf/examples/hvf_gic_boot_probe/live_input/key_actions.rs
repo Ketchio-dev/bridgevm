@@ -49,7 +49,7 @@ pub(super) fn parse_command(value: &str) -> Result<KeyCommand, &'static str> {
 pub(super) fn parse(value: &str) -> Result<Vec<SetupInputAction>, &'static str> {
     let error = match parse_setup_input_actions(value) {
         Ok(actions) => return Ok(actions),
-        Err(error) => error.name(),
+        Err(error) => error,
     };
     if error != "modifier" && error != "arbitrary_text" {
         return Err(error);

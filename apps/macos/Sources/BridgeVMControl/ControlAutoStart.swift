@@ -70,7 +70,9 @@ extension HvfEngineSession {
     /// Saves now while stopped; while Windows runs, records it for the stop (HvfHostSettingLiveSave).
     func setStartWithBridgeVM(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        let change: HvfHostSettingLiveSave.Change = { $0.startWithBridgeVM = enabled }
+        let change: HvfHostSettingLiveSave.Change = {
+            if ($0.startWithBridgeVM ?? false) != enabled { $0.startWithBridgeVM = enabled }
+        }
         if let slug = HvfHostSettingLiveSave.liveSlug(self) {
             HvfHostSettingLiveSave.record("Start when BridgeVM opens", for: slug, change)
             objectWillChange.send()

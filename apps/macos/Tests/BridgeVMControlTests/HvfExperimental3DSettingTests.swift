@@ -41,7 +41,7 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         XCTAssertTrue(session.applyExperimental3DToggle(true, publish: publish) == (true, nil))
         XCTAssertEqual(library.latestConfiguration(for: saved).experimental3DAllowed, true)
         XCTAssertTrue(session.config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f",
-                                                     probePath: "p", ownedRuntime: true).contains("--virtio-gpu-3d"))
+                                                     probePath: "p").contains("--virtio-gpu-3d"))
 
         session.connectionState = .booting
         let refused = session.applyExperimental3DToggle(false, publish: publish)

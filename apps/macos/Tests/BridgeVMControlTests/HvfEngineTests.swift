@@ -83,7 +83,6 @@ final class HvfEngineConfigTests: XCTestCase {
         XCTAssertTrue(config?.virtioGpu3d == false && config?.nvmeBufferedIO == false)
         XCTAssertEqual(config?.vtpmStateDir, "/library/win11/bundle.vmbridge/metadata/vtpm")
         XCTAssertEqual(config?.vtpmKeyID, "win11")
-        XCTAssertTrue(config?.wrapperArguments().contains("--swtpm-key-stdin") == true)
         XCTAssertNil(config?.watchdogMs)
     }
 
@@ -97,8 +96,8 @@ final class HvfEngineConfigTests: XCTestCase {
         XCTAssertNil(HvfEngineConfig.libraryVM(vm))
     }
 
-    func testLaunchManifestMatchesTheRuntimeContract() {
-        let cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
+    func testLaunchManifestMatchesTheRuntimeContract() throws {
+        var cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
                                   uefiVarsPath: "/vm/vars.fd",
                                   evidenceDir: "/tmp/evidence",
                                   watchdogMs: nil,
@@ -111,98 +110,11 @@ final class HvfEngineConfigTests: XCTestCase {
                                   virtioGpu3d: false,
                                   nvmeBufferedIO: false,
                                   ctlFilePath: "/tmp/evidence/ctl")
-        let json = cfg.launchManifestJSON()
-        // Field names and version are bridgevm-hvf-runtime's parse contract;
-        // its manifest_tests parse exactly this shape.
-        XCTAssertTrue(json.contains("\"version\": 1"), json)
-        XCTAssertTrue(json.contains("\"disk\": \"/vm/win.raw\""), json)
-        XCTAssertTrue(json.contains("\"uefi_vars\": \"/vm/vars.fd\""), json)
-        XCTAssertTrue(json.contains("\"ram_mib\": 8192"), json)
-        XCTAssertTrue(json.contains("\"vcpus\": 6"), json)
-    }
-
-    func testAManifestPathWithAQuoteOrBackslashIsEscapedNotFatal() throws {
-        var cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw", uefiVarsPath: "/vm/vars.fd", evidenceDir: "/tmp/evidence",
-                                  ramMiB: 8192, smpCpus: 6, clipboardSync: false, shareHostDir: nil, shareGuestDir: nil,
-                                  virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: false, ctlFilePath: "/tmp/evidence/ctl")
         cfg.targetDiskPath = "/vm/My \"VM\"\\ x\ny/win.raw"
-        let json = cfg.launchManifestJSON()
-        // bridgevm-hvf-runtime's manifest_tests read exactly this spelling back.
-        XCTAssertTrue(json.contains(#""disk": "/vm/My \"VM\"\\ x\u000ay/win.raw""#), json)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        XCTAssertEqual(object["disk"] as? String, cfg.targetDiskPath)
-    }
-
-    func testBaseArgumentsUseExplicitServiceCLI() {
-        let cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
-                                  uefiVarsPath: "/vm/vars.fd",
-                                  evidenceDir: "/tmp/evidence",
-                                  watchdogMs: 123_000,
-                                  ramMiB: 6144,
-                                  smpCpus: 4,
-                                  clipboardSync: false,
-                                  shareHostDir: nil,
-                                  shareGuestDir: nil,
-                                  virtioNet: false,
-                                  virtioGpu3d: false,
-                                  nvmeBufferedIO: false,
-                                  ctlFilePath: "/tmp/evidence/ctl")
-        XCTAssertEqual(cfg.wrapperArguments(), [
-            "scripts/run-hvf-windows-installed-boot.sh",
-            "--target", "/vm/win.raw",
-            "--vars", "/vm/vars.fd",
-            "--evidence-dir", "/tmp/evidence",
-            "--watchdog-ms", "123000",
-            "--ram-mib", "6144",
-            "--smp-cpus", "4",
-            "--release",
-            "--skip-build",
-            "--agent-service-control", "/tmp/evidence/ctl",
-            "--agent-service-command", "whoami",
-            "--display-export-ms", "100",
-            "--ramfb-display-export-ms", "33",
-            "--display-export-fb", "/tmp/evidence/display.fb",
-            "--enable-xhci",
-            "--input-control", "/tmp/evidence/input.ctl",
-            "--hda-coreaudio"
-        ])
-        // The display window presents the shared framebuffer through
-        // IOSurface. Nothing reads the PPM feed, and asking for it makes the
-        // probe checksum and re-encode every frame for a file no one opens.
-        XCTAssertFalse(cfg.wrapperArguments().contains("--display-export-ppm"))
-    }
-
-    func testArgumentsWithAllToggles() {
-        let cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
-                                  uefiVarsPath: "/vm/vars.fd",
-                                  evidenceDir: "/tmp/evidence",
-                                  watchdogMs: 480_000,
-                                  ramMiB: 8192,
-                                  smpCpus: 8,
-                                  clipboardSync: true,
-                                  shareHostDir: "/Users/me/share",
-                                  shareGuestDir: "C:\\share",
-                                  virtioNet: true,
-                                  virtioGpu3d: true,
-                                  nvmeBufferedIO: true,
-                                  ctlFilePath: "/tmp/evidence/ctl")
-        let args = cfg.wrapperArguments()
-        XCTAssertTrue(args.contains("--virtio-net"))
-        XCTAssertTrue(args.contains("--agent-clipboard-sync"))
-        XCTAssertTrue(args.contains("--release"))
-        XCTAssertTrue(args.contains("--skip-build"))
-        XCTAssertTrue(args.contains("--nvme-buffered-io"))
-        XCTAssertTrue(args.contains("--virtio-gpu-3d"))
-        XCTAssertEqual(value(after: "--virtio-gpu-device-id", in: args), "1050")
-        // The wrapper's default protocol is Venus; the VirGL lane and its renderer risk are gone.
-        XCTAssertFalse(args.contains("--gpu-trace-protocol"))
-        XCTAssertFalse(args.contains("--performance-risk"))
-        XCTAssertEqual(value(after: "--ram-mib", in: args), "8192")
-        XCTAssertEqual(value(after: "--smp-cpus", in: args), "8")
-        XCTAssertEqual(value(after: "--agent-share-host", in: args), "/Users/me/share")
-        XCTAssertEqual(value(after: "--agent-share-guest", in: args), "C:\\share")
-        XCTAssertEqual(value(after: "--agent-share-ms", in: args), "2000")
-        XCTAssertEqual(value(after: "--agent-share-max-kb", in: args), "16777216")
+        // The names bridgevm-hvf-runtime's LaunchManifest reads.
+        let object = try JSONSerialization.jsonObject(with: cfg.launchManifestJSON()) as? NSDictionary
+        XCTAssertEqual(object, ["version": 1, "disk": cfg.targetDiskPath, "uefi_vars": "/vm/vars.fd",
+                                "ram_mib": 8192, "vcpus": 6])
     }
 
     func testPartialShareDoesNotEmitShareArguments() {
@@ -219,28 +131,8 @@ final class HvfEngineConfigTests: XCTestCase {
                                   virtioGpu3d: false,
                                   nvmeBufferedIO: false,
                                   ctlFilePath: "c")
-        XCTAssertFalse(cfg.wrapperArguments().contains("--agent-share-host"))
-        XCTAssertFalse(cfg.wrapperArguments().contains("--agent-share-ms"))
-        XCTAssertFalse(cfg.wrapperArguments().contains("--agent-share-max-kb"))
-    }
-
-    func testDisabledWatchdogEmitsExplicitNoWatchdogPolicy() {
-        let cfg = HvfEngineConfig(targetDiskPath: "t",
-                                  uefiVarsPath: "v",
-                                  evidenceDir: "e",
-                                  watchdogMs: nil,
-                                  ramMiB: 6144,
-                                  smpCpus: 4,
-                                  clipboardSync: false,
-                                  shareHostDir: nil,
-                                  shareGuestDir: nil,
-                                  virtioNet: false,
-                                  virtioGpu3d: false,
-                                  nvmeBufferedIO: false,
-                                  ctlFilePath: "c")
-        let args = cfg.wrapperArguments()
-        XCTAssertTrue(args.contains("--no-watchdog"))
-        XCTAssertFalse(args.contains("--watchdog-ms"))
+        let args = cfg.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        XCTAssertFalse(args.contains { $0.hasPrefix("--agent-share") })
     }
 
     private func value(after flag: String, in args: [String]) -> String? {
@@ -695,63 +587,6 @@ final class HvfEngineSessionPathTests: XCTestCase {
     }
 
     @MainActor
-    func testStartAttachesInsteadOfLaunchingDuplicateVM() throws {
-        let temp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let evidence = temp.appendingPathComponent("evidence", isDirectory: true)
-        try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
-        let config = HvfEngineConfig(
-            targetDiskPath: temp.appendingPathComponent("windows.raw").path,
-            uefiVarsPath: temp.appendingPathComponent("vars.fd").path,
-            evidenceDir: evidence.path,
-            watchdogMs: nil,
-            ramMiB: 6144,
-            smpCpus: 4,
-            clipboardSync: true,
-            shareHostDir: nil,
-            shareGuestDir: nil,
-            virtioNet: true,
-            virtioGpu3d: true,
-            nvmeBufferedIO: true,
-            ctlFilePath: temp.appendingPathComponent("hvf.ctl").path
-        )
-        let session = HvfEngineSession(config: config, repoRoot: temp) { _ in true }
-
-        session.start()
-
-        XCTAssertEqual(session.connectionState, .booting)
-        XCTAssertTrue(session.events.contains(.unknown(
-            "attached to the already running HVF engine; duplicate launch prevented"
-        )))
-    }
-
-    @MainActor
-    func testStartFailsBeforeLaunchWhenEvidencePathIsNotDirectory() throws {
-        let temp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        let evidenceFile = temp.appendingPathComponent("evidence")
-        try Data("file".utf8).write(to: evidenceFile)
-        let config = HvfEngineConfig(
-            targetDiskPath: "target", uefiVarsPath: "vars", evidenceDir: evidenceFile.path,
-            watchdogMs: nil, ramMiB: 6144, smpCpus: 4, clipboardSync: true,
-            shareHostDir: nil, shareGuestDir: nil, virtioNet: true, virtioGpu3d: true,
-            nvmeBufferedIO: true, ctlFilePath: temp.appendingPathComponent("hvf.ctl").path
-        )
-        let session = HvfEngineSession(config: config, repoRoot: temp) { _ in false }
-
-        session.start()
-
-        XCTAssertEqual(session.connectionState, .stopped)
-        XCTAssertTrue(session.events.contains { event in
-            if case let .unknown(message) = event {
-                return message.hasPrefix("launch readiness blocked [")
-            }
-            return false
-        })
-    }
-
-    @MainActor
     func testRunnerArgumentsCarryTheFullShippingConfiguration() {
         var cfg = HvfEngineConfig(targetDiskPath: "/vm/win.raw",
                                   uefiVarsPath: "/vm/vars.fd",
@@ -793,56 +628,12 @@ final class HvfEngineSessionPathTests: XCTestCase {
             "--agent-share-max-kb", "16777216",
             "--helper-vtpm-state", "/vm/vtpm",
             "--helper-swtpm-bin", "/opt/homebrew/bin/swtpm",
-            "--helper-vtpm-key-stdin"
+            "--owned-runtime-stdio"
         ])
         // App mode: no watchdog flag at all -- hvf-runner treats absence as
         // the no-watchdog product session, so a stray default here would
         // silently re-arm a 900s kill.
         XCTAssertFalse(args.contains("--watchdog-ms"))
-    }
-
-    @MainActor
-    func testStartMaterializesTheLaunchManifestBesideTheEvidence() throws {
-        let temp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-        // Readiness gates launch before prepareRuntimeFiles (the step under
-        // test), so the fixture must look launchable: non-empty disk, vars of
-        // exactly 64 MiB, an executable wrapper that exits immediately, and
-        // the release probe path.
-        try Data("disk".utf8).write(to: temp.appendingPathComponent("windows.raw"))
-        try Data(count: 64 * 1024 * 1024).write(to: temp.appendingPathComponent("vars.fd"))
-        for relative in ["scripts/run-hvf-windows-installed-boot.sh",
-                         "target/release/examples/hvf_gic_boot_probe"] {
-            let url = temp.appendingPathComponent(relative)
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: url)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        }
-        let config = HvfEngineConfig(
-            targetDiskPath: temp.appendingPathComponent("windows.raw").path,
-            uefiVarsPath: temp.appendingPathComponent("vars.fd").path,
-            evidenceDir: temp.path,
-            watchdogMs: nil,
-            ramMiB: 6144,
-            smpCpus: 4,
-            clipboardSync: false,
-            shareHostDir: nil,
-            shareGuestDir: nil,
-            virtioNet: false,
-            virtioGpu3d: false,
-            nvmeBufferedIO: false,
-            ctlFilePath: temp.appendingPathComponent("hvf.ctl").path
-        )
-        let session = HvfEngineSession(config: config, repoRoot: temp) { _ in false }
-        // No wrapper exists under this repoRoot, so the launch stops after
-        // preparing runtime files -- which is exactly the step under test.
-        session.start()
-        let manifestURL = temp.appendingPathComponent("launch-manifest.json")
-        let json = try String(contentsOf: manifestURL, encoding: .utf8)
-        XCTAssertEqual(json, config.launchManifestJSON())
-        XCTAssertTrue(json.contains("\"version\": 1"), json)
     }
 
     @MainActor

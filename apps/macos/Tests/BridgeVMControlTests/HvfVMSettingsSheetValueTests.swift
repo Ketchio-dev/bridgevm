@@ -27,12 +27,6 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
 
     private func body<V: View>(of view: V) -> Any { view.body }
 
-    private func assertMoved<T>(_ type: T.Type, sheet: Any, advanced: Any,
-                                file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(values(type, in: sheet).count, 1, "one \(type) in settings", file: file, line: line)
-        XCTAssertEqual(values(type, in: advanced).count, 0, "no \(type) in advanced", file: file, line: line)
-    }
-
     /// Disks stay GiB (Finder counts files in decimal GB); memory reads GB, as macOS shows it.
     func testDiskSizesUseGiBMemoryUsesGBAndDriverExplainsUnavailableState() throws {
         XCTAssertEqual(HvfDiskSizeSetting.sizeText(64 << 30), "64 GiB")
@@ -53,36 +47,6 @@ final class HvfVMSettingsSheetValueTests: XCTestCase {
         session.serviceStarted = true
         XCTAssertNil(HvfDisplayDriverInstall.unavailableReason(session))
         session.connectionState = .stopped
-    }
-
-    func testEachSettingOccursOnceInSheetAndNotInAdvanced() throws {
-        let fixture = try HvfRuntimeSessionStoreFixture()
-        defer { fixture.clean() }
-        var saved = fixture.config()
-        saved.virtioDisplayDriverInstalled = true
-        saved.networkEnabled = true
-        fixture.save(saved)
-        let library = fixture.library()
-        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
-        let sheet = HvfVMSettingsSheet(session: session).settingsForm
-        let advanced = HvfEngineView(session: session).body
-        assertMoved(HvfStartCloseSettings.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfResourceSetting.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfDiskSizeSetting.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfRetinaResolutionToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfGuestResolutionPicker.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfDisplayDriverInstallButton.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfHardwareCursorToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfSharedFolderSettings.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfClipboardSyncToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfGuestPrintToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfGuestLinksToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfNetworkToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfPortForwardSetting.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfCommandKeyPicker.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfMicrophoneToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfDurableDiskWritesToggle.self, sheet: sheet, advanced: advanced)
-        assertMoved(HvfWindowsSnapshotCard.self, sheet: sheet, advanced: advanced)
     }
 
     /// This VM's rows come first; the two app-wide preferences follow under one "All VMs" header

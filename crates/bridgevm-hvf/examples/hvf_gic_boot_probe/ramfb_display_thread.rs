@@ -77,8 +77,8 @@ impl ConfigSource for PlatformConfig {
 /// runs; dropping it stops and joins the thread, so declare it after the RAM
 /// backing: every exit path, unwinding included, then joins before unmapping.
 pub struct RamfbDisplayThread {
-    wake: Arc<ExportWake>,
-    handle: Option<JoinHandle<()>>,
+    /// None without a display file.
+    running: Option<(Arc<ExportWake>, JoinHandle<()>)>,
     timing: SharedTiming,
 }
 
@@ -121,7 +121,7 @@ impl RamfbDisplayThread {
             virtio_bound: false,
         };
         let thread = Self::spawn(target, interval, source, memory);
-        if thread.handle.is_some() {
+        if thread.running.is_some() {
             timing::install(platform, &thread.timing);
         }
         thread
@@ -133,7 +133,13 @@ impl RamfbDisplayThread {
         source: impl ConfigSource,
         memory: impl FnOnce() -> M + Send + 'static,
     ) -> Self {
-        let wake = Arc::new(ExportWake::new());
+        let wake = match ExportWake::new() {
+            Ok(wake) => Arc::new(wake),
+            Err(error) => {
+                eprintln!("ramfb display export: off, {error}");
+                return Self::inert();
+            }
+        };
         let (signal, timing) = (Arc::clone(&wake), SharedTiming::default());
         let counts = Arc::clone(&timing);
         let spawned = std::thread::Builder::new()
@@ -148,8 +154,7 @@ impl RamfbDisplayThread {
             });
         match spawned {
             Ok(handle) => Self {
-                wake,
-                handle: Some(handle),
+                running: Some((wake, handle)),
                 timing,
             },
             Err(error) => {
@@ -161,8 +166,7 @@ impl RamfbDisplayThread {
 
     fn inert() -> Self {
         Self {
-            wake: Arc::default(),
-            handle: None,
+            running: None,
             timing: SharedTiming::default(),
         }
     }
@@ -170,9 +174,9 @@ impl RamfbDisplayThread {
 
 impl Drop for RamfbDisplayThread {
     fn drop(&mut self) {
-        self.wake.stop();
-        // A tick is bounded work, so the join waits at most one frame.
-        if let Some(handle) = self.handle.take() {
+        if let Some((wake, handle)) = self.running.take() {
+            wake.stop();
+            // A tick is bounded work, so the join waits at most one frame.
             if handle.join().is_err() {
                 eprintln!("ramfb display export: thread panicked; display stopped");
             }

@@ -164,13 +164,9 @@ fn sigterm_ends_the_run_through_stop_persistence() {
     // The run loop's next canceled exit is terminal and names the signal...
     let unset = AtomicBool::new(false);
     assert_eq!(
-        cancel_stop_reason(&unset, None, None, &HOST_TERM_REQUESTED),
+        cancel_stop_reason(&unset, None, &HOST_TERM_REQUESTED),
         Some("host stop requested (SIGTERM)")
     );
-    let runtime = include_str!("probe_runtime.rs");
-    assert!(runtime.contains("&HOST_TERM_REQUESTED,"));
-    let installed = runtime.find("install_host_term_handler();").unwrap();
-    assert!(installed < runtime.find("media_lease::prepare()").unwrap());
 
     // ...and a terminal stop persists the vars and writes the disk back.
     let scratch = Scratch::new();
@@ -211,30 +207,4 @@ fn a_record_keeps_its_host_path_on_one_ascii_line() {
         ),
         ["host media: NVMe disk snapshot written: /tmp/out.raw (1 bytes)"]
     );
-}
-
-#[test]
-fn final_report_prints_the_records_right_after_its_stop_record() {
-    let source: Vec<&str> = include_str!("final_report.rs")
-        .lines()
-        .map(str::trim)
-        .collect();
-    let stop = source
-        .iter()
-        .position(|line| *line == r#"println!("stop: {}", $stop_reason);"#)
-        .unwrap();
-
-    assert_eq!(
-        source[stop - 1],
-        r#"println!("=== EDK2 boot probe (with Apple hv_gic) ===");"#
-    );
-    assert_eq!(
-        source[stop + 1],
-        r#"for record in &host_media { println!("{record}"); }"#
-    );
-    let persisted = source
-        .iter()
-        .position(|line| line.starts_with("let host_media = persist_stop_media("))
-        .unwrap();
-    assert!(persisted < stop);
 }

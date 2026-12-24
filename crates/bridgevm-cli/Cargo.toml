@@ -14,7 +14,5 @@ path = "src/main.rs"
 anyhow.workspace = true
 bridgevm-hvf = { path = "../bridgevm-hvf" }
 clap.workspace = true
-hex.workspace = true
 libc.workspace = true
 serde_json.workspace = true
-sha2.workspace = true

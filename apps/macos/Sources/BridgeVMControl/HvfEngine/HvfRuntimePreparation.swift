@@ -29,7 +29,7 @@ enum HvfRuntimePreparation {
         }
         try Data().write(to: evidenceDirectory.appendingPathComponent("input.ctl"))
         // Hash the same bytes sent to the runner, not a later regeneration of mutable config.
-        let manifest = Data(config.launchManifestJSON().utf8)
+        let manifest = try config.launchManifestJSON()
         try manifest.write(to: evidenceDirectory.appendingPathComponent("launch-manifest.json"))
 
         let controlURL = URL(fileURLWithPath: config.ctlFilePath)

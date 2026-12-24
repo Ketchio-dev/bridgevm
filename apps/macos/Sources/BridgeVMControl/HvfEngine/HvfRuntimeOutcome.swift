@@ -10,7 +10,7 @@ struct HvfOwnedRuntimeIdentity: Equatable, Sendable {
 
 enum HvfRuntimeStartFailureStage: Equatable {
     case readiness([String])
-    case preparation, helper, keyAccess, keyAccessLocked, keyAccessDenied, keyStateMissing, keyStateInvalid, keyGeneration, processLaunch, keyDelivery
+    case preparation, helper, keyAccess, keyAccessLocked, keyAccessDenied, keyStateMissing, keyStateInvalid, keyGeneration, processLaunch
 }
 
 enum HvfRuntimeStartOutcome: Equatable {
@@ -21,8 +21,8 @@ enum HvfRuntimeStartOutcome: Equatable {
 }
 
 enum HvfRuntimeStopOutcome: Equatable {
-    case requested(deadline: Date?)
-    case alreadyStopping(deadline: Date?)
+    case requested
+    case alreadyStopping
     case alreadyStopped
     case notOwned
 }

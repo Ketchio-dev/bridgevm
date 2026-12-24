@@ -1,6 +1,5 @@
 //! Probe environment parsing and report interval configuration.
 
-use crate::*;
 
 pub(crate) fn parse_u64(s: &str) -> Option<u64> {
     let s = s.trim();
@@ -60,11 +59,6 @@ pub(crate) fn parse_flag(value: &str) -> Option<bool> {
     } else {
         None
     }
-}
-
-pub(crate) fn trace_msix_enabled() -> bool {
-    static TRACE_MSIX: OnceLock<bool> = OnceLock::new();
-    *TRACE_MSIX.get_or_init(|| env_flag("BRIDGEVM_TRACE_MSIX"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

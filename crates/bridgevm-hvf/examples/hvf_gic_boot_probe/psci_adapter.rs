@@ -2,18 +2,17 @@
 //!
 //! The specification rules live in the library so they can be tested without
 //! Hypervisor.framework. This file owns only the probe-side concerns: locking
-//! a target's state, tracing transitions, and assembling the topology that
+//! a target's state and assembling the topology that
 //! `AFFINITY_INFO` searches.
 
 use std::sync::{atomic::Ordering, Arc};
 
-use bridgevm_hvf::{machine, psci};
+use bridgevm_hvf::{
+    machine,
+    psci::{self, normalized_mpidr},
+};
 
 use crate::*;
-
-pub(crate) fn normalized_mpidr(value: u64) -> u64 {
-    value & !MPIDR_RES1_BIT
-}
 
 pub(crate) fn psci_target_index(target_mpidr: u64, controls: &[Arc<VcpuControl>]) -> Option<usize> {
     let target = normalized_mpidr(target_mpidr);
@@ -48,7 +47,6 @@ pub(crate) fn psci_cpu_on(
     target_mpidr: u64,
     entry: u64,
     context: u64,
-    smp_trace: Option<&SmpTrace>,
 ) -> u64 {
     let Some(target_index) = psci_target_index(target_mpidr, controls) else {
         return PSCI_INVALID_PARAMS;
@@ -56,28 +54,17 @@ pub(crate) fn psci_cpu_on(
     let control = &controls[target_index];
     // The state check and the Off -> OnPending transition share one critical
     // section, so two racing CPU_ON calls cannot both receive SUCCESS.
-    let mut state = lock_vcpu_state(control, smp_trace, 0, "target vCPU PSCI state mutex");
-    match psci::cpu_on_decision(to_psci_state(*state)) {
+    let mut state = control.state.lock().expect("target vCPU PSCI state mutex");
+    match psci::cpu_on_decision(*state) {
         psci::CpuOnDecision::Reject(status) => status,
         psci::CpuOnDecision::Start => {
             control.entry.store(entry, Ordering::SeqCst);
             control.context.store(context, Ordering::SeqCst);
-            if let Some(trace) = smp_trace {
-                trace.state_transition(control.index, PsciState::Off, PsciState::OnPending);
-            }
             *state = PsciState::OnPending;
             drop(state);
             control.condvar.notify_one();
             PSCI_SUCCESS
         }
-    }
-}
-
-fn to_psci_state(state: PsciState) -> psci::CpuState {
-    match state {
-        PsciState::Off => psci::CpuState::Off,
-        PsciState::OnPending => psci::CpuState::OnPending,
-        PsciState::On => psci::CpuState::On,
     }
 }
 
@@ -94,7 +81,7 @@ pub(crate) fn psci_affinity_info(
     let mut topology = vec![(machine::cpu_mpidr(0), psci::CpuState::On)];
     for control in controls {
         let state = control.state.lock().expect("target vCPU PSCI state mutex");
-        topology.push((control.mpidr, to_psci_state(*state)));
+        topology.push((control.mpidr, *state));
     }
     psci::affinity_info(topology, target_mpidr, level)
 }
@@ -102,13 +89,11 @@ pub(crate) fn psci_affinity_info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hvf_abi::PsciState;
-    use std::sync::atomic::Ordering;
+    use crate::vcpu_coordination::tests::controls as vcpu_controls;
+
     #[test]
     fn psci_target_index_masks_mpidr_res1_bit() {
-        let controls: Vec<_> = (1..4)
-            .map(|index| Arc::new(VcpuControl::new(index)))
-            .collect();
+        let controls = vcpu_controls(3);
 
         assert_eq!(psci_target_index(machine::cpu_mpidr(1), &controls), Some(0));
         assert_eq!(
@@ -121,12 +106,10 @@ mod tests {
 
     #[test]
     fn psci_cpu_on_sets_pending_and_returns_codes() {
-        let controls: Vec<_> = (1..3)
-            .map(|index| Arc::new(VcpuControl::new(index)))
-            .collect();
+        let controls = vcpu_controls(2);
 
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x1234, 0x5678, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x1234, 0x5678),
             PSCI_SUCCESS
         );
         assert_eq!(*controls[0].state.lock().unwrap(), PsciState::OnPending);
@@ -141,8 +124,7 @@ mod tests {
                 &controls,
                 0x8000_0000 | machine::cpu_mpidr(1),
                 0x9,
-                0xa,
-                None
+                0xa
             ),
             bridgevm_hvf::psci::status::ON_PENDING
         );
@@ -154,12 +136,12 @@ mod tests {
 
         *controls[0].state.lock().unwrap() = PsciState::On;
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x9, 0xa, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x9, 0xa),
             bridgevm_hvf::psci::status::ALREADY_ON
         );
 
         assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(3), 0x9, 0xa, None),
+            psci_cpu_on(&controls, machine::cpu_mpidr(3), 0x9, 0xa),
             PSCI_INVALID_PARAMS
         );
     }
@@ -168,9 +150,7 @@ mod tests {
     fn psci_affinity_info_reads_the_requested_level_and_sees_cpu0() {
         use bridgevm_hvf::psci::affinity;
 
-        let controls: Vec<_> = (1..4)
-            .map(|index| Arc::new(VcpuControl::new(index)))
-            .collect();
+        let controls = vcpu_controls(3);
 
         // CPU0 is the caller and is always running.
         assert_eq!(
@@ -206,24 +186,6 @@ mod tests {
             PSCI_INVALID_PARAMS,
             "affinity levels above 3 are invalid"
         );
-    }
-
-    #[test]
-    fn psci_cpu_on_defers_hvf_vcpu_creation_to_secondary_thread() {
-        let controls: Vec<_> = (1..2)
-            .map(|index| Arc::new(VcpuControl::new(index)))
-            .collect();
-
-        assert_eq!(
-            psci_cpu_on(&controls, machine::cpu_mpidr(1), 0x8000, 0xfeed, None),
-            PSCI_SUCCESS
-        );
-
-        let control = &controls[0];
-        assert_eq!(*control.state.lock().unwrap(), PsciState::OnPending);
-        assert_eq!(control.entry.load(Ordering::SeqCst), 0x8000);
-        assert_eq!(control.context.load(Ordering::SeqCst), 0xfeed);
-        assert_eq!(*control.vcpu.lock().unwrap(), None);
     }
 
     #[test]

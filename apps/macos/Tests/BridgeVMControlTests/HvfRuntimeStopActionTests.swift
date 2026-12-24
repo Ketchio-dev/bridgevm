@@ -15,7 +15,7 @@ final class HvfRuntimeStopActionTests: XCTestCase {
 
         HvfRuntimeStopAction.perform(
             session: session,
-            requestStop: { _, target in forwarded = target; return .requested(deadline: nil) },
+            requestStop: { _, target in forwarded = target; return .requested },
             report: { message = $0 },
             refresh: { refreshes += 1 })
 
@@ -34,7 +34,7 @@ final class HvfRuntimeStopActionTests: XCTestCase {
 
         HvfRuntimeStopAction.perform(
             session: session,
-            requestStop: { _, _ in stopCalls += 1; return .requested(deadline: nil) },
+            requestStop: { _, _ in stopCalls += 1; return .requested },
             report: { message = $0 },
             refresh: { XCTFail("Refusal must not refresh after a stop") })
 
@@ -52,7 +52,7 @@ final class HvfRuntimeStopActionTests: XCTestCase {
 
         HvfRuntimeStopAction.perform(
             session: session,
-            requestStop: { _, _ in stopCalls += 1; return .requested(deadline: nil) },
+            requestStop: { _, _ in stopCalls += 1; return .requested },
             report: { message = $0 },
             refresh: { XCTFail("Refusal must not refresh after a stop") })
 

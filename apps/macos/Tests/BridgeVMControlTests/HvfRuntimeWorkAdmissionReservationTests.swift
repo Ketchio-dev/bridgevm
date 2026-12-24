@@ -83,9 +83,8 @@ final class HvfRuntimeWorkAdmissionReservationTests: XCTestCase {
         otherRoot.seedErrors(otherLibrary)
         let otherRuntime = try otherRoot.runtime(sameSlug, in: otherLibrary)
         let bytes = try otherRoot.snapshot()
-        otherRuntime.start() // Real stopped Start and its nested attach reach only owned readiness blockers.
+        XCTAssertFalse(otherRuntime.attachIfStopped())
         XCTAssertEqual(otherRoot.access.processLookups, 1)
-        XCTAssertFalse(otherRuntime.events.isEmpty)
         XCTAssertEqual(otherRuntime.connectionState, .stopped)
         XCTAssertEqual(otherLibrary.operationError, "existing operation notice")
         otherRoot.assertFileErrors(otherLibrary)

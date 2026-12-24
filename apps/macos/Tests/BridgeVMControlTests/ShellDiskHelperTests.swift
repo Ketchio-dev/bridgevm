@@ -2,10 +2,10 @@ import XCTest
 @testable import BridgeVMControl
 
 /// A snapshot or export from the CLI runs BridgeVM's disk helper with the VM's disk on its command
-/// line. `pgrep -f` took it for the VM: the library showed a stopped VM as Running, Start attached
-/// to the helper, and a stop could `pkill` it in the middle of a copy.
+/// line. `pgrep -f` took it for the VM: the library showed a stopped VM as Running, and Start
+/// attached to the helper.
 final class ShellDiskHelperTests: XCTestCase {
-    func testTheDiskHelperIsNotARunningVMAndIsNeverKilledAsOne() throws {
+    func testTheDiskHelperIsNotARunningVM() throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("disk-helper-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -19,7 +19,7 @@ final class ShellDiskHelperTests: XCTestCase {
         XCTAssertTrue(Shell.isDiskHelperRunning(matching: disk))
         XCTAssertFalse(Shell.isProcessRunning(matching: disk), "the helper is not the VM")
 
-        // Any other process naming the disk still counts as the VM, and only it is stopped.
+        // Any other process naming the disk still counts as the VM.
         let other = Process()
         other.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
         other.arguments = ["-f", disk]
@@ -27,9 +27,6 @@ final class ShellDiskHelperTests: XCTestCase {
         try other.run()
         defer { if other.isRunning { other.terminate() } }
         XCTAssertTrue(Shell.isProcessRunning(matching: disk))
-        Shell.killProcesses(matching: disk)
-        other.waitUntilExit()
-        XCTAssertTrue(Shell.isDiskHelperRunning(matching: disk), "the helper survives a stop")
         try lease.finish()
         XCTAssertFalse(Shell.isDiskHelperRunning(matching: disk))
     }
@@ -60,9 +57,7 @@ final class ShellDiskHelperTests: XCTestCase {
         try Data("hvf-runner --owned-runtime-stdio (pid \(getpid()))\n".utf8).write(to: URL(fileURLWithPath: lock))
         XCTAssertFalse(Shell.isProcessRunning(matching: disk))
         try Data("hvf-runner --owned-runtime-stdio (pid \(process.processIdentifier))\n".utf8).write(to: URL(fileURLWithPath: lock))
-        Shell.killProcesses(matching: disk)
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationReason, .uncaughtSignal)
+        process.terminate(); process.waitUntilExit()
         XCTAssertFalse(Shell.isProcessRunning(matching: disk), "a dead runner's pid does not count")
     }
 

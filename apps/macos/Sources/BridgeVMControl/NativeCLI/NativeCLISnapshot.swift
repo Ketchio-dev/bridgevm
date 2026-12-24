@@ -108,25 +108,6 @@ enum NativeCLISnapshot {
     }
 }
 
-extension NativeCLI {
-    static func executeSnapshot(_ options: NativeCLIOptions) throws -> Int32 {
-        let id: String
-        let operation: HvfWindowsSnapshotCommand.Operation
-        switch options.command {
-        case .snapshotCreate(let value): (id, operation) = (value, .create)
-        case .snapshotRestore(let value): (id, operation) = (value, .restore)
-        default: throw NativeCLIError.invalid("Expected a powered-off snapshot command.")
-        }
-        let result = NativeCLISnapshot.run(
-            rootURL: options.libraryRoot,
-            id: id,
-            operation: operation
-        )
-        try output(result, json: options.json, text: result.text)
-        return result.exitStatus
-    }
-}
-
 /// Snapshot commands run without the app's library admission. The app does not
 /// load a VM with a relocation record (VMLibrary.scan), so no app snapshot can
 /// reach it; refuse here too, before any directory, lease or helper work.
@@ -200,66 +181,7 @@ enum NativeCLISnapshotExport {
     }
 }
 
-extension NativeCLI {
-    static func executeSnapshotExport(_ options: NativeCLIOptions) throws -> Int32 {
-        guard case .snapshotExport(let export) = options.command else { throw NativeCLIError.invalid("Expected snapshot-export ID OUTPUT.") }
-        let result = NativeCLISnapshotExport.run(rootURL: options.libraryRoot, options: export)
-        try output(result, json: options.json, text: result.text)
-        return result.exitStatus
-    }
-}
-
 struct NativeCLISnapshotExportOptions: Equatable {
     let id: String
     let output: URL
-}
-
-enum NativeCLISnapshotExportParser {
-    static func selectsCommand(_ arguments: [String]) -> Bool {
-        var skipValue = false
-        for argument in arguments {
-            if skipValue { skipValue = false; continue }
-            if argument == "--library" { skipValue = true; continue }
-            if argument.hasPrefix("-") { continue }
-            return argument == "snapshot-export"
-        }
-        return false
-    }
-
-    static func parse(arguments: [String], defaultLibrary: URL) throws -> NativeCLIOptions {
-        var positionals: [String] = [], library: URL?
-        var json = false, help = false, index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
-            switch argument {
-            case "--library":
-                guard library == nil, index + 1 < arguments.count else { throw invalid("--library requires one absolute path and may appear only once.") }
-                index += 1
-                library = try absolute(arguments[index], label: "--library")
-            case "--json":
-                guard !json else { throw invalid("--json may appear only once.") }
-                json = true
-            case "--help", "-h": help = true
-            default:
-                guard !argument.hasPrefix("-") else { throw invalid("Unknown option: \(argument). Run `bridgevm app --help`.") }
-                positionals.append(argument)
-            }
-            index += 1
-        }
-        if help, positionals.first == "snapshot-export" {
-            return NativeCLIOptions(command: .snapshotExport(.init(id: "", output: URL(fileURLWithPath: "/"))), libraryRoot: library ?? defaultLibrary, json: json, showHelp: true)
-        }
-        guard positionals.count == 3, positionals[0] == "snapshot-export" else { throw invalid("Expected snapshot-export ID OUTPUT. Use --cli --help.") }
-        guard NativeLibraryReader.isCanonicalID(positionals[1]) else { throw invalid(NativeLibraryReader.notAnID(positionals[1])) }
-        let output = try absolute(positionals[2], label: "OUTPUT")
-        guard output.path != "/" else { throw invalid("OUTPUT must name an export directory.") }
-        return NativeCLIOptions(command: .snapshotExport(.init(id: positionals[1], output: output)), libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
-    }
-
-    private static func absolute(_ path: String, label: String) throws -> URL {
-        guard path.hasPrefix("/"), !(path as NSString).pathComponents.contains("..") else { throw invalid("\(label) requires an absolute path without '..'.") }
-        return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-    }
-
-    private static func invalid(_ message: String) -> NativeCLIError { .invalid(message) }
 }

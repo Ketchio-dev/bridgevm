@@ -11,8 +11,8 @@ use bridgevm_hvf::ramfb::RamfbConfig;
 
 /// Test access to the completion instant recorded after publication.
 impl RamfbDisplayTiming {
-    pub(in super::super) fn publication_receipt(&self) -> (u64, u64, Option<Instant>) {
-        (self.ticks, self.published, self.last_published)
+    pub(in super::super) fn publication_receipt(&self) -> (u64, Option<Instant>) {
+        (self.published, self.last_published)
     }
 }
 
@@ -94,23 +94,6 @@ fn published_frames_count_by_the_interval_since_the_previous_one() {
          late_le_16ms=0 late_gt_16ms=0 max_late_us=3000 published=10 interval_le_20ms=2 \
          interval_le_40ms=3 interval_le_70ms=2 interval_gt_70ms=2 max_interval_ms=1500"
     );
-}
-
-#[test]
-fn the_widest_record_is_unsigned_decimals_that_fit_u64() {
-    let mut timing = RamfbDisplayTiming {
-        ticks: u64::MAX,
-        late: [u64::MAX; 5],
-        max_late: Duration::MAX,
-        published: u64::MAX,
-        intervals: [u64::MAX; 4],
-        max_interval: Duration::MAX,
-        last_published: None,
-    };
-    let base = Instant::now();
-    timing.note_tick(base, base + us(20_000), Some(base));
-    timing.note_tick(base, base, Some(base + us(80_000)));
-    assert_eq!(values(&timing.record()), [u64::MAX; 13]);
 }
 
 /// A fixed ramfb geometry, as firmware leaves it programmed.

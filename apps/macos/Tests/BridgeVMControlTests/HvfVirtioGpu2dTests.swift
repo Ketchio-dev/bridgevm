@@ -16,12 +16,9 @@ final class HvfVirtioGpu2dTests: XCTestCase {
         return config
     }
 
-    /// Wrapper, legacy runner and owned runner argument vectors.
+    /// Runner and wrapper argument vectors.
     private func vectors(_ launch: HvfEngineConfig) -> [[String]] {
-        [false, true].map {
-            launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f",
-                                   probePath: "p", ownedRuntime: $0)
-        } + [launch.wrapperArguments()]
+        [launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")]
     }
 
     func testOnlyAnInstalledDriverWithThreeDOffAttachesThe2DDevice() throws {

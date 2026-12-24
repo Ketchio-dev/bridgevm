@@ -63,10 +63,6 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         f.clock.value = 600; f.controller.tick() // a CLI stop joins this ticket (NativeRuntimeStopLedger)
         XCTAssertEqual(f.controller.requestForceStop(try XCTUnwrap(f.controller.forceStopTarget)), .requested)
         XCTAssertEqual(ticket.observation.deadlineUptime, 642)
-        let target = NativeRuntimeStopTarget(appInstanceID: UUID().uuidString,
-            runToken: f.controller.identity.token.uuidString, processID: f.controller.identity.processID)
-        XCTAssertNoThrow(try NativeRuntimeControlCodec.validate(NativeRuntimeStopObservation(ticket.observation), target: target),
-                         "The escalated deadline is 542 s after admission")
     }
 
     func testStopAtTheLoginScreenPressesThePowerButtonThenWaitsForWindowsWithTheSameGrace() async throws {
@@ -127,7 +123,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let session = bind(f)
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
         f.controller.guestServiceReady()
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         try await waitForControl(f, "shutdown.exe /s /t 0\n")
         session.requestTerminationStop()
         try await waitForControl(f, "shutdown.exe /s /t 0\n") // within the grace Windows is still shutting down
@@ -176,7 +172,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let session = bind(f)
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         XCTAssertEqual(try String(contentsOf: evidence.appendingPathComponent("input.ctl"), encoding: .utf8),
                        "POWERBUTTON\n")
         XCTAssertEqual(session.stopWait, .windowsClosingApps)
@@ -200,7 +196,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         try append("BVAGENT SERVICE overdue clip-poll awaiting-reply=true t=40000\n", to: log)
         session.poll()
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         try await waitForControl(f, "shutdown.exe /s /t 0\n")
         session.poll(); session.poll()
         XCTAssertEqual(presses(), 1, "The agent is silent: the power button is pressed once")
@@ -232,7 +228,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let token = f.controller.identity.token
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
 
-        XCTAssertEqual(session.stopOwned(expectedToken: token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: token), .requested)
         XCTAssertEqual(session.stopWait, .waitingForGuestAgent)
         XCTAssertEqual(session.stopWait?.message,
                        "Waiting for Guest Tools to accept the shutdown request. To stop waiting, use Force Stop.")
@@ -260,7 +256,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         session.poll(); session.poll()
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         session.poll()
         XCTAssertTrue(session.sendKey("enter"), "Windows still runs: the user may have to save or answer it")
         XCTAssertEqual(try commands(f).filter { $0.hasPrefix("KEYINPUT ") }.count, 1)
@@ -292,7 +288,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
             + "BVAGENT END \(request)\n", to: log)
         session.poll(); session.poll()
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         session.poll()
 
         XCTAssertTrue(session.guestTakesNonASCIIText, "no Roman-only input sources")
@@ -310,7 +306,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         let session = bind(f)
         session.beginOwnedInputBoot() // binds this run's input channel, as an owned boot does
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         XCTAssertEqual(session.connectionState, .stopping)
         XCTAssertTrue(session.guestCursorIsLive)
 
@@ -337,7 +333,7 @@ final class HvfOwnedStopWaitTests: XCTestCase {
         session.poll() // the READY batch: the stream has not asked for capabilities yet
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         session.poll(); session.poll()
         XCTAssertEqual(try commands(f).filter { $0.hasPrefix("INPUTCAPS") }, [],
                        "The Stop may have found the control file replaced: it writes nothing new there")

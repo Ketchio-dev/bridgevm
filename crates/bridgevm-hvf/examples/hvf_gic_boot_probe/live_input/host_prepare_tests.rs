@@ -60,10 +60,10 @@ impl Drop for InputFile {
 
 #[test]
 fn only_linux_live_input_delivers_a_middle_drag() {
-    use crate::xhci_hid_input::{parse_pointer_input_actions, XhciPointerInputTrigger};
+    use crate::xhci_hid_input::parse_pointer_input_actions;
 
     const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
-    assert!(XhciPointerInputTrigger::from_env_value("pointer", "middle-press:1x2").is_err());
+    assert!(parse_pointer_input_actions("middle-press:1x2", false).is_err());
     if !crate::env_flag(FLAG) {
         assert!(parse_pointer_input_actions("middle-press:1x2", true).is_err());
         // Exercise Linux mode without changing the environment of parallel tests.

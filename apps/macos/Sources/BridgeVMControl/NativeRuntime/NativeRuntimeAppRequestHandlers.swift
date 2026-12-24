@@ -10,14 +10,8 @@ final class NativeRuntimeAppRequestHandlers {
         settings = { @MainActor request, context in
             try context.validateAdmission()
             try validateOwner()
-            guard NativeLibraryReader.isCanonicalID(request.vmID) else { throw NativeRuntimeError.invalidMessage }
-            let outcome: NativeRuntimeSettingsResponse.Outcome
-            if request.appInstanceID != appInstanceID { outcome = .ownerChanged }
-            else if let model = retainedModel() {
-                outcome = try model.setPreference(request, context: context, validateOwner: validateOwner)
-            } else { outcome = .modelUnavailable }
-            return .init(schema: request.schema.responseSchema, requestID: request.requestID,
-                         appInstanceID: appInstanceID, vmID: request.vmID, outcome: outcome)
+            guard request.appInstanceID == appInstanceID else { return .init(outcome: .ownerChanged) }
+            return .init(outcome: retainedModel()?.setPreference(request) ?? .modelUnavailable)
         }
         control = .init(appInstanceID: appInstanceID, library: library, validateOwner: validateOwner, retainedModel: retainedModel)
         start = .init(appInstanceID: appInstanceID, library: library, retainedModel: retainedModel)
@@ -28,7 +22,7 @@ final class NativeRuntimeAppRequestHandlers {
         try owner.start(controlHandler: { [control] request, context in
             try await control.handle(request, context: context)
         }, startHandler: { [start] request, _ in
-            try await start.handle(request)
+            await start.handle(request)
         }, installHandler: { [install] request, _ in
             try await install.handle(request)
         }, settingsHandler: settings, handler: status)

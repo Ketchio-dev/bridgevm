@@ -18,10 +18,7 @@ struct NativeCLIRuntimePause: Encodable {
                  requested: requested, unavailableReason: reason)
         }
         do {
-            let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-            let status = try NativeRuntimeClient.query(rootURL: rootURL, request: .init(
-                schema: NativeRuntimeCodec.requestSchema, operation: "status", requestID: UUID().uuidString,
-                library: library.identity, vmID: id, savedConfiguration: NativeCLIStatusConfiguration.read(library: library, id: id)))
+            let cli = try NativeCLITarget(rootURL: rootURL, id: id), status = try cli.status()
             let owned = status.sessions.filter { $0.ownership == .owned }
             guard owned.count == 1, let session = owned.first, let process = session.ownedProcess,
                   session.canReportPause else {
@@ -35,16 +32,16 @@ struct NativeCLIRuntimePause: Encodable {
             }
             let run = NativeRuntimeStopTarget(appInstanceID: status.appInstanceID, runToken: process.token, processID: process.processID)
             target = run
-            let response = try NativeRuntimeControlClient.query(rootURL: rootURL, request: .init(
+            let response = try NativeRuntimeClient.query(rootURL: rootURL, request: NativeRuntimeControlRequest(
                 schema: NativeRuntimeControlCodec.requestSchema, operation: operation, requestID: UUID().uuidString,
-                library: library.identity, vmID: id, operationID: UUID().uuidString, target: run))
+                library: cli.library.identity, vmID: id, operationID: UUID().uuidString, target: run))
             if let refusal = response.refusal {
                 return result(requested: false, reason: response.reason ?? refusal.rawValue)
             }
             return result(requested: true)
         } catch {
             return result(requested: target == nil ? false : nil,
-                          reason: (error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
+                          reason: NativeCLITarget.reason(error))
         }
     }
 

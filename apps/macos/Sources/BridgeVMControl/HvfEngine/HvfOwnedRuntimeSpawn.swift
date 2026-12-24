@@ -20,13 +20,13 @@ final class HvfOwnedRuntimeSpawn: @unchecked Sendable {
     deinit { hello.resetBytes(in: hello.indices) }
 }
 
-extension HvfOwnedRuntimeLaunch {
+enum HvfOwnedRuntimeLaunch {
     static func spawn(config: HvfEngineConfig, repoRoot: URL, runner: URL, manifest: Data,
                       key: Data?, launch: (Process) throws -> Void) throws -> HvfOwnedRuntimeSpawn {
         let token = UUID()
         let digest = SHA256.hash(data: manifest).map { String(format: "%02x", $0) }.joined()
-        var hello = try HvfOwnedRuntimeCodec.frame(HvfOwnedRuntimeHello(schemaVersion: 1, kind: "hello",
-            runToken: token.uuidString.lowercased(), sequence: 0, manifestSHA256: digest,
+        var hello = try HvfOwnedRuntimeCodec.frame(HvfOwnedRuntimeHello(
+            runToken: token.uuidString.lowercased(), manifestSHA256: digest,
             keyHex: key.map { $0.map { String(format: "%02x", $0) }.joined() }))
         defer { hello.resetBytes(in: hello.indices) }
         let channel = try HvfOwnedRuntimeChannel()
@@ -38,7 +38,7 @@ extension HvfOwnedRuntimeLaunch {
             runnerPath: runner.path, firmwareCodePath: FileManager.default.fileExists(atPath: firmware.path)
                 ? firmware.path : fallback.path,
             probePath: repoRoot.appendingPathComponent("target/release/examples/hvf_gic_boot_probe").path,
-            ownedRuntime: true, agentAssetsDir: repoRoot.appendingPathComponent("scripts/win-assets").path)
+            agentAssetsDir: repoRoot.appendingPathComponent("scripts/win-assets").path)
         process.arguments = Array(arguments.dropFirst()); process.currentDirectoryURL = repoRoot
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("BRIDGEVM_") }
         channel.attach(to: process)

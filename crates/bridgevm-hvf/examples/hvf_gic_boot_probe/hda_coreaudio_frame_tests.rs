@@ -1,10 +1,10 @@
+use super::super::hda_coreaudio_atomic_ring::AtomicPcmRing;
 use super::super::hda_coreaudio_continuity::fill_and_record;
 use super::super::hda_coreaudio_prefill::PREFILL_BYTES;
 use super::super::hda_coreaudio_producer::PcmProducer;
 use super::super::hda_coreaudio_stats::Shared;
 use super::super::AUDIO_QUEUE_BUFFER_BYTES;
 use super::*;
-use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 
 #[test]
@@ -81,57 +81,37 @@ fn run_pause_preserves_fragment_for_cursor_resuming_write() {
     assert_eq!(shared.frames_rendered.load(Relaxed), 1);
 }
 
-#[test]
-fn capacity_loss_drops_whole_frames_and_retains_source_phase() {
-    let mut frames = PcmFrames::default();
-    let mut ring = VecDeque::from([90, 91, 92, 93]);
-    assert_eq!(frames.write(&[1, 2], &mut ring, 4), Publication::default());
-    assert_eq!(
-        frames.write(&[3, 4, 5], &mut ring, 4),
-        Publication {
-            guest_frames: 0,
-            dropped_bytes: 4,
-        }
-    );
-    ring.clear();
-    assert_eq!(
-        frames.write(&[6, 7, 8], &mut ring, 4),
-        Publication {
-            guest_frames: 1,
-            dropped_bytes: 0,
-        }
-    );
-    assert_eq!(ring, [5, 6, 7, 8]);
+fn drained(ring: &AtomicPcmRing) -> Vec<u8> {
+    let mut bytes = vec![0; ring.len()];
+    ring.try_consumer().unwrap().drain_into(&mut bytes);
+    bytes
 }
 
 #[test]
-fn terminal_capacity_loss_counts_only_actual_source_bytes_once() {
-    for count in 1..4 {
-        let mut frames = PcmFrames::default();
-        let mut ring = VecDeque::from([90; 4]);
-        frames.write(&[1, 2, 3][..count], &mut ring, 4);
-        assert_eq!(
-            frames.finish(&mut ring, 4),
-            Publication {
-                guest_frames: 0,
-                dropped_bytes: count,
-            }
-        );
-        assert_eq!(frames.finish(&mut ring, 4), Publication::default());
-        assert_eq!(ring, [90; 4]);
-    }
+fn capacity_loss_drops_whole_frames_and_retains_source_phase() {
+    let ring = AtomicPcmRing::new(4);
+    let (mut frames, mut producer) = (PcmFrames::default(), ring.producer());
+    assert!(producer.publish_parts(&[90, 91, 92, 93], &[], 4));
+    let mut write = |bytes: &[u8]| {
+        let written = frames.write(bytes, &mut producer, 4);
+        (written.guest_frames, written.dropped_bytes)
+    };
+    assert_eq!(write(&[1, 2]), (0, 0));
+    assert_eq!(write(&[3, 4, 5]), (0, 4));
+    drained(&ring);
+    assert_eq!(write(&[6, 7, 8]), (1, 0));
+    assert_eq!(drained(&ring), [5, 6, 7, 8]);
 }
 
 #[test]
 fn every_fragment_split_preserves_complete_byte_stream() {
     let source: Vec<u8> = (0..64).collect();
     for split in 1..64 {
-        let mut frames = PcmFrames::default();
-        let mut ring = VecDeque::new();
-        let first = frames.write(&source[..split], &mut ring, 64);
-        assert_eq!(ring.len() % 4, 0);
-        let second = frames.write(&source[split..], &mut ring, 64);
+        let ring = AtomicPcmRing::new(64);
+        let (mut frames, mut producer) = (PcmFrames::default(), ring.producer());
+        let first = frames.write(&source[..split], &mut producer, 64);
+        let second = frames.write(&source[split..], &mut producer, 64);
         assert_eq!(first.guest_frames + second.guest_frames, 16);
-        assert_eq!(ring.iter().copied().collect::<Vec<_>>(), source);
+        assert_eq!(drained(&ring), source);
     }
 }

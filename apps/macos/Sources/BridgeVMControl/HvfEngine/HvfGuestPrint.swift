@@ -294,18 +294,11 @@ extension HvfEngineSession {
     /// agent start removes the printer; on again goes back to the default.
     func applyPrintToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
-        let change: HvfHostSettingLiveSave.Change = {
-            $0.printToMac = enabled ? ($0.printToMac == nil ? nil : true) : false
-        }
         // The Mac shows each print job, so this changes while Windows runs: Windows adds or removes the
         // printer now, and vm.json follows at the stop.
-        if let slug = HvfHostSettingLiveSave.liveSlug(self) {
-            HvfHostSettingLiveSave.record("Printing", for: slug, change)
-            if serviceStarted { applyPrintSetting() }
-            objectWillChange.send()
-            return (printToMacWanted, nil)
+        let message = saveHostSetting("Printing", publish: publish, live: applyPrintSetting) {
+            $0.printToMac = enabled ? ($0.printToMac == nil ? nil : true) : false
         }
-        let message = HvfHostSettingLiveSave.saveNow("Printing", session: self, publish: publish, change: change)
         return (printToMacWanted, message)
     }
 }

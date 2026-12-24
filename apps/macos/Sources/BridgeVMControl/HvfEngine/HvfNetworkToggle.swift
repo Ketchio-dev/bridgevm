@@ -12,13 +12,7 @@ struct HvfNetworkToggle: View {
             .accessibilityIdentifier("bridgevm.runtime.network")
             .disabled(isDisabled)
             .help(session.persistsLibraryPreferences ? "Changes apply the next time this VM starts." : "")
-            .alert("Network settings", isPresented: Binding(
-                get: { message != nil }, set: { if !$0 { message = nil } }
-            )) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("Network settings", $message)
     }
 
     /// The toggle's action, also exercised by value tests without SwiftUI's private storage.

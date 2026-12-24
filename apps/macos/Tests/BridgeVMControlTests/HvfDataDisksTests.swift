@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class HvfDataDisksTests: XCTestCase {
     private func diskArguments(_ config: HvfEngineConfig) -> [String] {
-        let args = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        let args = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
         return args.indices.filter { args[$0] == "--helper-data-disk" }.map { args[$0 + 1] }
     }
 

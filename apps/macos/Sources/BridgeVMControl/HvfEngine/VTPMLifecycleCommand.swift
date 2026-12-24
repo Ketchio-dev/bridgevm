@@ -37,7 +37,6 @@ enum VTPMLifecycleCommand {
       run         --stable-vm-id ID --state-dir DIR --target FILE --vars FILE --evidence-dir DIR
                   [--ram-mib N] [--smp-cpus N] [--max-exits N] [--firmware-code FILE] [--no-network]
                   [--virtio-gpu-3d] [--gpu-device-id 1050|10f7] [--performance-risk balanced|aggressive]
-                  [--require-real-title-gate]
                   [--ephemeral-recovery --package FILE --recovery-code-file FILE]
 
     Recovery-code files are exclusively created with mode 0600. Key custody
@@ -76,7 +75,7 @@ enum VTPMLifecycleCommand {
             "--performance-risk",
         ]
         let flagOptions: Set<String> = [
-            "--no-network", "--virtio-gpu-3d", "--require-real-title-gate", "--ephemeral-recovery",
+            "--no-network", "--virtio-gpu-3d", "--ephemeral-recovery",
         ]
         var result = Options()
         var index = 0
@@ -248,10 +247,6 @@ enum VTPMLifecycleCommand {
         ]
         if let maxExits { args.append(contentsOf: ["--max-exits", String(maxExits)]) }
         if !options.flags.contains("--no-network") { args.append("--virtio-net") }
-        if options.flags.contains("--require-real-title-gate"),
-           !options.flags.contains("--virtio-gpu-3d") {
-            throw CommandError.usage("--require-real-title-gate requires --virtio-gpu-3d")
-        }
         if options.flags.contains("--virtio-gpu-3d") {
             let deviceID = (options.values["--gpu-device-id"] ?? "10f7").lowercased()
             guard deviceID == "1050" || deviceID == "10f7" else {
@@ -268,9 +263,6 @@ enum VTPMLifecycleCommand {
                 "--gpu-trace", evidence.appendingPathComponent("virtio-gpu.jsonl").path,
                 "--gpu-trace-protocol", "venus",
             ])
-            if options.flags.contains("--require-real-title-gate") {
-                args.append("--require-real-title-gate")
-            }
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

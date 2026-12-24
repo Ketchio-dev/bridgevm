@@ -264,7 +264,7 @@ final class HvfGuestPauseTests: XCTestCase {
         session.poll()
         XCTAssertEqual(session.pause, .paused)
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         // RESUME before the Stop's power button press: Windows has to run to shut down.
         XCTAssertEqual(try input(f), "PAUSE\nRESUME\nPOWERBUTTON\n")
         XCTAssertEqual(session.pause, .resuming(sentAt: f.clock.value))

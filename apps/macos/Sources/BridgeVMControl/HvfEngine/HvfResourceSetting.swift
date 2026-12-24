@@ -63,13 +63,7 @@ struct HvfResourceSetting: View {
         }
         .disabled(isDisabled)
         .help(session.persistsLibraryPreferences ? "Changes apply the next time this VM starts." : "")
-        .alert("Memory and CPUs", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("OK") { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
+        .settingAlert("Memory and CPUs", $message)
     }
 
     private func row<Control: View>(_ title: String, value: String, @ViewBuilder control: () -> Control) -> some View {

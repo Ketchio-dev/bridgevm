@@ -1,251 +1,196 @@
-//! Pending interrupt draining, delivery, and run-loop accounting.
+//! Poll the devices under the platform lock, then deliver their interrupts:
+//! SPI levels at once, MSI-X after the lock is released.
+//!
+//! A device queues each interrupt once, so one the GIC refused is lost: the
+//! run stops there instead of letting the guest wait for it.
 
 use crate::*;
 
-#[path = "interrupt_delivery/prepare.rs"]
-mod prepare;
-#[path = "interrupt_delivery/spi.rs"]
-mod spi;
-pub(crate) use spi::*;
-#[path = "interrupt_delivery/msix.rs"]
-mod msix;
-pub(crate) use msix::*;
-#[path = "interrupt_delivery/error.rs"]
-mod error;
-pub(crate) use error::*;
-#[path = "interrupt_delivery/accounting.rs"]
-mod accounting;
-
-impl DrainLocation {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::PreRun => "pre-run",
-            Self::DataAbort => "data-abort",
-        }
-    }
-}
-
+/// Where a drain ran, for the message of a delivery that failed.
 #[derive(Clone, Copy)]
 pub(crate) struct DrainContext {
-    pub(crate) location: DrainLocation,
-    pub(crate) exit: u64,
-    pub(crate) pc: u64,
+    location: &'static str,
+    exit: u64,
+    pc: u64,
 }
 
 impl DrainContext {
     pub(crate) const fn pre_run(exit: u64, pc: u64) -> Self {
         Self {
-            location: DrainLocation::PreRun,
+            location: "pre-run",
             exit,
             pc,
         }
     }
     pub(crate) const fn data_abort(exit: u64, pc: u64) -> Self {
         Self {
-            location: DrainLocation::DataAbort,
+            location: "data-abort",
             exit,
             pc,
         }
     }
 }
 
-pub(crate) struct PendingDrainDelivery {
-    pub(crate) context: DrainContext,
-    pub(crate) spi: DeliveryCounts,
+/// The GIC refused an interrupt: the stop reason.
+pub(crate) type DeliveryError = String;
+
+/// One vCPU's interrupt drains, with their scratch buffers.
+#[derive(Default)]
+pub(crate) struct InterruptDrain {
+    msix: Vec<MsixMessage>,
+    spi: Vec<(u32, bool)>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct DrainTrace {
-    pub(crate) msix: bool,
-    pub(crate) spi: bool,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct DeliveryCounts {
-    pub(crate) drained: u64,
-    pub(crate) success: u64,
-    pub(crate) failure: u64,
-}
-
-impl DeliveryCounts {
-    pub(crate) const fn has_deliveries(self) -> bool {
-        self.drained != 0
+impl InterruptDrain {
+    /// Under the platform lock. [`Self::finish`] sends the MSI-X it leaves.
+    pub(crate) fn prepare(
+        &mut self,
+        platform: &mut VirtPlatform,
+        mem: &mut dyn GuestMemoryMut,
+        context: DrainContext,
+    ) -> Result<(), DeliveryError> {
+        self.prepare_after_mmio(platform, mem, context, MmioPostDrain::NONE)
     }
-    pub(crate) fn record_status(&mut self, status: HvReturn) {
-        self.drained += 1;
-        if status == 0 {
-            self.success += 1;
-        } else {
-            self.failure += 1;
+
+    pub(crate) fn prepare_after_mmio(
+        &mut self,
+        platform: &mut VirtPlatform,
+        mem: &mut dyn GuestMemoryMut,
+        context: DrainContext,
+        post_drain: MmioPostDrain,
+    ) -> Result<(), DeliveryError> {
+        // The platform holds no clock of its own; HID report pacing needs one.
+        platform.set_host_now(Instant::now());
+        if !post_drain.xhci_setup_input_attempted() {
+            platform.drain_xhci_setup_input_reports(mem);
+        }
+        platform.drain_xhci_pointer_input_reports(mem);
+        platform.poll_virtio_net(mem);
+        platform.poll_nvme_flushes(mem);
+        platform.poll_virtio_console(mem);
+        platform.poll_virtio_gpu_fences(mem);
+        platform.poll_hda(mem);
+        self.spi.clear();
+        platform.drain_pending_spi_levels_into(&mut self.spi);
+        deliver_spis(&self.spi, context, set_spi)?;
+        debug_assert!(self.msix.is_empty());
+        platform.drain_pending_msix_into(&mut self.msix);
+        Ok(())
+    }
+
+    /// Without the platform lock: send the MSI-X `prepare` took.
+    pub(crate) fn finish(&mut self, context: DrainContext) -> Result<(), DeliveryError> {
+        let sent = deliver_msix(&self.msix, context, send_msix);
+        self.msix.clear();
+        sent
+    }
+}
+
+fn deliver_spis(
+    levels: &[(u32, bool)],
+    context: DrainContext,
+    mut set: impl FnMut(u32, bool) -> HvReturn,
+) -> Result<(), DeliveryError> {
+    for &(intid, level) in levels {
+        let status = set(intid, level);
+        if status != 0 {
+            let DrainContext { location, exit, pc } = context;
+            return Err(format!(
+                "SPI delivery failed: intid={intid} level={level} status={status:#x} location={location} exit={exit} pc={pc:#x}"
+            ));
         }
     }
-    pub(crate) fn add(&mut self, other: Self) {
-        self.drained += other.drained;
-        self.success += other.success;
-        self.failure += other.failure;
-    }
+    Ok(())
 }
 
-pub(crate) struct RunLoopDrainStats {
-    pub(crate) trace: bool,
-    pub(crate) pre_run_attempts: u64,
-    pub(crate) pre_run_skips: u64,
-    pub(crate) data_abort_attempts: u64,
-    pub(crate) msix: DeliveryCounts,
-    pub(crate) spi: DeliveryCounts,
-    pub(crate) last_drain_location: Option<&'static str>,
-    pub(crate) last_drain_exit: Option<u64>,
-    pub(crate) last_drain_pc: Option<u64>,
-    pub(crate) last_drain_msix: DeliveryCounts,
-    pub(crate) last_drain_spi: DeliveryCounts,
-    pub(crate) last_nonzero_location: Option<&'static str>,
-    pub(crate) last_nonzero_exit: Option<u64>,
-    pub(crate) last_nonzero_pc: Option<u64>,
-    pub(crate) pending_msix_scratch: Vec<MsixMessage>,
-    pub(crate) pending_spi_scratch: Vec<(u32, bool)>,
-}
-
-impl RunLoopDrainStats {
-    pub(crate) fn new(trace: bool) -> Self {
-        Self {
-            trace,
-            pre_run_attempts: 0,
-            pre_run_skips: 0,
-            data_abort_attempts: 0,
-            msix: DeliveryCounts {
-                drained: 0,
-                success: 0,
-                failure: 0,
-            },
-            spi: DeliveryCounts {
-                drained: 0,
-                success: 0,
-                failure: 0,
-            },
-            last_drain_location: None,
-            last_drain_exit: None,
-            last_drain_pc: None,
-            last_drain_msix: DeliveryCounts {
-                drained: 0,
-                success: 0,
-                failure: 0,
-            },
-            last_drain_spi: DeliveryCounts {
-                drained: 0,
-                success: 0,
-                failure: 0,
-            },
-            last_nonzero_location: None,
-            last_nonzero_exit: None,
-            last_nonzero_pc: None,
-            pending_msix_scratch: Vec::new(),
-            pending_spi_scratch: Vec::new(),
-        }
-    }
-    pub(crate) fn record_pre_run_skip(&mut self) {
-        self.pre_run_skips += 1;
-    }
-    pub(crate) fn complete_pending_delivery(
-        &mut self,
-        pending: PendingDrainDelivery,
-        trace: DrainTrace,
-    ) -> Result<(), InterruptDeliveryError> {
-        self.complete_pending_delivery_with(pending, |messages| {
-            deliver_pending_msix(messages, trace.msix)
-        })
-    }
-    pub(crate) fn complete_pending_delivery_with(
-        &mut self,
-        pending: PendingDrainDelivery,
-        deliver: impl FnOnce(&[MsixMessage]) -> Result<DeliveryCounts, MsixDeliveryFailure>,
-    ) -> Result<(), InterruptDeliveryError> {
-        let delivery = deliver(&self.pending_msix_scratch);
-        self.pending_msix_scratch.clear();
-        let msix = match &delivery {
-            Ok(counts) => *counts,
-            Err(failure) => failure.counts,
-        };
-        self.record_completed_delivery(pending.context, pending.spi, msix);
-        delivery
-            .map(|_| ())
-            .map_err(|failure| InterruptDeliveryError::Msix {
-                context: pending.context,
-                failure,
-            })
-    }
-    pub(crate) fn finish_prepared_interrupt_delivery(
-        &mut self,
-        pending: Result<PendingDrainDelivery, SpiDeliveryError>,
-        trace: DrainTrace,
-    ) -> Result<(), InterruptDeliveryError> {
-        complete_prepared_interrupt_delivery(pending, |pending| {
-            self.complete_pending_delivery(pending, trace)
-        })
-    }
-    pub(crate) fn print_summary(&self) {
-        let last_drain_exit = self
-            .last_drain_exit
-            .map_or_else(|| "<none>".to_string(), |exit| exit.to_string());
-        let last_drain_pc = self
-            .last_drain_pc
-            .map_or_else(|| "<none>".to_string(), |pc| format!("{pc:#x}"));
-        let last_nonzero_location = self.last_nonzero_location.unwrap_or("<none>");
-        println!(
-            "G004 IRQ drain attempts: pre-run={} data-abort={} pre-run-skipped={}",
-            self.pre_run_attempts, self.data_abort_attempts, self.pre_run_skips
-        );
-        println!(
-            "G004 IRQ drain MSI-X: drained={} success={} failure={}",
-            self.msix.drained, self.msix.success, self.msix.failure
-        );
-        println!(
-            "G004 IRQ drain SPI: drained={} success={} failure={}",
-            self.spi.drained, self.spi.success, self.spi.failure
-        );
-        println!(
-            "G004 IRQ drain last: exit={} pc={} last_nonzero_location={}",
-            last_drain_exit, last_drain_pc, last_nonzero_location
-        );
-    }
-    pub(crate) fn last_drain_was_empty(&self) -> Option<bool> {
-        if self.last_drain_location.is_none() {
-            None
-        } else {
-            Some(self.last_drain_msix.drained == 0 && self.last_drain_spi.drained == 0)
-        }
-    }
-}
-
-pub(crate) fn deliver_pending_msix(
+fn deliver_msix(
     messages: &[MsixMessage],
-    trace: bool,
-) -> Result<DeliveryCounts, MsixDeliveryFailure> {
-    let trace = trace || trace_msix_enabled();
-    deliver_msix_messages(messages, |message| {
-        let status = unsafe { hv_gic_send_msi(message.address, message.data) };
-        if trace {
-            println!(
-                "MSIX vector {} -> addr {:#x} intid {} status {status:#x}",
+    context: DrainContext,
+    mut send: impl FnMut(MsixMessage) -> HvReturn,
+) -> Result<(), DeliveryError> {
+    for &message in messages {
+        let status = send(message);
+        if status != 0 {
+            let DrainContext { location, exit, pc } = context;
+            return Err(format!(
+                "MSI-X delivery failed: vector={} address={:#x} data={:#x} status={status:#x} location={location} exit={exit} pc={pc:#x}",
                 message.vector, message.address, message.data
-            );
+            ));
         }
-        status
-    })
+    }
+    Ok(())
 }
 
-pub(crate) fn deliver_pending_spis(
-    platform: &mut VirtPlatform,
-    scratch: &mut Vec<(u32, bool)>,
-    trace: bool,
-) -> Result<DeliveryCounts, SpiDeliveryFailure> {
-    let trace_msix = trace_msix_enabled();
-    scratch.clear();
-    platform.drain_pending_spi_levels_into(scratch);
-    deliver_spi_levels(scratch, |intid, level| {
-        let status = unsafe { hv_gic_set_spi(intid, level) };
-        if trace || (status != 0 && trace_msix) {
-            println!("SPI intid {intid} level={level} status {status:#x}");
-        }
-        status
-    })
+fn set_spi(intid: u32, level: bool) -> HvReturn {
+    // SAFETY: Category 8 - plain values; the in-kernel GIC lives with the VM.
+    let status = unsafe { hv_gic_set_spi(intid, level) };
+    if trace_enabled(&TRACE_SPI, "BRIDGEVM_TRACE_SPI") {
+        println!("SPI intid {intid} level={level} status {status:#x}");
+    }
+    status
+}
+
+/// Send one MSI; 0 is success.
+pub(crate) fn send_msix(message: MsixMessage) -> HvReturn {
+    // SAFETY: Category 8 - plain values; the in-kernel GIC lives with the VM.
+    let status = unsafe { hv_gic_send_msi(message.address, message.data) };
+    if trace_enabled(&TRACE_MSIX, "BRIDGEVM_TRACE_MSIX") {
+        println!(
+            "MSIX vector {} -> addr {:#x} intid {} status {status:#x}",
+            message.vector, message.address, message.data
+        );
+    }
+    status
+}
+
+/// The installed-boot runner's --trace-irq.
+static TRACE_MSIX: OnceLock<bool> = OnceLock::new();
+static TRACE_SPI: OnceLock<bool> = OnceLock::new();
+
+fn trace_enabled(trace: &OnceLock<bool>, env: &str) -> bool {
+    *trace.get_or_init(|| env_flag(env))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FAILED: HvReturn = 0xfae9_4001u32 as i32;
+
+    #[test]
+    fn a_refused_spi_stops_the_batch_and_names_itself() {
+        let levels = [(43, true), (44, true), (43, false)];
+        let mut calls = Vec::new();
+        let error = deliver_spis(&levels, DrainContext::pre_run(7, 0x1234), |intid, level| {
+            calls.push((intid, level));
+            if intid == 44 { FAILED } else { 0 }
+        })
+        .unwrap_err();
+        assert_eq!(calls, levels[..2]);
+        assert_eq!(
+            error,
+            "SPI delivery failed: intid=44 level=true status=0xfae94001 location=pre-run exit=7 pc=0x1234"
+        );
+    }
+
+    #[test]
+    fn a_refused_msi_stops_the_batch_and_names_itself() {
+        let message = |vector| MsixMessage {
+            vector,
+            address: 0x0808_0040,
+            data: 0x80 + u32::from(vector),
+        };
+        let messages = [message(0), message(1), message(2)];
+        let mut calls = Vec::new();
+        let error = deliver_msix(&messages, DrainContext::data_abort(7, 0x1234), |message| {
+            calls.push(message);
+            if message.vector == 1 { FAILED } else { 0 }
+        })
+        .unwrap_err();
+        assert_eq!(calls, messages[..2]);
+        assert_eq!(
+            error,
+            "MSI-X delivery failed: vector=1 address=0x8080040 data=0x81 status=0xfae94001 location=data-abort exit=7 pc=0x1234"
+        );
+    }
 }

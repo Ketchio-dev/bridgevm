@@ -2,7 +2,6 @@
 
 use crate::*;
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, FromArgMatches};
-use std::ffi::OsString;
 use std::path::Component;
 
 #[derive(Debug)]
@@ -19,7 +18,7 @@ impl Args for AppArgs {
         let library = Arg::new("library")
             .long("library")
             .value_name("PATH")
-            .value_parser(absolute_library)
+            .value_parser(absolute)
             .help("Native VM library root; must be absolute and contain no '..' component");
         let json = Arg::new("json")
             .long("json")
@@ -65,47 +64,13 @@ impl FromArgMatches for AppArgs {
     }
 }
 
-/// Validate the native library path without opening or modifying it.
-fn absolute_library(value: &str) -> std::result::Result<PathBuf, String> {
+/// Checks the path without opening it.
+fn absolute(value: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(value);
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
-    {
-        return Err("--library requires an absolute path without '..'".into());
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        return Err("an absolute path without '..' is required".into());
     }
     Ok(path)
-}
-
-// Read-only native app commands retain their original syntax.
-#[derive(Debug, Subcommand)]
-pub(crate) enum AppQueryCommand {
-    /// List the VMs in your library, and any library folders that need attention.
-    List,
-    /// Show one VM's saved settings, by the exact ID that list prints (Korean IDs too).
-    Inspect { id: String },
-    /// Show saved VM preferences without starting the VM or listing host paths.
-    Settings { id: String },
-    /// List saved snapshots, newest first, without opening or restoring the guest.
-    SnapshotList { id: String },
-    /// Check whether a VM can start, without starting it.
-    Readiness { id: String },
-    /// Show what BridgeVM reports about a VM; needs the app open.
-    Status { id: String },
-}
-
-impl AppQueryCommand {
-    pub(crate) fn into_parts(self) -> (&'static str, Option<String>) {
-        match self {
-            Self::List => ("list", None),
-            Self::Inspect { id } => ("inspect", Some(id)),
-            Self::Settings { id } => ("settings", Some(id)),
-            Self::SnapshotList { id } => ("snapshot-list", Some(id)),
-            Self::Readiness { id } => ("readiness", Some(id)),
-            Self::Status { id } => ("status", Some(id)),
-        }
-    }
 }
 
 #[derive(Debug, Args)]
@@ -113,7 +78,7 @@ pub(crate) struct AppCreateWindowsArgs {
     /// Display name for the new VM; its canonical ID is returned after creation.
     pub(crate) name: String,
     /// Absolute path to a readable Windows ARM installation ISO.
-    #[arg(long, value_name = "PATH", value_parser = absolute_iso)]
+    #[arg(long, value_name = "PATH", value_parser = absolute)]
     pub(crate) iso: PathBuf,
     /// New raw target size in GiB.
     #[arg(long, default_value_t = 64, value_parser = disk_gib)]
@@ -135,14 +100,6 @@ pub(crate) struct AppCreateWindowsArgs {
     /// drivers (about 95 MB) and seal them with the VM so `app install` can complete it.
     #[arg(long)]
     pub(crate) fetch_drivers: bool,
-}
-
-fn absolute_iso(value: &str) -> Result<PathBuf, String> {
-    let path = Path::new(value);
-    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
-        return Err("ISO path must be absolute and contain no '..' component".into());
-    }
-    Ok(path.to_path_buf())
 }
 
 fn disk_gib(value: &str) -> Result<u16, String> {
@@ -170,47 +127,27 @@ where
         .ok_or_else(|| format!("unsupported {label}: {value}"))
 }
 
-#[derive(Debug, Args)]
-pub(crate) struct AppSnapshotExportArgs {
-    pub(crate) id: String,
-    #[arg(value_name = "OUTPUT", value_parser = absolute_export)]
-    pub(crate) output: PathBuf,
-}
-
-fn absolute_export(value: &str) -> std::result::Result<PathBuf, String> {
-    let path = PathBuf::from(value);
-    if !path.is_absolute()
-        || path
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
-    {
-        return Err("OUTPUT requires an absolute path without '..'".into());
-    }
-    if path.parent().is_none() {
-        return Err("OUTPUT must name an export directory".into());
-    }
-    Ok(path)
-}
-
-impl AppSnapshotExportArgs {
-    pub(crate) fn into_native_arguments(self) -> Vec<OsString> {
-        [
-            OsString::from("--cli"),
-            OsString::from("snapshot-export"),
-            OsString::from(self.id),
-            self.output.into_os_string(),
-        ]
-        .into()
-    }
-}
-
-// Native query and owned-runtime command selection.
-#[rustfmt::skip]
-#[derive(Debug, Subcommand)] #[command(mut_subcommands = reject_option_like_operands)]
+#[derive(Debug, Subcommand)]
+#[command(mut_subcommands = reject_option_like_operands)]
 pub(crate) enum AppCommand {
-    #[command(flatten)]
-    Query(AppQueryCommand), #[command(about = "Diagnose native app discovery and CLI protocol compatibility without opening the app.")] Doctor,
-    #[command(about = "Create a Windows VM in your library, ready to install; does not install or start it.", after_help = include_str!("app_windows_setup_help.txt"))] CreateWindows(AppCreateWindowsArgs),
+    /// List the VMs in your library, and any library folders that need attention.
+    List,
+    /// Show one VM's saved settings, by the exact ID that list prints (Korean IDs too).
+    Inspect { id: String },
+    /// Show saved VM preferences without starting the VM or listing host paths.
+    Settings { id: String },
+    /// List saved snapshots, newest first, without opening or restoring the guest.
+    SnapshotList { id: String },
+    /// Check whether a VM can start, without starting it.
+    Readiness { id: String },
+    /// Show what BridgeVM reports about a VM; needs the app open.
+    Status { id: String },
+    #[command(
+        about = "Diagnose native app discovery and CLI protocol compatibility without opening the app."
+    )]
+    Doctor,
+    #[command(about = "Create a Windows VM in your library, ready to install; does not install or start it.", after_help = include_str!("app_windows_setup_help.txt"))]
+    CreateWindows(AppCreateWindowsArgs),
     /// Enable shared networking or remove the network adapter for the next boot. Requires the app open and Windows shut down.
     SetNetwork {
         id: String,
@@ -282,12 +219,34 @@ pub(crate) enum AppCommand {
         #[arg(long)]
         memory_mib: u32,
     },
-    #[command(about = "Start a VM and wait until BridgeVM confirms it started.")] Start { id: String },
-    #[command(about = "Request Pause for a VM this app started.")] Pause { id: String },
-    #[command(about = "Request Resume for a VM this app started.")] Resume { id: String },
-    #[command(about = "Ask BridgeVM to save a running VM to disk; start continues it.")] Suspend { id: String },
-    #[command(about = "Stop a VM that BridgeVM started and wait until it has shut down.")] Stop { id: String },
-    #[command(about = "Install Windows in a VM created for installation, from the ISO saved with it; no paths or secrets are accepted.", after_help = include_str!("app_windows_setup_help.txt"))] Install { id: String }, #[command(about = "Show the progress of the VM's Windows installation.")] InstallStatus { id: String }, #[command(about = "Cancel the VM's Windows installation.")] InstallCancel { id: String }, #[command(about = "Take a snapshot of a shut-down VM's disk and boot settings.")] SnapshotCreate { id: String }, #[command(about = "Restore a shut-down VM's disk and boot settings from its newest snapshot.")] SnapshotRestore { id: String }, #[command(about = "Copy a shut-down VM's current disk and boot settings to a folder outside the VM.")] SnapshotExport(AppSnapshotExportArgs),
+    #[command(about = "Start a VM and wait until BridgeVM confirms it started.")]
+    Start { id: String },
+    #[command(about = "Request Pause for a VM this app started.")]
+    Pause { id: String },
+    #[command(about = "Request Resume for a VM this app started.")]
+    Resume { id: String },
+    #[command(about = "Ask BridgeVM to save a running VM to disk; start continues it.")]
+    Suspend { id: String },
+    #[command(about = "Stop a VM that BridgeVM started and wait until it has shut down.")]
+    Stop { id: String },
+    #[command(about = "Install Windows in a VM created for installation, from the ISO saved with it; no paths or secrets are accepted.", after_help = include_str!("app_windows_setup_help.txt"))]
+    Install { id: String },
+    #[command(about = "Show the progress of the VM's Windows installation.")]
+    InstallStatus { id: String },
+    #[command(about = "Cancel the VM's Windows installation.")]
+    InstallCancel { id: String },
+    #[command(about = "Take a snapshot of a shut-down VM's disk and boot settings.")]
+    SnapshotCreate { id: String },
+    #[command(about = "Restore a shut-down VM's disk and boot settings from its newest snapshot.")]
+    SnapshotRestore { id: String },
+    #[command(
+        about = "Copy a shut-down VM's current disk and boot settings to a folder outside the VM."
+    )]
+    SnapshotExport {
+        id: String,
+        #[arg(value_name = "OUTPUT", value_parser = absolute)]
+        output: PathBuf,
+    },
 }
 
 /// Forwarded VM ID and NAME operands must not look like native options.

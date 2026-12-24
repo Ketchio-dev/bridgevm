@@ -46,11 +46,7 @@ struct HvfGraphics3DSetting: View {
                     Text(reason).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .alert("3D graphics", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("3D graphics", $message)
         }
     }
 

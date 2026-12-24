@@ -2,36 +2,29 @@
 //! host work runs on its own thread; vCPU0 only exchanges its bytes here
 //! (agent_console/service_thread.rs).
 
-use super::automation_stop::AutomationStop;
-use super::input_prepare::prepare_live_input;
 use super::{BootGeneration, Probe};
 use crate::agent_console::ServiceThread;
 use crate::*;
 
 impl BootGeneration {
-    /// One automation pass on vCPU0: host input, serial triggers and the agent
-    /// console's bytes under one hold; then BOOT_TIMER, a requested checkpoint,
-    /// the xHCI triggers, framebuffer checkpoints and the display export under
+    /// One automation pass on vCPU0: host input and the agent console's
+    /// bytes under one hold; then BOOT_TIMER, a requested checkpoint,
+    /// scripted input, framebuffer checkpoints and the display export under
     /// another. Returns the stop the pass decided, if any.
     pub(super) unsafe fn automation_tick(
         &mut self,
         probe: &mut Probe<'_>,
         input_wake: bool,
     ) -> Option<String> {
-        let (vcpu, exits, last_pc) = (probe.vcpu, self.exits, self.last_pc);
-        let smp_trace = self.smp_trace.as_deref();
+        let (exits, last_pc) = (self.exits, self.last_pc);
         let automation = &mut self.automation;
         let live_input = &mut probe.services.live_input;
-        let input_prepared = prepare_live_input(
-            probe.platform,
-            smp_trace,
-            &mut automation.gate,
-            live_input,
-            input_wake,
-        );
+        automation.gate.note_checked();
+        // The input file is read without the platform lock.
+        let input_prepared = live_input.prepare_tick(Instant::now(), input_wake);
         let panicked = {
             let mut platform_guard =
-                lock_platform(probe.platform, smp_trace, 0, HoldSite::Automation);
+                lock_platform(probe.platform, HoldSite::Automation);
             let locked_platform = &mut *platform_guard;
             if input_prepared {
                 live_input.apply_pending(
@@ -52,12 +45,6 @@ impl BootGeneration {
             ) {
                 true
             } else {
-                for trigger in &mut automation.triggers.uart {
-                    trigger.maybe_fire(locked_platform);
-                }
-                for trigger in &mut automation.triggers.xhci_hid_boot_key {
-                    trigger.maybe_fire(locked_platform);
-                }
                 if let Some(service) = automation.agent_console.as_mut() {
                     service.exchange(locked_platform, probe.guest_ram);
                 }
@@ -69,7 +56,7 @@ impl BootGeneration {
         }
         // Boot telemetry on host time (boot_clocks).
         let times = crate::boot_clocks::tick_times(&crate::boot_clocks::Live);
-        let mut platform_guard = lock_platform(probe.platform, smp_trace, 0, HoldSite::Automation);
+        let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
         if automation
             .agent_console
@@ -78,42 +65,13 @@ impl BootGeneration {
         {
             automation.boot_timer.observe_agent_ready(times.telemetry, exits);
         }
-        for trigger in &mut automation.triggers.xhci_setup_input {
+        let mut captures = Vec::new();
+        for script in &mut automation.scripted_input {
             let now = std::time::Instant::now();
-            trigger.maybe_fire_with_mem_and_ramfb_checkpoints_at(
-                locked_platform,
-                probe.guest_ram,
-                now,
-                |snapshot_platform, label, mem| {
-                    ramfb_dump::print_checkpoint_for_platform(label, snapshot_platform, mem);
-                },
-            );
-            if let Some(deadline) = trigger.pending_host_wake_deadline_at(locked_platform, now) {
-                if automation
+            if let Some(due) = script.tick(locked_platform, probe.guest_ram, now, &mut captures) {
+                automation
                     .pointer_deadline_wake
-                    .arm_at(deadline, &mut automation.setup_input_host_wake)
-                {
-                    println!("xHCI setup-input host wake armed for delayed trigger");
-                }
-            }
-        }
-        for trigger in &mut automation.triggers.xhci_pointer_input {
-            let now = std::time::Instant::now();
-            trigger.maybe_fire_with_mem_and_ramfb_checkpoints_at(
-                locked_platform,
-                probe.guest_ram,
-                now,
-                |snapshot_platform, label, mem| {
-                    ramfb_dump::print_checkpoint_for_platform(label, snapshot_platform, mem);
-                },
-            );
-            if let Some(deadline) = trigger.pending_host_wake_deadline_at(locked_platform, now) {
-                if automation
-                    .pointer_deadline_wake
-                    .arm_at(deadline, &mut automation.setup_input_host_wake)
-                {
-                    println!("xHCI pointer-input host wake armed for delayed trigger");
-                }
+                    .arm_at(due, &mut automation.setup_input_host_wake);
             }
         }
         probe
@@ -123,30 +81,33 @@ impl BootGeneration {
         // Framebuffer checkpoints read and write the frame after the lock
         // is released (display_checkpoints.rs).
         let checkpoints = crate::display_checkpoints::DisplayCheckpoints::take(
+            captures,
             locked_platform,
             &mut automation.ramfb_sample_loop,
             &mut automation.boot_timer,
-            vcpu,
             exits,
             last_pc,
         );
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
-        // On every tick: the triggers above also queue keys.
+        // On every tick: scripted input above also queues keys.
         let followup = live_input.followup(locked_platform);
-        let stop = AutomationStop::check(
-            probe.config.stop_on_linux,
-            locked_platform.uart_output(),
-            &mut automation.serial_stop_scans,
-        );
+        let (serial, scans) = (locked_platform.uart_output(), &mut automation.serial_stop_scans);
+        let stop = if probe.config.stop_on_linux && serial_reached_linux_early_boot(serial, scans) {
+            Some("serial reached Linux early boot")
+        } else if serial_reached_shell(serial, scans) {
+            Some("serial reached UEFI shell")
+        } else {
+            None
+        };
         checkpoints.emit_after(
             platform_guard,
             &mut automation.boot_timer,
             &*probe.guest_ram,
-            ramfb_dump::print_checkpoint_with_virtio_gpu,
+            ramfb_dump::print_checkpoint,
         );
         probe.services.input_control_wake.schedule_followup(followup, std::time::Instant::now());
-        stop.reason(&mut automation.ramfb_sample_loop, vcpu)
+        stop.map(Into::into)
     }
 }

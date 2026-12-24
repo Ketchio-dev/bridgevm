@@ -8,7 +8,7 @@ use crate::xhci_hid_input::test_support::{
     new_platform_and_ram, program_xhci_bar0, read_bytes, reset_xhci_host_controller_over_bar0,
     write_dci5_normal_trb, DCI5_RING, TRB_SIZE,
 };
-use crate::xhci_hid_input::{parse_pointer_input_actions, XhciPointerInputTrigger};
+use crate::xhci_hid_input::parse_pointer_input_actions;
 
 const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
 const BUFFER: u64 = bridgevm_hvf::machine::RAM_BASE + 0xa000;
@@ -166,7 +166,7 @@ fn controller_reset_during_a_drag_drops_the_rest_of_it() {
 #[test]
 fn a_gesture_is_one_whole_linux_only_command() {
     for value in ["double-click:1x2", "drag:1x2:3x4"] {
-        assert!(XhciPointerInputTrigger::from_env_value("pointer", value).is_err());
+        assert!(parse_pointer_input_actions(value, false).is_err());
         assert!(crate::env_flag(FLAG) || parse_pointer_input_actions(value, true).is_err());
     }
     if !in_linux_mode("a_gesture_is_one_whole_linux_only_command") {

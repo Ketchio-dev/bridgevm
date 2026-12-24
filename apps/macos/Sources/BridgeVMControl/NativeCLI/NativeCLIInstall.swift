@@ -6,24 +6,20 @@ enum NativeCLIInstall {
         let operationID = operation == .install ? UUID().uuidString : nil
         var appInstanceID: String?, libraryPath = rootURL.path
         do {
-            let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-            libraryPath = library.identity.canonicalPath
-            let saved = NativeCLIStatusConfiguration.read(library: library, id: id)
+            let target = try NativeCLITarget(rootURL: rootURL, id: id)
+            libraryPath = target.library.identity.canonicalPath
             // A mistyped ID: the app would only say it isn't installing that VM.
-            if saved.state == .missing {
+            if target.saved.state == .missing {
                 return .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath, appInstanceID: nil,
                     requestedOperationID: operationID, disposition: nil, observation: nil,
                     unavailableReason: NativeLibraryConfigLoader.unknownID(id), complete: false)
             }
-            let statusRequest = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-                requestID: UUID().uuidString, library: library.identity, vmID: id, savedConfiguration: saved)
-            let status = try NativeRuntimeClient.query(rootURL: rootURL, request: statusRequest)
+            let status = try target.status()
             appInstanceID = status.appInstanceID
             let request = NativeInstallControlRequest(schema: NativeInstallControlCodec.requestSchema,
-                operation: operation, requestID: UUID().uuidString, library: library.identity, vmID: id,
+                operation: operation, requestID: UUID().uuidString, library: target.library.identity, vmID: id,
                 appInstanceID: status.appInstanceID, operationID: operationID)
-            let response = try NativeInstallControlClient.query(rootURL: rootURL, request: request)
-            try library.validateCurrentIdentity()
+            let response = try NativeRuntimeClient.query(rootURL: rootURL, request: request)
             let complete = response.refusal == nil && (operation != .install
                 || ![.failed, .cancelled].contains(response.observation?.phase))
             return .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath,
@@ -33,8 +29,7 @@ enum NativeCLIInstall {
         } catch {
             return .init(command: operation.rawValue, vmID: id, libraryPath: libraryPath,
                 appInstanceID: appInstanceID, requestedOperationID: operationID, disposition: nil,
-                observation: nil, unavailableReason: (error as? NativeInstallControlRefusal)?.rawValue
-                    ?? (error as? NativeRuntimeError)?.rawValue ?? "transportFailure", complete: false)
+                observation: nil, unavailableReason: NativeCLITarget.reason(error), complete: false)
         }
     }
 }

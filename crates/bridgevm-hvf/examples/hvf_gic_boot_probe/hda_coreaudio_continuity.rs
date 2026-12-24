@@ -61,51 +61,27 @@ pub(super) enum CallbackFill {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-struct Counts {
-    callbacks: u64,
-    underrun_callbacks: u64,
-    underrun_frames: u64,
-    contention_callbacks: u64,
-}
+/// Callbacks, underrun callbacks, underrun frames and contention callbacks.
+type Counts = [u64; 4];
 
-/// Callback and silence tallies. `pending` holds silence no later PCM has yet
-/// proven to be a gap; `committed` is what the record reports.
+/// `pending` holds silence no later PCM has yet proven to be a gap;
+/// `committed` is what the record reports.
 #[derive(Default)]
-struct Tally {
-    callbacks: AtomicU64,
-    underrun_callbacks: AtomicU64,
-    underrun_frames: AtomicU64,
-    contention_callbacks: AtomicU64,
-}
+struct Tally([AtomicU64; 4]);
 
 impl Tally {
     fn add(&self, counts: Counts) {
-        self.callbacks.fetch_add(counts.callbacks, Relaxed);
-        self.underrun_callbacks
-            .fetch_add(counts.underrun_callbacks, Relaxed);
-        self.underrun_frames
-            .fetch_add(counts.underrun_frames, Relaxed);
-        self.contention_callbacks
-            .fetch_add(counts.contention_callbacks, Relaxed);
+        for (counter, count) in self.0.iter().zip(counts) {
+            counter.fetch_add(count, Relaxed);
+        }
     }
 
     fn take(&self) -> Counts {
-        Counts {
-            callbacks: self.callbacks.swap(0, Relaxed),
-            underrun_callbacks: self.underrun_callbacks.swap(0, Relaxed),
-            underrun_frames: self.underrun_frames.swap(0, Relaxed),
-            contention_callbacks: self.contention_callbacks.swap(0, Relaxed),
-        }
+        self.0.each_ref().map(|counter| counter.swap(0, Relaxed))
     }
 
     fn load(&self) -> Counts {
-        Counts {
-            callbacks: self.callbacks.load(Relaxed),
-            underrun_callbacks: self.underrun_callbacks.load(Relaxed),
-            underrun_frames: self.underrun_frames.load(Relaxed),
-            contention_callbacks: self.contention_callbacks.load(Relaxed),
-        }
+        self.0.each_ref().map(|counter| counter.load(Relaxed))
     }
 }
 
@@ -185,16 +161,10 @@ impl ContinuityCounters {
         if pcm_bytes > 0 {
             // Guest PCM follows the pending silence, so that silence was a gap.
             self.commit_pending();
-            self.committed.add(Counts {
-                callbacks: 1,
-                ..Counts::default()
-            });
+            self.committed.add([1, 0, 0, 0]);
             self.in_span.store(true, Relaxed);
         } else if self.in_span.load(Relaxed) {
-            self.pending.add(Counts {
-                callbacks: 1,
-                ..Counts::default()
-            });
+            self.pending.add([1, 0, 0, 0]);
         } else {
             return;
         }
@@ -209,12 +179,8 @@ impl ContinuityCounters {
         if silent_frames == 0 {
             return;
         }
-        self.pending.add(Counts {
-            callbacks: 0,
-            underrun_callbacks: 1,
-            underrun_frames: silent_frames,
-            contention_callbacks: u64::from(contended),
-        });
+        self.pending
+            .add([0, 1, silent_frames, u64::from(contended)]);
     }
 
     fn end_span(&self) {
@@ -224,20 +190,22 @@ impl ContinuityCounters {
 
     fn commit_pending(&self) {
         let gap = self.pending.take();
-        if gap.underrun_frames > 0 {
+        let [_, _, silent_frames, _] = gap;
+        if silent_frames > 0 {
             self.gaps.fetch_add(1, Relaxed);
-            self.max_gap_frames.fetch_max(gap.underrun_frames, Relaxed);
+            self.max_gap_frames.fetch_max(silent_frames, Relaxed);
         }
         self.committed.add(gap);
     }
 
     pub(super) fn snapshot(&self) -> ContinuitySnapshot {
-        let counted = self.committed.load();
+        let [active_callbacks, underrun_callbacks, underrun_frames, contention_callbacks] =
+            self.committed.load();
         ContinuitySnapshot {
-            active_callbacks: counted.callbacks,
-            underrun_callbacks: counted.underrun_callbacks,
-            underrun_frames: counted.underrun_frames,
-            contention_callbacks: counted.contention_callbacks,
+            active_callbacks,
+            underrun_callbacks,
+            underrun_frames,
+            contention_callbacks,
             gaps: self.gaps.load(Relaxed),
             max_gap_frames: self.max_gap_frames.load(Relaxed),
             stream_stops: self.stream_stops.load(Relaxed),

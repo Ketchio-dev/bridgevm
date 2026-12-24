@@ -56,7 +56,7 @@ extension NativeCLI {
 
     set-resolution ID --resolution MODE
       Save the startup resolution for a shut-down Windows VM. Keep BridgeVM open.
-      MODE: \(NativeRuntimeSettingsRequest.resolutionChoices.joined(separator: "|"))
+      MODE: \(NativeRuntimeSetting.resolutionChoices.joined(separator: "|"))
       auto clears the override without resetting firmware. The Windows display
       driver can resize the desktop to fit the window after startup.
       JSON schema: bridgevm.app-set-resolution.v1. Exit 0 confirms the saved

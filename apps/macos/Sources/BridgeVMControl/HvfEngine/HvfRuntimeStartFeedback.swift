@@ -69,8 +69,6 @@ extension HvfRuntimeStartOutcome {
                 return "BridgeVM couldn’t prepare the VM files, so check access to the VM folder and the available disk space."
             case .helper:
                 return "Reinstall BridgeVM to restore a missing or damaged app component."
-            case .keyDelivery:
-                return "BridgeVM couldn’t pass this VM’s security data to the VM, so reinstall BridgeVM and try again."
             case let .readiness(codes):
                 // Prefer the first user-adjustable blocker, preserving readiness order.
                 for code in codes {
@@ -99,7 +97,7 @@ extension HvfRuntimeStartOutcome {
                     }
                 }
                 switch codes.first {
-                case "boot-wrapper-missing", "signed-runner-missing", "swtpm-missing", "swtpm-signature":
+                case "signed-runner-missing", "swtpm-missing", "swtpm-signature":
                     return "Reinstall BridgeVM to restore a missing or damaged app component."
                 case "watchdog-range", "evidence-not-directory", "control-path-collision", "vtpm-path-collision", "vtpm-key-id", "vtpm-state-not-directory":
                     return "BridgeVM couldn’t start Windows with these settings, so check the VM settings or restore them from a backup."

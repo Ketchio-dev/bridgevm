@@ -196,9 +196,7 @@ struct HvfVMSettingsSheet: View {
                     hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
                 if let message = draft.shareMessage { validationMessage(message) }
                 HvfClipboardSyncToggle(session: session, isOn: binding(\.clipboardSync))
-                HvfGuestPrintToggle(session: session)
-                HvfGuestLinksToggle(session: session)
-                HvfGuestFilesToggle(session: session)
+                HvfGuestSharingToggles(session: session)
             }
             .id(Destination.sharing)
             Section("Network") {

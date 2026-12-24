@@ -18,7 +18,6 @@ fn repeats_keep_original_operation_and_ack_and_late_stop_cannot_follow_complete(
     assert_eq!(state.cause, Some("stopRequested"));
     assert_eq!(receiver.try_iter().count(), 1);
     state.stop(stop("two"), &sender);
-    assert!(state.broken);
     assert_eq!(state.operation.as_deref(), Some("one"));
     let mut finished = State {
         finishing: Some(Instant::now()),

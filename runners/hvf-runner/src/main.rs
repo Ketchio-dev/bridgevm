@@ -1,15 +1,9 @@
-use anyhow::Result;
 mod args;
 mod launch_spec;
-mod profile_policy;
-#[cfg(debug_assertions)]
-mod resolve_launch_path;
+#[cfg(all(bridgevm_non_debug_profile, debug_assertions))]
+compile_error!("hvf-runner non-debug Cargo profile cannot enable debug assertions");
 pub(crate) use args::*;
-#[cfg(debug_assertions)]
-pub(crate) use resolve_launch_path::*;
-#[cfg(test)]
-mod tests;
 
-fn main() -> Result<()> {
+fn main() -> anyhow::Result<()> {
     run()
 }

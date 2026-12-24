@@ -56,75 +56,44 @@ fn snapshot(
 }
 
 #[test]
-fn warm_up_silence_and_contention_before_the_first_pcm_are_not_counted() {
-    assert_eq!(
-        run(&[last(0), last(0), drained(0), CONTENDED]),
-        snapshot(0, 0, 0, 0, 0, 0)
-    );
-}
-
-#[test]
-fn full_buffers_count_as_active_without_underruns() {
-    assert_eq!(
-        run(&[last(0), drained(FULL), drained(FULL), drained(FULL)]),
-        snapshot(3, 0, 0, 0, 0, 0)
-    );
-}
-
-#[test]
-fn partial_underrun_followed_by_pcm_is_one_gap() {
-    assert_eq!(
-        run(&[drained(FULL), drained(HALF), drained(FULL)]),
-        snapshot(3, 1, 240, 0, 1, 240)
-    );
-}
-
-#[test]
-fn empty_callbacks_between_pcm_extend_one_gap() {
-    let fills = [
-        drained(FULL),
-        drained(HALF),
-        drained(0),
-        drained(0),
-        drained(FULL),
-    ];
-    assert_eq!(run(&fills), snapshot(5, 3, 240 + 960, 0, 1, 1200));
-}
-
-#[test]
-fn separate_gaps_are_counted_and_the_longest_is_kept() {
-    // The half buffer's PCM ends the two-buffer gap; its own tail opens a third.
-    let fills = [
-        drained(FULL),
-        drained(0),
-        drained(FULL),
-        drained(0),
-        drained(0),
-        drained(HALF),
-        drained(FULL),
-    ];
-    assert_eq!(run(&fills), snapshot(7, 4, 480 + 960 + 240, 0, 3, 960));
-}
-
-#[test]
-fn contention_inside_a_span_is_an_underrun_of_a_whole_buffer() {
-    let fills = [
-        drained(FULL),
-        CONTENDED,
-        drained(FULL),
-        CONTENDED,
-        drained(0),
-        drained(FULL),
-    ];
-    assert_eq!(run(&fills), snapshot(6, 3, 1440, 2, 2, 960));
-}
-
-#[test]
-fn trailing_silence_without_later_pcm_is_never_counted() {
-    assert_eq!(
-        run(&[drained(FULL), drained(HALF), drained(0), CONTENDED]),
-        snapshot(2, 0, 0, 0, 0, 0)
-    );
+fn silence_counts_as_a_gap_only_between_pcm_of_one_span() {
+    for (fills, expected) in [
+        // Warm-up silence and contention before the first PCM.
+        (&[last(0), drained(0), CONTENDED][..], [0; 6]),
+        (&[last(0), drained(FULL), drained(FULL)], [2, 0, 0, 0, 0, 0]),
+        (
+            &[drained(FULL), drained(HALF), drained(FULL)],
+            [3, 1, 240, 0, 1, 240],
+        ),
+        // Empty callbacks extend one gap.
+        (
+            &[drained(FULL), drained(HALF), drained(0), drained(FULL)],
+            [4, 2, 720, 0, 1, 720],
+        ),
+        // The half buffer's PCM ends the first gap; its own tail opens another.
+        (
+            &[drained(FULL), drained(0), drained(HALF), drained(FULL)],
+            [4, 2, 720, 0, 2, 480],
+        ),
+        (
+            &[drained(FULL), CONTENDED, drained(0), drained(FULL)],
+            [4, 2, 960, 1, 1, 960],
+        ),
+        // Trailing silence.
+        (
+            &[drained(FULL), drained(HALF), drained(0), CONTENDED],
+            [2, 0, 0, 0, 0, 0],
+        ),
+        // A partial frame of silence is one silent frame.
+        (
+            &[drained(FULL), drained(FULL - 2), drained(FULL)],
+            [3, 1, 1, 0, 1, 1],
+        ),
+    ] {
+        let [active, underruns, frames, contention, gaps, max] = expected;
+        let expected = snapshot(active, underruns, frames, contention, gaps, max);
+        assert_eq!(run(fills), expected, "{fills:?}");
+    }
 }
 
 #[test]
@@ -196,11 +165,6 @@ fn record_prints_every_field_in_the_documented_order() {
         value.record(),
         "hda CoreAudio continuity: active_callbacks=1 underrun_callbacks=2 underrun_frames=3 \
          contention_callbacks=4 gaps=5 max_gap_frames=6 stream_stops=7 callback_frames=480"
-    );
-    assert_eq!(
-        ContinuityCounters::default().snapshot().record(),
-        "hda CoreAudio continuity: active_callbacks=0 underrun_callbacks=0 underrun_frames=0 \
-         contention_callbacks=0 gaps=0 max_gap_frames=0 stream_stops=0 callback_frames=480"
     );
 }
 

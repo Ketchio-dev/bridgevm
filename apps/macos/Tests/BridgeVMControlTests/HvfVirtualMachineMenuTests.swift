@@ -69,7 +69,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         XCTAssertFalse(state.sendsKeys || state.listsWindows, "a paused guest takes no input")
         session.pause = .running
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         state = HvfVirtualMachineMenuState(session: session)
         XCTAssertFalse(state.stops, "the stop is under way")
     }
@@ -120,7 +120,7 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         let none = await roles()
         XCTAssertEqual(none, [], "no stop yet")
 
-        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested(deadline: nil))
+        XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         let waiting = await roles()
         XCTAssertEqual(waiting, [.destructive], "Force Stop while Windows closes its apps")
 

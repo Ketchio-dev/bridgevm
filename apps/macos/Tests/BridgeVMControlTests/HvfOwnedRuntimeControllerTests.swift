@@ -53,6 +53,15 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
                 + "\"kind\":\"\(kind)\",\"runnerPID\":\(process.processIdentifier),\"addedLater\":{\"x\":[1,2]},"
                 + "\"runToken\":\"\(controller.identity.token.uuidString.lowercased())\",\"schemaVersion\":1,\(body)}").utf8))
         }
+        /// Makes this run the session's own, as a finished start does.
+        func bind(_ session: HvfEngineSession) {
+            session.process = process; session.ownedController = controller
+            session.ownedProcessIdentity = controller.identity
+            controller.onChange = { [weak session, token = controller.identity.token] in
+                session?.ownedRuntimeChanged(token: token)
+            }
+            session.connectionState = .booting
+        }
         func exit() async throws {
             try gate.fileHandleForWriting.close()
             let deadline = ProcessInfo.processInfo.systemUptime + 2

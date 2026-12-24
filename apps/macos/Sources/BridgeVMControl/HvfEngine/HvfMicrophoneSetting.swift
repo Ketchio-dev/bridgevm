@@ -72,13 +72,7 @@ struct HvfMicrophoneToggle: View {
             .disabled(isDisabled)
             .help("Windows records from the Mac’s default input device when this is on. It is off by default. Changes take effect on the next VM start."
                 + (session.persistsLibraryPreferences ? " Changes made while the VM is stopped are saved for future starts." : ""))
-            .alert("Microphone", isPresented: Binding(
-                get: { message != nil }, set: { if !$0 { message = nil } }
-            )) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("Microphone", $message)
     }
 
     private func update(_ enabled: Bool) {
