@@ -519,11 +519,21 @@ def animation_bar(view, seq: int) -> tuple[int, int, int] | None:
 
 
 def animation_metrics(samples) -> dict:
-    """Time bar changes only within runs of consecutive, readable BVFB publications."""
+    """Time holds between observations, but completed changes between publication stamps."""
     skipped = unreadable = changes = longest = 0
-    previous = None
-    changed_at = 0
-    for seq_delta, published, bar in samples:
+    previous = held = None
+    changed_at = held_since = longest_hold = 0
+    for seq_delta, published, observed, bar in samples:
+        # A matching bar includes width and height. Stop at the last good read,
+        # never at a later change, a break in coverage or the end of the window.
+        if bar is not None and bar == held and seq_delta in (0, 2):
+            longest_hold = max(longest_hold, observed - held_since)
+        else:
+            held_since = observed
+        held = bar
+
+        if not seq_delta:  # rejected header (None) or repeat (0): no new publication
+            continue
         skipped += max(0, seq_delta // 2 - 1)
         if bar is None:
             unreadable += 1
@@ -539,6 +549,8 @@ def animation_metrics(samples) -> dict:
            "display-bar-changes": changes}
     if longest:
         out["display-bar-gap-ms-max"] = round(longest / 1e6, 1)
+    if longest_hold:
+        out["display-bar-hold-ms-max"] = round(longest_hold / 1e6, 1)
     return out
 
 
@@ -559,16 +571,18 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation:
             seq = struct.unpack_from("<Q", view, 24)[0]
             published = struct.unpack_from("<Q", view, 48)[0]
             # A publish between the reads can pair an old sequence with the next frame's time.
-            new_frame = seq % 2 == 0 and seq != last_seq and struct.unpack_from("<Q", view, 24)[0] == seq
+            stable = seq % 2 == 0 and struct.unpack_from("<Q", view, 24)[0] == seq
             now = time.clock_gettime_ns(time.CLOCK_UPTIME_RAW)
-            if new_frame:
-                if last_seq is not None:
-                    frames += 1
-                    stamps.append(published)
-                    ages.append((now - published) / 1e6)
-                    if animation:
-                        bars.append((seq - last_seq, published, animation_bar(view, seq)))
+            delta = seq - last_seq if stable and last_seq is not None else None
+            if stable:
                 last_seq = seq
+            if delta:
+                frames += 1
+                stamps.append(published)
+                ages.append((now - published) / 1e6)
+            if animation and frames:  # exclude the possibly old baseline and all its repeats
+                bar = animation_bar(view, seq) if stable else None
+                bars.append((delta, published, now, bar))
             os.pwrite(fd, struct.pack("<Q", now), 32)
             tick += 1 / hz
             time.sleep(max(0.0, tick - time.perf_counter()))

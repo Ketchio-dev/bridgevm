@@ -52,6 +52,16 @@ bridgevm-hvf` must stay green at every stage boundary.
   are live single runs on a shared host, never a criterion pass. The earlier
   boot-timer matrix and T15 A/A–A/B campaign scripts were removed; their
   results stay in the dated records.
+- With BridgeVM `--display`, `display-bar-gap-ms-max` uses publication times
+  for completed bar changes. `display-bar-hold-ms-max` instead measures the
+  longest span between host observations (`CLOCK_UPTIME_RAW`) of an unchanged
+  bar position (left edge of the white core) at a fixed frame size. It excludes
+  the initial publication and its repeats. Each successive read in a run must
+  see the same stable even sequence or the next one (+2);
+  skipped publications, odd or torn reads, resizes and unreadable bars break
+  the run. A trailing hold counts only through its last good read. Without two
+  matching reads at distinct times the field is absent. Both describe BVFB
+  samples, not onscreen presentation.
 - The installed-boot wrapper exposes the probe's boot timer as `--boot-timer`,
   `--boot-timer-ramfb-ms`, `--boot-timer-desktop-agent`, and the legacy
   `--boot-timer-desktop-checksum64`, so a single boot can be timed without
