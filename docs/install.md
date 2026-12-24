@@ -254,8 +254,11 @@ the VM window. They go to the desktop or home folder of the user signed in at th
 screen, or to `/var/tmp/bridgevm` if Linux doesn't allow that (its SELinux rules may
 not), where other users of that Linux can read them. Nothing there is replaced.
 
-Linux has no Guest Tools, so there is no clipboard sharing, shared folder, disc
-image or microphone, and there is no TPM. Text is typed
+**Use microphone** in the VM's settings, off by default, lets Linux record from your
+Mac's default input from the next start.
+
+Linux has no Guest Tools, so there is no clipboard sharing, shared folder or disc
+image, and there is no TPM. Text is typed
 as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images

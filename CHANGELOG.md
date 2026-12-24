@@ -138,6 +138,8 @@ All notable changes to BridgeVM are documented in this file.
 - UDP packets larger than about 1,470 bytes sent by the VM now leave the Mac.
   They were dropped, which could keep a VPN that signs in with a certificate
   from connecting.
+- Linux VMs can use the Mac's microphone: **Use microphone** in the VM's settings, off
+  by default, as in Windows VMs. Not yet release-verified.
 - A Mac microphone that fails to open, for example while AirPods are still
   connecting, is tried again every two seconds while Windows records. Windows
   recorded silence for the rest of the call before. Not yet release-verified.

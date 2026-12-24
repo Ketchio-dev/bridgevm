@@ -46,6 +46,23 @@ final class HvfMicrophoneTests: XCTestCase {
         XCTAssertTrue(allowed.requests.isEmpty && refused.requests.isEmpty, "a decided permission is never asked again")
     }
 
+    /// The same setting and permission as Windows.
+    func testALinuxVMGetsTheMicrophoneOnlyWithTheSettingAndPermission() throws {
+        let fixture = try HvfRuntimeSessionStoreFixture(); defer { fixture.clean() }
+        var saved = fixture.config()
+        saved.bootMode = HvfLinuxGuest.bootMode
+        func gets(_ status: HvfMicrophoneStatus) throws -> Bool {
+            let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: fixture.root))
+            XCTAssertTrue(launch.linuxGuest)
+            return ownedArguments(launch, FakeMicrophonePermission(status)).contains("--helper-hda-microphone")
+        }
+        XCTAssertFalse(try gets(.authorized), "off by default")
+        saved.microphoneEnabled = true
+        XCTAssertTrue(try gets(.authorized))
+        XCTAssertFalse(try gets(.denied))
+        XCTAssertFalse(HvfLinuxGuest.text(HvfMicrophoneNotice.denied, linux: true).contains("Windows"))
+    }
+
     /// macOS asks only after the user turns the setting on; a refusal shows the notice
     /// and the setting stays on, so a later permission in System Settings takes effect.
     func testMacOSAsksOnlyAfterTheUserTurnsItOnAndARefusalShowsTheNotice() throws {
