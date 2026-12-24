@@ -31,6 +31,7 @@ STATUS = "bridgevm_linux_status"
 SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
 KEY = "bridgevm_linux_key"
+CLICK = "bridgevm_linux_click"
 TAPS = ("enter", "esc", "space", "tab", "left", "right", "up", "down")
 
 
@@ -55,6 +56,12 @@ def tools(allow):
                                    "--allow-input on the launcher too. Can confirm dialogs. Check the target and "
                                    "result; queued does not mean delivered. Never replay an uncertain tap.",
                               {"sessionId": session, "key": {"type": "string", "enum": list(TAPS)}}, ["sessionId", "key"])
+    if "screen" in allow and "click" in allow:
+        pixel = dict(type="integer", minimum=0, maximum=16383)
+        available[CLICK] = tool(CLICK, "Queue one left click in the latest screenshot's unscaled pixels from its "
+                                "top left. Use sessionId and frameId from that image. Requires --allow-click on the "
+                                "launcher. Can confirm dialogs. Not proof of delivery. Never replay a lost click.",
+                                dict(sessionId=session, frameId=session, x=pixel, y=pixel), ["sessionId", "frameId", "x", "y"])
     if "power" in allow:
         available[POWER] = tool(POWER, "Queue one ACPI power button press using sessionId from bridgevm_linux_status. "
                                       "Linux may prompt, suspend, shut down or ignore it. This does not wait for shutdown. "
@@ -77,6 +84,10 @@ def request(name, args):
     if (name == KEY and args.keys() == {"sessionId", "key"} and valid_session(args["sessionId"])
             and args["key"] in TAPS):
         return {"command": "key", "sessionId": args["sessionId"], "key": args["key"]}
+    if (name == CLICK and args.keys() == {"sessionId", "frameId", "x", "y"}
+            and valid_session(args["sessionId"]) and valid_session(args["frameId"])
+            and all(type(args[k]) is int and 0 <= args[k] < 16384 for k in ("x", "y"))):
+        return {"command": "click", **args}
     if name == POWER and args.keys() == {"sessionId"} and valid_session(args["sessionId"]):
         return {"command": "request-power-button", "sessionId": args["sessionId"]}
     raise ValueError
@@ -174,7 +185,12 @@ def screenshot(reply, crop):
             and w * h <= MAX_PIXELS and 0 < seq < 2**64 and not seq % 2 and [x, y, w, h] == (crop or [0, 0, sw, sh])):
         raise ValueError
     check_png(reply["pngBase64"], w, h)
-    return result(dict(ok=True, sessionId=reply["sessionId"], metadata=meta), reply["pngBase64"])
+    data = dict(ok=True, sessionId=reply["sessionId"], metadata=meta)
+    if "frameId" in reply:
+        if not valid_session(reply["frameId"]):
+            raise ValueError
+        data["frameId"] = reply["frameId"]
+    return result(data, reply["pngBase64"])
 
 
 def result(data, png=None):
@@ -190,9 +206,9 @@ def response(name, sent, reply):
     if reply.get("ok") is False and reply.keys() == {"ok", "error", "sessionId"}:
         error = reply["error"]
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
-                         "already-requested", "stale-session", "control-unavailable", "unconfirmed"):
+                         "already-requested", "stale-session", "stale-frame", "control-unavailable", "unconfirmed"):
             raise ValueError
-        if name == KEY:
+        if name in (KEY, CLICK):
             return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
         return result(dict(reply, requested=None) if name == POWER else reply)
@@ -200,9 +216,9 @@ def response(name, sent, reply):
         raise ValueError
     if name == STATUS and reply.keys() == {"ok", "running", "sessionId"} and type(reply["running"]) is bool:
         return result(reply)
-    if name == SCREEN and reply.keys() == {"ok", "metadata", "pngBase64", "sessionId"}:
+    if name == SCREEN and reply.keys() - {"frameId"} == {"ok", "metadata", "pngBase64", "sessionId"}:
         return screenshot(reply, sent.get("crop"))
-    if (name == KEY and reply.keys() == {"ok", "queued", "sessionId"}
+    if (name in (KEY, CLICK) and reply.keys() == {"ok", "queued", "sessionId"}
             and reply["sessionId"] == sent["sessionId"] and reply["queued"] is True):
         return result(reply)
     if (name == POWER and reply.keys() == {"ok", "requested", "sessionId"}
@@ -238,12 +254,14 @@ async def serve(path, pinned, available):
                     sending = True
                     await loop.sock_sendall(peer, wire)
                     reply = await read_reply(loop, peer)
+            if name == SCREEN and CLICK not in available and isinstance(reply, dict):
+                reply.pop("frameId", None)
             return response(name, message, reply)
         except (OSError, ValueError, RecursionError, struct.error, zlib.error):
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
-            if name == KEY:
-                return result(dict(ok=False, queued=None, error="Key tap unconfirmed. Do not repeat it."))
+            if name in (KEY, CLICK):
+                return result(dict(ok=False, queued=None, error="Input unconfirmed. Do not repeat it."))
             if name == POWER:
                 return result(dict(ok=False, requested=None, error="Power button press unconfirmed. Do not repeat it."))
             return result(dict(ok=False, error="No valid reply. Check the launcher; shutdown is not confirmed."))
@@ -259,7 +277,7 @@ async def serve(path, pinned, available):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--socket", required=True, help="Absolute path to the launcher's existing private control.sock")
-    parser.add_argument("--allow", choices=("screen", "power", "input"), action="append", default=[])
+    parser.add_argument("--allow", choices=("screen", "power", "input", "click"), action="append", default=[])
     args = parser.parse_args()
     try:
         pinned = identity(args.socket)

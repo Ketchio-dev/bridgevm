@@ -6,9 +6,11 @@ import os
 import secrets
 import socket
 import stat
+import struct
 import time
 
-from desktop_stdio import Console, MAX_LINE, unique_object
+from desktop_stdio import Console, MAX_LINE, check_file, unique_object
+from vmctl_frame import dimensions
 
 
 def same_user(connection):
@@ -40,9 +42,11 @@ def read_request(connection):
 
 
 class SocketConsole(Console):
-    def __init__(self, files, display, control, *, allow_input=False):
+    def __init__(self, files, display, control, *, allow_input=False, allow_click=False):
         super().__init__(files, display, control, allow_input=allow_input)
         self.session = secrets.token_hex(16)
+        self.allow_click = allow_click
+        self.frame = None
         path = display.parent / "control.sock"
         directory = path.parent.lstat()
         if (not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid()
@@ -70,12 +74,44 @@ class SocketConsole(Console):
     def exchange(self, child, request):
         if not isinstance(request, dict):
             return {"ok": False, "error": "invalid-request"}
-        if request.get("command") in ("request-power-button", "key"):
+        command = request.get("command")
+        if command in ("request-power-button", "key", "click"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
-        elif request.get("command") not in ("status", "screenshot"):
+            if command == "click" and self.allow_click:
+                return self.click(child, request)
+        elif command not in ("status", "screenshot"):
             return {"ok": False, "error": "invalid-request"}
-        return self.answer(child, request)
+        if command != "status":
+            self.frame = None
+        reply = self.answer(child, request)
+        if self.allow_click and command == "screenshot" and reply["ok"]:
+            reply["frameId"] = secrets.token_hex(16)
+            self.frame = reply["frameId"], reply["metadata"]
+        return reply
+
+    def click(self, child, request):
+        # Serialized across all clients by serve(). Never reuse a frame after a write attempt.
+        if not self.frame or self.frame[0] != request.get("frameId"):
+            return {"ok": False, "error": "stale-frame"}
+        meta = self.frame[1]
+        self.frame = None
+        x, y = request.get("x"), request.get("y")
+        if (request.keys() != {"command", "frameId", "x", "y"} or type(x) is not int or type(y) is not int
+                or not 0 <= x < meta["width"] or not 0 <= y < meta["height"]):
+            return {"ok": False, "error": "invalid-request"}
+        w, h = meta["sourceWidth"], meta["sourceHeight"]
+        try:
+            check_file(self.display)
+            if (dimensions(self.display, timeout=0.2) != (w, h) or
+                    os.pread(self.display.fileno(), 8, 24) != struct.pack("<Q", meta["sequence"])):
+                return {"ok": False, "error": "stale-frame"}
+        except (ValueError, OSError):
+            return {"ok": False, "error": "frame-unavailable"}
+        # Pixel centers on the probe's one absolute 15-bit tablet.
+        px = (2 * (x + meta["cropX"]) + 1) * 16384 // w
+        py = (2 * (y + meta["cropY"]) + 1) * 16384 // h
+        return self._queue(child, f"POINTER click:{px}x{py}\n".encode("ascii"))
 
     def serve(self, child):
         with self.listener:
