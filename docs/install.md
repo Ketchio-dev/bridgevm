@@ -156,9 +156,9 @@ images, discarding changes, Parallels import, dragging files out of Windows and
 
 BridgeVM copies the selected ISO into the VM bundle. When the ISO is
 on another drive, that copy needs the ISO’s size plus 1 GiB free on the VM’s
-drive. If the installer reports a missing or changed ISO, click the ISO filename in the VM detail view
-to open its location in Finder. Restore the ISO used to create that VM as
-`disks/installer.iso` in its bundle, then click **Try Again**. BridgeVM checks the
+drive. If the installer reports a missing or changed ISO, choose **New VM…** there, or click the ISO
+filename in the VM detail view to open its location in Finder, restore the ISO used to create that VM as
+`disks/installer.iso` in its bundle, and click **Try Again**. BridgeVM checks the
 restored file against its original SHA-256 before preparing Windows.
 
 ### Import an installed Windows disk

@@ -67,7 +67,7 @@ enum A9ImportEndState {
         ("The VM was saved, but it did not appear in the library.", "saved-not-listed"),
         ("The saved VM could not be opened.", "recovery-failed"),
         ("An import is already in progress.", "already-running"), ("The import did not start.", "not-started"),
-        ("Could not import the Windows files.", "bundle-failed"), ("Shut down the VM that uses this disk", "disk-in-use"),
+        ("BridgeVM couldn’t copy the disk.", "bundle-failed"), ("Could not import the Windows files.", "bundle-failed"), ("Shut down the VM that uses this disk", "disk-in-use"),
         ("VM 번들을 만들지 못했습니다:", "bundle-failed"), ("VM 등록 정보를 저장하지 못했습니다:", "registration-not-saved"),
         ("VM 파일과 등록 정보는 보존했지만", "published-unsynced"), ("VM은 저장했지만 라이브러리에서 찾지 못했습니다", "saved-not-listed"),
         ("저장된 VM을 아직 불러올 수 없습니다", "recovery-failed"), ("VM 가져오기가 이미 진행 중입니다", "already-running"),

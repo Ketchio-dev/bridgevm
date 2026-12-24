@@ -60,6 +60,30 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
         XCTAssertNil(build.replacement, "Running out of space during a driver copy must still allow retry")
     }
 
+    /// Found by matching English text before, so a Mac in another language got the general sentence.
+    func testAFullDiskWhilePreparingIsKnownByItsCode() async throws {
+        let f = try Fixture(diskGiB: 1)
+        defer { f.remove() }
+        let full = NSError(domain: NSCocoaErrorDomain, code: 512, userInfo: [
+            NSLocalizedDescriptionKey: "디스크 공간이 부족합니다.", NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))])
+        let result = try await runFreshAttempt(f.plan, FailingInstaller(), prepare: { _ in throw full })
+        XCTAssertEqual(result.stage, .failed(HvfWindowsInstallSession.diskFullMessage))
+    }
+
+    /// Only Try Again was offered for files sealed into the VM that are gone or changed, and it failed the same way.
+    func testLostSetupInputsOfferANewVM() async throws {
+        let f = try Fixture(diskGiB: 1)
+        defer { f.remove() }
+        for (failure, replacement, useless) in [
+            (HvfWindowsInstallPlan.isoUnreadable + " hint", HvfWindowsInstallSession.Replacement.installer, false),
+            (HvfWindowsInstallPlan.setupFilesChanged, .drivers, true)] {
+            let result = try await runFreshAttempt(f.plan, FailingInstaller(), invalid: failure)
+            XCTAssertEqual(result.stage, .failed(failure))
+            XCTAssertEqual(result.replacement, replacement)
+            XCTAssertEqual(HvfWindowsInstallSession.retryIsUseless(failure), useless)
+        }
+    }
+
     func testBundleOrMetadataOthersCanWriteIsRefusedWithThePermissionCause() async throws {
         for relative in ["", "metadata"] {
             let f = try Fixture(diskGiB: 1)
@@ -103,12 +127,13 @@ final class HvfWindowsInstallStagingFailureTests: XCTestCase {
 
     private func runFreshAttempt(
         _ plan: HvfWindowsInstallPlan, _ installer: FailingInstaller, sourceVerified: Bool = true,
+        invalid: String? = nil, prepare: ((HvfWindowsInstallPlan) async throws -> Void)? = nil,
         configure: (HvfWindowsInstallSession) -> (() -> Void) = { _ in {} }
     ) async throws -> (stage: HvfWindowsInstallStage, log: [String], replacement: HvfWindowsInstallSession.Replacement?) {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
-        let session = HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
-            execution: HvfWindowsInstallExecution(process: installer, verifySource: { _ in sourceVerified }))
+        let session = HvfWindowsInstallSession(plan: plan, validate: { _ in invalid }, schedule: queue.enqueue,
+            execution: HvfWindowsInstallExecution(process: installer, verifySource: { _ in sourceVerified }, prepareMedia: prepare))
         let whileRunning = configure(session)
         let acknowledgment = try XCTUnwrap(session.start())
         whileRunning()
