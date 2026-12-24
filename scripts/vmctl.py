@@ -117,16 +117,28 @@ def wait_guest(options):
 
 
 class Guest:
+    deadline = None
+
     def __init__(self, options):
         self.options = options
+        if getattr(options, "window", None) is not None or getattr(options, "expect_window", None) is not None:
+            self.deadline = time.monotonic() + options.timeout
         self.identity = self.current()
-        inventory = native(options, "inspect", options.vm, query=True)
+        inventory = native(options, "inspect", options.vm, query=True, timeout=self.remaining())
         records = inventory["records"]
         if len(records) != 1 or records[0]["backendKind"] != "hvf-engine":
             raise ControlError("Select one saved own-HVF VM ID from list.")
         self.bundle = Path(records[0]["bundlePath"])
         self.evidence = self.bundle / "logs/hvf"
         self.check()
+
+    def remaining(self):
+        if self.deadline is None:
+            return None
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise ControlError("Window check timed out. Check Windows before trying again.")
+        return left
 
     def run_reference(self, log, offset):
         # Bind the capture to this VM process and log without disclosing ownership tokens.
@@ -149,9 +161,10 @@ class Guest:
         log.seek(offset + lines.rfind(b"\n") + 1)  # Keep a split restart record visible through the reply.
 
     def current(self, *, after_reply=False):
-        identity, session = owned_session(self.options)
+        identity, session = owned_session(self.options, timeout=self.remaining())
         # A queued command could run much later on Resume. Keep accepting already completed replies.
-        if self.options.command != "screenshot" and not after_reply and not guest_ready(session):
+        host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
+        if not after_reply and not host_capture and not guest_ready(session):
             raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
         return identity
 
@@ -188,7 +201,7 @@ class Guest:
             if frame_size is not None:
                 # Check after the native status call: a resize can finish while it runs.
                 with regular(self.evidence / "display.fb", os.O_RDONLY) as source:
-                    if dimensions(source, min(self.options.timeout, 5)) != frame_size:
+                    if dimensions(source, min(self.remaining() or self.options.timeout, 5)) != frame_size:
                         raise ControlError("Framebuffer size changed. Take a new screenshot before sending input.")
             if expect_run is not None:
                 log.seek(0, os.SEEK_END)
@@ -205,6 +218,8 @@ class Guest:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
                 if command.startswith(("STARTAPP ", "TEXTINPUT ")):
                     self.check_continuation(log, log_path)
+                if self.deadline is not None:
+                    timeout = self.remaining()  # Never submit a click after the inventory used up the deadline.
                 written = os.write(ctl.fileno(), encoded)
                 self.command_written = written > 0
                 if written != len(encoded):
@@ -411,6 +426,20 @@ def input_command(verb, value):
     return verb + " " + str(uuid.uuid4()) + " " + base64.b64encode(value.encode()).decode()
 
 
+def window_bounds(guest, target):
+    """Observe a foreground app window, not a guarantee that nothing covers it."""
+    if not re.fullmatch(r"[1-9][0-9]{0,19}:[1-9][0-9]{0,9}", target):
+        raise ControlError("Use HWND:PID from windows --json.")
+    hwnd, pid = target.split(":")
+    foreground = [w for w in windows(guest, deadline=guest.deadline) if w["foreground"]]
+    if len(foreground) == 1:
+        w = foreground[0]
+        if (w["hwnd"] == hwnd and w["pid"] == int(pid) and not w["minimized"] and not w["popup"]
+                and not w["taskbar"] and w["x"] >= 0 and w["y"] >= 0):
+            return w["x"], w["y"], w["width"], w["height"]
+    raise ControlError("Check the foreground window, its process and its position in Windows.")
+
+
 def pixel_pointer(value, size):
     match = re.fullmatch(r"(move|click|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
     if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
@@ -586,6 +615,8 @@ def parser():
     pointer = guest_command("pointer")
     pointer.add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; default coordinates 0..32767")
     pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
+    pointer.add_argument("--expect-window", metavar="HWND:PID:X,Y,WIDTH,HEIGHT", action=SingleOption,
+                         help="Recheck the foreground window and bounds with --pixels and --expect-run")
     pointer.add_argument("--pixels", metavar="WIDTHxHEIGHT",
                          help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
                               "Checks size, not freshness. Use only with a single primary display.")
@@ -593,8 +624,11 @@ def parser():
     screenshot = guest_command("screenshot")
     screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
     screenshot.add_argument("--with-run-ref", action="store_true", help="Include an opaque runRef for pointer --expect-run")
-    screenshot.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT",
-                            help="Exact rectangle in framebuffer pixels from the top left (no clipping)")
+    region = screenshot.add_mutually_exclusive_group()
+    region.add_argument("--window", metavar="HWND:PID", action=SingleOption,
+                        help="Crop a foreground app on a single primary display (requires Guest Tools; includes overlays)")
+    region.add_argument("--crop", metavar="X,Y,WIDTH,HEIGHT",
+                        help="Exact rectangle in framebuffer pixels from the top left (no clipping)")
     return result
 
 
@@ -656,16 +690,29 @@ def main(argv=None):
             code, output = send_text(guest, stdin_text() if options.stdin else options.value, progress=progress)
             return report(options, code, output=output, **progress)
         if options.command == "screenshot":
-            if options.with_run_ref:
+            if options.with_run_ref or options.window is not None:
                 with regular(guest.evidence / "run.log", os.O_RDONLY) as log:
                     # Include an unfinished record: a READY/reset line can straddle capture.
                     end = log.seek(0, os.SEEK_END)
                     start = log.seek(max(0, end - 4096))
                     tail = log.read(end - start)
                     reference = guest.run_reference(log, start + tail.rfind(b"\n") + 1)
+            if options.window is not None:
+                crop = window_bounds(guest, options.window)
             with regular(guest.evidence / "display.fb", os.O_RDONLY) as source:
-                png, metadata = capture(source, min(options.timeout, 5), crop=crop)
+                timeout = guest.remaining() if options.window is not None else options.timeout
+                png, metadata = capture(source, min(timeout, 5), crop=crop)
+            if options.window is not None:
+                if window_bounds(guest, options.window) != crop:
+                    raise ControlError("The window moved or resized. Check Windows before capturing again.")
+                hwnd, pid = options.window.split(":")
+                metadata["window"] = {"hwnd": hwnd, "pid": int(pid)}
             guest.check()
+            if options.window is not None:
+                with regular(guest.evidence / "run.log", os.O_RDONLY) as log:
+                    log.seek(0, os.SEEK_END)
+                    guest.check_reference(log, reference)
+                guest.remaining()
             if options.with_run_ref:
                 metadata["runRef"] = reference
             with options.output.open("xb") as output:
@@ -688,6 +735,15 @@ def main(argv=None):
             value = options.value
             if options.command == "pointer" and options.pixels is not None:
                 value, frame_size = pixel_pointer(value, options.pixels)
+            if options.command == "pointer" and options.expect_window is not None:
+                if not frame_size or not options.expect_run:
+                    raise ControlError("Use --expect-window with --pixels and --expect-run.")
+                target, _, rect = options.expect_window.rpartition(":")
+                x, y, width, height = window_bounds(guest, target)
+                px, py = map(int, options.value.split(":")[1].split("x"))
+                if (rect != f"{x},{y},{width},{height}" or x + width > frame_size[0] or y + height > frame_size[1]
+                        or not (x <= px < x + width and y <= py < y + height)):
+                    raise ControlError("Check the window bounds and take a new screenshot before sending input.")
             command = input_command(verb, value)
         if options.command == "resize":
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))

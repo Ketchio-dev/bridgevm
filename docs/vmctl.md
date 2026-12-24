@@ -149,6 +149,28 @@ coordinates can be placeholders. An empty list is a complete reply, not a timeou
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
 
+On a **single primary display**, crop the desktop to a foreground app window.
+Replace the example handle and PID with values from the same row of `windows`:
+
+```sh
+python3 scripts/vmctl.py screenshot MY_VM /tmp/app.png --window 123:456 --with-run-ref --json
+```
+
+Use `--window HWND:PID` instead of `--crop`. This requires running Guest Tools.
+The window must be fully inside the frame, not minimized, a popup or the taskbar.
+The CLI checks foreground identity and bounds before and after capture. It returns
+`metadata.window` (`hwnd` and `pid`) alongside the usual crop metadata. This is a
+desktop crop, not a private window image: overlapping content may be visible.
+Checks are not atomic and cannot guarantee fresh pixels or detect every focus
+change. Multiple displays can give the wrong crop.
+
+To recheck a window before input, add `--expect-window HWND:PID:X,Y,WIDTH,HEIGHT`
+to `pointer` with both `--pixels` and `--expect-run` (below). Use the saved crop
+origin and size, the **source** frame dimensions and an absolute pixel inside
+the crop. A changed process, focus or bounds at the check stops the command.
+Each window operation shares one `--timeout` across its checks. If a click is
+unconfirmed, check Windows rather than resending it.
+
 ## Guest commands and input
 
 `python3 scripts/vmctl.py input-capabilities MY_VM --json` asks Guest Tools

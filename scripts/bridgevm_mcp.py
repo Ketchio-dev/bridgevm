@@ -104,6 +104,11 @@ def tools(options):
             fields["crop"] = {"type": "object", "description": "Exact guest pixels from the top left; no clipping.",
                               "properties": {"x": origin, "y": origin, "width": size, "height": size},
                               "required": ["x", "y", "width", "height"], "additionalProperties": False}
+            if "windows" in options.allow:
+                fields["window"] = {"type": "object", "description": "Instead of crop: foreground HWND and PID from bridgevm_windows. Single primary display only; includes overlays.",
+                                    "properties": {"hwnd": {"type": "string", "pattern": "^[1-9][0-9]{0,19}$"},
+                                                   "pid": {"type": "integer", "minimum": 1, "maximum": 4294967295}},
+                                    "required": ["hwnd", "pid"], "additionalProperties": False}
         readonly = command in READ or command in ("screenshot", "apps", "windows", "input-capabilities")
         name = "bridgevm_" + command.replace("-", "_")
         result[name] = types.Tool(name=name, description=description,
@@ -298,6 +303,10 @@ async def invoke(options, command, args, frames=None):
                     y += frame.get("cropY", 0)
                     w, h = frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"])
                     argv.extend(["--pixels", f"{w}x{h}", "--expect-run", frame["runRef"]])
+                    if "window" in frame:
+                        target = frame["window"]
+                        bounds = f"{frame['cropX']},{frame['cropY']},{frame['width']},{frame['height']}"
+                        argv.extend(["--expect-window", f"{target['hwnd']}:{target['pid']}:{bounds}"])
                 argv.append(f"{action}{x}x{y}")
             elif command == "resize":
                 argv.append(f"{args['width']}x{args['height']}")
@@ -306,6 +315,11 @@ async def invoke(options, command, args, frames=None):
                 argv.append(image)
                 if frames is not None:
                     argv.append("--with-run-ref")
+                if "window" in args:
+                    target = args["window"]
+                    if "crop" in args or type(target["pid"]) is not int:
+                        return failure("Use either crop or a window with an integer PID.")
+                    argv.extend(["--window", f"{target['hwnd']}:{target['pid']}"])
                 if "crop" in args:
                     crop = args["crop"]
                     if any(type(v) is not int for v in crop.values()):
@@ -327,6 +341,8 @@ async def invoke(options, command, args, frames=None):
                     if (meta["cropX"], meta["cropY"], meta["width"], meta["height"]) != (
                             crop["x"], crop["y"], crop["width"], crop["height"]):
                         return failure("Unexpected screenshot region. No image returned.")
+                if "window" in args and data["metadata"].get("window") != target:
+                    return failure("Unexpected screenshot window. No image returned.")
                 if image.stat().st_size > 8 * 1024 * 1024:
                     return failure("The PNG exceeds 8 MiB. Request a smaller crop or capture locally with vmctl.")
                 png = image.read_bytes()
@@ -393,7 +409,7 @@ async def serve(options):
             return failure("Shorten the PowerShell script to 2991 UTF-16 units or fewer.")
         if command == "scroll":
             command = "pointer"
-        if command in READ or command == "screenshot":
+        if command in READ or (command == "screenshot" and "window" not in args):
             return await dispatch(command, args)
         if command == "stop" and not stopping.locked():
             async with stopping:
