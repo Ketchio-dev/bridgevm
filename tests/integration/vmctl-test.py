@@ -3,6 +3,7 @@
 import io
 import base64
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import vmctl
-from vmctl_frame import capture
+from vmctl_frame import CropError, NoChange, capture
 
 
 def frame(sequence=2, width=2, stride=12):
@@ -50,6 +51,130 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(self.png_rows(png), bytes([0, 12, 11, 10, 16, 15, 14, 0, 22, 21, 20, 26, 25, 24]))
         self.assertEqual(result, dict(width=2, height=2, sequence=8, scope="last-published-2d-frame",
                                       sourceWidth=3, sourceHeight=3, cropX=1, cropY=1))
+        _, result = capture(io.BytesIO(header + pixels), crop=(1, 1, 2, 2), include_digest=True, digest_prefix=b"run")
+        rgb = bytes([12, 11, 10, 16, 15, 14, 22, 21, 20, 26, 25, 24])
+        self.assertEqual(result["rgbDigest"], hashlib.sha256(b"run" + rgb).hexdigest())
+
+    def test_digest_is_visible_rgb_and_first_sample_can_already_differ(self):
+        source = io.BytesIO(frame())
+        png, original = capture(source, include_digest=True)
+        self.assertEqual(original["rgbDigest"], hashlib.sha256(b"\xff\0\0\0\0\xff").hexdigest())
+        self.assertEqual(png, capture(source)[0])
+        source.getbuffer()[64] = 7
+        with patch("vmctl_frame.time.sleep", side_effect=AssertionError("missed first sample")):
+            png, changed = capture(source, after_digest=original["rgbDigest"], expected_size=(2, 1), include_digest=True)
+        self.assertEqual(self.png_rows(png), b"\0\xff\0\x07\0\0\xff")
+        self.assertEqual(changed["rgbDigest"], hashlib.sha256(self.png_rows(png)[1:]).hexdigest())
+
+    def test_wait_skips_repeated_sequence_and_ignores_x_padding_and_pixels_outside_crop(self):
+        class Source(io.BytesIO):
+            pixel_reads = 0
+
+            def read(self, count=-1):
+                if self.tell() >= 64:
+                    self.pixel_reads += 1
+                return super().read(count)
+
+        for crop in (None, (0, 0, 1, 1)):
+            source = Source(frame())
+            baseline = capture(io.BytesIO(frame()), crop=crop, include_digest=True, digest_prefix=b"run")[1]["rgbDigest"]
+            now = 0
+
+            def publish(delay):
+                nonlocal now
+                self.assertGreater(delay, 0)
+                self.assertLessEqual(delay, 0.025 - now)
+                if not now:
+                    data = source.getbuffer()
+                    data[67], data[72] = 99, 88  # X byte and stride padding
+                    if crop:
+                        data[68] = 77  # second pixel
+                    struct.pack_into("<Q", data, 24, 4)
+                now += delay
+
+            with self.subTest(crop=crop), patch("vmctl_frame.time.monotonic", side_effect=lambda: now), \
+                    patch("vmctl_frame.time.sleep", side_effect=publish), patch("vmctl_frame.zlib.compress") as compress:
+                with self.assertRaisesRegex(NoChange, "Timed out"):
+                    capture(source, 0.025, crop=crop, after_digest=baseline, expected_size=(2, 1), digest_prefix=b"run")
+                compress.assert_not_called()
+                self.assertEqual(source.pixel_reads, 2, "only one read per publication")
+
+    def test_wait_rechecks_full_size_even_when_the_crop_still_fits(self):
+        source = io.BytesIO(frame())
+        crop = (0, 0, 1, 1)
+        baseline = capture(source, crop=crop, include_digest=True)[1]["rgbDigest"]
+
+        def resize(_):
+            source.getbuffer()[:64] = frame(sequence=4, width=1)[:64]
+
+        with patch("vmctl_frame.time.sleep", side_effect=resize):
+            with self.assertRaisesRegex(CropError, "size changed") as error:
+                capture(source, crop=crop, after_digest=baseline, expected_size=(2, 1))
+            self.assertNotIsInstance(error.exception, NoChange)
+
+    def test_wait_checks_continuity_even_while_the_writer_is_busy(self):
+        baseline = capture(io.BytesIO(frame()), include_digest=True)[1]["rgbDigest"]
+        for sequence in (2, 3):  # repeated frame and writer holding the seqlock
+            now = 0
+
+            def sleep(delay):
+                nonlocal now
+                now += delay
+
+            check = Mock(side_effect=[None, RuntimeError("source changed")])
+            with self.subTest(sequence=sequence), patch("vmctl_frame.time.monotonic", side_effect=lambda: now), \
+                    patch("vmctl_frame.time.sleep", side_effect=sleep):
+                with self.assertRaisesRegex(RuntimeError, "source changed"):
+                    capture(io.BytesIO(frame(sequence)), 3, after_digest=baseline, check=check)
+                self.assertGreaterEqual(now, 1)
+                self.assertLess(now, 2.1)
+                check.assert_called_with()
+
+    def test_writer_busy_after_matching_sample_is_not_no_change(self):
+        source = io.BytesIO(frame())
+        ref = capture(source, include_digest=True)[1]["rgbDigest"]
+        now = 0
+
+        def writing(delay):
+            nonlocal now
+            now += delay
+            struct.pack_into("<Q", source.getbuffer(), 24, 3)
+
+        with patch("vmctl_frame.time.monotonic", side_effect=lambda: now), patch("vmctl_frame.time.sleep", side_effect=writing):
+            with self.assertRaises(CropError) as error:
+                capture(source, 0.02, after_digest=ref)
+            self.assertNotIsInstance(error.exception, NoChange)
+
+    def test_wait_without_a_stable_sample_is_not_no_change(self):
+        with patch("vmctl_frame.time.monotonic", side_effect=[0, 0, 1, 1, 1]):
+            with self.assertRaises(CropError) as error:
+                capture(io.BytesIO(frame(3)), 1, after_digest="0" * 64)
+        self.assertNotIsInstance(error.exception, NoChange)
+
+    def test_wait_ignores_a_torn_change_then_returns_the_settled_crop(self):
+        class Source(io.BytesIO):
+            def read(self, count=-1):
+                data = super().read(count)
+                if self.tell() == 68 and data[0] == 1:
+                    self.getbuffer()[64] = 2
+                    struct.pack_into("<Q", self.getbuffer(), 24, 5)
+                return data
+
+        source = Source(frame())
+        publications = iter((4, 6))
+
+        def publish(_):
+            sequence = next(publications)
+            if sequence == 4:
+                source.getbuffer()[64] = 1
+            struct.pack_into("<Q", source.getbuffer(), 24, sequence)
+
+        with patch("vmctl_frame.time.sleep", side_effect=publish):
+            png, result = capture(source, crop=(0, 0, 1, 1), expected_size=(2, 1),
+                                  after_digest=hashlib.sha256(b"\xff\0\0").hexdigest())
+        self.assertEqual(self.png_rows(png), b"\0\xff\0\x02")
+        self.assertEqual(result["sequence"], 6)
+        self.assertNotIn("rgbDigest", result)
 
     def test_crop_is_rechecked_after_resize_during_pixel_read(self):
         class ShrinkingFrame(io.BytesIO):

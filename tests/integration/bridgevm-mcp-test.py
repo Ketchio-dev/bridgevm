@@ -183,6 +183,64 @@ print(json.dumps(report))
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_focus_without_input_preserves_read_only_captures(self):
+        async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "focus", "--allow", "screen") as client:
+            focused = await self.call(client, "focus_window", vm=self.vm, hwnd="123", pid=456)
+            self.assertIs(focused["foreground"], True)
+            meta = (await self.call(client, "screenshot", vm=self.vm))["metadata"]
+            self.assertIn("changeId", meta)
+            self.assertNotIn("frameId", meta)
+
+    async def test_screen_only_captures_can_overlap_but_only_the_latest_grants_a_baseline(self):
+        self.hold_inspect()
+        root = self.fixture.bridgevm.parent
+        async with self.client("--vm", self.vm, "--allow", "screen") as client:
+            pending = asyncio.create_task(self.call(client, "screenshot", vm=self.vm))
+            try:
+                async with asyncio.timeout(5):
+                    while not (root / "held").exists():
+                        await asyncio.sleep(.02)
+                newer = await self.call(client, "screenshot", vm=self.vm)
+                self.assertIn("changeId", newer["metadata"])
+            finally:
+                (root / "release").touch()
+                earlier = await pending
+            self.assertNotIn("changeId", earlier["metadata"])
+
+    async def test_screen_only_wait_checks_visible_crop_and_never_grants_input(self):
+        async with self.client("--vm", self.vm, "--allow", "screen") as client:
+            initial = await self.call(client, "screenshot", vm=self.vm, crop=dict(x=1, y=0, width=1, height=1))
+            meta = initial["metadata"]
+            self.assertNotIn("frameId", meta)
+            self.assertNotIn("changeRef", meta)
+            self.assertNotIn("runRef", meta)
+            args = dict(vm=self.vm, waitForChangeSince=meta["changeId"])
+            await self.call(client, "screenshot", error=True, crop=dict(x=0, y=0, width=1, height=1), **args)
+            display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+            pixels = bytearray(display.read_bytes())
+            pixels[24], pixels[-4] = 4, 0
+            display.write_bytes(pixels)  # An app may already have painted before the wait starts.
+            changed = (await self.call(client, "screenshot", **args))["metadata"]
+            self.assertEqual((changed["width"], changed["cropX"], changed["sequence"]), (1, 1, 4))
+            self.assertNotEqual(changed["changeId"], meta["changeId"])
+            self.assertNotIn("frameId", changed)
+            await self.call(client, "screenshot", error=True, **args)
+            self.assertEqual(self.fixture.commands, [])
+
+    async def test_changed_image_does_not_grant_or_preserve_pixel_input(self):
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            first = (await self.call(client, "screenshot", vm=self.vm))["metadata"]
+            display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+            pixels = bytearray(display.read_bytes())
+            pixels[24], pixels[-4] = 4, 0
+            display.write_bytes(pixels)
+            changed = await self.call(client, "screenshot", vm=self.vm, waitForChangeSince=first["changeId"])
+            self.assertIs(changed["changed"], True)
+            self.assertNotIn("frameId", changed["metadata"])
+            for key in (first["frameId"], changed["metadata"]["changeId"]):
+                await self.call(client, "pointer_pixel", vm=self.vm, frameId=key, action="click", x=0, y=0, error=True)
+            self.assertEqual(self.fixture.commands, [])
+
     async def test_focus_requires_both_permissions_and_a_fresh_foreground_observation(self):
         target = dict(vm=self.vm, hwnd="123", pid=456)
         for group in ("windows", "focus"):

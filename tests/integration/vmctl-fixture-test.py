@@ -60,6 +60,36 @@ class FixtureTest(unittest.TestCase):
         self.assertNotEqual(current["token"], process["token"])
         self.assertEqual(f.commands, [])
 
+    def test_changed_capture_is_bound_to_the_file_region_and_run(self):
+        f = self.fixture
+        logs = f.library / f.vm / "logs/hvf"
+        display = logs / "display.fb"
+        first, second = f.library.parent / "first.png", f.library.parent / "second.png"
+        baseline = json.loads(self.cli("screenshot", first, "--with-change-ref", "--crop", "1,0,1,1"))
+        ref = baseline["changeRef"]
+        self.assertNotIn("fixture-run", ref)
+        self.assertNotIn("rgbDigest", baseline)
+        pixels = bytearray(display.read_bytes())
+        pixels[24] = 4
+        pixels[-4] = 0
+        display.write_bytes(pixels)
+        changed = json.loads(self.cli("screenshot", second, "--after-change", ref))
+        self.assertEqual((changed["cropX"], changed["width"], changed["sourceWidth"]), (1, 1, 2))
+        self.assertNotEqual(first.read_bytes(), second.read_bytes())
+        self.assertNotEqual(ref, changed["changeRef"])
+        second.unlink()
+        display.rename(logs / "old.fb")
+        display.write_bytes(pixels)
+        args = ["screenshot", second, "--after-change", ref]
+        self.assertIn("framebuffer", self.cli(*args, success=False).lower())
+        self.assertFalse(second.exists())
+        (logs / "old.fb").replace(display)
+        with (logs / "run.log").open("a") as log:
+            print("BVAGENT re-READY guest", file=log)
+        self.assertIn("restart", self.cli(*args, success=False))
+        self.assertFalse(second.exists())
+        self.assertEqual(f.commands, [])
+
     def test_guest_round_trip(self):
         f = self.fixture
         self.cli("key", "ctrl+v")

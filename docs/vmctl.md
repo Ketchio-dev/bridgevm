@@ -110,6 +110,28 @@ Usage errors still print usage to stderr and exit 2. Native commands such
 as `list`, `status`, `start` and `stop` keep their own [native JSON schemas
 and exit rules](app-cli.md); they are not wrapped.
 
+## Wait for changed pixels
+
+To observe a response without repeating an action, capture a fixed region first:
+
+```sh
+python3 scripts/vmctl.py screenshot MY_VM /tmp/before.png --crop 100,50,320,80 --with-change-ref --json
+# Perform the action once, then pass metadata.changeRef from the first call:
+python3 scripts/vmctl.py --timeout 5 screenshot MY_VM /tmp/after.png --after-change CHANGE_REF --json
+```
+
+The second call uses the same crop (or the whole frame if you omitted `--crop`).
+Do not pass a new region or a window. It checks immediately, then waits for a
+stable sample with different RGB pixels. A new publication alone doesn't count.
+With `--json`, success includes `changed: true` and a fresh `metadata.changeRef`.
+If no difference was observed before the deadline, it exits 1 with
+`changed: false` and no file. Other errors omit `changed`. Start over on a
+resize, replaced framebuffer, or Windows or Guest Tools restart. Keep refs local.
+
+This reads the last published 2D framebuffer, not the Mac display. A clock or
+caret can trigger the wait; a brief change that reverts can be missed. A hardware
+cursor or 3D surface can change separately. Check the image, not just the flag.
+
 ## Windows apps
 
 List the current Windows user's Start menu, then pass an exact `id` from

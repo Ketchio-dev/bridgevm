@@ -118,6 +118,10 @@ def tools(options):
         fields = {} if command in ("list", "doctor") else {"vm": vm, **extra.get(command, {})}
         required = list(fields)
         if command == "screenshot":
+            fields["waitForChangeSince"] = {
+                "type": "string", "pattern": "^[a-f0-9]{32}$",
+                "description": "Latest changeId from a fixed crop or full screenshot. Return the first different RGB sample. "
+                               "Omit crop and window. A change is not proof of app delivery. Take a fresh screenshot for input."}
             origin = {"type": "integer", "minimum": 0, "maximum": 16383}
             size = {"type": "integer", "minimum": 1, "maximum": 16384}
             fields["crop"] = {"type": "object", "description": "Exact guest pixels from the top left; no clipping.",
@@ -270,7 +274,7 @@ async def run(argv, timeout, payload=None):
                 await process.communicate()
 
 
-async def invoke(options, command, args, frames=None):
+async def invoke(options, command, args, frames=None, changes=None, latest=None):
     vm = args.get("vm")
     if vm is not None and (vm.startswith("-") or "/" in vm or (options.vm and vm not in options.vm)):
         return failure("Use an exact permitted ID from bridgevm_list.")
@@ -357,7 +361,20 @@ async def invoke(options, command, args, frames=None):
             elif command == "screenshot":
                 image = Path(temp) / "frame.png"
                 argv.append(image)
-                if frames is not None:
+                waiting = "waitForChangeSince" in args
+                # Only the latest started capture can establish the next baseline.
+                # Screen-only clients may have more than one capture in flight.
+                ticket = object()
+                if waiting:
+                    baseline = changes.get(vm)
+                    if not baseline or args["waitForChangeSince"] != baseline[0] or "crop" in args or "window" in args:
+                        return failure("Use the latest changeId for this VM without a crop or window.")
+                    if frames is not None:
+                        frames.pop(vm, None)  # A wait never authorizes another click.
+                    argv.extend(["--after-change", baseline[1]])
+                elif "window" not in args:
+                    argv.append("--with-change-ref")
+                if frames is not None and not waiting:
                     argv.append("--with-run-ref")
                 if "window" in args:
                     target = args["window"]
@@ -369,6 +386,7 @@ async def invoke(options, command, args, frames=None):
                     if any(type(v) is not int for v in crop.values()):
                         return failure("Use integer pixel coordinates and dimensions.")
                     argv.extend(["--crop", ",".join(str(crop[k]) for k in ("x", "y", "width", "height"))])
+                latest[vm] = ticket
             code, stdout = await run(argv, options.timeout + 15, payload)
             data = json.loads(stdout)
             if (data["schema"] != "bridgevm.vmctl.v1" or data["command"] != command or data["vm"] != vm
@@ -390,9 +408,16 @@ async def invoke(options, command, args, frames=None):
                 if image.stat().st_size > 8 * 1024 * 1024:
                     return failure("The PNG exceeds 8 MiB. Request a smaller crop or capture locally with vmctl.")
                 png = image.read_bytes()
-                if frames is not None:
+                meta = data["metadata"]
+                ref = None if "window" in args else meta.pop("changeRef")
+                if latest[vm] is ticket:
+                    if ref is None:
+                        changes.pop(vm, None)
+                    else:
+                        meta["changeId"] = uuid.uuid4().hex
+                        changes[vm] = meta["changeId"], ref
+                if frames is not None and not waiting:
                     # Retain only geometry and the private run correlation, never the image.
-                    meta = data["metadata"]
                     reference = meta.pop("runRef")
                     meta["frameId"] = uuid.uuid4().hex
                     frames[vm] = dict(meta, runRef=reference)
@@ -420,21 +445,23 @@ async def serve(options):
     frames = {} if "bridgevm_pointer_pixel" in available else None
     lock = asyncio.Lock()
     stopping = asyncio.Lock()
+    changes = {}  # Separate from click permissions, including for screen-only clients.
     frame_busy = set()
+    latest = {}
 
     async def dispatch(command, args):
         if frames is None or command not in ("screenshot", "pointer-pixel", "focus-window"):
-            return await invoke(options, command, args)
+            return await invoke(options, command, args, changes=changes, latest=latest)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.
         vm = args["vm"]
         if vm in frame_busy:
             return failure("A screenshot or pixel action is in progress. No new request was sent.")
         frame_busy.add(vm)
-        if command == "focus-window":
-            frames.pop(vm, None)
         try:
-            return await invoke(options, command, args, frames)
+            if command == "focus-window":
+                frames.pop(vm, None)
+            return await invoke(options, command, args, frames, changes, latest)
         finally:
             frame_busy.remove(vm)
 
