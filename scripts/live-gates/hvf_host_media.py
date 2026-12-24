@@ -16,7 +16,7 @@ import re
 from hvf_terminal_report import terminal_stop
 
 RECORD = re.compile(rb"host media: (UEFI vars|NVMe disk|NVMe target namespace \(NSID 2\)) "
-                    rb"(written back|snapshot written): [ -~]+ \([0-9]+ bytes\)")
+                    rb"written back: [ -~]+ \([0-9]+ bytes\)")
 NVME_WRITE_BACK = re.compile(r"host media: NVMe disk written back: [ -~]+ \([0-9]+ bytes\)")
 STOP = re.compile(r"stop: [ -~]*")
 

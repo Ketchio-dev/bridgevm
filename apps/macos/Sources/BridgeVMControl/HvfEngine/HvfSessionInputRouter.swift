@@ -1,21 +1,24 @@
 import Foundation
 
-/// Owns one UI input channel; file emptiness is never used as drain evidence. Input goes to input.ctl, the VMM's
-/// HID route, until the agent's ordered route is ready and input.ctl is quiet (HvfLegacyInputActivity); an owned
-/// boot then activates. After activation the router uses input.ctl again only in `fallback`: when the guest
-/// inserted nothing of an event (a Windows secure desktop), that event and everything queued behind it are handed
-/// back for input.ctl in their original order (`takeLegacyReplay`), later input follows them there, and once
-/// input.ctl is quiet again (and Windows inserted the release an ordered press still owes) the next event tries
-/// the ordered route. A request Windows never confirmed (`requestFailed`: a receipt deadline, a failed agent.ctl
-/// write, a rejected or partly inserted request) is dropped with everything queued behind it, never re-sent on either
-/// route (it may still run), and the router stays in `fallback` (basic keyboard and mouse) until an agent restart or a
-/// guest reset re-arms it (HvfSessionInputGeneration.swift). Ctrl+Alt+Delete always takes the VMM keyboard, and on an
-/// active route nothing overtakes it there: input after it follows it on input.ctl (`fallback`), and behind ordered
-/// input still going in it waits, with input after it, until that input has gone in or failed (`takeSecureAttention`).
-/// An agent restart within the boot (re-READY, a new SERVICE start) starts the owned boot over: the new agent instance
-/// negotiates again (HvfSessionInputGeneration.swift). A held key (`down:<key>` until `up:<key>`, HvfModifierChord.down) goes up on the
-/// route it went down (`routeKeyUp`): on input.ctl while the VMM holds it, which also keeps the switch waiting; on the
-/// ordered route, or through its cleanup (HvfPointerCleanup) like a held button.
+/// The two ways input reaches Windows, and the rule for which one takes it. This is the one description of both.
+///
+/// - The basic route: lines in input.ctl, which the VMM turns into USB keyboard and mouse reports. It works from power-on,
+///   at the sign-in screen and on a UAC prompt, but types ASCII only (other text is pasted through the clipboard,
+///   HvfLegacyPaste.swift) and nothing confirms it. Code calls it `legacy`.
+/// - The ordered route: requests to Guest Tools in agent.ctl, one at a time, each confirmed before the next
+///   (HvfNegotiatedInputStream, HvfOrderedInputQueue). It types any text, but reaches only the signed-in desktop.
+///
+/// They are separate queues in Windows, so input changes route only when nothing written on the old one can still be
+/// ahead: the VMM has taken every input.ctl line and a second has passed (HvfLegacyInputActivity).
+///
+/// - A boot this app started begins on the basic route and goes over (`activated`) once Guest Tools has said what it takes.
+///   An attached VM stays on the basic route.
+/// - Windows inserted nothing of a request (a sign-in, lock or UAC screen): it and all behind it go to input.ctl in order
+///   (`takeLegacyReplay`), and so does later input until input.ctl is quiet (`fallback`).
+/// - A request nobody confirmed may still run: it and all behind it are dropped, never sent again, and input stays basic
+///   until Guest Tools restarts or Windows resets (`requestFailed`, `beginNextGeneration`).
+/// - Ctrl+Alt+Delete always takes the VMM's keyboard, after the ordered input before it and before the input after it.
+/// - A held key or button goes up on the route it went down.
 struct HvfSessionInputRouter {
     private(set) var binding: [String]?
     private(set) var eligible = false
@@ -25,7 +28,7 @@ struct HvfSessionInputRouter {
     private(set) var fallback = false
     private(set) var failure: HvfSessionInputFailure? // see `endsAtGuestReset` for re-arming
     var failed: Bool { failure != nil }
-    private var stream = HvfRecoverableInputStream()
+    private var stream = HvfNegotiatedInputStream()
     private var legacy = HvfLegacyInputActivity()
     private var replay: [HvfOrderedInputQueue.Event] = []
     private var barrier: String?
@@ -122,7 +125,7 @@ struct HvfSessionInputRouter {
 
     /// `legacyPending`: a legacy clipboard paste still has its `KEY ctrl+v` to write, so input.ctl is not quiet.
     mutating func poll(binding: [String], serviceReady: Bool, lines: [String], now: Date, legacyPending: Bool = false,
-                       send: (String) -> Bool) -> HvfAcknowledgedInputStream.Update? {
+                       send: (String) -> Bool) -> HvfOrderedInputQueue.Update? {
         legacy.observe(lines, now: now)
         let quiet = !legacyPending && legacy.quiescent(now: now)
         // An ordered press Windows inserted may still be held (its release inserted nothing, and the HID re-send
@@ -198,14 +201,14 @@ struct HvfSessionInputRouter {
 
     /// Send only cleanup during Pause. Polling the entire router could start negotiation,
     /// release deferred window commands or write a HID barrier inside the pause write.
-    mutating func sendPendingRelease(now: Date, send: (String) -> Bool) -> HvfAcknowledgedInputStream.Update? {
+    mutating func sendPendingRelease(now: Date, send: (String) -> Bool) -> HvfOrderedInputQueue.Update? {
         guard stream.isRecovering else { return nil }
         return stream.poll(serviceReady: true, legacyQuiescent: false, lines: [], now: now, send: send)
     }
 
     /// A changed target discards what waits for the old one: the stream's queue, and input held behind a
     /// Ctrl+Alt+Delete, which must never reach the guest later.
-    mutating func cancelTarget(now: Date = Date()) -> HvfAcknowledgedInputStream.Update {
+    mutating func cancelTarget(now: Date = Date()) -> HvfOrderedInputQueue.Update {
         let dropped = held.count + heldOut.count
         held.removeAll(); heldOut.removeAll()
         let update = stream.reset(.targetChanged, now: now)
@@ -222,7 +225,7 @@ struct HvfSessionInputRouter {
         return true
     }
 
-    private mutating func fail(_ reason: HvfSessionInputFailure) -> HvfAcknowledgedInputStream.Update {
+    private mutating func fail(_ reason: HvfSessionInputFailure) -> HvfOrderedInputQueue.Update {
         failure = reason
         eligible = false
         fallback = false
@@ -233,5 +236,93 @@ struct HvfSessionInputRouter {
         let update = stream.reset(.sessionChanged)
         guard dropped > 0, case let .cancelled(reason, discarded) = update else { return update }
         return .cancelled(reason, discarded: discarded + dropped)
+    }
+}
+
+/// Why an activated router stopped routing. A guest reset record replaces the harness, which tails
+/// agent.ctl from its own start, so nothing queued for the old agent can reach the next one. Failures
+/// of the old agent, its service or its requests therefore end at a reset record, even a later one.
+/// An agent restart within the same harness ends the old agent instance's failures too (`endsAtAgentRestart`).
+/// A changed binding is another VM identity and stays failed until a new owned boot.
+enum HvfSessionInputFailure: Equatable {
+    case guestReset
+    case bindingChanged
+    /// READY, re-READY or SERVICE start without a reset record; re-armed in the same batch.
+    case agentRestarted
+    case serviceLost
+    /// Transport failure, expiry, guest rejection or an invalid receipt; the request may still run. Until it ends,
+    /// input takes input.ctl (the router's `fallback`: basic keyboard and mouse).
+    case requestFailed
+    case unavailable
+
+    /// The reason the activated generation ends in this batch, or nil while it continues.
+    init?(reset: Bool, serviceReady: Bool, lines: [String]) {
+        if reset { self = .guestReset; return }
+        if lines.contains(where: Self.isAgentRestart) { self = .agentRestarted; return }
+        guard !serviceReady else { return nil }
+        self = .serviceLost
+    }
+
+    /// A new agent instance in the same harness: crashed and restarted, or updated within the boot.
+    static func isAgentRestart(_ line: String) -> Bool {
+        line.hasPrefix("BVAGENT READY") || line.hasPrefix("BVAGENT re-READY") || line.hasPrefix("BVAGENT SERVICE start")
+    }
+
+    /// An agent restart or a guest reset: nothing sent to the old instance gets a receipt any more.
+    static func endsAgentInstance(_ line: String) -> Bool { isAgentRestart(line) || HvfGuestResetRecord.matches(line) }
+
+    var endsAtGuestReset: Bool {
+        switch self {
+        case .guestReset, .agentRestarted, .serviceLost, .requestFailed: return true
+        case .bindingChanged, .unavailable: return false
+        }
+    }
+
+    /// What failed with the old agent instance, its capabilities included, ends with it. Its requests are never sent
+    /// again: the harness (agent_restart.rs) drops the one on the wire, and one it still queues reaches the new agent
+    /// ahead of the next INPUTCAPS, so no later ordered request overtakes it; its receipt then names an old id. A lost
+    /// service is the host's (a Stop), not the agent's.
+    var endsAtAgentRestart: Bool {
+        switch self {
+        case .agentRestarted, .requestFailed, .unavailable: return true
+        case .guestReset, .bindingChanged, .serviceLost: return false
+        }
+    }
+}
+
+extension HvfSessionInputRouter {
+    /// The owner's poll of one run.log batch. `poll` first cancels the generation a reset record or an
+    /// agent restart in this batch ends; a failed router may retain only its bounded pointer cleanup.
+    mutating func pollBatch(binding: [String], serviceReady: Bool, lines: [String], now: Date, legacyPending: Bool = false,
+                            send: (String) -> Bool) -> HvfOrderedInputQueue.Update? {
+        let update = poll(binding: binding, serviceReady: serviceReady, lines: lines, now: now,
+                          legacyPending: legacyPending, send: send)
+        beginNextGeneration(binding: binding, lines: lines)
+        return update
+    }
+
+    /// Re-arms a failed router when `lines` end its failure (a guest reset record, or an agent restart within the
+    /// harness), for the same binding only, as a fresh owned boot (what input.ctl still owes carries over): legacy
+    /// input until the new agent's own INPUTCAPS handshake and a quiet HID route, the handshake sent on a later poll
+    /// with the service started. No old request is replayed, and a release the old agent instance's press still owes
+    /// is dropped: the agent keeps no input state across a restart (a button the old instance pressed can stay down
+    /// in Windows until the next click).
+    /// Only an activated owned boot fails for such a reason, so attached or legacy routers never re-arm.
+    mutating func beginNextGeneration(binding next: [String], lines: [String]) {
+        guard let failure, binding == next else { return }
+        let reset = failure.endsAtGuestReset && lines.contains { HvfGuestResetRecord.matches($0) }
+        let restart = failure.endsAtAgentRestart && lines.contains(where: HvfSessionInputFailure.isAgentRestart)
+        guard reset || restart else { return }
+        beginNextOwnedBoot(binding: next)
+    }
+}
+
+extension HvfSessionInputRouter {
+    /// Names why a display press did not take the ordered path, in the characters the T17 display
+    /// diagnostic keeps (letters, digits, '-', '=', space): whether the router was owned, how far
+    /// negotiation got and whether the session was an attachment.
+    func routeDiagnostic(attached: Bool) -> String {
+        [eligible ? "owned" : "unowned", "\(state)", activated ? "active" : "inactive", fallback ? "fallback" : nil,
+         failed ? "failed" : nil, attached ? "attached" : nil].compactMap { $0 }.joined(separator: "-")
     }
 }

@@ -202,6 +202,30 @@ final class HvfCompositionCommitTests: XCTestCase {
         }
     }
 
+    /// A PC keyboard's 한/영 and 한자 keys, and a Japanese Mac's 英数 and かな: macOS gives them U+0010 as a character.
+    func testInputModeKeysTypeNothingInWindows() throws {
+        try withOrderedDisplay { view, session, fixture in
+            for code: UInt16 in [0x66, 0x68] {
+                view.keyDown(with: try key("\u{10}", code: code, flags: []))
+                view.keyUp(with: try key("\u{10}", code: code, flags: [], type: .keyUp))
+            }
+            XCTAssertEqual(try deliver(fixture, session), [])
+        }
+    }
+
+    /// Caps Lock (or 한/영) switching the Mac's input source: the input method commits its syllable outside any key event.
+    func testSwitchingTheInputSourceWhileComposingSendsTheSyllableOnce() throws {
+        try withOrderedDisplay { view, session, fixture in
+            type(view, committed: "안", composing: "녕")
+            view.flagsChanged(with: try modifier(0x39, flags: .capsLock))
+            view.insertText("녕", replacementRange: NSRange(location: NSNotFound, length: 0))
+            NotificationCenter.default.post(name: NSTextInputContext.keyboardSelectionDidChangeNotification,
+                                            object: view.inputContext)
+            view.flagsChanged(with: try modifier(0x39, flags: []))
+            XCTAssertEqual(try deliver(fixture, session), ["TEXTINPUT 안", "TEXTINPUT 녕"])
+        }
+    }
+
     func testTargetChangeStillDiscards() throws {
         try withOrderedDisplay { view, session, fixture in
             type(view, committed: nil, composing: "한")

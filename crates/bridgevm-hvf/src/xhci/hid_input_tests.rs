@@ -53,10 +53,7 @@ impl Hid {
     }
 
     fn dequeue(self, guest: &Guest) -> u64 {
-        match self.ep {
-            3 => guest.xhci.slot1_dci3_dequeue,
-            _ => guest.xhci.slot1_dci5_dequeue,
-        }
+        guest.xhci.hid_endpoints[usize::from(self.ep == 5)].dequeue
     }
 }
 
@@ -163,7 +160,7 @@ fn configure_endpoint_starts_what_it_adds_and_stops_what_it_drops() {
     assert_eq!(guest.mem.read_u64(POINTER.output_context() + 8), 0);
     guest.queue(POINTER);
     assert!(!guest.drain(POINTER));
-    assert_ne!(guest.xhci.slot1_dci3_dequeue, 0);
+    assert_ne!(guest.xhci.hid_endpoints[0].dequeue, 0);
 }
 
 #[test]
@@ -235,10 +232,7 @@ fn a_link_trb_is_followed_into_the_next_cycle() {
         assert!(guest.drain(hid));
         // The TRB at the target is still of the old cycle.
         assert!(!guest.ring_hid(hid));
-        assert_eq!(
-            hid.dequeue(&guest),
-            if hid.ep == 3 { hid.trb(4) } else { hid.trb(1) }
-        );
+        assert_eq!(hid.dequeue(&guest), hid.trb(4));
         guest.flip_cycle(hid.trb(4));
         assert!(guest.drain(hid));
         guest.assert_release(hid, 1);

@@ -38,10 +38,18 @@ fn a_command_ring_continues_past_its_link_trb_in_the_next_cycle() {
     let mut guest = Guest::new();
     guest.write_trbs(CMD_RING, &[(0, 0, NO_OP), (TARGET, 0, LINK | (1 << 1))]);
     guest.mem.write_u32(TARGET + 12, NO_OP);
-    assert!(guest.ring(0, 0));
-    assert!(guest.ring(0, 0));
+    assert!(guest.ring(0, 0), "one doorbell runs every queued command");
     let commands: Vec<_> = guest.events(0).iter().map(|event| event.0).collect();
     assert_eq!(commands, [CMD_RING, TARGET]);
+}
+
+#[test]
+fn an_unknown_command_fails_without_blocking_the_next() {
+    let mut guest = Guest::new();
+    guest.write_trbs(CMD_RING, &[(0, 0, SLOT_1 | (21 << 10)), (0, 0, NO_OP)]);
+    assert!(guest.ring(0, 0));
+    let codes: Vec<_> = guest.events(0).iter().map(|event| event.1).collect();
+    assert_eq!(codes, [5, 1]);
 }
 
 #[test]
@@ -118,7 +126,7 @@ fn commands_that_restart_the_slot_drop_its_configuration_and_endpoints() {
         guest.mem.write_u32(INPUT_CONTEXT + 4, 0);
         guest.command(INPUT_CONTEXT, control);
         assert_eq!(guest.xhci.usb_configuration, 0);
-        assert_eq!(guest.xhci.slot1_dci3_dequeue != 0, keeps_endpoint);
+        assert_eq!(guest.xhci.hid_endpoints[0].dequeue != 0, keeps_endpoint);
     }
 }
 
@@ -128,7 +136,7 @@ fn evaluate_context_does_not_start_an_endpoint() {
     guest.mem.write_u32(INPUT_CONTEXT + 4, 1 << 3);
     guest.mem.write_u64(INPUT_CONTEXT + 0x88, 0x6801);
     guest.command(INPUT_CONTEXT, EVALUATE_CONTEXT);
-    assert_eq!(guest.xhci.slot1_dci3_dequeue, 0);
+    assert_eq!(guest.xhci.hid_endpoints[0].dequeue, 0);
     assert_eq!(guest.mem.read_u64(OUTPUT_CONTEXT + 0x68), 0);
 }
 

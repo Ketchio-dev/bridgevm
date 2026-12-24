@@ -32,5 +32,5 @@ stop=$((found + ${#banner} + 1)) && [[ -n "$found" ]] && (( found >= 1 && stop <
 [[ "$1" == --require-system-off ]] && { line_at "$stop" 'stop: PSCI 0x84000008 (system off)'; exit; }
 [[ "$1" == --require-suspended ]] && { line_at "$stop" 'stop: suspended to disk'; exit; }
 line_at "$stop" 'stop: [ -~]*' -E && (( $(tail -c "+$((stop + 1))" "$log" | head -c "$((count - stop))" | sed -n -E \
-  '1d;/^host media: (UEFI vars|NVMe disk|NVMe target namespace \(NSID 2\)) (written back|snapshot written): [ -~]+ \([0-9]+ bytes\)$/!q;p' \
+  '1d;/^host media: (UEFI vars|NVMe disk|NVMe target namespace \(NSID 2\)) written back: [ -~]+ \([0-9]+ bytes\)$/!q;p' \
   | grep -a -c -x -E 'host media: NVMe disk written back: [ -~]+ \([0-9]+ bytes\)') == 1 ))

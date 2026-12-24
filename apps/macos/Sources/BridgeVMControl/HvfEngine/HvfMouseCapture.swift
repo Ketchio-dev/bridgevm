@@ -57,6 +57,7 @@ extension FBLayerView {
     func captureMouse() {
         guard let session, !session.mouseCaptured, session.mouseCaptureUnavailable == nil, crop == nil, guestInputAvailable,
               windowIsKey(), let window, window.makeFirstResponder(self) else { return }
+        commitTextComposition()
         releaseForDragOut() // a button held now goes up at its own place
         session.mouseLook = .zero
         session.mouseCaptured = true

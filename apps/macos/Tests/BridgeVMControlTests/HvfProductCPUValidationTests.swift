@@ -25,7 +25,7 @@ final class HvfProductCPUValidationTests: XCTestCase {
             let handle = try FileHandle(forWritingTo: vars)
             defer { try? handle.close() }
             // A sparse metadata fixture; no VM process or helper is launched.
-            try handle.truncate(atOffset: FirstRunImport.requiredVarsBytes)
+            try handle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
             config = HvfEngineConfig(
                 targetDiskPath: disk.path, uefiVarsPath: vars.path,
                 evidenceDir: root.appendingPathComponent("evidence").path,

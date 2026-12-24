@@ -15,6 +15,8 @@ enum VMCreationDestinationCleanup {
         }
         do {
             try fileManager.removeItem(at: root)
+            // For files kept elsewhere, the failed save's own folder in the library; only an empty one goes.
+            if registration.path != root.path { rmdir(registration.path) }
             return true
         } catch { return false }
     }

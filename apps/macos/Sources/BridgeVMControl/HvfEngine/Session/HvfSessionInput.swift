@@ -81,9 +81,9 @@ extension HvfEngineSession {
 
     /// Text on input.ctl: HID keys for printable ASCII, a clipboard paste for anything else.
     @discardableResult func sendLegacyText(_ value: String, draft: HvfTextDraftDelivery? = nil) -> HvfTextInputSubmission {
-        let plan = HvfTextInputPlan.make(for: value)
-        for chunk in plan.hidChunks {
-            guard appendLiveInput("KEY text-hex:\(chunk)") else { return .refused }
+        let plan = HvfTextInputPlan.make(for: value, keyboard: guestKeyboard)
+        for key in plan.keys {
+            guard appendLiveInput("KEY " + key) else { return .refused }
         }
         if let base64 = plan.clipboardBase64 {
             guard serviceStarted, guestTakesInput else {
@@ -96,6 +96,22 @@ extension HvfEngineSession {
             return .acceptedForProcessing
         }
         return .legacyAttempted
+    }
+
+    private var guestKeyboard: HvfGuestKeyboard? {
+        guard !isLinuxGuest else { return nil }
+        return (reportedKeyboard ?? config.libraryContext?.config.windowsKeyboard).map(HvfGuestKeyboard.init)
+    }
+
+    /// Keeps the sign-in screen's keyboard for the next start, before Guest Tools can say it again.
+    func rememberGuestKeyboard(lines: [String]) {
+        guard let report = lines.lazy.compactMap({ HvfGuestKeyboard.reported(HvfGuestLine.text($0)) }).last,
+              report != reportedKeyboard else { return }
+        reportedKeyboard = report
+        let saved = HvfGuestKeyboard(report).places.isEmpty ? nil : report
+        guard let context = config.libraryContext, context.config.windowsKeyboard != saved,
+              let slug = HvfHostSettingLiveSave.liveSlug(self) else { return }
+        HvfHostSettingLiveSave.record("Windows keyboard", for: slug) { $0.windowsKeyboard = saved }
     }
 
     func finishLegacyPaste(lines: [String]) {

@@ -67,7 +67,7 @@ final class HvfQueuedTextDispatchTests: XCTestCase {
 
     func testUnknownDispatchNeverFallsBackAndWrongUnitCountIsRejected() {
         for unknown in [true, false] {
-            var stream = HvfAcknowledgedInputStream()
+            var stream = HvfOrderedInputQueue()
             XCTAssertTrue(stream.enqueue(.text("한🙂"), now: now))
             var commands: [String] = []
             let send: (String) -> Bool = { commands.append($0); return true }

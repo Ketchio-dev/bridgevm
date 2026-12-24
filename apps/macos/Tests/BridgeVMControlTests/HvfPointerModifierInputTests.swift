@@ -325,6 +325,17 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// Captured from the menu mid-syllable, the text goes first: the keyboard holds keys from then on.
+    func testCapturingWhileComposingSendsTheSyllable() throws {
+        try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+            view.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
+            capture(view, session)
+            XCTAssertFalse(view.hasMarkedText())
+            XCTAssertEqual(try deliver(fixture, session), ["TEXTINPUT 한"])
+        }
+    }
+
     /// Movement made while the queue has no room is kept, not lost.
     func testCapturedMovementWaitsForRoom() throws {
         try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
@@ -490,7 +501,8 @@ final class HvfPointerModifierInputTests: XCTestCase {
                 let words = command.split(separator: " ").map(String.init)
                 guard words.count == 3, let data = Data(base64Encoded: words[2]) else { XCTFail(command); return sent }
                 let value = String(decoding: data, as: UTF8.self)
-                let event: HvfOrderedInputQueue.Event = words[0] == "KEYINPUT" ? .key(value) : .pointer(value)
+                let event: HvfOrderedInputQueue.Event = words[0] == "KEYINPUT" ? .key(value)
+                    : words[0] == "TEXTINPUT" ? .text(value) : .pointer(value)
                 let count = try XCTUnwrap(HvfGuestInputEncoding(event)?.insertedEventCount, command)
                 sent.append(words[0] == "POINTERINPUT" ? value : words[0] + " " + value)
                 let label = words[0] + " " + words[1]

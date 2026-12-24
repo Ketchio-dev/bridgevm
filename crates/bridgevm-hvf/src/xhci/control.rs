@@ -1,7 +1,7 @@
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
-    hid_endpoint::{EP0, EP_STATE_RUNNING, EP_STATE_STOPPED},
+    hid_endpoint::{EP0, EP_STATE_HALTED, EP_STATE_RUNNING, EP_STATE_STOPPED},
     trace::xhci_trace,
     trb::{
         read_td_trb, read_trb, transfer_event_control, trb_interrupter_target, trb_transfer_length,
@@ -10,14 +10,14 @@ use super::{
         TRB_TYPE_EVENT_DATA, TRB_TYPE_LINK,
     },
     usb::{
-        data_in_for_setup_packet, is_clear_endpoint_halt_request,
-        is_hid_class_descriptor_get_request, is_hid_report_descriptor_get_request,
-        is_hid_set_idle_request, is_hid_set_protocol_request, is_hid_set_report_request,
-        is_supported_setup_packet, parse_setup_packet, set_configuration_value,
+        data_in_for_setup_packet, is_hid_set_report_request, is_microsoft_os_string_request,
+        is_request_without_effect, is_supported_setup_packet, parse_setup_packet,
+        set_configuration_value,
     },
     XhciController,
 };
 
+const COMPLETION_CODE_STALL: u32 = 6;
 const TRB_TYPE_SETUP_STAGE: u32 = 2;
 const TRB_TYPE_DATA_STAGE: u32 = 3;
 const TRB_TYPE_STATUS_STAGE: u32 = 4;
@@ -37,8 +37,10 @@ struct ControlCompletion {
 impl XhciController {
     pub(super) fn process_ep0_doorbell(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
         // xHCI 1.2b section 4.8.3: publish Running before any resumed transfer event.
-        if self.output_ep_state(mem, EP0) == Some(EP_STATE_STOPPED) {
-            self.write_output_ep_state(mem, EP0, EP_STATE_RUNNING);
+        match self.output_ep_state(mem, EP0) {
+            Some(EP_STATE_STOPPED) => self.write_output_ep_state(mem, EP0, EP_STATE_RUNNING),
+            Some(EP_STATE_HALTED) => return false,
+            _ => {}
         }
         if self.slot1_ep0_dequeue == 0 {
             return false;
@@ -64,31 +66,20 @@ impl XhciController {
             return None;
         }
         let packet = parse_setup_packet(setup.parameter);
-        self.record_ep0_setup_packet(packet);
         if !is_supported_setup_packet(packet, &self.usb_configuration) {
-            self.record_unsupported_setup_packet(packet);
+            return if is_microsoft_os_string_request(packet) {
+                None
+            } else {
+                self.stall_control_transfer(mem, setup)
+            };
         }
         let next_gpa = setup.gpa.checked_add(TRB_SIZE)?;
         let set_configuration = set_configuration_value(packet);
-        let set_protocol = is_hid_set_protocol_request(packet);
-        let set_idle = is_hid_set_idle_request(packet);
-        let clear_endpoint_halt = is_clear_endpoint_halt_request(packet);
-        if set_configuration.is_some() || set_protocol || set_idle || clear_endpoint_halt {
+        if set_configuration.is_some() || is_request_without_effect(packet) {
             let completion = find_control_completion(mem, next_gpa)?;
             let posted = self.post_control_completion_events(mem, setup, None, completion, 0);
-            if posted {
-                if let Some(value) = set_configuration {
-                    self.usb_configuration = value;
-                }
-                if set_protocol {
-                    self.record_hid_set_protocol(packet.index, packet.value);
-                }
-                if set_idle {
-                    self.record_hid_set_idle(packet.index);
-                }
-                if clear_endpoint_halt {
-                    self.record_clear_endpoint_halt();
-                }
+            if let Some(value) = set_configuration.filter(|_| posted) {
+                self.usb_configuration = value;
             }
             return Some(posted);
         }
@@ -109,17 +100,13 @@ impl XhciController {
             if device_to_host || !readable {
                 return None;
             }
-            let posted = self.post_control_completion_events(
+            return Some(self.post_control_completion_events(
                 mem,
                 setup,
                 Some(data),
                 completion,
                 data_length,
-            );
-            if posted {
-                self.record_hid_set_report(packet.index);
-            }
-            return Some(posted);
+            ));
         }
 
         let reply = data_in_for_setup_packet(packet, &self.usb_configuration)?;
@@ -131,13 +118,29 @@ impl XhciController {
             return None;
         }
         let transferred = reply.len() as u32;
-        let posted =
-            self.post_control_completion_events(mem, setup, Some(data), completion, transferred);
-        if posted && is_hid_report_descriptor_get_request(packet) {
-            self.record_hid_report_descriptor_get(packet.index, packet.length);
-        }
-        if posted && is_hid_class_descriptor_get_request(packet) {
-            self.record_hid_class_descriptor_get(packet.index, packet.length);
+        Some(self.post_control_completion_events(mem, setup, Some(data), completion, transferred))
+    }
+
+    /// The device refuses the request at `setup`: the stage after it reports a
+    /// Stall Error and the endpoint halts until the guest resets it.
+    fn stall_control_transfer(&mut self, mem: &mut dyn GuestMemoryMut, setup: Trb) -> Option<bool> {
+        let stage = read_td_trb(mem, setup.gpa.checked_add(TRB_SIZE)?)?;
+        let residual = match trb_type(stage.control) {
+            TRB_TYPE_DATA_STAGE => trb_transfer_length(stage.status),
+            TRB_TYPE_STATUS_STAGE => 0,
+            _ => return None,
+        };
+        // Halted before the event is visible: the guest's handler looks.
+        self.write_output_ep_state(mem, EP0, EP_STATE_HALTED);
+        let posted = self.post_event_to_interrupter(
+            mem,
+            trb_interrupter_target(stage.status),
+            stage.gpa,
+            (COMPLETION_CODE_STALL << COMPLETION_CODE_SHIFT) | residual,
+            transfer_event_control(1, EP0),
+        );
+        if !posted {
+            self.write_output_ep_state(mem, EP0, EP_STATE_RUNNING);
         }
         Some(posted)
     }

@@ -4,24 +4,17 @@ struct CreateWindowsInstallFields: View {
     /// Microsoft's Windows 11 Arm64 download page, as in the README and the install guide.
     static let windowsISODownload = URL(string: "https://www.microsoft.com/en-us/software-download/windows11arm64")!
 
-    let isoPath: String
+    @Binding var isoPath: String
     @Binding var drivers: CreateVMDriverSelection
-    let pickISO: () -> Void
-    let pickGuestPayload: () -> Void
-    let pickGuestPayloadManifest: () -> Void
     let fetchDrivers: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("Windows 11 Arm ISO").font(.headline)
-                    Spacer()
-                    Link("Download from Microsoft", destination: Self.windowsISODownload)
-                        .accessibilityIdentifier("bridgevm.create.windows.iso.download")
-                }
-                CreateVMFileRow(title: "Choose ISO…", path: isoPath, id: "iso", action: pickISO)
-            }
+            LibraryFileField(title: "Windows 11 Arm ISO", detail: "BridgeVM copies the ISO into the new VM.",
+                accessibilityIdentifier: "bridgevm.create.windows.iso", path: $isoPath, extensions: ["iso", "img", "dmg"])
+            Link("Download from Microsoft", destination: Self.windowsISODownload)
+                .font(.callout)
+                .accessibilityIdentifier("bridgevm.create.windows.iso.download")
 
             Divider()
 
@@ -38,10 +31,10 @@ struct CreateWindowsInstallFields: View {
                 // the group through the labelled button, as with the runtime diagnostics.
                 DisclosureGroup(isExpanded: $drivers.showsOwnDrivers) {
                     VStack(alignment: .leading, spacing: 8) {
-                        CreateVMFileRow(title: "Driver Folder…", path: drivers.payloadPath,
-                                        id: "guest-payload", action: pickGuestPayload)
-                        CreateVMFileRow(title: "SHA-256 Manifest…", path: drivers.manifestPath,
-                                        id: "guest-manifest", action: pickGuestPayloadManifest)
+                        LibraryFileField(title: "Driver folder", detail: "Signed Arm64 storage, serial and network drivers.",
+                            accessibilityIdentifier: "bridgevm.create.windows.guest-payload", path: $drivers.payload, chooseDirectory: true)
+                        LibraryFileField(title: "SHA-256 manifest", detail: "The .tsv file that lists every driver file and its hash.",
+                            accessibilityIdentifier: "bridgevm.create.windows.guest-manifest", path: $drivers.manifest, extensions: ["tsv"])
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
@@ -88,35 +81,6 @@ struct CreateWindowsInstallFields: View {
             Text(message).foregroundStyle(.red)
             Text(drivers.ready ? "You can continue with the drivers and manifest already selected."
                                : "You can also choose a driver folder and its SHA-256 manifest.")
-        }
-    }
-}
-
-struct CreateVMFileRow: View {
-    let title: String
-    let path: String
-    let id: String
-    let action: () -> Void
-    var clear: (() -> Void)? = nil
-
-    var body: some View {
-        let identifier = "bridgevm.create.windows.\(id)"
-        HStack(spacing: 8) {
-            Button(title, action: action).fixedSize().accessibilityIdentifier(identifier)
-            Text(path.isEmpty ? "None selected" : (path as NSString).lastPathComponent)
-                .font(.callout).foregroundStyle(path.isEmpty ? .secondary : .primary)
-                .lineLimit(1).truncationMode(.middle)
-                .help(path)
-                .accessibilityIdentifier("\(identifier).selection")
-                .accessibilityValue(path)
-            if let clear, !path.isEmpty {
-                Button(action: clear) { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("\(identifier).clear")
-                    .help("Use default boot settings")
-                    .accessibilityLabel("Remove UEFI variables file and use default boot settings")
-            }
         }
     }
 }

@@ -25,11 +25,9 @@ impl MediaLease {
         self.replace_keys(keys)
     }
 
-    pub(super) fn replace_keys(&mut self, mut keys: BTreeSet<String>) -> io::Result<()> {
-        keys.extend(self.pinned.iter().cloned());
+    pub(super) fn replace_keys(&mut self, keys: BTreeSet<String>) -> io::Result<()> {
         let mut added = Self {
             files: BTreeMap::new(),
-            pinned: BTreeSet::new(),
         };
         let missing: Vec<_> = keys
             .iter()

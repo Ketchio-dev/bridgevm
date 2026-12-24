@@ -100,26 +100,26 @@ final class HvfOrderedPointerCoalescingTests: XCTestCase {
 
         var queue = HvfOrderedInputQueue()
         XCTAssertTrue(queue.enqueue(.pointer("press:1x1"), now: now))
-        let press = try sent(queue.poll(now: now))
-        for _ in 0..<62 { XCTAssertTrue(queue.enqueue(.key("a"), now: now)) }
+        let press = try queue.take(now: now)
+        for _ in 0..<62 { XCTAssertTrue(queue.enqueue(.key("tab"), now: now)) }
         XCTAssertTrue(queue.enqueue(.pointer("move:1x1"), now: now))
         XCTAssertEqual(queue.count, HvfOrderedInputQueue.maximumEvents)
-        XCTAssertFalse(queue.enqueue(.key("b"), now: now))
+        XCTAssertFalse(queue.enqueue(.key("tab"), now: now))
         XCTAssertTrue(queue.enqueue(.pointer("move:32767x32767"), now: now), "a replacement needs no free slot")
         XCTAssertEqual(queue.count, HvfOrderedInputQueue.maximumEvents)
-        let others = "press:1x1".utf8.count + 62
+        let others = "press:1x1".utf8.count + 62 * 3
         XCTAssertEqual(queue.byteCount, others + "move:32767x32767".utf8.count)
         XCTAssertTrue(queue.enqueue(.pointer("move:5x5"), now: now))
         XCTAssertEqual(queue.byteCount, others + "move:5x5".utf8.count)
-        XCTAssertEqual(queue.acknowledge(press, succeeded: true, now: now), .completed)
+        XCTAssertTrue(queue.confirm(press, now: now))
         for _ in 0..<62 {
-            let key = try sent(queue.poll(now: now))
-            XCTAssertEqual(queue.acknowledge(key, succeeded: true, now: now), .completed)
+            let key = try queue.take(now: now)
+            XCTAssertTrue(queue.confirm(key, now: now))
         }
-        let move = try sent(queue.poll(now: now))
+        let move = try queue.take(now: now)
         XCTAssertEqual(move.event, .pointer("move:5x5"))
-        XCTAssertEqual(queue.acknowledge(move, succeeded: true, now: now), .completed)
-        XCTAssertEqual(queue.poll(now: now), .idle)
+        XCTAssertTrue(queue.confirm(move, now: now))
+        XCTAssertEqual(queue.count, 0)
         XCTAssertEqual(queue.byteCount, 0)
     }
 
@@ -127,21 +127,21 @@ final class HvfOrderedPointerCoalescingTests: XCTestCase {
         var queue = HvfOrderedInputQueue()
         let text = String(repeating: "a", count: HvfOrderedInputQueue.maximumBytes - 15)
         XCTAssertTrue(queue.enqueue(.text(text), now: now))
-        let active = try sent(queue.poll(now: now))
+        let active = try queue.take(now: now)
         XCTAssertTrue(queue.enqueue(.pointer("move:1x1"), now: now))
         XCTAssertFalse(queue.enqueue(.pointer("move:32767x32767"), now: now))
         XCTAssertEqual(queue.byteCount, HvfOrderedInputQueue.maximumBytes - 7)
         XCTAssertTrue(queue.enqueue(.pointer("move:2x2"), now: now))
         XCTAssertEqual(queue.count, 2)
-        XCTAssertEqual(queue.acknowledge(active, succeeded: true, now: now), .completed)
-        XCTAssertEqual(try sent(queue.poll(now: now)).event, .pointer("move:2x2"))
+        XCTAssertTrue(queue.confirm(active, now: now))
+        XCTAssertEqual(try queue.take(now: now).event, .pointer("move:2x2"))
     }
 
     /// A trackpad flick sends scrolls faster than the agent answers: one slot holds them behind the request in flight.
     func testScrollsBehindAnInFlightRequestBecomeOneQueuedScroll() throws {
         var queue = HvfOrderedInputQueue()
         XCTAssertTrue(queue.enqueue(.pointer("scrollunits:-10,0@1x1"), now: now))
-        var ticket = try sent(queue.poll(now: now))
+        var ticket = try queue.take(now: now)
         for index in 0..<100 { XCTAssertTrue(queue.enqueue(.pointer("scrollunits:-15,3@\(index)x7"), now: now)) }
         XCTAssertEqual(queue.count, 2)
         let apart: [HvfOrderedInputQueue.Event] = [.pointer("scrollunits:-15,0@5x5:c"),
@@ -149,11 +149,9 @@ final class HvfOrderedPointerCoalescingTests: XCTestCase {
         for event in apart { XCTAssertTrue(queue.enqueue(event, now: now)) }
         XCTAssertEqual(queue.count, 6, "other modifiers, a zero sum and a key between keep scrolls apart")
         var events: [HvfOrderedInputQueue.Event] = []
-        while queue.acknowledge(ticket, succeeded: true, now: now) == .completed,
-              case let .send(next) = queue.poll(now: now) {
-            XCTAssertNotNil(HvfGuestInputEncoding(next.event), "\(next.event)")
-            events.append(next.event)
-            ticket = next
+        while queue.confirm(ticket, now: now), queue.count > 0 {
+            ticket = try queue.take(now: now)
+            events.append(ticket.event)
         }
         XCTAssertEqual(events, [.pointer("scrollunits:-1200,300@99x7")] + apart,
                        "summed within the agent's bound, at the newest position")
@@ -164,21 +162,13 @@ final class HvfOrderedPointerCoalescingTests: XCTestCase {
     func testAFullQueueStillTakesAButtonRelease() throws {
         var queue = HvfOrderedInputQueue()
         XCTAssertTrue(queue.enqueue(.pointer("press:1x1"), now: now))
-        _ = try sent(queue.poll(now: now))
-        for _ in 1..<HvfOrderedInputQueue.maximumEvents { XCTAssertTrue(queue.enqueue(.key("a"), now: now)) }
+        _ = try queue.take(now: now)
+        for _ in 1..<HvfOrderedInputQueue.maximumEvents { XCTAssertTrue(queue.enqueue(.key("tab"), now: now)) }
         XCTAssertFalse(queue.enqueue(.pointer("click:2x2"), now: now), "the queue is full")
         for release in ["release:2x2", "rightrelease:2x2:c", "middlerelease:2x2", "releaseall:2x2"] {
             XCTAssertTrue(queue.enqueue(.pointer(release), now: now), release)
         }
         XCTAssertEqual(queue.count, HvfOrderedInputQueue.maximumEvents + 4)
-    }
-
-    private func sent(_ transition: HvfOrderedInputQueue.Transition) throws -> HvfOrderedInputQueue.Ticket {
-        guard case let .send(ticket) = transition else {
-            XCTFail("Expected a dispatched input ticket, got \(transition)")
-            throw NSError(domain: "HvfOrderedPointerCoalescingTests", code: 1)
-        }
-        return ticket
     }
 }
 
