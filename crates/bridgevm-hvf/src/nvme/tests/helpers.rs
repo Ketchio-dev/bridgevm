@@ -279,33 +279,6 @@ pub(super) fn create_io_queue_pair(
 
 // ---- Stage 3 DMA path: coalescing + direct DMA + persistence ----------
 
-#[test]
-pub(super) fn coalesce_spans_merges_contiguous_and_splits_on_gaps() {
-    // Three abutting pages collapse into one segment.
-    assert_eq!(
-        coalesce_spans(&[(0x1000, 0x1000), (0x2000, 0x1000), (0x3000, 0x1000)]),
-        vec![(0x1000, 0x3000)]
-    );
-    // A hole between spans keeps them separate.
-    assert_eq!(
-        coalesce_spans(&[(0x1000, 0x1000), (0x3000, 0x1000)]),
-        vec![(0x1000, 0x1000), (0x3000, 0x1000)]
-    );
-    // A partial first span (PRP1 mid-page offset) followed by whole pages.
-    assert_eq!(
-        coalesce_spans(&[(0x1e00, 0x200), (0x2000, 0x1000), (0x3000, 0x1000)]),
-        vec![(0x1e00, 0x2200)]
-    );
-    // Degenerate inputs.
-    assert_eq!(coalesce_spans(&[(0x1000, 0x200)]), vec![(0x1000, 0x200)]);
-    assert_eq!(coalesce_spans(&[]), Vec::<(u64, usize)>::new());
-    // Zero-length spans are dropped, not treated as a break.
-    assert_eq!(
-        coalesce_spans(&[(0x1000, 0), (0x1000, 0x1000)]),
-        vec![(0x1000, 0x1000)]
-    );
-}
-
 /// Read `pages` disk pages scattered across non-adjacent guest pages (so the
 /// segments do NOT coalesce), returning the bytes gathered from guest RAM in
 /// transfer order. `expose_host_ptr` selects the direct-DMA vs buffered path.

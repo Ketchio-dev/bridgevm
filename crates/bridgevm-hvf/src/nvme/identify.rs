@@ -1,6 +1,7 @@
 //! Construction of Identify data structures.
 
 use super::*;
+use crate::fwcfg::GuestMemoryMut;
 
 /// Copy `s` into `dst` as ASCII, space-padding the remainder (NVMe string
 /// fields are space- not NUL-padded).
@@ -158,5 +159,42 @@ impl NvmeController {
         append_namespace_id_descriptor(&mut d, &mut off, 0x02, &nguid);
         append_namespace_id_descriptor(&mut d, &mut off, 0x01, &eui64);
         d
+    }
+
+    /// IDENTIFY (CNS in CDW10 bits 7:0). Scatter its 4 KiB structure through PRPs.
+    pub(crate) fn admin_identify(
+        &mut self,
+        cmd: &SubmissionEntry,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> u16 {
+        let cns = cmd.cdw10 & 0xff;
+        let data = match cns {
+            IDENTIFY_CNS_CONTROLLER => self.identify_controller(),
+            IDENTIFY_CNS_COMMAND_SET_CONTROLLER => {
+                let csi = ((cmd.cdw11 >> 24) & 0xff) as u8;
+                if csi != COMMAND_SET_NVM {
+                    return SC_INVALID_FIELD;
+                }
+                self.identify_command_set_controller()
+            }
+            IDENTIFY_CNS_ACTIVE_NAMESPACE_LIST => self.identify_active_namespace_list(cmd.nsid),
+            IDENTIFY_CNS_NAMESPACE_DESCRIPTOR_LIST => {
+                if self.backend_for_nsid(cmd.nsid).is_some() {
+                    self.identify_namespace_descriptor_list(cmd.nsid)
+                } else {
+                    return SC_INVALID_FIELD;
+                }
+            }
+            IDENTIFY_CNS_NAMESPACE => {
+                if self.backend_for_nsid(cmd.nsid).is_some() {
+                    self.identify_namespace(cmd.nsid)
+                } else {
+                    // Unallocated namespace ⇒ a zeroed structure (NVMe 1.4).
+                    [0u8; PAGE_SIZE]
+                }
+            }
+            _ => return SC_INVALID_FIELD,
+        };
+        self.write_admin_data(cmd, &data, mem)
     }
 }

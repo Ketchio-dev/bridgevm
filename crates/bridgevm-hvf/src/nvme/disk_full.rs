@@ -132,9 +132,7 @@ impl NvmeController {
                 self.held[0].errno = errno;
                 return false;
             }
-            if let Some(slot) = self.flush_reserved.get_mut(usize::from(cqid)) {
-                *slot = slot.saturating_sub(1);
-            }
+            self.flush_reserved[usize::from(cqid)] -= 1;
             completions.extend(self.complete_taken(sqid, cqid, &cmd, status, mem));
         }
         self.storage_full.store(false, Ordering::Release);
@@ -149,9 +147,7 @@ impl NvmeController {
             if !dropped(held.sqid) {
                 return true;
             }
-            if let Some(slot) = reserved.get_mut(usize::from(held.cqid)) {
-                *slot = slot.saturating_sub(1);
-            }
+            reserved[usize::from(held.cqid)] -= 1;
             false
         });
         if self.held.is_empty() {

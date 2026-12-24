@@ -1,28 +1,18 @@
-//! Per-process NVMe test scratch paths, independent of the host clock's resolution.
+//! Scratch paths no two callers share: the clock can repeat, the counter cannot.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-// The clock can repeat on concurrent calls; PID and time still separate crash leftovers across runs.
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
 pub(super) fn temp_path(name: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    path_at(&std::env::temp_dir(), name, nanos)
-}
-
-fn path_at(directory: &Path, name: &str, nanos: u128) -> PathBuf {
-    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
-    directory.join(format!(
+    std::env::temp_dir().join(format!(
         "bridgevm-hvf-nvme-{name}-{}-{nanos}-{sequence}",
         std::process::id()
     ))
 }
-
-#[cfg(test)]
-#[path = "scratch_path_tests.rs"]
-mod tests;

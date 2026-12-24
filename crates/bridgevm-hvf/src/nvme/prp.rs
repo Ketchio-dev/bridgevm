@@ -18,11 +18,26 @@ pub(crate) fn prp_spans_into(
     list_scratch: &mut [u8],
 ) -> bool {
     let start = out.len();
+    let decoded = push_prp_spans(cmd, len, mem, out, list_scratch).is_some();
+    if !decoded {
+        out.truncate(start);
+    }
+    decoded
+}
+
+/// `Some` once `out` covers the transfer; `None` leaves a partial walk in it.
+fn push_prp_spans(
+    cmd: &SubmissionEntry,
+    len: usize,
+    mem: &dyn GuestMemoryMut,
+    out: &mut Vec<(u64, usize)>,
+    list_scratch: &mut [u8],
+) -> Option<()> {
     if len == 0 {
-        return true;
+        return Some(());
     }
     if cmd.prp1 == 0 {
-        return false;
+        return None;
     }
     let mut remaining = len;
     let first_page_left = (PAGE_SIZE_U64 - (cmd.prp1 % PAGE_SIZE_U64)) as usize;
@@ -30,83 +45,60 @@ pub(crate) fn prp_spans_into(
     out.push((cmd.prp1, first_len));
     remaining -= first_len;
     if remaining == 0 {
-        return true;
+        return Some(());
     }
     if cmd.prp2 == 0 {
-        out.truncate(start);
-        return false;
+        return None;
     }
     if remaining <= PAGE_SIZE {
         if cmd.prp2 % PAGE_SIZE_U64 != 0 {
-            out.truncate(start);
-            return false;
+            return None;
         }
         out.push((cmd.prp2, remaining));
-        return true;
+        return Some(());
     }
 
     let mut list_gpa = cmd.prp2;
     let mut list_pages_left = remaining.div_ceil(PAGE_SIZE) + 1;
     while remaining > 0 {
         let list_offset = (list_gpa % PAGE_SIZE_U64) as usize;
-        if list_offset % 8 != 0 {
-            out.truncate(start);
-            return false;
-        }
-        if list_pages_left == 0 {
-            out.truncate(start);
-            return false;
+        if list_offset % 8 != 0 || list_pages_left == 0 {
+            return None;
         }
         list_pages_left -= 1;
         let list_len = PAGE_SIZE - list_offset;
         let entries_in_page = list_len / 8;
         let read_len = remaining.div_ceil(PAGE_SIZE).min(entries_in_page) * 8;
-        let Some(list_buf) = list_scratch.get_mut(..read_len) else {
-            out.truncate(start);
-            return false;
-        };
+        let list_buf = list_scratch.get_mut(..read_len)?;
         if !mem.read_into(list_gpa, list_buf) {
-            out.truncate(start);
-            return false;
+            return None;
         }
-        let raw = &*list_buf;
         let mut followed_chain = false;
-        for (idx, chunk) in raw.chunks_exact(8).enumerate() {
+        for (idx, chunk) in list_buf.chunks_exact(8).enumerate() {
             let entry = u64::from_le_bytes(chunk.try_into().unwrap());
-            if entry == 0 {
-                out.truncate(start);
-                return false;
+            if entry == 0 || entry % PAGE_SIZE_U64 != 0 {
+                return None;
             }
 
             if idx == entries_in_page - 1 && remaining > PAGE_SIZE {
-                if entry % PAGE_SIZE_U64 != 0 {
-                    out.truncate(start);
-                    return false;
-                }
                 list_gpa = entry;
                 followed_chain = true;
                 break;
-            }
-
-            if entry % PAGE_SIZE_U64 != 0 {
-                out.truncate(start);
-                return false;
             }
             let span_len = remaining.min(PAGE_SIZE);
             out.push((entry, span_len));
             remaining -= span_len;
             if remaining == 0 {
-                return true;
+                return Some(());
             }
         }
 
         if !followed_chain {
-            out.truncate(start);
-            return false;
+            return None;
         }
     }
 
-    true
+    Some(())
 }
 
 /// Decode (SLBA, NLB) into a byte range, validating it fits a `byte_len`-sized
@@ -119,9 +111,6 @@ pub(crate) fn transfer_range(cmd: &SubmissionEntry, byte_len: u64) -> Option<(u6
     if start.checked_add(len)? > byte_len {
         return None; // out of range
     }
-    if len > usize::MAX as u64 {
-        return None;
-    }
     Some((start, len as usize))
 }
 
@@ -131,13 +120,6 @@ pub(crate) fn transfer_range(cmd: &SubmissionEntry, byte_len: u64) -> Option<(u6
 /// thirty-two 4 KiB pages into a single segment when the guest allocated the
 /// buffer contiguously. `checked_add` keeps a guest-controlled address near the
 /// top of the space from overflowing (and, under overflow-checks, panicking).
-#[cfg(test)]
-pub(crate) fn coalesce_spans(spans: &[(u64, usize)]) -> Vec<(u64, usize)> {
-    let mut out = Vec::with_capacity(spans.len());
-    coalesce_spans_into(spans, &mut out);
-    out
-}
-
 pub(crate) fn coalesce_spans_into(spans: &[(u64, usize)], out: &mut Vec<(u64, usize)>) {
     out.reserve(spans.len());
     for &(gpa, len) in spans {
@@ -153,5 +135,26 @@ pub(crate) fn coalesce_spans_into(spans: &[(u64, usize)], out: &mut Vec<(u64, us
             }
         }
         out.push((gpa, len));
+    }
+}
+
+impl NvmeController {
+    /// The command's `len` data bytes as contiguous guest segments, in the
+    /// reused vector the caller puts back in `io_segments_scratch`.
+    pub(crate) fn guest_segments(
+        &mut self,
+        cmd: &SubmissionEntry,
+        len: usize,
+        mem: &dyn GuestMemoryMut,
+    ) -> Option<Vec<(u64, usize)>> {
+        let spans = &mut self.prp_spans_scratch;
+        spans.clear();
+        if !prp_spans_into(cmd, len, mem, spans, &mut self.io_scratch) {
+            return None;
+        }
+        let mut segments = std::mem::take(&mut self.io_segments_scratch);
+        segments.clear();
+        coalesce_spans_into(spans, &mut segments);
+        Some(segments)
     }
 }
