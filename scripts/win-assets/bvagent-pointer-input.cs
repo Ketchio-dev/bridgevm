@@ -24,10 +24,11 @@ namespace BridgeVM {
             }
             if (command.Length > 64) throw new ArgumentException("pointer-input-length");
             if (command.IndexOf('/') < 0) return BuildAction(command, actions);
-            Match frame = Regex.Match(command, @"\A(move|click|doubleclick|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
+            Match frame = Regex.Match(command, @"\A(move|click|doubleclick|rightclick|middleclick|drag):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+(?:,[0-9]+x[0-9]+)?)\z");
             if (!frame.Success && target != null) throw new ArgumentException("pointer-input-format");
             if (!frame.Success) return BuildAction(command, actions);
-            Input[] inputs = BuildAction(frame.Groups[1].Value + ":" + frame.Groups[4].Value, actions);
+            Input[] inputs = frame.Groups[1].Value == "drag" ? BuildDrag(frame.Groups[4].Value) :
+                BuildAction(frame.Groups[1].Value + ":" + frame.Groups[4].Value, actions);
             int width = Int32.Parse(frame.Groups[2].Value, CultureInfo.InvariantCulture);
             int height = Int32.Parse(frame.Groups[3].Value, CultureInfo.InvariantCulture);
             int[] screen = PrimaryScreen();
@@ -164,9 +165,56 @@ namespace BridgeVM {
         public static uint InsertPointer(string command) { return InsertPointer(command, InsertEvents); }
         public static uint InsertPointer(string command, Sender send) {
             Input[] inputs = BuildPointer(command, HeldActions);
+            if (command.StartsWith("drag:", StringComparison.Ordinal)) return InsertDrag(inputs, send);
             uint inserted = send(inputs);
             RequireComplete(inserted, (uint)inputs.Length);
             return inserted;
+        }
+        // `<x>x<y>,<x>x<y>`: a left press, twelve moves in a straight line, the last one at the end, and the release there.
+        // Only BuildPointer's screenshot form reaches Windows; INPUTCAPS builds one without sending it.
+        public static Input[] BuildDrag(string places) {
+            string[] ends = places.Split(',');
+            if (ends.Length != 2 || ends[0] == ends[1]) throw new ArgumentException("pointer-input-drag");
+            MouseInput from = BuildAction("move:" + ends[0], null)[0].Data.Mouse, to = BuildAction("move:" + ends[1], null)[0].Data.Mouse;
+            Input[] inputs = new Input[14];
+            inputs[0] = MouseEvent(from.X, from.Y, 0x8003);
+            for (int i = 1; i <= 12; i++)
+                inputs[i] = MouseEvent(from.X + (to.X - from.X) * i / 12, from.Y + (to.Y - from.Y) * i / 12, 0x8001);
+            inputs[13] = MouseEvent(to.X, to.Y, 0x8005);
+            return inputs;
+        }
+        // A contract test puts its own here.
+        public static Action<int> DragWait = System.Threading.Thread.Sleep;
+        // One batch isn't enough: Windows keeps only the newest unread mouse move, and an app that asks for the
+        // button or the pointer's place would find the drag already over. So each event goes alone, with time to be
+        // read. No move goes later than 1.5 s after the press; a drag that fails or stalls ends where the pointer is.
+        private static uint InsertDrag(Input[] inputs, Sender send) {
+            System.Diagnostics.Stopwatch held = System.Diagnostics.Stopwatch.StartNew();
+            RequireComplete(send(new Input[] { inputs[0] }), 1);
+            bool complete = false;
+            try {
+                DragWait(50);
+                for (int i = 1; i <= 12; i++) {
+                    if (held.ElapsedMilliseconds > 1500) throw new TimeoutException();
+                    RequireComplete(send(new Input[] { inputs[i] }), 1);
+                    DragWait(i < 12 ? 15 : 100);
+                }
+                complete = true;
+            } catch (Exception) { }
+            // Releasing twice adds no click, so only this is repeated. LEFTUP 4 alone lifts the button without a move.
+            Input release = complete ? inputs[13] : MouseEvent(0, 0, 4);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                try {
+                    if (send(new Input[] { release }) == 1) {
+                        if (!complete) break;
+                        return (uint)inputs.Length;
+                    }
+                } catch (Exception) { }
+                if (attempt == 2) throw new InvalidOperationException("pointer-drag-held");
+                release = MouseEvent(0, 0, 4);
+                DragWait(15);
+            }
+            throw new InvalidOperationException("pointer-drag-incomplete");
         }
         // MOUSEEVENTF_XDOWN 0x80 and XUP 0x100 name their button in mouseData: XBUTTON1 (back) 1, XBUTTON2 (forward) 2.
         private static Input XButton(int x, int y, uint flags, uint button) {

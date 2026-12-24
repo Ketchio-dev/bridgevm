@@ -144,6 +144,11 @@ def tools(options):
                                          "pixels from the top left of the returned image, not a scaled preview. For crops, "
                                          "do not add cropX or cropY; the server adds them. Use metadata.width × metadata.height. "
                                          "Requires updated Guest Tools and a single primary Windows display. Content may have changed.")
+        descriptions["drag-pixel"] = ("Drag with the left button from x,y to toX,toY: select text, move a slider or window. Both are "
+                                      "pixels of the latest screenshot, counted as for bridgevm_pointer_pixel. Uses up that frameId; take a new "
+                                      "screenshot afterwards. For a target outside a window, drag in a full screenshot. Requires "
+                                      "inputCapabilities.flags.drag and a single primary Windows display. Success confirms "
+                                      "insertion only. A drop can move or delete files. Never replay an uncertain drag.")
     vm = {"type": "string", "minLength": 1, "description": "Exact ID returned by bridgevm_list"}
     if options.vm:
         vm["enum"] = options.vm
@@ -169,6 +174,7 @@ def tools(options):
     }
     extra["controls"] = extra["focus-window"]
     extra["pointer-pixel"] = {**extra["pointer"], "frameId": {"type": "string", "pattern": "^[a-f0-9]{32}$"}}
+    extra["drag-pixel"] = {"frameId": extra["pointer-pixel"]["frameId"], **{k: coordinate for k in ("x", "y", "toX", "toY")}}
     result = {}
     for command, description in descriptions.items():
         if command in ("pointer", "pointer-pixel"):
@@ -196,7 +202,7 @@ def tools(options):
         result[name] = types.Tool(name=name, description=description,
             inputSchema={"type": "object", "properties": fields, "required": required, "additionalProperties": False},
             annotations=types.ToolAnnotations(readOnlyHint=readonly, idempotentHint=readonly,
-                destructiveHint=command in (*SAVES, "stop", "key", "text", "pointer", "pointer-pixel", "scroll", "exec", "launch-app", "focus-window"), openWorldHint=not readonly))
+                destructiveHint=command in (*SAVES, "stop", "key", "text", "pointer", "pointer-pixel", "drag-pixel", "scroll", "exec", "launch-app", "focus-window"), openWorldHint=not readonly))
     return result
 
 
@@ -355,12 +361,14 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
     if vm is not None and (vm.startswith("-") or "/" in vm or (options.vm and vm not in options.vm)):
         return failure("Use an exact permitted ID from bridgevm_list.")
     frame = None
-    if command == "pointer-pixel":
+    if command in ("pointer-pixel", "drag-pixel"):
         frame = frames.get(vm)
         if frame is None or frame["frameId"] != args["frameId"]:
             return failure("Take a new screenshot of this VM and use its frameId.")
-        if args["x"] >= frame["width"] or args["y"] >= frame["height"]:
+        if max(args["x"], args.get("toX", 0)) >= frame["width"] or max(args["y"], args.get("toY", 0)) >= frame["height"]:
             return failure("Choose a pixel inside the returned image.")
+        if command == "drag-pixel" and (args["x"], args["y"]) == (args["toX"], args["toY"]):
+            return failure("Choose two different pixels.")
         # Invalidate before dispatch: an interrupted or unconfirmed click may still take effect.
         del frames[vm]
         command = "pointer"
@@ -434,18 +442,21 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
             elif command == "key":
                 argv.extend(["--", args["key"]])
             elif command == "pointer":
-                action = f"scroll:{args['ticks']}@" if "ticks" in args else args["action"] + ":"
+                action = f"scroll:{args['ticks']}@" if "ticks" in args else args.get("action", "drag") + ":"
+                end = ""
                 x, y = args["x"], args["y"]
                 if frame:
                     x += frame.get("cropX", 0)
                     y += frame.get("cropY", 0)
+                    if "toX" in args:
+                        end = f",{args['toX'] + frame.get('cropX', 0)}x{args['toY'] + frame.get('cropY', 0)}"
                     w, h = frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"])
                     argv.extend(["--pixels", f"{w}x{h}", "--expect-run", frame["runRef"]])
                     if "window" in frame:
                         target = frame["window"]
                         bounds = f"{frame['cropX']},{frame['cropY']},{frame['width']},{frame['height']}"
                         argv.extend(["--expect-window", f"{target['hwnd']}:{target['pid']}:{bounds}"])
-                argv.append(f"{action}{x}x{y}")
+                argv.append(f"{action}{x}x{y}{end}")
             elif command == "resize":
                 argv.append(f"{args['width']}x{args['height']}")
             elif command == "screenshot":
@@ -492,7 +503,7 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
                         or any(type(meta[k]) is not int or not 1 <= meta[k] <= 16384 for k in ("width", "height"))):
                     return failure("Unexpected 2D frame dimensions. Check the installed CLI.")
                 return result(dict(report, metadata=meta))
-            if frame and data["ok"]:
+            if frame and data["ok"] and "toX" not in args:  # A drag moves what the image showed.
                 frames[vm] = frame
             if command == "launch-app" and data["ok"] and data.get("requested") is not True:
                 return failure("Could not confirm the app request. Check Windows; the request was not repeated.")
@@ -555,7 +566,7 @@ async def serve(options):
     latest = {}
 
     async def dispatch(command, args):
-        if frames is None or command not in ("screenshot", "pointer-pixel", "focus-window"):
+        if frames is None or command not in ("screenshot", "pointer-pixel", "drag-pixel", "focus-window"):
             return await invoke(options, command, args, changes=changes, latest=latest)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.

@@ -678,6 +678,61 @@ print(json.dumps(report))
             self.assertEqual([base64.b64decode(c.split()[2]) for c in self.fixture.commands if c.startswith("POINTERINPUT ")],
                              [b"doubleclick:0x0", guarded, guarded])
 
+    async def test_drag_uses_two_pixels_of_the_latest_image_once(self):
+        tool = "drag_pixel"
+        for group in ("screen", "input"):
+            async with self.client("--vm", self.vm, "--allow", group) as client:
+                self.assertNotIn("bridgevm_" + tool, [t.name for t in (await client.list_tools()).tools])
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_drag_pixel"].annotations.destructive_hint)
+            self.assertFalse(tools["bridgevm_drag_pixel"].annotations.read_only_hint)
+
+            async def target(**region):
+                shot = await self.call(client, "screenshot", vm=self.vm, **region)
+                return dict(vm=self.vm, frameId=shot["metadata"]["frameId"], x=0, y=0, toX=1, toY=0)
+
+            sent = lambda: [base64.b64decode(c.split()[2]) for c in self.fixture.commands if c.startswith("POINTERINPUT ")]
+            drag = await target()
+            for bad in (dict(toX=2), dict(toY=1), dict(x=2), dict(toX=0), dict(toX=1.0), dict(frameId="0" * 32), dict(action="click")):
+                await self.call(client, tool, error=True, **dict(drag, **bad))
+            self.assertEqual(self.fixture.commands, [])
+            refused = await self.call(client, tool, error=True, **drag)  # The fixture's older Guest Tools.
+            self.assertIn("Guest Tools", refused["error"])
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["INPUTCAPS"])
+
+            original = vmctl_fixture.reply
+            receipt = "BVINPUT_INSERTED {} 14"
+
+            def reply(command):
+                verb, request, *_ = command.split()
+                if verb == "INPUTCAPS":
+                    return command, (f"BVINPUT_CAPS {request} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\n"
+                                     f"| BVINPUT_POINTER {request} DRAG")
+                if verb == "POINTERINPUT":
+                    return f"{verb} {request}", receipt.format(request)
+                return original(command)
+
+            with patch.object(vmctl_fixture, "reply", reply):
+                drag = await target()
+                self.assertEqual((await self.call(client, tool, **drag))["insertedEvents"], 14)
+                self.assertEqual(sent(), [b"drag:2x1/8192x16384,24576x16384"])
+                # What was under both pixels may have moved, so even a confirmed drag spends the image.
+                await self.call(client, tool, error=True, **drag)
+                await self.call(client, "pointer_pixel", error=True, vm=self.vm, frameId=drag["frameId"], action="click", x=0, y=0)
+                display = self.fixture.library / self.vm / "logs/hvf/display.fb"
+                display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 4, 1, 16, 0x34325258, 4) + bytes(16))
+                self.fixture.window = "123 456 1 0 3 1"
+                drag = await target(window=dict(hwnd="123", pid=456))
+                await self.call(client, tool, **dict(drag, x=1, toX=2))
+                self.assertEqual(sent()[-1], b"drag:4x1/20480x16384,28672x16384@123:456:1,0,3,1")
+                receipt = "BVINPUT_INSERTED {} 5"
+                drag = await target()
+                uncertain = await self.call(client, tool, error=True, **drag)
+                self.assertIn("not replayed", uncertain["error"])
+                await self.call(client, tool, error=True, **drag)
+                self.assertEqual(len(sent()), 3)
+
     async def test_pixel_input_is_relative_to_latest_image_and_bound_to_its_run(self):
         for group in ("screen", "input"):
             async with self.client("--vm", self.vm, "--allow", group) as client:

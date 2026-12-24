@@ -326,6 +326,11 @@ function Get-InputCapabilities([string]$Request) {
         if (('BridgeVM.BvTextPackets' -as [type]) -and (Test-Path -LiteralPath (Join-Path $script:BvInputSourceRoot 'bvagent-text-packets-arm64.dll'))) {
             $keySupport += "`nBVINPUT_TEXT $Request QUEUED_DISPATCH"
         }
+        # A paced left drag: press, twelve moves, release. A resident older pointer module has no builder for it.
+        try {
+            $dragged = ([BridgeVM.BvUnicodeInput]::BuildDrag('0x0,32767x32767') | ForEach-Object { $_.Data.Mouse.Flags }) -join ','
+            if ($dragged -ceq ('32771' + (',32769' * 12) + ',32773')) { $keySupport += "`nBVINPUT_POINTER $Request DRAG" }
+        } catch { }
         return @{ Exit = 0; Out = (('BVINPUT_CAPS {0} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536' -f $Request) + $keySupport) }
     } catch {
         return @{ Exit = 1; Out = 'BVINPUT_CAPS_FAILED unavailable' }
