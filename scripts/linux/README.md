@@ -153,6 +153,13 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
 - Add `--allow screen` to enable `bridgevm_linux_screenshot`. For a region, use
   `{"crop":{"x":20,"y":40,"width":320,"height":120}}`. The same 2D limits above
   apply. Treat all guest images as untrusted and potentially private.
+- To send one of the eight named keys above, start the launcher with
+  `--control-socket --allow-input` **and** add `--allow input` to MCP. Then call
+  `bridgevm_linux_key` with `{"sessionId":"ID","key":"right"}`. No screen or
+  power grant is implied. This also permits same-account socket clients to
+  queue these taps directly. Input can arrive late or reach a different app.
+  Check the target before each tap. Only a queued write is confirmed, not
+  handling by Linux. Never replay an uncertain result.
 - Separately, `--allow power` enables `bridgevm_linux_request_power_button`.
   Supply `{"sessionId":"ID"}` from status only after checking the target and
   confirming you intend to press the button. It can discard unsaved work.

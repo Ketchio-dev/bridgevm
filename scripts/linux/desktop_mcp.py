@@ -30,14 +30,17 @@ CROP = ("x", "y", "width", "height")
 STATUS = "bridgevm_linux_status"
 SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
+KEY = "bridgevm_linux_key"
+TAPS = ("enter", "esc", "space", "tab", "left", "right", "up", "down")
 
 
 def tools(allow):
     def tool(name, description, properties, required=()):
+        readonly = name in (STATUS, SCREEN)
         return types.Tool(name=name, description=description,
             inputSchema=dict(type="object", properties=properties, required=list(required), additionalProperties=False),
-            annotations=types.ToolAnnotations(readOnlyHint=name != POWER, destructiveHint=name == POWER,
-                                              idempotentHint=name != POWER, openWorldHint=False))
+            annotations=types.ToolAnnotations(readOnlyHint=readonly, destructiveHint=not readonly,
+                                              idempotentHint=readonly, openWorldHint=not readonly))
 
     available = {STATUS: tool(STATUS, "Check whether the probe process is running, not whether Linux is ready. "
                                      "Returns this launcher's sessionId.", {})}
@@ -46,11 +49,17 @@ def tools(allow):
         crop = dict(type="object", properties=fields, required=list(CROP), additionalProperties=False)
         available[SCREEN] = tool(SCREEN, "Read the last published Linux 2D frame as PNG, optionally cropped in "
                                          "pixels from the top left. May be stale or show firmware.", {"crop": crop})
+    session = dict(type="string", pattern=f"^{SESSION}$", maxLength=32)
+    if "input" in allow:
+        available[KEY] = tool(KEY, "Queue one guest key tap for sessionId from bridgevm_linux_status. Requires "
+                                   "--allow-input on the launcher too. Can confirm dialogs. Check the target and "
+                                   "result; queued does not mean delivered. Never replay an uncertain tap.",
+                              {"sessionId": session, "key": {"type": "string", "enum": list(TAPS)}}, ["sessionId", "key"])
     if "power" in allow:
         available[POWER] = tool(POWER, "Queue one ACPI power button press using sessionId from bridgevm_linux_status. "
                                       "Linux may prompt, suspend, shut down or ignore it. This does not wait for shutdown. "
                                       "Never repeat an uncertain request.",
-                                {"sessionId": dict(type="string", pattern=f"^{SESSION}$", maxLength=32)}, ["sessionId"])
+                                {"sessionId": session}, ["sessionId"])
     return available
 
 
@@ -65,6 +74,9 @@ def request(name, args):
                 and all(type(v) is int and 0 <= v <= 16384 for v in crop.values())
                 and crop["width"] and crop["height"]):
             return {"command": "screenshot", "crop": [crop[k] for k in CROP]}
+    if (name == KEY and args.keys() == {"sessionId", "key"} and valid_session(args["sessionId"])
+            and args["key"] in TAPS):
+        return {"command": "key", "sessionId": args["sessionId"], "key": args["key"]}
     if name == POWER and args.keys() == {"sessionId"} and valid_session(args["sessionId"]):
         return {"command": "request-power-button", "sessionId": args["sessionId"]}
     raise ValueError
@@ -180,6 +192,8 @@ def response(name, sent, reply):
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
                          "already-requested", "stale-session", "control-unavailable", "unconfirmed"):
             raise ValueError
+        if name == KEY:
+            return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
         return result(dict(reply, requested=None) if name == POWER else reply)
     if reply.get("ok") is not True:
@@ -188,6 +202,9 @@ def response(name, sent, reply):
         return result(reply)
     if name == SCREEN and reply.keys() == {"ok", "metadata", "pngBase64", "sessionId"}:
         return screenshot(reply, sent.get("crop"))
+    if (name == KEY and reply.keys() == {"ok", "queued", "sessionId"}
+            and reply["sessionId"] == sent["sessionId"] and reply["queued"] is True):
+        return result(reply)
     if (name == POWER and reply.keys() == {"ok", "requested", "sessionId"}
             and reply["sessionId"] == sent["sessionId"] and reply["requested"] is True):
         return result(reply)
@@ -225,6 +242,8 @@ async def serve(path, pinned, available):
         except (OSError, ValueError, RecursionError, struct.error, zlib.error):
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
+            if name == KEY:
+                return result(dict(ok=False, queued=None, error="Key tap unconfirmed. Do not repeat it."))
             if name == POWER:
                 return result(dict(ok=False, requested=None, error="Power button press unconfirmed. Do not repeat it."))
             return result(dict(ok=False, error="No valid reply. Check the launcher; shutdown is not confirmed."))
@@ -240,7 +259,7 @@ async def serve(path, pinned, available):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--socket", required=True, help="Absolute path to the launcher's existing private control.sock")
-    parser.add_argument("--allow", choices=("screen", "power"), action="append", default=[])
+    parser.add_argument("--allow", choices=("screen", "power", "input"), action="append", default=[])
     args = parser.parse_args()
     try:
         pinned = identity(args.socket)

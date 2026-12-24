@@ -109,6 +109,29 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.control.read_bytes(), b"POWERBUTTON\n")
             self.assertEqual(len(self.requests), 5, "Never replay an ambiguous write")
 
+    async def test_key_requires_launcher_and_tool_permission_and_current_session(self):
+        key = "bridgevm_linux_key"
+        args = dict(sessionId=self.console.session, key="right")
+        async with self.client("screen", "power") as client:
+            await self.call(client, key, error=True, **args)
+            self.assertEqual(self.requests, [])
+        async with self.client("input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(set(tools), {STATUS, key})
+            self.assertTrue(tools[key].annotations.destructive_hint)
+            await self.call(client, key, error=True, **args)  # launcher did not opt in
+            self.console.allow_input = True
+            await self.call(client, key, error=True, **dict(args, sessionId="0" * 32))
+            for bad in (dict(args, key="right\nRESET"), dict(args, repeat=2), dict(key="right")):
+                await self.call(client, key, error=True, **bad)
+            self.assertEqual(self.control.read_bytes(), b"")
+            self.assertEqual(len(self.requests), 2)
+            self.assertIs((await self.call(client, key, **args))["queued"], True)
+            self.malformed = b'{"ok":true,"queued":true}'
+            self.assertIsNone((await self.call(client, key, error=True, **args))["queued"])
+            self.assertEqual(self.control.read_bytes(), b"KEY right\nKEY right\n")
+            self.assertEqual(len(self.requests), 4)
+
     async def test_replacement_is_not_enough_to_authorize_another_launch(self):
         async with self.client("power") as client:
             session = (await self.call(client, STATUS))["sessionId"]
