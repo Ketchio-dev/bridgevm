@@ -57,7 +57,7 @@ Guest Tools is ready. Don't change anything.”**
 | --- | --- |
 | `bridgevm_doctor` | Executable discovery and protocol compatibility, not code signing |
 | `bridgevm_list`, `bridgevm_inspect` | Saved CPU, memory, backend and installation state, not running state |
-| `bridgevm_settings` | Saved display, hardware, network, microphone, integration and disk preferences. `sharedFolderConfigured` reports a saved folder pair without paths, not active syncing. Omitted values are unknown, not false. Use `bridgevm_status` for live observations. |
+| `bridgevm_settings` | Saved display, hardware, network, microphone, integration and disk preferences. `sharedFolderConfigured` reports a saved folder pair without paths, not active syncing. Omitted values aren't explicit false settings. Use `bridgevm_status` for live observations. |
 | `bridgevm_snapshot_list` | Saved snapshot IDs, UTC dates and live-state flags, newest first. No user labels or host paths. Does not verify or restore snapshots. |
 | `bridgevm_readiness` | Launch blockers separately from release blockers. `suspendStatePresent` reports a saved memory file, not whether it can resume. Omitted means unknown. Does not boot. |
 | `bridgevm_status` | The app's retained sessions, ownership, configuration match, graphics mode and Guest Tools observations |

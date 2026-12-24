@@ -92,7 +92,9 @@ a running VM applied or whether the guest supports them.
 
 `sharedFolderConfigured` tells you whether both sides of a shared folder are
 saved. It doesn't return either path or check that the folder exists or is
-syncing. Older versions omit this field; omission means unknown.
+syncing. A false value means there is no complete pair. An incomplete pair
+can still block startup; check `readiness`. Older versions omit this field;
+omission means unknown.
 
 To change both values, shut down Windows and keep the app open on the same library:
 
