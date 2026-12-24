@@ -284,6 +284,22 @@ class NativeCommandTests(unittest.TestCase):
         literal = vmctl.parser().parse_args(["text", "--json", "work", "--", "--stdin"])
         self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
 
+    def test_command_key_forwards_one_explicit_mode_without_input_or_replay(self):
+        command = ["set-command-key", "개발-vm"]
+        for mode, flags, status in (("mac", [], 0), ("windows", ["--json"], 1)):
+            args = [*command, "--command-key", mode, *flags]
+            with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=status)) as run:
+                self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", "--library", "/VM library", *args]), status)
+                run.assert_called_once_with(["bridgevm", "app", *args, "--library", "/VM library"],
+                                            capture_output=False, text=True, check=False)
+        for flags in ([], ["--command-key", "Mac"], ["--command-key", "win"], ["--command-key", "mac "],
+                      ["--command", "mac"], ["--command-key", "mac", "--command-key=windows"]):
+            with self.subTest(flags=flags), patch.object(vmctl.subprocess, "run") as run, patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    vmctl.main([*command, *flags])
+                self.assertEqual(raised.exception.code, 2)
+                run.assert_not_called()
+
     def test_startup_resolution_requires_one_explicit_picker_mode_or_auto(self):
         args = ["set-resolution", "개발-vm", "--resolution", "auto", "--json"]
         with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:

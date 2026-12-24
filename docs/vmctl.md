@@ -30,6 +30,9 @@ python3 scripts/vmctl.py set-resources MY_VM --cpus 4 --memory-mib 6144 --json
 # Optional: save a startup display mode (not a live resize). Use auto to clear the override.
 python3 scripts/vmctl.py set-resolution MY_VM --resolution 1920x1080 --json
 
+# Optional: map the Mac Command key to the Windows key. Use mac for Mac shortcuts.
+python3 scripts/vmctl.py set-command-key MY_VM --command-key windows --json
+
 # Optional: don't automatically start or resume this VM when BridgeVM opens.
 python3 scripts/vmctl.py set-auto-start MY_VM --auto-start off --json
 
@@ -47,6 +50,20 @@ Write-Output 'Guest command works'
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption,OSArchitecture
 PS
 ```
+
+`set-command-key` delegates once to `bridgevm app set-command-key ID --command-key mac|windows`.
+Keep BridgeVM open and shut Windows down fully, not just paused or suspended.
+This saves the Mac keyboard mapping for the next start. `windows` maps Command
+to the Windows key; `mac` restores **Mac shortcuts** (for example, ⌘C sends
+Ctrl+C). It sends no input and does not change the `key` command’s syntax.
+
+The `bridgevm.app-set-command-key.v1` receipt echoes the requested `commandKeyMode`.
+Only `complete: true` confirms it. `changed: false` on success means no write
+was needed. The default `mac` removes the saved override, so `settings --json`
+normally omits `commandKeyMode` for it. Clearing a redundant or invalid saved
+value can still report `changed: true`. A pending Command key save in the app
+can block even a matching request. If the result is uncertain, read `settings`
+rather than repeating the write.
 
 For a pending installation, `python3 scripts/vmctl.py install-status MY_VM --json`
 reads the open app’s [installation status](app-cli-install.md) without starting

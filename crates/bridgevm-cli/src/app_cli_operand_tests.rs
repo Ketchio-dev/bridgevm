@@ -201,6 +201,27 @@ fn resolution_forwards_only_an_explicit_startup_choice() {
 }
 
 #[test]
+fn command_key_requires_one_explicit_mapping_for_one_vm() {
+    let verb = ["bridgevm", "app", "set-command-key"];
+    for mode in ["mac", "windows"] {
+        let options = ["개발-vm", "--command-key", mode, "--json"];
+        let args = [&verb[..], &options].concat();
+        let expected = [&["--cli", "set-command-key"][..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &["--command-key", "mac", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec!["--command-key", "Mac"],
+        vec!["--command-key", "windows", "--command-key=mac"],
+        vec!["--command-key", "mac", "--resolution", "auto"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn resources_require_both_values_for_one_exact_id() {
     let verb = ["bridgevm", "app", "set-resources"];
     let values = ["--cpus", "3", "--memory-mib", "4096"];

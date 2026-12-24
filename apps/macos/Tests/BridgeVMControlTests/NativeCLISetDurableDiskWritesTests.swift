@@ -43,7 +43,7 @@ final class NativeCLISetDurableDiskWritesTests: XCTestCase {
                   validate: () throws -> Void = {}) throws -> NativeRuntimeSettingsResponse.Outcome {
             let request = NativeRuntimeSettingsRequest(schema: schema, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: UUID().uuidString, vmID: saved.slug, savedDigest: digest,
-                cpuCount: nil, memoryMiB: nil, networkEnabled: network, durableDiskWritesEnabled: enabled, startWithBridgeVM: nil, guestResolution: nil)
+                cpuCount: nil, memoryMiB: nil, networkEnabled: network, durableDiskWritesEnabled: enabled, startWithBridgeVM: nil, guestResolution: nil, commandKeyMode: nil)
             return try model.setPreference(request, context: .init(deadline: NativeRuntimeTransport.now + 2),
                                            validateOwner: validate)
         }

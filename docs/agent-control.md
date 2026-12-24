@@ -92,6 +92,7 @@ PowerShell, keyboard input or shutdown.
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
 | `resolution` | `bridgevm_set_resolution` (`guestResolution`: a startup mode or `auto`). With Windows shut down and BridgeVM open, save a startup choice. No live resizing or input permission. |
+| `command-key` | `bridgevm_set_command_key` (`commandKeyMode`: `mac` or `windows`). Save the Mac Command key mapping for the next start. This does not grant input control. |
 | `auto-start` | `bridgevm_set_auto_start` (`startWithBridgeVM`: boolean). Save whether this VM starts when BridgeVM opens. The VM must be shut down and BridgeVM open. |
 | `durability` | `bridgevm_set_durable_disk_writes` (`durableDiskWritesEnabled`: boolean). Choose whether each flush waits for Mac storage on the next boot. Shut down Windows and keep BridgeVM open. |
 | `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
@@ -190,6 +191,15 @@ outside that list. Only `complete: true` confirms the save. Check `bridgevm_sett
 an uncertain result. The `auto` choice removes the saved override; it doesn't
 reset firmware. The window may determine the actual display size. Use screenshot
 metadata for coordinates, not the saved mode or registration dimensions.
+
+With `--vm dev-vm --allow command-key`, call `bridgevm_set_command_key` with
+`{"vm":"dev-vm","commandKeyMode":"windows"}` to map Command to the Windows
+key. Keep BridgeVM open and shut Windows down (not suspended). `mac` restores
+**Mac shortcuts** by removing the override; an omitted `commandKeyMode` in
+`bridgevm_settings` means the default. A pending save in the app can block
+this request. Only `complete: true` confirms the choice. After an uncertain
+result, read `bridgevm_settings` instead of replaying the write. This permission
+is independent of `input` and does not change `bridgevm_key` syntax.
 
 Giving a client `--allow auto-start` lets it enable **future automatic starts**
 without another request, even if the client lacks `lifecycle`. If you later

@@ -135,6 +135,15 @@ including `auto`. Only `complete: true` confirms the save. If unsure, read
 the actual resolution; this command doesn't set DPI or resize a running VM.
 
 With Windows shut down (not suspended) and BridgeVM open, run
+`bridgevm app set-command-key dev-vm --command-key windows --json` to use
+Command as the Windows key in the VM. Use `--command-key mac` to restore Mac
+shortcuts. This removes the override, so `settings` normally omits
+`commandKeyMode` for the default. The `bridgevm.app-set-command-key.v1` report
+echoes the requested mode. Only `complete: true` confirms the result. If the
+reply is lost, check `settings` before trying again. This doesn't send keys or
+change which shortcuts the guest CLI accepts.
+
+With Windows shut down (not suspended) and BridgeVM open, run
 `bridgevm app set-auto-start dev-vm --auto-start off --json` to turn off
 **Start this VM when BridgeVM opens**. Use `on` to enable it. The command
 doesn't start Windows now. A future app launch can start the VM or resume it

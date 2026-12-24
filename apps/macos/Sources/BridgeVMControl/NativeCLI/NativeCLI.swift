@@ -86,6 +86,10 @@ extension NativeCLI {
             let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, guestResolution: mode)
             try output(result, json: options.json, text: result.text)
             return result.exitStatus
+        case let .setCommandKey(id, mode):
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, commandKeyMode: mode)
+            try output(result, json: options.json, text: result.text)
+            return result.exitStatus
         case .settings(let id):
             let settings = try NativeCLISettings(rootURL: options.libraryRoot, id: id)
             try output(settings, json: options.json, text: settings.text)

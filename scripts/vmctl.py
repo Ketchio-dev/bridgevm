@@ -22,12 +22,14 @@ from vmctl_windows import WindowError, focus_window, guest_restarted, windows
 
 
 NO_VM = ("doctor", "list")
+COMMAND_KEY_MODES = ("mac", "windows")
 STARTUP_RESOLUTIONS = ("auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200",
                        "2560x1440", "2560x1600")
 TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
            "set-auto-start": "--auto-start"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution", *TOGGLES)
+                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution",
+                           "set-command-key", *TOGGLES)
 
 
 def private_diagnostics(options):
@@ -733,6 +735,10 @@ def parser():
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
         if name in TOGGLES:
             command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)
+        if name == "set-command-key":
+            command.allow_abbrev = False
+            command.add_argument("--command-key", required=True, action=SingleOption, choices=COMMAND_KEY_MODES,
+                                 help="Save Mac shortcuts (mac) or Windows key (windows). Shut down Windows first.")
         if name == "set-resolution":
             command.add_argument("--resolution", required=True, action=SingleOption, choices=STARTUP_RESOLUTIONS,
                                  help="Save a startup mode, or clear the override with auto. Does not resize a live VM.")
@@ -824,6 +830,8 @@ def main(argv=None):
             operands = [] if options.command in NO_VM else [options.vm]
             if options.command in TOGGLES:
                 operands += [TOGGLES[options.command], options.toggle]
+            if options.command == "set-command-key":
+                operands += ["--command-key", options.command_key]
             if options.command == "set-resolution":
                 operands += ["--resolution", options.resolution]
             if options.command == "set-resources":
