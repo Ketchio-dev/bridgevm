@@ -285,7 +285,7 @@ extension HvfEngineConfig {
             launch("start-paths", "Two of this start’s paths are the same, or the evidence folder is a file. Choose other paths in Advanced Controls.")
         }
         // The code (in `bridgevm app readiness --json` and the start log) names which component.
-        let reinstall = "A part of BridgeVM is missing or damaged. Reinstall BridgeVM; your VMs stay."
+        let reinstall = WindowsFileFailureFeedback.reinstall
         let release = repoRoot.appendingPathComponent("target/release")
         if !["hvf-runner", "examples/hvf_gic_boot_probe"].allSatisfy({
             fileManager.isExecutableFile(atPath: release.appendingPathComponent($0).path)

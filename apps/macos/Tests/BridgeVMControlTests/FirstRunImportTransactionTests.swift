@@ -49,7 +49,7 @@ final class FirstRunImportTransactionTests: XCTestCase {
         let fixture = try FirstRunImportTransactionFixture()
         defer { fixture.remove() }
         let tool = fixture.root.appendingPathComponent("missing-tool")
-        let guidance = "The disk import tool could not start. Reinstall BridgeVM or rebuild the app if you built it from source."
+        let guidance = WindowsFileFailureFeedback.reinstall
 
         let firstRun = FirstRunImportWorker.run(fixture.inputs(), libraryRoot: fixture.library, snapshotHelper: tool)
         if case .failed(let message) = firstRun { XCTAssertEqual(message, guidance) }
@@ -136,7 +136,7 @@ final class FirstRunImportTransactionTests: XCTestCase {
             toVars: fixture.root.appendingPathComponent("copy/vars.fd"),
             helper: HvfMediaImportTestSupport.helper, available: none)) { error in
             XCTAssertEqual(WindowsFileFailureFeedback.importRemedy(for: error),
-                "There isn’t enough free space to copy the disk. Free up space on the drive that holds your VM library, then import again.")
+                "There isn’t enough free space to copy the disk. Free up space on the new VM’s drive, or choose another Location in Advanced settings, then import again.")
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("copy").path))
         try Data(repeating: 7, count: 4096).write(to: fixture.disk)

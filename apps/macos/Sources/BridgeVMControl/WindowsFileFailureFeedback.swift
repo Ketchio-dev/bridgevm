@@ -3,16 +3,17 @@ import Foundation
 /// Presentation never exposes error type names, paths or implementation details.
 /// Keep both the reflected error and Foundation's description in diagnostics.
 enum WindowsFileFailureFeedback {
-    static let preparation = "BridgeVM couldn’t prepare the Windows installation files. Check that the VM folder is writable and the drive has free space. If the problem persists, reinstall BridgeVM and retry."
-    static let source = "BridgeVM couldn’t use the Windows installation files. Wait for other installations to finish, check access to the VM folder, then retry."
-    static let finalization = "BridgeVM couldn’t save the Windows installation. Keep the VM files, check that the drive is connected and has free space, then retry."
-    static let recovery = "BridgeVM couldn’t recover the interrupted Windows installation. Keep the VM files, check that the drive is connected and writable, then retry."
-    static let importing = "Could not import the Windows files. Check access to the disk image and UEFI variables file and make sure the destination has enough free space."
+    static let preparation = "BridgeVM couldn’t write the files for Windows Setup to this VM’s folder. Check that its drive is connected and that you can change the folder, then choose Try Again. If it fails again, reinstall BridgeVM."
+    static let source = "BridgeVM couldn’t open the prepared setup files. If another VM is installing Windows, wait until it finishes. Then choose Try Again."
+    static let finalization = "Windows is installed, but BridgeVM couldn’t save it to this VM. Check that the VM’s drive is connected and has free space, then choose Try Again."
+    static let recovery = "BridgeVM couldn’t finish saving an interrupted Windows installation. Don’t delete the VM’s files. Check that its drive is connected and that you can change its folder, then choose Try Again."
+    static let importing = "BridgeVM couldn’t copy the disk. Check that its drive and the drive for the new VM are connected and that you can open the disk file, then import again."
     static let publication = "Couldn’t add the VM to your library. Check that the library folder is writable and has enough free space."
     static let unsynced = "BridgeVM kept the VM files but could not confirm the save. Check your library for the saved VM before creating another."
     /// The disk import helper's out-of-space sentence (disk_import.rs, snapshot_pair.rs): matched, never shown.
     private static let helperOutOfSpace = "No space left on device. Free space on the destination volume and try again."
-    private static let importingOutOfSpace = "There isn’t enough free space to copy the disk. Free up space on the drive that holds your VM library, then import again."
+    private static let importingOutOfSpace = "There isn’t enough free space to copy the disk. Free up space on the new VM’s drive, or choose another Location in Advanced settings, then import again."
+    static let reinstall = "A part of BridgeVM is missing or damaged. Reinstall BridgeVM; your VMs stay."
     private static let importingInUse = "Shut down the VM that uses this disk, then import again."
 
     static func diagnostic(_ stage: String, _ error: Error) -> String {
@@ -21,19 +22,20 @@ enum WindowsFileFailureFeedback {
 
     static func isImportOutOfSpace(_ error: Error) -> Bool {
         let ns = error as NSError
-        switch ns.domain {
-        case NSCocoaErrorDomain:
-            return ns.code == CocoaError.Code.fileWriteOutOfSpace.rawValue
-        case "BridgeVM.MediaImport":
-            return ns.localizedDescription == helperOutOfSpace
-        default:
-            return false
-        }
+        return isOutOfSpace(error) || ns.domain == "BridgeVM.MediaImport" && ns.localizedDescription == helperOutOfSpace
+    }
+
+    /// By code: macOS writes the sentence in the Mac's language.
+    static func isOutOfSpace(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == NSCocoaErrorDomain && ns.code == CocoaError.Code.fileWriteOutOfSpace.rawValue
+            || ns.domain == NSPOSIXErrorDomain && [ENOSPC, EDQUOT].contains(Int32(ns.code))
+            || (ns.userInfo[NSUnderlyingErrorKey] as? Error).map(isOutOfSpace) == true
     }
 
     static func importRemedy(for error: Error) -> String? {
         if let error = error as? CocoaError, error.code == .executableNotLoadable {
-            return "The disk import tool could not start. Reinstall BridgeVM or rebuild the app if you built it from source."
+            return reinstall
         }
         if isImportOutOfSpace(error) { return importingOutOfSpace }
         if error is HvfMediaSourceHolder.InUse { return importingInUse }

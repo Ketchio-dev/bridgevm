@@ -47,6 +47,10 @@ final class NativeCreatePayloadGuidanceTests: XCTestCase {
             failure: HvfWindowsInstallPlan.missingDriverFiles)
         XCTAssertFalse(failed.cliNextAction(vmID: config.slug).contains("retry installation"))
         XCTAssertTrue(failed.cliNextAction(vmID: config.slug).contains("--fetch-drivers"))
+        let wrongISO = NativeInstallObservation(operationID: "op", phase: .failed, acceptedUptime: 0,
+            workerPending: false, sessionRunning: false, canCancel: false, logTail: [],
+            failure: HvfWindowsInstallSession.notArm64ISO)
+        XCTAssertTrue(wrongISO.cliNextAction(vmID: config.slug).contains("Trying again won’t help"))
         XCTAssertTrue(NativeCLI.help.contains("Without them the VM can't install Windows"))
     }
     /// A CLI `app install` of that VM fails on the missing drivers. The app card must keep the New VM…

@@ -74,7 +74,7 @@ extension NativeInstallObservation {
         switch phase {
         case .done:
             return "Next: run `bridgevm app readiness \(vmID)`, and start the VM only if it’s ready."
-        case .failed where failure == HvfWindowsInstallPlan.missingDriverFiles:
+        case .failed where failure.map(HvfWindowsInstallSession.retryIsUseless) == true:
             return "Trying again won’t help. " + NativeCLICreateWindowsGuidance.setup
         case .failed, .cancelled:
             return "To try again, run `bridgevm app install \(vmID)`."
