@@ -114,14 +114,19 @@ final class HvfAppWindowsNoticePanel {
         @ObservedObject var empty: Empty
         @ObservedObject var offer: Offer
 
+        private var oneDisplay: String {
+            HvfAppWindows.oneDisplayNotice + (session.config.offersRetinaResolution && !session.config.usesSecondDisplay
+                ? HvfAppWindows.twoDisplaysHint : "")
+        }
+
         var body: some View {
             VStack(spacing: 0) {
                 if let move = offer.move {
                     HvfNoticeStrip(identifier: "bridgevm.appWindows.display", title: "App Windows display notice",
-                                   announcement: HvfAppWindows.oneDisplayNotice, dismiss: { offer.move = nil }) {
+                                   announcement: oneDisplay, dismiss: { offer.move = nil }) {
                         Label {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(HvfAppWindows.oneDisplayNotice).fixedSize(horizontal: false, vertical: true)
+                                Text(oneDisplay).fixedSize(horizontal: false, vertical: true)
                                 Button(HvfAppWindows.moveAllTitle, action: move)
                                     .accessibilityIdentifier("bridgevm.appWindows.display.move")
                             }

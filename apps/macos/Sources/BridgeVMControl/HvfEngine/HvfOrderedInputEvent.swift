@@ -51,7 +51,8 @@ extension HvfOrderedInputQueue {
                 return HvfPointerInputEncoding.eventCount(sum) == nil ? nil : .pointer(sum)
             }
             guard let old = scrollUnits, let new = newer.scrollUnits,
-                  old.at.drop(while: { $0 != ":" }) == new.at.drop(while: { $0 != ":" }) else { return nil }
+                  old.at.drop(while: { $0 != ":" }) == new.at.drop(while: { $0 != ":" }),
+                  old.at.hasPrefix("2/") == new.at.hasPrefix("2/") else { return nil }
             let bound = HvfPointerScrollEncoding.maxUnits
             let vertical = max(-bound, min(bound, old.vertical + new.vertical))
             let horizontal = max(-bound, min(bound, old.horizontal + new.horizontal))

@@ -17,6 +17,12 @@ All notable changes to BridgeVM are documented in this file.
   version. Not yet release-verified.
 - `vmctl.py` and the MCP server work with Linux VMs in the library: screenshots, keys,
   text, mouse and resize. What needs Guest Tools says so. Not yet release-verified.
+- **Second display** (experimental, off by default), in the VM's Settings under
+  **Display**, gives Windows
+  another monitor in a window of its own, which can go on another Mac screen.
+  Each window sets its own display's size, and windows can be dragged from one to
+  the other. Needs the VirtIO display driver and the Guest Tools of this version;
+  App Windows then uses two Mac displays. 3D graphics aren't available with it. Not yet release-verified.
 - **Open Windows files on Mac**, off by default in the VM's settings, adds
   **Open on Mac** to the menu Windows shows for a file (under **Show more
   options** in Windows 11). Documents, pictures, sound and video open in the

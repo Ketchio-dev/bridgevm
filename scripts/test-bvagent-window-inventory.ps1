@@ -76,4 +76,15 @@ try {
     [Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('fr-FR')
     Assert-True (@(ConvertTo-BvWindowInventoryLines -Rows @($first))[0] -ceq $lines[0]) 'Culture changed wire'
 } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture }
+# The second display's place rides on the first row once the app sized it (DISPLAY2), and never otherwise.
+Add-Type 'namespace BridgeVM { public static class SecondDisplay { public static int[] Where; public static int[] Place() { return Where; } } }
+public class InventoryModelRow { public string Handle = "42", Title = "one"; public uint ProcessId = 7; public int X = 1, Y = 2, Width = 3, Height = 4; }
+public static class InventoryModel { public static object[] Enumerate() { var b = new InventoryModelRow(); b.Handle = "43"; return new object[] { new InventoryModelRow(), b }; } }'
+function Get-BvWindowInventoryType { return [InventoryModel] }
+[BridgeVM.SecondDisplay]::Where = [int[]](1440, 0, 1920, 1055, 0, 0, 3360, 1055)
+Assert-True ((@(Get-BvWindowInventoryLines) -join '|') -ceq 'WIN 42 7 1 2 3 4 b25l|WIN 43 7 1 2 3 4 b25l') 'A place without a sized second display'
+$script:BvDisplay2Sized = $true
+Assert-True ((@(Get-BvWindowInventoryLines) -join '|') -ceq 'WIN 42 7 1 2 3 4 b25l d2=1440,0,1920,1055|WIN 43 7 1 2 3 4 b25l') 'The second display place'
+[BridgeVM.SecondDisplay]::Where = $null
+Assert-True (@(Get-BvWindowInventoryLines)[0] -ceq 'WIN 42 7 1 2 3 4 b25l') 'A detached second display has a place'
 Write-Output 'PASS: complete bounded Coherence wire formatting (not resident-agent or live proof)'

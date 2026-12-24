@@ -365,6 +365,23 @@ resolution** under **Settings** → **Display**. It is experimental and off by
 default: on a Retina display, Windows uses the window's native pixels with 200%
 scaling, which uses more CPU.
 
+### Second display
+
+This is experimental and off by default. With the display driver installed, shut
+Windows down and turn on **Second display** in the VM's **Settings** under
+**Display**. When Windows starts it has a second monitor in a window of its own:
+on the Mac's other screen when there is one, else beside the VM window. Resizing
+either window changes that display's resolution, and a Windows window can be
+dragged from one display to the other. Closing the window leaves the display on;
+**Virtual Machine › Show Second Display** opens it again.
+
+Windows can show its sign-in screen on either display. Until you sign in, the
+keyboard works in both windows, but the mouse doesn't work in the second one.
+Files dropped on the second display go to the Windows desktop. In App Windows,
+each window shows on the Mac display that has its Windows display; with one Mac
+display, the windows of both show there. 3D graphics aren't available while the
+setting is on.
+
 ## Updating, rolling back, uninstalling
 
 - **Update**: quit BridgeVM and shut down its VMs, then run the installer again
