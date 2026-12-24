@@ -213,12 +213,12 @@ fn a_virgl_fence_after_a_poll_covers_the_submitted_drawing() {
         }));
         backend.ctx_attach_resource(ctx, resource);
         let setup = [&create_surface(resource)[..], &set_framebuffer].concat();
-        assert!(backend.submit_3d(ctx, &bytes(&setup)).accepted);
+        assert!(backend.submit_3d(ctx, &bytes(&setup)).is_ok());
 
         let mut frame = vec![0; (SIZE * SIZE * 4) as usize];
         for fence in 1..=20 {
             let green = fence % 2 == 0;
-            assert!(backend.submit_3d(ctx, &bytes(&clear(green))).accepted);
+            assert!(backend.submit_3d(ctx, &bytes(&clear(green))).is_ok());
             backend.poll_fences();
             assert!(backend.create_fence(ctx, 0, fence));
             assert!(backend.scanout_read(resource, SIZE, SIZE, &mut frame));

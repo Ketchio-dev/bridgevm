@@ -78,13 +78,10 @@ impl VirtioGpu {
             buffer.resize(len, 0);
             buffer
         });
-        let blit = self.scanout_iosurface;
-        match self.three_d.scanout_present_start(
-            request.resource_id,
-            request.source,
-            blit,
-            readback,
-        ) {
+        match self
+            .three_d
+            .scanout_present_start(request.resource_id, request.source, readback)
+        {
             Some(pending) => {
                 self.async_present_pending = Some((pending, request, rect));
                 true

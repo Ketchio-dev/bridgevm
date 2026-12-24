@@ -454,8 +454,6 @@ fn guest_backed_3d_scanout_crops_the_primary_and_translates_damage() {
         &attach,
     );
     assert!(dev.gpu.three_d.local_3d_backing(31).is_some());
-    dev.gpu.published_iosurface = None;
-    dev.set_3d_scanout_iosurface(true, false);
     let view = [2, 1, 16, 16, 0, 31];
     send(&mut dev, &mut mem, VIRTIO_GPU_CMD_SET_SCANOUT, &view);
 
@@ -497,7 +495,6 @@ fn guest_backed_3d_scanout_crops_the_primary_and_translates_damage() {
     let backend = backend.lock().unwrap();
     assert!(backend.scanout_reads.is_empty());
     assert!(backend.async_present_starts.is_empty());
-    assert!(backend.scanout_blits.is_empty());
 }
 
 #[test]

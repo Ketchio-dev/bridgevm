@@ -175,8 +175,7 @@ impl VirtioGpu {
             self.adopt_scanout_size(rect.width, rect.height);
             // Reasserting the same CPU scanout must not cancel in-flight damage:
             // the next flush may cover a completely different part of the frame.
-            // Leave the IOSurface mailbox's replacement policy unchanged.
-            let same_cpu_display = !self.scanout_iosurface && geometry == (self.width, self.height);
+            let same_cpu_display = geometry == (self.width, self.height);
             let same_cpu_view = same_cpu_display && self.last_set_scanout_rect == Some(rect);
             if !same_cpu_view || self.scanout_resource != Some(resource_id) {
                 // Damage is relative to the guest's previous flip. A drain can
@@ -400,8 +399,7 @@ impl VirtioGpu {
                 let Some(rect) = self.readback_damage(rect) else {
                     return Ok(());
                 };
-                match self.try_3d_scanout_readback(resource_id, rect, false, self.scanout_iosurface)
-                {
+                match self.try_3d_scanout_readback(resource_id, rect, false) {
                     ScanoutReadbackOutcome::Done => {}
                     ScanoutReadbackOutcome::NoFrame => {
                         return Ok(());

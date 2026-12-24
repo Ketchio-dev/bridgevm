@@ -14,18 +14,8 @@ impl VirtioGpu {
         result: &ScanoutPresentResult,
     ) {
         let (width, height) = (request.source.width, request.source.height);
-        if let Some(surface_id) = result.surface_id {
-            self.record_3d_scanout_blit(
-                request.resource_id,
-                surface_id,
-                width,
-                height,
-                result.blit_duration_ns,
-            );
-            self.pending_3d_scanout_blitted = true;
-        }
         if result.readback_ok != Some(true) {
-            if result.readback_ok == Some(false) && !self.scanout_iosurface {
+            if result.readback_ok == Some(false) {
                 self.failed_cpu_readback(rect);
             }
             return;

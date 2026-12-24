@@ -14,17 +14,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::virtio_gpu_3d::Submit3dDiagnostic;
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
-    ScanoutPresentPending, ScanoutPresentResult, ScanoutSource, Submit3dResult, Transfer3dArgs,
-    VirtioGpu3dBackend,
+    ScanoutPresentPending, ScanoutPresentResult, ScanoutSource, Transfer3dArgs, VirtioGpu3dBackend,
 };
 
-// Renderer SUBMIT_3D status and bounded diagnostic propagation.
-
 impl VenusBackend {
-    pub(crate) fn submit_renderer_command(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult {
+    pub(crate) fn submit_renderer_command(
+        &mut self,
+        ctx_id: u32,
+        cmdbuf: &[u8],
+    ) -> Result<(), i32> {
         host_gl::rebind_last_context();
         let ndw = cmdbuf.len().div_ceil(4);
         let ret = if cmdbuf.is_empty() {
@@ -39,63 +39,14 @@ impl VenusBackend {
             }
         };
         if ret == 0 {
-            return Submit3dResult::accepted();
+            return Ok(());
         }
 
         eprintln!(
             "venus: submit_cmd ctx={ctx_id} bytes={} ret={ret}",
             cmdbuf.len()
         );
-        Submit3dResult {
-            accepted: false,
-            diagnostic: Some(take_submit_diagnostic(ret)),
-        }
-    }
-}
-// Conversion between virglrenderer's bounded submit diagnostic ABI and Rust values.
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct VirglSubmitDiagnostic {
-    pub renderer_status: c_int,
-    pub command_offset_dwords: u32,
-    pub command_id: u32,
-    pub command_header: u32,
-    pub resource_id: u32,
-    pub flags: u32,
-}
-
-pub(crate) const VALID_COMMAND: u32 = 1 << 0;
-pub(crate) const VALID_RESOURCE: u32 = 1 << 1;
-pub(crate) const RESOURCE_FOUND: u32 = 1 << 2;
-pub(crate) const RESOURCE_BACKED: u32 = 1 << 3;
-
-pub(crate) fn take_submit_diagnostic(renderer_status: i32) -> Submit3dDiagnostic {
-    let mut raw = VirglSubmitDiagnostic::default();
-    if !renderer_extensions()
-        .submit_diagnostic
-        .is_some_and(|diagnostic| {
-            // SAFETY: raw is a writable out buffer matching this renderer ABI.
-            unsafe { diagnostic(&mut raw) == 0 }
-        })
-        || raw.renderer_status != renderer_status
-    {
-        return Submit3dDiagnostic {
-            renderer_status,
-            ..Submit3dDiagnostic::default()
-        };
-    }
-    Submit3dDiagnostic {
-        renderer_status,
-        command_offset_dwords: (raw.flags & VALID_COMMAND != 0)
-            .then_some(raw.command_offset_dwords),
-        command_id: (raw.flags & VALID_COMMAND != 0).then_some(raw.command_id),
-        command_header: (raw.flags & VALID_COMMAND != 0).then_some(raw.command_header),
-        resource_id: (raw.flags & VALID_RESOURCE != 0).then_some(raw.resource_id),
-        resource_found: (raw.flags & VALID_RESOURCE != 0)
-            .then_some(raw.flags & RESOURCE_FOUND != 0),
-        resource_backed: (raw.flags & VALID_RESOURCE != 0)
-            .then_some(raw.flags & RESOURCE_BACKED != 0),
+        Err(ret)
     }
 }
 // Thread-confined renderer forwarding for SUBMIT_3D.
@@ -108,19 +59,17 @@ impl ThreadedVenusBackend {
     /// platform lock, and a fenced response stays parked until its fence
     /// retires anyway. Jobs run in order, so the submit still precedes its
     /// fence and every later renderer call.
-    pub(crate) fn submit_renderer_command(&self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult {
+    pub(crate) fn submit_renderer_command(&self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32> {
         let cmdbuf = cmdbuf.to_vec();
         self.dispatch(move |backend| {
-            let result = backend.submit_3d(ctx_id, &cmdbuf);
-            if !result.accepted {
+            if let Err(status) = backend.submit_3d(ctx_id, &cmdbuf) {
                 let failures = SUBMIT_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
                 eprintln!(
-                    "venus: SUBMIT_3D ctx={ctx_id} failed after its OK response (failure {failures}): {:?}",
-                    result.diagnostic
+                    "venus: SUBMIT_3D ctx={ctx_id} failed after its OK response (failure {failures}): {status}"
                 );
             }
         });
-        Submit3dResult::accepted()
+        Ok(())
     }
 }
 // Renderer-worker receive loop, fence forwarding and the 1 ms renderer poll.
@@ -329,7 +278,7 @@ mod threaded_worker_tests {
         };
         let (done_tx, done_rx) = mpsc::channel();
         thread::spawn(move || {
-            let submitted = backend.submit_3d(11, &[1, 2, 3, 4]).accepted;
+            let submitted = backend.submit_3d(11, &[1, 2, 3, 4]).is_ok();
             let fenced = backend.create_fence(11, 0, 7);
             let _ = done_tx.send((submitted, fenced));
         });
@@ -905,7 +854,7 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         self.call(move |backend| backend.transfer_3d(args, to_host))
     }
 
-    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult {
+    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32> {
         self.submit_renderer_command(ctx_id, cmdbuf)
     }
 
@@ -955,31 +904,24 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         self.read_scanout_on_worker(resource_id, source, out)
     }
 
-    fn scanout_blit_iosurface(&mut self, resource_id: u32, width: u32, height: u32) -> Option<u32> {
-        self.call(move |backend| backend.scanout_blit_iosurface(resource_id, width, height))
-    }
-
     fn scanout_present(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
-        self.present_scanout_on_worker(resource_id, source, blit_iosurface, readback)
+        self.present_scanout_on_worker(resource_id, source, readback)
     }
 
     fn scanout_present_start(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
         readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {
         Some(ScanoutPresentPending::new(self.start_present_on_worker(
             resource_id,
             source,
-            blit_iosurface,
             readback,
         )))
     }
@@ -990,15 +932,6 @@ impl VirtioGpu3dBackend for ThreadedVenusBackend {
         block: bool,
     ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
         pending.collect(block)
-    }
-
-    fn scanout_iosurface_checksum(&mut self) -> Option<u64> {
-        self.call(|backend| backend.scanout_iosurface_checksum())
-    }
-
-    fn scanout_iosurface_dump(&mut self, path: &std::path::Path) -> bool {
-        let path = path.to_path_buf();
-        self.call(move |backend| backend.scanout_iosurface_dump(&path))
     }
 
     fn destroy_resource(&mut self, resource_id: u32) {

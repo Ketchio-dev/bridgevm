@@ -34,7 +34,7 @@ struct HvfDisplayPacingRecordTests {
     }
 
     /// The sample record tests/integration/app-pacing-diagnostics-test.py also pins.
-    static let sample = "app display pacing: ticks=12 presented=6 repeated=6 busy=0 unmapped=0 iosurface=0 "
+    static let sample = "app display pacing: ticks=12 presented=6 repeated=6 busy=0 unmapped=0 "
         + "first_frames=1 skipped=0 period_min_us=15625 period_max_us=15625 missed_vsyncs=0 max_tick_gap_ms=15 "
         + "hold_1=0 hold_2=5 hold_3=0 hold_4=0 hold_5=0 hold_6=0 hold_gt_6=0 age_le_8ms=0 age_le_17ms=0 "
         + "age_le_33ms=5 age_le_50ms=0 age_le_100ms=0 age_gt_100ms=0 age_unknown=0 max_age_us=23437 "
@@ -120,10 +120,10 @@ struct HvfDisplayPacingRecordTests {
         #expect(record.maxAge == 125_000)
     }
 
-    @Test("IOSurface, unmapped and untimed ticks only count; the longest tick is kept in microseconds")
+    @Test("Unmapped and untimed ticks only count; the longest tick is kept in microseconds")
     func untimed() {
         var record = HvfDisplayPacingRecord()
-        tick(&record, 0, .iosurface, work: 2_500_000)
+        tick(&record, 0, .unmapped, work: 2_500_000)
         tick(&record, 1, .unmapped, work: 9_999)
         record.note(.presented(sequence: 2, previous: 0, published: 1), timestamp: 5, target: 5, link: link, work: 0)
         record.note(.presented(sequence: 4, previous: 2, published: 1), timestamp: .nan, target: 6, link: link, work: 0)
@@ -131,7 +131,7 @@ struct HvfDisplayPacingRecordTests {
         // so the record still reconciles (period_min_us is 0 only with period_max_us).
         record.note(.presented(sequence: 6, previous: 4, published: 1), timestamp: 7, target: 7.0005, link: link, work: 0)
         record.note(.repeated, timestamp: 7.001, target: 7.0010005, link: link, work: 0)
-        #expect([record.ticks, record.iosurface, record.unmapped, record.presented, record.firstFrames] == [6, 1, 1, 3, 3])
+        #expect([record.ticks, record.unmapped, record.presented, record.firstFrames] == [6, 2, 3, 3])
         #expect([record.periodMin, record.periodMax, record.missedVsyncs, record.ageUnknown] == [15_625, 15_625, 0, 0])
         #expect(record.line(stalls: HvfMainThreadSpans()).contains(" max_work_us=2500 "))
     }

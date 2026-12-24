@@ -1,45 +1,7 @@
 //! The host-renderer abstraction and the plain value types that cross it.
 use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
 
-// Renderer capability, fence, and submission result value types.
-
-// Bounded renderer submission results carried to JSONL diagnostics.
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Submit3dDiagnostic {
-    pub renderer_status: i32,
-    pub command_offset_dwords: Option<u32>,
-    pub command_id: Option<u32>,
-    pub command_header: Option<u32>,
-    pub resource_id: Option<u32>,
-    pub resource_found: Option<bool>,
-    pub resource_backed: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Submit3dResult {
-    pub accepted: bool,
-    pub diagnostic: Option<Submit3dDiagnostic>,
-}
-
-impl Submit3dResult {
-    pub fn accepted() -> Self {
-        Self {
-            accepted: true,
-            diagnostic: None,
-        }
-    }
-
-    pub fn rejected(renderer_status: i32) -> Self {
-        Self {
-            accepted: false,
-            diagnostic: Some(Submit3dDiagnostic {
-                renderer_status,
-                ..Submit3dDiagnostic::default()
-            }),
-        }
-    }
-}
+// Renderer capability and fence value types.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapsetInfo {
@@ -115,7 +77,8 @@ pub trait VirtioGpu3dBackend: Send {
     fn transfer_3d(&mut self, _args: Transfer3dArgs, _to_host: bool) -> bool {
         false
     }
-    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult;
+    /// `Err` holds the renderer's status.
+    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32>;
     fn create_blob(&mut self, args: CreateBlobArgs<'_>) -> bool;
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob>;
     fn unmap_blob(&mut self, resource_id: u32);
@@ -133,35 +96,13 @@ pub trait VirtioGpu3dBackend: Send {
     ) -> bool {
         false
     }
-    /// GPU-blit the scanout resource into a host-shareable IOSurface and
-    /// return the surface's global ID. Default: unsupported.
-    fn scanout_blit_iosurface(
-        &mut self,
-        _resource_id: u32,
-        _width: u32,
-        _height: u32,
-    ) -> Option<u32> {
-        None
-    }
-    /// Present one scanout generation. Backends with a confined renderer
-    /// thread can override this to keep the IOSurface blit and optional CPU
-    /// readback in one worker dispatch instead of paying two round trips.
+    /// Read back one scanout generation.
     fn scanout_present(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
-        let blit_started = std::time::Instant::now();
-        let surface_id = blit_iosurface
-            .then(|| self.scanout_blit_iosurface(resource_id, source.width, source.height))
-            .flatten();
-        let blit_duration_ns = if blit_iosurface {
-            blit_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
-        } else {
-            0
-        };
         let readback_started = std::time::Instant::now();
         let readback_ok = readback.map(|out| self.scanout_read_box(resource_id, source, out));
         let readback_duration_ns = if readback_ok.is_some() {
@@ -173,9 +114,7 @@ pub trait VirtioGpu3dBackend: Send {
             0
         };
         ScanoutPresentResult {
-            surface_id,
             readback_ok,
-            blit_duration_ns,
             readback_duration_ns,
         }
     }
@@ -190,7 +129,6 @@ pub trait VirtioGpu3dBackend: Send {
         &mut self,
         _resource_id: u32,
         _source: ScanoutSource,
-        _blit_iosurface: bool,
         _readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {
         None
@@ -204,14 +142,6 @@ pub trait VirtioGpu3dBackend: Send {
         _block: bool,
     ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
         None
-    }
-    /// Checksum the IOSurface contents (validation only — stalls the GPU).
-    fn scanout_iosurface_checksum(&mut self) -> Option<u64> {
-        None
-    }
-    /// Dump the raw IOSurface pixels to a file (diagnostics only).
-    fn scanout_iosurface_dump(&mut self, _path: &std::path::Path) -> bool {
-        false
     }
     fn destroy_resource(&mut self, resource_id: u32);
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool;

@@ -70,7 +70,7 @@ fn async_readback_keeps_the_last_flush_until_pacing_allows_it() {
     assert_eq!(dev.stats().scanout_readbacks, 1);
     dev.gpu.scanout.fill(0xaa);
 
-    // The guest draws once more and goes idle. No IOSurface blit can show this frame.
+    // The guest draws once more and goes idle. This frame must still show.
     submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
     for _ in 0..3 {
         dev.gpu.service_deferred_3d_scanout();
@@ -278,75 +278,6 @@ fn deferred_scanout_coalesces_flushes_into_one_readback() {
     let stats = dev.stats();
     assert_eq!(stats.deferred_scanout_flushes, 3);
     assert_eq!(stats.deferred_scanout_serviced, 1);
-}
-
-#[test]
-fn iosurface_scanout_blits_on_every_service_while_readback_stays_paced() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    dev.gpu.set_3d_scanout_iosurface(true, false);
-
-    // First frame: blit + readback (readback always due first time).
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    {
-        let inner = backend.lock().unwrap();
-        assert_eq!(inner.scanout_blits, vec![(31, 1280, 800)]);
-        assert_eq!(inner.scanout_reads.len(), 1);
-    }
-
-    // With pacing far out, later frames still blit (fresh display) but
-    // the CPU readback is withheld.
-    dev.gpu
-        .set_3d_scanout_readback_interval(Duration::from_secs(60));
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    let inner = backend.lock().unwrap();
-    assert_eq!(inner.scanout_blits.len(), 3);
-    assert_eq!(inner.scanout_reads.len(), 2);
-    drop(inner);
-    assert_eq!(dev.stats().scanout_blits, 3);
-}
-
-#[test]
-fn a_new_helper_or_a_device_reset_forgets_the_published_iosurface() {
-    let (mut dev, _backend, mut mem) = deferred_scanout_dev();
-    let path =
-        std::env::temp_dir().join(format!("bvm-iosurface-{}.fb.iosurface", std::process::id()));
-    // Left by the helper that ran before a Windows restart.
-    std::fs::write(&path, "7 1280 800\n").unwrap();
-    dev.gpu.published_iosurface = Some(path.clone());
-    dev.gpu.set_3d_scanout_iosurface(true, false);
-    assert!(
-        !path.exists(),
-        "the old surface is not shown over the boot screens"
-    );
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert!(
-        path.exists(),
-        "Windows drawing through 3D publishes its surface"
-    );
-    dev.gpu.reset_runtime_state();
-    assert!(!path.exists());
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn iosurface_scanout_blits_on_sync_flush_too() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    dev.gpu.set_3d_scanout_deferred(false);
-    dev.gpu.set_3d_scanout_iosurface(true, false);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    let inner = backend.lock().unwrap();
-    assert_eq!(inner.scanout_blits.len(), 1);
-    assert_eq!(inner.scanout_reads.len(), 1);
 }
 
 #[test]

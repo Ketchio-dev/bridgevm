@@ -83,16 +83,6 @@ fn make_virtio_gpu_3d(width: u32, height: u32) -> Result<VirtioPciGpu, String> {
             "virtio-gpu: 3D scanout present dispatched asynchronously (depth-1, latest-wins)"
         );
     }
-    if env_flag("BRIDGEVM_VIRTIO_GPU_IOSURFACE_SCANOUT") {
-        if crate::venus_backend::renderer_has_iosurface_scanout() {
-            gpu.set_3d_scanout_iosurface(true, env_flag("BRIDGEVM_VIRTIO_GPU_IOSURFACE_VERIFY"));
-            eprintln!("virtio-gpu: 3D scanout IOSurface GPU blit enabled");
-        } else {
-            eprintln!(
-                "virtio-gpu: renderer lacks IOSurface scanout; using CPU readback for display"
-            );
-        }
-    }
     configure_virtio_gpu_vblank(&mut gpu);
     eprintln!(
         "virtio-gpu: 3D scanout readback pacing={}ms",

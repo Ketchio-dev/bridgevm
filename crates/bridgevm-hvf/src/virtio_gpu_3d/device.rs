@@ -47,7 +47,6 @@ impl VirtioGpu3d {
         self.typed_blobs.clear();
         self.blob_resources.clear();
         self.mapped_intervals.clear();
-        self.last_submit_diagnostic = None;
         self.local_copy_submits = 0;
         self.submits = 0;
     }
@@ -82,7 +81,6 @@ pub struct VirtioGpu3d {
     /// The local copy the last command asked for, for the caller to run
     /// (virtio_gpu/unlocked_copy.rs).
     pub(crate) queued_copy: Option<LocalCopy>,
-    pub(crate) last_submit_diagnostic: Option<Submit3dDiagnostic>,
     pub(crate) local_copy_submits: u64,
     pub(crate) submits: u64,
     pub(crate) fences_completed: u64,

@@ -189,7 +189,6 @@ impl VirtPlatform {
         self.virtio_gpu.as_ref().is_some_and(|dev| {
             let gpu = &dev.gpu;
             gpu.scanout_async_present
-                && !gpu.scanout_iosurface
                 && (gpu.pending_3d_scanout.is_some() || gpu.async_present_pending.is_some())
         })
     }

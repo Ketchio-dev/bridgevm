@@ -2,16 +2,15 @@
 
 use super::backend::*;
 use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
-// Configurable mock SUBMIT_3D response for renderer-diagnostic tests.
 
 pub(crate) fn mock_submit_3d(
     backend: &mut std::sync::Arc<std::sync::Mutex<MockBackend>>,
     ctx_id: u32,
     cmdbuf: &[u8],
-) -> Submit3dResult {
+) -> Result<(), i32> {
     let mut inner = backend.lock().unwrap();
     inner.submits.push((ctx_id, cmdbuf.to_vec()));
-    inner.submit_result.unwrap_or_else(Submit3dResult::accepted)
+    inner.submit_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -29,7 +28,7 @@ pub struct MockBackend {
     pub backing_detached: Vec<u32>,
     pub transfers_3d: Vec<(Transfer3dArgs, bool)>,
     pub submits: Vec<(u32, Vec<u8>)>,
-    pub submit_result: Option<Submit3dResult>,
+    pub submit_error: Option<i32>,
     pub blobs: Vec<(u32, u32, u64, u64)>,
     pub blob_iovecs: Vec<(u32, usize, usize)>,
     pub mapped: std::collections::BTreeMap<u32, MappedBlob>,
@@ -39,7 +38,6 @@ pub struct MockBackend {
     pub scanout_sources: Vec<ScanoutSource>,
     pub scanout_images: std::collections::BTreeMap<u32, Vec<u8>>,
     pub fail_next_scanout_read: bool,
-    pub scanout_blits: Vec<(u32, u32, u32)>,
     pub destroyed_resources: Vec<u32>,
     pub fences: Vec<CompletedFence>,
     pub completed: Vec<CompletedFence>,
@@ -153,7 +151,7 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         true
     }
 
-    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult {
+    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32> {
         mock_submit_3d(self, ctx_id, cmdbuf)
     }
 
@@ -240,7 +238,6 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
         readback: Option<Vec<u8>>,
     ) -> Option<ScanoutPresentPending> {
         if !self.lock().unwrap().async_present {
@@ -256,14 +253,9 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
             let readback_ok = readback
                 .as_mut()
                 .map(|out| self.scanout_read_box(resource_id, source, out.as_mut_slice()));
-            let surface_id = blit_iosurface
-                .then(|| self.scanout_blit_iosurface(resource_id, source.width, source.height))
-                .flatten();
             let _ = sender.send((
                 ScanoutPresentResult {
-                    surface_id,
                     readback_ok,
-                    blit_duration_ns: 0,
                     readback_duration_ns: 0,
                 },
                 readback,
@@ -283,14 +275,6 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
             return None;
         }
         pending.collect(block)
-    }
-
-    fn scanout_blit_iosurface(&mut self, resource_id: u32, width: u32, height: u32) -> Option<u32> {
-        self.lock()
-            .unwrap()
-            .scanout_blits
-            .push((resource_id, width, height));
-        Some(42)
     }
 
     fn destroy_resource(&mut self, resource_id: u32) {

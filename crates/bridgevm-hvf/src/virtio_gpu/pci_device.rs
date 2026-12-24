@@ -91,10 +91,6 @@ impl VirtioPciGpu {
         self.gpu.service_deferred_3d_scanout();
     }
 
-    pub fn set_3d_scanout_iosurface(&mut self, enabled: bool, verify: bool) {
-        self.gpu.set_3d_scanout_iosurface(enabled, verify);
-    }
-
     pub fn set_3d_scanout_async_present(&mut self, enabled: bool) {
         self.gpu.set_3d_scanout_async_present(enabled);
     }

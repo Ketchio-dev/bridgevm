@@ -1,10 +1,9 @@
-//! 3D scanout presentation: GL readback pacing, IOSurface blit and verify, deferred flush.
+//! 3D scanout presentation: renderer readback pacing and deferred flushes.
 
-use super::scanout_readback::{fnv1a64, full_frame_readback, readback_to_blue_first};
+use super::scanout_readback::{full_frame_readback, readback_to_blue_first};
 use super::*;
 use crate::virtio_gpu_3d::ScanoutSource;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -60,25 +59,6 @@ impl VirtioGpu {
         }
     }
 
-    pub fn set_3d_scanout_iosurface(&mut self, enabled: bool, verify: bool) {
-        self.scanout_iosurface = enabled;
-        self.scanout_iosurface_verify = enabled && verify;
-        if enabled {
-            self.forget_published_iosurface();
-        }
-    }
-
-    /// The app shows the surface the file names for as long as the file stays, and keeps that surface
-    /// alive itself: a new helper (a Windows restart) or a device reset removes it, so the boot screens
-    /// in the plain framebuffer show until Windows draws through 3D again. They stayed frozen on the
-    /// last desktop, through updates and recovery screens.
-    pub(crate) fn forget_published_iosurface(&mut self) {
-        self.scanout_iosurface_id = None;
-        if let Some(path) = &self.published_iosurface {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-
     pub(crate) fn scanout_readback_due(&self, now: Instant) -> bool {
         self.last_3d_scanout_readback.is_none_or(|last| {
             now.saturating_duration_since(last) >= self.scanout_readback_interval
@@ -99,11 +79,10 @@ impl VirtioGpu {
         }
     }
 
-    // SET_SCANOUT validated the view against the resource. Keep the existing
-    // transfer dimensions for unshifted reads and IOSurface verification.
+    // SET_SCANOUT validated the view against the resource.
     pub(super) fn readback_source(&self, width: u32, height: u32) -> ScanoutSource {
         match self.last_set_scanout_rect {
-            Some(view) if !self.scanout_iosurface && (view.x != 0 || view.y != 0) => {
+            Some(view) if view.x != 0 || view.y != 0 => {
                 let view = self.visible_view(view);
                 ScanoutSource {
                     x: view.x,
@@ -118,7 +97,7 @@ impl VirtioGpu {
 
     fn visible_cpu_damage(&self, rect: Rect) -> Option<Rect> {
         match self.last_set_scanout_rect {
-            Some(view) if !self.scanout_iosurface => clip_to_view(rect, self.visible_view(view)),
+            Some(view) => clip_to_view(rect, self.visible_view(view)),
             _ => Some(rect),
         }
     }
@@ -128,7 +107,7 @@ impl VirtioGpu {
         // a previous view contributes just its still-visible damage.
         let visible = self.visible_cpu_damage(rect)?;
         match self.missed_3d_damage {
-            Some(missed) if !self.scanout_iosurface => Some(union_rect(missed, visible)),
+            Some(missed) => Some(union_rect(missed, visible)),
             _ => Some(visible),
         }
     }
@@ -174,7 +153,6 @@ impl VirtioGpu {
         };
         self.pending_3d_scanout = Some(pending);
         self.pending_3d_scanout_fresh = true;
-        self.pending_3d_scanout_blitted = false;
         if self.deferred_scanout_flush_count <= 8 {
             let count = self.deferred_scanout_flush_count;
             self.record_trace_fields("scanout_readback_deferred", |fields| {
@@ -186,7 +164,7 @@ impl VirtioGpu {
     /// Service deferred CPU display work on the queue thread, even when the guest
     /// is asleep. The renderer notifies us on completion; only pacing needs a timer.
     pub(crate) fn queue_scanout_deadline(&mut self) -> Option<Instant> {
-        if !self.scanout_async_present || self.scanout_iosurface {
+        if !self.scanout_async_present {
             return None;
         }
         self.service_deferred_3d_scanout();
@@ -221,11 +199,10 @@ impl VirtioGpu {
             self.pending_3d_scanout = None;
             return;
         }
-        // Without an IOSurface the readback is the display. Keep the latest damage here
+        // The readback is the display. Keep the latest damage here
         // until it can actually be copied: a worker completion restarts the pacing interval,
         // so promoting a queued replacement immediately would dispatch it with no output.
         if self.scanout_async_present
-            && !self.scanout_iosurface
             && (self.async_present_pending.is_some() || !self.scanout_readback_due(Instant::now()))
         {
             return;
@@ -238,17 +215,7 @@ impl VirtioGpu {
             self.pending_3d_scanout = None;
             return;
         }
-        let readback_due = self.scanout_readback_due(Instant::now());
-        let blit_with_readback = readback_due
-            && self.scanout_iosurface
-            && (!self.pending_3d_scanout_blitted || self.scanout_iosurface_verify);
-        if !readback_due && (!self.pending_3d_scanout_blitted || self.scanout_iosurface_verify) {
-            // A pacing-held frame must still reach the interactive display.
-            // Only the later due readback is withheld.
-            self.blit_3d_scanout_iosurface(resource_id);
-            self.pending_3d_scanout_blitted = true;
-        }
-        match self.try_3d_scanout_readback(resource_id, rect, true, blit_with_readback) {
+        match self.try_3d_scanout_readback(resource_id, rect, true) {
             ScanoutReadbackOutcome::NotDue => {}
             ScanoutReadbackOutcome::NoFrame => {
                 self.pending_3d_scanout = None;
@@ -267,7 +234,6 @@ impl VirtioGpu {
         resource_id: u32,
         rect: Rect,
         deferred: bool,
-        blit_iosurface: bool,
     ) -> ScanoutReadbackOutcome {
         if !self.scanout_readback_due(Instant::now()) {
             return ScanoutReadbackOutcome::NotDue;
@@ -284,19 +250,8 @@ impl VirtioGpu {
         let present = self.three_d.present_3d_scanout(
             resource_id,
             source,
-            blit_iosurface,
             Some(&mut self.scanout_readback_scratch),
         );
-        if let Some(surface_id) = present.surface_id {
-            self.record_3d_scanout_blit(
-                resource_id,
-                surface_id,
-                readback_width,
-                readback_height,
-                present.blit_duration_ns,
-            );
-            self.pending_3d_scanout_blitted = true;
-        }
         let transfer_ok = present.readback_ok.unwrap_or(false);
         let transfer_ns = present.readback_duration_ns;
         let composite_started = Instant::now();
@@ -332,66 +287,6 @@ impl VirtioGpu {
         self.scanout_readback_nanoseconds = self
             .scanout_readback_nanoseconds
             .saturating_add(duration_ns);
-        if readback_ok && self.scanout_iosurface_verify {
-            // Hash four orientations to identify the GPU blit's transform.
-            let scratch = &self.scanout_readback_scratch[..readback_len];
-            let row_bytes = readback_width as usize * 4;
-            let rows = readback_height as usize;
-            let cpu_checksum = fnv1a64(scratch);
-            let mut flip = 0xcbf2_9ce4_8422_2325u64;
-            let mut swap = 0xcbf2_9ce4_8422_2325u64;
-            let mut flip_swap = 0xcbf2_9ce4_8422_2325u64;
-            let fnv_byte = |hash: &mut u64, byte: u8| {
-                *hash ^= u64::from(byte);
-                *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-            };
-            for y in 0..rows {
-                let row = &scratch[y * row_bytes..(y + 1) * row_bytes];
-                let flipped_row = &scratch[(rows - 1 - y) * row_bytes..(rows - y) * row_bytes];
-                for x in (0..row_bytes).step_by(4) {
-                    for (hash, src) in [(&mut swap, row), (&mut flip_swap, flipped_row)] {
-                        fnv_byte(hash, src[x + 2]);
-                        fnv_byte(hash, src[x + 1]);
-                        fnv_byte(hash, src[x]);
-                        fnv_byte(hash, src[x + 3]);
-                    }
-                }
-                for &byte in flipped_row {
-                    fnv_byte(&mut flip, byte);
-                }
-            }
-            if let Some(gpu_checksum) = self.three_d.scanout_iosurface_checksum() {
-                let matched = cpu_checksum == gpu_checksum;
-                let matched_flip = flip == gpu_checksum;
-                let matched_swap = swap == gpu_checksum;
-                let matched_flip_swap = flip_swap == gpu_checksum;
-                let any_match = matched || matched_flip || matched_swap || matched_flip_swap;
-                if !(any_match || self.scanout_iosurface_dumped) {
-                    // First unexplained mismatch: dump both buffers beside
-                    // the trace JSONL for offline inspection.
-                    self.scanout_iosurface_dumped = true;
-                    if let Some(dir) = std::env::var("BRIDGEVM_VIRTIO_GPU_TRACE_JSONL")
-                        .ok()
-                        .and_then(|p| std::path::Path::new(&p).parent().map(PathBuf::from))
-                    {
-                        let _ = self
-                            .three_d
-                            .scanout_iosurface_dump(&dir.join("iosurface-gpu.bin"));
-                        let mut cpu_dump = Vec::with_capacity(8 + scratch.len());
-                        cpu_dump.extend_from_slice(&readback_width.to_le_bytes());
-                        cpu_dump.extend_from_slice(&readback_height.to_le_bytes());
-                        cpu_dump.extend_from_slice(scratch);
-                        let _ = std::fs::write(dir.join("iosurface-cpu.bin"), &cpu_dump);
-                    }
-                }
-                self.record_trace_fields("scanout_iosurface_verify", |fields| {
-                    let _ = write!(
-                        fields,
-                        ",\"matched\":{matched},\"matched_flip\":{matched_flip},\"matched_swap\":{matched_swap},\"matched_flip_swap\":{matched_flip_swap},\"cpu\":{cpu_checksum},\"gpu\":{gpu_checksum}"
-                    );
-                });
-            }
-        }
         if swap_readback {
             std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
         }
@@ -423,7 +318,7 @@ impl VirtioGpu {
                     );
                 });
             }
-            if present.readback_ok == Some(false) && !self.scanout_iosurface {
+            if present.readback_ok == Some(false) {
                 self.failed_cpu_readback(rect);
                 return ScanoutReadbackOutcome::NoFrame;
             }

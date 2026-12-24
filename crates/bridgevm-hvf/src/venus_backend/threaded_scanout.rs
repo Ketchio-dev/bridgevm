@@ -23,17 +23,16 @@ impl ThreadedVenusBackend {
         &self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
         readback: Option<&mut [u8]>,
     ) -> ScanoutPresentResult {
         let (readback_address, readback_len) =
             readback.map_or((0, 0), |out| (out.as_mut_ptr() as usize, out.len()));
         self.call(move |backend| {
-            // call() blocks across both renderer operations, preserving the borrow.
+            // call() blocks, preserving the borrow.
             let readback = (readback_len != 0).then(|| unsafe {
                 std::slice::from_raw_parts_mut(readback_address as *mut u8, readback_len)
             });
-            backend.scanout_present(resource_id, source, blit_iosurface, readback)
+            backend.scanout_present(resource_id, source, readback)
         })
     }
 
@@ -47,21 +46,15 @@ impl ThreadedVenusBackend {
         &self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
         mut readback: Option<Vec<u8>>,
     ) -> std::sync::mpsc::Receiver<(ScanoutPresentResult, Option<Vec<u8>>)> {
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         self.sender
             .send(VenusWorkerMessage::Run(Box::new(move |backend| {
-                let result = backend.scanout_present(
-                    resource_id,
-                    source,
-                    blit_iosurface,
-                    readback.as_deref_mut(),
-                );
+                let result = backend.scanout_present(resource_id, source, readback.as_deref_mut());
                 // Signal only after the result is available. A final readback can
                 // finish while both the guest and the queue thread are asleep.
-                if send.send((result, readback)).is_ok() && !blit_iosurface {
+                if send.send((result, readback)).is_ok() {
                     if let Some(wake) = crate::virtio_gpu_3d::FENCE_DONE_HOOK.get() {
                         wake();
                     }
