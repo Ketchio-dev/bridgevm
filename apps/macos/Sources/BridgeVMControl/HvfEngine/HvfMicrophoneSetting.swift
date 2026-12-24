@@ -55,33 +55,6 @@ enum HvfMicrophoneNotice {
     }
 }
 
-/// The guest microphone. Off (the default), Windows has no microphone; on, it gets one that
-/// records the Mac's default input while Windows captures, once macOS allows it. The launch
-/// reads the setting, so a change applies at the next start.
-struct HvfMicrophoneToggle: View {
-    @ObservedObject var session: HvfEngineSession
-    @Binding var isOn: Bool
-    var permission: any HvfMicrophonePermission = HvfSystemMicrophonePermission()
-    @State private var message: String?
-
-    var isDisabled: Bool { session.persistsLibraryPreferences && !session.libraryPreferencesEditable }
-
-    var body: some View {
-        Toggle("Use microphone", isOn: Binding(get: { isOn }, set: update))
-            .accessibilityIdentifier("bridgevm.runtime.microphone")
-            .disabled(isDisabled)
-            .help("Windows records from the Mac’s default input device when this is on. It is off by default. Changes take effect on the next VM start."
-                + (session.persistsLibraryPreferences ? " Changes made while the VM is stopped are saved for future starts." : ""))
-            .settingAlert("Microphone", $message)
-    }
-
-    private func update(_ enabled: Bool) {
-        let result = session.applyMicrophoneToggle(enabled, permission: permission) { message = $0 }
-        isOn = result.isOn
-        message = result.message
-    }
-}
-
 /// While the VM's microphone setting is on but macOS has not allowed access.
 struct HvfMicrophoneNoticeView: View {
     @ObservedObject var session: HvfEngineSession
@@ -92,35 +65,6 @@ struct HvfMicrophoneNoticeView: View {
            let notice = HvfMicrophoneNotice.text(permission.status, runHasMicrophone: session.ownedController?.microphone) {
             Label(notice, systemImage: "mic.slash").font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("bridgevm.runtime.microphone.notice")
-        }
-    }
-}
-
-extension HvfEngineSession {
-    /// Saves the setting and, when it is turned on before macOS has asked, lets macOS ask.
-    /// Returns what the toggle shows afterwards plus any message; `notify` gets the
-    /// notice if the user then refuses.
-    func applyMicrophoneToggle(_ enabled: Bool, permission: any HvfMicrophonePermission,
-        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) },
-        notify: @escaping @MainActor (String) -> Void) -> (isOn: Bool, message: String?) {
-        var isOn = enabled, message: String?
-        if persistsLibraryPreferences {
-            message = saveLibraryPreference("Microphone", publish: publish) {
-                $0.microphoneEnabled = enabled ? true : nil
-            }
-            isOn = config.libraryContext?.config.microphoneEnabled ?? false
-        }
-        guard enabled, isOn else { return (isOn, message) }
-        switch permission.status {
-        case .authorized:
-            return (true, message)
-        case .denied:
-            return (true, message ?? HvfMicrophoneNotice.denied)
-        case .undetermined:
-            permission.requestAccess { granted in
-                if !granted { notify(HvfMicrophoneNotice.denied) }
-            }
-            return (true, message)
         }
     }
 }
