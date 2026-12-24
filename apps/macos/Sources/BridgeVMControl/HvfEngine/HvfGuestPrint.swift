@@ -110,7 +110,7 @@ final class HvfPDFPrintPresenter: NSObject, HvfPrintPresenter {
         operation.jobTitle = "Windows"
         operation.showsPrintPanel = true
         operation.showsProgressPanel = true
-        ControlAppActivation.activate()
+        ControlAppDelegate.activate()
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) else {
             // No window to hold a sheet: the panel on its own, modal while it is open.
             operation.run()

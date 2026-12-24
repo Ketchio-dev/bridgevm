@@ -33,24 +33,6 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
         XCTAssertFalse(draft.showsOriginalVMFiles, "an empty group closes")
     }
 
-    /// Opt-in: BRIDGEVM_IMPORT_PAGE_OUTPUT=/absolute/new/directory writes PNGs of the page.
-    func testOffscreenImportPageCaptures() async throws {
-        guard let output = ProcessInfo.processInfo.environment["BRIDGEVM_IMPORT_PAGE_OUTPUT"] else {
-            throw XCTSkip("Opt-in offscreen import page capture")
-        }
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        let capture = try HvfAppUICapture(output: URL(fileURLWithPath: output, isDirectory: true))
-        let disk = "/Users/me/VMs/Windows 11.qcow2"
-        for (name, draft) in [("import-new", FirstRunFormDraft()), ("import-disk", FirstRunFormDraft(diskPath: disk)),
-            ("import-original-vm-files", FirstRunFormDraft(diskPath: disk, varsPath: "/Users/me/VMs/efi_vars.fd",
-                vtpmPath: "/Users/me/VMs/tpm"))] {
-            try await page(draft, size: NSSize(width: 1080, height: 860)) { host in
-                try await Task.sleep(nanoseconds: 300_000_000)
-                try capture.capture(host, name: name)
-            }
-        }
-    }
-
     private func page(_ draft: FirstRunFormDraft, size: NSSize = NSSize(width: 900, height: 850),
                       _ body: (NSView) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

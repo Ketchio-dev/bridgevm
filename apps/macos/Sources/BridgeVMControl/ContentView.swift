@@ -15,9 +15,6 @@ struct ContentView: View {
     }
 
     var body: some View {
-        #if DEBUG && BRIDGEVM_APP_UI_HOST
-        let _ = AppUIHost.prepared?.lifecycle.record(.contentBodyEvaluated)
-        #endif
         GeometryReader { geometry in
             if library.proMode && allowsVMComparison {
                 FleetTableView(library: library) { showingCompactList = false }
