@@ -340,8 +340,7 @@ particular key combination or whether an app will accept input.
 
 `python3 scripts/vmctl.py caret MY_VM --json` asks for the text caret on the
 Windows user desktop. It requires a running VM whose app reports Guest Tools
-service startup. It checks `INPUTCAPS` once, then sends one `CARET` query only
-if advertised, sharing one `--timeout`. Success returns `caret` as a rectangle
+service startup and sends one `CARET` query. Success returns `caret` as a rectangle
 such as `{"x":120,"y":340,"width":0,"height":18}` in physical Windows
 virtual-desktop pixels. Width can be zero. `"caret":null` means Guest Tools
 explicitly reported none; it can also mean the application did not respond.
@@ -412,8 +411,7 @@ python3 scripts/vmctl.py pointer MY_VM drag:200x120,640x120 --pixels 1280x800 --
 ```
 
 This selects text or moves a slider or window. `--pixels` and `--expect-run` are
-required. The CLI first asks Guest Tools for `inputCapabilities.flags.drag`; without
-it, no drag is sent. The display check applies as for a click, and `--expect-window`
+required. Older Guest Tools refuse a drag without sending any input. The display check applies as for a click, and `--expect-window`
 checks the window under the **first** pixel only. The last pixel can be elsewhere.
 Guest Tools presses, moves in 12 steps and releases; the pauses alone take about a
 third of a second.
