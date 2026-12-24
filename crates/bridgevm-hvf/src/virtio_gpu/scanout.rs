@@ -30,6 +30,8 @@ pub(crate) struct BlobScanout {
     pub(crate) stride: u32,
     pub(crate) offset: u32,
     pub(crate) mapping: Option<BlobScanoutMapping>,
+    /// Flushed since it was bound, so it is what the display shows.
+    pub(crate) flushed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +259,14 @@ impl VirtioGpu {
             stride,
             offset,
             mapping,
+            flushed: false,
         };
+        // The guest says what changed since the frame it showed before. Only a
+        // flip from such a frame in the same layout has one; else show it all.
+        let layout = |blob: &BlobScanout| (blob.width, blob.height, blob.format);
+        if !previous.is_some_and(|old| old.flushed && layout(&old) == layout(&blob)) {
+            self.invalidate_fb_damage_base();
+        }
         // `scanout` still lags the previous blob. A resize cleared it; a new
         // blob that covers the display stands in for the old one's pixels;
         // otherwise catch up from the old blob before it is replaced.
@@ -402,11 +411,12 @@ impl VirtioGpu {
                     }
                 }
             }
-        } else if self
+        } else if let Some(blob) = self
             .blob_scanout
-            .as_ref()
-            .is_some_and(|scanout| scanout.resource_id == resource_id)
+            .as_mut()
+            .filter(|blob| blob.resource_id == resource_id)
         {
+            blob.flushed = true;
             if !self.publish_blob_flush(mem, rect) {
                 self.sync_scanout_lag();
                 self.composite_blob_scanout(mem, rect);
