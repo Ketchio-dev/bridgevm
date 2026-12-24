@@ -298,7 +298,7 @@ struct HvfVirtualMachineMenuItems: View {
         if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
-        if !state.linux { Button("Suspend") { perform(.suspend) }.disabled(!state.suspends) }
+        Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
         if !state.linux { windowsItems }

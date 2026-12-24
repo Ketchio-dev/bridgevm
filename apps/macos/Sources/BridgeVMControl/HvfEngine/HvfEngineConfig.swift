@@ -103,9 +103,7 @@ struct HvfEngineConfig: Equatable {
         }
         for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
         if let libraryContext {
-            if !linuxGuest {
-                args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
-            }
+            args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
             if rollback {
                 args.append(contentsOf: ["--helper-rollback-dir", HvfRollback.directory(bundlePath: libraryContext.config.bundlePath).path])
             }

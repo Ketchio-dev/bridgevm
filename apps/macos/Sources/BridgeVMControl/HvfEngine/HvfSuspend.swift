@@ -45,11 +45,11 @@ extension HvfEngineSession {
     private var libraryBundlePath: String? { config.libraryContext?.config.bundlePath }
 
     var suspendAvailable: Bool {
-        libraryBundlePath != nil && !isLinuxGuest && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
+        libraryBundlePath != nil && !config.virtioGpu3d && pauseAvailable && (pause == .running || pause == .paused)
     }
 
     func requestSuspend(admit: (() throws -> Void)? = nil) -> HvfPauseOutcome {
-        if config.virtioGpu3d { return .refused(HvfSuspend.failedNotice("3D graphics")) }
+        if config.virtioGpu3d { return .refused(guestText(HvfSuspend.failedNotice("3D graphics"))) }
         guard suspendAvailable else { return .refused("Only a running VM can be suspended.") }
         guard sendHoldingInput(HvfSuspend.command, admit: admit) else {
             return .refused("Couldn’t send the suspend request to the VM.")
@@ -69,6 +69,9 @@ extension HvfEngineSession {
             startRefusal = HvfSuspend.refusedText(line)
         } else if line.hasPrefix("BVSUSPEND saving") {
             pause = .suspending // also for a request this app didn't send
+        } else if line.hasPrefix("BVSUSPEND resumed"), isLinuxGuest {
+            // Windows' agent sets its clock; nothing in Linux does until its time sync next corrects it.
+            pauseNotice = HvfLinuxGuest.clockNotice
         }
     }
 }
@@ -121,7 +124,7 @@ extension LibraryModel {
     func confirmDiscardSuspendedState(_ config: VMConfig) {
         let alert = NSAlert()
         alert.messageText = "Discard the suspended state of “\(config.name)”?"
-        alert.informativeText = "Work that wasn’t saved in Windows is lost. The next start is like one after a power loss."
+        alert.informativeText = HvfLinuxGuest.text("Work that wasn’t saved in Windows is lost. The next start is like one after a power loss.", linux: config.isLinux)
         alert.addButton(withTitle: "Discard").hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { return }

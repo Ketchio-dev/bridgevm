@@ -103,6 +103,8 @@ pub(crate) const EC_SYS_REG_TRAP: u64 = 0x18;
 
 pub(crate) const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
 
+pub(crate) const HV_SYS_REG_ID_AA64PFR1_EL1: u16 = 0xc021;
+
 pub(crate) const HV_SYS_REG_ID_AA64DFR0_EL1: u16 = 0xc028;
 
 pub(crate) const HV_SYS_REG_SCTLR_EL1: u16 = 0xc080;

@@ -54,13 +54,14 @@ fn shape(config: &ProbeConfig) -> String {
     )
 }
 
-/// Every disk the guest writes to, and the disc it reads.
+/// Every disk the guest writes to, and the disc and installer ISO it reads.
 fn disk_stamps(media: &VirtBootMediaConfig, platform: &VirtPlatform) -> io::Result<Vec<DiskStamp>> {
     let disks = media.nvme_disk.iter().chain(&media.nvme_target);
     disks
         .map(|disk| disk.path.as_path())
         .chain(media.data_disks.iter().map(PathBuf::as_path))
         .chain(platform.disc_path())
+        .chain(media.installer_iso_path.as_deref())
         .map(DiskStamp::of)
         .collect()
 }
@@ -103,6 +104,9 @@ pub(crate) unsafe fn save(
 ) -> io::Result<()> {
     if let Some(reason) = unsupported(platform, &config.media) {
         return Err(io::Error::other(reason));
+    }
+    if sme_visible(vcpu) {
+        return Err(io::Error::other("the guest's CPU has SME, whose state a save leaves out"));
     }
     platform.finish_nvme_io(ram)?;
     let vcpus = std::iter::once(Some(VcpuRegisterBundle::capture(vcpu)?))

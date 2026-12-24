@@ -61,6 +61,7 @@ fn a_linux_guest_runs_past_its_first_serial_lines_on_one_display() {
     let mut surfaces = surfaces();
     assert_eq!(values(&surfaces, "BRIDGEVM_RAMFB"), ["1"]);
     assert!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD").is_empty());
+    assert!(values(&surfaces, "BRIDGEVM_HIDE_SME").is_empty());
     assert!(values(&surfaces, "BRIDGEVM_RTC_UTC").is_empty());
     surfaces.linux_guest = true;
     surfaces.virtio_gpu_2d = true;
@@ -69,6 +70,7 @@ fn a_linux_guest_runs_past_its_first_serial_lines_on_one_display() {
         ["0"]
     );
     assert_eq!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD"), ["1"]);
+    assert_eq!(values(&surfaces, "BRIDGEVM_HIDE_SME"), ["1"]);
     assert_eq!(values(&surfaces, "BRIDGEVM_RTC_UTC"), ["1"]);
     assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU"), ["1"]);
     assert!(values(&surfaces, "BRIDGEVM_RAMFB").is_empty());
