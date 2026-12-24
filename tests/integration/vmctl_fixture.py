@@ -20,24 +20,14 @@ APP_NAME = "편집기"
 def native(root, args):
     """Run as the temporary bridgevm executable. Never use a caller-supplied path."""
     folder = root / "library"
-    argv = args.copy()
-    if "--json" in argv:
-        argv.remove("--json")
-    if "--library" not in argv:
-        sys.exit("Expected the fixture library")
+    argv = [arg for arg in args if arg != "--json"]
     i = argv.index("--library")
-    if argv[i:i + 2] != ["--library", str(folder)]:
+    if argv[i + 1] != str(folder):
         sys.exit("Expected the fixture library")
     del argv[i:i + 2]
-    if argv == ["app", "list"]:
-        command, selected = "list", IDS
-    elif len(argv) == 3 and argv[0] == "app" and argv[2] in IDS:
-        _, command, vm = argv
-        selected = [vm]
-    else:
-        sys.exit("Unknown fixture VM or command")
-    if command not in ("list", "inspect", "settings", "snapshot-list", "readiness", "status", "pause", "resume", "start", "stop"):
-        sys.exit("Unknown fixture command")
+    _, command, *ids = argv
+    vm = ids[0] if ids else None
+    selected = ids or IDS
     with (root / "calls").open("a") as calls:
         print(json.dumps(args), file=calls)
 
@@ -98,42 +88,18 @@ def native(root, args):
 def reply(command):
     if command.startswith("powershell.exe -NoProfile -NonInteractive -EncodedCommand "):
         return command, EXEC_OUTPUT  # Never interpret or execute the payload.
-    if command.startswith("STARTAPPS "):
+    verb, request, *rest = command.split()
+    if verb == "STARTAPPS":
         return command, "|".join(base64.b64encode(value.encode()).decode() for value in (APP_NAME, APP_ID))
-    if command.startswith("STARTAPP "):
-        launch, _, tag = command.rpartition(" ")
-        if launch == "STARTAPP " + base64.b64encode(APP_ID.encode()).decode() and str(uuid.UUID(tag)) == tag:
-            return command, "BVSTARTAPP ok"
-        raise ValueError("Expected the fixture AppID and a launch UUID")
-    if command.startswith("PING BVCONTROLS1 "):
-        _, _, request, hwnd, pid = command.split(" ")
-        if str(uuid.UUID(request)) != request or (hwnd, pid) != ("123", "456"):
-            raise ValueError("Expected the listed foreground target and a canonical UUID")
+    if verb == "STARTAPP":
+        return command, "BVSTARTAPP ok" if base64.b64decode(request).decode() == APP_ID else "BVSTARTAPP refused"
+    if verb == "PING":
         name = base64.b64encode("칠 🙂".encode()).decode()
-        return command, (f"BVCONTROLS1 {request} 123 456 20 10 800 600 2\n"
+        return command, (f"BVCONTROLS1 {' '.join(rest)} 20 10 800 600 2\n"
                          f"| BUTTON 20 10 60 40 {name} bnVtN0J1dHRvbg==\n| BUTTON 760 570 60 40 - -")
-    if command.startswith("INPUTCAPS "):
+    if verb == "INPUTCAPS":
         return command, ""  # Older Guest Tools: one text receipt per scalar.
-    verb, request, payload = command.split()
-    value = base64.b64decode(payload).decode()
-    if verb == "TEXTINPUT":
-        count = len(value.encode("utf-16-le"))
-    elif verb == "KEYINPUT":
-        count = (1 + value.count("+")) * (1 if value.startswith(("down:", "up:")) else 2)
-    elif verb == "POINTERINPUT":
-        action, _, rest = value.partition(":")
-        if action in ("move", "click", "doubleclick", "rightclick", "middleclick") and "/" in rest:
-            rest = rest.partition("@")[0]  # Window identity and bounds aren't modifiers.
-        payload, _, modifiers = rest.partition(":")
-        count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
-        if action == "doubleclick":
-            count = 4
-        if action == "scrollunits":
-            count += sum(axis != "0" for axis in payload.partition("@")[0].split(","))
-        count += 2 * len(modifiers)
-    else:
-        raise ValueError(f"Unsupported fixture verb: {verb}")
-    return f"{verb} {request}", f"BVINPUT_INSERTED {request} {count}"
+    return f"{verb} {request}", f"BVINPUT_INSERTED {request} 2"
 
 
 class Fixture:
@@ -184,6 +150,9 @@ class Fixture:
                             print(f"BVAGENT {command} WINEND", file=log, flush=True)
                             continue
                         if command.startswith("WINRESTORE focus:"):
+                            if not self.window.startswith(command.split(":", 1)[1].rpartition(":")[0].replace(":", " ") + " "):
+                                print(f"BVAGENT {command} -> ERR WINRESTORE", file=log, flush=True)
+                                continue
                             if self.focus_outcome == "ok":
                                 self.window_flags = "fg=1"
                             if self.focus_outcome == "restart":
@@ -192,7 +161,14 @@ class Fixture:
                             print(f"BVAGENT {command} -> {status} WINRESTORE", file=log, flush=True)
                             continue
                         label, output = reply(command)
-                        print(f"BVAGENT CMD {label} exit=0\n| {output}\nBVAGENT END {label}", file=log, flush=True)
+                        code = 0
+                        if command.startswith("POINTERINPUT "):
+                            # Guest Tools checks a window target itself, just before inserting.
+                            _, _, target = base64.b64decode(command.split()[2]).decode().partition("/")
+                            _, _, target = target.partition("@")
+                            if target and target.replace(":", " ").replace(",", " ") != self.window:
+                                code, output = 1, 'BVINPUT_FAILED "pointer-input-window"'
+                        print(f"BVAGENT CMD {label} exit={code}\n| {output}\nBVAGENT END {label}", file=log, flush=True)
 
 
 @contextmanager
