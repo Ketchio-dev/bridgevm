@@ -24,42 +24,6 @@ fn hvf_virtio_gpu_trace_report_cli_accepts_trace_and_gate_flag() {
 }
 
 #[test]
-fn hvf_title_gate_report_cli_accepts_repeated_manifests() {
-    let cli = Cli::try_parse_from([
-        "bridgevm",
-        "hvf",
-        "title-gate-report",
-        "--title-manifest",
-        "/tmp/ppsspp.json",
-        "--title-manifest",
-        "/tmp/heaven.json",
-        "--guest-logs",
-        "/tmp/guest-logs",
-        "--trace",
-        "/tmp/virtio-gpu.jsonl",
-        "--pre-run-state",
-        "/tmp/pre-run.json",
-        "--json-output",
-        "/tmp/title-gates.json",
-        "--require-title-gates",
-    ])
-    .unwrap();
-
-    let Command::Hvf(HvfCommand::TitleGateReport(args)) = cli.command else {
-        panic!("expected hvf title-gate-report command");
-    };
-    assert_eq!(
-        args.manifests,
-        vec![
-            PathBuf::from("/tmp/ppsspp.json"),
-            PathBuf::from("/tmp/heaven.json")
-        ]
-    );
-    assert_eq!(args.guest_logs, PathBuf::from("/tmp/guest-logs"));
-    assert!(args.require_title_gates);
-}
-
-#[test]
 fn virtio_gpu_trace_report_groups_bounded_submit_failures_and_accepts_old_jsonl() {
     let path = unique_trace_path("bridgevm-cli-virtio-gpu-submit-failures");
     fs::write(

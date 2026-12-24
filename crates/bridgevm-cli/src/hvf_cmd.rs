@@ -17,6 +17,5 @@ pub(crate) fn hvf(command: HvfCommand) -> Result<()> {
             }
             Ok(())
         }
-        HvfCommand::TitleGateReport(args) => run_title_gate_report(args),
     }
 }

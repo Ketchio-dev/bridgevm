@@ -22,12 +22,10 @@ fn hvf_help_lists_the_reports_and_rejects_unknown_options() {
     let fixture = Fixture::new();
     let help = fixture.help(&["hvf", "--help"]);
     assert!(help.contains("local-only"));
-    assert!(help.contains("virtio-gpu-trace-report") && help.contains("title-gate-report"));
-    for command in ["virtio-gpu-trace-report", "title-gate-report"] {
-        assert!(fixture
-            .help(&["hvf", command, "--help"])
-            .contains("--trace"));
-    }
+    assert!(help.contains("virtio-gpu-trace-report") && !help.contains("title-gate"));
+    assert!(fixture
+        .help(&["hvf", "virtio-gpu-trace-report", "--help"])
+        .contains("--trace"));
     for args in [
         &["start"][..],
         &["list"][..],
