@@ -241,10 +241,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
       - run: cargo check --workspace --locked --target aarch64-apple-darwin
 
+  # The account runs five macOS jobs at once. The macOS jobs below aren't
+  # required to merge, so they queue only after "test (macos-15)" has ended.
+  # Whether it passed, failed or was skipped, they still run.
   swift:
     # Host the app's largest Swift suites on macOS to catch local-only test gaps.
     name: macOS app suites (${{ matrix.os }})
-    needs: changes
+    needs: [changes, test]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.swift == 'true') }}
     strategy:
       fail-fast: false
@@ -300,7 +303,7 @@ jobs:
     # (checkout repository root, legacy wrapper, swtpm override) and do not
     # hide that bug; without them 65 tests fail on those paths alone.
     name: macOS app tests (optimized)
-    needs: changes
+    needs: [changes, test]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.swift == 'true') }}
     runs-on: macos-15
     timeout-minutes: 30
@@ -320,7 +323,7 @@ jobs:
   swift-compile-macos-26:
     # PR signal, not a required check. Keep main's full suites unchanged.
     name: macOS app compile (macos-26)
-    needs: changes
+    needs: [changes, test]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.swift_build == 'true') }}
     runs-on: macos-26
     timeout-minutes: 20
@@ -343,7 +346,7 @@ jobs:
     # share one runner. Each suite is its own step and runs even when an
     # earlier one failed.
     name: macOS host contracts
-    needs: changes
+    needs: [changes, test]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.host_contracts == 'true') }}
     runs-on: macos-15
     timeout-minutes: 45

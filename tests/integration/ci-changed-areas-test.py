@@ -180,7 +180,10 @@ class ChangedAreas(unittest.TestCase):
         import yaml
         jobs = yaml.safe_load(CI.read_text())["jobs"]
         guard = jobs["swift-compile-macos-26"]
-        self.assertEqual(guard["needs"], "changes")
+        # Optional macOS jobs queue only after the required test has ended.
+        for job in ("swift", "swift-optimized", "swift-compile-macos-26", "macos-contracts"):
+            self.assertEqual(jobs[job]["needs"], ["changes", "test"])
+            self.assertIn("!cancelled()", jobs[job]["if"])
         self.assertEqual(guard["runs-on"], "macos-26")
         self.assertIn("github.event_name == 'pull_request'", guard["if"])
         self.assertIn("needs.changes.outputs.swift_build == 'true'", guard["if"])
