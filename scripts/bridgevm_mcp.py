@@ -41,6 +41,7 @@ READ = {
                   "Omitted means unknown."),
     "status": ("Observe retained sessions, ownership and Guest Tools. paused includes in-memory pause and saving to disk "
                "(suspending: true). Check bridgevm_readiness for saved memory, even with no session. "
+               "virtioGPUDevicePresent reports the offered PCI device, not a working display driver. "
                "lastOwnedExit describes the runner, not a Windows shutdown. "
                "audioOutputStartup reports startup only, not whether sound is audible. "
                "audioOutputReplacementFailed means output replacement failed with no recovery observed yet."),
@@ -215,13 +216,15 @@ def session_summary(session):
     data = select(session, "ownership configurationMatch connectionState guestServiceStarted paused "
                            "pendingStart suspending graphicsMode d3d11ForwardingAdvertised")
     last = session.get("lastOwnedExit")
-    audio = session.get("audioOutputStartup")
     if (data.get("ownership") == "owned" and data.get("connectionState") in ("booting", "connected")
-            and last is None and session.get("pendingStart", False) is False
-            and audio in ("not-requested", "requested", "started", "failed")):
-        data["audioOutputStartup"] = audio
-        if audio == "started" and session.get("audioOutputReplacementFailed") is True:
-            data["audioOutputReplacementFailed"] = True
+            and last is None and session.get("pendingStart", False) is False):
+        if type(session.get("virtioGPUDevicePresent")) is bool:
+            data["virtioGPUDevicePresent"] = session["virtioGPUDevicePresent"]
+        audio = session.get("audioOutputStartup")
+        if audio in ("not-requested", "requested", "started", "failed"):
+            data["audioOutputStartup"] = audio
+            if audio == "started" and session.get("audioOutputReplacementFailed") is True:
+                data["audioOutputReplacementFailed"] = True
     if not isinstance(last, dict) or session.get("pendingStart"):
         return data
     # An attachment can retain an older exit. During teardown the exited runner can still be owned.

@@ -119,6 +119,23 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private", json.dumps(data))
         self.assertEqual(self.fixture.commands, [])
 
+    async def test_status_distinguishes_the_virtio_device_from_graphics_mode(self):
+        active = dict(ownership="owned", connectionState="connected", graphicsMode="basic-3d-off",
+                      ownedProcess=dict(token="private", processID=4242))
+        sessions = [dict(active, virtioGPUDevicePresent=v) for v in (False, True, 1, "private", None)]
+        sessions += [active, dict(active, ownership="attached-observation", virtioGPUDevicePresent=True),
+                     dict(active, pendingStart=True, virtioGPUDevicePresent=False),
+                     dict(active, connectionState="stopped", virtioGPUDevicePresent=True)]
+        self.fixture.bridgevm.with_name("report").write_text(json.dumps(self.status_report(sessions)))
+        async with self.client() as client:
+            rows = (await self.call(client, "status", vm=self.vm))["sessions"]
+        self.assertIs(rows[0].get("virtioGPUDevicePresent"), False)
+        self.assertIs(rows[1].get("virtioGPUDevicePresent"), True)
+        for row in rows[2:]:
+            self.assertNotIn("virtioGPUDevicePresent", row)
+        self.assertNotIn("private", json.dumps(rows))
+        self.assertEqual(self.fixture.commands, [])
+
     def status_report(self, sessions):
         self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
 import json, sys
