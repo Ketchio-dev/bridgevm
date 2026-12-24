@@ -15,6 +15,14 @@ enum HvfLiveSnapshot {
     /// swtpm's own name for the state that `SAVE` had it write.
     static func savedTPM(bundle: URL) -> URL { bundle.appendingPathComponent("metadata/vtpm/tpm2-00.volatilestate") }
 
+    /// No answer, and nothing written to the memory file (saved_vm.rs staged_path) for `saveTimeout`. Much memory
+    /// on a slow drive takes longer than that in all.
+    static func saveStalled(staging: URL, began: Date) -> Bool {
+        let file = staging.appendingPathComponent("suspend.saving").path
+        let written = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date
+        return max(began, written ?? began).timeIntervalSinceNow < -saveTimeout
+    }
+
     /// Why the VM can't be saved while it runs, from `BVSAVE failed: <reason>`.
     static func failedText(_ line: String) -> String {
         if line.contains("3D graphics") { return "With 3D graphics on, shut down Windows before creating a snapshot." }
@@ -110,9 +118,15 @@ extension HvfEngineSession {
         await withCheckedContinuation { continuation in
             liveSaveReply = continuation
             guard appendVMMControl("SAVE \(folder.path)") else { return liveSaveReported("BVSAVE failed: not sent") }
+            let began = Date()
             liveSaveTimeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(HvfLiveSnapshot.saveTimeout))
-                if !Task.isCancelled { self?.liveSaveReported("BVSAVE failed: no answer") }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, let self else { return }
+                    if connectionState == .stopped || HvfLiveSnapshot.saveStalled(staging: folder, began: began) {
+                        return liveSaveReported("BVSAVE failed: no answer")
+                    }
+                }
             }
         }
     }

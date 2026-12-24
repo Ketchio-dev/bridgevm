@@ -230,19 +230,21 @@ impl Swtpm {
         panic!("swtpm did not create its sockets");
     }
 
-    /// SIGTERM, then SIGKILL, as the supervisor stops it. Beside tests that
-    /// start processes, swtpm sometimes took the SIGTERM and did not end.
+    /// SIGTERM until it ends, as the supervisor stops it: swtpm can forget one that arrives while it
+    /// handles the connection just closed (owned_child_wait.rs).
     fn terminate(mut self) {
-        let pid = self.0.id().to_string();
-        assert!(Command::new("kill").arg(pid).status().unwrap().success());
-        for _ in 0..80 {
-            if let Some(status) = self.0.try_wait().unwrap() {
-                assert!(status.success());
-                return;
+        for _ in 0..40 {
+            // SAFETY: the child is ours and not reaped yet; kill has no pointer arguments.
+            unsafe { libc::kill(self.0.id() as libc::pid_t, libc::SIGTERM) };
+            for _ in 0..10 {
+                if let Some(status) = self.0.try_wait().unwrap() {
+                    assert!(status.success());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
-            std::thread::sleep(Duration::from_millis(25));
         }
-        // Dropped: killed. What a suspend needs is on disk by now.
+        panic!("swtpm did not end");
     }
 }
 
