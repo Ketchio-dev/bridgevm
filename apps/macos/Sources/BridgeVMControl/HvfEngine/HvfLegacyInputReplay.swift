@@ -47,10 +47,12 @@ extension HvfEngineSession {
     }
 
     /// The input.ctl form of an ordered pointer event without its held modifiers (the HID route has none), or nil
-    /// for what the VMM's mouse cannot do: the middle button, a captured mouse, and a scroll of less than one vertical notch.
+    /// for what the VMM's mouse cannot do: the second display, the middle button, a captured mouse, and a scroll of
+    /// less than one vertical notch.
     static func legacyPointerLine(_ pointer: String) -> String? {
         let fields = pointer.split(separator: ":", omittingEmptySubsequences: false)
-        guard fields.count >= 2, !fields[1].hasSuffix("here") else { return nil }
+        guard fields.count >= 2, !fields[1].hasSuffix("here"),
+              HvfPointerInputEncoding.secondDisplayPlace(pointer) == nil else { return nil }
         if fields[0] == "scrollunits" {
             let parts = fields[1].split(separator: "@")
             guard parts.count == 2, let vertical = parts[0].split(separator: ",").first.flatMap({ Int($0) }) else { return nil }

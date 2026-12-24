@@ -16,32 +16,33 @@ impl VirtioConsole {
     }
 
     pub(crate) fn deliver_agent_rx(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
-        // Deliver host->guest bytes whenever the guest has posted receive
-        // buffers on the agent RX queue. We intentionally do NOT gate on
+        // Deliver host->guest bytes into every receive buffer the guest has
+        // posted on the agent RX queue, with one interrupt for them all. We intentionally do NOT gate on
         // ports[1].guest_open: the real vioser driver does not reliably emit a
         // guest PORT_OPEN we can observe (its VIOSerialPortCreate can
         // short-circuit), yet it still posts RX buffers once the app opens the
         // port. Gating on an unobservable guest_open deadlocked the channel.
-        if self.host_to_guest.is_empty() {
-            return false;
+        let mut delivered = false;
+        while !self.host_to_guest.is_empty() {
+            let (front, back) = self.host_to_guest.as_slices();
+            let Some(written) = Self::deliver_partial_slices_to_rx_queue(
+                RxQueueDeliveryState {
+                    queues: &mut self.pci.queues,
+                    pending_msix_queue_bits: &mut self.pci.pending_msix_queue_bits,
+                    interrupt_status: &mut self.pci.interrupt_status,
+                    descriptor_scratch: &mut self.descriptor_scratch,
+                },
+                QUEUE_AGENT_RX,
+                front,
+                back,
+                mem,
+            ) else {
+                break;
+            };
+            self.host_to_guest.drain(..written);
+            delivered = true;
         }
-        let (front, back) = self.host_to_guest.as_slices();
-        let Some(written) = Self::deliver_partial_slices_to_rx_queue(
-            RxQueueDeliveryState {
-                queues: &mut self.pci.queues,
-                pending_msix_queue_bits: &mut self.pci.pending_msix_queue_bits,
-                interrupt_status: &mut self.pci.interrupt_status,
-                descriptor_scratch: &mut self.descriptor_scratch,
-            },
-            QUEUE_AGENT_RX,
-            front,
-            back,
-            mem,
-        ) else {
-            return false;
-        };
-        self.host_to_guest.drain(..written);
-        true
+        delivered
     }
 
     pub(crate) fn process_agent_tx_queue(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
@@ -86,11 +87,11 @@ impl VirtioConsole {
                 let dropped = self.agent_tx_dropped;
                 if dropped <= 8 || dropped.is_power_of_two() {
                     let total: u64 = descs.iter().map(|desc| u64::from(desc.len)).sum();
-                    eprintln!(
+                    crate::host_log::err(format_args!(
                         "virtio-console: dropped guest agent write {} ({total} bytes in {} descriptors; the limit is {MAX_AGENT_MESSAGE_LEN})",
                         dropped,
                         descs.len()
-                    );
+                    ));
                 }
             }
             write_used(mem, queue.device, queue.size, head, 0);

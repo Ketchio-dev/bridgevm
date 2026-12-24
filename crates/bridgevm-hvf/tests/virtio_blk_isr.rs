@@ -58,7 +58,7 @@ fn pci_reset_deasserts_an_unread_completion() {
         f.submit(0);
         let status = match transport {
             Transport::Pio => PIO + 0x12,
-            Transport::Bar => BAR + 0x70,
+            Transport::Bar => BAR + 0x14,
         };
         f.write(status, 1, 0);
         assert_eq!(f.platform.take_pending_spi_levels(), [(IRQ, false)]);

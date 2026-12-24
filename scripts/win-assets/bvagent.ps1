@@ -360,7 +360,7 @@ $script:BvDisplayScales = @('100', '125', '150', '175', '200', '225', '250', '30
 # request compiles.
 function Test-BvSecondDisplay {
     if (-not ('BridgeVM.SecondDisplay' -as [type])) { [void](Get-InputCapabilities ([string][guid]::NewGuid())) }
-    return ('BridgeVM.SecondDisplay' -as [type]) -and $null -ne [BridgeVM.SecondDisplay]::Place()
+    return ('BridgeVM.SecondDisplay' -as [type]) -and [BridgeVM.SecondDisplay]::Present()
 }
 # $Call stands in for the native Run in the contract (scripts/test-bvagent-display-verbs.ps1).
 function Invoke-BvDisplay([string]$Verb, [string]$Arg, [scriptblock]$Call = $null) {
@@ -384,9 +384,10 @@ function Invoke-BvDisplay([string]$Verb, [string]$Arg, [scriptblock]$Call = $nul
     if (-not $script:BvDisplayReady[$Verb]) { return "ERR $Verb unavailable" }
     try {
         if ($null -eq $Call) {
-            # With a second display the first one's size leaves that one attached (bvagent-pointer-input.cs).
-            $two = $Verb -ceq 'DISPLAYMODE' -and (Test-BvSecondDisplay)
-            $Call = if ($two) { { param($v) [BridgeVM.SecondDisplay]::SetFirstMode($v[0], $v[1]) } } elseif ($Verb -ceq 'DISPLAYMODE') { { param($v) [BvD]::Run($v[0], $v[1]) } } else { { param($v) [BvS]::Run($v[0]) } }
+            # With a second display the first one's size leaves that one attached, and its scale is told apart from
+            # that one's (bvagent-pointer-input.cs).
+            $two = Test-BvSecondDisplay
+            $Call = if ($two -and $Verb -ceq 'DISPLAYSCALE') { { param($v) [BridgeVM.SecondDisplay]::SetScale($false, $v[0]) } } elseif ($two) { { param($v) [BridgeVM.SecondDisplay]::SetFirstMode($v[0], $v[1]) } } elseif ($Verb -ceq 'DISPLAYMODE') { { param($v) [BvD]::Run($v[0], $v[1]) } } else { { param($v) [BvS]::Run($v[0]) } }
         }
         return @{ Exit = 0; Out = ([string](& $Call $values)) + "`r`n" }
     } catch {
@@ -3591,11 +3592,17 @@ while ($true) {
                 'LINKWATCH' { Write-CommandResult $h (Start-LinkWatch) }
                 'PRINTWATCH' { Write-CommandResult $h (Start-PrintWatch $arg) }
                 'DISPLAY2' {
-                    # The second display's size, in Windows' own list once the device reports it (RESIZE2).
-                    $size = if ($arg -cmatch '^([1-9][0-9]{2,3}) ([1-9][0-9]{2,3})\z') { @([int]$Matches[1], [int]$Matches[2]) } else { $null }
-                    if ($null -eq $size) { Write-Line $h 'ERR DISPLAY2 args' 'ERR' }
+                    # DISPLAY2 <w> <h> [<scale>]: the second display's size, in Windows' own list once the device reports it
+                    # (RESIZE2), then its scale in percent; without one Windows keeps its own.
+                    $size = if ($arg -cmatch '^([1-9][0-9]{2,3}) ([1-9][0-9]{2,3})(?: ([1-5][0-9]{2}))?\z') { @([int]$Matches[1], [int]$Matches[2], [string]$Matches[3]) } else { $null }
+                    if ($null -eq $size -or ($size[2] -and $script:BvDisplayScales -cnotcontains $size[2])) { Write-Line $h 'ERR DISPLAY2 args' 'ERR' }
                     elseif (-not (Test-BvSecondDisplay)) { Write-Line $h 'ERR DISPLAY2 none' 'ERR' }
-                    else { Write-CommandResult $h @{ Exit = 0; Out = [BridgeVM.SecondDisplay]::SetMode($size[0], $size[1]) + "`r`n" } }
+                    else {
+                        $shown = [BridgeVM.SecondDisplay]::SetMode($size[0], $size[1]) + "`r`n"
+                        $script:BvDisplay2Sized = $true # WINLIST tells its place
+                        if ($size[2]) { $shown += [BridgeVM.SecondDisplay]::SetScale($true, [int]$size[2]) + "`r`n" }
+                        Write-CommandResult $h @{ Exit = 0; Out = $shown }
+                    }
                 }
                 { $_ -cin @('DISPLAYMODE', 'DISPLAYSCALE') } {
                     # The resident desktop switch and display scale (Invoke-BvDisplay).

@@ -5,16 +5,12 @@ struct CreateVMCreationFooter: View {
     let error: String
     let failureCode: String
     let canCreate: Bool
-    /// What Create still needs (CreateVMSheet.footerHint).
+    /// What Create still needs (NewVMDraft.hint).
     let hint: String?
     let cancel: () -> Void
     let create: () -> Void
     let recoveryAvailable: Bool
     let recover: () -> Void
-    /// What the wait is for, such as a QCOW2 conversion and its percent.
-    var workingLabel = ""
-    /// While working, Cancel stops a disk import's copy or conversion; without it Cancel is off.
-    var stop: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -27,15 +23,15 @@ struct CreateVMCreationFooter: View {
             HStack(spacing: 10) {
                 if working {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text(workingLabel.isEmpty ? "Preparing VM files…" : workingLabel).font(.caption).foregroundStyle(.secondary)
+                    Text("Preparing VM files…").font(.caption).foregroundStyle(.secondary)
                 } else if let hint {
                     Text(hint).font(.caption)
-                        .accessibilityIdentifier(hint == Self.nameHint ? "bridgevm.create.name.required" : "bridgevm.create.hint")
+                        .accessibilityIdentifier("bridgevm.create.hint")
                 }
                 Spacer()
-                Button("Cancel") { if working { stop?() } else { cancel() } }
+                Button("Cancel", action: cancel)
                     .keyboardShortcut(.cancelAction)
-                    .disabled(working && stop == nil)
+                    .disabled(working)
                     .accessibilityIdentifier("bridgevm.create.cancel")
                 primaryAction
             }
@@ -45,8 +41,6 @@ struct CreateVMCreationFooter: View {
 }
 
 extension CreateVMCreationFooter {
-    static let nameHint = "Enter a name to create this VM."
-
     /// The end-to-end harness reads the failure code from the identifier. VoiceOver never
     /// reads identifiers, so it reads only the message.
     static func errorIdentifier(_ code: String) -> String {

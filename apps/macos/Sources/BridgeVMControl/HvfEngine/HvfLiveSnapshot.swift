@@ -83,7 +83,7 @@ enum HvfLiveSnapshot {
 
 extension HvfEngineSession {
     var liveSnapshotAvailable: Bool {
-        config.libraryContext != nil && !isLinuxGuest && vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running
+        config.libraryContext != nil && vmmControlAvailable && !runtimeStartupWorkerPending && pause == .running
             && !preparingSnapshot
     }
 

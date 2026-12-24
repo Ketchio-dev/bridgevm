@@ -82,19 +82,7 @@ struct LibraryWorkspaceList: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button {
-                library.proMode = false
-                library.discardFirstRunImportFailure()
-                library.selectedID = LibraryModel.firstRunImportSelectionID
-                didSelect?()
-            } label: {
-                Image(systemName: "square.and.arrow.down")
-            }
-            .controlSize(.large)
-            .help("Import an existing VM")
-            .accessibilityLabel("Import VM")
-            .accessibilityIdentifier("bridgevm.library.overview.import")
-            let newVM = Button { presentation?.wrappedValue.sheet = .create(installer: nil) } label: {
+            let newVM = Button { presentation?.wrappedValue.newVM() } label: {
                 Label("New VM", systemImage: "plus")
             }
             .help("New VM")

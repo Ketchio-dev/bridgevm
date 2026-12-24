@@ -48,8 +48,6 @@ pub(crate) struct Args {
     pub(crate) virtio_gpu_3d: bool,
     #[arg(long)]
     pub(crate) virtio_gpu_device_id: Option<String>,
-    #[arg(long, value_name = "PATH")]
-    pub(crate) gpu_trace: Option<PathBuf>,
     #[command(flatten)]
     pub(crate) typed: crate::launch_spec::LaunchSpecArgs,
 }

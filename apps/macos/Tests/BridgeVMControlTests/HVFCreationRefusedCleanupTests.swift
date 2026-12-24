@@ -13,14 +13,16 @@ final class HVFCreationRefusedCleanupTests: XCTestCase {
                     fixture.capturedConfig = config
                     return .notPublished(CocoaError(.fileWriteUnknown))
                 }
-                let outcome = importing
-                    ? VMLibrary.createWindowsHVF(name: "Refused Import", targetDiskPath: source.disk.path,
-                        varsPath: source.vars.path, storageDir: fixture.storage, libraryRoot: fixture.library,
-                        snapshotHelper: HvfMediaImportTestSupport.helper, publish: refuse)
-                    : VMLibrary.createWindowsHVFInstall(name: "Refused Install", isoPath: source.disk.path,
+                if importing {
+                    var inputs = source.inputs("Refused Import")
+                    inputs.storageDir = fixture.storage
+                    guard case .failed = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
+                        snapshotHelper: HvfMediaImportTestSupport.helper, publish: refuse) else { return XCTFail("refused") }
+                } else {
+                    XCTAssertNil(VMLibrary.createWindowsHVFInstall(name: "Refused Install", isoPath: source.disk.path,
                         diskGiB: 64, injectViogpu3d: false, driverPackageDir: nil,
-                        storageDir: fixture.storage, libraryRoot: fixture.library, publish: refuse)
-                XCTAssertNil(outcome)
+                        storageDir: fixture.storage, libraryRoot: fixture.library, publish: refuse))
+                }
                 try fixture.assertRolledBack()
                 try source.assertSources()
             }

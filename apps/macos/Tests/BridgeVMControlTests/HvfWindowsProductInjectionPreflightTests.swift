@@ -12,7 +12,6 @@ final class HvfWindowsProductInjectionPreflightTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let blocker = try XCTUnwrap(VMLibrary.windowsHVFInjectionError(requested: true))
         XCTAssertTrue(blocker.contains("kernel-policy-provenance-unverifiable")); XCTAssertNil(VMLibrary.windowsHVFInjectionError(requested: false))
-        XCTAssertNil(VMLibrary.createWindowsHVF(name: "Blocked Import", targetDiskPath: disk.path, varsPath: vars.path, storageDir: storage, injectViogpu3d: true, persist: false))
         XCTAssertNil(VMLibrary.createWindowsHVFInstall(name: "Blocked Install", isoPath: iso.path, diskGiB: 64, injectViogpu3d: true, driverPackageDir: source.path, storageDir: storage, persist: false))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storage.path), [])
     }

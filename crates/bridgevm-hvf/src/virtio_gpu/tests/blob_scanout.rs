@@ -272,6 +272,7 @@ fn set_scanout_blob_resource_zero_unbinds() {
 #[test]
 fn reset_clears_blob_scanout_and_unmaps() {
     let (mut dev, backend) = dev_with_mock();
+    dev.gpu = VirtioGpu::with_3d_backend(1, 1, Box::new(backend.clone()));
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
     let mut host_pixels = vec![0u8; 16];
     backend.lock().unwrap().mapped.insert(

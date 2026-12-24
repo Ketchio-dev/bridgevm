@@ -7,6 +7,8 @@ use super::*;
 use std::path::Path;
 
 const MIB: u64 = 1 << 20;
+/// Past the old limit by one range: nine ranges or 72 chunks.
+const BIG: u64 = CLIP_FILES_MAX_BYTES + SHARE_RANGE_BYTES;
 
 /// A service whose agent has `bigfile` and announced both file verbs, its startup traffic cleared.
 fn rig() -> Rig {
@@ -90,10 +92,10 @@ fn staged_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn a_200_mib_windows_file_comes_over_in_ranges_written_as_they_arrive() {
+fn a_large_windows_file_comes_over_in_ranges_written_as_they_arrive() {
     let mut rig = rig();
     let big = r"C:\s\video.mp4";
-    let len = 200 * MIB;
+    let len = BIG;
     rig.guest.big.insert(big.into(), len);
     rig.guest.listing = Some(listing(&[(0, 1, len, big)]));
     // The next poll lists it.
@@ -137,11 +139,11 @@ fn a_200_mib_windows_file_comes_over_in_ranges_written_as_they_arrive() {
 }
 
 #[test]
-fn a_200_mib_mac_file_goes_in_chunks_read_as_they_are_sent() {
+fn a_large_mac_file_goes_in_chunks_read_as_they_are_sent() {
     let mut rig = rig();
-    let dir = mac_dir("200");
+    let dir = mac_dir("large");
     let path = dir.join("disk.img");
-    let len = 200 * MIB;
+    let len = BIG;
     let sha = mac_file(&path, len);
     rig.mac.copy_files("disk.img", vec![path]);
     assert!(rig.worker.poll(&mut rig.mac));
@@ -168,7 +170,7 @@ fn a_200_mib_mac_file_goes_in_chunks_read_as_they_are_sent() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(verbs, ["LPUTBEG", "LPUTDATA", "LPUTEND", "CLIPSETFILES"]);
-    assert_eq!(chunks, 200);
+    assert_eq!(chunks, len / MIB);
     let folder = &rig.guest.set_files[0].0;
     let guest = format!(r"{DIR}\files\{folder}\disk.img");
     assert_eq!(rig.guest.lput_files.get(&guest), Some(&(len, sha)), "the guest's file is not the Mac's");

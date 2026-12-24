@@ -119,21 +119,22 @@ impl Fixture {
                 }
             }
             Transport::Bar => {
-                for (off, value) in [
-                    (0x70, 0),
-                    (0x70, 3),
-                    (0x24, 1),
-                    (0x20, 1),
-                    (0x70, 11),
-                    (0x30, 0),
-                    (0x38, 128),
-                    (0x80, DESC),
-                    (0x90, AVAIL),
-                    (0xa0, USED),
-                    (0x44, 1),
-                    (0x70, 15),
+                // The virtio 1.x common configuration.
+                for (off, size, value) in [
+                    (0x14, 1, 0),
+                    (0x14, 1, 3),
+                    (0x08, 4, 1),
+                    (0x0c, 4, 1),
+                    (0x14, 1, 11),
+                    (0x16, 2, 0),
+                    (0x18, 2, 128),
+                    (0x20, 8, DESC),
+                    (0x28, 8, AVAIL),
+                    (0x30, 8, USED),
+                    (0x1c, 2, 1),
+                    (0x14, 1, 15),
                 ] {
-                    f.write(BAR + off, 4, value);
+                    f.write(BAR + off, size, value);
                 }
             }
         }

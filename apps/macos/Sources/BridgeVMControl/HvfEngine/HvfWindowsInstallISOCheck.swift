@@ -13,6 +13,8 @@ enum HvfWindowsInstallISOCheck {
     static func problem(isoPath: String) -> String? {
         // A file that can't be read (its drive was ejected, say) gets Create's own sentence for that.
         guard VMLibrary.isReadableRegularFile(isoPath) else { return CreateFailure.isoUnreadable }
+        // Attaching a file that is already open in Finder fails, after about ten seconds: read the user's own mount.
+        if let mounts = mountsOfOpenImage(isoPath) { return mounts.contains(where: hasArmBootLoader) ? nil : notArm64 }
         // Disk Arbitration wants a mount point the user owns: the user's temporary folder, as the script.
         let mountRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("bridgevm-iso-check-\(UUID().uuidString)", isDirectory: true)
@@ -23,9 +25,7 @@ enum HvfWindowsInstallISOCheck {
         let attach = hdiutil(["attach", "-readonly", "-nobrowse", "-noverify", "-noautoopen",
                               "-mountrandom", mountRoot.path, "-plist", isoPath])
         let entities = attach.status == 0 ? plist(attach.output)?["system-entities"] as? [[String: Any]] : nil
-        // A file already open in Finder makes that attach fail as busy: read the user's own mount instead.
-        guard let mounts = entities.map({ $0.compactMap { $0["mount-point"] as? String } })
-                ?? mountsOfOpenImage(isoPath) else { return notDiskImage }
+        guard let mounts = entities.map({ $0.compactMap { $0["mount-point"] as? String } }) else { return notDiskImage }
         let isArm = mounts.contains(where: hasArmBootLoader)
         // Detach what this check attached (also an image that mounted nothing), never the user's own mount.
         if entities != nil, mounts.allSatisfy({ $0.contains("/\(mountRoot.lastPathComponent)/") }),

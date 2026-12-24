@@ -19,18 +19,6 @@ pub(crate) enum RebootPlan {
     InProcess { max_reboots: u64 },
 }
 
-impl RebootPlan {
-    pub(crate) fn from_env() -> Self {
-        let max_reboots = env_u64("BRIDGEVM_BOOT_PROBE_MAX_REBOOTS", DEFAULT_MAX_REBOOTS);
-        println!("PSCI SYSTEM_RESET max reboots: {max_reboots}");
-        if env_flag("BRIDGEVM_EXIT_ON_RESET") {
-            Self::Recreate
-        } else {
-            Self::InProcess { max_reboots }
-        }
-    }
-}
-
 /// The exit code by which this process tells its supervisor that the guest
 /// requested SYSTEM_RESET. Contract shared with the runtime's
 /// `run_prepared_vm` (bridgevm-hvf-runtime controlled_run.rs).

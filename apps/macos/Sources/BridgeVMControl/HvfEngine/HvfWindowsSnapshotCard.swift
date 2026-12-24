@@ -75,7 +75,7 @@ struct HvfWindowsSnapshotCard: View {
                                 .lineLimit(2)
                                 .help(name)
                         }
-                        Text(HvfWindowsSnapshotModel.dateText(entry.date) + (entry.live ? " · Windows running" : ""))
+                        Text(HvfWindowsSnapshotModel.dateText(entry.date) + (entry.live ? session.guestText(" · Windows running") : ""))
                             .font(entry.name == nil ? .body : .caption)
                             .foregroundStyle(entry.name == nil ? .primary : .secondary)
                             .monospacedDigit()
@@ -112,7 +112,7 @@ struct HvfWindowsSnapshotCard: View {
                 .accessibilityIdentifier("bridgevm.runtime.snapshot.confirm")
             Button("Cancel", role: .cancel) {}
         } message: { confirmation in
-            Text(confirmation.message)
+            Text(session.guestText(confirmation.message))
         }
     }
 

@@ -79,16 +79,18 @@ function Invoke-BvWindowFocus([string]$Request) {
     $inventory = Get-BvWindowInventoryType
     return $inventory::FocusListed($target, $wpid)
 }
-# >>> controls (CONTROLS <uuid> list|press ...)
+# >>> controls (CONTROLS <uuid> list|press|set ...)
 $script:BvControlsProgram = @'
-// The named controls of one window, read or pressed through UI Automation. Its own program: Guest Tools run
+// The named controls of one window, read, pressed or filled in through UI Automation. Its own program: Guest Tools run
 // elevated, and an app that hangs can hold any UI Automation call forever. They start this with Explorer's
 // ordinary token (BvDragOut.Run) and end it when its time is up. args[0] is a file with the request,
 //   list <hwnd> <pid>
 //   press <hwnd> <pid> <type> <b64(name)|-> <b64(automation id)|->
+//   set <hwnd> <pid> <type> <b64(name)|-> <b64(automation id)|-> <b64(text)|->
 // which its answer replaces, in ASCII lines: ERR <why>, or for a list, each control as it is found
 //   <type> <enabled 1|0> <x> <y> <width> <height> <b64(name)|-> <b64(automation id)|-> <-|password|+b64(value)>
-// then END complete|partial; for a press, SENT <pattern> just before it and DONE after it. SENT alone: it may have happened.
+// then END complete|partial; for a press or set, SENT <how> just before it, then DONE once the app
+// has handled it, or POSTED for a click left in its message queue. SENT alone: it may have happened.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -102,7 +104,7 @@ using System.Threading;
 static class Controls {
     const int MaxRows = 250, MaxVisits = 3000, MaxMillis = 3000, MaxDepth = 100, MaxName = 256, MaxValue = 1024, PressMillis = 1500;
     const int Bounds = 30001, ControlType = 30003, Name = 30005, Enabled = 30010, AutomationId = 30011, Password = 30019,
-        Offscreen = 30022, Value = 30045, RangeValue = 30047, Expanded = 30070, Selected = 30079, Toggled = 30086;
+        Window = 30020, Offscreen = 30022, Value = 30045, ReadOnly = 30046, RangeValue = 30047, Expanded = 30070, Selected = 30079, Toggled = 30086;
     // From UIA_ButtonControlTypeId (50000) on; null for layout, which is walked but not listed.
     static readonly string[] Types = { "button", null, "checkbox", "combobox", "edit", "link", null, "listitem", null, null,
         null, "menuitem", "progress", "radio", null, "slider", "spinner", null, null, "tab", "text", null, null, null,
@@ -111,7 +113,8 @@ static class Controls {
 
     sealed class Refused : Exception { public Refused(string why) : base(why) { } }
     sealed class Row {
-        public Element Element;
+        public Element Element; // Null for a plain window.
+        public IntPtr Window;
         public string Type, Name, Id, Value;
         public bool Enabled;
         public int X, Y, Width, Height;
@@ -123,7 +126,7 @@ static class Controls {
     static CacheRequest Cache;
     static int visits;
     static bool partial;
-    static StreamWriter list; // Null for a press.
+    static StreamWriter list; // Null for a press or set.
 
     static string Text(object value, int max) {
         string text = value as string ?? "";
@@ -245,7 +248,49 @@ static class Controls {
         list.Flush();
     }
 
-    static void Press(StreamWriter output, string type, string name, string id) {
+    // UI Automation can't read a dialog that opened inside a sent message (another program's, or its own press): each
+    // call hangs. Its ordinary buttons and texts still answer plain window messages.
+    static void PlainWindows(IntPtr root) {
+        partial = false;
+        EnumChildWindows(root, delegate(IntPtr window, IntPtr unused) {
+            string kind = ClassOf(window);
+            int style = GetWindowLong(window, -16) & 15; // BS_TYPEMASK: push, default, owner-drawn and command link buttons.
+            bool button = kind == "Button" && (style <= 1 || style == 11 || style >= 14);
+            if (!button && kind != "Static" || !IsWindowVisible(window)) return true;
+            StringBuilder text = new StringBuilder(MaxName + 1);
+            IntPtr length;
+            Rect at;
+            if (Rows.Count == MaxRows || Clock.ElapsedMilliseconds > MaxMillis + 1500 || !GetWindowRect(window, out at) ||
+                SendMessageTimeout(window, 13, new IntPtr(text.Capacity), text, 2, 200, out length) == IntPtr.Zero) {
+                partial = true;
+                return false;
+            }
+            if (!button && text.Length == 0) return true;
+            Row row = new Row();
+            row.Window = window;
+            row.Type = button ? "button" : "text";
+            // "&Save" is shown as Save, "&&" as &.
+            row.Name = Text(text.ToString().Replace("&&", "\0").Replace("&", "").Replace('\0', '&'), MaxName);
+            row.Id = (GetDlgCtrlID(window) & 0xffff).ToString(CultureInfo.InvariantCulture);
+            row.Enabled = IsWindowEnabled(window);
+            row.X = at.Left;
+            row.Y = at.Top;
+            row.Width = at.Right - at.Left;
+            row.Height = at.Bottom - at.Top;
+            row.Value = "-";
+            Rows.Add(row);
+            if (list != null) Write(row);
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    static string ClassOf(IntPtr window) {
+        StringBuilder name = new StringBuilder(256);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString();
+    }
+
+    static Row Find(string type, string name, string id) {
         if (partial) throw new Refused("too-many");
         List<Row> found = Rows.FindAll(delegate(Row row) {
             return row.Type == type && Encode(row.Name) == name && (id == "-" || Encode(row.Id) == id);
@@ -253,9 +298,32 @@ static class Controls {
         if (found.Count == 0) throw new Refused("missing");
         if (found.Count > 1) throw new Refused("ambiguous");
         Element element = found[0].Element;
+        if (element == null) {
+            if (!found[0].Enabled) throw new Refused("disabled");
+            return found[0];
+        }
         // A button can have become another one since the walk (Play, Pause).
         if (Encode(Text(Current(element, Name), MaxName)) != name) throw new Refused("changed");
         if (!true.Equals(Current(element, Enabled))) throw new Refused("disabled");
+        object window = Current(element, Window);
+        if (window is int) found[0].Window = new IntPtr((int)window);
+        return found[0];
+    }
+
+    static void Press(StreamWriter output, Row row) {
+        Element element = row.Element;
+        // UI Automation would send an ordinary button its click and leave the app inside that message for as long as a
+        // dialog it opened stays open. Posted, the click is handled like the user's own.
+        string kind = row.Window == IntPtr.Zero ? "" : ClassOf(row.Window);
+        if (row.Type == "button" && (kind == "Button" || kind.StartsWith("WindowsForms10.BUTTON.", StringComparison.Ordinal))) {
+            for (IntPtr window = row.Window; window != IntPtr.Zero; window = GetAncestor(window, 1))
+                if (!IsWindowEnabled(window)) throw new Refused("disabled");
+            output.WriteLine("SENT click");
+            output.Flush();
+            if (PostMessage(row.Window, 0xF5, IntPtr.Zero, IntPtr.Zero)) output.WriteLine("POSTED"); // BM_CLICK
+            return;
+        }
+        if (element == null) throw new Refused("unpressable");
         object invoke, toggle, select, expand;
         element.GetCurrentPattern(10000, out invoke);
         element.GetCurrentPattern(10015, out toggle);
@@ -265,18 +333,33 @@ static class Controls {
         string pattern = invoke != null ? "invoke" : toggle != null ? "toggle" : select != null ? "select" :
             expand == null ? null : open ? "collapse" : "expand";
         if (pattern == null) throw new Refused("unpressable");
+        Act(output, pattern, delegate() {
+            if (invoke != null) ((InvokePattern)invoke).Invoke();
+            else if (toggle != null) ((TogglePattern)toggle).Toggle();
+            else if (select != null) ((SelectionItemPattern)select).Select();
+            else if (open) ((ExpandCollapsePattern)expand).Collapse();
+            else ((ExpandCollapsePattern)expand).Expand();
+        });
+    }
+
+    static void Set(StreamWriter output, Element element, string type, string text) {
+        if (element == null) throw new Refused("unsettable");
+        if (type != "edit" && type != "document" && type != "combobox") throw new Refused("unsettable");
+        // Only a field known not to be a password field.
+        if (!false.Equals(Current(element, Password))) throw new Refused("password");
+        object value;
+        element.GetCurrentPattern(10002, out value);
+        if (value == null || !false.Equals(Current(element, ReadOnly))) throw new Refused("unsettable");
+        Act(output, "value", delegate() { ((ValuePattern)value).SetValue(text); });
+    }
+
+    static void Act(StreamWriter output, string pattern, ThreadStart action) {
         output.WriteLine("SENT " + pattern);
         output.Flush();
         // An app can answer only after the dialog this opened is closed: don't hold Guest Tools that long.
         Exception failed = null;
         Thread press = new Thread(delegate() {
-            try {
-                if (invoke != null) ((InvokePattern)invoke).Invoke();
-                else if (toggle != null) ((TogglePattern)toggle).Toggle();
-                else if (select != null) ((SelectionItemPattern)select).Select();
-                else if (open) ((ExpandCollapsePattern)expand).Collapse();
-                else ((ExpandCollapsePattern)expand).Expand();
-            } catch (Exception error) { failed = error; }
+            try { action(); } catch (Exception error) { failed = error; }
         });
         press.IsBackground = true;
         press.Start();
@@ -303,9 +386,15 @@ static class Controls {
                 automation.ControlViewWalker(out Tree);
                 automation.ElementFromHandle(hwnd, out root);
                 if (request[0] == "list") list = output;
+                // A window behind its own dialog takes no input from the user either.
+                if (list == null && !IsWindowEnabled(hwnd)) throw new Refused("modal");
                 Children(root, "", 0);
-                if (list == null) Press(output, request[3], request[4], request[5]);
-                else output.WriteLine(partial ? "END partial" : "END complete");
+                bool plain = partial && Rows.Count == 0;
+                if (plain) PlainWindows(hwnd);
+                if (request[0] == "press") Press(output, Find(request[3], request[4], request[5]));
+                else if (request[0] == "set") Set(output, Find(request[3], request[4], request[5]).Element, request[3],
+                    request[6] == "-" ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(request[6])));
+                else output.WriteLine(partial || plain ? "END partial" : "END complete");
             } catch (Refused why) { output.WriteLine("ERR " + why.Message); }
             catch (Exception error) { output.WriteLine("ERR failed-" + Marshal.GetHRForException(error).ToString("x8")); }
         }
@@ -319,6 +408,18 @@ static class Controls {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint which);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect at);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr w, StringBuilder l, uint flags, uint ms, out IntPtr result);
+    delegate bool EachWindow(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EachWindow each, IntPtr data);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
 }
 
 // uiautomationclient.h, each interface up to the last method used. The _ methods only hold their place.
@@ -356,6 +457,10 @@ interface Walker {
 interface InvokePattern {
     void Invoke();
 }
+[ComImport, Guid("a94cd8b1-0844-4cd6-9d2d-640537ab39e9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ValuePattern {
+    void SetValue([MarshalAs(UnmanagedType.BStr)] string text);
+}
 [ComImport, Guid("94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface TogglePattern {
     void Toggle();
@@ -384,7 +489,7 @@ interface TextRange {
 function Invoke-BvControls([string]$Request) {
     $file = $null
     try {
-        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ((?:list|press) [1-9][0-9]{0,18} [1-9][0-9]{0,9}(?: [a-z]{1,16} [A-Za-z0-9+/=-]{1,1400} [A-Za-z0-9+/=-]{1,1400})?)\z') { throw 'request' }
+        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ((?:list|press|set) [1-9][0-9]{0,18} [1-9][0-9]{0,9}(?: [a-z]{1,16}(?: [A-Za-z0-9+/=-]{1,1400}){2}(?: [A-Za-z0-9+/=-]{1,16400})?)?)\z') { throw 'request' }
         $body = [Text.Encoding]::ASCII.GetBytes($Matches[1])
         Initialize-BvLauncher
         $program = Get-BvProgram 'bvcontrols' $script:BvControlsProgram @()
@@ -411,5 +516,11 @@ function Get-BvWindowInventoryLines {
     $ErrorActionPreference = 'Stop'
     $inventory = Get-BvWindowInventoryType
     $rows = @($inventory::Enumerate())
-    ConvertTo-BvWindowInventoryLines -Rows $rows
+    $lines = @(ConvertTo-BvWindowInventoryLines -Rows $rows)
+    # d2=<x>,<y>,<w>,<h> on the first row: where the second display is on the desktop, once the app has sized it (DISPLAY2).
+    if ($script:BvDisplay2Sized -and $lines.Count -gt 0) {
+        $place = [BridgeVM.SecondDisplay]::Place()
+        if ($null -ne $place) { $lines[0] += ' d2=' + ($place[0..3] -join ',') }
+    }
+    return $lines
 }
