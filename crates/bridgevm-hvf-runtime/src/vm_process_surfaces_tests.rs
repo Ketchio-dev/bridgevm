@@ -1,7 +1,7 @@
 use super::super::{GpuSurface, VenusStack};
 use super::*;
 
-fn surfaces() -> DeviceSurfaces {
+pub(crate) fn surfaces() -> DeviceSurfaces {
     DeviceSurfaces {
         evidence_dir: "/ev".into(),
         display_export_ms: 100,

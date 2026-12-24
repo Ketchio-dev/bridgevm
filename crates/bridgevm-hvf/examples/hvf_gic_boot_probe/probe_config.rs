@@ -29,6 +29,9 @@ impl ProbeConfig {
             std::env::var_os("BRIDGEVM_SWTPM_CONTROL_SOCKET").map(PathBuf::from);
         let mut platform_devices = media.platform_devices;
         platform_devices.tpm_tis_present = swtpm_data_socket.is_some();
+        if env_flag("BRIDGEVM_QEMU_GUEST_AGENT") && crate::suspend::resumes_without_console() {
+            platform_devices.virtio_console_present = false;
+        }
         let power_source = crate::host_power::PowerSource::from_env();
         platform_devices.host_power = crate::host_power::initial_reading(&power_source);
         let platform_cfg = VirtPlatformConfig {

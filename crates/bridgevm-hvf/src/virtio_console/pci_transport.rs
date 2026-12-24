@@ -22,6 +22,11 @@ impl VirtioPciConsole {
         }
     }
 
+    /// Before the guest runs: the agent port gets qemu-guest-agent's name.
+    pub fn use_qemu_guest_agent_port(&mut self) {
+        self.console.port_name = QEMU_GUEST_AGENT_PORT_NAME;
+    }
+
     pub fn stats(&self) -> VirtioConsoleStats {
         self.console.stats()
     }

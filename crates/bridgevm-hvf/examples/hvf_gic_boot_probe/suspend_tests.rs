@@ -72,6 +72,7 @@ fn a_vm_suspended_by_an_earlier_version_still_loads() {
         devices: platform.snapshot_state(),
     };
     saved.save(&state, &ram).unwrap();
+    assert!(saved_without_console(&state), "a Linux VM from before its agent port");
     ram[4096] = 0;
 
     std::env::set_var("BRIDGEVM_SUSPEND_STATE", &state);

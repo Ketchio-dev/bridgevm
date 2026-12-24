@@ -105,6 +105,34 @@ fn spawn_gets_a_cleared_environment_and_the_generation() {
 }
 
 #[test]
+fn a_linux_guest_gets_the_console_for_its_own_agent() {
+    let (disk, vars) = scratch("linux-agent");
+    let mut launch = HelperLaunch {
+        helper: "/bin/true".into(),
+        firmware_code: "/fw/code.fd".into(),
+        watchdog_ms: None,
+        agent_control: Some("/run/agent.ctl".into()),
+        surfaces: Some(super::surfaces::tests::surfaces()),
+        swtpm_sockets: None,
+    };
+    let names = |launch: &HelperLaunch| -> Vec<_> {
+        let env = helper_env(&manifest_for(&disk, &vars), launch);
+        env.into_iter().map(|(name, _)| name).collect()
+    };
+    assert!(!names(&launch).contains(&"BRIDGEVM_QEMU_GUEST_AGENT"));
+    launch.surfaces.as_mut().unwrap().linux_guest = true;
+    let linux = names(&launch);
+    for name in [
+        "BRIDGEVM_VIRTIO_CONSOLE",
+        "BRIDGEVM_VIRTIO_CONSOLE_CTL",
+        "BRIDGEVM_QEMU_GUEST_AGENT",
+    ] {
+        assert!(linux.contains(&name), "{name}");
+    }
+    assert!(!linux.contains(&"BRIDGEVM_VIRTIO_CONSOLE_TEST"));
+}
+
+#[test]
 fn the_agent_console_surface_appears_only_when_asked_for() {
     let (disk, vars) = scratch("agent");
     let manifest = manifest_for(&disk, &vars);

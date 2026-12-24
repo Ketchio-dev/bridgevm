@@ -34,6 +34,17 @@ pub(crate) fn resuming() -> bool {
     state_path().is_some_and(|path| path.exists())
 }
 
+/// Whether the VM to continue was saved without a console device: it has to
+/// come back without one, until its next boot.
+pub(crate) fn resumes_without_console() -> bool {
+    state_path().is_some_and(|path| saved_without_console(&path))
+}
+
+fn saved_without_console(path: &Path) -> bool {
+    SavedVmFile::open(path)
+        .is_ok_and(|file| file.state.shape.contains("virtio_console_present: false"))
+}
+
 /// Gives back the space of a save that was killed; this process owns the VM.
 pub(crate) fn remove_unfinished() {
     if let Some(path) = state_path() {

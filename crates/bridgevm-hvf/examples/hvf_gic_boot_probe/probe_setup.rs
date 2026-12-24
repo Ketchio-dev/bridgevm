@@ -12,6 +12,9 @@ pub(crate) unsafe fn prepare_platform(
         HV_MEMORY_READ | HV_MEMORY_EXEC,
     );
     let mut platform = VirtPlatform::new_with_config_and_tpm_backend(platform_cfg, tpm_backend);
+    if env_flag("BRIDGEVM_QEMU_GUEST_AGENT") {
+        platform.use_qemu_guest_agent_port();
+    }
     // Straight into the flash bank: a separate 64 MiB buffer stays resident after it is freed.
     read_file_into(&media.flash_vars.path, platform.flash_vars_mut())
         .unwrap_or_else(|e| panic!("read UEFI vars {}: {e}", media.flash_vars.path.display()));
