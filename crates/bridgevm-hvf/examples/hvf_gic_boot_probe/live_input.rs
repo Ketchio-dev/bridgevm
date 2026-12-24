@@ -44,6 +44,9 @@ mod line_frames;
 #[path = "live_input/report_order.rs"]
 mod report_order;
 #[cfg(test)]
+#[path = "live_input/pointer_gesture_tests.rs"]
+mod pointer_gesture_tests;
+#[cfg(test)]
 #[path = "live_input/restart_replay_tests.rs"]
 mod restart_replay_tests;
 #[path = "live_input/restart_resume.rs"]

@@ -25,6 +25,9 @@ POWER = "bridgevm_linux_request_power_button"
 RESIZE = "bridgevm_linux_resize"
 SCROLL = "bridgevm_linux_scroll"
 TEXT = "bridgevm_linux_text"
+CLICK = "bridgevm_linux_click"
+DOUBLE = "bridgevm_linux_double_click"
+DRAG = "bridgevm_linux_drag"
 
 
 class Probe:
@@ -236,7 +239,7 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
         async with self.client("click") as client:
             self.assertEqual([t.name for t in (await client.list_tools()).tools], [STATUS])
         async with self.client("click", "screen") as client:
-            self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, SCREEN, click})
+            self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, SCREEN, click, DOUBLE, DRAG})
             self.console.allow_click = False
             self.assertNotIn("frameId", await self.call(client, SCREEN))
             self.console.allow_click = True
@@ -265,6 +268,67 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.malformed = None
             await self.call(client, click, error=True, **args)
             self.assertEqual(self.control.read_bytes(), b"POINTER click:24576x16384\n" * 2)
+
+    async def test_double_click_and_drag_follow_the_click_rules(self):
+        async with self.client("screen", "scroll", "input") as client:
+            self.assertFalse({DOUBLE, DRAG} & {t.name for t in (await client.list_tools()).tools})
+        crop = dict(x=1, y=0, width=1, height=1)
+        ends = {DOUBLE: dict(x=0, y=0), DRAG: dict(x=0, y=0, toX=1, toY=0)}
+        lines = {DOUBLE: b"POINTER double-click:8192x16384\n", DRAG: b"POINTER drag:8192x16384:24576x16384\n"}
+        async with self.client("screen", "click") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            written = b""
+            for name, at in ends.items():
+                self.assertTrue(tools[name].annotations.destructive_hint)
+                for words in ("not proof of delivery", "new screenshot", "Never replay"):
+                    self.assertIn(words, tools[name].description)
+
+                async def target(**region):
+                    shot = await self.call(client, SCREEN, **region)
+                    return dict(at, sessionId=shot["sessionId"], frameId=shot["frameId"])
+
+                self.console.allow_click = True
+                args = await target()
+                self.console.allow_click = False
+                refused = await self.call(client, name, error=True, **args)
+                self.assertEqual((refused["error"], refused["queued"]), ("invalid-request", False))
+                self.console.allow_click = True
+                sent = len(self.requests)
+                for bad in (dict(x=True), dict(y=-1), dict(button="right"), dict(frameId=""), dict(toX="1")):
+                    await self.call(client, name, error=True, **dict(args, **bad))
+                self.assertEqual(len(self.requests), sent)
+                await self.call(client, name, error=True, **dict(args, sessionId="0" * 32))
+                self.assertTrue((await self.call(client, name, **args))["queued"])
+                written += lines[name]
+                self.assertEqual((await self.call(client, CLICK, error=True, x=0, y=0, sessionId=args["sessionId"],
+                                                  frameId=args["frameId"]))["error"], "stale-frame")
+                # The far end must be in the returned crop too, not only in the source.
+                args = await target(crop=crop)
+                outside = dict(args, **{"toX" if name == DRAG else "x": 1})
+                self.assertEqual((await self.call(client, name, error=True, **outside))["error"], "invalid-request")
+                args = await target()
+                with (self.path.parent / "display.fb").open("r+b") as fb:
+                    fb.seek(24)
+                    sequence, = struct.unpack("<Q", fb.read(8))
+                    fb.seek(24)
+                    fb.write(struct.pack("<Q", sequence + 2))
+                    fb.seek(68)
+                    fb.write(bytes([sequence]))
+                self.assertEqual((await self.call(client, name, error=True, **args))["error"], "stale-frame")
+                args = await target()
+                self.malformed = b'{"ok":true,"queued":true}'
+                self.assertIsNone((await self.call(client, name, error=True, **args))["queued"])
+                self.malformed = None
+                written += lines[name]
+                self.assertEqual((await self.call(client, name, error=True, **args))["error"], "stale-frame")
+                self.assertEqual(self.control.read_bytes(), written)
+            # Both ends of a drag count from the crop, not from the source.
+            header = struct.pack("<6IQ32x", 0x42564642, 1, 4, 1, 16, 0x34325258, 90)
+            (self.path.parent / "display.fb").write_bytes(header + bytes(range(16)))
+            shot = await self.call(client, SCREEN, crop=dict(x=2, y=0, width=2, height=1))
+            self.assertTrue((await self.call(client, DRAG, x=0, y=0, toX=1, toY=0, sessionId=shot["sessionId"],
+                                             frameId=shot["frameId"]))["queued"])
+            self.assertEqual(self.control.read_bytes(), written + b"POINTER drag:20480x16384:28672x16384\n")
 
     async def test_repaint_must_preserve_the_whole_returned_region(self):
         self.console.allow_click = self.console.allow_scroll = True
