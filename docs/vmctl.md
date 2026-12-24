@@ -495,7 +495,7 @@ and never resends it automatically.
 
 Current Guest Tools use a private console with UTF-8 output for these requests.
 Older versions can replace non-ASCII output with question marks. The reply
-combines stdout and stderr, including any PowerShell progress or error XML.
+combines stdout and stderr. PowerShell's progress records are left out.
 A native utility that writes another encoding can still produce garbled text.
 
 Windows' `cmd.exe` command-line limit also bounds encoded PowerShell source.

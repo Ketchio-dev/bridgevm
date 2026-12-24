@@ -408,6 +408,17 @@ class ReplyTests(Run):
         self.assertIn("cmd.exe limit", self.result("exec", status=1, stdin=b"x" * 5000)["error"])
         self.assertEqual(len(self.ctl.read_text().splitlines()), 3)
 
+    def test_exec_drops_powershell_progress_and_keeps_its_errors(self):
+        # As a VM answered (2026-12-25), and an error record.
+        objs = '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">{}</Objs>'
+        progress = '<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Object</T></TN><MS><PR N="Record"><AV>Preparing modules</AV></PR></MS></Obj>'
+        error = progress + '<S S="Error">Get-Item : 없는 &lt;x&gt;_x000D__x000A_</S><S S="Error">at line 1_x000D__x000A_</S>'
+        plain = "Export-Clixml writes " + objs.format("<S>kept</S>")
+        for printed, output in ((f"#< CLIXML\r\nOK\r\n{objs.format(progress)}", "OK\r\n"),
+                                (f"#< CLIXML\r\nOK\r\n{objs.format(error)}", "OK\r\nGet-Item : 없는 <x>\r\nat line 1\r\n"), (plain, plain)):
+            self.answer = lambda command: (0, printed)
+            self.assertEqual(self.result("exec", stdin=b"1")["output"], output)
+
     def test_only_a_new_matching_reply_counts_and_guest_text_cannot_end_it(self):
         request = "12345678-1234-1234-1234-123456789abc"
         label = "KEYINPUT " + request

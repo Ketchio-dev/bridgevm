@@ -7,6 +7,7 @@ import base64
 from collections import deque
 import fcntl
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -246,6 +247,21 @@ def b64(text):
     return base64.b64encode(text.encode()).decode()
 
 
+def plain_output(output):
+    """PowerShell writes progress and errors as CLIXML to a redirected stderr. Keep the messages, drop the rest."""
+    if "#< CLIXML" not in output:
+        return output
+
+    def messages(block):
+        text = html.unescape("".join(re.findall(r'<S S="\w+">(.*?)</S>', block[0], re.S)))
+        text = re.sub("_x([0-9A-F]{4})_", lambda match: chr(int(match[1], 16)), text)
+        return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+    output = re.sub(r"^#< CLIXML\r?\n", "", output, flags=re.M)
+    return re.sub(r'<Objs Version="[0-9.]+" xmlns="http://schemas\.microsoft\.com/powershell/2004/04">.*?</Objs>',
+                  messages, output, flags=re.S)
+
+
 def exec_script(guest, options):
     # Universal newline translation would also change multiline literals.
     script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
@@ -257,7 +273,7 @@ def exec_script(guest, options):
     if len(command) > 8157:  # cmd.exe /c wrapper leaves this much of Windows' 8191-character limit
         raise ControlError("PowerShell source exceeds the guest cmd.exe limit; place a larger script in the shared folder and invoke its guest path.")
     code, output = guest.run(command)
-    return report(options, code, output=output)
+    return report(options, code, output=plain_output(output))
 
 
 UNSUPPORTED_APPS = "This version of Guest Tools does not support Windows app requests. Update Guest Tools."
