@@ -301,13 +301,14 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// access conflict detected", seen on the CI runner with the stop-wait strip): the cancel waits one turn.
     func teardown(whileSwiftUITearsDown: Bool = false) {
         releaseMouse(later: whileSwiftUITearsDown)
-        pointerCapture.cancel()
         giveBackInputSource()
         if whileSwiftUITearsDown {
+            DispatchQueue.main.async { [pointerCapture] in pointerCapture.cancel() }
             cancelModifierTap()
             cancelTextComposition()
             if isMain { DispatchQueue.main.async { [weak session] in session?.cancelOrderedInputTarget() } }
         } else {
+            pointerCapture.cancel()
             cancelGuestInputTarget()
         }
         inputFocusMonitor.stop()
