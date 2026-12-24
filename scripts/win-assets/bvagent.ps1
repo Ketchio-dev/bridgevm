@@ -262,6 +262,7 @@ function Get-InputCapabilities([string]$Request) {
     try {
         $probe = Invoke-UnicodeInput ($Request + ' YQ==') { param($text) [uint32]2 }
         if ($probe.Exit -ne 0) { throw 'input-support-unavailable' }
+        [BridgeVM.BvUnicodeInput]::ReleaseHeld()
         # The input sources install as one set with this script, so what they build is known here. Hosts ask for these by name.
         $keySupport = -join (@('KEYS {0} SHIFT_ENTER_SPACE', 'CHORDS {0} CTRL_SHIFT_CHORDS', 'CHORDS {0} MODIFIER_CHORDS', 'KEYS {0} PRINTSCREEN',
             'KEYS {0} HOLD', 'POINTER {0} SCROLL_UNITS', 'POINTER {0} MODIFIERS', 'POINTER {0} MIDDLE', 'POINTER {0} XBUTTONS',
