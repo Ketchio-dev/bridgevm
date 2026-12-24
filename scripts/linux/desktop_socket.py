@@ -46,11 +46,12 @@ def read_request(connection):
 
 
 class SocketConsole(Console):
-    def __init__(self, files, display, control, *, allow_input=False, allow_click=False, allow_resize=False):
+    def __init__(self, files, display, control, *, allow_input=False, allow_click=False, allow_resize=False, allow_scroll=False):
         super().__init__(files, display, control, allow_input=allow_input)
         self.session = secrets.token_hex(16)
         self.allow_click = allow_click
         self.allow_resize = allow_resize
+        self.allow_scroll = allow_scroll
         self.frame = None
         path = display.parent / "control.sock"
         directory = path.parent.lstat()
@@ -80,17 +81,18 @@ class SocketConsole(Console):
         if not isinstance(request, dict):
             return {"ok": False, "error": "invalid-request"}
         command = request.get("command")
-        if command in ("request-power-button", "key", "click", "resize"):
+        if command in ("request-power-button", "key", "click", "resize", "scroll"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
-            if (command == "click" and self.allow_click) or (command == "resize" and self.allow_resize):
+            if ((command == "click" and self.allow_click) or (command == "resize" and self.allow_resize)
+                    or (command == "scroll" and self.allow_scroll)):
                 return self.frame_action(child, request)
         elif command not in ("status", "screenshot"):
             return {"ok": False, "error": "invalid-request"}
         if command != "status":
             self.frame = None
         reply = self.answer(child, request)
-        if (self.allow_click or self.allow_resize) and command == "screenshot" and reply["ok"]:
+        if (self.allow_click or self.allow_resize or self.allow_scroll) and command == "screenshot" and reply["ok"]:
             reply["frameId"] = secrets.token_hex(16)
             self.frame = reply["frameId"], reply["metadata"]
         return reply
@@ -108,20 +110,27 @@ class SocketConsole(Console):
                 return {"ok": False, "error": "invalid-request"}
             line = RESIZE_LINES[mode]
         else:
+            fields = {"command", "frameId", "x", "y"}
+            action = "click:"
+            if request["command"] == "scroll":
+                fields.add("direction")
+                direction = request.get("direction")
+                if direction not in ("up", "down"):
+                    return {"ok": False, "error": "invalid-request"}
+                action = "scroll:1@" if direction == "up" else "scroll:-1@"
             x, y = request.get("x"), request.get("y")
-            if (request.keys() != {"command", "frameId", "x", "y"} or type(x) is not int or type(y) is not int
+            if (request.keys() != fields or type(x) is not int or type(y) is not int
                     or not 0 <= x < meta["width"] or not 0 <= y < meta["height"]):
                 return {"ok": False, "error": "invalid-request"}
             # Pixel centers on the probe's one absolute 15-bit tablet.
             px = (2 * (x + meta["cropX"]) + 1) * 16384 // w
             py = (2 * (y + meta["cropY"]) + 1) * 16384 // h
-            line = f"POINTER click:{px}x{py}\n".encode("ascii")
+            line = f"POINTER {action}{px}x{py}\n".encode("ascii")
         try:
             check_file(self.display)
-            # Only a click targets content. Resize permits a same-size repaint since capture,
-            # but the current publication must stay stable across the geometry check.
+            # Only resize permits a same-size repaint since capture. Click and scroll target content.
             fd = self.display.fileno()
-            sequence = struct.pack("<Q", meta["sequence"]) if request["command"] == "click" else os.pread(fd, 8, 24)
+            sequence = os.pread(fd, 8, 24) if request["command"] == "resize" else struct.pack("<Q", meta["sequence"])
             if (len(sequence) != 8 or sequence == bytes(8) or dimensions(self.display, timeout=0.2) != (w, h)
                     or os.pread(fd, 8, 24) != sequence):
                 return {"ok": False, "error": "stale-frame"}

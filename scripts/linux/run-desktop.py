@@ -113,6 +113,7 @@ def main():
     parser.add_argument("--allow-input", action="store_true", help="allow single named guest key taps with --stdio or --control-socket")
     parser.add_argument("--allow-click", action="store_true", help="allow one left click per screenshot with --control-socket")
     parser.add_argument("--allow-resize", action="store_true", help="allow a display mode request with --control-socket")
+    parser.add_argument("--allow-scroll", action="store_true", help="allow one vertical wheel notch per screenshot with --control-socket")
     parser.add_argument("--venus-prefix", type=Path, help="pinned host stack used to build the probe with --features venus")
     args = parser.parse_args()
     if args.allow_input and not (args.stdio or args.control_socket):
@@ -121,6 +122,8 @@ def main():
         parser.error("--allow-click requires --control-socket")
     if args.allow_resize and not args.control_socket:
         parser.error("--allow-resize requires --control-socket")
+    if args.allow_scroll and not args.control_socket:
+        parser.error("--allow-scroll requires --control-socket")
     if args.stdio and os.isatty(1):
         parser.error("--stdio needs a pipe for stdout. Use --viewer for an interactive session.")
     # ProbeConfig clamps CPUs to machine::MAX_CPUS and requires at least 128 MiB.
@@ -143,7 +146,8 @@ def main():
                 if args.control_socket:
                     from desktop_socket import SocketConsole
                     console = SocketConsole(files, display, control, allow_input=args.allow_input,
-                                            allow_click=args.allow_click, allow_resize=args.allow_resize)
+                                            allow_click=args.allow_click, allow_resize=args.allow_resize,
+                                            allow_scroll=args.allow_scroll)
                 else:
                     from desktop_stdio import Console
                     console = Console(files, display, control, allow_input=args.allow_input)
