@@ -106,7 +106,7 @@ for script in \
   stage-hvf-windows-guest-payload.sh \
   build-guest-tools-volume.sh \
   hvf-disk-image-utils.sh \
-  run-hvf-windows-scripted-install.sh run-hvf-windows-scripted-install-policy.sh \
+  run-hvf-windows-scripted-install.sh \
   verify-hvf-windows-install-target.sh
 do
   install -m 755 "$ROOT/scripts/$script" "$stage_app/Contents/Resources/scripts/$script"

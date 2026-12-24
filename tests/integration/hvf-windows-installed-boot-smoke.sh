@@ -79,4 +79,17 @@ xxd -r -p <<< "$key" | boot --vtpm-state-dir "$STORE/tpm" --swtpm-bin "$ROOT/tes
 socket="$(sed -n 's/^BRIDGEVM_SWTPM_DATA_SOCKET=//p' "$STORE/evidence/run.log")"
 [[ -n "$socket" && ! -e "$(dirname "$socket")" ]] || fail "swtpm's socket directory was left behind"
 ! pgrep -f "$socket" >/dev/null || fail "swtpm was left running"
+
+# The app is gone: its pipe is closed when the wrapper stops, and swtpm must still go.
+printf '#!/bin/bash\necho "$BRIDGEVM_SWTPM_DATA_SOCKET"; exec sleep 600\n' > "$STORE/probe"
+rm -r "$STORE/evidence"
+bash -c 'echo $$ > "$1"; shift; exec bash "$@"' _ "$STORE/pid" "$WRAPPER" --target "$STORE/disk.raw" --vars "$STORE/vars.fd" \
+  --firmware-code "$STORE/code.fd" --evidence-dir "$STORE/evidence" --vtpm-state-dir "$STORE/tpm" \
+  --swtpm-bin "$ROOT/tests/fixtures/fake-swtpm.py" 2>&1 | true &
+until [[ -s "$STORE/evidence/run.log" ]]; do sleep 0.1; done
+socket="$(cat "$STORE/evidence/run.log")"
+kill -TERM "$(cat "$STORE/pid")"
+wait
+grep -q '^cleanup_status=' "$STORE/evidence/cleanup.txt" || fail "cleanup was cut short"
+! pgrep -f "$socket" >/dev/null || fail "swtpm outlived a closed app"
 echo "PASS: installed-boot wrapper"

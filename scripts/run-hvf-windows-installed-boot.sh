@@ -281,9 +281,12 @@ stop_swtpm() {
 
 cleanup() {
   local status=$?
+  set +e
+  # If the app is gone its pipe is too, and a job notice written there would kill us mid-cleanup.
+  exec >> "$EVIDENCE_DIR/cleanup.txt" 2>&1
   stop_owned "$PROBE_PID"
   stop_swtpm
-  printf 'cleanup_status=%s\n' "$status" >> "$EVIDENCE_DIR/cleanup.txt"
+  printf 'cleanup_status=%s\n' "$status"
   exit "$status"
 }
 
