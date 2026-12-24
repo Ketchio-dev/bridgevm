@@ -98,6 +98,57 @@ def _lines(log, path, guest, deadline):
     raise WindowError("Timed out waiting for a complete window list. Check Guest Tools and VM status.")
 
 
+def focus_window(guest, target):
+    """Request at most one focus change. An OK only means the request was accepted."""
+    if not re.fullmatch(r"[1-9][0-9]{0,18}:[1-9][0-9]{0,9}", target):
+        raise WindowError("Use HWND:PID from windows --json.")
+    hwnd, pid = target.split(":")
+    if int(hwnd) >= 2**63 or int(pid) >= 2**32:
+        raise WindowError("Use HWND:PID from windows --json.")
+    path = guest.evidence / "run.log"
+    with _regular(path, os.O_RDONLY) as log:
+        # Keep the last partial line: a reboot or Tools restart can straddle lists.
+        end = log.seek(0, os.SEEK_END)
+        start = log.seek(max(0, end - 4096))
+        guest.previous_reply = os.fstat(log.fileno()), start + log.read(end - start).rfind(b"\n") + 1
+
+        def observed(deadline, *, initial=False):
+            rows = windows(guest, deadline=deadline)
+            guest.check_continuation(log, path)
+            guest.remaining()
+            for row in rows:
+                if row["hwnd"] == hwnd and row["pid"] == int(pid) and not row["taskbar"] and not row["popup"]:
+                    return row["foreground"] and not row["minimized"] and sum(w["foreground"] for w in rows) == 1
+            if initial:
+                raise WindowError("Check the app window and its process in windows --json.")
+            return False
+
+        if observed(guest.deadline, initial=True):
+            return False
+        # Old agents reject the nonnumeric WINRESTORE argument. Never downgrade to a bare handle.
+        command = f"WINRESTORE focus:{target}:{uuid.uuid4()}".encode("ascii")
+        with _regular(guest.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
+            guest.check()
+            guest.check_continuation(log, path)
+            guest.remaining()
+            written = ctl.write(command + b"\n")
+            guest.command_written = bool(written)
+            if written != len(command) + 1:
+                raise WindowError("Incomplete focus request. Check Windows; the request was not retried.")
+        for line in _lines(log, path, guest, guest.deadline):
+            if line == b"BVAGENT " + command + b" -> OK WINRESTORE":
+                break
+            if line.startswith(b"BVAGENT " + command + b" -> ERR ") or line == b"BVAGENT CMD " + command + b" exit=255":
+                return None  # A definite refusal, not an unconfirmed submission.
+        # SW_RESTORE is asynchronous. Only repeat the read, never the focus request.
+        deadline = min(guest.deadline, time.monotonic() + 3)
+        while time.monotonic() < deadline:
+            if observed(deadline):
+                return True
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        raise WindowError("The requested window did not come to the front.")
+
+
 def windows(guest, *, deadline=None):
     """Return only a complete, UUID-matched inventory. Titles are untrusted guest text."""
     # window_protocol.rs labels the rows locally; the wire verb is just WINLIST.

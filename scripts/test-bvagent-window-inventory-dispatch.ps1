@@ -63,6 +63,7 @@ Add-Type -TypeDefinition @'
 namespace BridgeVM {
     public static class FakeAppWindows {
         public static string Calls = "";
+        public static bool FocusListed(long hwnd, uint pid) { Calls += "focus:" + hwnd + ":" + pid + " "; return pid == 7; }
         // 7: a window of a more privileged process (UAC's request in the taskbar) refuses ShowWindowAsync.
         public static bool ShowWindowAsync(System.IntPtr hwnd, int cmd) { Calls += hwnd + ":" + cmd + " "; return hwnd.ToInt64() != 7; }
         public static bool PostMessage(System.IntPtr hwnd, uint msg, System.IntPtr w, System.IntPtr l) { Calls += "post:" + hwnd + ":" + msg + ":" + w + " "; return true; }
@@ -83,6 +84,8 @@ function Invoke-AppToken([string]$line) {
     $h = 123; $W = [BridgeVM.FakeAppWindows]
     $tok, $arg = $line.Split(' ', 2)
     . $appDispatch
+    # The resident loop reuses this variable as a path in DROPDIR and DROPBEG.
+    if ($arg.StartsWith('focus:')) { $ErrorActionPreference = 'Stop'; $target = 'Example\Folder' }
 }
 $script:wire = New-Object 'System.Collections.Generic.List[string]'
 foreach ($line in 'WINMIN 42', 'WINRESTORE 42', 'WINRESTORE 7', 'WINMIN 7', 'WINMIN nope', 'SHELLBAR hide', 'SHELLBAR show', 'SHELLBAR maybe',
@@ -91,6 +94,18 @@ $expected = 'OK WINMIN|OK WINRESTORE|OK WINRESTORE|OK WINMIN|ERR WINMIN|OK SHELL
 if (($script:wire.ToArray() -join '|') -cne $expected -or [BridgeVM.FakeAppWindows]::Calls -cne '42:6 42:9 7:9 post:7:274:61728 7:6 post:7:274:61472 take bars:False give bars:True ') {
     throw ('app window verbs changed: ' + ($script:wire.ToArray() -join '|') + ' / ' + [BridgeVM.FakeAppWindows]::Calls)
 }
+
+. (Join-Path $PSScriptRoot 'win-assets/bvagent-window-inventory.ps1')
+function Get-BvWindowInventoryType { return [BridgeVM.FakeAppWindows] }
+# Older Tools reject these nonnumeric arguments. They must never become raw restore requests.
+[BridgeVM.FakeAppWindows]::Calls = ''
+$script:wire.Clear()
+$tag = '12345678-1234-1234-1234-123456789abc'
+foreach ($request in "42:7:$tag", "42:8:$tag", "42:7:", "42:7:$tag extra", "9223372036854775808:7:$tag", "42:4294967296:$tag") {
+    Invoke-AppToken ("WINRESTORE focus:" + $request)
+}
+if (($script:wire.ToArray() -join '|') -cne 'OK WINRESTORE|ERR WINRESTORE|ERR WINRESTORE|ERR WINRESTORE|ERR WINRESTORE|ERR WINRESTORE' -or
+    [BridgeVM.FakeAppWindows]::Calls -cne 'focus:42:7 focus:42:8 ') { throw 'checked window focus or refusal changed' }
 
 # The agent's start gives the taskbar's space back before it shows the bars, with the record kept per
 # user, and the idle poll retries a give-back no taskbar answered yet.

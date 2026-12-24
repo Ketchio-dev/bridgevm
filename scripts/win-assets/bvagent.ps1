@@ -3588,6 +3588,13 @@ while ($true) {
                     else { Write-Line $h 'ERR WINCLOSE' 'ERR' }
                 }
                 { $_ -cin @('WINMIN', 'WINRESTORE') } {
+                    # Older Tools reject this nonnumeric form. Never fall through to the bare HWND path.
+                    if ($tok -ceq 'WINRESTORE' -and $arg.StartsWith('focus:')) {
+                        try { $accepted = Invoke-BvWindowFocus $arg } catch { $accepted = $false }
+                        if ($accepted) { Write-Line $h 'OK WINRESTORE' 'OK' }
+                        else { Write-Line $h 'ERR WINRESTORE' 'ERR' }
+                        break
+                    }
                     # SW_MINIMIZE(6) or SW_RESTORE(9), posted: a hung window must not hang the agent. A window of a
                     # more privileged process refuses that (UAC's request waiting in the taskbar, consent.exe), so
                     # then WM_SYSCOMMAND(0x112) SC_MINIMIZE or SC_RESTORE is posted, as the taskbar does.

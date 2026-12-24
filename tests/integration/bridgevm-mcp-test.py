@@ -112,6 +112,42 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_focus_requires_both_permissions_and_a_fresh_foreground_observation(self):
+        target = dict(vm=self.vm, hwnd="123", pid=456)
+        for group in ("windows", "focus"):
+            async with self.client("--vm", self.vm, "--allow", group) as client:
+                self.assertNotIn("bridgevm_focus_window", [t.name for t in (await client.list_tools()).tools])
+        async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "focus",
+                               "--allow", "screen", "--allow", "input") as client:
+            await self.call(client, "focus_window", error=True, **dict(target, hwnd="123\n"))
+            self.assertEqual(self.fixture.commands, [])
+            await self.call(client, "focus_window", error=True, **dict(target, pid=457))
+            same = await self.call(client, "focus_window", **target)
+            self.assertIs(same["requested"], False)
+            self.assertTrue(same["foreground"])
+            frame = (await self.call(client, "screenshot", vm=self.vm))["metadata"]
+            self.fixture.window_flags = "min=1"
+            switched = await self.call(client, "focus_window", **target)
+            stale = await self.call(client, "pointer_pixel", vm=self.vm, frameId=frame["frameId"],
+                                    action="click", x=0, y=0, error=True)
+            self.assertIn("new screenshot", stale["error"])
+            self.assertTrue(switched["requested"] and switched["foreground"])
+            self.assertNotIn("title", switched)
+            self.fixture.window_flags = ""
+            self.fixture.focus_outcome = "unchanged"
+            await self.call(client, "focus_window", error=True, **target)
+            self.fixture.focus_outcome = "refused"
+            denied = await self.call(client, "focus_window", error=True, **target)
+            self.assertIs(denied["requested"], False)
+            self.assertIn("update Guest Tools", denied["error"])
+            self.fixture.focus_outcome = "restart"
+            unknown = await self.call(client, "focus_window", error=True, **target)
+            self.assertIsNone(unknown["requested"])
+            requests = [c for c in self.fixture.commands if not c.startswith("WINLIST ")]
+            self.assertEqual(len(requests), 4)
+            for command in requests:
+                self.assertRegex(command, r"^WINRESTORE focus:123:456:[a-f0-9-]{36}$")
+
     async def test_window_crop_checks_the_foreground_before_capture_and_pixel_input(self):
         target = dict(hwnd="123", pid=456)
         async with self.client("--vm", self.vm, "--allow", "screen") as client:
