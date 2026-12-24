@@ -244,6 +244,34 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(session.linuxAgentReady)
     }
 
+    /// The display is dark or frozen then, and only a press ends it. A click must reach the display below.
+    func testASleepingLinuxSaysHowToWakeItUntilItIsAwakeOrRestarts() throws {
+        let spoken = HvfNoticeAnnouncement.post
+        HvfNoticeAnnouncement.post = { _ in }
+        defer { HvfNoticeAnnouncement.post = spoken }
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        let host = NSHostingView(rootView: HvfAsleepDisplayOverlay(session: session))
+        func shown() -> Bool {
+            host.rootView = HvfAsleepDisplayOverlay(session: session)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height > 0
+        }
+        XCTAssertFalse(shown())
+        session.handle(.unknown("BVSLEEP asleep"))
+        XCTAssertTrue(shown())
+        host.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertNil(host.hitTest(NSPoint(x: 400, y: 300)))
+        XCTAssertTrue(session.sendKey("enter"), "the key that wakes it")
+        session.handle(.unknown("BVSLEEP awake"))
+        XCTAssertFalse(shown())
+        session.handle(.unknown("BVSLEEP asleep"))
+        session.guestBootChanged()
+        XCTAssertFalse(shown())
+    }
+
     /// Nothing else sends it: Windows' size goes again when its agent starts.
     func testTheWindowSizeGoesAgainAfterLinuxRestarts() {
         var resize = HvfDisplayResizeRequest()

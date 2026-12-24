@@ -149,6 +149,8 @@ pub struct AcpiDeviceConfig {
     /// The Mac's AC adapter (`ADP0`) and battery (`BAT0`), with their GED
     /// events. Off leaves the DSDT exactly as without the feature.
     pub host_power_present: bool,
+    /// A Linux VM's wake button (`GPO0`).
+    pub wake_button_present: bool,
 }
 
 /// Build the ACPI blobs for the default device set.

@@ -76,6 +76,23 @@ extension HvfEngineSession {
     func guestText(_ sentence: String) -> String { HvfLinuxGuest.text(sentence, linux: isLinuxGuest) }
 }
 
+/// Over a sleeping Linux VM's dark or frozen display. Clicks go through it to the display, which wakes Linux.
+struct HvfAsleepDisplayOverlay: View {
+    @ObservedObject var session: HvfEngineSession
+    static let text = "Linux is asleep. Press a key or click to wake it."
+
+    var body: some View {
+        if session.guestAsleep, !session.pause.holdsInput {
+            Label(Self.text, systemImage: "moon.zzz")
+                .padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(16)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("bridgevm.display.asleep")
+                .onAppear { HvfNoticeAnnouncement.post(Self.text) }
+        }
+    }
+}
+
 private struct HvfLinuxGuestKey: EnvironmentKey {
     static let defaultValue = false
 }

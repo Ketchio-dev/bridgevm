@@ -8,10 +8,10 @@ use crate::probe_env::{
 use crate::xhci_hid_input::test_support::{
     acknowledge_event_ring_dequeue, configure_dci3_and_dci5_interrupt_in_over_bar0,
     new_platform_and_ram, program_xhci_bar0, read_bytes, write_dci3_normal_trb,
-    write_dci5_normal_trb, DCI3_KEY_BUFFER, DCI3_RING, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
+    write_dci5_normal_trb, write_xhci_bar0, DCI3_KEY_BUFFER, DCI3_RING, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
 };
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
-use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
+use bridgevm_hvf::platform_virt::{FlatGuestRam, MmioOp, VirtPlatform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Seen {
@@ -414,4 +414,50 @@ fn a_suspend_does_not_wait_for_input_without_a_usb_controller() {
     });
     desktop.sent = [0; 2];
     assert!(suspend_after(&mut desktop, &["KEY enter"]) <= POLL_INTERVAL);
+}
+
+/// xhci_suspend is what Linux does last with USB before it sleeps, xhci_resume the first when it wakes.
+#[test]
+fn a_key_or_click_wakes_a_sleeping_linux_and_is_not_typed_later() {
+    const USBCMD: u64 = 0x40;
+    const SAVE_STATE: u64 = 1 << 8;
+    let (mut platform, mut mem) = new_platform_and_ram();
+    platform.add_wake_button(1);
+    program_xhci_bar0(&mut platform, &mut mem);
+    // The driver armed the pin.
+    let unmask = MmioOp::Write { size: 1, value: 1 };
+    platform.on_mmio(bridgevm_hvf::machine::GPIO.base + 0x410, unmask, &mut mem);
+    let mut input = LiveInputController::without_file();
+    let start = Instant::now();
+    let mut tick = |platform: &mut VirtPlatform, mem: &mut FlatGuestRam, seconds, lines: &[&str]| {
+        lines.iter().for_each(|line| input.push_line(line));
+        input.apply_pending(platform, mem, start + Duration::from_secs(seconds));
+        (platform.take_pending_spi_levels(), input.pending.len())
+    };
+
+    write_xhci_bar0(&mut platform, &mut mem, USBCMD, 4, SAVE_STATE);
+    assert!(platform.guest_asleep());
+    // The end of the key press that sent it to sleep, and a passing mouse, leave it asleep.
+    let passing = ["KEY up:enter", "POINTER move:1x1", "POINTER release:1x1"];
+    assert_eq!(tick(&mut platform, &mut mem, 0, &passing), (vec![], 0));
+    let typed = ["KEY space", "KEY text:secret", "POINTER click:1x1"];
+    assert_eq!(tick(&mut platform, &mut mem, 0, &typed), (vec![(39, true)], 0));
+    assert_eq!(platform.pending_keyboard_reports(), 0);
+
+    // Awake: input is input again.
+    write_xhci_bar0(&mut platform, &mut mem, USBCMD, 4, 1);
+    assert!(!platform.guest_asleep());
+    assert_eq!(tick(&mut platform, &mut mem, 1, &["KEY enter"]).0, []);
+    assert_ne!(platform.pending_keyboard_reports(), 0);
+
+    // Shut Down while it sleeps: it wakes, and the power button follows once it is up.
+    let acknowledge = MmioOp::Write { size: 1, value: 1 };
+    platform.on_mmio(bridgevm_hvf::machine::GPIO.base + 0x41c, acknowledge, &mut mem);
+    platform.take_pending_spi_levels();
+    write_xhci_bar0(&mut platform, &mut mem, USBCMD, 4, SAVE_STATE);
+    let shut_down = ["POWERBUTTON"];
+    assert_eq!(tick(&mut platform, &mut mem, 2, &shut_down).0, [(39, true)]);
+    write_xhci_bar0(&mut platform, &mut mem, USBCMD, 4, 1);
+    assert_eq!(tick(&mut platform, &mut mem, 3, &[]).0, []);
+    assert_eq!(tick(&mut platform, &mut mem, 7, &[]).0, [(41, true)]);
 }

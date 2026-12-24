@@ -262,6 +262,35 @@ fn dsdt_ged_notifies_pwrb_from_the_qemu_virt_selector_and_spi() {
     assert_eq!(machine::spi_to_intid(machine::SPI_ACPI_GED), 41);
 }
 
+/// What `iasl` compiles from the device's ASL. Only a Linux VM has it.
+#[test]
+fn the_wake_button_is_a_wake_capable_gpio_event_with_an_empty_handler() {
+    let device = [
+        b"\x5b\x82\x40\x07GPO0\x08_HID\x0dARMH0061\x00\x08_UID\x00".as_slice(),
+        // Memory32Fixed (ReadWrite, 0x09030000, 0x1000), Interrupt (Level) {39}
+        b"\x08_CRS\x11\x1a\x0a\x17\x86\x09\x00\x01\x00\x00\x03\x09\x00\x10\x00\x00",
+        b"\x89\x06\x00\x01\x01\x27\x00\x00\x00\x79\x00",
+        // GpioInt (Edge, ActiveHigh, ExclusiveAndWake, PullDefault, 0, "\_SB.GPO0") {0}
+        b"\x08_AEI\x11\x28\x0a\x25\x8c\x20\x00\x01\x00\x01\x00\x11\x00\x00\x00\x00\x00\x00",
+        b"\x17\x00\x00\x19\x00\x23\x00\x00\x00\x00\x00\x5c_SB.GPO0\x00\x79\x00",
+        b"\x14\x06_E00\x00",
+    ]
+    .concat();
+    let dsdt = |wake_button_present| {
+        let devices = AcpiDeviceConfig {
+            wake_button_present,
+            ..AcpiDeviceConfig::default()
+        };
+        find(
+            &split_tables(&build_acpi_with_devices(1, devices).tables),
+            "DSDT",
+        )
+        .to_vec()
+    };
+    assert!(contains_bytes(&dsdt(true), &device));
+    assert!(!contains_bytes(&dsdt(false), b"GPO0"));
+}
+
 #[test]
 fn optional_tpm_tis_has_windows_hid_and_mmio_resource() {
     let blobs = build_acpi_with_devices(

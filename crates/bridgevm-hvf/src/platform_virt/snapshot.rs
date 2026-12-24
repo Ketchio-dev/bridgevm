@@ -87,6 +87,9 @@ impl VirtPlatform {
         for _ in 0..4 {
             out.write_bool(false);
         }
+        if let Some(gpio) = self.wake_gpio.as_ref() {
+            out.write_blob(&gpio.snapshot_state());
+        }
         out.into_inner()
     }
 
@@ -165,6 +168,15 @@ impl VirtPlatform {
 
         for _ in 0..4 {
             input.read_bool();
+        }
+        // A VM saved before it had the wake button gets it at its next boot.
+        if let Some(gpio) = self.wake_gpio.as_mut() {
+            if !input.cursor.is_finished() {
+                gpio.restore_state(&input.read_blob());
+            }
+        }
+        if self.guest_asleep() {
+            println!("BVSLEEP asleep");
         }
 
         self.nvme_completion_scratch.clear();

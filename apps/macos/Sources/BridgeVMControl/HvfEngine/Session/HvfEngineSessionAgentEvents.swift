@@ -96,6 +96,8 @@ extension HvfEngineSession {
             resetAcknowledged()
         case let .unknown(line) where line.hasPrefix("BVQGA "):
             linuxAgentReported(line)
+        case .unknown("BVSLEEP asleep"): guestAsleep = true
+        case .unknown("BVSLEEP awake"): guestAsleep = false
         case let .unknown(line) where line.hasPrefix("BVPAUSE "):
             pauseReported(line)
         case let .unknown(line) where line.hasPrefix("BVSUSPEND "):

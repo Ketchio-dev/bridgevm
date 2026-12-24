@@ -371,6 +371,30 @@ pub(crate) fn resource_edge_interrupt(gsiv: u32) -> Vec<u8> {
     out
 }
 
+/// `GpioInt (Edge, ActiveHigh, ExclusiveAndWake, PullDefault, 0, controller) { pin }`
+pub(crate) fn resource_gpio_wake_interrupt(pin: u16, controller: &str) -> Vec<u8> {
+    const PINS: u16 = 23;
+    const NAME: u16 = PINS + 2;
+    let end = NAME + controller.len() as u16 + 1;
+    let mut out = vec![0x8C];
+    out.extend_from_slice(&(end - 3).to_le_bytes());
+    out.extend([1, 0]); // revision, interrupt connection
+    out.extend_from_slice(&1u16.to_le_bytes()); // consumer
+    out.extend_from_slice(&0x0011u16.to_le_bytes()); // edge, active high, exclusive, wake
+    out.push(0); // default pull
+    out.extend_from_slice(&0u16.to_le_bytes()); // drive strength
+    out.extend_from_slice(&0u16.to_le_bytes()); // debounce
+    out.extend_from_slice(&PINS.to_le_bytes());
+    out.push(0); // resource source index
+    out.extend_from_slice(&NAME.to_le_bytes());
+    out.extend_from_slice(&end.to_le_bytes()); // vendor data
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&pin.to_le_bytes());
+    out.extend_from_slice(controller.as_bytes());
+    out.push(0);
+    out
+}
+
 pub(crate) fn resource_word_bus_number(min: u16, max: u16) -> Vec<u8> {
     let len = max
         .checked_sub(min)
