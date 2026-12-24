@@ -52,7 +52,7 @@ struct FleetTableView: View {
             TableColumn("Engine", value: \.engine)
                 .width(min: 64, ideal: compact ? 68 : 110)
             TableColumn("CPUs", value: \.cpus) { vm in
-                Text(vm.config.cpuCount.map(String.init) ?? "Auto").monospacedDigit()
+                Text("\(vm.cpus)").monospacedDigit()
             }
             .width(min: 62, ideal: compact ? 64 : 78)
             TableColumn("Memory", value: \.memory) { vm in
@@ -80,11 +80,8 @@ private struct FleetVM: Identifiable {
     var id: String { config.slug }
     var name: String { config.name }
     var engine: String { config.engineShortLabel }
-    var cpus: Int { config.cpuCount ?? 0 }
-    var memory: Int { config.memMiB ?? 0 }
+    var cpus: Int { config.hvfCPUs }
+    var memory: Int { config.hvfRAMMiB }
 
-    var memoryLabel: String {
-        guard let mib = config.memMiB else { return "Auto" }
-        return VMResourceLimits.memoryText(mib: mib)
-    }
+    var memoryLabel: String { VMResourceLimits.memoryText(mib: memory) }
 }

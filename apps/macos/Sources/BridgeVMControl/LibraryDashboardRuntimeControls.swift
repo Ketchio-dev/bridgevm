@@ -45,7 +45,8 @@ struct LibraryDashboardRuntimeControls: View {
                 Label(pending, systemImage: "hourglass").font(.caption).foregroundStyle(.secondary)
             }
             if let failure = session.runtimeFailureText {
-                Text(failure).font(.caption).foregroundStyle(.red).textSelection(.enabled)
+                Text(failure).font(.callout).foregroundStyle(.red).textSelection(.enabled)
+                HvfDiscardSuspendedStateButton(session: session, library: library, config: config)
             }
             if let unsaved = session.hostSettingsSaveMessage {
                 Label(unsaved, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
