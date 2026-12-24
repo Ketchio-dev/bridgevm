@@ -79,75 +79,332 @@ function Invoke-BvWindowFocus([string]$Request) {
     $inventory = Get-BvWindowInventoryType
     return $inventory::FocusListed($target, $wpid)
 }
-# The resident never loads the desktop user's code. It offers a single request
-# to a separately started, unprivileged observer in this interactive session.
-function Read-BvButtonBytes($Pipe, [int]$Count, $Clock) {
-    $buffer = [byte[]]::new($Count)
-    $offset = 0
-    while ($offset -lt $Count) {
-        $remaining = 8500 - [int]$Clock.ElapsedMilliseconds
-        if ($remaining -le 0) { throw 'timeout' }
-        $read = $Pipe.ReadAsync($buffer, $offset, $Count - $offset)
-        if (!$read.Wait($remaining) -or $read.Result -le 0) { throw 'incomplete' }
-        if ($Clock.ElapsedMilliseconds -ge 8500) { throw 'timeout' }
-        $offset += $read.Result
+# >>> controls (CONTROLS <uuid> list|press ...)
+$script:BvControlsProgram = @'
+// The named controls of one window, read or pressed through UI Automation. Its own program: Guest Tools run
+// elevated, and an app that hangs can hold any UI Automation call forever. They start this with Explorer's
+// ordinary token (BvDragOut.Run) and end it when its time is up. args[0] is a file with the request,
+//   list <hwnd> <pid>
+//   press <hwnd> <pid> <type> <b64(name)|-> <b64(automation id)|->
+// which its answer replaces, in ASCII lines: ERR <why>, or for a list, each control as it is found
+//   <type> <enabled 1|0> <x> <y> <width> <height> <b64(name)|-> <b64(automation id)|-> <-|password|+b64(value)>
+// then END complete|partial; for a press, SENT <pattern> just before it and DONE after it. SENT alone: it may have happened.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
+
+static class Controls {
+    const int MaxRows = 250, MaxVisits = 3000, MaxMillis = 3000, MaxDepth = 100, MaxName = 256, MaxValue = 1024, PressMillis = 1500;
+    const int Bounds = 30001, ControlType = 30003, Name = 30005, Enabled = 30010, AutomationId = 30011, Password = 30019,
+        Offscreen = 30022, Value = 30045, RangeValue = 30047, Expanded = 30070, Selected = 30079, Toggled = 30086;
+    // From UIA_ButtonControlTypeId (50000) on; null for layout, which is walked but not listed.
+    static readonly string[] Types = { "button", null, "checkbox", "combobox", "edit", "link", null, "listitem", null, null,
+        null, "menuitem", "progress", "radio", null, "slider", "spinner", null, null, "tab", "text", null, null, null,
+        "treeitem", null, null, null, null, "dataitem", "document", "splitbutton", null, null, null, "headeritem" };
+    const int ScrollBar = 50014;
+
+    sealed class Refused : Exception { public Refused(string why) : base(why) { } }
+    sealed class Row {
+        public Element Element;
+        public string Type, Name, Id, Value;
+        public bool Enabled;
+        public int X, Y, Width, Height;
     }
-    return ,$buffer
+
+    static readonly Stopwatch Clock = Stopwatch.StartNew();
+    static readonly List<Row> Rows = new List<Row>();
+    static Walker Tree;
+    static CacheRequest Cache;
+    static int visits;
+    static bool partial;
+    static StreamWriter list; // Null for a press.
+
+    static string Text(object value, int max) {
+        string text = value as string ?? "";
+        if (text.Length <= max) return text;
+        return text.Substring(0, char.IsHighSurrogate(text[max - 1]) ? max - 1 : max);
+    }
+
+    static object Cached(Element element, int property) {
+        object value;
+        // Without defaults: a flag the app does not report is not the same as false.
+        element.GetCachedPropertyValueEx(property, 1, out value);
+        return value;
+    }
+
+    static object Current(Element element, int property) {
+        object value;
+        element.GetCurrentPropertyValueEx(property, 1, out value);
+        return value;
+    }
+
+    // What the control shows or how it is set; null when it has none.
+    static string Read(Element element, string type) {
+        object value;
+        if (type == "edit" || type == "document" || type == "combobox") {
+            value = Current(element, Value);
+            if (value is string) return Text(value, MaxValue);
+            element.GetCurrentPattern(10014, out value);
+            TextPattern pattern = value as TextPattern;
+            if (pattern == null) return null;
+            TextRange range;
+            string text;
+            pattern.DocumentRange(out range);
+            range.GetText(MaxValue, out text);
+            return Text(text, MaxValue);
+        }
+        value = Cached(element, Toggled);
+        if (value is int) return (int)value == 0 ? "off" : (int)value == 1 ? "on" : "mixed";
+        value = Cached(element, Selected);
+        if (value is bool) return (bool)value ? "selected" : "not selected";
+        value = Cached(element, RangeValue);
+        return value is double ? ((double)value).ToString("R", CultureInfo.InvariantCulture) : null;
+    }
+
+    static void Visit(Element element, string parentName, int depth) {
+        object kind = Cached(element, ControlType);
+        int id = kind is int ? (int)kind : 0;
+        if (id == ScrollBar) return;
+        string type = id >= 50000 && id < 50000 + Types.Length ? Types[id - 50000] : null;
+        string name = Text(Cached(element, Name), MaxName);
+        object password = Cached(element, Password);
+        bool field = type == "edit" || type == "document" || type == "combobox";
+        // Only a field known not to be a password field is read, or looked into.
+        bool secret = field ? !false.Equals(password) : true.Equals(password);
+        double[] at = Cached(element, Bounds) as double[];
+        if (type != null && !true.Equals(Cached(element, Offscreen)) && at != null && at.Length == 4 &&
+            Math.Abs(at[0]) < 65536 && Math.Abs(at[1]) < 65536 && at[2] >= 1 && at[2] < 65536 && at[3] >= 1 && at[3] < 65536 &&
+            !(type == "text" && (name.Length == 0 || name == parentName))) {
+            if (Rows.Count == MaxRows) { partial = true; return; }
+            Row row = new Row();
+            row.Element = element;
+            row.Type = type;
+            row.Name = name;
+            row.Id = Text(Cached(element, AutomationId), MaxName);
+            row.Enabled = true.Equals(Cached(element, Enabled));
+            row.X = (int)Math.Ceiling(at[0]);
+            row.Y = (int)Math.Ceiling(at[1]);
+            row.Width = (int)Math.Floor(at[2]);
+            row.Height = (int)Math.Floor(at[3]);
+            if (list != null) row.Value = true.Equals(password) ? "password" : "-";
+            if (list != null && !secret) {
+                string value = null;
+                try { value = Read(element, type); } catch (COMException) { } // Listed without its value.
+                if (value != null) row.Value = "+" + Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+            }
+            Rows.Add(row);
+            if (list != null) Write(row);
+        }
+        if (!secret) Children(element, name, depth + 1);
+    }
+
+    static void Children(Element parent, string parentName, int depth) {
+        if (depth > MaxDepth) { partial = true; return; }
+        try {
+            Element child;
+            Tree.GetFirstChildElementBuildCache(parent, Cache, out child);
+            while (child != null && !partial) {
+                if (++visits > MaxVisits || Clock.ElapsedMilliseconds > MaxMillis) { partial = true; return; }
+                Visit(child, parentName, depth);
+                Element next;
+                Tree.GetNextSiblingElementBuildCache(child, Cache, out next);
+                child = next;
+            }
+        } catch (COMException) { partial = true; } // The app changed or closed this part meanwhile.
+    }
+
+    static void CheckDesktop(IntPtr hwnd, uint pid) {
+        if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) throw new Refused("elevated");
+        // The lock screen and an administrator prompt have a desktop of their own.
+        IntPtr desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == IntPtr.Zero) throw new Refused("desktop");
+        StringBuilder name = new StringBuilder(64);
+        int needed;
+        bool usual = GetUserObjectInformation(desktop, 2, name, name.Capacity * 2, out needed) && name.ToString() == "Default";
+        CloseDesktop(desktop);
+        if (!usual) throw new Refused("desktop");
+        uint owner;
+        if (GetWindowThreadProcessId(hwnd, out owner) == 0 || owner != pid || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+            throw new Refused("window");
+    }
+
+    static string Encode(string text) {
+        return text.Length == 0 ? "-" : Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+    }
+
+    // At once, so an app that stops answering halfway still leaves the controls before it.
+    static void Write(Row row) {
+        list.WriteLine(string.Format(CultureInfo.InvariantCulture, "{0} {1} {2} {3} {4} {5} {6} {7} {8}", row.Type, row.Enabled ? 1 : 0,
+            row.X, row.Y, row.Width, row.Height, Encode(row.Name), Encode(row.Id), row.Value));
+        list.Flush();
+    }
+
+    static void Press(StreamWriter output, string type, string name, string id) {
+        if (partial) throw new Refused("too-many");
+        List<Row> found = Rows.FindAll(delegate(Row row) {
+            return row.Type == type && Encode(row.Name) == name && (id == "-" || Encode(row.Id) == id);
+        });
+        if (found.Count == 0) throw new Refused("missing");
+        if (found.Count > 1) throw new Refused("ambiguous");
+        Element element = found[0].Element;
+        // A button can have become another one since the walk (Play, Pause).
+        if (Encode(Text(Current(element, Name), MaxName)) != name) throw new Refused("changed");
+        if (!true.Equals(Current(element, Enabled))) throw new Refused("disabled");
+        object invoke, toggle, select, expand;
+        element.GetCurrentPattern(10000, out invoke);
+        element.GetCurrentPattern(10015, out toggle);
+        element.GetCurrentPattern(10010, out select);
+        element.GetCurrentPattern(10005, out expand);
+        bool open = 1.Equals(Current(element, Expanded));
+        string pattern = invoke != null ? "invoke" : toggle != null ? "toggle" : select != null ? "select" :
+            expand == null ? null : open ? "collapse" : "expand";
+        if (pattern == null) throw new Refused("unpressable");
+        output.WriteLine("SENT " + pattern);
+        output.Flush();
+        // An app can answer only after the dialog this opened is closed: don't hold Guest Tools that long.
+        Exception failed = null;
+        Thread press = new Thread(delegate() {
+            try {
+                if (invoke != null) ((InvokePattern)invoke).Invoke();
+                else if (toggle != null) ((TogglePattern)toggle).Toggle();
+                else if (select != null) ((SelectionItemPattern)select).Select();
+                else if (open) ((ExpandCollapsePattern)expand).Collapse();
+                else ((ExpandCollapsePattern)expand).Expand();
+            } catch (Exception error) { failed = error; }
+        });
+        press.IsBackground = true;
+        press.Start();
+        if (press.Join(PressMillis) && failed == null) output.WriteLine("DONE");
+    }
+
+    [MTAThread]
+    static void Main(string[] args) {
+        using (FileStream file = new FileStream(args[0], FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+        using (StreamWriter output = new StreamWriter(file)) {
+            string[] request = new StreamReader(file).ReadToEnd().Split(' ');
+            file.SetLength(0);
+            output.NewLine = "\n";
+            try {
+                // Physical pixels, as the guest's frame and window list.
+                SetThreadDpiAwarenessContext(new IntPtr(-4));
+                IntPtr hwnd = new IntPtr(long.Parse(request[1], CultureInfo.InvariantCulture));
+                CheckDesktop(hwnd, uint.Parse(request[2], CultureInfo.InvariantCulture));
+                Automation automation = (Automation)new CUIAutomation();
+                Element root;
+                automation.CreateCacheRequest(out Cache);
+                foreach (int property in new int[] { Bounds, ControlType, Name, Enabled, AutomationId, Password, Offscreen,
+                    RangeValue, Selected, Toggled }) Cache.AddProperty(property);
+                automation.ControlViewWalker(out Tree);
+                automation.ElementFromHandle(hwnd, out root);
+                if (request[0] == "list") list = output;
+                Children(root, "", 0);
+                if (list == null) Press(output, request[3], request[4], request[5]);
+                else output.WriteLine(partial ? "END partial" : "END complete");
+            } catch (Refused why) { output.WriteLine("ERR " + why.Message); }
+            catch (Exception error) { output.WriteLine("ERR failed-" + Marshal.GetHRForException(error).ToString("x8")); }
+        }
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder name, int bytes, out int needed);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
 }
-function Read-BvButtonReply($Pipe, $Clock) {
-    $length = [BitConverter]::ToUInt32((Read-BvButtonBytes $Pipe 4 $Clock), 0)
-    if ($length -lt 1 -or $length -gt 24576) { throw 'size' }
-    $data = Read-BvButtonBytes $Pipe $length $Clock
-    $text = [Text.Encoding]::ASCII.GetString($data)
-    if ($text -cmatch '[^A-Za-z0-9+/= \n-]') { throw 'wire' }
-    return $text
+
+// uiautomationclient.h, each interface up to the last method used. The _ methods only hold their place.
+[ComImport, Guid("ff48dba4-60ef-4201-aa87-54103eef594e")] class CUIAutomation { }
+[ComImport, Guid("30cbe57d-d9d0-452a-ab13-7ac5ac4825ee"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Automation {
+    void _0(); void _1(); void _2();
+    void ElementFromHandle(IntPtr hwnd, out Element element);
+    void _4(); void _5(); void _6(); void _7(); void _8(); void _9(); void _10();
+    void ControlViewWalker(out Walker walker);
+    void _12(); void _13(); void _14(); void _15(); void _16();
+    void CreateCacheRequest(out CacheRequest request);
 }
-function Request-BvButtonRows([string]$Request) {
-    $ErrorActionPreference = 'Stop'
-    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    if ($session -le 0) { throw 'desktop' }
-    $acl = [IO.Pipes.PipeSecurity]::new()
-    $acl.SetAccessRuleProtection($true, $false)
-    $network = [Security.Principal.SecurityIdentifier]::new('S-1-5-2')
-    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new($network, 'FullControl', 'Deny'))
-    $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new($user, 'ReadWrite, ReadPermissions', 'Allow'))
-    $pipe = [IO.Pipes.NamedPipeServerStream]::new(('BridgeVM.Buttons.v1.' + $session),
-        'InOut', 1, 'Byte', 'Asynchronous', 4096, 4096, $acl)
+[ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Element {
+    void _0(); void _1(); void _2(); void _3(); void _4(); void _5(); void _6(); void _7();
+    void GetCurrentPropertyValueEx(int property, int ignoreDefault, [MarshalAs(UnmanagedType.Struct)] out object value);
+    void _9();
+    void GetCachedPropertyValueEx(int property, int ignoreDefault, [MarshalAs(UnmanagedType.Struct)] out object value);
+    void _11(); void _12();
+    void GetCurrentPattern(int pattern, [MarshalAs(UnmanagedType.IUnknown)] out object value);
+}
+[ComImport, Guid("b32a92b5-bc25-4078-9c08-d7ee95c48e03"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface CacheRequest {
+    void AddProperty(int property);
+}
+[ComImport, Guid("4042c624-389c-4afc-a630-9df854a541fc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface Walker {
+    void _0(); void _1(); void _2(); void _3(); void _4(); void _5(); void _6();
+    void GetFirstChildElementBuildCache(Element element, CacheRequest request, out Element first);
+    void _8();
+    void GetNextSiblingElementBuildCache(Element element, CacheRequest request, out Element next);
+}
+[ComImport, Guid("fb377fbe-8ea6-46d5-9c73-6499642d3059"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface InvokePattern {
+    void Invoke();
+}
+[ComImport, Guid("94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface TogglePattern {
+    void Toggle();
+}
+[ComImport, Guid("a8efa66a-0fda-421a-9194-38021f3578ea"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface SelectionItemPattern {
+    void Select();
+}
+[ComImport, Guid("619be086-1f4e-4ee4-bafa-210128738730"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ExpandCollapsePattern {
+    void Expand();
+    void Collapse();
+}
+[ComImport, Guid("32eba289-3583-42c9-9c59-3b6d9a1e9b6a"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface TextPattern {
+    void _0(); void _1(); void _2(); void _3();
+    void DocumentRange(out TextRange range);
+}
+[ComImport, Guid("a543cc6a-f4ae-494b-8239-c814481187a8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface TextRange {
+    void _0(); void _1(); void _2(); void _3(); void _4(); void _5(); void _6(); void _7(); void _8();
+    void GetText(int max, [MarshalAs(UnmanagedType.BStr)] out string text);
+}
+'@
+# The program's answer, whole lines only; what it wrote before its time was up still counts.
+function Invoke-BvControls([string]$Request) {
+    $file = $null
     try {
-        $clock = [Diagnostics.Stopwatch]::StartNew()
-        if (!$pipe.WaitForConnectionAsync().Wait(1200) -or
-            ![BridgeVM.NativeWindowInventory]::LocalObserver($pipe.SafePipeHandle, $session)) { throw 'observer' }
-        $line = [Text.Encoding]::ASCII.GetBytes($Request + [char]10)
-        if (!$pipe.WriteAsync($line, 0, $line.Length).Wait(500)) { throw 'write' }
-        return Read-BvButtonReply $pipe $clock
-    } finally { $pipe.Dispose() }
-}
-function Get-BvButtonFrame([string]$Handle, [uint32]$Owner) {
-    $inventory = Get-BvWindowInventoryType
-    $front = @($inventory::Enumerate() | Where-Object Foreground)
-    if ($front.Count -ne 1) { throw 'foreground' }
-    $row = $front[0]
-    if ($row.Handle -cne $Handle -or $row.ProcessId -ne $Owner -or $row.Minimized -or $row.Popup -or $row.Bar) { throw 'target' }
-    if (!('BridgeVM.SecondDisplay' -as [type])) { [void](Get-InputCapabilities ([string][guid]::NewGuid())) }
-    $primary = [BridgeVM.SecondDisplay]::CurrentPrimary()
-    if (!$primary -or $primary[0] -ne 1 -or $row.X -lt 0 -or $row.Y -lt 0 -or
-        $row.X + $row.Width -gt $primary[1] -or $row.Y + $row.Height -gt $primary[2]) { throw 'display' }
-    return (@($row.X, $row.Y, $row.Width, $row.Height) -join ' ')
-}
-function Get-BvButtons([string]$Request) {
-    $ErrorActionPreference = 'Stop'
-    try {
-        [long]$target = 0; [uint32]$owner = 0
-        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ([1-9][0-9]{0,18}) ([1-9][0-9]{0,9})\z' -or
-            ![long]::TryParse($Matches[1], [ref]$target) -or ![uint32]::TryParse($Matches[2], [ref]$owner)) { throw 'request' }
-        $before = Get-BvButtonFrame $target $owner
-        $reply = Request-BvButtonRows $Request
-        if ($reply -isnot [string] -or !$reply.StartsWith("BVCONTROLS1 $Request $before ", [StringComparison]::Ordinal) -or
-            (Get-BvButtonFrame $target $owner) -cne $before) { throw 'changed' }
-        # The host independently validates every row before recording or exposing any of them.
-        return @{ Exit = 0; Out = $reply }
-    } catch { return @{ Exit = 1; Out = 'BVCONTROLS1 unavailable' } }
+        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ((?:list|press) [1-9][0-9]{0,18} [1-9][0-9]{0,9}(?: [a-z]{1,16} [A-Za-z0-9+/=-]{1,1400} [A-Za-z0-9+/=-]{1,1400})?)\z') { throw 'request' }
+        $body = [Text.Encoding]::ASCII.GetBytes($Matches[1])
+        Initialize-BvLauncher
+        $program = Get-BvProgram 'bvcontrols' $script:BvControlsProgram @()
+        # Kept open: the ordinary user's file is never opened again by name.
+        $path = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'bvcontrols-' + [guid]::NewGuid().ToString('N'))
+        $file = [IO.File]::Open($path, 'CreateNew', 'ReadWrite', 'ReadWrite, Delete')
+        $file.Write($body, 0, $body.Length)
+        $file.Flush()
+        $failed = Start-BvProgram ('"' + $program + '" "' + $path + '"') 6000
+        [void]$file.Seek(0, 'Begin')
+        $text = [IO.StreamReader]::new($file).ReadToEnd()
+        $text = $text.Substring(0, $text.LastIndexOf([char]10) + 1).TrimEnd([char]10)
+        if (!$text) { $text = 'ERR ' + $(if ($failed) { $failed } else { 'empty' }) }
+        return @{ Exit = 0; Out = $text }
+    } catch {
+        Log ('CONTROLS failed: ' + $_.Exception.Message)
+        return @{ Exit = 1; Out = 'ERR unavailable' }
+    } finally {
+        if ($file) { $file.Dispose(); try { [IO.File]::Delete($path) } catch { } }
+    }
 }
 
 function Get-BvWindowInventoryLines {

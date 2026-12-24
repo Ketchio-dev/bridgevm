@@ -65,16 +65,19 @@ class FixtureTest(unittest.TestCase):
         self.assertNotEqual(current["token"], process["token"])
         self.assertEqual(f.commands, [])
 
-    def test_controls_reads_the_window_and_its_buttons_once(self):
+    def test_controls_are_listed_and_one_is_pressed_once(self):
         f = self.fixture
-        f.window = "123 456 20 10 800 600"
         data = json.loads(self.cli("controls", "123:456", "--json"))
-        self.assertEqual(data["window"], dict(hwnd="123", pid=456, x=20, y=10, width=800, height=600))
-        self.assertEqual(data["buttons"], [dict(name="칠 🙂", automationId="num7Button", x=20, y=10, width=60, height=40),
-                                           dict(name="", automationId="", x=760, y=570, width=60, height=40)])
-        self.assertNotIn("title", json.dumps(data))
-        self.assertEqual(len(f.commands), 1)
-        self.assertRegex(f.commands[0], r"^PING BVCONTROLS1 [0-9a-f-]{36} 123 456$")
+        self.assertIs(data["complete"], True)
+        self.assertEqual(data["controls"], [
+            dict(type="button", name="칠 🙂", enabled=True, x=20, y=10, width=60, height=40, automationId="num7Button"),
+            dict(type="edit", name="", enabled=True, x=20, y=60, width=200, height=24, password=True),
+            dict(type="document", name="", enabled=False, x=20, y=90, width=200, height=24, value="칠 🙂")])
+        self.assertIn("Pressed once", self.cli("press-control", "123:456", "button", "칠 🙂", "--id", "num7Button"))
+        self.assertIn("No visible control", self.cli("press-control", "123:456", "button", "팔", success=False))
+        self.assertEqual(len(f.commands), 3)
+        self.assertRegex(f.commands[0], r"^PING BVCONTROLS2 [0-9a-f-]{36} list 123 456$")
+        self.assertRegex(f.commands[1], r"^PING BVCONTROLS2 [0-9a-f-]{36} press 123 456 button [A-Za-z0-9+/]+=* bnVtN0J1dHRvbg==$")
 
     def test_changed_capture_is_bound_to_the_region_and_run(self):
         f = self.fixture

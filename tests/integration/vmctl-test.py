@@ -408,6 +408,17 @@ class ReplyTests(Run):
         self.assertIn("cmd.exe limit", self.result("exec", status=1, stdin=b"x" * 5000)["error"])
         self.assertEqual(len(self.ctl.read_text().splitlines()), 3)
 
+    def test_exec_drops_powershell_progress_and_keeps_its_errors(self):
+        # As a VM answered (2026-12-25), and an error record.
+        objs = '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">{}</Objs>'
+        progress = '<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Object</T></TN><MS><PR N="Record"><AV>Preparing modules</AV></PR></MS></Obj>'
+        error = progress + '<S S="Error">Get-Item : 없는 &lt;x&gt;_x000D__x000A_</S><S S="Error">at line 1_x000D__x000A_</S>'
+        plain = "Export-Clixml writes " + objs.format("<S>kept</S>")
+        for printed, output in ((f"#< CLIXML\r\nOK\r\n{objs.format(progress)}", "OK\r\n"),
+                                (f"#< CLIXML\r\nOK\r\n{objs.format(error)}", "OK\r\nGet-Item : 없는 <x>\r\nat line 1\r\n"), (plain, plain)):
+            self.answer = lambda command: (0, printed)
+            self.assertEqual(self.result("exec", stdin=b"1")["output"], output)
+
     def test_only_a_new_matching_reply_counts_and_guest_text_cannot_end_it(self):
         request = "12345678-1234-1234-1234-123456789abc"
         label = "KEYINPUT " + request
@@ -523,9 +534,10 @@ class QueryTests(Run):
             self.assertIn("update Guest Tools", result["error"])
 
     def test_controls_name_an_old_relay_or_agent(self):
-        for reply in (lambda c: self.write(f"BVAGENT {c} -> PONG\n"), lambda c: (255, "unknown token: BUTTONS1")):
+        for reply in (lambda c: self.write(f"BVAGENT {c} -> PONG\n"), lambda c: (255, "unknown token: CONTROLS")):
             self.answer = reply
             self.assertIn("Update BridgeVM and Guest Tools", self.result("controls", "7:9", status=1)["error"])
+            self.assertIs(self.result("press-control", "7:9", "button", "OK", status=1)["requested"], False)
         self.answer = lambda command: (1, "private")
         self.assertNotIn("private", self.result("controls", "7:9", status=1)["error"])
         self.assertIn("HWND:PID", self.result("controls", "7:9\nPING", status=1)["error"])
@@ -624,6 +636,40 @@ class FileTests(Run):
         self.assertIn("already exists", self.result(*get, status=1)["error"])
         self.assertEqual(len(self.ctl.read_text()), sent)
         self.assertFalse([folder for folder in self.staged if folder.exists()])
+
+
+class ControlTests(Run):
+    ROW = f"button 1 1 2 30 40 {b64('OK')} - -"
+
+    def test_a_list_cut_short_keeps_its_controls_and_says_so(self):
+        for ending, complete in (("\nEND complete", True), ("\nEND partial", False), ("", False)):
+            self.answer = lambda command: (0, self.ROW + ending)
+            result = self.result("controls", "7:9")
+            self.assertEqual(([c["name"] for c in result["controls"]], result["complete"]), (["OK"], complete))
+        for reply, message in (((0, "ERR timeout"), "isn't responding"), ((0, self.ROW + " private\nEND complete"), "Invalid control list"),
+                               ((0, "ERR start 5"), "could not read")):
+            self.answer = lambda command: reply
+            result = self.result("controls", "7:9", status=1)
+            self.assertIn(message, result["error"])
+            self.assertNotIn("controls", result)
+
+    def test_a_press_is_repeated_never_and_uncertain_once_it_may_have_been_sent(self):
+        for reply, requested, message in [((0, "SENT invoke\nDONE"), True, None), ((0, "SENT invoke"), None, "may have opened a dialog"),
+                                          ((0, "ERR ambiguous"), False, "automationId"), ((0, "ERR timeout"), False, "isn't responding"),
+                                          ((1, "ERR unavailable"), False, "could not read"), ((0, ""), None, "not repeated"),
+                                          ((0, "<base64 decode error: private>"), None, "not repeated"), ((), None, "not repeated")]:
+            before = len(self.sent)
+            self.answer = lambda command: reply
+            with self.subTest(reply=reply):
+                result = self.result("press-control", "7:9", "button", "OK", status=int(message is not None))
+                self.assertIs(result["requested"], requested)
+                self.assertIn(message or "", result.get("error", ""))
+                self.assertNotIn("private", str(result))
+                self.assertEqual(len(self.sent), before + 1)
+        sent = len(self.sent)
+        for args in (("7:9", "button", ""), ("7:9", "button x", "OK"), ("7:9\nPING", "button", "OK")):
+            self.assertIs(self.result("press-control", *args, status=1)["requested"], False)
+        self.assertEqual(len(self.sent), sent)
 
 
 class InputTests(Run):
