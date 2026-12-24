@@ -22,18 +22,24 @@ struct HvfDisplayFit: Equatable {
               imageSize.width > 0, imageSize.height > 0,
               part.origin.x.isFinite, part.origin.y.isFinite, part.size.width.isFinite, part.size.height.isFinite,
               part.size.width > 0, part.size.height > 0 else { return nil }
-        let scale = min(viewSize.width / part.size.width, viewSize.height / part.size.height)
-        let displayed = CGSize(width: part.size.width * scale, height: part.size.height * scale)
+        let sx = viewSize.width / part.width, sy = viewSize.height / part.height
+        let scale = min(sx, sy)
+        guard scale.isFinite, scale > 0 else { return nil }
+        // Keep the fitting axis exact and divide last on the other. Rounding the scale first
+        // can put the top of a 1280×800 frame at 45.00000000000003 instead of 45, losing that row.
+        let displayed = CGSize(width: sx <= sy ? viewSize.width : viewSize.height * part.width / part.height,
+                               height: sy <= sx ? viewSize.height : viewSize.width * part.height / part.width)
         guard displayed.width.isFinite, displayed.height.isFinite,
               displayed.width > 0, displayed.height > 0 else { return nil }
         let origin = CGPoint(
             x: (viewSize.width - displayed.width) / 2,
             y: (viewSize.height - displayed.height) / 2
         )
-        let image = CGRect(x: origin.x - part.origin.x * scale, y: origin.y - part.origin.y * scale,
-                           width: imageSize.width * scale, height: imageSize.height * scale)
+        let fitted = CGRect(origin: origin, size: displayed)
+        let image = crop.map { CGRect(x: origin.x - $0.minX * scale, y: origin.y - $0.minY * scale,
+                                      width: imageSize.width * scale, height: imageSize.height * scale) } ?? fitted
         // A crop past the image's edge shows nothing there that input could reach.
-        let shown = crop == nil ? image : CGRect(origin: origin, size: displayed).intersection(image)
+        let shown = crop == nil ? image : fitted.intersection(image)
         guard !shown.isEmpty else { return nil }
         self.rect = image
         self.scale = scale
@@ -76,13 +82,17 @@ enum HvfDisplayCoordinates {
                            crop: CGRect? = nil) -> HvfGuestPixel? {
         guard let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
               fit.contains(location) else { return nil }
-        let x = ((location.x - fit.rect.minX) / fit.scale).rounded(.down)
-        let y = ((location.y - fit.rect.minY) / fit.scale).rounded(.down)
+        // Use the fitting axis on both dimensions: the other one can end on a fractional point.
+        let part = crop ?? CGRect(origin: .zero, size: imageSize)
+        let fitsWidth = viewSize.width / part.width <= viewSize.height / part.height
+        let pixels = fitsWidth ? part.width : part.height
+        let points = fitsWidth ? viewSize.width : viewSize.height
+        let x = (part.midX + (location.x - viewSize.width / 2) * pixels / points).rounded(.down)
+        let y = (part.midY + (location.y - viewSize.height / 2) * pixels / points).rounded(.down)
         guard x.isFinite, y.isFinite else { return nil }
         return HvfGuestPixel(x: min(max(Int(x), 0), Int(imageSize.width) - 1),
                              y: min(max(Int(y), 0), Int(imageSize.height) - 1))
     }
-
 
     static func absolutePointer(
         location: CGPoint,
@@ -92,8 +102,10 @@ enum HvfDisplayCoordinates {
     ) -> (x: UInt16, y: UInt16)? {
         guard let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
               fit.contains(location) else { return nil }
-        let x = ((location.x - fit.rect.minX) / fit.rect.width * 32_767).rounded()
-        let y = ((location.y - fit.rect.minY) / fit.rect.height * 32_767).rounded()
+        // Normalise about the centre so the exact midpoint stays at 0.5 even with fractional bars.
+        let maximum: CGFloat = 32_767
+        let x = (maximum / 2 + (location.x - fit.rect.midX) / fit.rect.width * maximum).rounded()
+        let y = (maximum / 2 + (location.y - fit.rect.midY) / fit.rect.height * maximum).rounded()
         guard x.isFinite, y.isFinite else { return nil }
         return (UInt16(clamping: Int(x)), UInt16(clamping: Int(y)))
     }

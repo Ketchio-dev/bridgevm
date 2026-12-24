@@ -24,6 +24,17 @@ final class HvfDisplayCoordinateBoundaryTests: XCTestCase {
         XCTAssertEqual(pixel(10, 20, view: CGSize(width: 400, height: 300), crop: crop), HvfGuestPixel(x: 110, y: 70))
     }
 
+    func testLetterboxedCenterIsTheSameForPointerAndDropAfterResize() {
+        // The previous 1280×800-point view requested a 1600×1000 frame at 125%.
+        let view = CGSize(width: 806, height: 1016), image = CGSize(width: 1600, height: 1000)
+        let center = CGPoint(x: 403, y: 508)
+        let pointer = HvfDisplayCoordinates.absolutePointer(location: center, viewSize: view, imageSize: image)
+        XCTAssertEqual(pointer?.x, 16_384)
+        XCTAssertEqual(pointer?.y, 16_384)
+        XCTAssertEqual(HvfDisplayCoordinates.guestPixel(location: center, viewSize: view, imageSize: image),
+                       HvfGuestPixel(x: 800, y: 500))
+    }
+
     func testNonfiniteCoordinatesAndDimensionsAreRejected() {
         for invalid in [CGFloat.nan, .infinity, -.infinity] {
             for component in 0..<6 {
