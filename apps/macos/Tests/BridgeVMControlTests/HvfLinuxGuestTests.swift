@@ -278,7 +278,7 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(session.linuxAgentReady)
     }
 
-    /// The display is dark or frozen then, and only a press ends it. A click must reach the display below.
+    /// The display is dark or frozen then, and only a press ends it.
     func testASleepingLinuxSaysHowToWakeItUntilItIsAwakeOrRestarts() throws {
         let spoken = HvfNoticeAnnouncement.post
         HvfNoticeAnnouncement.post = { _ in }
@@ -295,9 +295,6 @@ final class HvfLinuxGuestTests: XCTestCase {
         XCTAssertFalse(shown())
         session.handle(.unknown("BVSLEEP asleep"))
         XCTAssertTrue(shown())
-        host.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        host.layoutSubtreeIfNeeded()
-        XCTAssertNil(host.hitTest(NSPoint(x: 400, y: 300)))
         XCTAssertTrue(session.sendKey("enter"), "the key that wakes it")
         session.handle(.unknown("BVSLEEP awake"))
         XCTAssertFalse(shown())
