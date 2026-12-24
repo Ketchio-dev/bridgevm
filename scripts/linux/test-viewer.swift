@@ -10,6 +10,18 @@ private final class OffscreenWindow: NSWindow {
     override var occlusionState: NSWindow.OcclusionState { [.visible] }
 }
 
+private final class OtherMouse: NSEvent {
+    private let button: Int, flags: NSEvent.ModifierFlags, point: NSPoint
+    init(_ button: Int = 2, flags: NSEvent.ModifierFlags = [], at point: NSPoint = NSPoint(x: 50, y: 125)) {
+        self.button = button; self.flags = flags; self.point = point
+        super.init()
+    }
+    required init?(coder: NSCoder) { nil }
+    override var buttonNumber: Int { button }
+    override var modifierFlags: NSEvent.ModifierFlags { flags }
+    override var locationInWindow: NSPoint { point }
+}
+
 private final class TrackpadScroll: NSEvent {
     private let points: CGFloat, y: CGFloat
     private let gesture: NSEvent.Phase, flags: NSEvent.ModifierFlags
@@ -89,26 +101,29 @@ struct ViewerTests {
             input.pointer(action, at: CGPoint(x: x, y: y), view: CGSize(width: 200, height: 200),
                           image: CGSize(width: 640, height: 320), flags: flags)
         }
-        pointer(.press(right: false), 100, 180) // letterbox
+        pointer(.press(.left), 100, 180) // letterbox
         pointer(.move, 0, 150)
         pointer(.scroll(-0.5), 100, 100)
         pointer(.scroll(-0.5), 100, 100)
-        pointer(.press(right: true), 100, 100)
-        pointer(.release(right: true), 210, 20) // drag beyond the bottom right
+        pointer(.press(.right), 100, 100)
+        pointer(.press(.middle), 50, 125)
+        pointer(.release(.middle), 50, 125)
+        pointer(.drag, 150, 100)
+        pointer(.release(.right), 210, 20) // drag beyond the bottom right
         precondition(lines == ["POINTER move:0x0", "POINTER scroll:-1@16384x16384",
-                               "POINTER right-press:16384x16384", "POINTER release:32767x32767"])
+                               "POINTER right-press:16384x16384", "POINTER move:24575x16384", "POINTER release:32767x32767"])
         lines.removeAll()
         input.modifiers([.control, .shift])
         input.key(0x08, down: true) // physical C with held modifiers
         input.key(0x2b, down: true) // comma must not split a command
         input.key(0x7b, down: true)
-        pointer(.press(right: false), 100, 100, flags: [.control, .shift])
+        pointer(.press(.left), 100, 100, flags: [.control, .shift])
         input.releaseAll()
         input.releaseAll()
         precondition(lines == ["KEY down:ctrl", "KEY down:shift", "KEY text-hex:63", "KEY text-hex:2c",
                                "KEY down:left", "POINTER press:16384x16384", "POINTER release:16384x16384",
                                "KEY up:left", "KEY up:shift", "KEY up:ctrl"])
-        print("Linux viewer: framebuffer, mapping, controls, physical keys, focus and guest cursor PASS")
+        print("Linux viewer: framebuffer, mapping, controls, physical keys, three buttons, focus and guest cursor PASS")
     }
 
     @MainActor static func checkViewer(_ file: URL, _ ctl: URL) throws {
@@ -152,6 +167,32 @@ struct ViewerTests {
         let afterScroll = try String(contentsOf: ctl, encoding: .utf8)
         precondition(afterScroll == lines + "POINTER scroll:-1@8192x8192\nPOINTER scroll:-1@8192x16384\n",
                      "trackpad: \(afterScroll)")
+
+        // Of AppKit's extra buttons, only middle reaches Linux. A second button cannot steal a drag.
+        viewer.otherMouseDown(with: OtherMouse(3))
+        viewer.otherMouseUp(with: OtherMouse(3))
+        viewer.otherMouseDown(with: OtherMouse(flags: .command))
+        viewer.otherMouseUp(with: OtherMouse(flags: .command))
+        viewer.otherMouseDown(with: OtherMouse())
+        viewer.mouseDown(with: mouse(.leftMouseDown))
+        viewer.mouseDragged(with: mouse(.leftMouseDragged))
+        viewer.mouseUp(with: mouse(.leftMouseUp))
+        viewer.otherMouseDragged(with: OtherMouse(at: NSPoint(x: 100, y: 100)))
+        viewer.otherMouseUp(with: OtherMouse(at: NSPoint(x: 220, y: 0)))
+        // Command and blur each release once, even if the matching up arrives later.
+        viewer.otherMouseDown(with: OtherMouse())
+        viewer.otherMouseDragged(with: OtherMouse(flags: .command))
+        viewer.otherMouseDragged(with: OtherMouse()) // Command released before mouse-up.
+        viewer.otherMouseUp(with: OtherMouse(at: .zero))
+        viewer.otherMouseDown(with: OtherMouse())
+        precondition(window.makeFirstResponder(nil))
+        viewer.otherMouseUp(with: OtherMouse(at: .zero))
+        precondition(window.makeFirstResponder(viewer))
+        let afterMiddle = try String(contentsOf: ctl, encoding: .utf8)
+        let press = "POINTER middle-press:8192x8192\n"
+        let release = "POINTER release:8192x8192\n"
+        let drag = press + "POINTER move:8192x8192\nPOINTER move:16384x16384\nPOINTER release:32767x32767\n"
+        precondition(afterMiddle == afterScroll + drag + press + release + press + release, "middle: \(afterMiddle)")
 
         // A sidecar can arrive and change without a framebuffer publish. Keep its inode
         // and write BVCR as the device does, including straight-alpha BGRA and hot spot.
@@ -208,7 +249,7 @@ struct ViewerTests {
         physical(0x32, type: 41, down: true, flags: [.maskShift, rightOption])
         precondition(window.makeFirstResponder(nil))
         let afterKeys = try String(contentsOf: ctl, encoding: .utf8)
-        precondition(afterKeys == afterScroll + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
+        precondition(afterKeys == afterMiddle + "KEY down:alt\nKEY text-hex:2c\nKEY up:alt\n" +
                      "KEY down:rightalt\nKEY down:shift\nKEY down:isobackslash\n" +
                      "KEY up:isobackslash\nKEY up:rightalt\nKEY up:shift\nKEY down:isograve\nKEY up:isograve\n" +
                      "KEY down:shift\nKEY text-hex:60\nKEY text-hex:2f\nKEY down:rightalt\nKEY down:isobackslash\n" +

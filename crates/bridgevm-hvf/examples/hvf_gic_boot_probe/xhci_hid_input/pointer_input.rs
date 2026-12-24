@@ -161,7 +161,7 @@ impl XhciPointerInputTrigger {
             name,
             marker,
             marker_scan: IncrementalMarkerScan::default(),
-            actions: parse_pointer_input_actions(value)?,
+            actions: parse_pointer_input_actions(value, false)?,
             attempted: false,
             attempted_controller_reset_generation: 0,
             pending_emitted_reports_at_attempt: None,
@@ -454,6 +454,7 @@ pub(crate) fn print_pointer_input_rejection(name: &'static str, error: &XhciPoin
 
 pub(crate) fn parse_pointer_input_actions(
     value: &str,
+    live: bool,
 ) -> Result<Vec<PointerInputAction>, XhciPointerInputEnvError> {
     if value.len() > POINTER_INPUT_ENV_MAX_BYTES {
         return Err(XhciPointerInputEnvError::TooLong {
@@ -464,6 +465,17 @@ pub(crate) fn parse_pointer_input_actions(
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return Err(XhciPointerInputEnvError::Empty);
+    }
+    // The Linux launcher's physical input extensions apply only to live commands.
+    // Keep this a single press, never part of a coalescible move or a boot sequence.
+    if let Some(position) = trimmed
+        .strip_prefix("middle-press:")
+        .filter(|_| live && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD"))
+    {
+        return Ok(vec![PointerInputAction::Press {
+            position: parse_pointer_position(position, trimmed)?,
+            buttons: 4,
+        }]);
     }
     let mut actions = Vec::new();
     for token in trimmed

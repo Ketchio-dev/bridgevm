@@ -3,7 +3,7 @@
 use super::*;
 use crate::xhci_hid_input::test_support::{
     configure_dci3_and_dci5_interrupt_in_over_bar0, new_platform_and_ram, program_xhci_bar0,
-    write_dci5_normal_trb, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
+    read_bytes, write_dci5_normal_trb, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
 };
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -54,6 +54,49 @@ impl InputFile {
 impl Drop for InputFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[test]
+fn only_linux_live_input_delivers_a_middle_drag() {
+    use crate::xhci_hid_input::{parse_pointer_input_actions, XhciPointerInputTrigger};
+
+    const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
+    assert!(XhciPointerInputTrigger::from_env_value("pointer", "middle-press:1x2").is_err());
+    if !crate::env_flag(FLAG) {
+        assert!(parse_pointer_input_actions("middle-press:1x2", true).is_err());
+        // Exercise Linux mode without changing the environment of parallel tests.
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "live_input::host_prepare_tests::only_linux_live_input_delivers_a_middle_drag",
+            ])
+            .env(FLAG, "1")
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
+    assert!(parse_pointer_input_actions("middle-press:32768x2", true).is_err());
+    assert!(parse_pointer_input_actions("move:0x0,middle-press:1x2", true).is_err());
+    let file = InputFile::new(
+        "middle",
+        b"POINTER middle-press:1x2\nPOINTER move:3x4\nPOINTER release:5x6\n",
+    );
+    let (mut platform, mut mem) = new_platform_and_ram();
+    program_xhci_bar0(&mut platform, &mut mem);
+    configure_dci3_and_dci5_interrupt_in_over_bar0(&mut platform, &mut mem);
+    let now = Instant::now();
+    let mut input = file.controller(now);
+    assert!(input.prepare_tick(now, false));
+    for (index, buttons, x, y) in [(0, 4, 1, 2), (1, 4, 3, 4), (2, 0, 5, 6)] {
+        let buffer = DCI5_POINTER_BUFFER + 0x20 * index;
+        write_dci5_normal_trb(&mut mem, DCI5_RING + TRB_SIZE * index, buffer);
+        input.apply_pending(&mut platform, &mut mem, now);
+        assert_eq!(read_bytes(&mem, buffer, 6), [buttons, x, 0, y, 0, 0]);
     }
 }
 

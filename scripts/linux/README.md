@@ -34,10 +34,13 @@ needs a virtio GPU driver. The Mac window fits the guest image; resizing the
 window does not change the guest resolution. The viewer sends ANSI and ISO key positions
 and distinguishes right Option (right Alt). Choose the matching layout in Linux
 for symbols and AltGr. Command shortcuts stay on the Mac. The viewer supports
-left/right drag and vertical scrolling. When Linux supplies a hardware cursor, the focused viewer uses its
-shape and scales its hot spot with the image. Otherwise it uses the Mac arrow;
-a software cursor drawn inside the guest may also be visible. Losing focus
-releases held keys and buttons. There is no clipboard or IME integration.
+vertical scrolling and left, right and middle clicks and drags, one button at a
+time. For example, press the mouse wheel to paste the Linux selection in apps
+that support middle-click paste. When Linux supplies a hardware cursor, the
+focused viewer uses its shape and scales its hot spot with the image. Otherwise
+it uses the Mac arrow; a software cursor drawn inside the guest may also be
+visible. Losing focus releases held keys and buttons. There is no host clipboard
+or IME integration.
 **Do not type secrets:** the private session’s input file can contain the keystrokes.
 
 Closing the viewer detaches it. Reopen it with the command printed by the
