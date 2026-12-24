@@ -453,6 +453,43 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         self.assertFalse(output)
         self.assertFalse(list(self.root.glob("linux.*")))
 
+    def test_socket_drops_disconnected_input_but_replies_to_half_closed_clients(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            from vmctl_frame import dimensions
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_input=True, allow_click=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+            frame = console.exchange(child, {"command": "screenshot"})["frameId"]
+
+            def send(command, **args):
+                client = files.enter_context(socket.socket(socket.AF_UNIX))
+                client.settimeout(3)
+                client.connect(str(self.root / "control.sock"))
+                client.sendall(json.dumps(dict(command=command, sessionId=console.session, **args)).encode() + b"\n")
+                return client
+
+            # Queue complete lines before accept. A departed key client must not even clear the click target.
+            send("key", key="enter").close()
+            click = send("click", frameId=frame, x=0, y=0)
+            power = send("request-power-button")
+            power.shutdown(socket.SHUT_WR)
+
+            def disconnect_during_check(*args, **kwargs):
+                click.close()
+                return dimensions(*args, **kwargs)
+
+            deadline = time.monotonic() + 3
+            child.poll.side_effect = lambda: 0 if console.power_attempted or time.monotonic() >= deadline else None
+            with patch("desktop_socket.dimensions", side_effect=disconnect_during_check) as checked:
+                console.serve(child)
+            with power.makefile("rb") as stream:
+                self.assertTrue(json.load(stream)["requested"])
+            self.assertEqual(control.read_bytes(), b"POWERBUTTON\n")
+            checked.assert_called_once()
+
     def test_control_socket_is_scoped_to_one_launch_and_survives_detach(self):
         probe = self.root / "probe"
         probe.write_text(PROBE + '''

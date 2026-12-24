@@ -132,9 +132,11 @@ requests above work unchanged. Responses include a per-launch `sessionId`.
 For the launcher's optional grants, send `{"command":"status","includePermissions":true}`.
 Omit `includePermissions` or set it to `false` for plain status without `launcherPermissions`.
 For a power press, send `{"command":"request-power-button","sessionId":"ID"}`
-with the exact ID from status. Cancelling a complete request doesn't withdraw
-it. Do not resend an unconfirmed press. Disconnecting
-does not stop the VM. There is no exit event on the socket: check for
+with the exact ID from status. Keep the connection open to read the reply;
+closing just the write side (`SHUT_WR`) is fine. The launcher skips requests
+when it detects that it can no longer reply, but disconnecting can race a
+write and cannot withdraw queued input. Never resend an unconfirmed action.
+Disconnecting does not stop the VM. There is no exit event on the socket: check for
 `Linux powered off (SYSTEM_OFF).` and exit code 0 in the launcher terminal.
 The socket disappears when the probe exits, even on a failure.
 
