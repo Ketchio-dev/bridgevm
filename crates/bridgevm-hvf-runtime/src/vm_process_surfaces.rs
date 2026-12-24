@@ -15,6 +15,8 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
         env.push(("BRIDGEVM_LINUX_KEYBOARD", "1".to_string()));
         // The probe otherwise ends the run at Linux's first serial lines.
         env.push(("BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX", "0".to_string()));
+        // Linux reads the hardware clock as UTC, Windows as local time.
+        env.push(("BRIDGEVM_RTC_UTC", "1".to_string()));
     } else {
         env.push(("BRIDGEVM_RAMFB", "1".to_string()));
         env.push(("BRIDGEVM_RAMFB_DUMP_DIR", evidence("ramfb")));
