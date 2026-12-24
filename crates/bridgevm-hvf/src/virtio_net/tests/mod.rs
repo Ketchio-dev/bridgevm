@@ -303,3 +303,28 @@ fn rx_without_buffers_holds_one_frame_until_buffer_is_posted() {
         frame
     );
 }
+
+#[test]
+fn a_link_change_is_readable_and_interrupts_a_ready_driver() {
+    let (mut dev, mut mem) = driver_ready_fixture::fixture();
+    dev.set_link(false);
+    assert_eq!(
+        pci_read(&mut dev, PCI_DEVICE_CFG_OFFSET + 6, 2, &mut mem),
+        0
+    );
+    assert_eq!(dev.drain_pending_msix(true, false), []);
+    dev.set_link(true);
+
+    driver_ready_fixture::ready(&mut dev, &mut mem);
+    pci_write(&mut dev, COMMON_CONFIG_MSIX_VECTOR, 2, 1, &mut mem);
+    program_msix_vector(&mut dev, 1, 0xfee0_0000, 0x51);
+    dev.drain_pending_msix(true, false);
+    for up in [false, true] {
+        dev.set_link(up);
+        let status = pci_read(&mut dev, PCI_DEVICE_CFG_OFFSET + 6, 2, &mut mem);
+        assert_eq!(status, u64::from(up));
+        let raised = dev.drain_pending_msix(true, false);
+        assert_eq!(raised.iter().map(|m| m.data).collect::<Vec<_>>(), [0x51]);
+        assert_eq!(dev.drain_pending_msix(true, false), []);
+    }
+}

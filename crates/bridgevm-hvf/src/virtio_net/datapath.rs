@@ -4,8 +4,6 @@ use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::virtio_queue::pending_entries;
 
-const DRIVER_OK: u32 = 4;
-
 impl<B: NetBackend> VirtioNet<B> {
     pub(crate) fn notify_queue(&mut self, queue_index: u16, mem: &mut dyn GuestMemoryMut) {
         self.stats.notify_count = self.stats.notify_count.saturating_add(1);
