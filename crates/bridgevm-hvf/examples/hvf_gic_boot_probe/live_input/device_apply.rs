@@ -33,6 +33,9 @@ impl LiveInputController {
                 println!("BVPOWER button held until Linux has started");
             }
         }
+        if platform.guest_asleep() {
+            self.wake_guest(platform, now);
+        }
         if self.power_button_due().is_none_or(|from| now >= from) {
             if let Some(restart) = self.power_button.take() {
                 self.restart_pressed = restart.then_some(now);
@@ -50,6 +53,32 @@ impl LiveInputController {
         self.apply_input(platform, mem, now);
         if self.suspend.is_some() {
             self.suspend = Some(!self.input_is_being_read(platform));
+        }
+    }
+
+    /// A sleeping guest reads no input: a key press, a click or the wheel wakes it,
+    /// and what was typed at the dark screen is dropped rather than typed later.
+    /// Shut Down and Restart wake it too, and press the power button once it is up.
+    fn wake_guest(&mut self, platform: &mut VirtPlatform, now: Instant) {
+        let mut pressed = false;
+        if self.power_button.is_some() {
+            platform.press_wake_button();
+            self.power_button_from = Some(now + std::time::Duration::from_secs(5));
+        }
+        self.pending.retain(|command| {
+            pressed |= match command {
+                LiveInputCommand::Key(value) => !value.trim_start().starts_with("up:"),
+                LiveInputCommand::Pointer(value) => {
+                    !command.is_plain_move() && !value.starts_with("release:")
+                }
+                _ => return true,
+            };
+            note_accepted(command, &mut self.accepted_pointer_moves);
+            false
+        });
+        if pressed {
+            platform.press_wake_button();
+            println!("BVSLEEP wake pressed");
         }
     }
 

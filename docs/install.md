@@ -138,7 +138,7 @@ images, discarding changes, Parallels import, dragging files out of Windows and
 - Signed ARM64 storage, serial and network drivers. Either:
   - Click **Download Drivers** in the Create window, or pass `--fetch-drivers`
     to `bridgevm app create-windows` (see
-    [Installing the command](app-cli.md#installing-the-command) for its full path).
+    [Installing the command](cli.md#installing-the-command) for its full path).
     BridgeVM downloads the pinned Red Hat virtio-win 0.1-299 archive (about
     95 MB, Microsoft-signed) from the official fedorapeople.org source, refuses it unless its length and SHA-256 match the
     pins, keeps it under `~/Library/Application Support/BridgeVM/driver-payloads`,

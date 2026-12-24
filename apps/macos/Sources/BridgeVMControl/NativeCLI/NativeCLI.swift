@@ -43,7 +43,7 @@ enum NativeCLIReason {
         case "unsupportedTarget": return "This VM isn’t waiting to be installed."
         case "targetUnavailable": return "BridgeVM isn’t installing this VM."
         case "cancellationUnavailable": return "The installation can no longer be canceled."
-        case "startupFailed": return "BridgeVM couldn’t start Windows. Check the VM in BridgeVM, then try again."
+        case "startupFailed": return HvfRuntimeStartOutcome.didNotStart
         default:
             return reason.contains(" ") ? reason
                 : "BridgeVM couldn’t finish this request. Check the VM in BridgeVM, then try again."
@@ -141,7 +141,6 @@ extension NativeCLI {
         for issue in snapshot.releaseBlockers {
             lines.append("Product release gate [\(value(issue.code))]: \(value(issue.summary))")
         }
-        for limitation in snapshot.productLimitations { lines.append("Limitation: \(value(limitation))") }
         for observation in snapshot.recoveryObservations { lines.append("Recovery: \(value(observation))") }
         return lines.joined(separator: "\n") + "\n"
     }

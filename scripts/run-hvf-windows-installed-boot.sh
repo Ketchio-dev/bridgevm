@@ -81,7 +81,6 @@ parse_args() {
       --nvme-buffered-io) OPTION_ENV+=(BRIDGEVM_NVME_BUFFERED_IO=1); continue ;;
       --swtpm-key-stdin) SWTPM_KEY_STDIN=1; continue ;;
       --agent-clipboard-sync) OPTION_ENV+=(BRIDGEVM_VIRTIO_CONSOLE_CLIPSYNC=1); continue ;;
-      --no-guest-disk-harvest) continue ;; # Nothing mounts the guest disk any more; older callers still say so.
       -h|--help) usage; exit 0 ;;
     esac
     (( $# )) || { usage; echo "FAIL: unknown option or missing value: $option" >&2; exit 2; }
@@ -105,7 +104,6 @@ parse_args() {
       --virtio-gpu-device-id) GPU_DEVICE_ID="$1" ;;
       --performance-risk) PERFORMANCE_RISK="$1" ;;
       --gpu-trace) GPU_TRACE="$1" ;;
-      --gpu-trace-protocol) ;; # Venus is the only 3D protocol; the app still names it.
       --vtpm-state-dir) VTPM_STATE_DIR="$1" ;;
       --swtpm-bin) SWTPM_BIN="$1" ;;
       --agent-service-control) AGENT_CONTROL="$1" ;;

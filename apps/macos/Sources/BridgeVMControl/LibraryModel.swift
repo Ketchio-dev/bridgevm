@@ -491,6 +491,7 @@ extension LibraryModel {
         vms.first(where: { $0.slug == config.slug }) ?? config
     }
 
+    static let unreadableSettings = "BridgeVM couldn’t read this VM’s saved settings. Press Command-K in the library window and choose Refresh Library, then try again."
     static let unavailableMessage = "The VM library is unavailable. Return to the library and try again."
 
     func boundWorkAdmission(
@@ -521,20 +522,20 @@ extension LibraryModel {
             return .refused(NativeLibraryConfigLoader.unknownID(vmID))
         }
         guard saved.engineKind == .hvfEngine else {
-            return .refused("The start command supports Windows VMs that use the BridgeVM engine.")
+            return .refused(BackendKind.unsupportedNotice)
         }
         guard saved.installPending != true else {
-            return .refused("Finish installing Windows in BridgeVM before starting this VM.")
+            return .refused(HvfWindowsInstallRequest.unfinished)
         }
         guard let launch = HvfEngineConfig.libraryVM(saved, rootURL: rootURL,
                   e2eHostDiagnosticStopAdmitted: e2eHostDiagnosticStopAdmitted),
               let session = hvfRuntimeDetailSession(for: saved) else {
-            return .refused("BridgeVM could not read the saved VM configuration. Press Command-K in the library window and choose Refresh Library, then try again.")
+            return .refused(Self.unreadableSettings)
         }
         // No microphone prompt: nobody may be at the Mac to answer it, and the start would wait.
         switch session.requestGUIStart(configuration: launch, policy: .requireNew, microphone: nil) {
         case let .accepted(ticket): return .accepted(ticket, session)
-        case let .refused(reason): return .refused(reason)
+        case let .refused(reason): return .refused(session.guestText(reason))
         }
     }
 }

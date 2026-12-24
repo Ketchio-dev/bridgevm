@@ -6,6 +6,7 @@ import Foundation
 /// later from the VM detail panel. Persisted as metadata/hvf-install.json so
 /// an interrupted install can be retried after an app relaunch.
 struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
+    static let unfinished = "Windows isn’t installed on this VM yet. Open the VM in BridgeVM and finish the installation, then start it."
     var isoPath: String
     var isoSHA256: String? = nil
     var diskGiB: Int

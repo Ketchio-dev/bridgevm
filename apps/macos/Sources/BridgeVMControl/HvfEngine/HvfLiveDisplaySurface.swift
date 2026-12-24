@@ -16,6 +16,7 @@ struct HvfLiveDisplaySurface: View {
         HvfFramebufferView(session: session)
             .background(Color.black)
             .overlay { HvfStartupDisplayOverlay(session: session, window: window) }
+            .overlay { HvfAsleepDisplayOverlay(session: session) }
             .overlay { HvfPausedDisplayOverlay(session: session) }
             .overlay(alignment: .top) {
                 // Hidden in App Windows: its notice panel says them then (HvfAppWindowsNoticePanel).

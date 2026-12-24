@@ -50,6 +50,8 @@ struct HvfStartupDisplayOverlay: View {
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("bridgevm.display.stopped.start")
                 HvfDiscardSuspendedStateButton(session: session, library: library, config: library.latestConfiguration(for: vm))
+                HvfStartRemedyButton(session: session, library: library, config: library.latestConfiguration(for: vm),
+                                     openSettings: { window.show(.settings) }, openAdvanced: nil)
             }
         }
         .fixedSize()
@@ -71,7 +73,7 @@ extension HvfEngineSession {
         let saved = library.latestConfiguration(for: vm)
         guard let launch = HvfEngineConfig.libraryVM(saved, rootURL: library.rootURL,
                   e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted) else {
-            return "BridgeVM couldn’t read this VM’s saved settings. Press Command-K in the library window and choose Refresh Library, then try again."
+            return LibraryModel.unreadableSettings
         }
         if case let .refused(reason) = requestGUIStart(configuration: launch) { return guestText(reason) }
         return nil

@@ -21,6 +21,9 @@ use super::hda_coreaudio_watch::{QueueWatch, Step};
 
 type OutputQueue = AudioQueue<Arc<Shared>>;
 
+/// 30 ms, all of it output delay.
+const BUFFERS: usize = 3;
+
 /// A queue on the current default output with silent buffers, not started.
 fn open(shared: &Arc<Shared>) -> Result<OutputQueue, String> {
     unsafe {
@@ -37,6 +40,7 @@ fn open(shared: &Arc<Shared>) -> Result<OutputQueue, String> {
                     queue,
                 )
             },
+            BUFFERS,
             |buffer| buffer.output().fill(0),
         )
     }

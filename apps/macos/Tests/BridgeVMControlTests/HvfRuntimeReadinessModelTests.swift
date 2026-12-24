@@ -31,7 +31,7 @@ private final class RuntimeReadinessReaderGate: @unchecked Sendable {
         }
         state.active -= 1
         condition.unlock()
-        return .init(issues: [], productLimitations: ["memory=\(config.ramMiB);repo=\(repo.path);call=\(call)"])
+        return .init(issues: [.init(code: "fixture", scope: .release, summary: "memory=\(config.ramMiB);repo=\(repo.path);call=\(call)")])
     }
 }
 
@@ -136,6 +136,6 @@ final class HvfRuntimeReadinessModelTests: XCTestCase {
         model.request(configuration: config, repoRoot: repo)
         try await wait { refreshed && !model.isChecking }
         XCTAssertEqual(gate.snapshot.requests.count, 2); XCTAssertEqual(gate.snapshot.maximumActive, 1)
-        XCTAssertTrue(model.report(configuration: config, repoRoot: repo)?.productLimitations.first?.hasSuffix("call=2") == true)
+        XCTAssertTrue(model.report(configuration: config, repoRoot: repo)?.issues.first?.summary.hasSuffix("call=2") == true)
     }
 }

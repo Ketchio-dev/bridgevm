@@ -112,8 +112,7 @@ is for Linux started outside the app.
 - The guest can't be reached although it runs: `note` in `bridgevm_status` says why.
 - Controls or files need updating: update Guest Tools in that VM.
 
-More detail on each command is in the [Windows guest CLI](vmctl.md) and the
-[native app CLI](app-cli.md).
+The same commands in a terminal are in the [command-line guide](cli.md).
 
 ## Test without a VM
 

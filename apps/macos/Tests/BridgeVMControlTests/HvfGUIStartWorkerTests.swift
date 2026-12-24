@@ -38,7 +38,7 @@ final class HvfGUIStartWorkerTests: XCTestCase {
         try FileManager.default.removeItem(at: f.root.appendingPathComponent("target/release/hvf-runner"))
         let request = input(f, policy: .requireNew)
         let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
-        if case .failed(.helper, _) = output.result {} else { XCTFail("\(output.result)") }
+        if case .failed(.readiness(["signed-runner-missing"]), _) = output.result {} else { XCTFail("\(output.result)") }
         XCTAssertEqual(f.effects.snapshot.launches, 0)
         XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty)
         await f.clean()
@@ -85,9 +85,9 @@ final class HvfGUIStartWorkerTests: XCTestCase {
         let request = input(f, config: config)
         let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
         guard case let .failed(.readiness(codes), detail) = output.result else { return XCTFail("Expected readiness failure") }
-        // The user reads the summaries (6ebec8d0 showed `target-disk-missing,ram-range`); codes stay in the log.
+        // The user reads the first blocker; every code stays in the log.
         XCTAssertEqual(codes, ["target-disk-missing", "ram-range"])
-        XCTAssertEqual(detail, "BridgeVM can’t find the Windows disk. Set memory between 1 GB and 64 GB.")
+        XCTAssertTrue(detail.hasPrefix("BridgeVM can’t find this VM’s disk file."), detail)
         XCTAssertTrue(output.diagnostics.contains { $0.contains("target-disk-missing") })
         XCTAssertTrue(output.diagnostics.contains { $0.contains("ram-range") })
         XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty); XCTAssertEqual(f.effects.snapshot.launches, 0)

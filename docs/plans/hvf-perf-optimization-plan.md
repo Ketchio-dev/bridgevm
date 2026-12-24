@@ -331,13 +331,12 @@ bridgevm-hvf` must stay green at every stage boundary.
   **STOP RULE reached:** the valid matrix has smp=2 and smp=4 desktop READY
   below smp=1, so Stage 5 is not justified by current evidence; proceed to
   POLICY.
-- **Stage 5 — finer-grained locking** (ENV-GATED `BRIDGEVM_FINE_LOCKING=1`,
-  highest correctness risk, DEFERRED, only if future profiling shows residual
+- **Stage 5 — finer-grained locking** (not built;
+  highest correctness risk, only if future profiling shows residual
   lock-wait): 5a
   RwLock read fast path for NVMe/xHCI BAR0 reads (both `mmio_read` are `&self`;
   liveness breadcrumbs → atomics); 5b per-device Mutex split only after 5a
-  profiling shows cross-device concurrent MMIO. Heaviest live matrix; gate-off
-  must be byte-identical.
+  profiling shows cross-device concurrent MMIO.
 
 ## POLICY track (after Stages 0-4 establish the floor)
 - **P1 — daily env profile** (wrapper-only): `BRIDGEVM_RAM_MIB=6144` (8192 on

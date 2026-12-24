@@ -154,6 +154,24 @@ pub(crate) fn build_power_button_dsdt_device() -> Vec<u8> {
     aml_device(b"PWRB", &body)
 }
 
+/// The Linux wake button ([`crate::wake_gpio`]): a PL061 whose pin 0 is a
+/// wake-capable ACPI event with an empty handler.
+pub(crate) fn build_wake_gpio_dsdt_device() -> Vec<u8> {
+    let mut crs = resource_memory32_fixed(machine::GPIO.base, machine::GPIO.size);
+    crs.extend(resource_interrupt(machine::spi_to_intid(machine::SPI_GPIO)));
+    crs.extend(resource_end_tag());
+    let mut events = resource_gpio_wake_interrupt(0, "\\_SB.GPO0");
+    events.extend(resource_end_tag());
+
+    let mut body = Vec::new();
+    body.extend(aml_name_string(b"_HID", "ARMH0061"));
+    body.extend(aml_name_simple(b"_UID", AML_ZERO_OP));
+    body.extend(aml_name_buffer(b"_CRS", &crs));
+    body.extend(aml_name_buffer(b"_AEI", &events));
+    body.extend(aml_method(b"_E00", 0, false, &[]));
+    aml_device(b"GPO0", &body)
+}
+
 pub(crate) fn build_ecam_reserved_dsdt_device() -> Vec<u8> {
     let mut crs = Vec::new();
     crs.extend(resource_qword_memory(
@@ -387,6 +405,9 @@ pub(crate) fn build_dsdt(cpu_count: u64, devices: AcpiDeviceConfig) -> Vec<u8> {
     sb.extend(build_power_button_dsdt_device());
     if devices.host_power_present {
         sb.extend(build_host_power_dsdt_devices());
+    }
+    if devices.wake_button_present {
+        sb.extend(build_wake_gpio_dsdt_device());
     }
     if devices.tpm_tis_present {
         sb.extend(build_tpm_tis_dsdt_device());

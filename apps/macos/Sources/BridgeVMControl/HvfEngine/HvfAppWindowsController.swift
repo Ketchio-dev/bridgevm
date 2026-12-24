@@ -22,6 +22,8 @@ protocol HvfAppMacWindow: AnyObject {
     /// Windows answered the frame this window asked it for (WINBOUNDS): where it put the window comes with its move
     /// notice, and the window ends there.
     func windowsAnswered()
+    /// Its app's icon, for its tile in the Dock.
+    func setIcon(_ icon: CGImage)
     func close()
 }
 
@@ -69,15 +71,12 @@ final class HvfAppWindowsController {
     /// Mac has only one, where the windows of both displays then show. Read as `screenDesktop` is.
     var secondDesktop: (@MainActor () -> HvfAppWindowsDesktop?)?
     private(set) var second: HvfAppWindowsDesktop?
-    /// Where Windows has its second display on its desktop, from the last list.
-    private var secondPlace: CGRect?
     private var previousSecond: (view: HvfDisplayResizeRequest.View?, open: Bool)?
-    private let showVMWindow: @MainActor (Bool) -> Void
+    /// Shows the VM window, or hides it and says when it has gone.
+    private let showVMWindow: @MainActor (Bool, @escaping @MainActor () -> Void) -> Void
     private var previousView: HvfDisplayResizeRequest.View?
     private var listed: [HvfAppWindow] = [] // every window of the last list, with the moves since
     private var windows: [HvfAppWindow] = [] // the shown ones (HvfAppWindows.shown)
-    private var stack: [String] = [] // the shown windows' ids as last stacked, front first
-    private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
     /// While a list is applied, and whether AppKit picked a key window meanwhile: it does when the key one closes. The
     /// user chose nothing, so Windows is told nothing (a WINFOCUS took the keys from the window Windows had just put
@@ -90,11 +89,9 @@ final class HvfAppWindowsController {
     private var macKey: String?
     private var missedFront = false
     private var restoredKey = false
-    /// The last list showed no window at all (none open, minimized or popped up).
-    private(set) var isEmpty = false
-    /// The last list showed a shell flyout or a notification (a popup without an owner): Start's bottom row is where
-    /// the notice panel stands.
-    private var covered = false
+    private var wasListed = false
+    /// The windows whose icon was asked for: once each, as it is first minimized.
+    private var iconsAsked: Set<String> = []
     private var pending: HvfWindowInventoryRequest?
     private var listAgain = false
     /// Windows maximizing or restoring the window that has the focus tells only that it moved (the watch hears no
@@ -108,17 +105,14 @@ final class HvfAppWindowsController {
     /// Lists that failed in a row: one Windows could not answer (busy past the agent's two seconds) is asked again
     /// after `fallbackInterval`; the third ends the mode.
     private var failedLists = 0
-    private var bootObservation: AnyCancellable?
-    private var screenObservation: AnyCancellable?
-    private var resignObservation: AnyCancellable?
-    private var returnObservation: AnyCancellable?
+    private var observations: Set<AnyCancellable> = []
     #if canImport(AppKit)
     /// The hidden VM window's notices, on screen while one shows.
     private(set) var notices: HvfAppWindowsNoticePanel?
     #endif
 
     init(session: HvfEngineSession, factory: any HvfAppWindowFactory, desktop: HvfAppWindowsDesktop,
-         showVMWindow: @escaping @MainActor (Bool) -> Void) {
+         showVMWindow: @escaping @MainActor (Bool, @escaping @MainActor () -> Void) -> Void) {
         self.session = session
         self.factory = factory
         self.desktop = desktop
@@ -150,38 +144,35 @@ final class HvfAppWindowsController {
         }
         session.sendCtl(shellBar)
         session.sendCtl(GuestWindowWire.watchOn)
-        showVMWindow(false)
-        #if canImport(AppKit)
-        // On the next turn, once the VM window's sheet has closed and the window hid (hideForAppWindows): made in this
-        // turn, the panel's hosting view left an open Settings sheet's draft behind, refusing Start.
-        DispatchQueue.main.async { [weak self] in
+        // The panel after the VM window's sheet has closed: made before, its hosting view left an open Settings sheet's
+        // draft behind, refusing Start.
+        showVMWindow(false) { [weak self] in
+            #if canImport(AppKit)
             guard let self, isActive, notices == nil, let session = self.session else { return }
             notices = HvfAppWindowsNoticePanel(session: session, visibleFrame: noticeFrame())
-            notices?.showEmpty(isEmpty)
-            notices?.cover(byFlyout: covered)
+            updateNotices()
+            #endif
         }
+        #if canImport(AppKit)
         #endif
         // Bumps at every guest reset record and when the run ends (HvfGuestRestart.guestBootChanged): the session
         // enters the mode again after a restart and drops the wait when the run ends.
-        bootObservation = session.$guestBoot.dropFirst().sink { [weak self] _ in
+        session.$guestBoot.dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.leave()
                 self.session?.appWindowsPending = self
             }
-        }
+        }.store(in: &observations)
         #if canImport(AppKit)
-        let screens = NSApplication.didChangeScreenParametersNotification
-        screenObservation = NotificationCenter.default.publisher(for: screens).receive(on: DispatchQueue.main).sink {
-            [weak self] _ in
-            MainActor.assumeIsolated { self?.screensChanged() }
-        }
-        resignObservation = NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification).sink {
-            [weak self] _ in MainActor.assumeIsolated { self?.closeFlyout() }
-        }
+        let notifications = NotificationCenter.default
+        notifications.publisher(for: NSApplication.didChangeScreenParametersNotification).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.screensChanged() } }.store(in: &observations)
+        notifications.publisher(for: NSApplication.didResignActiveNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.closeFlyout() } }.store(in: &observations)
         // On the next turn: AppKit has chosen its key window by then.
-        returnObservation = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in MainActor.assumeIsolated { self?.cameBack() } }
+        notifications.publisher(for: NSApplication.didBecomeActiveNotification).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.cameBack() } }.store(in: &observations)
         #endif
         requestList()
         return true
@@ -190,7 +181,7 @@ final class HvfAppWindowsController {
     /// The user is back from another Mac app: if AppKit made the old app window key again, the one Windows put in front
     /// meanwhile becomes key instead. A click on another window still reaches Windows, which brings that one forward.
     private func cameBack() {
-        if missedFront, restoredKey, let foreground, macWindows[foreground]?.activate() == true { macKey = foreground }
+        if missedFront, restoredKey, let foreground = Self.front(of: windows), macWindows[foreground]?.activate() == true { macKey = foreground }
         missedFront = false
         restoredKey = false
     }
@@ -259,17 +250,14 @@ final class HvfAppWindowsController {
     /// The windows that get a Mac window, each in the pixels of the display that has most of it.
     private func shown() -> [HvfAppWindow] {
         let windows = HvfAppWindows.shown(listed)
-        guard second != nil, let secondPlace else { return windows }
+        guard second != nil, let secondPlace = session?.secondDisplay.place else { return windows }
         return windows.map { $0.on(second: secondPlace, first: desktop.pixels) }
     }
 
     func leave(notice: String? = nil) {
         guard isActive else { return }
         isActive = false
-        bootObservation = nil
-        screenObservation = nil
-        resignObservation = nil
-        returnObservation = nil
+        observations = []
         macKey = nil
         missedFront = false
         restoredKey = false
@@ -288,12 +276,10 @@ final class HvfAppWindowsController {
         }
         for window in macWindows.values { window.close() }
         macWindows = [:]
-        isEmpty = false
-        covered = false
+        wasListed = false
+        iconsAsked = []
         listed = []
         windows = []
-        stack = []
-        foreground = nil
         #if canImport(AppKit)
         notices?.close()
         notices = nil
@@ -309,9 +295,8 @@ final class HvfAppWindowsController {
         }
         previousSecond = nil
         second = nil
-        secondPlace = nil
         session?.secondDisplay.place = nil
-        showVMWindow(true)
+        showVMWindow(true) {}
         if let notice { onNotice?(notice) }
     }
 
@@ -347,7 +332,7 @@ final class HvfAppWindowsController {
         case let .success(records):
             failedLists = 0
             listed = records.map(HvfAppWindow.init)
-            if let place = records.first?.secondDisplay { secondPlace = place; session?.secondDisplay.place = place }
+            if let place = records.first?.secondDisplay { session?.secondDisplay.place = place }
             apply(shown())
             return true
         case let .failure(error):
@@ -415,7 +400,7 @@ final class HvfAppWindowsController {
             let to = pointer(at: middle, from: window.display)?.display ?? .first
             var frame = to == window.display ? from.guestFrame(for: window, macFrame: mac)
                 : (to == .second ? second ?? desktop : desktop).guestFrame(arriving: window, macFrame: mac)
-            if to == .second, let secondPlace { frame = frame.offsetBy(dx: secondPlace.minX, dy: secondPlace.minY) }
+            if to == .second, let secondPlace = session.secondDisplay.place { frame = frame.offsetBy(dx: secondPlace.minX, dy: secondPlace.minY) }
             let prefix = "WINBOUNDS \(window.id) "
             session.sendCtlAfterInput(prefix + "\(Int(frame.minX)) \(Int(frame.minY)) \(Int(frame.width)) \(Int(frame.height))") {
                 $0.hasPrefix(prefix)
@@ -478,6 +463,8 @@ final class HvfAppWindowsController {
 
     private func apply(_ next: [HvfAppWindow]) {
         let changes = HvfAppWindows.changes(from: windows, to: next)
+        let foreground = Self.front(of: windows), stack = Self.stack(of: windows)
+        wasListed = true
         windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
         applying = true
         appKitPickedKey = false
@@ -496,13 +483,14 @@ final class HvfAppWindowsController {
                 place(window)
             case let .close(id):
                 macWindows.removeValue(forKey: id)?.close()
+                iconsAsked.remove(id)
             }
         }
         // Follow Windows' focus once per change, so a Mac click elsewhere is not undone by an unchanged list. A popup
         // is never made key, a foreground shell flyout neither: the key window's keys reach Windows' foreground anyway.
         // A foreground window made again is made key again. First: making it key brings it to the front of the Mac's
         // windows, over a notification or an always-on-top window Windows keeps above it, so the restack follows.
-        let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
+        let front = Self.front(of: next)
         let activated = front.map { $0 != foreground || made.contains($0) || appKitPickedKey } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
         let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true
@@ -510,25 +498,46 @@ final class HvfAppWindowsController {
         if activated || front == nil {
             missedFront = front != nil && !madeKey && !HvfAppWindowsNoticePanel.appIsActive()
         }
-        foreground = front
         // The list is front first. Restack when Windows' order changed, not only when a window opens, and when a window
         // was made again in its place (it opens in front) or made key. Child windows stay above their owners; an open
         // shell flyout (Start, Search) is listed first, so it stays above them all.
-        let shown = next.filter { !$0.minimized && $0.owner == nil }.map(\.id)
+        let shown = Self.stack(of: next)
         if shown != stack || !made.isDisjoint(with: shown) || activated {
-            stack = shown
             let ordered = shown.compactMap { macWindows[$0] }
             // Made key, a window comes in front of all the Mac's windows (another VM's, the library): what Windows
             // lists above it (the taskbar, a notification) comes along, else the window would stack behind it there.
             if madeKey { ordered.first?.orderFront() }
             for (front, back) in zip(ordered, ordered.dropFirst()) { back.order(behind: front) }
         }
-        isEmpty = next.allSatisfy(\.taskbar)
-        covered = next.contains { $0.popup && $0.owner == nil && !$0.minimized && !$0.taskbar }
+        updateNotices()
+        for window in next where window.minimized && iconsAsked.insert(window.id).inserted {
+            session?.sendCtl(HvfAppWindows.iconVerb + window.id)
+        }
+    }
+
+    /// The agent's answer to a WINICON; without an icon (an older agent's error too) the Dock keeps its own picture.
+    func iconReported(_ body: String, label: String) {
+        guard label.hasPrefix(HvfAppWindows.iconVerb), let window = macWindows[String(label.dropFirst(HvfAppWindows.iconVerb.count))],
+              let icon = HvfAppWindows.icon(body) else { return }
+        window.setIcon(icon)
+    }
+
+    /// The window Windows has in front, unless that is a popup.
+    private static func front(of windows: [HvfAppWindow]) -> String? {
+        windows.first { $0.foreground && !$0.minimized && !$0.popup }?.id
+    }
+
+    /// The windows the Mac stacks, front first; an owned one goes with its owner.
+    private static func stack(of windows: [HvfAppWindow]) -> [String] {
+        windows.filter { !$0.minimized && $0.owner == nil }.map(\.id)
+    }
+
+    private func updateNotices() {
         #if canImport(AppKit)
         notices?.place(in: noticeFrame())
-        notices?.showEmpty(isEmpty)
-        notices?.cover(byFlyout: covered)
+        notices?.showEmpty(wasListed && windows.allSatisfy(\.taskbar))
+        // Start or a notification is open: Start's bottom row is where the panel stands.
+        notices?.cover(byFlyout: windows.contains { $0.popup && $0.owner == nil && !$0.minimized && !$0.taskbar })
         #endif
     }
 
@@ -592,10 +601,10 @@ extension HvfDisplayWindowState {
         }
         guard let desktop = screenDesktop() else { return nil }
         let controller = HvfAppWindowsController(session: session, factory: makeFactory(session), desktop: desktop) {
-            [weak self, weak session] shown in
+            [weak self, weak session] shown, hid in
             guard let session else { return }
             if shown { HvfDisplayWindowController.present(session: session, title: session.displayTitle) }
-            else { self?.hideForAppWindows() }
+            else { self?.hideForAppWindows(then: hid) }
         }
         controller.screenDesktop = screenDesktop
         // Another of the Mac's screens for the second display, else the same one.

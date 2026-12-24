@@ -64,7 +64,6 @@ app, runner, packaging and test code.
 Plans preserve scoped design work, not current product promises or a replacement
 for [current priorities](../STATUS.md#current-development-focus):
 
-- [Windows completion plan](plans/hvf-windows-install-completion-plan.md)
 - [Performance optimization plan](plans/hvf-perf-optimization-plan.md)
 
 Graphics Lab future research (excluded from General Preview and v1):
@@ -122,6 +121,7 @@ Examples include:
 - dated graphics, fence, scanout, WDDM, and title investigations under
   [`history/windows-hvf/`](history/windows-hvf/);
 - older Windows evidence under `windows-arm/evidence/`;
+- [finished Windows completion plan](archive/hvf-windows-install-completion-plan.md);
 - [previous root README](archive/README-before-20260722.md);
 - [previous root STATUS](archive/STATUS-before-20260722.md).
 

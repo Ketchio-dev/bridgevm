@@ -196,6 +196,6 @@ final class HvfSharedFolderPreferenceTests: XCTestCase {
         var incomplete = relaunched.latestConfiguration(for: saved); incomplete.sharedFolderGuestPath = nil
         XCTAssertNil(incomplete.sharedFolder)
         let partial = try XCTUnwrap(HvfEngineConfig.libraryVM(incomplete, rootURL: fixture.root))
-        XCTAssertTrue(partial.readiness(repoRoot: fixture.root).launchBlockers.map(\.code).contains("share-incomplete"))
+        XCTAssertTrue(partial.readiness(repoRoot: fixture.root).launchBlockers.map(\.code).contains("share-invalid"))
     }
 }

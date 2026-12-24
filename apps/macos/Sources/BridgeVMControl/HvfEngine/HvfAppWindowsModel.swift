@@ -1,3 +1,4 @@
+import Compression
 import CoreGraphics
 import Foundation
 import BridgeVMWindowProtocol
@@ -25,6 +26,31 @@ enum HvfAppWindows {
         + "to the other display alone."
     static let twoDisplaysHint = " To use both, shut Windows down and turn on Second display in Settings."
     static let moveAllTitle = "Move All Windows There"
+
+    /// `WINICON <hwnd>`: the agent answers with the icon of the window's app (bv-window-inventory.cs, WindowIcon).
+    static let iconVerb = "WINICON "
+    static let iconSide = 128
+
+    /// The icon from the agent's answer: base64 of deflated BGRA pixels, premultiplied. Guest bytes: only a picture of
+    /// exactly that size counts, and nothing past it is unpacked.
+    static func icon(_ base64: String) -> CGImage? {
+        guard base64.utf8.count <= 4 * iconSide * iconSide * 2, let packed = Data(base64Encoded: base64), !packed.isEmpty
+        else { return nil }
+        let size = iconSide * iconSide * 4
+        var pixels = Data(count: size + 1)
+        let count = pixels.withUnsafeMutableBytes { to in
+            packed.withUnsafeBytes { from in
+                compression_decode_buffer(to.bindMemory(to: UInt8.self).baseAddress!, size + 1,
+                                          from.bindMemory(to: UInt8.self).baseAddress!, packed.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard count == size, let provider = CGDataProvider(data: pixels.prefix(size) as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)
+        return CGImage(width: iconSide, height: iconSide, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: iconSide * 4,
+                       space: space, bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: true,
+                       intent: .defaultIntent)
+    }
 
     /// The guest verb for what the user did to a Mac window. A miniaturize or restore the Mac window made to follow
     /// the guest (its last listed state already says so) sends nothing.

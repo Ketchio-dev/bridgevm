@@ -528,7 +528,7 @@ initialization. Native Unicode directory IDs are authoritative; bounded reads
 refuse symlinks/special files and never invoke installation recovery. Versioned
 JSON reports saved values and unobserved runtime state. Readiness preserves
 existing launch checks and separate release blockers. No native start/stop
-command is claimed. See [the CLI reference](../../app-cli.md).
+command is claimed. See [the CLI reference](../../cli.md).
 
 The paired Rust CLI uses fixed installed/co-packaged locations, a bounded
 regular-file protocol-marker compatibility check, and direct process replacement.

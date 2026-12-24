@@ -44,6 +44,16 @@ fn file_path(b64: &str) -> Option<String> {
     ok.then(|| path.to_owned())
 }
 
+/// The run.log line for the agent's `POINTER <0|1>`: whether Windows shows a pointer. Written between replies too;
+/// the app compares it with the display's hardware pointer to see one that Windows draws itself.
+pub(super) fn pointer_line(line: &str) -> Option<&'static str> {
+    match line {
+        "POINTER 0" => Some("BVAGENT POINTER 0"),
+        "POINTER 1" => Some("BVAGENT POINTER 1"),
+        _ => None,
+    }
+}
+
 fn check(b64: &str) -> Result<(), &'static str> {
     // A guest line may be up to MAX_AGENT_LINE_BYTES; nothing longer than a URL is decoded.
     if b64.len() > MAX_URL_BASE64 {

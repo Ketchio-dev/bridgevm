@@ -12,7 +12,7 @@ final class HvfProductCPUValidationTests: XCTestCase {
             let disk = root.appendingPathComponent("disk.raw")
             let vars = root.appendingPathComponent("vars.fd")
             let helpers = ["scripts/run-hvf-windows-installed-boot.sh",
-                           "target/release/examples/hvf_gic_boot_probe"]
+                           "target/release/examples/hvf_gic_boot_probe", "target/release/hvf-runner"]
             for helper in helpers {
                 let url = root.appendingPathComponent(helper)
                 try FileManager.default.createDirectory(

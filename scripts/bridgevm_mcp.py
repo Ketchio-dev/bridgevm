@@ -28,26 +28,26 @@ from mcp.server.stdio import stdio_server
 
 VMCTL = Path(__file__).with_name("vmctl.py")
 DEFAULT_CLI = "/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm"
-SETTINGS = {  # --allow group: the native command, and the arguments with their flags and schemas.
-    "network": ("set-network", {"networkEnabled": ("--network", {"type": "boolean"})}),
-    "resources": ("set-resources", {"cpuCount": ("--cpus", {"type": "integer", "minimum": 1}),
-                                    "memoryMiB": ("--memory-mib", {"type": "integer", "minimum": 1})}),
-    "resolution": ("set-resolution", {"guestResolution": ("--resolution", {"type": "string", "enum": [
-        "auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200", "2560x1440", "2560x1600"]})}),
-    "auto-start": ("set-auto-start", {"startWithBridgeVM": ("--auto-start", {
-        "type": "boolean", "description": "Start or resume this VM whenever BridgeVM opens"})}),
-    "durability": ("set-durable-disk-writes", {"durableDiskWritesEnabled": ("--durable-disk-writes", {
-        "type": "boolean", "description": "Slower; false can lose the last second of writes if the Mac loses power"})}),
-    "command-key": ("set-command-key", {"commandKeyMode": ("--command-key", {"type": "string", "enum": ["mac", "windows"]})}),
-    "retina": ("set-retina", {"retinaResolution": ("--retina", {
-        "type": "boolean", "description": "Native pixels at 200%. Turning it off later sets 100%"})}),
-    "hardware-cursor": ("set-hardware-cursor", {"hardwareCursor": ("--hardware-cursor", {
-        "type": "boolean", "description": "Whether the Mac draws the pointer"})}),
+SETTINGS = {  # --allow group: the arguments, with their names in `bridgevm app set` and their schemas.
+    "network": {"networkEnabled": ("network", {"type": "boolean"})},
+    "resources": {"cpuCount": ("cpus", {"type": "integer", "minimum": 1}),
+                  "memoryMiB": ("memory-mib", {"type": "integer", "minimum": 1})},
+    "resolution": {"guestResolution": ("resolution", {"type": "string", "enum": [
+        "auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200", "2560x1440", "2560x1600"]})},
+    "auto-start": {"startWithBridgeVM": ("auto-start", {
+        "type": "boolean", "description": "Start or resume this VM whenever BridgeVM opens"})},
+    "durability": {"durableDiskWritesEnabled": ("durable-disk-writes", {
+        "type": "boolean", "description": "Slower; false can lose the last second of writes if the Mac loses power"})},
+    "command-key": {"commandKeyMode": ("command-key", {"type": "string", "enum": ["mac", "windows"]})},
+    "retina": {"retinaResolution": ("retina", {
+        "type": "boolean", "description": "Native pixels at 200%. Turning it off later sets 100%"})},
+    "hardware-cursor": {"hardwareCursor": ("hardware-cursor", {
+        "type": "boolean", "description": "Whether the Mac draws the pointer"})},
 }
 # The native CLI's next steps. The saved settings show none of these states.
 SAVE_REFUSALS = {
     "busy": "Shut down the VM, close its Settings and wait for other operations on it to finish.",
-    "suspended": "The VM is suspended. Start it and shut it down, then try again.",
+    "suspended": "The VM is suspended. Start it and shut it down, then try again. The user can change auto-start in BridgeVM.",
     "pendingSetting": "A change from the last run hasn’t been saved. The user must check this VM’s settings in BridgeVM.",
     "unsupportedTarget": "This VM doesn't support that setting."}
 REASONS = {
@@ -145,7 +145,7 @@ def tools(allow, vms):
     actions = [action for action in POWER if ("stop" if action == "stop" else "lifecycle") in allow]
     if actions:
         offered["power"] = (), " ".join(filter(None, map(POWER.get, actions))), {"action": {"type": "string", "enum": actions}}, {}
-    settings = {field: schema for group in SETTINGS if group in allow for field, (_, schema) in SETTINGS[group][1].items()}
+    settings = {field: schema for group in SETTINGS if group in allow for field, (_, schema) in SETTINGS[group].items()}
     if settings:
         offered["change_setting"] = (), ("Save one setting for the next start (cpuCount and memoryMiB together). "
                                          "Shut the VM down first."), {}, settings
@@ -324,9 +324,7 @@ def refusal(command, reason, report):
     if reason == "hostResourceLimit":
         return (f"This Mac allows up to {report.get('maximumCPUCount')} CPUs and these memory sizes in MiB: "
                 + ", ".join(map(str, report.get("memoryChoicesMiB") or [])) + ". A saved value can also be kept.")
-    if command.startswith("set-"):
-        if command == "set-auto-start" and reason == "suspended":
-            return "The VM is suspended. The user can change automatic startup in its Settings in BridgeVM."
+    if command == "set":
         return SAVE_REFUSALS.get(reason) or REASONS.get(reason) or (
             "The change isn't confirmed. Read bridgevm_status about settings before trying again.")
     # The app's own sentence. A raw system error can follow on a second line; no sentence has a path.
@@ -340,10 +338,8 @@ def refusal(command, reason, report):
     return REASONS.get(reason, "BridgeVM couldn't do this. Read bridgevm_status; if it doesn't help, the user must check the VM in BridgeVM.")
 
 
-async def native(options, command, vm=None, settings=()):
-    argv = [options.bridgevm, "app", command, *([vm] if vm else [])]
-    for flag, value in settings:
-        argv += [flag, {True: "on", False: "off"}[value] if type(value) is bool else str(value)]
+async def native(options, command, vm=None, *settings):
+    argv = [options.bridgevm, "app", command, *([vm] if vm else []), *settings]
     argv += ["--library", options.library] if options.library else []
     code, stdout = await run([*argv, "--json"], {"stop": 225, "snapshot-create": 1800}.get(command, 90))
     if code and not stdout.strip():
@@ -356,9 +352,11 @@ async def native(options, command, vm=None, settings=()):
 
 
 async def change_setting(options, vm, wanted):
-    for command, fields in SETTINGS.values():
+    for fields in SETTINGS.values():
         if wanted.keys() == fields.keys():
-            return await native(options, command, vm, [(fields[field][0], value) for field, value in wanted.items()])
+            shown = {True: "on", False: "off"}
+            return await native(options, "set", vm, *(
+                f"{fields[field][0]}={shown[value] if type(value) is bool else value}" for field, value in wanted.items()))
     return failure("Change one setting per call; cpuCount and memoryMiB go together. Nothing was changed.")
 
 
@@ -394,21 +392,17 @@ async def screenshot(options, args, frames, changes):
     waiting = "changedSince" in args
     if len(args) > 2:
         return failure("Use only one of crop, window and changedSince.")
+    operands = []
     if waiting:
         change, reference = changes.get(vm, (None, None))
         if args["changedSince"] != change:
-            return failure("changedSince needs the frameId of the latest full or cropped screenshot. Take a new screenshot.")
+            return failure("changedSince needs the frameId of the latest screenshot. Take a new screenshot.")
         operands = ["--after-change", reference]
+        frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
     elif "window" in args:
         operands = ["--window", args["window"]]
-    else:
-        operands = ["--with-change-ref"]
-        if "crop" in args:
-            operands += ["--crop", "{x},{y},{width},{height}".format(**args["crop"])]
-    if waiting:
-        frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
-    else:
-        operands.append("--with-run-ref")
+    elif "crop" in args:
+        operands = ["--crop", "{x},{y},{width},{height}".format(**args["crop"])]
     with tempfile.TemporaryDirectory() as temp:
         image = Path(temp) / "frame.png"
         data = await vmctl(options, "screenshot", args, image, *operands)
@@ -419,11 +413,8 @@ async def screenshot(options, args, frames, changes):
         png = image.read_bytes()
     meta = data["metadata"]
     frame = uuid.uuid4().hex
-    # Retain only geometry and the private run correlation, never the image.
-    changes.pop(vm, None)
-    if "changeRef" in meta:
-        changes[vm] = frame, meta["changeRef"]
-    if "runRef" in meta:
+    changes[vm] = frame, meta["ref"]
+    if not waiting:
         frames[vm] = dict(meta, frameId=frame)
     return result(dict(ok=True, frameId=frame, **select(meta, "width height cropX cropY")), png)
 
@@ -435,6 +426,7 @@ async def pointer(options, args, frames):
         return failure("This frameId can't be used for the pointer (any more). Take a new screenshot, without changedSince, and use its frameId.")
     if {"toX", "toY", "ticks"} & args.keys() != {"drag": {"toX", "toY"}, "scroll": {"ticks"}}.get(action, set()):
         return failure("Only drag takes toX and toY, and needs both. Only scroll takes ticks, and needs it. Nothing was sent.")
+    # Checked here too, so that a slip doesn't cost the frame.
     points = [(args["x"], args["y"])] + ([(args["toX"], args["toY"])] if action == "drag" else [])
     if any(x >= frame["width"] or y >= frame["height"] for x, y in points):
         return failure(f"Outside the image, which is {frame['width']}x{frame['height']}. Nothing was sent.")
@@ -442,19 +434,10 @@ async def pointer(options, args, frames):
         return failure("Choose two different points, or ticks other than 0. Nothing was sent.")
     # Invalidate before dispatch: an interrupted or unconfirmed click may still take effect.
     del frames[vm]
-    left, top = frame.get("cropX", 0), frame.get("cropY", 0)
-    width, height = frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"])
-    if action == "scroll":  # vmctl takes 0..32767 across the display here.
-        x, y = points[0]
-        place = f"{args['ticks']}@{(2 * (x + left) + 1) * 16384 // width}x{(2 * (y + top) + 1) * 16384 // height}"
-        operands = []
-    else:
-        place = ",".join(f"{x + left}x{y + top}" for x, y in points)
-        operands = ["--pixels", f"{width}x{height}"]
-        if "window" in frame:
-            operands += ["--expect-window", "{hwnd}:{pid}".format(**frame["window"])
-                         + f":{left},{top},{frame['width']},{frame['height']}"]
-    data = await vmctl(options, "pointer", args, f"{action}:{place}", "--expect-run", frame["runRef"], *operands)
+    place = ",".join(f"{x}x{y}" for x, y in points)
+    if action == "scroll":
+        place = f"{args['ticks']}@{place}"
+    data = await vmctl(options, "pointer", args, f"{action}:{place}", "--on", frame["ref"])
     if data["ok"] and action not in ("drag", "scroll"):  # Those move what the image showed.
         frames[vm] = frame
     return result(data)
@@ -486,11 +469,12 @@ async def invoke(options, name, args, frames, changes):
             case "windows":
                 if {"waitForTitle", "waitForClosed"} <= args.keys():
                     return failure("Use only one of waitForTitle and waitForClosed.")
-                operands = ["--state"] + [f"{flag}={args[key]}" for key, flag in (
-                    ("window", "--window"), ("waitForTitle", "--wait-title"), ("waitForClosed", "--wait-closed")) if key in args]
+                operands = [args["window"]] if "window" in args else []
+                operands += [f"{flag}={args[key]}" for key, flag in (
+                    ("waitForTitle", "--wait-title"), ("waitForClosed", "--wait-closed")) if key in args]
             case "press_control" | "set_field":
                 frames.pop(vm, None)  # It may change what the image showed.
-                operands = ["--state"] if args.get("returnState", True) else []
+                operands = [] if args.get("returnState", True) else ["--no-state"]
                 operands += ["--id=" + args["id"]] if "id" in args else []
                 if name == "set_field":
                     operands.append("--stdin")

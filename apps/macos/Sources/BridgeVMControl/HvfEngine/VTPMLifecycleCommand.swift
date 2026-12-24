@@ -260,7 +260,6 @@ enum VTPMLifecycleCommand {
                 "--virtio-gpu-3d",
                 "--virtio-gpu-device-id", deviceID,
                 "--gpu-trace", evidence.appendingPathComponent("virtio-gpu.jsonl").path,
-                "--gpu-trace-protocol", "venus",
             ])
         }
         let process = Process()

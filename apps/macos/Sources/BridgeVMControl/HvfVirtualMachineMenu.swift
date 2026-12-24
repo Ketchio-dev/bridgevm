@@ -1,5 +1,6 @@
 #if canImport(AppKit)
 import AppKit
+import Combine
 import SwiftUI
 
 /// One VM display window (HvfDisplayWindowController): its session, its Guest windows sheet, and its Windows apps
@@ -14,6 +15,7 @@ final class HvfDisplayWindowState: ObservableObject {
     @Published var showsSettings = false
     /// In App Windows the VM window, which the sheets above belong to, is hidden: they open in this window instead.
     private(set) var detachedSheet: NSWindow?
+    private var sheetEnd: AnyCancellable?
 
     init(session: HvfEngineSession) {
         self.session = session
@@ -141,11 +143,7 @@ extension HvfDisplayWindowState {
         case .secondDisplay:
             session.secondDisplay.show()
         case .restart:
-            switch session.requestRestart() {
-            case .requested: break
-            case let .refused(message): tell(message)
-            case let .needsResetConfirmation(prompt): confirmReset(prompt)
-            }
+            session.restartFromMenu(tell: tell, present: present)
         case .stop:
             session.requestTerminationStop()
         case .windows:
@@ -160,23 +158,6 @@ extension HvfDisplayWindowState {
             show(.allApps)
         case .refreshApps:
             startApps.refresh()
-        }
-    }
-
-    /// The dashboard's Reset confirmation (HvfRestartControl), as a sheet on the VM window.
-    private func confirmReset(_ prompt: HvfResetPrompt) {
-        let alert = NSAlert()
-        alert.messageText = session.guestText(HvfRestartControl<EmptyView>.title(prompt))
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Reset").hasDestructiveAction = true
-        if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
-        present(alert) { [self] response in
-            switch response {
-            case .alertSecondButtonReturn: tell(session.requestReset().message)
-            case .alertThirdButtonReturn: tell(session.requestWindowsRestart().message)
-            default: session.cancelResetConfirmation()
-            }
         }
     }
 
@@ -223,21 +204,27 @@ extension HvfDisplayWindowState {
     }
 
     /// App Windows hides the VM window. A sheet open on it closes (Settings saves as its Done does) and opens again in a
-    /// window of its own; the VM window hides on the next turn, once SwiftUI has closed the sheet: hidden at once, the
-    /// sheet's views never went and Settings kept its draft, refusing Start.
-    func hideForAppWindows() {
+    /// window of its own. The VM window hides once the sheet has gone, then `hid`: hidden before, the sheet's views
+    /// could stay and Settings keep its draft, refusing Start.
+    func hideForAppWindows(then hid: @escaping @MainActor () -> Void = {}) {
         // The Dock menu lists Windows' apps (HvfDockMenu) and cannot fill in once open: ask for them now.
         if startApps.unavailableReason == nil { startApps.loadIfStale() }
         let open: HvfDisplaySheet? = showsSettings ? .settings : showsWindowInventory ? .windows : showsAllApps ? .allApps : nil
-        guard let open else { window?.orderOut(nil); return }
+        guard let open else { window?.orderOut(nil); return hid() }
         showsSettings = false
         showsWindowInventory = false
         showsAllApps = false
-        DispatchQueue.main.async { [weak self] in
+        let hide: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
+            sheetEnd = nil
             if session.appWindows != nil { window?.orderOut(nil) }
             show(open) // a sheet again if App Windows already ended
+            hid()
         }
+        // SwiftUI closes the sheet when it next draws, which can be later than the next turn.
+        guard let window, window.attachedSheet != nil else { return DispatchQueue.main.async(execute: hide) }
+        sheetEnd = NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification, object: window)
+            .receive(on: DispatchQueue.main).sink { _ in MainActor.assumeIsolated(hide) }
     }
 
     func tell(_ message: String?) {
@@ -261,6 +248,13 @@ struct LibraryVirtualMachineMenuItems: View {
     let config: VMConfig
     let presentation: Binding<LibraryWindowPresentation>
 
+    /// Nil while the library shows no VM or has a sheet open.
+    init?(library: LibraryModel, presentation: Binding<LibraryWindowPresentation>) {
+        guard !library.proMode, !presentation.wrappedValue.sheetOpen,
+              let config = library.vms.first(where: { $0.slug == library.selectedID }) else { return nil }
+        self.library = library; self.config = config; self.presentation = presentation
+    }
+
     var body: some View {
         ForEach(library.selectedPaletteCommands(dismiss: {})) { command in
             Button(command.title, action: command.action)
@@ -273,7 +267,6 @@ struct LibraryVirtualMachineMenuItems: View {
 
 private struct LibraryVMMenuKey: FocusedValueKey { typealias Value = LibraryVirtualMachineMenuItems }
 extension FocusedValues {
-    /// Unset while the library shows no VM or has a sheet open.
     var libraryVMMenu: LibraryVirtualMachineMenuItems? {
         get { self[LibraryVMMenuKey.self] }
         set { self[LibraryVMMenuKey.self] = newValue }

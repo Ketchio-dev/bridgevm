@@ -43,7 +43,7 @@ final class HvfAudioNotice: ObservableObject {
             return "Windows has no sound right now because the Mac’s current sound output didn’t open. BridgeVM keeps trying while Windows plays sound."
         }
         if microphoneOff {
-            return "The Mac microphone didn’t start, so Windows recorded silence. Windows tries again the next time an app starts recording."
+            return "The Mac microphone didn’t start, so Windows is recording silence. BridgeVM keeps trying while Windows records."
         }
         return nil
     }

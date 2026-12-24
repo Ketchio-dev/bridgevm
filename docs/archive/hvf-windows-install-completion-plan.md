@@ -1,5 +1,9 @@
 # BridgeVM HVF Engine — Windows completion plan (Codex-ready)
 
+Archived on 2026-12-25: this plan is finished. Windows installs, boots to the desktop and
+suspends in the shipping app. Line numbers, options and environment variables below are from
+July 2026, and several no longer exist.
+
 Goal: take BridgeVM's from-scratch HVF VMM (the QEMU-independent VMM directly on Apple
 Hypervisor.framework, `crates/bridgevm-hvf`) from "Windows 11 ARM64 Setup boots from
 NVMe" all the way to **a usable Windows 11 ARM desktop** — install completes, boots to

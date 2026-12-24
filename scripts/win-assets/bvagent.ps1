@@ -243,6 +243,7 @@ try {
 } catch {
     Log ('WINDOW INVENTORY unavailable: ' + $_.Exception.Message)
     function Get-BvWindowInventoryLines { throw 'window-inventory-unavailable' }
+    function Get-BvWindowIcon { return @{ Exit = 1; Out = 'none' } }
     function Invoke-BvControls { return @{ Exit = 1; Out = 'ERR unavailable' } }
 } finally {
     $ErrorActionPreference = $bvInventoryErrorAction
@@ -262,6 +263,7 @@ function Get-InputCapabilities([string]$Request) {
     try {
         $probe = Invoke-UnicodeInput ($Request + ' YQ==') { param($text) [uint32]2 }
         if ($probe.Exit -ne 0) { throw 'input-support-unavailable' }
+        [BridgeVM.BvUnicodeInput]::ReleaseHeld()
         # The input sources install as one set with this script, so what they build is known here. Hosts ask for these by name.
         $keySupport = -join (@('KEYS {0} SHIFT_ENTER_SPACE', 'CHORDS {0} CTRL_SHIFT_CHORDS', 'CHORDS {0} MODIFIER_CHORDS', 'KEYS {0} PRINTSCREEN',
             'KEYS {0} HOLD', 'POINTER {0} SCROLL_UNITS', 'POINTER {0} MODIFIERS', 'POINTER {0} MIDDLE', 'POINTER {0} XBUTTONS',
@@ -1735,6 +1737,10 @@ namespace BridgeVM {
         static extern bool CloseHandle(IntPtr h);
         [DllImport("user32.dll")]
         static extern uint GetClipboardSequenceNumber();
+        [StructLayout(LayoutKind.Sequential)]
+        struct CursorInfo { public int Size, Flags; public IntPtr Cursor; public int X, Y; }
+        [DllImport("user32.dll")]
+        static extern bool GetCursorInfo(ref CursorInfo info);
         const uint ThreadTerminate = 0x0001;
         const int OperationAborted = 995;
         static readonly object Gate = new object();
@@ -1762,6 +1768,13 @@ namespace BridgeVM {
         static readonly Dictionary<string, bool> printSent = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         // The window watch (BvWinWatch) saw a change since the last WINCHANGED.
         static bool winPending;
+        // Whether Windows shows a pointer, looked at each time this thread wakes for the above: the host cannot see
+        // one that Windows draws into the picture itself (too large for the display's hardware pointer, or inverting
+        // what is under it). -1: tell the host at the next look.
+        static int pointerSeen = -1;
+        static bool pointerPending;
+        // The contract test substitutes a model.
+        public static Func<bool> PointerShows = NativePointerShows;
         // Renamed jobs waiting for the host at most: at this many the printer stays paused, and new
         // jobs wait in its queue.
         public const int MaxPrintJobs = 8;
@@ -1848,11 +1861,31 @@ namespace BridgeVM {
         }
 
         static void StartThread() {
+            pointerSeen = -1; // a resumed VM's host starts out knowing nothing
             if (watcher != null) { return; }
             watcher = new Thread(Watch);
             watcher.IsBackground = true;
             watcher.Name = "BvClipWatch";
             watcher.Start();
+        }
+
+        // False on the secure desktop, for touch (CURSOR_SUPPRESSED) and for an app that set no pointer.
+        static bool NativePointerShows() {
+            CursorInfo info = new CursorInfo();
+            info.Size = Marshal.SizeOf(typeof(CursorInfo));
+            return GetCursorInfo(ref info) && info.Flags == 1 && info.Cursor != IntPtr.Zero;
+        }
+
+        static void LookAtPointer() {
+            int shows = PointerShows() ? 1 : 0;
+            lock (Gate) {
+                if (shows != pointerSeen) { pointerSeen = shows; pointerPending = true; }
+                if (pointerPending && inRead) { CancelSynchronousIo(reader); }
+            }
+        }
+
+        public static string TakePointer() {
+            lock (Gate) { return "POINTER " + Math.Max(pointerSeen, 0); }
         }
 
         static long LinkLength(string path) {
@@ -1878,13 +1911,14 @@ namespace BridgeVM {
                         if (port != null && port == printPort && (claimed || retry)) { printRetry = 0; printPending = true; }
                         if ((pending || linkPending || printPending) && inRead) { CancelSynchronousIo(reader); }
                     }
+                    LookAtPointer();
                 } catch (Exception) { }
             }
         }
 
         // Bytes read, 0 when the read failed, -1 when it was cancelled for a
         // clipboard change, -2 for new lines in the link file (TakeLinks), or -3
-        // for finished print jobs (TakePrintJobs).
+        // for finished print jobs (TakePrintJobs). -5: TakePointer has news.
         public static int Read(IntPtr h, byte[] buf) {
             lock (Gate) {
                 // -4: the windows changed (WindowsChanged) while no read waited; nothing is read.
@@ -1918,6 +1952,10 @@ namespace BridgeVM {
                 if (!ok && error == OperationAborted && winPending) {
                     winPending = false;
                     return -4;
+                }
+                if (!ok && error == OperationAborted && pointerPending) {
+                    pointerPending = false;
+                    return -5;
                 }
             }
             return ok ? (int)read : 0;
@@ -2417,13 +2455,13 @@ function Initialize-ClipWatch {
         try {
             # LINKWATCH may have compiled it already.
             if (-not ('BridgeVM.BvClipWatch' -as [type])) { Add-Type -TypeDefinition $script:BvClipWatchSource -ErrorAction Stop }
-            [BridgeVM.BvClipWatch]::Start()
             $script:BvClipWatchReady = $true
         } catch {
             Log ('CLIP WATCH unavailable: ' + $_.Exception.Message)
             $script:BvClipWatchReady = $false
         }
     }
+    if ($script:BvClipWatchReady) { [BridgeVM.BvClipWatch]::Start() }
     return $script:BvClipWatchReady
 }
 # <<< clipboard watch
@@ -2802,6 +2840,7 @@ function Read-Line($handle) {
                 foreach ($job in [BridgeVM.BvClipWatch]::TakePrintJobs()) { Write-Line $handle ('PRINTJOB ' + $job) 'PRINTJOB' }
                 continue
             }
+            if ($read -eq -5) { Write-Line $handle ([BridgeVM.BvClipWatch]::TakePointer()) 'POINTER'; continue }
             if ($read -lt 0) { if ($script:BvClipPush) { Write-Line $handle 'CLIPCHANGED' 'CLIPCHANGED' }; continue }
             $ok = $read -gt 0
         } else {
@@ -3539,6 +3578,7 @@ while ($true) {
                         Write-Line $h 'ERR WINLIST unavailable' 'ERR'
                     }
                 }
+                'WINICON' { Write-CommandResult $h (Get-BvWindowIcon $arg) }
                 'WINBOUNDS' {
                     # WINBOUNDS <hwnd> <x> <y> <w> <h> -> BvWindow.SetBounds, no z change.
                     $p = $arg -split ' '

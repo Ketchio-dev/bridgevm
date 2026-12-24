@@ -18,7 +18,9 @@ final class HvfGuestCursorPresenter {
     var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     private(set) var state: HvfGuestCursorState?
-    /// The guest's image as the macOS cursor, while it is.
+    /// A cursor that shows nothing, where Windows draws its own.
+    static let empty = NSCursor(image: NSImage(size: NSSize(width: 1, height: 1), flipped: false) { _ in true }, hotSpot: .zero)
+    /// The guest's image, or `empty`, as the macOS cursor, while it is.
     private(set) var macCursor: NSCursor?
     let sprite = CALayer()
     /// Holds the sprite, clipped to the VM image as the guest's screen edge clips its pointer.
@@ -68,11 +70,16 @@ final class HvfGuestCursorPresenter {
 
     /// Shows `presentation` for the VM image at `fit` in the view.
     func apply(_ presentation: HvfGuestCursorPresentation, fit: HvfDisplayFit?, in layer: CALayer?) {
-        if presentation.macCursor, let state, let fit, let made = madeCursor(state, scale: fit.scale) {
+        let made: NSCursor? = switch presentation.pointer {
+        case .guestImage: state.flatMap { state in fit.flatMap { madeCursor(state, scale: $0.scale) } }
+        case .drawnByGuest: Self.empty
+        case .arrow, .hidden: nil
+        }
+        if let made {
             if macCursor !== made || currentCursor() !== made { setCursor(made) }
             macCursor = made
         } else {
-            if presentation.hidden, macCursor != nil { hideUntilMouseMoves() }
+            if presentation.pointer == .hidden, macCursor != nil { hideUntilMouseMoves() }
             restoreArrow()
         }
         guard let frame = presentation.sprite, let fit, let image, let layer else { return hideSprite() }

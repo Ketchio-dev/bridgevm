@@ -40,6 +40,7 @@ use crate::virtio_blk::VirtioPciBlock;
 use crate::virtio_console::VirtioPciConsole;
 use crate::virtio_gpu::VirtioPciGpu;
 use crate::virtio_net::VirtioPciNet;
+use crate::wake_gpio::WakeGpio;
 use crate::xhci::XhciController;
 use std::time::Duration;
 use std::time::Instant;
@@ -76,6 +77,7 @@ pub struct VirtPlatform {
     pub(crate) ramfb: Ramfb,
     pub(crate) flash_vars: P30NorFlash,
     pub(crate) acpi_ged: AcpiGed,
+    pub(crate) wake_gpio: Option<WakeGpio>,
     /// The Mac's power source; kept across guest resets (it is host state).
     pub(crate) host_power: Option<HostPowerPage>,
     pub(crate) pending_msix: Vec<MsixMessage>,
@@ -149,6 +151,7 @@ impl VirtPlatform {
             AcpiDeviceConfig {
                 tpm_tis_present: config.devices.tpm_tis_present,
                 host_power_present: config.devices.host_power.is_some(),
+                wake_button_present: false,
             },
         );
         fw_cfg.add_file(ACPI_RSDP_FILE, acpi.rsdp);
@@ -213,6 +216,7 @@ impl VirtPlatform {
                 0x40000,
             ),
             acpi_ged: AcpiGed::new(),
+            wake_gpio: None,
             host_power: config.devices.host_power.map(HostPowerPage::new),
             pending_msix: Vec::new(),
             pending_spi_levels: Vec::new(),
@@ -227,6 +231,24 @@ impl VirtPlatform {
             xhci_dci5_last_emission: None,
             teardown_records: TeardownRecords::default(),
         }
+    }
+
+    /// Give a Linux VM its wake button ([`crate::wake_gpio`]), before it boots.
+    /// Not part of the device config: resume compares that with the suspended
+    /// VM's, and would refuse every VM saved without this.
+    pub fn add_wake_button(&mut self, cpu_count: u64) {
+        self.wake_gpio = Some(WakeGpio::default());
+        let acpi = build_acpi_with_devices(
+            cpu_count,
+            AcpiDeviceConfig {
+                tpm_tis_present: self.devices.tpm_tis_present,
+                host_power_present: self.devices.host_power.is_some(),
+                wake_button_present: true,
+            },
+        );
+        self.fw_cfg.add_file(ACPI_RSDP_FILE, acpi.rsdp);
+        self.fw_cfg.add_file(ACPI_TABLE_FILE, acpi.tables);
+        self.fw_cfg.add_file(ACPI_LOADER_FILE, acpi.loader);
     }
 
     /// Feed the current host time to the platform once per run-loop iteration.
@@ -285,6 +307,9 @@ impl VirtPlatform {
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), false));
         }
         self.acpi_ged.reset(&mut self.pending_spi_levels);
+        if let Some(gpio) = self.wake_gpio.as_mut() {
+            gpio.reset(&mut self.pending_spi_levels);
+        }
         // The interrupt-IN endpoints are re-armed from scratch after reset;
         // start report pacing fresh (the configured interval is preserved).
         self.xhci_dci3_last_emission = None;

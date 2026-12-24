@@ -11,6 +11,14 @@ function New-NativeRow([string]$handle) {
     $row.Title = 'one'
     return $row
 }
+# WINICON's picture unpacks to what went in, and a window without one (none exists here) answers 'none'.
+$pixels = [byte[]]::new(4 * [BridgeVM.WindowIcon]::Side * [BridgeVM.WindowIcon]::Side); $pixels[5] = 77
+$unpacked = [IO.MemoryStream]::new()
+$inflate = [IO.Compression.DeflateStream]::new([IO.MemoryStream]::new([BridgeVM.WindowIcon]::Pack($pixels)), [IO.Compression.CompressionMode]::Decompress)
+$inflate.CopyTo($unpacked)
+if ([Convert]::ToBase64String($unpacked.ToArray()) -cne [Convert]::ToBase64String($pixels)) { throw 'The icon changed on the way' }
+$none = Get-BvWindowIcon 'x'
+if ($none.Exit -ne 1 -or $none.Out -cne 'none') { throw 'A window without an icon' }
 $first = New-NativeRow '42'; $second = New-NativeRow '43'
 $second.X = 310; $second.Title = 'two'
 $lines = @(ConvertTo-BvWindowInventoryLines -Rows @($first, $second))

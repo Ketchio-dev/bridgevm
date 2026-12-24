@@ -26,7 +26,7 @@ final class HvfRelocationReadinessTests: XCTestCase {
             guestName: "Windows", displayWidth: 800, displayHeight: 600)
         XCTAssertTrue(VMLibrary.save(config, rootURL: library))
         let repo = root.appendingPathComponent("repo")
-        for relative in ["scripts/run-hvf-windows-installed-boot.sh", "target/release/examples/hvf_gic_boot_probe"] {
+        for relative in ["scripts/run-hvf-windows-installed-boot.sh", "target/release/examples/hvf_gic_boot_probe", "target/release/hvf-runner"] {
             let executable = repo.appendingPathComponent(relative)
             try fm.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)

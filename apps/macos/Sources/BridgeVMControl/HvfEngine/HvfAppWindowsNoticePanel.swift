@@ -13,8 +13,8 @@ import SwiftUI
 final class HvfAppWindowsNoticePanel {
     /// HvfNoticeStrip's widest, 640 pt, with its 8 pt margin on each side.
     static let width: CGFloat = 656
-    /// NSApp.isActive but in tests.
-    static var appIsActive: @MainActor () -> Bool = { NSApp.isActive }
+    /// The app's but in tests, where nothing may have made NSApp yet.
+    static var appIsActive: @MainActor () -> Bool = { NSApplication.shared.isActive }
 
     let panel: NSPanel
     /// Whether the panel says App Windows shows no window (HvfAppWindows.emptyNotice), and whether it was closed.
