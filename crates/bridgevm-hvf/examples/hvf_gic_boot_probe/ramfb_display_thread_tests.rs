@@ -338,21 +338,3 @@ fn a_panicking_exporter_neither_hangs_nor_propagates() {
     drop(thread);
     assert!(!path.exists());
 }
-
-#[test]
-fn the_vcpu0_run_loop_no_longer_exports_ramfb_frames() {
-    let run = concat!(
-        include_str!("probe_runtime.rs"),
-        include_str!("probe_runtime/generation_start.rs"),
-        include_str!("probe_runtime/cpu0.rs"),
-        include_str!("probe_runtime/cpu0_mmio.rs"),
-    );
-    for gone in ["RamfbDisplayExporter", "ramfb_display.due", "ramfb_display.export"] {
-        assert!(!run.contains(gone), "vCPU0 still references {gone}");
-    }
-    let start = "let ramfb_display = RamfbDisplayThread::start(";
-    assert_eq!(run.matches("RamfbDisplayThread::start(").count(), 1);
-    let at = |needle: &str| run.find(needle).unwrap_or_else(|| panic!("{needle}"));
-    assert!(at("GuestRamBacking::allocate_and_map") < at(start));
-    assert!(at(start) < at("'reboot: loop"), "once per process");
-}

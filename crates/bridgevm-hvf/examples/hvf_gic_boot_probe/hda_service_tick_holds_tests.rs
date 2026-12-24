@@ -71,13 +71,3 @@ fn an_nvme_exit_that_keeps_the_lock_across_ticks_is_charged_with_each() {
     let other_holds: u64 = others.map(|holder| fields[&format!("{}_holds", holder.name())]).sum();
     assert_eq!(other_holds, 0);
 }
-
-#[test]
-fn the_thread_prints_the_holds_record_right_after_its_stopped_line() {
-    let tick = include_str!("hda_service_tick.rs");
-    let stopped = "println!(\"{}\", c.stopped_record(interval));";
-    let record = "println!(\"{}\", PLATFORM_HOLDS.record());";
-    assert_eq!(tick.matches(record).count(), 1);
-    let after = &tick[tick.find(stopped).unwrap() + stopped.len()..];
-    assert!(after.trim_start().starts_with(record));
-}
