@@ -334,8 +334,8 @@ jobs:
         run: bash scripts/run-xctest-shim-suites.sh
 
   macos-contracts:
-    # The macOS halves of three contract suites. Each needs macOS (Swift and
-    # xcrun, hdiutil and plutil, the Darwin rename path) but
+    # These contracts need macOS (Swift and xcrun, hdiutil and plutil,
+    # APFS cloning, the Darwin rename path) but
     # only minutes of it, and macOS runners are the CI bottleneck, so they
     # share one runner. Each suite is its own step and runs even when an
     # earlier one failed.
@@ -367,6 +367,10 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 15
         run: scripts/check-snapshot-evidence-contracts.sh
+      - name: Linux desktop launcher contracts (APFS, no VM)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 5
+        run: /usr/bin/python3 -B scripts/linux/test-run-desktop.py -v
       - name: native UI host contracts (no NSApplication or app launch)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 30
