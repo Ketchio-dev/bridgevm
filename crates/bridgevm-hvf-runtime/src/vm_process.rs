@@ -92,6 +92,12 @@ pub struct DeviceSurfaces {
     pub rollback_dir: Option<PathBuf>,
     /// A second 2D virtio-gpu, drawing to `display2.fb` in the evidence directory.
     pub second_display: bool,
+    /// A Linux guest: one virtio-gpu display from the firmware on, and the
+    /// probe's Linux keyboard and pointer input.
+    pub linux_guest: bool,
+    /// A Linux installer ISO, read-only: it starts only while the disk has
+    /// nothing to start, so the installed system boots with it still there.
+    pub installer_iso: Option<PathBuf>,
     /// Only a validated typed E2E launch may enable a fixed host stop request.
     pub host_diagnostic_stop: bool,
 }

@@ -39,11 +39,14 @@ struct HvfVMSettingsSheet: View {
             case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
             case .keyboard: "Command key Windows Mac shortcuts"
-            case .disk: "virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+            case .disk: "installer ISO virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
             case .snapshots: "create snapshot name restore revert delete"
-            case .allVMs: "keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
+            case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }
         }
+
+        /// A Linux VM has no guest agent, so what needs one is not offered.
+        func isShown(linux: Bool) -> Bool { !linux || ![.display, .sharing].contains(self) }
 
         static func matches(_ query: String, displayTerms: String = "") -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
@@ -104,7 +107,7 @@ struct HvfVMSettingsSheet: View {
             display += " use Mac pointer for Windows mouse cursor"
         }
         if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
-        return Destination.matches(query, displayTerms: display)
+        return Destination.matches(query, displayTerms: display).filter { $0.isShown(linux: session.isLinuxGuest) }
     }
 
     private func searchField(_ proxy: ScrollViewProxy) -> some View {
@@ -140,7 +143,7 @@ struct HvfVMSettingsSheet: View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ZStack(alignment: .leading) {
             HStack(spacing: 8) {
-                ForEach(Destination.shortcuts, id: \.target) { item in
+                ForEach(Destination.shortcuts.filter { $0.target.isShown(linux: session.isLinuxGuest) }, id: \.target) { item in
                     Button { jump(to: item.target, proxy) } label: {
                         Label(item.target.title, systemImage: item.icon)
                     }
@@ -175,36 +178,17 @@ struct HvfVMSettingsSheet: View {
                 .id(Destination.general)
             Section("Hardware") {
                 HvfResourceSetting(session: session, ramMiB: binding(\.ramMiB), cpus: binding(\.smpCpus))
-                microphoneToggle
+                if !session.isLinuxGuest { microphoneToggle }
             }
             .id(Destination.hardware)
             Section("Disk") {
                 HvfDiskSizeSetting(session: session, config: session.config)
-                HvfDataDiskSettings(session: session)
+                if session.isLinuxGuest { HvfInstallerISOSetting(session: session) } else { HvfDataDiskSettings(session: session) }
                 durableWritesToggle
                 rollbackToggle
             }
             .id(Destination.disk)
-            Section("Display") {
-                HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
-                if session.config.offersRetinaResolution && !session.config.virtioGpu3d { retinaToggle }
-                if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true { macPointerToggle }
-                HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
-                HvfGraphics3DSetting(session: session)
-            }
-            .id(Destination.display)
-            Section("Sharing") {
-                HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
-                    hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
-                if let message = draft.shareMessage { validationMessage(message) }
-                clipboardToggle
-                if session.persistsLibraryPreferences {
-                    printToggle
-                    linksToggle
-                    filesToggle
-                }
-            }
-            .id(Destination.sharing)
+            if !session.isLinuxGuest { displayAndSharing }
             Section("Network") {
                 networkToggle
                 if session.config.virtioNet {
@@ -226,6 +210,30 @@ struct HvfVMSettingsSheet: View {
                 .id(Destination.allVMs)
         }
         .formStyle(.grouped)
+        .environment(\.hvfLinuxGuest, session.isLinuxGuest)
+    }
+
+    @ViewBuilder private var displayAndSharing: some View {
+        Section("Display") {
+            HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
+            if session.config.offersRetinaResolution && !session.config.virtioGpu3d { retinaToggle }
+            if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true { macPointerToggle }
+            HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
+            HvfGraphics3DSetting(session: session)
+        }
+        .id(Destination.display)
+        Section("Sharing") {
+            HvfSharedFolderSettings(session: session, enabled: $draft.shareEnabled,
+                hostDir: $draft.host, guestDir: $draft.guest, commit: { draft.commitShare() })
+            if let message = draft.shareMessage { validationMessage(message) }
+            clipboardToggle
+            if session.persistsLibraryPreferences {
+                printToggle
+                linksToggle
+                filesToggle
+            }
+        }
+        .id(Destination.sharing)
     }
 
     private func jump(to destination: Destination, _ proxy: ScrollViewProxy) {
@@ -250,7 +258,7 @@ struct HvfVMSettingsSheet: View {
 
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."
     var runningNoticeText: String? {
-        if session.hasActiveRuntimeWork { return session.settingsWait(Self.runningNotice) }
+        if session.hasActiveRuntimeWork { return session.guestText(session.settingsWait(Self.runningNotice)) }
         return session.isSuspended ? HvfSuspend.resumeFirst : nil
     }
 

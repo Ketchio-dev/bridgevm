@@ -56,6 +56,12 @@ pub(crate) struct LaunchSpecArgs {
     /// A second Windows display, drawn to display2.fb beside display.fb.
     #[arg(long, requires_all = ["helper", "virtio_gpu"])]
     pub(crate) helper_second_display: bool,
+    /// A Linux guest: one virtio-gpu display and Linux keyboard input.
+    #[arg(long, requires_all = ["helper", "virtio_gpu"])]
+    pub(crate) helper_linux_guest: bool,
+    /// A Linux installer ISO, attached read-only and started after the disk.
+    #[arg(long, value_name = "PATH", requires = "helper_linux_guest")]
+    pub(crate) helper_installer_iso: Option<PathBuf>,
     /// The VM bundle's record of the last update, which allows one attempt per app session.
     #[arg(long, value_name = "PATH", requires = "helper_agent_update")]
     pub(crate) helper_agent_update_marker: Option<PathBuf>,

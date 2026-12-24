@@ -208,7 +208,8 @@ commands, so use a disposable VM and keep confirmations on.
 
 ## Develop the VMM
 
-For a disposable ARM64 Linux desktop on Apple silicon, see the experimental
+The app can also [install or import ARM64 Linux](docs/install.md#install-or-import-linux-experimental)
+as an experimental VM. For a disposable Linux desktop, see the
 [Linux launcher and Mac viewer](scripts/linux/README.md). This developer path
 uses a clone of an installed raw disk, discards changes, and runs outside the app.
 

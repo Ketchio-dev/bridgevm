@@ -9,8 +9,16 @@ const RAMFB_DISPLAY_EXPORT_MS: u64 = 33;
 pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     let mut env = Vec::new();
     let evidence = |name: &str| surfaces.evidence_dir.join(name).display().to_string();
-    env.push(("BRIDGEVM_RAMFB", "1".to_string()));
-    env.push(("BRIDGEVM_RAMFB_DUMP_DIR", evidence("ramfb")));
+    if surfaces.linux_guest {
+        // Linux keeps ramfb as a second monitor the window can't show, so the
+        // firmware uses the virtio-gpu too (as scripts/linux/run-desktop.py).
+        env.push(("BRIDGEVM_LINUX_KEYBOARD", "1".to_string()));
+        // The probe otherwise ends the run at Linux's first serial lines.
+        env.push(("BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX", "0".to_string()));
+    } else {
+        env.push(("BRIDGEVM_RAMFB", "1".to_string()));
+        env.push(("BRIDGEVM_RAMFB_DUMP_DIR", evidence("ramfb")));
+    }
     // No PPM feed: the app reads display.fb, and the PPM path costs a full
     // frame checksum and file rewrite per interval for a file nobody opens.
     env.push(("BRIDGEVM_DISPLAY_EXPORT_FB", evidence("display.fb")));
@@ -45,6 +53,14 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
             "BRIDGEVM_VIRTIO_CONSOLE_SHARE_MAX_KB",
             share.max_kb.to_string(),
         ));
+    }
+    // Checked at each start: the user may delete the ISO, or unplug its drive,
+    // once Linux is installed. The helper can't start without a named ISO.
+    if let Some(iso) = &surfaces.installer_iso {
+        if std::fs::File::open(iso).is_ok() {
+            env.push(("BRIDGEVM_INSTALLER_ISO", iso.display().to_string()));
+            env.push(("BRIDGEVM_DISK_BOOTS_FIRST", "1".to_string()));
+        }
     }
     if let Some(tools) = &surfaces.guest_tools {
         env.push(("BRIDGEVM_GUEST_TOOLS", tools.display().to_string()));

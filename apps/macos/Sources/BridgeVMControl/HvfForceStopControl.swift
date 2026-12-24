@@ -21,7 +21,7 @@ struct HvfForceStopControl<Content: View>: View {
         VStack(alignment: .leading, spacing: spacing) {
             content
             if let wait = session.stopWait {
-                Text(wait.message).font(.caption).foregroundStyle(.secondary)
+                Text(wait.message(linux: session.isLinuxGuest)).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(identifier + ".stop-wait")
             }
@@ -43,16 +43,16 @@ struct HvfForceStopControl<Content: View>: View {
             if state != .stopping { resultMessage = nil }
         }
         .onChange(of: session.ownedProcessIdentity) { _, _ in resultMessage = nil }
-        .confirmationDialog("Force Windows to shut down now?", isPresented: $confirming,
+        .confirmationDialog(session.guestText("Force Windows to shut down now?"), isPresented: $confirming,
                             titleVisibility: .visible, presenting: capturedTarget) { target in
             Button("Force Stop", role: .destructive) {
-                resultMessage = session.requestForceStop(target).message
+                resultMessage = session.guestText(session.requestForceStop(target).message)
                 capturedTarget = nil
             }
             .accessibilityIdentifier(identifier + ".confirm-force-stop")
             Button("Cancel", role: .cancel) { capturedTarget = nil }
         } message: { _ in
-            Text("The VM will stop even if Windows is still closing apps. You may lose unsaved work.")
+            Text(session.guestText("The VM will stop even if Windows is still closing apps. You may lose unsaved work."))
         }
     }
 }
@@ -85,7 +85,7 @@ extension HvfEngineSession {
     /// The supervision failure of a run that is still going, with no stop under way yet.
     var displayRunFailureText: String? {
         guard hasActiveRuntimeWork, stopWait == nil else { return nil }
-        return runtimeSupervisionFailureText
+        return runtimeSupervisionFailureText.map(guestText)
     }
 }
 
@@ -100,7 +100,7 @@ struct HvfStopWaitStrip: View {
         Group {
             if let wait = session.stopWait, !dismissed {
                 HvfNoticeStrip(identifier: "bridgevm.display.stop", title: "shutdown notice",
-                               announcement: wait.message, dismiss: { dismissed = true }) {
+                               announcement: wait.message(linux: session.isLinuxGuest), dismiss: { dismissed = true }) {
                     HvfForceStopControl(session: session, identifier: "bridgevm.display", spacing: 6) { EmptyView() }
                 }
             }

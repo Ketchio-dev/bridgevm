@@ -22,6 +22,7 @@ struct HvfLiveDisplaySurface: View {
                 HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, session.appWindows == nil)
             }
             .overlay(alignment: .bottom) { HvfFileDropNoticeView(drops: session.fileDrops) }
+            .environment(\.hvfLinuxGuest, session.isLinuxGuest)
             .sheet(isPresented: $window.showsSettings) { HvfVMSettingsSheet(session: session) }
             .sheet(isPresented: $window.showsWindowInventory) { HvfWindowInventoryPanel(session: session) }
             .sheet(isPresented: $window.showsAllApps) {

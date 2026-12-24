@@ -160,7 +160,7 @@ struct HvfPortForwardNoticeView: View {
 
     var body: some View {
         if let text = notice.text {
-            Label(text, systemImage: "network.slash").font(.caption).foregroundStyle(.secondary)
+            Label { HvfGuestText(text) } icon: { Image(systemName: "network.slash") }.font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("bridgevm.runtime.port-forward.notice")
         }
     }
@@ -190,8 +190,8 @@ struct HvfPortForwardSetting: View {
                     .focused($focused)
                     .onSubmit(commitDraft)
             }
-            Text(isDisabled && session.hasActiveRuntimeWork
-                 ? "Shut down Windows to change port forwards, or install Guest Tools to change them while Windows runs."
+            HvfGuestText(isDisabled && session.hasActiveRuntimeWork
+                 ? session.isLinuxGuest ? "Shut down Linux to change port forwards." : "Shut down Windows to change port forwards, or install Guest Tools to change them while Windows runs."
                  : "Enter Mac port:Windows port pairs, separated by commas. Example: 8080:80.")
                 .font(.caption).foregroundColor(.secondary)
         }
