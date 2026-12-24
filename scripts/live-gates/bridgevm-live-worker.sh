@@ -11,7 +11,6 @@ WORK_ROOT="${BRIDGEVM_LIVE_WORK:-$HOME/BridgeVM/live-work}"
 CLI="$REPO/scripts/live-gates/bridgevm-live"
 RECOVER="$REPO/scripts/live-gates/recover-stale-jobs.sh"
 source "$REPO/scripts/live-gates/live-process-cleanup.sh"
-source "$REPO/scripts/live-gates/app-ui-host-worker-cleanup.sh"
 source "$REPO/scripts/live-gates/t17-worker-cleanup-fence.sh"
 
 # Refuse low space rather than delete canonical Windows media.
@@ -114,7 +113,10 @@ run_job() {
     ) >>"$dir/run.log" 2>&1 &
     local tier_pid=$!
 
-    if bridgevm_wait_for_app_ui_host_group "$tier_pid" "$dir/cancel.requested" "$job_id" "$tier" "$dir" "$worktree" "$commit"; then
+    # A canceled T17/T19 tier ends its product processes, forgets the lane key and removes its
+    # tree before it exits; a KILL after the default 5 s would leave that half done and fence.
+    local grace=50; [[ "$tier" != t17-windows-hvf-product-e2e && "$tier" != t19-windows-hvf-import-product-e2e ]] || grace=1200
+    if bridgevm_wait_for_tier_group "$tier_pid" "$dir/cancel.requested" "$job_id" "$grace"; then
         status="$BRIDGEVM_TIER_STATUS"
     else
         printf 'cleanup for tier process group %s was not confirmed\n' "$tier_pid" > "$QUEUE_ROOT/worker-cleanup-required"

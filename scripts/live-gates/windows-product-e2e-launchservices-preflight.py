@@ -160,10 +160,6 @@ def self_test() -> None:
         except PreflightError:
             continue
         raise AssertionError("invalid diagnostic report was accepted")
-    queue = (HERE / "bridgevm-live").read_text(encoding="utf-8")
-    dispatch = queue.index('app-ui-manifest-dispatch.sh" validate')
-    ledger = queue.index('local ledger_entry="$JOB_LEDGER/$id"')
-    assert dispatch < ledger
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path)

@@ -69,7 +69,7 @@ case "$TIER" in
         exec python3 "$REPO/scripts/live-gates/run-snapshot-restore-tier.py" \
             "$OUT" "$JOB_ID" "$INPUT_MANIFEST" "$SEALED_BINARY"
         ;;
-    t17-windows-hvf-product-e2e|t18-audio-teardown|t19-windows-hvf-import-product-e2e|d5-guest-input|d6-app-ui|d6-app-ui-host-v1|d6-app-ui-host-v2|d6-app-ui-install-cancel-v1)
+    t17-windows-hvf-product-e2e|t18-audio-teardown|t19-windows-hvf-import-product-e2e|d5-guest-input)
         "$REPO/scripts/live-gates/run-special-tier.sh" \
           "$TIER" "$OUT" "$JOB_ID" "$INPUT_MANIFEST" "$SEALED_BINARY" ;;
     *)

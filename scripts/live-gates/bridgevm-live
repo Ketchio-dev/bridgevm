@@ -57,7 +57,7 @@ cmd_submit() {
     # `--help` mistaken for a tier) must not sit in the queue looking like work.
     case "$tier" in
         t0-check) echo "deterministic checks belong on GitHub-hosted Actions, not the physical-Mac live queue" >&2; exit 2 ;;
-        t1-snapshot|t1-restore-boot|t17-windows-hvf-product-e2e|t18-audio-teardown|t19-windows-hvf-import-product-e2e|d5-guest-input|d6-app-ui|d6-app-ui-host-v1|d6-app-ui-host-v2|d6-app-ui-install-cancel-v1) ;;
+        t1-snapshot|t1-restore-boot|t17-windows-hvf-product-e2e|t18-audio-teardown|t19-windows-hvf-import-product-e2e|d5-guest-input) ;;
         *) echo "unknown tier $tier" >&2; usage >&2; exit 2 ;;
     esac
 
@@ -70,7 +70,7 @@ cmd_submit() {
             *) echo "unknown submit option $1" >&2; exit 2 ;;
         esac
     done
-    if [ "$tier" = t1-restore-boot ] || [ "$tier" = t17-windows-hvf-product-e2e ] || [ "$tier" = t18-audio-teardown ] || [ "$tier" = t19-windows-hvf-import-product-e2e ] || [ "$tier" = d5-guest-input ] || [ "$tier" = d6-app-ui ] || [ "$tier" = d6-app-ui-host-v1 ] || [ "$tier" = d6-app-ui-host-v2 ] || [ "$tier" = d6-app-ui-install-cancel-v1 ]; then
+    if [ "$tier" = t1-restore-boot ] || [ "$tier" = t17-windows-hvf-product-e2e ] || [ "$tier" = t18-audio-teardown ] || [ "$tier" = t19-windows-hvf-import-product-e2e ] || [ "$tier" = d5-guest-input ]; then
         [ -f "$input_manifest" ] || {
             echo "$tier needs --input-manifest PATH" >&2
             exit 2
@@ -89,7 +89,10 @@ cmd_submit() {
         echo "--sha must name an existing exact commit" >&2; exit 2
     fi
 
-    bash "$(dirname "$0")/app-ui-manifest-dispatch.sh" validate "$tier" "$input_manifest" "$sha"
+    case "$tier" in
+        t17-windows-hvf-product-e2e) python3 "$(dirname "$0")/windows-product-e2e-launchservices-preflight.py" --manifest "$input_manifest"; python3 "$(dirname "$0")/host_console_session.py" --require-unlocked ;;
+        t19-windows-hvf-import-product-e2e) python3 "$(dirname "$0")/host_console_session.py" --require-unlocked ;;
+    esac
 
     ensure_dirs
     local id
@@ -126,7 +129,6 @@ cmd_submit() {
             fi
         fi
     fi
-    bash "$(dirname "$0")/app-ui-manifest-dispatch.sh" seal "$tier" "$staging/input-manifest.tsv" "$sha" "$staging"
     {
         printf 'job_id=%s\n' "$id"
         printf 'tier=%s\n' "$tier"
