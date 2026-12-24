@@ -84,10 +84,15 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         private = str(self.fixture.library / "private.log")
         process = dict(token="private-token", processID=4242)
         active = dict(ownership="owned", connectionState="connected", ownedProcess=process,
-                      audioOutputStartup="started", logPath=private, futureField={"log": private})
+                      audioOutputStartup="started", audioOutputReplacementFailed=True,
+                      logPath=private, futureField={"log": private})
         modes = ("not-requested", "requested", "started", "failed")
         sessions = [dict(active, audioOutputStartup=mode) for mode in modes]
         sessions.append(dict(active, connectionState="booting", audioOutputStartup="requested"))
+        sessions.extend(dict(active, audioOutputReplacementFailed=value) for value in
+                        (False, None, 1, "true", private, [True], {"log": private}))
+        sessions.append({key: value for key, value in active.items() if key != "audioOutputReplacementFailed"})
+        started_end = len(sessions)
         sessions.extend(dict(active, audioOutputStartup=value) for value in
                         (None, True, 1, "Started", "started\n", private, ["started"], {"log": private}))
         sessions.extend(dict(active, **change) for change in (
@@ -104,8 +109,13 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         rows = data["sessions"]
         self.assertEqual(len(rows), len(sessions))
         self.assertEqual([row.get("audioOutputStartup") for row in rows[:5]], [*modes, "requested"])
-        for row in rows[5:]:
+        for row in rows[5:started_end]:
+            self.assertEqual(row["audioOutputStartup"], "started")
+        for row in rows[started_end:]:
             self.assertNotIn("audioOutputStartup", row)
+        self.assertIs(rows[2].get("audioOutputReplacementFailed"), True)
+        for row in rows[:2] + rows[3:]:
+            self.assertNotIn("audioOutputReplacementFailed", row)
         self.assertNotIn("private", json.dumps(data))
         self.assertEqual(self.fixture.commands, [])
 
