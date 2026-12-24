@@ -139,6 +139,10 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
                 self.malformed = json.dumps(dict(expected, **extra)).encode() + b"\n"
                 failed = await self.call(client, size, error=True)
                 self.assertEqual(set(failed), {"ok", "error"})
+            # An older launcher refuses the unknown command. Say so, not just "invalid-request".
+            old = dict(ok=False, error="invalid-request", sessionId=self.console.session)
+            self.malformed = json.dumps(old).encode() + b"\n"
+            self.assertIn("version", (await self.call(client, size, error=True))["error"])
             self.malformed = None
         self.assertEqual(self.control.read_bytes(), b"")
         self.console.allow_click = True

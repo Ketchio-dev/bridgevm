@@ -273,6 +273,8 @@ def response(name, sent, reply):
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
                          "already-requested", "stale-session", "stale-frame", "control-unavailable", "unconfirmed"):
             raise ValueError
+        if name == FRAME_SIZE and error == "invalid-request":
+            raise ValueError  # This fixed request is only invalid to a launcher without it.
         if name in (KEY, TEXT, *CLICKS, RESIZE, SCROLL):
             return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
