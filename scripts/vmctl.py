@@ -294,6 +294,10 @@ class Guest:
         continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT ", "CARET "))
         controls = command.startswith("PING BVCONTROLS1 ")
         legacy_pong = b"BVAGENT " + command.encode() + b" -> PONG" if controls else None
+        if query == "resize":
+            # The VMM does not ask Windows for a mode it cannot advertise.
+            line = f"live input rejected: kind=resize {self.options.value} (no-gpu/out-of-range)"
+            refusal = re.compile(rb"^" + re.escape(line.encode()) + rb"\r?\n", re.M)
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
@@ -302,6 +306,10 @@ class Guest:
             result += chunk
             if chunk and (pixel_input or continuation or controls or command.startswith("STARTAPP ")):
                 check_guest_restart(result)
+            if chunk and query == "resize" and refusal.search(result):
+                self.check(after_reply=True)
+                raise ControlError("BridgeVM rejected this display size. Check the guest display driver and size, "
+                                   "or save a startup resolution while Windows is shut down.")
             if chunk and controls and legacy_pong in result.splitlines():
                 raise ControlError("Update BridgeVM and Guest Tools to list buttons.")
             match = start.search(result)
