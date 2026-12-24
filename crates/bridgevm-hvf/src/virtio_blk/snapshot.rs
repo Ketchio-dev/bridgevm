@@ -1,4 +1,4 @@
-//! Checkpoint save and restore for the MMIO core and the PCI wrapper.
+//! Checkpoint save and restore for the block core and the PCI wrapper.
 
 use super::*;
 
@@ -63,7 +63,7 @@ impl VirtioPciBlock {
     }
 }
 
-impl VirtioMmioBlock {
+impl VirtioBlock {
     pub fn snapshot_state(&self) -> Vec<u8> {
         let mut out = crate::checkpoint::StateWriter::new();
         out.write_u32(1);

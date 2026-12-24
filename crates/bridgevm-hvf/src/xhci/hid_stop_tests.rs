@@ -75,7 +75,8 @@ fn setup(ep: u32) -> (XhciController, TestRam, u64, u64, u64) {
 }
 fn queue(x: &mut XhciController, ep: u32) {
     if ep == 3 {
-        assert!(x.queue_boot_keyboard_space());
+        x.queue_setup_input_actions(&[SetupInputAction::Space])
+            .unwrap();
     } else {
         x.queue_pointer_input_actions(&[PointerInputAction::Move(
             PointerPosition::new(12000, 20000).unwrap(),

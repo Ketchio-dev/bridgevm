@@ -59,7 +59,7 @@ run() { # STOP-LINE PROBE-STATUS WANTED-STATUS [options]
   [[ "$got" == "$want" ]] || fail "exit $got, want $want: $(cat "$STORE/evidence/run.log")"
 }
 off='stop: PSCI 0x84000008 (system off)'
-BRIDGEVM_NVME_DISK2=/tmp/other.raw BRIDGEVM_NVME_DISK2_WRITABLE=1 BRIDGEVM_DATA_DISKS=/tmp/data.raw \
+BRIDGEVM_NVME_DISK2=/tmp/other.raw BRIDGEVM_DATA_DISKS=/tmp/data.raw \
   run "$off" 0 0 --agent-service-control "$STORE/ctl"
 seen="$(cat "$STORE/evidence/run.log")"
 expect "$seen" NVME_DISK2 unset

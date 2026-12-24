@@ -31,4 +31,3 @@ pub use machine_assembly::*;
 pub use mmio_types::*;
 pub(crate) use net_backend::*;
 pub use platform_config::*;
-pub use storage_devices::*;

@@ -1,7 +1,6 @@
-//! PCI ISR read-to-clear; core virtio-MMIO continues to require explicit ACK.
+//! PCI ISR read-to-clear.
 #[path = "virtio_blk_isr/support.rs"]
 mod support;
-use bridgevm_hvf::platform_virt::MmioOutcome;
 use support::*;
 
 #[test]
@@ -96,48 +95,4 @@ fn bar_common_interrupt_status_alias_still_requires_ack() {
     f.write(BAR + 0x64, 4, 1);
     assert_eq!(f.platform.take_pending_spi_levels(), [(IRQ, false)]);
     assert_eq!(f.read(BAR + 0x60, 4), 0);
-}
-
-#[test]
-fn native_mmio_interrupt_status_still_requires_explicit_ack() {
-    use bridgevm_hvf::{fwcfg::GuestMemoryMut, virtio_blk::VirtioMmioBlock};
-    let media = Media::new();
-    let mut dev = VirtioMmioBlock::open_read_only(media.path()).unwrap();
-    let mut mem = memory();
-    for (off, value) in [
-        (0x70, 0),
-        (0x70, 3),
-        (0x28, 4096),
-        (0x30, 0),
-        (0x38, 128),
-        (0x3c, 4096),
-        (0x40, DESC >> 12),
-        (0x70, 7),
-    ] {
-        assert_eq!(
-            dev.access(off, true, 4, value, &mut mem),
-            MmioOutcome::WriteAck
-        );
-    }
-    assert!(mem.write_bytes(AVAIL + 2, &1u16.to_le_bytes()));
-    dev.access(0x50, true, 4, 0, &mut mem);
-    assert_eq!(dev.stats().read_count, 1);
-    assert_eq!(mem.read_bytes(USED + 2, 2).unwrap(), [1, 0]);
-    for _ in 0..2 {
-        assert_eq!(
-            dev.access(0x60, false, 4, 0, &mut mem),
-            MmioOutcome::ReadValue(1)
-        );
-        assert!(dev.interrupt_line_level());
-    }
-    for value in [0, 2] {
-        dev.access(0x64, true, 4, value, &mut mem);
-        assert!(dev.interrupt_line_level());
-    }
-    dev.access(0x64, true, 4, 1, &mut mem);
-    assert!(!dev.interrupt_line_level());
-    assert_eq!(
-        dev.access(0x60, false, 4, 0, &mut mem),
-        MmioOutcome::ReadValue(0)
-    );
 }

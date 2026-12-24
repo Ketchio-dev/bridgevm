@@ -38,11 +38,10 @@ impl VirtPlatform {
         out.write_blob(&self.xhci.snapshot_state());
         out.write_blob(&self.ramfb.snapshot_state());
         out.write_blob(&self.acpi_ged.snapshot_state());
-        // One presence flag and blob per optional device.
+        // One presence flag and blob per optional device. The first was once an
+        // installer disc on virtio-mmio.
+        out.write_bool(false);
         for device in [
-            self.virtio_iso
-                .as_ref()
-                .map(|device| device.snapshot_state()),
             self.pci_boot_media
                 .as_ref()
                 .map(|device| device.snapshot_state()),
@@ -84,10 +83,10 @@ impl VirtPlatform {
             out.write_u16(0);
         }
 
-        out.write_bool(self.nvme_ecam_touched);
-        out.write_bool(self.nvme_mmio_reached);
-        out.write_bool(self.nvme_cc_enabled);
-        out.write_bool(self.nvme_admin_doorbell_rung);
+        // Once four flags of a report on the NVMe bring-up.
+        for _ in 0..4 {
+            out.write_bool(false);
+        }
         out.into_inner()
     }
 
@@ -114,6 +113,7 @@ impl VirtPlatform {
                 .add_writable_file(RAMFB_FW_CFG_FILE, config.to_be_bytes().to_vec());
         }
         self.acpi_ged.restore_state(&input.read_blob());
+        assert!(!input.read_bool(), "a disc on virtio-mmio on restore");
         macro_rules! restore_optional {
             ($($device:ident),*) => {$(
                 assert_eq!(
@@ -127,7 +127,6 @@ impl VirtPlatform {
             )*};
         }
         restore_optional!(
-            virtio_iso,
             pci_boot_media,
             virtio_net,
             virtio_gpu,
@@ -164,10 +163,9 @@ impl VirtPlatform {
             self.pending_spi_levels.push((intid, level));
         }
 
-        self.nvme_ecam_touched = input.read_bool();
-        self.nvme_mmio_reached = input.read_bool();
-        self.nvme_cc_enabled = input.read_bool();
-        self.nvme_admin_doorbell_rung = input.read_bool();
+        for _ in 0..4 {
+            input.read_bool();
+        }
 
         self.nvme_completion_scratch.clear();
         self.host_now = None;

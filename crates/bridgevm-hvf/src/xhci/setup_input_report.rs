@@ -209,12 +209,6 @@ impl BootKeyboardReportQueue {
 }
 
 impl XhciController {
-    #[cfg(test)]
-    pub(super) fn queue_boot_keyboard_space(&mut self) -> bool {
-        self.queue_setup_input_actions(&[SetupInputAction::Space])
-            .is_ok()
-    }
-
     pub fn queue_setup_input_actions(
         &mut self,
         actions: &[SetupInputAction],

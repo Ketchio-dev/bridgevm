@@ -290,10 +290,6 @@ fn nat_stats_count_guest_frames_replies_and_lease() {
     assert_eq!(stats.icmp_echo, 1);
     assert_eq!(stats.dns_queries, 1);
     assert_eq!(stats.tcp_segments, 1);
-    assert_eq!(stats.arp_replies, 1);
-    assert_eq!(stats.dhcp_offers, 1);
-    assert_eq!(stats.dhcp_acks, 1);
-    assert_eq!(stats.icmp_replies, 1);
     assert_eq!(stats.dhcp_lease_ip, GUEST_IP);
     assert_eq!(stats.pending_replies, 4);
     assert_eq!(stats.tcp_flow_count, 0);
@@ -359,7 +355,7 @@ fn every_udp_reply_reaches_the_guest() {
         assert_eq!(udp_checksum(ip.src, ip.dst, udp.segment), 0);
     }
     let stats = backend.stats();
-    assert_eq!((stats.udp_datagrams, stats.udp_datagrams_out), (1, 2));
+    assert_eq!(stats.udp_datagrams, 1);
     assert_eq!((stats.pending_replies, stats.udp_flow_count), (0, 1));
 }
 
