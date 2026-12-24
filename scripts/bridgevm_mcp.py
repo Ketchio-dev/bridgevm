@@ -392,21 +392,17 @@ async def screenshot(options, args, frames, changes):
     waiting = "changedSince" in args
     if len(args) > 2:
         return failure("Use only one of crop, window and changedSince.")
+    operands = []
     if waiting:
         change, reference = changes.get(vm, (None, None))
         if args["changedSince"] != change:
-            return failure("changedSince needs the frameId of the latest full or cropped screenshot. Take a new screenshot.")
+            return failure("changedSince needs the frameId of the latest screenshot. Take a new screenshot.")
         operands = ["--after-change", reference]
+        frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
     elif "window" in args:
         operands = ["--window", args["window"]]
-    else:
-        operands = ["--with-change-ref"]
-        if "crop" in args:
-            operands += ["--crop", "{x},{y},{width},{height}".format(**args["crop"])]
-    if waiting:
-        frames.pop(vm, None)  # The first difference can be halfway through a change: never click on it.
-    else:
-        operands.append("--with-run-ref")
+    elif "crop" in args:
+        operands = ["--crop", "{x},{y},{width},{height}".format(**args["crop"])]
     with tempfile.TemporaryDirectory() as temp:
         image = Path(temp) / "frame.png"
         data = await vmctl(options, "screenshot", args, image, *operands)
@@ -417,11 +413,8 @@ async def screenshot(options, args, frames, changes):
         png = image.read_bytes()
     meta = data["metadata"]
     frame = uuid.uuid4().hex
-    # Retain only geometry and the private run correlation, never the image.
-    changes.pop(vm, None)
-    if "changeRef" in meta:
-        changes[vm] = frame, meta["changeRef"]
-    if "runRef" in meta:
+    changes[vm] = frame, meta["ref"]
+    if not waiting:
         frames[vm] = dict(meta, frameId=frame)
     return result(dict(ok=True, frameId=frame, **select(meta, "width height cropX cropY")), png)
 
@@ -433,6 +426,7 @@ async def pointer(options, args, frames):
         return failure("This frameId can't be used for the pointer (any more). Take a new screenshot, without changedSince, and use its frameId.")
     if {"toX", "toY", "ticks"} & args.keys() != {"drag": {"toX", "toY"}, "scroll": {"ticks"}}.get(action, set()):
         return failure("Only drag takes toX and toY, and needs both. Only scroll takes ticks, and needs it. Nothing was sent.")
+    # Checked here too, so that a slip doesn't cost the frame.
     points = [(args["x"], args["y"])] + ([(args["toX"], args["toY"])] if action == "drag" else [])
     if any(x >= frame["width"] or y >= frame["height"] for x, y in points):
         return failure(f"Outside the image, which is {frame['width']}x{frame['height']}. Nothing was sent.")
@@ -440,19 +434,10 @@ async def pointer(options, args, frames):
         return failure("Choose two different points, or ticks other than 0. Nothing was sent.")
     # Invalidate before dispatch: an interrupted or unconfirmed click may still take effect.
     del frames[vm]
-    left, top = frame.get("cropX", 0), frame.get("cropY", 0)
-    width, height = frame.get("sourceWidth", frame["width"]), frame.get("sourceHeight", frame["height"])
-    if action == "scroll":  # vmctl takes 0..32767 across the display here.
-        x, y = points[0]
-        place = f"{args['ticks']}@{(2 * (x + left) + 1) * 16384 // width}x{(2 * (y + top) + 1) * 16384 // height}"
-        operands = []
-    else:
-        place = ",".join(f"{x + left}x{y + top}" for x, y in points)
-        operands = ["--pixels", f"{width}x{height}"]
-        if "window" in frame:
-            operands += ["--expect-window", "{hwnd}:{pid}".format(**frame["window"])
-                         + f":{left},{top},{frame['width']},{frame['height']}"]
-    data = await vmctl(options, "pointer", args, f"{action}:{place}", "--expect-run", frame["runRef"], *operands)
+    place = ",".join(f"{x}x{y}" for x, y in points)
+    if action == "scroll":
+        place = f"{args['ticks']}@{place}"
+    data = await vmctl(options, "pointer", args, f"{action}:{place}", "--on", frame["ref"])
     if data["ok"] and action not in ("drag", "scroll"):  # Those move what the image showed.
         frames[vm] = frame
     return result(data)
@@ -484,11 +469,12 @@ async def invoke(options, name, args, frames, changes):
             case "windows":
                 if {"waitForTitle", "waitForClosed"} <= args.keys():
                     return failure("Use only one of waitForTitle and waitForClosed.")
-                operands = ["--state"] + [f"{flag}={args[key]}" for key, flag in (
-                    ("window", "--window"), ("waitForTitle", "--wait-title"), ("waitForClosed", "--wait-closed")) if key in args]
+                operands = [args["window"]] if "window" in args else []
+                operands += [f"{flag}={args[key]}" for key, flag in (
+                    ("waitForTitle", "--wait-title"), ("waitForClosed", "--wait-closed")) if key in args]
             case "press_control" | "set_field":
                 frames.pop(vm, None)  # It may change what the image showed.
-                operands = ["--state"] if args.get("returnState", True) else []
+                operands = [] if args.get("returnState", True) else ["--no-state"]
                 operands += ["--id=" + args["id"]] if "id" in args else []
                 if name == "set_field":
                     operands.append("--stdin")

@@ -553,7 +553,7 @@ print(Path(__file__).with_name("reply").read_text())
             self.assertEqual(base64.b64decode(payload), b"click:2x1/24576x16384")
             (self.fixture.library / self.vm / "state").write_text(json.dumps({"token": "new-run"}))
             refused = await self.call(client, "pointer", error=True, **click)
-            self.assertIn("run changed", refused["error"])
+            self.assertIn("started again", refused["error"])
             log_path = self.fixture.library / self.vm / "logs/hvf/run.log"
             with log_path.open("a") as log:
                 log.write("BVAGENT re-")
