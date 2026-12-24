@@ -27,9 +27,14 @@ extension LibraryModel {
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
         let unchanged: Bool
         let apply: (HvfEngineSession, HvfEngineSession.RegistrationPublish) -> Bool
-        switch (request.schema, request.cpuCount, request.memoryMiB, request.networkEnabled,
-                request.durableDiskWritesEnabled, request.startWithBridgeVM, request.guestResolution) {
-        case let (.resources, cpus?, memory?, nil, nil, nil, nil):
+        // Require exactly one payload, then check it matches the explicit operation.
+        let present = [request.cpuCount != nil || request.memoryMiB != nil, request.networkEnabled != nil,
+                       request.durableDiskWritesEnabled != nil, request.startWithBridgeVM != nil,
+                       request.guestResolution != nil, request.commandKeyMode != nil]
+        guard present.filter({ $0 }).count == 1 else { throw NativeRuntimeError.invalidMessage }
+        switch request.schema {
+        case .resources:
+            guard let cpus = request.cpuCount, let memory = request.memoryMiB else { throw NativeRuntimeError.invalidMessage }
             guard NativeRuntimeSettingsRequest.supported(cpuCount: cpus, memoryMiB: memory, keeping: saved)
             else { return .hostResourceLimit }
             unchanged = saved.hvfCPUs == cpus && saved.hvfRAMMiB == memory
@@ -37,20 +42,23 @@ extension LibraryModel {
                 let result = session.applyResources(memMiB: memory, cpus: cpus, publish: publish)
                 return result.message == nil && result.memMiB == memory && result.cpus == cpus
             }
-        case let (.network, nil, nil, enabled?, nil, nil, nil):
+        case .network:
+            guard let enabled = request.networkEnabled else { throw NativeRuntimeError.invalidMessage }
             unchanged = (saved.networkEnabled ?? true) == enabled
             apply = { session, publish in
                 let result = session.applyNetworkToggle(enabled, publish: publish)
                 return result.message == nil && result.isOn == enabled && session.config.virtioNet == enabled
             }
-        case let (.durableDiskWrites, nil, nil, nil, enabled?, nil, nil):
+        case .durableDiskWrites:
+            guard let enabled = request.durableDiskWritesEnabled else { throw NativeRuntimeError.invalidMessage }
             unchanged = (saved.durableDiskWritesEnabled ?? false) == enabled
             apply = { session, publish in
                 let result = session.applyDurableDiskWritesToggle(enabled, publish: publish)
                 return result.message == nil && result.isOn == enabled && session.config.durableDiskWrites == enabled
             }
-        case let (.resolution, nil, nil, nil, nil, nil, mode?):
-            guard NativeRuntimeSettingsRequest.resolutionChoices.contains(mode) else { throw NativeRuntimeError.invalidMessage }
+        case .resolution:
+            guard let mode = request.guestResolution, NativeRuntimeSettingsRequest.resolutionChoices.contains(mode)
+            else { throw NativeRuntimeError.invalidMessage }
             guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
             let value = mode == "auto" ? nil : mode
             // Compare the raw override: an unrecognized saved value is omitted by settings,
@@ -60,7 +68,8 @@ extension LibraryModel {
                 let result = session.applyGuestResolution(value, publish: publish)
                 return result.message == nil && result.value == value && session.config.guestResolution == value
             }
-        case let (.autoStart, nil, nil, nil, nil, enabled?, nil):
+        case .autoStart:
+            guard let enabled = request.startWithBridgeVM else { throw NativeRuntimeError.invalidMessage }
             // The model is published before this launch's automatic starts run. Don't let
             // a CLI save join that pass, even while another VM waits for a prompt.
             guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
@@ -69,7 +78,19 @@ extension LibraryModel {
                 let message = session.setStartWithBridgeVM(enabled, publish: publish)
                 return message == nil && session.startsWithBridgeVM == enabled
             }
-        default: throw NativeRuntimeError.invalidMessage
+        case .commandKey:
+            guard let raw = request.commandKeyMode, let mode = HvfCommandKeyMode(rawValue: raw)
+            else { throw NativeRuntimeError.invalidMessage }
+            guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
+            // Settings removes the override for Mac shortcuts. Compare the raw value so an
+            // explicit request repairs unrecognized values even though they map to Mac too.
+            let value = mode == .mac ? nil : mode.rawValue
+            unchanged = saved.commandKeyMode == value
+            apply = { session, publish in
+                let result = session.applyCommandKeyMode(mode, publish: publish)
+                return result.message == nil && result.mode == mode && session.config.commandKeyMode == mode
+                    && session.config.libraryContext?.config.commandKeyMode == value
+            }
         }
         guard libraryActionRefusal(for: saved) == nil,
               !HvfWindowsInstallTransactionResidue.isPresent(saved, rootURL: rootURL),
@@ -79,6 +100,9 @@ extension LibraryModel {
         // A failed save at stop can still be pending. Don't report a false no-op or
         // discard that choice in Settings' saveNow before publication is confirmed.
         if request.schema == .autoStart, HvfHostSettingLiveSave.preview(saved).startWithBridgeVM != saved.startWithBridgeVM {
+            return .pendingSetting
+        }
+        if request.schema == .commandKey, HvfHostSettingLiveSave.pending[saved.slug] != nil {
             return .pendingSetting
         }
         let media = HvfMediaLeaseSession.finalMediaPaths(saved)

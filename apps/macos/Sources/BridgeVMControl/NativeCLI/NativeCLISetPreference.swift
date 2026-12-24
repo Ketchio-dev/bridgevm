@@ -7,7 +7,7 @@ struct NativeCLISetPreference: Encodable {
     /// Requested values; only complete confirms them. Omitted changed means the reply was inconclusive.
     let cpuCount, memoryMiB: Int?
     let networkEnabled, durableDiskWritesEnabled, startWithBridgeVM: Bool?
-    let guestResolution: String?
+    let guestResolution, commandKeyMode: String?
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
@@ -36,10 +36,14 @@ struct NativeCLISetPreference: Encodable {
         run(rootURL: rootURL, id: id, operation: .resolution, guestResolution: guestResolution)
     }
 
+    static func run(rootURL: URL, id: String, commandKeyMode: String) -> Self {
+        run(rootURL: rootURL, id: id, operation: .commandKey, commandKeyMode: commandKeyMode)
+    }
+
     private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
                             cpuCount: Int? = nil, memoryMiB: Int? = nil, networkEnabled: Bool? = nil,
                             durableDiskWritesEnabled: Bool? = nil, startWithBridgeVM: Bool? = nil,
-                            guestResolution: String? = nil) -> Self {
+                            guestResolution: String? = nil, commandKeyMode: String? = nil) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
             let showChoices = operation == .resources && reason == "hostResourceLimit"
             let schema = switch operation {
@@ -48,12 +52,13 @@ struct NativeCLISetPreference: Encodable {
             case .durableDiskWrites: "bridgevm.app-set-durable-disk-writes.v1"
             case .autoStart: "bridgevm.app-set-auto-start.v1"
             case .resolution: "bridgevm.app-set-resolution.v1"
+            case .commandKey: "bridgevm.app-set-command-key.v1"
             }
             return Self(schema: schema,
                         vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
                         networkEnabled: networkEnabled, durableDiskWritesEnabled: durableDiskWritesEnabled,
                         startWithBridgeVM: startWithBridgeVM, guestResolution: guestResolution,
-                        complete: reason == nil, changed: changed, unavailableReason: reason,
+                        commandKeyMode: commandKeyMode, complete: reason == nil, changed: changed, unavailableReason: reason,
                         maximumCPUCount: showChoices ? NativeRuntimeSettingsRequest.cpuLimit : nil,
                         memoryChoicesMiB: showChoices ? CreateVMMemoryOptions.current.choicesMiB : nil)
         }
@@ -69,7 +74,7 @@ struct NativeCLISetPreference: Encodable {
                 library: library.identity, appInstanceID: status.appInstanceID, vmID: id, savedDigest: digest,
                 cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled,
                 durableDiskWritesEnabled: durableDiskWritesEnabled, startWithBridgeVM: startWithBridgeVM,
-                guestResolution: guestResolution)
+                guestResolution: guestResolution, commandKeyMode: commandKeyMode)
         } catch {
             return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
@@ -105,6 +110,9 @@ struct NativeCLISetPreference: Encodable {
             if let networkEnabled { value = "networking \(networkEnabled ? "on" : "off")" }
             else if let durableDiskWritesEnabled { value = "durable disk writes \(durableDiskWritesEnabled ? "on" : "off")" }
             else if let guestResolution { value = "startup resolution \(guestResolution)" }
+            else if let commandKeyMode {
+                value = commandKeyMode == "mac" ? "Command key: Mac shortcuts" : "Command key: Windows key"
+            }
             else if let cpuCount, let memoryMiB { value = "\(cpuCount) CPUs, \(memoryMiB) MiB" }
             else { return "" }
             return "\(NativeCLITextValue.escaped(vmID)): \(value) for the next start (\(changed == true ? "saved" : "unchanged")).\n"
@@ -121,6 +129,8 @@ struct NativeCLISetPreference: Encodable {
         case "mediaUnavailable": return "Reconnect the VM’s disk and check its boot settings.\n"
         case "configurationChanged": return "Refresh the library in BridgeVM and check the saved settings.\n"
         case "busy": return "Shut down Windows, close Settings and wait for other VM operations to finish.\n"
+        case "pendingSetting" where commandKeyMode != nil:
+            return "A change from the last run hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case "pendingSetting": return "An automatic startup change hasn’t been saved. Check this VM’s settings in BridgeVM.\n"
         case "saveRefused": return "Couldn’t save these settings. Check disk space and whether the VM is in use.\n"
         case "unconfirmed": return "Couldn’t confirm the save. Check the VM’s settings before trying again.\n"

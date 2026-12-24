@@ -62,6 +62,13 @@ extension NativeCLI {
       JSON schema: bridgevm.app-set-resolution.v1. Exit 0 confirms the saved
       choice, 1 means refused or unconfirmed, 2 means invalid input.
 
+    set-command-key ID --command-key mac|windows
+      Save the Command key mapping for a shut-down Windows VM. Keep BridgeVM open.
+      mac restores the default Mac shortcuts and clears any saved override,
+      including an unrecognized value. windows maps Command to the Windows key.
+      This sends no keystrokes. JSON schema: bridgevm.app-set-command-key.v1.
+      Exit 0 confirms the saved choice, 1 means refused or unconfirmed, 2 means invalid input.
+
     Readiness runs the app's start checks without opening Keychain or starting
     Windows. Unexamined recovery records are reported without changing them.
     Readiness JSON schema: bridgevm.app-readiness.v1.
