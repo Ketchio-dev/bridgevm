@@ -413,6 +413,10 @@ impl VirtioGpu {
                 self.publish_scanout_fb_damage(rect);
             }
             return Ok(());
+        } else {
+            // Not on screen: a flush after the guest flipped away. The bound
+            // buffer may not be drawn yet; its own flush publishes it.
+            return Ok(());
         }
         self.publish_scanout_fb();
         Ok(())
