@@ -373,3 +373,23 @@ fn a_microphone_that_cannot_reopen_is_tried_again_while_the_guest_records() {
     assert!(notices[0].starts_with("HDA capture: the Mac microphone did not start"));
     assert_eq!(notices[1], "HDA capture: the Mac microphone is on again");
 }
+
+/// The same when the Mac's input changes during the pause, which closes the queue early.
+#[test]
+fn audio_recorded_in_a_pause_is_not_read_after_an_input_change_either() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let paused = Arc::new(AtomicBool::new(false));
+    let pause = Arc::clone(&paused);
+    let is_paused = move || pause.load(Ordering::Acquire);
+    let mut source =
+        MicrophoneSource::with(logging_opener(&log), STOP_GRACE, STALL, is_paused).unwrap();
+    source.stream_started();
+    wait_for("open", || log.lock().unwrap().len() == 1);
+    paused.store(true, Ordering::Release);
+    source.ring.publish(&frames(0, 100));
+    source.input_changed()();
+    wait_for("close", || log.lock().unwrap().len() == 2);
+    thread::sleep(PAUSE_POLL * 2);
+    paused.store(false, Ordering::Release);
+    assert_eq!(read(&mut source, &mut vec![0; 10 * MS]), 0);
+}
