@@ -2,6 +2,8 @@
 //! its damage, and the queue thread reads the scanout back into the frame, one
 //! read at a time and no faster than the readback interval.
 
+use super::compositor::clip_to_view;
+use super::scanout_publish::publish_fb_damage;
 use super::*;
 use crate::virtio_gpu_3d::{ScanoutRead, ScanoutSource};
 use std::sync::mpsc::TryRecvError;
@@ -13,31 +15,11 @@ pub(crate) struct ScanoutReadback {
     read: ScanoutRead,
     resource_id: u32,
     source: ScanoutSource,
-    /// In resource coordinates, within `source`.
+    /// Within `source`. Pending, cancelled and failed damage stays in resource
+    /// coordinates, so a rebind can clip it against its new view.
     damage: Rect,
     /// The scanout changed since: the pixels are not for this frame.
     stale: bool,
-}
-
-// Keep pending, cancelled and failed damage in resource coordinates until
-// compositing, so a rebind can clip it against the new source rectangle.
-fn clip_to_view(rect: Rect, view: Rect) -> Option<Rect> {
-    let x = rect.x.max(view.x);
-    let y = rect.y.max(view.y);
-    let right = rect
-        .x
-        .saturating_add(rect.width)
-        .min(view.x.saturating_add(view.width));
-    let bottom = rect
-        .y
-        .saturating_add(rect.height)
-        .min(view.y.saturating_add(view.height));
-    (right > x && bottom > y).then(|| Rect {
-        x,
-        y,
-        width: right - x,
-        height: bottom - y,
-    })
 }
 
 /// The renderer reads a resource back in its own byte order; the scanout is
@@ -204,6 +186,7 @@ impl VirtioGpu {
         }
         self.missed_3d_damage = None;
         self.last_3d_scanout_readback = Some(Instant::now());
-        self.publish_scanout_fb_damage(damage);
+        let (width, height) = (self.width, self.height);
+        publish_fb_damage(self.fb_sink.as_mut(), &self.scanout, width, height, damage);
     }
 }

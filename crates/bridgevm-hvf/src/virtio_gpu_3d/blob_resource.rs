@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use std::sync::Arc;
 
 pub(crate) fn resolve_blob_iovecs_into(
     mem: &dyn GuestMemoryMut,
@@ -38,34 +39,15 @@ pub(crate) fn read_mem_entries(bytes: &[u8], count: u32) -> Option<Vec<BlobMemEn
     Some(bytes.chunks_exact(MEM_ENTRY_LEN).map(entry).collect())
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BlobResourceInfoRef<'a> {
-    pub blob_mem: u32,
-    pub size: u64,
-    pub backing: &'a [BlobMemEntry],
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BlobResource {
     pub(crate) blob_mem: u32,
     pub(crate) size: u64,
     pub(crate) mapped: Option<(u64, usize)>,
-    pub(crate) backing: Vec<BlobMemEntry>,
+    pub(crate) backing: Arc<Vec<BlobMemEntry>>,
 }
 
 impl VirtioGpu3d {
-    pub(crate) fn blob_resource_info_ref(
-        &self,
-        resource_id: u32,
-    ) -> Option<BlobResourceInfoRef<'_>> {
-        let resource = self.blob_resources.get(&resource_id)?;
-        Some(BlobResourceInfoRef {
-            blob_mem: resource.blob_mem,
-            size: resource.size,
-            backing: &resource.backing,
-        })
-    }
-
     pub(crate) fn resource_create_blob(
         &mut self,
         mem: Option<&dyn GuestMemoryMut>,
@@ -120,7 +102,7 @@ impl VirtioGpu3d {
                 blob_mem,
                 size,
                 mapped: None,
-                backing,
+                backing: Arc::new(backing),
             },
         );
         Ok(())

@@ -331,6 +331,17 @@ fn a_smaller_2d_view_is_the_whole_display_until_rebound() {
 }
 
 #[test]
+fn a_bound_resource_created_again_smaller_is_not_read_past_its_end() {
+    let mut guest = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
+    guest.command(&set_scanout_req(1, W, H));
+    let format = FORMAT_B8G8R8A8_UNORM;
+    let create = request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &[1, format, 2, 1]);
+    assert_eq!(guest.command(&create), VIRTIO_GPU_RESP_OK_NODATA);
+    let flush = flush_req(1, rect(0, 0, W, H));
+    assert_eq!(guest.command(&flush), VIRTIO_GPU_RESP_OK_NODATA);
+}
+
+#[test]
 fn restore_does_not_reuse_a_previous_scanout_view() {
     let mut original = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
     let mut restored = Guest::new(FORMAT_B8G8R8A8_UNORM, true);

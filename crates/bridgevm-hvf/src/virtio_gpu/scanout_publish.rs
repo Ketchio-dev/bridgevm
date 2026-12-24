@@ -22,12 +22,6 @@ pub(crate) fn publish_fb_damage(
 }
 
 impl VirtioGpu {
-    pub(super) fn publish_scanout_fb_damage(&mut self, damage: Rect) {
-        self.sync_scanout_lag();
-        let (width, height) = (self.width, self.height);
-        publish_fb_damage(self.fb_sink.as_mut(), &self.scanout, width, height, damage);
-    }
-
     /// Publish checkpointed pixels even when the producing blob scanout cannot
     /// be serialized. This prevents a black restore while WDDM re-establishes it.
     pub(crate) fn publish_scanout_fb_unconditionally(&mut self) {

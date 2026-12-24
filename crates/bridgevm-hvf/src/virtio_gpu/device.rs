@@ -127,7 +127,6 @@ pub struct VirtioGpu {
     pub(crate) request_scratch: Vec<u8>,
     pub(crate) response_scratch: Vec<u8>,
     pub(crate) parked_response_scratch: Vec<Vec<u8>>,
-    pub(crate) blob_row_scratch: Vec<u8>,
     pub(crate) scanout_readback_scratch: Vec<u8>,
     pub(crate) trace_fields_scratch: String,
     pub(crate) trace: VirtioGpuTraceRecorder,
@@ -220,7 +219,6 @@ impl VirtioGpu {
             request_scratch: Vec::new(),
             response_scratch: Vec::new(),
             parked_response_scratch: Vec::new(),
-            blob_row_scratch: Vec::new(),
             scanout_readback_scratch: Vec::new(),
             trace_fields_scratch: String::new(),
             trace: VirtioGpuTraceRecorder::from_env(),
@@ -323,7 +321,6 @@ impl VirtioGpu {
         self.request_scratch.clear();
         self.response_scratch.clear();
         self.parked_response_scratch.clear();
-        self.blob_row_scratch.clear();
         self.scanout_readback_scratch.clear();
         self.trace_fields_scratch.clear();
         self.last_vblank = None;

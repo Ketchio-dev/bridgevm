@@ -164,7 +164,6 @@ impl VirtioPciGpu {
         self.gpu.request_scratch.clear();
         self.gpu.response_scratch.clear();
         self.gpu.parked_response_scratch.clear();
-        self.gpu.blob_row_scratch.clear();
         self.gpu.last_vblank = None;
         self.gpu.last_3d_scanout_readback = None;
         self.gpu.publish_vblank_wake();

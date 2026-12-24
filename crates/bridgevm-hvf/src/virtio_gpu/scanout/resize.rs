@@ -27,6 +27,7 @@ impl VirtioGpu {
         // (SET_SCANOUT in the virtio-gpu trace). `vec![0; n]` is calloc, whose
         // fresh pages are zeroed as the next flush, unlocked, first writes them.
         self.scanout = vec![0; scanout_len(width, height)];
+        self.scanout_lag = None;
         self.invalidate_fb_damage_base();
     }
 }

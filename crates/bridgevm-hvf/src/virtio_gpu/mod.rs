@@ -3,12 +3,9 @@
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-mod backing_copy;
 mod backing_copy_cursor;
 mod command;
 mod compositor;
-mod compositor_2d;
 mod config_space;
 mod cursor;
 mod cursor_file;
