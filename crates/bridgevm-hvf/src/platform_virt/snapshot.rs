@@ -88,6 +88,9 @@ impl VirtPlatform {
         out.write_bool(self.nvme_mmio_reached);
         out.write_bool(self.nvme_cc_enabled);
         out.write_bool(self.nvme_admin_doorbell_rung);
+        if let Some(gpio) = self.wake_gpio.as_ref() {
+            out.write_blob(&gpio.snapshot_state());
+        }
         out.into_inner()
     }
 
@@ -168,6 +171,15 @@ impl VirtPlatform {
         self.nvme_mmio_reached = input.read_bool();
         self.nvme_cc_enabled = input.read_bool();
         self.nvme_admin_doorbell_rung = input.read_bool();
+        // A VM saved before it had the wake button gets it at its next boot.
+        if let Some(gpio) = self.wake_gpio.as_mut() {
+            if !input.cursor.is_finished() {
+                gpio.restore_state(&input.read_blob());
+            }
+        }
+        if self.guest_asleep() {
+            println!("BVSLEEP asleep");
+        }
 
         self.nvme_completion_scratch.clear();
         self.host_now = None;

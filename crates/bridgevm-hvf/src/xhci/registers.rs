@@ -2,7 +2,7 @@ use super::{
     event::{USB_STS_EINT, XHCI_INTERRUPTER_COUNT},
     ports::{port_reg, post_hcrst_ports},
     trace::xhci_trace,
-    XhciController, USB_CMD_CRS, USB_CMD_CSS, USB_CMD_HCRST,
+    XhciController, USB_CMD_CRS, USB_CMD_CSS, USB_CMD_HCRST, USB_CMD_RS,
 };
 
 const INTERRUPTER_REG_BASE: u64 = 0x1020;
@@ -20,6 +20,12 @@ fn interrupter_reg(offset: u64) -> Option<(usize, u64)> {
 }
 
 impl XhciController {
+    /// The guest stopped the controller and had it save its state, and has not
+    /// touched it since: a system suspend.
+    pub(crate) fn saved_for_sleep(&self) -> bool {
+        self.usb_command & (USB_CMD_CSS | USB_CMD_RS) == USB_CMD_CSS
+    }
+
     pub(super) fn register_byte(&self, offset: u64) -> u8 {
         let shift = ((offset & 0x3) * 8) as u32;
         ((self.read_dword(offset & !0x3) >> shift) & 0xff) as u8

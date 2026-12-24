@@ -129,8 +129,9 @@ All notable changes to BridgeVM are documented in this file.
 - UDP packets larger than about 1,470 bytes sent by the VM now leave the Mac.
   They were dropped, which could keep a VPN that signs in with a certificate
   from connecting.
-- Linux can go to sleep and wake up with its keyboard and mouse working. Not
-  yet release-verified.
+- Linux can go to sleep and wake up with its keyboard and mouse working. A key
+  press or a click in the VM window wakes it, and the window says so while it
+  sleeps. Shut Down and Restart wake it first. Not yet release-verified.
 - Linux can use the installer ISO's drive; its driver refused the drive before.
   Not yet release-verified.
 - Reading an inserted disc image from a slow drive no longer holds up Windows

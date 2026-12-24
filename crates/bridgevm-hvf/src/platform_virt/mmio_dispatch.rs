@@ -65,6 +65,9 @@ impl VirtPlatform {
             "uart" => self.uart_access(gpa - machine::UART.base, op),
             "rtc" => self.rtc_access(gpa - machine::RTC.base, op),
             "acpi-ged" => self.acpi_ged_access(gpa - machine::ACPI_GED.base, op),
+            "gpio" if self.wake_gpio.is_some() => {
+                self.wake_gpio_access(gpa - machine::GPIO.base, op)
+            }
             "host-power" => self.host_power_access(gpa - machine::HOST_POWER.base, op),
             "pcie-ecam" => self.pcie_access(gpa - machine::PCIE_ECAM.base, op),
             "pcie-mmio-32" => self.pcie_mmio_access("pcie-mmio-32", pcie_mmio_target, op, mem),
@@ -232,10 +235,15 @@ impl VirtPlatform {
                     // caller drains DCI3 after this access (MmioPostDrain::NONE);
                     // unpaced, the controller answers each keyboard poll itself.
                     self.xhci.hold_keyboard_reports = self.keyboard_pacing_active();
+                    let was_asleep = self.guest_asleep();
                     let posted_completion =
                         self.xhci
                             .mmio_write_with_mem(target.offset, size, value, mem);
                     self.xhci.hold_keyboard_reports = false;
+                    if self.guest_asleep() != was_asleep {
+                        let state = if was_asleep { "awake" } else { "asleep" };
+                        println!("BVSLEEP {state}");
+                    }
                     if posted_completion {
                         self.queue_xhci_completion_msix();
                     }
