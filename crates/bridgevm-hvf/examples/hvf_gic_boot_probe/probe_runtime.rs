@@ -4,7 +4,7 @@
 //!
 //! The layers, outermost first: `run` owns the media lease; `run_vm` owns the
 //! VM, vCPU0, guest RAM and vCPU0's NVMe worker; `run_boots` owns the
-//! platform, the probe-lifetime services and the 'reboot loop. Each iteration
+//! platform, the probe-lifetime services and the reboot loop. Each iteration
 //! starts one `BootGeneration` (`generation_start`), runs it on this thread
 //! (`cpu0`) and joins the secondaries before deciding whether to reboot.
 
@@ -18,6 +18,8 @@ mod generation_tpm;
 mod hda_service_tick;
 #[path = "../hvf_gic_boot_probe/input_control_wake.rs"]
 mod input_control_wake;
+#[path = "probe_runtime/stop.rs"]
+mod stop;
 #[path = "probe_runtime/system_reset_failure.rs"]
 mod system_reset_failure;
 #[cfg(feature = "venus")]
@@ -35,42 +37,31 @@ use crate::probe_config::ProbeConfig;
 use crate::probe_setup::prepare_platform;
 use crate::vars_autosave::{stop_before_final_save, VarsAutosaveThread};
 use bridgevm_hvf::nvme::NvmeIoWorker;
-use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
+use bridgevm_hvf::snapshot_pair::managed::runtime::{acquire, RuntimeLease};
 use bridgevm_hvf::virtio_gpu::VblankWakeState;
 use generation_tpm::generation_tpm;
 use hda_service_tick::HdaServiceTick;
+pub(crate) use stop::{Stop, StopKind};
 use system_reset_failure::system_reset_failure;
 
-mod media_lease {
-    use super::*;
-    use bridgevm_hvf::snapshot_pair::managed::runtime::acquire;
+/// This process's TPM, if the VM has one.
+type Tpm = Option<Box<dyn Tpm2Backend>>;
 
-    type Prepared = (ProbeConfig, RuntimeLease, Option<Box<dyn Tpm2Backend>>);
-
-    /// The run's media and this generation's TPM, both owned before the VM exists.
-    pub(super) fn prepare() -> Option<Prepared> {
-        let mut config = ProbeConfig::from_env();
-        let lease = match acquire(&mut config.media) {
-            Ok(lease) => lease,
-            Err(error) => {
-                eprintln!("media ownership/selection refused before VM creation: {error}");
-                return None;
-            }
-        };
-        let restoring = config.suspended().is_some();
-        let data = config.swtpm_data_socket.as_deref();
-        let tpm = generation_tpm(data, config.swtpm_control_socket.as_deref(), restoring)
-            .map_err(|stop| println!("{stop}"))
-            .ok()?;
-        Some((config, lease, tpm))
-    }
-}
-
-/// How the probe process ends (`probe_exit_code`).
-#[derive(Default)]
-struct ProbeExit {
-    failed: bool,
-    recreate: bool,
+/// The run's media and this process's TPM, both owned before the VM exists.
+/// None, with the reason in a line, when one of them can't be had.
+fn prepare() -> Option<(ProbeConfig, RuntimeLease, Tpm)> {
+    let mut config = ProbeConfig::from_env();
+    let lease = acquire(&mut config.media)
+        .map_err(|error| {
+            eprintln!("media ownership/selection refused before VM creation: {error}")
+        })
+        .ok()?;
+    let restoring = config.suspended().is_some();
+    let data = config.swtpm_data_socket.as_deref();
+    let tpm = generation_tpm(data, config.swtpm_control_socket.as_deref(), restoring)
+        .map_err(|stop| println!("{stop}"))
+        .ok()?;
+    Some((config, lease, tpm))
 }
 
 pub(crate) fn run() -> ExitCode {
@@ -78,16 +69,14 @@ pub(crate) fn run() -> ExitCode {
     install_host_term_handler();
     // run.log keeps room for the disk-full pause's lines (pause_gate.rs).
     crate::pause_gate::keep_log_reserve();
-    let mut probe_exit = ProbeExit::default();
-    let Some((config, media_lease, tpm_backend)) = media_lease::prepare() else {
+    let Some((config, media_lease, tpm_backend)) = prepare() else {
         return ExitCode::FAILURE;
     };
     // Shared with the UEFI vars saver until the stop-time save (vars_autosave.rs).
     let media_lease = Arc::new(Mutex::new(media_lease));
     // SAFETY: this thread becomes vCPU0; run_vm owns the VM, vCPU0 and the
     // guest RAM they use until it returns. The lease outlives all of them.
-    unsafe { run_vm(config, &media_lease, tpm_backend, &mut probe_exit) };
-    probe_exit_code(probe_exit.failed, probe_exit.recreate)
+    unsafe { run_vm(config, &media_lease, tpm_backend) }.exit_code()
 }
 
 /// Creates the VM, its GIC and platform, guest RAM and vCPU0 (this thread),
@@ -97,9 +86,8 @@ pub(crate) fn run() -> ExitCode {
 unsafe fn run_vm(
     config: ProbeConfig,
     media_lease: &Arc<Mutex<RuntimeLease>>,
-    tpm_backend: Option<Box<dyn Tpm2Backend>>,
-    probe_exit: &mut ProbeExit,
-) {
+    tpm_backend: Tpm,
+) -> StopKind {
     let ram_size = config.ram_size;
     #[cfg(feature = "venus")]
     let use_4k_ipa = config.platform_cfg.devices.virtio_gpu_present
@@ -148,8 +136,7 @@ unsafe fn run_vm(
             Ok(resume) => resume,
             Err(error) => {
                 println!("BVSUSPEND refused: {error}");
-                probe_exit.failed = true;
-                return;
+                return StopKind::Failed;
             }
         }
     } else {
@@ -180,8 +167,7 @@ unsafe fn run_vm(
         &mut nvme_io_worker,
         &supervision,
         media_lease,
-        probe_exit,
-    );
+    )
 }
 
 /// vCPU0 at the firmware's reset vector, with the DTB's address in X0.
@@ -342,7 +328,6 @@ struct Probe<'a> {
     hda_service_tick: &'a HdaServiceTick,
     gpu_queue: &'a GpuQueueThread,
     media_lease: &'a Mutex<RuntimeLease>,
-    fatal_vcpu_run_error: &'a mut bool,
 }
 
 /// One guest boot: its secondary vCPUs, watchdog and automation, and what
@@ -354,8 +339,6 @@ struct BootGeneration {
     automation: BootAutomation,
     drain: InterruptDrain,
     exits: u64,
-    /// The guest's power-off or restart (or the app's Reset) that ended it.
-    terminal: Option<PsciTerminalAction>,
     pause_requested: bool,
     suspend_requested: bool,
     save_requested: Option<PathBuf>,
@@ -373,30 +356,16 @@ struct BootAutomation {
     ramfb_sample_loop: RamfbSampleLoop,
     live_display_exporter: LiveDisplayExporter,
     setup_input_host_wake: SetupInputHostWake,
-    /// Joined on drop, at `continue 'reboot` or after the stop report:
+    /// Joined on drop, when the guest reboots or after the stop report:
     /// always before the next generation's from_env.
     agent_console: Option<ServiceThread>,
 }
 
-/// The guest stop records used by vCPU0 and the shutdown boundary below.
-pub(crate) fn psci_stop_reason(action: PsciTerminalAction) -> String {
-    match action {
-        PsciTerminalAction::SystemOff => format!("PSCI {PSCI_SYSTEM_OFF:#x} (system off)"),
-        PsciTerminalAction::SystemReset => format!("PSCI {PSCI_SYSTEM_RESET:#x} (system reset)"),
-    }
-}
-
 impl BootGeneration {
-    /// After vCPU0's loop: mark a guest power-off, end the
-    /// watchdog generation and join the secondaries, whose fatal run error
-    /// becomes the stop.
-    fn stop_vcpus(
-        &mut self,
-        supervision: &BootSupervision,
-        stop_reason: &mut String,
-        fatal_vcpu_run_error: &mut bool,
-    ) {
-        if self.terminal == Some(PsciTerminalAction::SystemOff) {
+    /// After vCPU0's loop: mark a guest power-off, end the watchdog generation
+    /// and join the secondaries, one of which may turn the stop into a failure.
+    fn stop_vcpus(&mut self, supervision: &BootSupervision, stop: Stop) -> Stop {
+        if stop.kind == StopKind::PowerOff {
             // The guest's shutdown ends here; vm_bench times it to this line.
             println!("guest powered off; host teardown follows");
             if let Some(agent) = self.automation.agent_console.as_mut() {
@@ -404,15 +373,8 @@ impl BootGeneration {
             }
         }
         invalidate_watchdog_generation(&supervision.watchdog_generation);
-        // The join says so last: a secondary can fail after vCPU0 took a reset.
-        let secondary_failed = self
-            .secondary_vcpus
-            .take()
-            .is_some_and(SecondaryVcpuSet::shutdown_and_join);
-        if secondary_failed && !*fatal_vcpu_run_error {
-            *fatal_vcpu_run_error = true;
-            *stop_reason = "secondary vCPU fatal run error".into();
-        }
+        let secondaries = self.secondary_vcpus.take();
+        stop.after_secondaries(secondaries.is_some_and(SecondaryVcpuSet::shutdown_and_join))
     }
 }
 
@@ -426,8 +388,7 @@ unsafe fn run_boots(
     nvme_io_worker: &mut NvmeIoWorker,
     supervision: &BootSupervision,
     media_lease: &Arc<Mutex<RuntimeLease>>,
-    probe_exit: &mut ProbeExit,
-) {
+) -> StopKind {
     let Vm {
         #[cfg(feature = "venus")]
         venus_work_wake,
@@ -460,7 +421,7 @@ unsafe fn run_boots(
         .flatten();
     let mut reboot_count = 0u64;
 
-    'reboot: loop {
+    loop {
         // Secondary vCPUs are intentionally scoped to one boot generation in
         // Stage 1. SYSTEM_RESET joins them before resetting CPU0/platform
         // state; the next loop iteration respawns a fresh parked set.
@@ -477,7 +438,6 @@ unsafe fn run_boots(
             hda_service_tick: &hda_service_tick,
             gpu_queue: &gpu_queue,
             media_lease,
-            fatal_vcpu_run_error: &mut probe_exit.failed,
         };
         let mut generation = BootGeneration::start(&mut probe);
         let resumed = match resume.take() {
@@ -489,33 +449,29 @@ unsafe fn run_boots(
             }
             None => Ok(()),
         };
-        let mut stop_reason = match resumed {
+        let stop = match resumed {
             Ok(()) => generation.run_cpu0(&mut probe),
             Err(error) => {
                 println!("BVSUSPEND refused: {error}");
-                *probe.fatal_vcpu_run_error = true;
-                "the suspended VM could not be continued".into()
+                Stop::failed("the suspended VM could not be continued")
             }
         };
-        generation.stop_vcpus(
-            supervision,
-            &mut stop_reason,
-            &mut probe_exit.failed,
-        );
-        if generation.terminal == Some(PsciTerminalAction::SystemReset) && !probe_exit.failed {
+        let mut stop = generation.stop_vcpus(supervision, stop);
+        if stop.kind == StopKind::Reset {
             #[cfg(feature = "venus")]
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
             }
-            stop_reason = match config.reboot_plan {
+            match config.reboot_plan {
                 RebootPlan::Recreate => {
-                    probe_exit.recreate = true;
-                    format!(
+                    let reason = format!(
                         "PSCI {PSCI_SYSTEM_RESET:#x} exiting for process recreation (exit {RESET_EXIT_CODE})"
-                    )
+                    );
+                    stop = Stop::new(StopKind::Recreate, reason);
                 }
                 RebootPlan::InProcess { max_reboots } if reboot_count >= max_reboots => {
-                    format!("PSCI {PSCI_SYSTEM_RESET:#x} max reboot count {max_reboots} reached")
+                    stop.reason =
+                        format!("PSCI {PSCI_SYSTEM_RESET:#x} max reboot count {max_reboots} reached");
                 }
                 RebootPlan::InProcess { max_reboots } => {
                     // No HDA tick or GPU queue pass polls or sends an MSI
@@ -533,12 +489,11 @@ unsafe fn run_boots(
                     let Some(reason) = system_reset_failure(gic_reset_status, &platform) else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
                         reset_primary(vcpu);
-                        continue 'reboot;
+                        continue;
                     };
-                    probe_exit.failed = true;
-                    reason
+                    stop = Stop::failed(reason);
                 }
-            };
+            }
         }
 
         // Terminal runs only; the export's stop record must precede the report footer.
@@ -557,9 +512,9 @@ unsafe fn run_boots(
             &mut media_lease,
             &guest_ram,
             (vcpu, generation.exits),
-            &stop_reason,
+            &stop.reason,
             &generation.automation.scripted_input,
         );
-        break 'reboot;
+        return stop.kind;
     }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::probe_runtime::psci_stop_reason;
+use crate::probe_runtime::Stop;
 use bridgevm_hvf::snapshot_pair::managed::runtime::acquire;
 use std::process::Command;
 
@@ -44,7 +44,7 @@ fn the_packaged_reader_binds_the_printed_report() {
     std::fs::create_dir(&directory).unwrap();
     let log = directory.join("run.log");
     let reader = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/hvf-terminal-report.sh");
-    let off = psci_stop_reason(PsciTerminalAction::SystemOff);
+    let off = Stop::guest(PsciTerminalAction::SystemOff).reason;
     for (reason, powered_off) in [(off.as_str(), true), ("watchdog (CANCELED)", false)] {
         let child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "final_report::tests::the_packaged_reader_binds_the_printed_report"])

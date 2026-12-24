@@ -7,49 +7,60 @@ mod automation_tick;
 #[path = "automation_tick_tests.rs"]
 mod automation_tick_tests;
 
-use super::{psci_stop_reason, BootGeneration, Probe, ProbeServices};
+use super::{BootGeneration, Probe, Stop, StopKind};
 use crate::*;
+use std::io;
 
-/// Where vCPU0's exit loop goes after an exit it handled; the `Err` of a
-/// handler's result is the reason this boot stops.
-enum AfterExit {
-    /// Straight back into hv_vcpu_run.
-    RunAgain,
-    /// On through the exit cap and the automation pass.
-    Automation,
+/// What brought vCPU0 to the automation pass.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Wake {
+    /// An exit the guest caused.
+    Guest,
+    /// A host wake: the agent's bytes, a display tick, a due report.
+    Host,
+    /// input.ctl changed, alone or with another host wake.
+    Input,
 }
 
-/// vCPU0's exit loop. Each pass runs the pre-run work, one hv_vcpu_run and
-/// the handler for its exit class, then the exit cap and the automation pass.
+/// vCPU0's exit loop; the `Err` of any step is the stop that ends this boot.
 impl BootGeneration {
     /// Runs the guest on vCPU0 until this boot stops, and says why.
-    pub(super) unsafe fn run_cpu0(&mut self, probe: &mut Probe<'_>) -> String {
+    pub(super) unsafe fn run_cpu0(&mut self, probe: &mut Probe<'_>) -> Stop {
         loop {
-            if let Err(stop_reason) = self.cpu0_pass(probe) {
-                return stop_reason;
+            if let Err(stop) = self.cpu0_pass(probe) {
+                return stop;
             }
         }
     }
 
+    /// The pre-run work, one hv_vcpu_run and its exit, then the automation
+    /// pass unless the exit goes straight back into hv_vcpu_run.
     #[inline]
-    unsafe fn cpu0_pass(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
+    unsafe fn cpu0_pass(&mut self, probe: &mut Probe<'_>) -> Result<(), Stop> {
         self.before_run(probe)?;
-        let reason = self.run_vcpu0(probe)?;
-        let (automation_tick_canceled, input_wake) = self.wake_cancels(probe.services, reason);
-        if let AfterExit::RunAgain = self.on_exit(probe, reason, automation_tick_canceled)? {
-            return Ok(());
+        let wake = match self.run_vcpu0(probe)? {
+            EXIT_CANCELED => self.host_wake(probe)?,
+            // The in-kernel GIC owns the vtimer and delivers PPI 27 with no
+            // userspace exit. Never "recover" it by unmasking it or rewriting
+            // CNTV_CVAL on canceled exits: that kept the PPI from going
+            // pending, and UEFI parked in its boot countdown.
+            EXIT_VTIMER => {
+                hv_vcpu_set_vtimer_mask(probe.vcpu, true);
+                None
+            }
+            EXIT_EXCEPTION => self.on_exception(probe)?,
+            reason => return Err(Stop::failed(format!("exit reason {reason}"))),
+        };
+        match wake {
+            Some(wake) => self.after_exit(probe, wake),
+            None => Ok(()),
         }
-        let max_exits = probe.config.max_exits;
-        if self.exits >= max_exits {
-            return Err(format!("exit cap {max_exits}"));
-        }
-        self.after_exit(probe, automation_tick_canceled, input_wake)
     }
 
     /// Before each hv_vcpu_run: a requested pause, the vTimer offset a
     /// resume left, and the pre-run interrupt drain.
     #[inline]
-    unsafe fn before_run(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
+    unsafe fn before_run(&mut self, probe: &mut Probe<'_>) -> Result<(), Stop> {
         let vcpu = probe.vcpu;
         self.pause_if_requested(probe)?;
         if std::mem::take(&mut self.suspend_requested) {
@@ -76,26 +87,19 @@ impl BootGeneration {
             self.drain.prepare(&mut platform, probe.guest_ram)
         };
         let delivered = prepared.and_then(|()| self.drain.finish());
-        *probe.fatal_vcpu_run_error |= delivered.is_err();
-        delivered
+        delivered.map_err(Stop::failed)
     }
 
     /// An input.ctl PAUSE read at the end of the last pass, or guest disk
     /// writes held for a full Mac disk (nvme disk_full.rs), pause the VM here
     /// until it resumes; an input.ctl RESET while paused ends the boot.
-    unsafe fn pause_if_requested(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
+    unsafe fn pause_if_requested(&mut self, probe: &mut Probe<'_>) -> Result<(), Stop> {
         let host_stop = probe.supervision.host_stop(&self.watchdog_fired);
         // Not while a host stop is pending: the held writes stay held,
         // and vCPU0 runs on to the cancel exit that ends the run.
         let disk_full = (probe.services.nvme_storage_full.load(Ordering::Acquire)
             && host_stop.reason().is_none())
-        .then(|| {
-            lock_platform(
-                probe.platform,
-                HoldSite::Automation,
-            )
-            .nvme_disk_full()
-        })
+        .then(|| lock_platform(probe.platform, HoldSite::Automation).nvme_disk_full())
         .flatten();
         if !(std::mem::take(&mut self.pause_requested) || disk_full.is_some()) {
             return Ok(());
@@ -111,65 +115,47 @@ impl BootGeneration {
             self.secondary_vcpus.as_ref(),
             || host_stop.reason().is_some(),
             // The held writes complete before any vCPU runs.
-            || {
-                lock_platform(
-                    probe.platform,
-                    HoldSite::Automation,
-                )
-                .retry_nvme_held(probe.guest_ram)
-            },
+            || lock_platform(probe.platform, HoldSite::Automation).retry_nvme_held(probe.guest_ram),
         );
         drop(hda_quiesced);
         match paused {
-            crate::pause_gate::PausedExit::Reset => Err(self.host_reset()),
+            crate::pause_gate::PausedExit::Reset => Err(host_reset()),
             crate::pause_gate::PausedExit::Suspend => {
                 self.suspend_requested = true;
                 Ok(())
             }
-            // Windows' wall clock fell behind by the pause, as after
-            // a host sleep: the agent puts it back on host time.
             crate::pause_gate::PausedExit::Resumed(paused) => {
-                if let Some(agent) = self.automation.agent_console.as_mut() {
-                    agent.note_vm_pause(paused);
-                }
+                self.note_pause(paused);
                 Ok(())
             }
         }
     }
 
+    /// Windows' wall clock fell behind by `paused`, as after a host sleep:
+    /// the agent puts it back on host time.
+    fn note_pause(&mut self, paused: Duration) {
+        if let Some(agent) = self.automation.agent_console.as_mut() {
+            agent.note_vm_pause(paused);
+        }
+    }
+
     /// An input.ctl SUSPEND: save the VM and end the run (`Err`), or say why
     /// not and run on.
-    unsafe fn suspend(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
-        let started = Instant::now();
-        // No device thread moves the guest's state while it is saved.
-        let hda_quiesced = probe.hda_service_tick.quiesce();
-        let gpu_quiesced = probe.gpu_queue.quiesce();
-        let secondaries = self.secondary_vcpus.as_ref();
-        if !crate::pause_gate::stop_vcpus(secondaries) {
-            println!("BVSUSPEND failed: a vCPU did not stop");
-            return Ok(());
-        }
-        println!("BVSUSPEND saving");
-        let saved = probe.config.suspend_state.clone()
-            .ok_or_else(|| std::io::Error::other("this VM has no suspend file"))
-            .and_then(|path| self.save_stopped(probe, &path).map(|()| path));
+    unsafe fn suspend(&mut self, probe: &mut Probe<'_>) -> Result<(), Stop> {
+        let saved = self.with_vm_stopped(probe, false, |boot, probe| {
+            println!("BVSUSPEND saving");
+            let path = probe.config.suspend_state.as_deref();
+            let path = path.ok_or_else(|| io::Error::other("this VM has no suspend file"))?;
+            boot.save_stopped(probe, path).map(|()| path)
+        });
         match saved {
-            Ok(path) => {
-                println!(
-                    "BVSUSPEND saved ms={} path={}",
-                    started.elapsed().as_millis(),
-                    path.display()
-                );
+            Ok((path, ms)) => {
+                println!("BVSUSPEND saved ms={ms} path={}", path.display());
                 // The secondaries stay at the gate until the stop ends them.
-                Err("suspended to disk".into())
+                Err(Stop::new(StopKind::Host, "suspended to disk"))
             }
             Err(error) => {
                 println!("BVSUSPEND failed: {error}");
-                drop((hda_quiesced, gpu_quiesced));
-                let paused = crate::pause_gate::run_vcpus(started);
-                if let Some(agent) = self.automation.agent_console.as_mut() {
-                    agent.note_vm_pause(paused);
-                }
                 Ok(())
             }
         }
@@ -178,33 +164,42 @@ impl BootGeneration {
     /// An input.ctl SAVE: the state of the running VM, with copies of its
     /// disk and UEFI variables, into `directory`; then the VM runs on.
     unsafe fn save_running(&mut self, probe: &mut Probe<'_>, directory: &Path) {
-        let started = Instant::now();
-        let hda_quiesced = probe.hda_service_tick.quiesce();
-        let gpu_quiesced = probe.gpu_queue.quiesce();
-        if !crate::pause_gate::stop_vcpus(self.secondary_vcpus.as_ref()) {
-            println!("BVSAVE failed: a vCPU did not stop");
-            return;
-        }
-        let saved = crate::suspend::copy_disks(&probe.config.media, directory, || {
-            self.save_stopped(probe, &directory.join("suspend.state"))
+        let saved = self.with_vm_stopped(probe, true, |boot, probe| {
+            crate::suspend::copy_disks(&probe.config.media, directory, || {
+                boot.save_stopped(probe, &directory.join("suspend.state"))
+            })
         });
-        drop((hda_quiesced, gpu_quiesced));
-        let paused = crate::pause_gate::run_vcpus(started);
-        if let Some(agent) = self.automation.agent_console.as_mut() {
-            agent.note_vm_pause(paused);
-        }
         match saved {
-            Ok(()) => println!(
-                "BVSAVE saved ms={} path={}",
-                started.elapsed().as_millis(),
-                directory.display()
-            ),
+            Ok(((), ms)) => println!("BVSAVE saved ms={ms} path={}", directory.display()),
             Err(error) => println!("BVSAVE failed: {error}"),
         }
     }
 
+    /// `save` while no vCPU runs and no device thread moves the guest's state,
+    /// and how many milliseconds it took. The VM runs on after a failure, and
+    /// after a success too if `run_on`.
+    unsafe fn with_vm_stopped<'a, T>(
+        &mut self,
+        probe: &mut Probe<'a>,
+        run_on: bool,
+        save: impl FnOnce(&Self, &mut Probe<'a>) -> io::Result<T>,
+    ) -> io::Result<(T, u128)> {
+        let started = Instant::now();
+        let quiesced = (probe.hda_service_tick.quiesce(), probe.gpu_queue.quiesce());
+        if !crate::pause_gate::stop_vcpus(self.secondary_vcpus.as_ref()) {
+            return Err(io::Error::other("a vCPU did not stop"));
+        }
+        let saved = save(self, probe);
+        drop(quiesced);
+        if run_on || saved.is_err() {
+            let paused = crate::pause_gate::run_vcpus(started);
+            self.note_pause(paused);
+        }
+        saved.map(|saved| (saved, started.elapsed().as_millis()))
+    }
+
     /// Every vCPU is stopped: write the VM's state to `path`.
-    unsafe fn save_stopped(&self, probe: &mut Probe<'_>, path: &Path) -> std::io::Result<()> {
+    unsafe fn save_stopped(&self, probe: &mut Probe<'_>, path: &Path) -> io::Result<()> {
         let controls = self
             .secondary_vcpus
             .as_ref()
@@ -213,9 +208,9 @@ impl BootGeneration {
             *control.state.lock().expect("secondary vCPU state mutex") == PsciState::Off
         };
         let captured = crate::pause_gate::GATE.collect(|captured| {
-            controls
-                .iter()
-                .all(|control| off(control) || captured.iter().any(|(index, _)| *index == control.index))
+            controls.iter().all(|control| {
+                off(control) || captured.iter().any(|(index, _)| *index == control.index)
+            })
         })?;
         let mut secondaries: Vec<_> = controls.iter().map(|_| None).collect();
         for (index, registers) in captured {
@@ -223,11 +218,8 @@ impl BootGeneration {
         }
         let guest_count = crate::pause_gate::GATE
             .paused_count()
-            .ok_or_else(|| std::io::Error::other("the VM is not stopped"))?;
-        let mut platform = lock_platform(
-            probe.platform,
-            HoldSite::Automation,
-        );
+            .ok_or_else(|| io::Error::other("the VM is not stopped"))?;
+        let mut platform = lock_platform(probe.platform, HoldSite::Automation);
         crate::suspend::save(
             path,
             probe.config,
@@ -242,115 +234,66 @@ impl BootGeneration {
         )
     }
 
-    /// The app's Reset: end this boot exactly as the guest's PSCI
-    /// SYSTEM_RESET does, so the runtime recreates the helper.
-    fn host_reset(&mut self) -> String {
-        self.terminal = Some(PsciTerminalAction::SystemReset);
-        "host reset (input.ctl RESET)".into()
-    }
-
-    /// One hv_vcpu_run, counted; a terminal PSCI call a secondary forwarded
-    /// stops the boot here.
+    /// One hv_vcpu_run, counted, and its exit reason. A secondary that failed
+    /// or forwarded a terminal PSCI call stops the boot here.
     #[inline]
-    unsafe fn run_vcpu0(&mut self, probe: &mut Probe<'_>) -> Result<u32, String> {
+    unsafe fn run_vcpu0(&mut self, probe: &mut Probe<'_>) -> Result<u32, Stop> {
         let status = hv_vcpu_run(probe.vcpu);
-        let secondaries = self.secondary_vcpus.as_ref();
-        let error = if status != 0 {
-            Some(format!("hv_vcpu_run error {status:#x}"))
-        } else {
-            // A failing secondary wakes vCPU0, or cancels its next run.
-            secondaries
-                .and_then(SecondaryVcpuSet::failed_cpu)
-                .map(|index| format!("secondary vCPU{index} fatal run error"))
-        };
-        if let Some(error) = error {
-            *probe.fatal_vcpu_run_error = true;
-            return Err(error);
+        if status != 0 {
+            return Err(Stop::failed(format!("hv_vcpu_run error {status:#x}")));
         }
         self.exits += 1;
-        if let Some(&action) = secondaries.and_then(|set| set.shared.terminal.get()) {
-            return Err(self.psci_stop(action));
+        if let Some(secondaries) = &self.secondary_vcpus {
+            // A failing secondary wakes vCPU0, or cancels its next run.
+            if let Some(index) = secondaries.failed_cpu() {
+                return Err(Stop::failed(format!(
+                    "secondary vCPU{index} fatal run error"
+                )));
+            }
+            if let Some(&action) = secondaries.shared.terminal.get() {
+                return Err(Stop::guest(action));
+            }
+        }
+        let max_exits = probe.config.max_exits;
+        if self.exits >= max_exits {
+            return Err(Stop::new(StopKind::Host, format!("exit cap {max_exits}")));
         }
         Ok((*probe.exit).reason)
     }
 
-    /// The stop for a guest SYSTEM_OFF or SYSTEM_RESET, from any vCPU.
-    fn psci_stop(&mut self, action: PsciTerminalAction) -> String {
-        self.terminal = Some(action);
-        psci_stop_reason(action)
-    }
-
-    /// Which host wakes this exit answers, each wake's fired flag consumed
-    /// in this order. Returns whether an automation wake merged into the exit, and whether the
-    /// input-control wake was one of them.
+    /// The host wake a canceled exit answers, if any; a host stop ends the
+    /// boot. Takes every wake's fired flag, or the next exit would answer a
+    /// wake already served.
     #[inline]
-    fn wake_cancels(&mut self, services: &ProbeServices, reason: u32) -> (bool, bool) {
+    fn host_wake(&mut self, probe: &Probe<'_>) -> Result<Option<Wake>, Stop> {
         let watchdog_fired = &self.watchdog_fired;
-        let automation = &self.automation;
-        let setup_input_wake_canceled = automation
+        if let Some(reason) = probe.supervision.host_stop(watchdog_fired).reason() {
+            return Err(Stop::new(StopKind::Host, reason));
+        }
+        let services = &probe.services;
+        let input = services
+            .input_control_wake
+            .canceled(EXIT_CANCELED, watchdog_fired);
+        let setup_input = self
+            .automation
             .setup_input_host_wake
-            .canceled_by_host_wake(reason, watchdog_fired);
-        let service_wake_canceled = services
+            .canceled_by_host_wake(EXIT_CANCELED, watchdog_fired);
+        let agent = services
             .agent_service_wake
-            .canceled_by_service_wake(reason, watchdog_fired);
-        let input_wake = services.input_control_wake.canceled(reason, watchdog_fired);
-        let setup_input_wake_canceled = setup_input_wake_canceled || input_wake;
-        let vblank_wake_canceled = services
+            .canceled_by_service_wake(EXIT_CANCELED, watchdog_fired);
+        let vblank = services
             .gpu_vblank_wake
-            .canceled_by_vblank_wake(reason, watchdog_fired);
-        let automation_tick_canceled = setup_input_wake_canceled
-            || service_wake_canceled
-            || vblank_wake_canceled;
-        (automation_tick_canceled, input_wake)
-    }
-
-    /// One exit by class, unless an automation wake merged into it.
-    #[inline]
-    unsafe fn on_exit(
-        &mut self,
-        probe: &mut Probe<'_>,
-        reason: u32,
-        automation_tick_canceled: bool,
-    ) -> Result<AfterExit, String> {
-        let vcpu = probe.vcpu;
-        if reason == EXIT_CANCELED {
-            // Check terminal flags even when an automation wake merged
-            // into this cancel: a host diagnostic request must not be
-            // mistaken for a service tick.
-            if let Some(reason) = probe.supervision.host_stop(&self.watchdog_fired).reason() {
-                return Err(reason.into());
-            }
-            if !automation_tick_canceled {
-                return Ok(AfterExit::RunAgain);
-            }
-        }
-        if automation_tick_canceled {
-            return Ok(AfterExit::Automation);
-        }
-        match reason {
-            // The in-kernel GIC owns the vtimer and delivers PPI 27 with no
-            // userspace exit. Never "recover" it by unmasking it or rewriting
-            // CNTV_CVAL on canceled exits: that kept the PPI from going
-            // pending, and UEFI parked in its boot countdown.
-            EXIT_VTIMER => {
-                hv_vcpu_set_vtimer_mask(vcpu, true);
-                let max_exits = probe.config.max_exits;
-                if self.exits >= max_exits {
-                    return Err(format!("exit cap {max_exits}"));
-                }
-                Ok(AfterExit::RunAgain)
-            }
-            EXIT_EXCEPTION => self.on_exception(probe),
-            _ => {
-                *probe.fatal_vcpu_run_error = true;
-                Err(format!("exit reason {reason}"))
-            }
-        }
+            .canceled_by_vblank_wake(EXIT_CANCELED, watchdog_fired);
+        Ok(if input {
+            Some(Wake::Input)
+        } else {
+            (setup_input || agent || vblank).then_some(Wake::Host)
+        })
     }
 
     /// A guest exception (vcpu_exit.rs); one that cannot be handled ends the
-    /// run as a failure.
-    unsafe fn on_exception(&mut self, probe: &mut Probe<'_>) -> Result<AfterExit, String> {
+    /// run as a failure. None: the guest repeats the access.
+    unsafe fn on_exception(&mut self, probe: &mut Probe<'_>) -> Result<Option<Wake>, Stop> {
         let controls = self.secondary_vcpus.as_ref();
         let stopped = StoppedVcpu {
             vcpu: probe.vcpu,
@@ -361,54 +304,41 @@ impl BootGeneration {
             drain: &mut self.drain,
             controls: controls.map_or(&[], |set| set.shared.controls.as_slice()),
         };
-        let handled = stopped.handle();
-        *probe.fatal_vcpu_run_error |= handled.is_err();
-        match handled? {
-            Handled::Retry => return Ok(AfterExit::RunAgain),
+        match stopped.handle().map_err(Stop::failed)? {
+            Handled::Retry => return Ok(None),
             Handled::Device { uart_write: true } => self.automation.gate.mark_serial_output_dirty(),
             Handled::Unlocked | Handled::Device { .. } => {}
             Handled::CpuOff => {
                 hv_vcpu_set_reg(probe.vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
             }
-            Handled::Terminal(action) => return Err(self.psci_stop(action)),
+            Handled::Terminal(action) => return Err(Stop::guest(action)),
         }
-        Ok(AfterExit::Automation)
+        Ok(Some(Wake::Guest))
     }
 
-    /// The automation pass when one is due, then the app's Reset and Pause.
-    unsafe fn after_exit(
-        &mut self,
-        probe: &mut Probe<'_>,
-        automation_tick_canceled: bool,
-        input_wake: bool,
-    ) -> Result<(), String> {
+    /// The automation pass when one is due, then what input.ctl asked for.
+    unsafe fn after_exit(&mut self, probe: &mut Probe<'_>, wake: Wake) -> Result<(), Stop> {
         let tick = Instant::now();
-        let mut host_reset = false;
-        let mut host_pause = None;
-        let automation_stop_reason = if self.automation.gate.should_check(
-            automation_tick_canceled
-                || self.automation.ramfb_sample_loop.due(tick)
-                || self.automation.live_display_exporter.due(tick)
-                || probe.services.live_input.poll_due(tick),
-        ) {
-            let reason = self.automation_tick(probe, input_wake);
-            host_reset = probe.services.live_input.take_host_reset();
-            host_pause = probe.services.live_input.take_host_pause();
-            self.suspend_requested |= probe.services.live_input.take_host_suspend(false);
-            if let Some(directory) = probe.services.live_input.take_host_save() {
-                self.save_requested = Some(directory);
-            }
-            reason
-        } else {
-            None
-        };
-        if let Some(reason) = automation_stop_reason {
-            return Err(reason);
+        let due = wake != Wake::Guest
+            || self.automation.ramfb_sample_loop.due(tick)
+            || self.automation.live_display_exporter.due(tick)
+            || probe.services.live_input.poll_due(tick);
+        if !self.automation.gate.should_check(due) {
+            return Ok(());
         }
-        if host_reset {
-            return Err(self.host_reset());
+        if let Some(reason) = self.automation_tick(probe, wake == Wake::Input) {
+            return Err(Stop::new(StopKind::Host, reason));
         }
-        match crate::pause_gate::request(host_pause, false) {
+        // All taken before a Reset: live_input outlives this boot.
+        let live_input = &mut probe.services.live_input;
+        let reset = live_input.take_host_reset();
+        let pause = live_input.take_host_pause();
+        self.suspend_requested |= live_input.take_host_suspend(false);
+        self.save_requested = live_input.take_host_save().or(self.save_requested.take());
+        if reset {
+            return Err(host_reset());
+        }
+        match crate::pause_gate::request(pause, false) {
             // Paused at the top of the next pass, before vCPU0 runs again.
             crate::pause_gate::Request::Pause => self.pause_requested = true,
             crate::pause_gate::Request::AlreadyRunning => crate::pause_gate::answer_running(),
@@ -416,4 +346,10 @@ impl BootGeneration {
         }
         Ok(())
     }
+}
+
+/// The app's Reset ends the boot exactly as the guest's PSCI SYSTEM_RESET
+/// does, so the runtime recreates the helper.
+fn host_reset() -> Stop {
+    Stop::new(StopKind::Reset, "host reset (input.ctl RESET)")
 }

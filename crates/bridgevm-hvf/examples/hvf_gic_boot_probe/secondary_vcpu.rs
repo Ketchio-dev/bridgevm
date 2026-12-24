@@ -129,29 +129,14 @@ pub(crate) fn run_secondary_until_parked(mut context: SecondaryRunLoopContext<'_
     }
 }
 
-/// Where a secondary's run loop goes after an exit it handled; a step's `Err`
-/// leaves the loop with `run_secondary_until_parked`'s result.
-enum Next {
-    /// Straight back into hv_vcpu_run.
-    Run,
-    /// Through the exit cap first.
-    CheckExitCap,
-}
-
+/// A step's `Err` leaves the loop with `run_secondary_until_parked`'s result.
 impl SecondaryRunLoopContext<'_> {
-    /// Pre-run work, one hv_vcpu_run and its exit, then the exit cap.
+    /// Pre-run work, one hv_vcpu_run and its exit.
     #[inline]
     fn pass(&mut self, offset_version: &mut u64) -> Result<(), bool> {
         self.before_run(offset_version)?;
         let reason = self.run_once()?;
-        if let Next::Run = self.on_exit(reason)? {
-            return Ok(());
-        }
-        let max_exits = self.shared.max_exits;
-        if *self.exits >= max_exits {
-            return Err(self.fail(format_args!("exit cap {max_exits}")));
-        }
-        Ok(())
+        self.on_exit(reason)
     }
 
     /// This vCPU cannot go on: the whole VM stops.
@@ -199,21 +184,25 @@ impl SecondaryRunLoopContext<'_> {
         }
         let reason = unsafe { (*exit).reason };
         *self.exits += 1;
+        let max_exits = self.shared.max_exits;
+        if *self.exits >= max_exits {
+            return Err(self.fail(format_args!("exit cap {max_exits}")));
+        }
         Ok(reason)
     }
 
     /// One exit by class.
     #[inline]
-    fn on_exit(&mut self, reason: u32) -> Result<Next, bool> {
+    fn on_exit(&mut self, reason: u32) -> Result<(), bool> {
         let vcpu = self.vcpu;
         match reason {
             EXIT_CANCELED if self.shared.shutdown.load(Ordering::SeqCst) => return Err(true),
-            EXIT_CANCELED => return Ok(Next::Run),
+            EXIT_CANCELED => return Ok(()),
             EXIT_VTIMER => {
                 unsafe {
                     hv_vcpu_set_vtimer_mask(vcpu, true);
                 }
-                return Ok(Next::Run);
+                return Ok(());
             }
             EXIT_EXCEPTION => {}
             _ => return Err(self.fail(format_args!("stopped on exit reason {reason}"))),
@@ -231,8 +220,7 @@ impl SecondaryRunLoopContext<'_> {
         // SAFETY: this thread owns `vcpu`; `guest_ram` maps the RAM backing,
         // which the primary unmaps only after it has joined this thread.
         match unsafe { stopped.handle() } {
-            Ok(Handled::Retry) => return Ok(Next::Run),
-            Ok(Handled::Unlocked) => {}
+            Ok(Handled::Retry | Handled::Unlocked) => {}
             Ok(Handled::Device { .. }) => {
                 self.shared.pre_run_drain_pending.store(true, Ordering::Release);
             }
@@ -249,6 +237,6 @@ impl SecondaryRunLoopContext<'_> {
             }
             Err(error) => return Err(self.fail(format_args!("{error}"))),
         }
-        Ok(Next::CheckExitCap)
+        Ok(())
     }
 }
