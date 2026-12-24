@@ -182,28 +182,7 @@ final class HvfSecondDisplayTests: XCTestCase {
 
     // MARK: App Windows on both displays
 
-    private final class FakeWindow: HvfAppMacWindow {
-        var window: HvfAppWindow, frame: CGRect, crop: CGRect
-        let act: @MainActor (HvfAppWindowAction) -> Void
-        init(_ window: HvfAppWindow, _ frame: CGRect, _ crop: CGRect, _ act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
-            self.window = window; self.frame = frame; self.crop = crop; self.act = act
-        }
-        func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) { self.window = window; self.frame = frame; self.crop = crop }
-        func order(behind other: any HvfAppMacWindow) {}
-        func orderFront() {}
-        func activate() -> Bool { false }
-        func windowsAnswered() {}
-        func close() {}
-    }
-
-    private final class FakeFactory: HvfAppWindowFactory {
-        var made: [FakeWindow] = []
-        func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
-                        act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
-            made.append(FakeWindow(window, frame, crop, act))
-            return made.last!
-        }
-    }
+    private typealias FakeFactory = HvfAppWindowsRig.FakeFactory
 
     private static let mainScreen = CGRect(x: 0, y: 0, width: 1440, height: 875)
     /// The Mac's other screen is left of the main one; Windows has its second display right of the first.
