@@ -124,9 +124,13 @@ impl LiveInputCommand {
         matches!(self, Self::Reset)
     }
 
+    fn is_suspend(&self) -> bool {
+        matches!(self, Self::Suspend)
+    }
+
     /// Taken by the run loop, never applied to a device.
     fn is_run_control(&self) -> bool {
-        matches!(self, Self::Reset | Self::Pause(_) | Self::Suspend | Self::Save(_))
+        matches!(self, Self::Reset | Self::Pause(_) | Self::Save(_))
     }
 
     /// Input, and the checkpoint that shows its effect, keep their place in
@@ -214,6 +218,8 @@ pub struct LiveInputController {
     /// line that need not keep its place behind input.
     host_scanned_to: u64,
     order: report_order::ReportOrder,
+    /// A SUSPEND was read; whether the input before it is done with.
+    suspend: Option<bool>,
 }
 
 impl LiveInputController {
@@ -229,6 +235,7 @@ impl LiveInputController {
             lines: Default::default(),
             host_scanned_to: 0,
             order: Default::default(),
+            suspend: None,
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),

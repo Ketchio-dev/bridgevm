@@ -12,19 +12,6 @@ use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
 
 const ARMED: [u8; 8] = [0xaa; 8];
 
-fn controller() -> LiveInputController {
-    LiveInputController {
-        source: None,
-        offset: 0,
-        lines: Default::default(),
-        host_scanned_to: 0,
-        order: Default::default(),
-        pending: VecDeque::new(),
-        accepted_pointer_moves: 0,
-        next_poll: Instant::now(),
-    }
-}
-
 /// A keyboard whose guest has armed `count` interrupt-IN buffers, each filled with `ARMED`.
 fn keyboard(count: u64) -> (VirtPlatform, FlatGuestRam) {
     let (mut platform, mut mem) = new_platform_and_ram();
@@ -50,7 +37,7 @@ fn apply(input: &mut LiveInputController, platform: &mut VirtPlatform, mem: &mut
 #[test]
 fn a_controller_reset_stops_wakes_for_a_discarded_release() {
     let (mut platform, mut mem) = keyboard(2);
-    let mut input = controller();
+    let mut input = LiveInputController::without_file();
     platform.set_xhci_report_interval(Duration::from_millis(30));
     apply(&mut input, &mut platform, &mut mem, "KEY enter");
     assert!(input.followup(&platform).is_some());
@@ -61,7 +48,7 @@ fn a_controller_reset_stops_wakes_for_a_discarded_release() {
 #[test]
 fn a_single_append_keeps_its_wake_until_the_last_paced_release() {
     let (mut platform, mut mem) = keyboard(4);
-    let mut input = controller();
+    let mut input = LiveInputController::without_file();
     let start = Instant::now();
     platform.set_xhci_report_interval(Duration::from_millis(30));
     assert!(input.followup(&platform).is_none());
@@ -86,7 +73,7 @@ fn a_single_append_keeps_its_wake_until_the_last_paced_release() {
 #[test]
 fn a_held_key_stays_in_the_report_until_its_up_line() {
     let (mut platform, mut mem) = keyboard(6);
-    let mut input = controller();
+    let mut input = LiveInputController::without_file();
     apply(&mut input, &mut platform, &mut mem, "KEY down:left");
     assert_eq!(read_bytes(&mem, buffer(0), 8), [0, 0, 0x50, 0, 0, 0, 0, 0]);
     // The guest keeps polling: no report while the key is held (its next buffer stays armed).
@@ -130,7 +117,7 @@ fn linux_physical_keys_reach_the_boot_keyboard() {
         return;
     }
     let (mut platform, mut mem) = keyboard(8);
-    let mut input = controller();
+    let mut input = LiveInputController::without_file();
     for command in [
         "KEY down:rightalt", "KEY down:shift", "KEY down:isobackslash", "KEY up:isobackslash",
         "KEY up:rightalt", "KEY up:shift", "KEY down:isograve", "KEY up:isograve",
@@ -155,7 +142,7 @@ fn linux_physical_keys_reach_the_boot_keyboard() {
         assert!(mem.write_bytes(buffer(index), &ARMED));
     };
     arm(&mut mem, 0);
-    let mut input = controller();
+    let mut input = LiveInputController::without_file();
     let start = Instant::now();
     let interval = Duration::from_millis(crate::XHCI_REPORT_INTERVAL_DEFAULT_MS);
     platform.set_xhci_report_interval(interval);
@@ -189,7 +176,7 @@ fn linux_physical_keys_reach_the_boot_keyboard() {
 #[test]
 fn at_most_six_keys_are_held_and_a_seventh_is_rejected() {
     let (mut platform, mut mem) = keyboard(8);
-    let mut input = controller();
+    let mut input = LiveInputController::without_file();
     for key in ["f1", "f2", "f3", "f4", "f5", "ctrl+left"] {
         apply(&mut input, &mut platform, &mut mem, &format!("KEY down:{key}"));
     }

@@ -334,3 +334,49 @@ fn a_paused_guest_is_not_one_that_stopped_reading() {
     desktop.run(&[], POLL_INTERVAL);
     assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
 }
+
+/// How long SUSPEND waits after `lines`, and what the guest has read by then.
+fn suspend_after(desktop: &mut Desktop, lines: &[&str]) -> Duration {
+    let start = desktop.now;
+    desktop.run(lines, Duration::ZERO);
+    desktop.run(&["SUSPEND"], Duration::ZERO);
+    while !desktop.input.take_host_suspend(false) {
+        desktop.run(&[], POLL_INTERVAL);
+        assert!(desktop.now - start < SECOND * 20, "the VM is never saved");
+    }
+    desktop.now - start
+}
+
+#[test]
+fn a_suspend_waits_for_the_input_before_it_while_the_guest_reads() {
+    let mut desktop = Desktop::new(true, true);
+    suspend_after(&mut desktop, &[TEXT, "KEY enter", "POINTER click:1x2"]);
+    let mut expected = [LETTER, KEYS_UP].repeat(20);
+    expected.extend([Key(0, 0x28), KEYS_UP, Pointer(1), Pointer(0)]);
+    assert_eq!(desktop.order(), expected);
+
+    // Nothing to wait for, or a guest that reads nothing.
+    assert!(suspend_after(&mut desktop, &[]) <= POLL_INTERVAL);
+    let mut unread = Desktop::new(false, false);
+    assert!(suspend_after(&mut unread, &[TEXT, "KEY enter"]) < SECOND);
+
+    // A paused guest reads nothing until it is resumed.
+    let mut paused = Desktop::new(true, true);
+    paused.run(&[TEXT, "SUSPEND"], Duration::ZERO);
+    assert!(paused.input.take_host_suspend(true));
+}
+
+#[test]
+fn a_suspend_does_not_wait_for_input_without_a_usb_controller() {
+    use bridgevm_hvf::platform_virt::{VirtPlatformConfig, VirtPlatformDeviceConfig};
+    let mut desktop = Desktop::new(true, true);
+    desktop.platform = VirtPlatform::new_with_config(VirtPlatformConfig {
+        fdt: Default::default(),
+        devices: VirtPlatformDeviceConfig {
+            xhci_present: false,
+            ..Default::default()
+        },
+    });
+    desktop.sent = [0; 2];
+    assert!(suspend_after(&mut desktop, &["KEY enter"]) <= POLL_INTERVAL);
+}

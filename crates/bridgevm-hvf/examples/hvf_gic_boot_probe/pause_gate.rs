@@ -424,7 +424,7 @@ pub(crate) fn pause_and_wait(
         if live_input.take_host_reset() {
             break PausedExit::Reset;
         }
-        if live_input.take_host_suspend() {
+        if live_input.take_host_suspend(true) {
             return PausedExit::Suspend;
         }
         match request(live_input.take_host_pause(), true) {

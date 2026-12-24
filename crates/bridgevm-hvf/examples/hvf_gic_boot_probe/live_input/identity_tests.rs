@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Fixture(PathBuf);
 
@@ -39,16 +39,7 @@ impl Drop for Fixture {
 }
 
 fn controller(path: &Path) -> LiveInputController {
-    LiveInputController {
-        source: Some(InputControlFile::from_path(path.to_owned())),
-        offset: 0,
-        lines: Default::default(),
-        host_scanned_to: 0,
-        order: Default::default(),
-        pending: Default::default(),
-        accepted_pointer_moves: 0,
-        next_poll: Instant::now(),
-    }
+    LiveInputController::new(Some(InputControlFile::from_path(path.to_owned())))
 }
 
 fn unrelated_contents() -> Vec<u8> {

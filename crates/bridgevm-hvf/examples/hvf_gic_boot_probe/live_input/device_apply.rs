@@ -27,6 +27,7 @@ impl LiveInputController {
             self.pending.remove(index);
             press_power_button(platform);
         }
+        self.read_suspend();
         // A reset ends this boot and a pause stops it: the run loop takes
         // either after this tick, and queued input waits until then.
         if self.pending.iter().any(LiveInputCommand::is_run_control) {
@@ -34,6 +35,19 @@ impl LiveInputController {
         }
         self.order.observe(platform, now);
         self.apply_host_commands(platform, mem);
+        self.apply_input(platform, mem, now);
+        if self.suspend.is_some() {
+            self.suspend = Some(!self.input_is_being_read(platform));
+        }
+    }
+
+    /// Queue the KEY or POINTER command whose turn it is.
+    fn apply_input(
+        &mut self,
+        platform: &mut VirtPlatform,
+        mem: &mut dyn GuestMemoryMut,
+        now: Instant,
+    ) {
         let Some(command) = self.pending.front() else {
             drain_linux_keyboard(platform, mem, now);
             return;
@@ -101,6 +115,24 @@ impl LiveInputController {
         }
     }
 
+    /// Whether a SUSPEND should wait: input is left and the guest is taking it.
+    /// What it has not read when the VM is saved is dropped, not kept for the
+    /// resumed Windows, which may be days later.
+    fn input_is_being_read(&self, platform: &VirtPlatform) -> bool {
+        if platform.pending_keyboard_reports() != 0 || platform.has_pending_pointer_reports() {
+            return !self.order.unread();
+        }
+        !self.pending.is_empty() && platform.xhci_hid_endpoints_running().contains(&true)
+    }
+
+    fn read_suspend(&mut self) {
+        let before = self.pending.len();
+        self.pending.retain(|command| !command.is_suspend());
+        if self.pending.len() != before {
+            self.suspend = Some(false);
+        }
+    }
+
     /// The front command's endpoint is busy. The first command behind it for
     /// the other endpoint goes ahead if it is a plain move, so that typing does
     /// not freeze the mouse, or if the guest does not read the busy endpoint.
@@ -146,12 +178,11 @@ impl LiveInputController {
         true
     }
 
-    /// True when a SUSPEND line was read since the last call.
-    pub fn take_host_suspend(&mut self) -> bool {
-        let before = self.pending.len();
-        self.pending
-            .retain(|command| !matches!(command, LiveInputCommand::Suspend));
-        self.pending.len() != before
+    /// True once for a SUSPEND line, when the guest has read the input before it
+    /// or is not going to: a `paused` one reads nothing.
+    pub fn take_host_suspend(&mut self, paused: bool) -> bool {
+        self.read_suspend();
+        self.suspend.take_if(|done| *done || paused).is_some()
     }
 
     /// The directory of a SAVE line read since the last call. One read while
