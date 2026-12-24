@@ -44,7 +44,11 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         async with self.client() as client:
             tools = (await client.list_tools()).tools
             self.assertTrue(all(t.annotations.read_only_hint for t in tools))
-            self.assertIn("bridgevm_status", [t.name for t in tools])
+            descriptions = {t.name: t.description for t in tools}
+            self.assertIn("suspendStatePresent", descriptions["bridgevm_readiness"])
+            self.assertIn("bridgevm_readiness", descriptions["bridgevm_status"])
+            self.assertIn("suspending", descriptions["bridgevm_status"])
+            self.assertIn("snapshot memory", descriptions["bridgevm_snapshot_list"])
             records = (await self.call(client, "list"))["records"]
             self.assertEqual([r["id"] for r in records], list(vmctl_fixture.IDS))
             self.assertNotIn("bundlePath", records[0])

@@ -34,9 +34,15 @@ READ = {
     "list": "List permitted saved VM IDs and configurations. Use status for running state.",
     "inspect": "Read the saved configuration summary for one exact VM ID.",
     "settings": "Read saved VM preferences, not live state. Missing preferences are unspecified, not false.",
-    "snapshot-list": "List saved snapshot IDs, dates and live-state flags, newest first. Does not verify or restore snapshots.",
-    "readiness": "Check launch prerequisites without starting. Launch blockers and release blockers differ.",
-    "status": "Observe retained sessions, ownership, pause and Guest Tools state. lastOwnedExit describes the runner, not a Windows shutdown. audioOutputStartup reports startup only, not whether sound is audible.",
+    "snapshot-list": ("List saved snapshot IDs and dates, newest first. live indicates snapshot memory, not current VM state. "
+                      "Does not verify or restore snapshots."),
+    "readiness": ("Check launch prerequisites without starting. Launch and release blockers differ. "
+                  "suspendStatePresent reports a saved memory file for the next start, not whether it can resume. "
+                  "Omitted means unknown."),
+    "status": ("Observe retained sessions, ownership and Guest Tools. paused includes in-memory pause and saving to disk "
+               "(suspending: true). Check bridgevm_readiness for saved memory, even with no session. "
+               "lastOwnedExit describes the runner, not a Windows shutdown. "
+               "audioOutputStartup reports startup only, not whether sound is audible."),
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
     "wait-guest": "Wait for Guest Tools service startup on the same running VM. Does not send a guest command.",
 }
