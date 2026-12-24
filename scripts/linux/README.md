@@ -134,9 +134,9 @@ or Tab in text: look at what was typed in a screenshot, then send the `enter` ke
   control-file line, **not** characters that Linux received. A refused request
   queues none. Never replay an uncertain one: it could type the text twice.
 - Reports are paced at 30 ms, so 32 characters take about two seconds or longer.
-  Later keys and text wait behind it. Clicks, scrolls, resizes and power
-  requests do **not**: a click can land after the first character. Before
-  clicking or scrolling, take screenshots until all the text appears.
+  Later keys, text, clicks and scrolls wait behind it while Linux is reading
+  the keyboard. Resizes and power requests do **not** wait. Before clicking or
+  scrolling, still take screenshots until all the text appears.
   If focus moves meanwhile, the rest goes to the new target. A guest USB reset or
   restart can discard characters.
 - With `--allow-input`, a client can type and run commands in Linux. Do not send
@@ -252,9 +252,9 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60,"toX":300,"toY":60}`. Both ends must
   be inside the latest returned image. All click rules above apply. Raw socket commands
   are `double-click` and `drag`. Each gesture is one control line that includes its
-  release. A drag takes up to two seconds, and keys sent meanwhile can arrive
-  before it ends: send nothing else until a new screenshot shows the result. Build the probe from the same version. An older one ignores both
-  gestures, though the launcher still answers `queued: true`.
+  release. Wait up to two seconds and send nothing else until a new screenshot
+  shows the result. Build the probe from the same version. An older one ignores
+  both gestures, though the launcher still answers `queued: true`.
 - To move the pointer and send **one vertical wheel notch**, start with
   `--control-socket --allow-scroll` and give MCP **both** `--allow screen --allow scroll`.
   This does not grant clicks, keys or resize. Call `bridgevm_linux_scroll` with
