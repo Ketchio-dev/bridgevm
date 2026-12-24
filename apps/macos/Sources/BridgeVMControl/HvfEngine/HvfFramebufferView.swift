@@ -77,6 +77,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     let guestCursor = HvfGuestCursorPresenter()
     /// Whether this view's window is the key window, and where the pointer is in the view; tests set them.
     lazy var windowIsKey: () -> Bool = { [weak self] in self?.window?.isKeyWindow == true }
+    var appIsActive: () -> Bool = { NSApplication.shared.isActive }
     lazy var hostPointer: () -> CGPoint? = { [weak self] in
         guard let self, let window = self.window else { return nil }
         return self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -109,7 +110,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// HvfMouseCapture.hold; tests replace it so they never touch the Mac's pointer.
     var holdMacPointer: (CGPoint?) -> Void = { HvfMouseCapture.hold(at: $0) }
     func releaseForDragOut() { pointerCapture.cancel() }
-    /// The window at a point of the screen (HvfSecondDisplay.otherDisplay); tests set it.
+    /// The window at a point of the screen; tests set it.
     var windowNumberAt: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
 
     func updateSession(_ next: HvfEngineSession) {
@@ -660,10 +661,21 @@ final class FBLayerView: HvfFramebufferTextInput {
             guestCursor.refresh(path: live ? frameSource.guestCursorPath : nil)
         }
         let fit = HvfDisplayFit(viewSize: bounds.size, imageSize: guestSize, crop: crop)
-        let presentation = HvfGuestCursorPresentation.decide(
-            cursor: guestCursor.state, keyWindow: windowIsKey(), pointer: pointer, fit: fit, imageSize: guestSize,
+        var presentation = HvfGuestCursorPresentation.decide(
+            cursor: guestCursor.state, keyWindow: hasPointer(pointer), pointer: pointer, fit: fit, imageSize: guestSize,
             paused: session?.pause.holdsInput == true)
+        // An app window is a Mac window: no second pointer stays behind in it.
+        if crop != nil { presentation.sprite = nil }
         guestCursor.apply(presentation, fit: fit, in: layer)
+    }
+
+    /// Whether the Mac's pointer at `pointer` is this window's to draw: the key window's, or that of an app window or
+    /// one of two displays, which Windows follows the pointer over while another is key (updateTrackingAreas).
+    private func hasPointer(_ pointer: CGPoint?) -> Bool {
+        if windowIsKey() { return true }
+        guard crop != nil || session?.config.usesSecondDisplay == true, let pointer, bounds.contains(pointer),
+              appIsActive(), let window else { return false }
+        return windowNumberAt(window.convertPoint(toScreen: convert(pointer, to: nil))) == window.windowNumber
     }
 
     /// With a button held on the guest, a point past the image is its nearest point on the image: Windows sees the

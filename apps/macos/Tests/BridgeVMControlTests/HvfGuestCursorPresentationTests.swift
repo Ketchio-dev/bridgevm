@@ -64,8 +64,9 @@ final class HvfGuestCursorPresentationTests: XCTestCase {
         earlierBoot.shapeThisBoot = false
         var outside = shown
         outside.x = 199  // the pointer, at the hot spot, is at 201: off the 200-pixel guest frame
+        XCTAssertEqual(decide(hidden), HvfGuestCursorPresentation(macCursor: false, hidden: true, sprite: nil))
+        for cursor in [nil, earlierBoot] { XCTAssertEqual(decide(cursor), .none) }
         for cursor in [nil, hidden, earlierBoot] {
-            XCTAssertEqual(decide(cursor), .none)
             XCTAssertEqual(decide(cursor, pointer: nil), .none)
         }
         XCTAssertEqual(decide(outside, pointer: nil), .none)
