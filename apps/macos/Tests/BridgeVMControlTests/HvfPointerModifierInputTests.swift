@@ -288,6 +288,43 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// W, D, Shift and Space held with a move and a click. The Mac's Korean input source gives other characters for the
+    /// same places, a repeat sends nothing, and every way out leaves nothing down.
+    func testACapturedKeyboardHoldsPhysicalKeysAndReleasesThem() throws {
+        func key(_ type: NSEvent.EventType, _ code: UInt16, _ characters: String, repeat again: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: again, keyCode: code))
+        }
+        for focusLoss in [false, true] {
+            try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+                capture(view, session)
+                view.keyDown(with: try key(.keyDown, 0x0d, "ㅈ"))
+                view.keyDown(with: try key(.keyDown, 0x0d, "ㅈ", repeat: true))
+                view.flagsChanged(with: try modifier(0x38, flags: .shift))
+                view.mouseMoved(with: PointerEvent(moved: CGVector(dx: 9, dy: 0)))
+                view.keyDown(with: try key(.keyDown, 0x02, "D"))
+                view.mouseDown(with: PointerEvent(.shift))
+                view.keyDown(with: try key(.keyDown, 0x31, " "))
+                XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT down:w", "KEYINPUT down:shift", "moveby:9,0",
+                    "KEYINPUT down:d", "press:here", "KEYINPUT down:space"])
+                negotiated = try fixture.commands().count
+                if focusLoss {
+                    view.windowResignedKey()
+                } else {
+                    view.keyUp(with: try key(.keyUp, 0x0d, "ㅈ"))
+                    view.flagsChanged(with: try modifier(0x38, flags: []))
+                    view.mouseUp(with: PointerEvent())
+                    view.keyUp(with: try key(.keyUp, 0x31, " "))
+                    view.keyUp(with: try key(.keyUp, 0x02, "ㅇ"))
+                }
+                XCTAssertEqual(Set(try deliver(fixture, session)), ["KEYINPUT up:w", "KEYINPUT up:shift", "release:here",
+                                                                    "KEYINPUT up:space", "KEYINPUT up:d"])
+                XCTAssertTrue(session.heldKeys.actions.isEmpty)
+                XCTAssertNil(try fixture.bytes(fixture.input))
+            }
+        }
+    }
+
     /// Movement made while the queue has no room is kept, not lost.
     func testCapturedMovementWaitsForRoom() throws {
         try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
@@ -464,12 +501,12 @@ final class HvfPointerModifierInputTests: XCTestCase {
     }
 
     private func withOrderedDisplay(
-        pointer: [String], _ body: (FBLayerView, HvfEngineSession, HvfRuntimeKeyboardDraftFixture) throws -> Void
+        pointer: [String], keys: [String] = [], _ body: (FBLayerView, HvfEngineSession, HvfRuntimeKeyboardDraftFixture) throws -> Void
     ) throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try withDisplay(fixture) { view, session in
-            try fixture.negotiateOrderedInput(session, modifierChords: true, pointer: pointer)
+            try fixture.negotiateOrderedInput(session, modifierChords: true, pointer: pointer, keys: keys)
             negotiated = try fixture.commands().count
             try body(view, session, fixture)
         }

@@ -157,7 +157,8 @@ extension HvfEngineSession {
     /// The `:<modifiers>` field for an agent that takes held modifiers on a pointer action, else nothing. Each
     /// request presses and releases them itself, so a drag's press and release carry their own.
     private func heldModifiers(_ modifiers: String) -> String {
-        modifiers.isEmpty || !inputDriver.router.takes(.pointerModifiers) ? "" : ":" + modifiers
+        // A captured mouse's keyboard holds the modifiers themselves.
+        modifiers.isEmpty || holdsPhysicalKeys || !inputDriver.router.takes(.pointerModifiers) ? "" : ":" + modifiers
     }
 
     private func mappedPointer(_ location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect?) -> (x: UInt16, y: UInt16)? {

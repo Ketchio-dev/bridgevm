@@ -18,6 +18,8 @@ extension HvfEngineSession {
             case let .key(command):
                 if command.hasPrefix(HvfModifierChord.up) { continue }
                 let key = HvfModifierChord.heldAction(command) ?? command
+                // A captured mouse's held key: a tap of it would type into the sign-in or UAC screen.
+                if key != command, HvfModifierChord.isCharacter(key) || HvfModifierChord.modifiers.contains(key) { continue }
                 sent = legacyPaste.pending != nil ? legacyPaste.hold(.key(key)) : appendLiveInput("KEY " + key)
             case let .text(text, draft):
                 if legacyPaste.pending != nil {

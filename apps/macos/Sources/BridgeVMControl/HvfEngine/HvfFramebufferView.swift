@@ -300,6 +300,7 @@ final class FBLayerView: HvfFramebufferTextInput {
         guard crop == nil, let session, session.mouseCaptured else { return false }
         session.mouseLook.dx += event.deltaX
         session.mouseLook.dy += event.deltaY
+        session.flushMouseLook() // at once; behind a move still going in, it joins the one that waits
         return true
     }
 
@@ -518,6 +519,31 @@ final class FBLayerView: HvfFramebufferTextInput {
         cancelModifierTap()
         releaseMouse()
         return true
+    }
+
+    /// Command chords stay as they are, so ⌃⌘M and ⌘Tab work.
+    private var holdsPhysicalKeys: Bool { crop == nil && session?.holdsPhysicalKeys == true }
+
+    override func keyDown(with event: NSEvent) {
+        guard holdsPhysicalKeys, !event.modifierFlags.contains(.command),
+              let action = HvfModifierChord.physicalName(keyCode: event.keyCode) else { return super.keyDown(with: event) }
+        session?.holdPhysicalKey(action, keyCode: event.keyCode)
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        guard holdsPhysicalKeys else { return super.flagsChanged(with: event) }
+        cancelModifierTap()
+        // The Mac sends no key-up for a key released while Command is down.
+        if event.modifierFlags.contains(.command) { session?.releaseHeldKeys(); return }
+        let (action, flag): (String, NSEvent.ModifierFlags)
+        switch event.keyCode { // kVK_Shift, kVK_Control, kVK_Option and their right-hand keys
+        case 0x38, 0x3c: (action, flag) = ("shift", .shift)
+        case 0x3b, 0x3e: (action, flag) = ("ctrl", .control)
+        case 0x3a, 0x3d: (action, flag) = ("alt", .option)
+        default: return
+        }
+        if session?.heldKeys.action(event.keyCode) != nil { session?.sendKeyUp(keyCode: event.keyCode) }
+        else if event.modifierFlags.contains(flag) { session?.holdPhysicalKey(action, keyCode: event.keyCode) }
     }
 
     override var guestInputAvailable: Bool { session != nil && hasGuestSize }

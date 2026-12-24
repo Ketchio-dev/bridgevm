@@ -11,6 +11,8 @@ enum HvfInputCapability: String {
     case printScreen = "BVINPUT_KEYS PRINTSCREEN"
     /// A held key's halves, `down:<key>` and `up:<key>` (HvfModifierChord.down); an older agent taps every key.
     case keyHold = "BVINPUT_KEYS HOLD"
+    /// `down:w` and `up:w`: a character key held by itself, for a captured mouse's games (HvfMouseCapture).
+    case physicalKeys = "BVINPUT_KEYS PHYSICAL"
     /// `scrollunits:<v>,<h>@<x>x<y>` (HvfPointerScrollEncoding); an older agent takes `scroll:` notches only.
     case scrollUnits = "BVINPUT_POINTER SCROLL_UNITS"
     /// A pointer action's held-modifier field (`press:<x>x<y>:cs`, HvfPointerInputEncoding).
@@ -56,6 +58,7 @@ struct HvfInputCapabilitiesRequest {
         guard case let .key(command) = event else { return true }
         let key = HvfModifierChord.heldAction(command) ?? command
         guard takes(.keyHold) || key == command else { return false }
+        if HvfModifierChord.isCharacter(key) { return key != command && takes(.physicalKeys) }
         // An agent without the marker refuses Print Screen, so it never gets it; in a chord the generic marker too.
         if key.split(separator: "+").last.map(String.init) == HvfModifierChord.printScreen {
             return takes(.printScreen) && (takes(.modifierChords) || key == HvfModifierChord.printScreen)

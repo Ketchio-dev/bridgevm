@@ -4,6 +4,7 @@ import SwiftUI
 
 /// View > Capture Mouse, for games that turn with the mouse: the Mac pointer is hidden and held still, and Windows
 /// gets how far the mouse moved, with clicks and scrolls where its own pointer is (`here`, bvagent-pointer-input.cs).
+/// The keyboard then holds keys by their place, modifiers included, instead of typing text.
 enum HvfMouseCapture {
     static let shortcut = KeyboardShortcut("m", modifiers: [.control, .command])
 
@@ -32,6 +33,16 @@ extension HvfEngineSession {
         return inputDriver.router.takes(.relativePointer) ? nil : "needs current Guest Tools"
     }
 
+    var holdsPhysicalKeys: Bool { mouseCaptured && inputDriver.router.takes(.physicalKeys) }
+
+    /// Presses a captured keyboard's key until its key-up. A repeat, a second Shift or a key over the limit does nothing:
+    /// a tap instead could type.
+    func holdPhysicalKey(_ action: String, keyCode: UInt16) {
+        guard heldKeys.actions.count < HvfHeldKeys.maximum, !heldKeys.actions.contains(where: { $0.action == action }),
+              inputDriver.router.keyHold, sendKey(HvfModifierChord.down + action) else { return }
+        heldKeys.press(keyCode, action)
+    }
+
     /// Sends the whole counts moved since the last send. What Windows cannot take yet stays in the sum.
     func flushMouseLook() {
         let limit = CGFloat(HvfPointerInputEncoding.maxRelative)
@@ -57,6 +68,7 @@ extension FBLayerView {
     func releaseMouse(later: Bool = false) {
         guard crop == nil, let session, session.mouseCaptured else { return }
         releaseForDragOut() // held buttons go up while they still count as captured: without a position
+        session.releaseHeldKeys()
         holdMacPointer(nil)
         if later { DispatchQueue.main.async { session.mouseCaptured = false } } else { session.mouseCaptured = false }
     }
