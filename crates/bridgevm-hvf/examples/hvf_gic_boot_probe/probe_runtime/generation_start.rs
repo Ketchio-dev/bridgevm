@@ -63,7 +63,7 @@ impl BootAutomation {
         pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     ) -> Self {
         let vcpu = probe.vcpu;
-        let scripted_input = ScriptedInput::all_from_env();
+        let scripted_input = ScriptedInput::from_env();
         let ramfb_sample_loop = RamfbSampleLoop::from_env();
         let live_display_exporter = LiveDisplayExporter::from_env();
         let setup_input_host_wake = SetupInputHostWake::new();
@@ -74,7 +74,7 @@ impl BootAutomation {
             harness.share_agent_survives_battery(&services.agent_survives_battery);
             harness
         });
-        let gate = AutomationGate::new(!scripted_input.is_empty());
+        let gate = AutomationGate::new(scripted_input.is_some());
         // Host-driven vCPU0 work with no wake of its own: without a steady
         // waker the main loop sleeps in hv_vcpu_run while the desktop idles
         // (ServiceWake). So it does for a guest halted at a KD breakpoint,

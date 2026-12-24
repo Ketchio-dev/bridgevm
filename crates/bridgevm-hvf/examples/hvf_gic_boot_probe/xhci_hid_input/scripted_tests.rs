@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
-use bridgevm_hvf::xhci::PointerInputAction;
+use bridgevm_hvf::xhci::{PointerInputAction, SetupInputAction};
 
 use super::test_support::*;
 use super::{parse_pointer_input_actions, ScriptedInput};
@@ -10,12 +10,12 @@ use super::{parse_pointer_input_actions, ScriptedInput};
 const MARKER: &str = "READY";
 const MS: Duration = Duration::from_millis(1);
 
-fn script(name: &'static str, actions: &str, delay_ms: &str, captures_ms: &str) -> ScriptedInput {
+fn script(actions: &str, delay_ms: &str, captures_ms: &str) -> ScriptedInput {
     let captures = Some(captures_ms);
-    ScriptedInput::parse(name, actions, Some(MARKER), Some(delay_ms), captures).unwrap()
+    ScriptedInput::parse(actions, Some(MARKER), Some(delay_ms), captures).unwrap()
 }
 
-/// A guest whose driver polls the keyboard and the pointer, 30 ms apart.
+/// A guest whose driver polls the keyboard, 30 ms apart.
 fn guest() -> (VirtPlatform, FlatGuestRam) {
     let (mut platform, mut mem) = new_platform_and_ram();
     program_xhci_bar0(&mut platform, &mut mem);
@@ -38,7 +38,7 @@ fn post_key_transfers(mem: &mut FlatGuestRam, count: u64) {
 #[test]
 fn a_bad_script_is_refused() {
     let parse = |actions, delay, captures| {
-        ScriptedInput::parse("setup-input", actions, None, delay, captures).err()
+        ScriptedInput::parse(actions, None, delay, captures).err()
     };
     assert_eq!(parse("enter", None, None), None);
     assert_eq!(parse("hello", None, None), Some("arbitrary_text"));
@@ -50,7 +50,7 @@ fn a_bad_script_is_refused() {
 fn keys_wait_for_the_marker_and_the_delay_then_go_once() {
     let (mut platform, mut mem) = guest();
     post_key_transfers(&mut mem, 2);
-    let mut keys = script("setup-input", "enter", "50", "5,15");
+    let mut keys = script("enter", "50", "5,15");
     let mut labels = Vec::new();
     let start = Instant::now();
     let mut tick = |platform: &mut VirtPlatform, mem: &mut FlatGuestRam, ms: u32| {
@@ -83,7 +83,7 @@ fn keys_wait_for_the_marker_and_the_delay_then_go_once() {
 #[test]
 fn keys_a_reset_dropped_unsent_go_again() {
     let (mut platform, mut mem) = guest();
-    let mut keys = script("setup-input", "enter", "0", "5");
+    let mut keys = script("enter", "0", "5");
     let mut labels = Vec::new();
     emit_uart(&mut platform, MARKER.as_bytes());
     let now = Instant::now();
@@ -100,23 +100,20 @@ fn keys_a_reset_dropped_unsent_go_again() {
 }
 
 #[test]
-fn scripts_on_one_marker_type_one_after_another() {
+fn keys_wait_for_the_ones_still_going_out() {
     let (mut platform, mut mem) = guest();
-    let mut scripts = [
-        script("setup-input", "text:cmd", "0", "5"),
-        script("setup-input-2", "enter", "10", "5"),
-        script("setup-input-3", "text:ip,enter", "20", "5"),
-    ];
+    platform
+        .queue_xhci_setup_input_actions(&[SetupInputAction::Enter; 2])
+        .unwrap();
+    let mut keys = script("text:ip", "0", "5");
     emit_uart(&mut platform, MARKER.as_bytes());
-    let expected = [0x06, 0x10, 0x07, 0x28, 0x0c, 0x13, 0x28];
+    let expected = [0x28, 0x28, 0x0c, 0x13];
     post_key_transfers(&mut mem, expected.len() as u64 * 2);
     let base = Instant::now();
-    for tick in 0..60 {
+    for tick in 0..40 {
         let now = base + MS * 10 * tick;
         platform.set_host_now(now);
-        for script in &mut scripts {
-            script.tick(&mut platform, &mut mem, now, &mut Vec::new());
-        }
+        keys.tick(&mut platform, &mut mem, now, &mut Vec::new());
         platform.drain_xhci_setup_input_reports(&mut mem);
     }
     for (index, usage) in (0..).zip(expected) {
@@ -127,28 +124,13 @@ fn scripts_on_one_marker_type_one_after_another() {
 }
 
 #[test]
-fn a_pointer_script_moves_the_guest_pointer() {
-    let (mut platform, mut mem) = guest();
-    write_dci5_normal_trb(&mut mem, DCI5_RING, DCI5_POINTER_BUFFER);
-    let mut pointer = script("pointer-input", "move:16384x8192", "0", "5");
-    emit_uart(&mut platform, MARKER.as_bytes());
-    let (now, mut labels) = (Instant::now(), Vec::new());
-    let wake = pointer.tick(&mut platform, &mut mem, now, &mut labels);
-    assert_eq!((wake, labels), (Some(now + MS * 5), vec!["pointer-input-before".to_string()]));
-    let report = read_bytes(&mem, DCI5_POINTER_BUFFER, 6);
-    assert_eq!(report, [0, 0, 0x40, 0, 0x20, 0]);
-}
-
-#[test]
 fn pointer_actions_parse() {
     use PointerInputAction::{Click, Move, Press, Release, Scroll};
     let at = |x, y| bridgevm_hvf::xhci::PointerPosition::new(x, y).unwrap();
     let center = at(16383, 16383);
     assert_eq!(
         parse_pointer_input_actions(
-            "press:1x2 move:3x4,release:3x4 right-click:center scroll:-3@3x4 click:5x6",
-            false
-        )
+            "press:1x2 move:3x4,release:3x4 right-click:center scroll:-3@3x4 click:5x6")
         .unwrap(),
         [
             Press { position: at(1, 2), buttons: 1 },
@@ -168,10 +150,10 @@ fn pointer_actions_parse() {
         ("click:32768x1", "coordinate_out_of_range"),
         ("click:65537x1", "coordinate_out_of_range"),
     ] {
-        assert_eq!(parse_pointer_input_actions(value, false), Err(error), "{value}");
+        assert_eq!(parse_pointer_input_actions(value), Err(error), "{value}");
     }
     let many = "click:1x1,".repeat(17);
-    assert_eq!(parse_pointer_input_actions(&many, false), Err("too_long"));
+    assert_eq!(parse_pointer_input_actions(&many), Err("too_long"));
     let many = "move:1x1,".repeat(14);
-    assert!(parse_pointer_input_actions(&many, false).is_ok());
+    assert!(parse_pointer_input_actions(&many).is_ok());
 }

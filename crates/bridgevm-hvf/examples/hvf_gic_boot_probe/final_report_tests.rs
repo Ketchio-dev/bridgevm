@@ -29,7 +29,7 @@ fn report(directory: &Path, reason: &str) {
     }
     println!("BVAGENT READY host=TEST t=1");
     let platform = Mutex::new(platform);
-    persist_and_report_stop(&platform, &config, &mut lease, &ram, (0, 1), reason, &[]);
+    persist_and_report_stop(&platform, &config, &mut lease, &ram, (0, 1), reason, None);
 }
 
 /// The packaged runner decides whether a run ended well by this reader;

@@ -166,8 +166,7 @@ fn controller_reset_during_a_drag_drops_the_rest_of_it() {
 #[test]
 fn a_gesture_is_one_whole_linux_only_command() {
     for value in ["double-click:1x2", "drag:1x2:3x4"] {
-        assert!(parse_pointer_input_actions(value, false).is_err());
-        assert!(crate::env_flag(FLAG) || parse_pointer_input_actions(value, true).is_err());
+        assert!(crate::env_flag(FLAG) || parse_pointer_input_actions(value).is_err());
     }
     if !in_linux_mode("a_gesture_is_one_whole_linux_only_command") {
         return;
@@ -175,7 +174,7 @@ fn a_gesture_is_one_whole_linux_only_command() {
     // Whatever survives of a cut or joined line never presses without releasing.
     let whole = "drag:11x22:33x44";
     for end in 1..whole.len() {
-        if let Ok(actions) = parse_pointer_input_actions(&whole[..end], true) {
+        if let Ok(actions) = parse_pointer_input_actions(&whole[..end]) {
             assert!(matches!(
                 actions.last(),
                 Some(bridgevm_hvf::xhci::PointerInputAction::Release(_))
@@ -193,7 +192,7 @@ fn a_gesture_is_one_whole_linux_only_command() {
         "drag:1x2:3x4,press:1x2",
         "drag:1x2:3x4POINTER click:1x2",
     ] {
-        assert!(parse_pointer_input_actions(value, true).is_err(), "{value}");
+        assert!(parse_pointer_input_actions(value).is_err(), "{value}");
     }
 }
 

@@ -53,7 +53,7 @@ impl BootGeneration {
         let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
         let mut captures = Vec::new();
-        for script in &mut automation.scripted_input {
+        if let Some(script) = &mut automation.scripted_input {
             let now = std::time::Instant::now();
             if let Some(due) = script.tick(locked_platform, probe.guest_ram, now, &mut captures) {
                 automation
