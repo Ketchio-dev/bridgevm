@@ -40,11 +40,12 @@ UNCERTAIN = {
                      "It was not repeated.",
     "pointer": "Windows may still hold the left button down. Check Windows before sending anything else; a click there "
                "releases it. The drag was not replayed.",
+    "set-field": "The text was sent once, but the app hasn't confirmed it. Check the field. It was not repeated.",
     "put-file": "Copy not confirmed. The file may still arrive; check the Windows desktop before copying it again.",
 }
 
 
-REQUESTS = ("launch-app", "focus-window", "press-control")  # Their results say whether one was sent.
+REQUESTS = ("launch-app", "focus-window", "press-control", "set-field")  # Their results say whether one was sent.
 
 
 def native(options, command, *operands):
@@ -388,6 +389,41 @@ def caret(guest, options):
                   caret=dict(x=x, y=y, width=width, height=height))
 
 
+def window_lines(rows):
+    lines = [f"Windows guest windows: {len(rows)}"]
+    for row in rows:
+        state = next((flag for flag in ("taskbar", "popup", "minimized", "foreground") if row[flag]), "background")
+        lines.append(f"{row['hwnd']}:{row['pid']}\t{state}\t{row['width']}x{row['height']} at "
+                     f"{row['x']},{row['y']}\t{row['title']!r}")
+    return lines
+
+
+def screen_state(guest, options, rows=None):
+    """With --state: the windows and the front one's controls. The action before it stands even if this fails."""
+    if not options.state:
+        return {}
+    state = {}
+    try:
+        if rows is None:
+            time.sleep(0.3)  # Many apps open a dialog just after they answer.
+            rows = windows(guest)
+        state["windows"] = rows
+        front = [f"{row['hwnd']}:{row['pid']}" for row in rows if row["foreground"] and not row["taskbar"]]
+        if len(front) != 1:
+            raise ControlError("No app window is in front, so no controls were read.")
+        state["controls"], state["complete"] = read_controls(guest, front[0])
+    except OPERATION_ERRORS as error:
+        state["stateError"] = str(error) if isinstance(error, ControlError) else "Could not read the windows and controls."
+    return state
+
+
+def state_lines(state):
+    lines = window_lines(state["windows"]) if "windows" in state else []
+    if "controls" in state:
+        lines += control_lines(state["controls"], state["complete"])
+    return lines + ([state["stateError"]] if "stateError" in state else [])
+
+
 def list_windows(guest, options):
     title, closed = options.wait_title, options.wait_closed and window_target(options.wait_closed)
     while True:
@@ -403,13 +439,9 @@ def list_windows(guest, options):
                 "The window is still open. Check for a dialog that needs an answer." if title is None else
                 "No window with that title appeared. Check the listed windows for a dialog or a different title."))
         time.sleep(0.5)
-    summary = f"Windows guest windows: {len(rows)}"
-    if not options.json:
-        for row in rows:
-            state = next((flag for flag in ("taskbar", "popup", "minimized", "foreground") if row[flag]), "background")
-            summary += (f"\n{row['hwnd']}:{row['pid']}\t{state}\t{row['width']}x{row['height']} at "
-                        f"{row['x']},{row['y']}\t{row['title']!r}")
-    return report(options, 0, output=summary, windows=rows)
+    state = {"windows": rows} | screen_state(guest, options, rows)
+    lines = state_lines(state)
+    return report(options, 0, output=lines[0] if options.json else "\n".join(lines), **state)
 
 
 def focus(guest, options):
@@ -424,6 +456,8 @@ CONTROL_ERRORS = {
     "ambiguous": "More than one control has that type and name. Add its automationId, or use a screenshot and a click.",
     "changed": "The control changed while it was being found. List the controls again.",
     "disabled": "The control is disabled.",
+    "password": "This is a password field. The user must fill it in.",
+    "unsettable": "This control's text can't be set by name. Click it, then type.",
     "unpressable": "The control can't be pressed by name. Use a screenshot and a click.",
     "too-many": "The window has too many controls to be sure this is the right one. Use a screenshot and a click.",
     "window": "The window is closed, minimized or belongs to another process. List the windows again.",
@@ -437,7 +471,9 @@ def query_controls(guest, request, **how):
     # An older relay answers PING itself rather than treating a new verb as a shell command.
     command = f"PING BVCONTROLS2 {uuid.uuid4()} {request}"
     update = "Update BridgeVM and Guest Tools to use controls."
-    code, output = guest.run(command, refusal=(f"BVAGENT {command} -> PONG", update), **how)
+    # The relay leaves the text for a field out of its log.
+    label = command.rpartition(" ")[0] if request.startswith("set ") else command
+    code, output = guest.run(command, label=label, refusal=(f"BVAGENT {command} -> PONG", update), **how)
     if code == 255:
         guest.acted = False
         raise ControlError(update)
@@ -447,36 +483,57 @@ def query_controls(guest, request, **how):
         return lines
     if reason is not None and not any(line.startswith("SENT ") for line in lines):
         guest.acted = False
-    raise ControlError(CONTROL_ERRORS.get(reason, "Windows could not read this window's controls. Use a screenshot."))
+    raise ControlError(CONTROL_ERRORS.get(reason, "Windows could not read or change this window's controls. Update Guest Tools, or use a screenshot."))
+
+
+def read_controls(guest, target):
+    *rows, last = query_controls(guest, "list " + window_target(target).replace(":", " "))
+    try:
+        return parse_controls(rows if last.startswith("END ") else [*rows, last]), last == "END complete"
+    except ValueError:
+        raise ControlError("Invalid control list. Check the window and update Guest Tools.") from None
+
+
+def control_lines(found, complete):
+    lines = [f"Windows controls: {len(found)}" + ("" if complete else " (partial: the app was slow or has more)")]
+    for c in found:
+        shown = "password" if c.get("password") else repr(c["value"]) if "value" in c else ""
+        lines.append(f"{c['type']}\t{c['name']!r}\t{c.get('automationId', '')!r}\t{'' if c['enabled'] else 'disabled'}\t"
+                     f"{c['width']}x{c['height']} at {c['x']},{c['y']}\t{shown}")
+    return lines
 
 
 def controls(guest, options):
-    *rows, last = query_controls(guest, "list " + window_target(options.target).replace(":", " "))
-    complete = last == "END complete"
-    try:
-        found = parse_controls(rows if last.startswith("END ") else [*rows, last])
-    except ValueError:
-        raise ControlError("Invalid control list. Check the window and update Guest Tools.") from None
-    summary = f"Windows controls: {len(found)}" + ("" if complete else " (partial: the app was slow or has more)")
-    if not options.json:
-        for c in found:
-            shown = "password" if c.get("password") else repr(c["value"]) if "value" in c else ""
-            summary += (f"\n{c['type']}\t{c['name']!r}\t{c.get('automationId', '')!r}\t{'' if c['enabled'] else 'disabled'}\t"
-                        f"{c['width']}x{c['height']} at {c['x']},{c['y']}\t{shown}")
-    return report(options, 0, output=summary, controls=found, complete=complete)
+    found, complete = read_controls(guest, options.target)
+    lines = control_lines(found, complete)
+    return report(options, 0, output=lines[0] if options.json else "\n".join(lines), controls=found, complete=complete)
 
 
-def press_control(guest, options):
+def act_on_control(guest, options, verb, done, *more, **how):
+    """One press or text change by exact name, sent at most once."""
     if not (options.name or options.id):
         raise ControlError("Give the control's name or its automationId.")
     if not re.fullmatch("[a-z]{1,16}", options.type) or max(len(options.name), len(options.id or "")) > 256:
         raise ControlError("Use type, name and automationId from controls --json.")
-    lines = query_controls(guest, "press {} {} {} {}".format(
-        window_target(options.target).replace(":", " "), options.type, b64(options.name) or "-", b64(options.id or "") or "-"),
-        action=True)
+    lines = query_controls(guest, " ".join([
+        verb, window_target(options.target).replace(":", " "), options.type,
+        *(b64(text) or "-" for text in (options.name, options.id or "", *more))]), action=True, **how)
+    state = screen_state(guest, options)
     if lines[-1] != "DONE":
-        raise ControlError("unconfirmed")  # Sent: main reports it as uncertain.
-    return report(options, 0, output="Pressed once. Check the app for the result.", requested=True)
+        return report(options, 1, error=UNCERTAIN[options.command], requested=None, **state)
+    output = done if options.json else "\n".join([done, *state_lines(state)])
+    return report(options, 0, output=output, requested=True, **state)
+
+
+def press_control(guest, options):
+    return act_on_control(guest, options, "press", "Pressed once. Check the app for the result.")
+
+
+def set_field(guest, options):
+    text = sys.stdin.buffer.read().decode("utf-8") if options.stdin else options.value
+    if len(text.encode("utf-16-le")) > 8192:
+        raise ControlError("Text for a field is limited to 4,096 UTF-16 units. Use text for more.")
+    return act_on_control(guest, options, "set", "Text set once. Check the app for the result.", text)
 
 
 def transfer(guest, kind, request, command):
@@ -837,7 +894,10 @@ def parser():
 
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
-    waiting = guest_command("windows", help="List guest windows and their bounds in Windows pixels").add_mutually_exclusive_group()
+    state = "Also list the windows and the front window's controls, read afterwards"
+    windows_command = guest_command("windows", help="List guest windows and their bounds in Windows pixels")
+    windows_command.add_argument("--state", action="store_true", help="Also list the front window's controls")
+    waiting = windows_command.add_mutually_exclusive_group()
     waiting.add_argument("--wait-title", metavar="TEXT", help="Wait for a window whose title contains TEXT, in any case")
     waiting.add_argument("--wait-closed", metavar="HWND:PID", help="Wait until this window is no longer listed")
     put = guest_command("put-file", help="Copy one Mac file to the Windows desktop, never replacing a file there")
@@ -851,10 +911,16 @@ def parser():
     guest_command("controls", help="List a window's visible controls: type, name, state, bounds and value").add_argument(
         "target", metavar="HWND:PID", help="Handle and process ID pair from windows")
     press = guest_command("press-control", help="Press one control once by its type and exact name")
-    press.add_argument("target", metavar="HWND:PID", help="Handle and process ID pair from windows")
-    press.add_argument("type", help="Type from controls, e.g. button")
-    press.add_argument("name", help='Exact name from controls ("" for a control without one)')
-    press.add_argument("--id", metavar="AUTOMATION_ID", help="Also require this automationId, if several share the name")
+    field = guest_command("set-field", help="Replace the text of one field once by its type and exact name, never a password field")
+    for command in (press, field):
+        command.add_argument("target", metavar="HWND:PID", help="Handle and process ID pair from windows")
+        command.add_argument("type", help="Type from controls, e.g. button or edit")
+        command.add_argument("name", help='Exact name from controls ("" for a control without one)')
+        command.add_argument("--id", metavar="AUTOMATION_ID", help="Also require this automationId, if several share the name")
+        command.add_argument("--state", action="store_true", help=state)
+    source = field.add_mutually_exclusive_group(required=True)
+    source.add_argument("value", nargs="?", help='New text ("" clears the field)')
+    source.add_argument("--stdin", action="store_true", help="Read the new text as UTF-8 through EOF")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
@@ -932,7 +998,8 @@ def failed(options, error, **fields):
 
 
 COMMANDS = {"exec": exec_script, "apps": list_apps, "launch-app": launch_app, "windows": list_windows,
-            "focus-window": focus, "controls": controls, "press-control": press_control, "input-capabilities": input_capabilities, "caret": caret,
+            "focus-window": focus, "controls": controls, "press-control": press_control,
+            "set-field": set_field, "input-capabilities": input_capabilities, "caret": caret,
             "key": key, "text": send_text, "pointer": pointer, "resize": resize, "frame-size": frame_size,
             "screenshot": screenshot, "put-file": put_file, "get-file": get_file}
 

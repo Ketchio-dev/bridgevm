@@ -79,6 +79,17 @@ class FixtureTest(unittest.TestCase):
         self.assertRegex(f.commands[0], r"^PING BVCONTROLS2 [0-9a-f-]{36} list 123 456$")
         self.assertRegex(f.commands[1], r"^PING BVCONTROLS2 [0-9a-f-]{36} press 123 456 button [A-Za-z0-9+/]+=* bnVtN0J1dHRvbg==$")
 
+    def test_a_field_is_set_once_and_the_result_can_include_the_screen_state(self):
+        data = json.loads(self.cli("set-field", "123:456", "edit", "이름", "--stdin", "--state", "--json", stdin="첫 줄\n둘"))
+        self.assertIs(data["requested"], True)
+        self.assertEqual([row["hwnd"] for row in data["windows"]], ["123"])
+        self.assertEqual((len(data["controls"]), data["complete"]), (3, True))
+        sent, listed, read = self.fixture.commands
+        self.assertRegex(sent, r"^PING BVCONTROLS2 [0-9a-f-]{36} set 123 456 edit ")
+        self.assertEqual(base64.b64decode(sent.split()[-1]).decode(), "첫 줄\n둘")
+        self.assertIn("hasn't confirmed", self.cli("set-field", "123:456", "edit", "이름", "", success=False))
+        self.assertEqual(len(self.fixture.commands), 4)
+
     def test_linux_uses_the_vms_own_devices_and_names_what_needs_guest_tools(self):
         f = self.fixture
         (f.library / f.vm / "linux").touch()

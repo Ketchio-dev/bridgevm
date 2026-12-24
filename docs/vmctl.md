@@ -125,7 +125,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `press-control`, `exec`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `press-control`, `set-field`, `exec`,
 `input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
@@ -264,7 +264,8 @@ To read a window without a screenshot, use its handle and PID from the same list
 
 ```sh
 python3 scripts/vmctl.py controls MY_VM 123:456 --json
-python3 scripts/vmctl.py press-control MY_VM 123:456 button 'Seven' --json
+python3 scripts/vmctl.py press-control MY_VM 123:456 button 'Seven' --state --json
+python3 scripts/vmctl.py set-field MY_VM 123:456 edit 'File name:' 'notes.txt' --json
 ```
 
 `controls` lists what Windows UI Automation reports as visible: `type`, `name`,
@@ -282,7 +283,16 @@ handling it, false when nothing was pressed, and null when it was sent without a
 confirmation. An app can hold its answer until a dialog it opened is closed, so check
 `windows` after a null result and don't repeat the press.
 
-Both need updated Guest Tools, which run the query in a small separate program as the
+`set-field` replaces the whole text of one `edit`, `document` or `combobox` the same way,
+up to 4,096 UTF-16 units, or reads it with `--stdin`. It doesn't press Enter and refuses
+password and read-only fields. The text isn't written to the run log, but `controls` shows it.
+
+With `--state`, `press-control` and `set-field` also return `windows` and the front
+window's `controls`, read just afterwards; `windows --state` adds those controls to the
+list. A dialog that opened is the front window. If they can't be read, `stateError` says
+why and the action's own result still stands.
+
+These commands need updated Guest Tools, which run the query in a small separate program as the
 signed-in user, not as administrator, and end it after a few seconds. They can't use
 windows that run as administrator, the lock screen or an administrator prompt, and don't
 work if Windows runs its whole desktop as administrator. Not every app describes its controls.

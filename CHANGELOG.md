@@ -12,7 +12,8 @@ All notable changes to BridgeVM are documented in this file.
   They can also wait for a window to appear or close. Not yet release-verified.
 - `vmctl.py controls` and its MCP tool list all kinds of controls with their values,
   not just buttons, and no longer need a separately built helper in Windows.
-  `press-control` presses one of them by name. Needs the Guest Tools of this
+  `press-control` presses one of them by name and `set-field` fills one in; both can
+  return the resulting windows and controls in the same call. Needs the Guest Tools of this
   version. Not yet release-verified.
 - `vmctl.py` and the MCP server work with Linux VMs in the library: screenshots, keys,
   text, mouse and resize. What needs Guest Tools says so. Not yet release-verified.

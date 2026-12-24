@@ -541,6 +541,21 @@ print(Path(__file__).with_name("reply").read_text())
                 self.assertIsNone((await self.call(client, "press_control", error=True, **press))["requested"])
             self.assertEqual(len(self.fixture.commands), 3)
 
+    async def test_set_field_needs_input_and_can_return_the_state_afterwards(self):
+        field = dict(vm=self.vm, hwnd="123", pid=456, type="edit", name="이름")
+        grants = ("--vm", self.vm, "--allow", "controls", "--allow", "windows")
+        async with self.client(*grants, "--allow", "press-control") as client:
+            await self.call(client, "set_field", error=True, text="x", **field)
+            data = await self.call(client, "windows", vm=self.vm, returnState=True)
+            self.assertEqual((len(data["windows"]), len(data["controls"])), (1, 3))
+        self.fixture.commands.clear()
+        async with self.client(*grants, "--allow", "input") as client:
+            await self.call(client, "set_field", error=True, text="x", **dict(field, type="button"))
+            data = await self.call(client, "set_field", text="--값", returnState=True, **field)
+            self.assertEqual((data["requested"], len(data["controls"])), (True, 3))
+        self.assertEqual(base64.b64decode(self.fixture.commands[0].split()[-1]).decode(), "--값")
+        self.assertEqual(len(self.fixture.commands), 3)
+
     async def test_a_linux_vm_uses_the_same_input_and_screen_tools(self):
         (self.fixture.library / self.vm / "linux").touch()
         async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input", "--allow", "windows") as client:

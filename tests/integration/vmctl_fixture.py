@@ -97,6 +97,8 @@ def reply(command):
         return command, "BVSTARTAPP ok" if base64.b64decode(request).decode() == APP_ID else "BVSTARTAPP refused"
     if verb == "PING":
         name = base64.b64encode("칠 🙂".encode()).decode()
+        if rest[1] == "set":  # The relay's label leaves the text out.
+            return command.rpartition(" ")[0], "SENT value" + ("\n| DONE" if rest[7] != "-" else "")
         if rest[1] == "press":
             return command, "SENT invoke\n| DONE" if rest[5] == name else "ERR missing"
         return command, (f"button 1 20 10 60 40 {name} bnVtN0J1dHRvbg== -\n| edit 1 20 60 200 24 - - password\n"

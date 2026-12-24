@@ -142,6 +142,12 @@ COMBINED = (
         "Buttons are clicked, checkboxes toggled, items selected, menus and lists opened or closed. If several match, add "
         "automationId. requested:null means it was sent but not confirmed, often because it opened a dialog: check "
         "bridgevm_windows, never repeat it. Check bridgevm_controls for the result.")),
+    (("input", "controls", "windows"), "set-field", (
+        "Replace the whole text of one edit, document or combobox by type and exact name from bridgevm_controls, without a "
+        "click or focus. Never a password field. If several match, add automationId. It doesn't press Enter. "
+        "requested:null means it was sent but not confirmed: read the field, never repeat it blindly.")),
+    (("controls", "windows"), "windows", (
+        " returnState:true adds the front window's controls: one call to see the result of any action.")),
     (("controls", "windows", "screen", "input"), "controls", (
         " To click one instead, take a window screenshot, subtract its cropX and cropY from the control's center "
         "for bridgevm_pointer_pixel and verify the target in the image.")),
@@ -188,6 +194,8 @@ ARGUMENTS = {
     "focus-window": WINDOW,
     "controls": WINDOW,
     "press-control": {**WINDOW, "type": {"type": "string", "pattern": "^[a-z]{1,16}$"}, "name": {"type": "string", "maxLength": 256}},
+    "set-field": {**WINDOW, "type": {"type": "string", "enum": ["edit", "document", "combobox"]},
+                  "name": {"type": "string", "maxLength": 256}, "text": {"type": "string", "maxLength": 4096}},
     "launch-app": {"appId": {"type": "string", "minLength": 1, "maxLength": 1024}},
     "pointer": CLICK,
     "pointer-pixel": {**CLICK, **FRAME},
@@ -205,6 +213,8 @@ WINDOWS = {
                      "description": "Wait until a window title contains this text, in any case."},
     "waitForClosed": record("Wait until this window from an earlier list is gone.", **WINDOW),
 }
+STATE = {"returnState": {"type": "boolean", "description": (
+    "Also return the windows and the front window's controls, read afterwards. A dialog that opened is the front window.")}}
 SCREENSHOT = {
     "waitForChangeSince": {**FRAME["frameId"], "description": (
         "Latest changeId from a fixed crop or full screenshot. Return the first different RGB sample. "
@@ -238,10 +248,12 @@ def tools(allow, vms):
         required = list(fields)
         if command == "screenshot":
             fields |= SCREENSHOT | ({"window": SCREENSHOT_WINDOW} if "windows" in allow else {})
-        if command == "press-control":
+        if command in ("press-control", "set-field"):
             fields |= {"automationId": {"type": "string", "minLength": 1, "maxLength": 256}}
         if command == "windows":
             fields |= WINDOWS
+        if command in ("press-control", "set-field") or command == "windows" and "controls" in allow:
+            fields |= STATE
         readonly = command in READ_ONLY
         name = "bridgevm_" + command.replace("-", "_")
         result[name] = types.Tool(name=name, description=description,
@@ -483,10 +495,10 @@ async def invoke(options, command, args, frames, changes):
             return await pixel_pointer(options, args, frames)
         if command in ("put-file", "get-file"):
             return await copy_file(options, command, args)
-        if command in ("focus-window", "press-control") and frames is not None:
+        if command in ("focus-window", "press-control", "set-field") and frames is not None:
             frames.pop(args["vm"], None)
         payload = None
-        operands = []
+        operands = ["--state"] if args.get("returnState") else []
         match command:
             case "text":
                 operands, payload = ["--stdin"], args["text"].encode()
@@ -497,13 +509,17 @@ async def invoke(options, command, args, frames, changes):
                     operands.append("--wait-title=" + args["waitForTitle"])
                 if "waitForClosed" in args:
                     operands.append("--wait-closed={hwnd}:{pid}".format(**args["waitForClosed"]))
-                if len(operands) > 1:
+                if len(WINDOWS.keys() & args.keys()) > 1:
                     return failure("Use only one of waitForTitle and waitForClosed.")
             case "focus-window" | "controls":
                 operands = [f"{args['hwnd']}:{args['pid']}"]
-            case "press-control":
-                operands = [*(["--id=" + args["automationId"]] if "automationId" in args else []),
-                            "--", f"{args['hwnd']}:{args['pid']}", args["type"], args["name"]]
+            case "press-control" | "set-field":
+                if "automationId" in args:
+                    operands.append("--id=" + args["automationId"])
+                if "text" in args:
+                    operands.append("--stdin")
+                    payload = args["text"].encode()
+                operands += ["--", f"{args['hwnd']}:{args['pid']}", args["type"], args["name"]]
             case "launch-app":
                 operands = ["--", args["appId"]]
             case "key":
@@ -516,8 +532,8 @@ async def invoke(options, command, args, frames, changes):
                 command, operands = "pointer", [f"scroll:{args['ticks']}@{args['x']}x{args['y']}"]
         return result(await vmctl(options, command, args, *operands, payload=payload))
     except TimeoutError:
-        if command == "press-control":
-            return result(dict(ok=False, requested=None, error="The press may have happened. Check bridgevm_windows; don't repeat it."))
+        if command in ("press-control", "set-field"):
+            return result(dict(ok=False, requested=None, error="The action may have happened. Check bridgevm_windows; don't repeat it."))
         if command == "launch-app":
             return result(dict(ok=False, requested=None, error="The app may still open. Check bridgevm_windows or Windows before retrying."))
         if command in SETTINGS:
@@ -542,7 +558,7 @@ async def serve(options):
     frame_busy = set()
 
     async def dispatch(command, args):
-        if frames is None or command not in ("screenshot", "pointer-pixel", "drag-pixel", "focus-window", "press-control"):
+        if frames is None or command not in ("screenshot", "pointer-pixel", "drag-pixel", "focus-window", "press-control", "set-field"):
             return await invoke(options, command, args, frames, changes)
         # An overlapping capture could otherwise finish after an uncertain click
         # and make a pre-click image actionable. Don't queue a stale request.
@@ -593,7 +609,8 @@ def main():
     parser.add_argument("--bridgevm", default=DEFAULT_CLI, help="Absolute path to the trusted paired CLI")
     parser.add_argument("--library", help="Absolute native library path (default: the app library)")
     parser.add_argument("--vm", action="append", default=[], help="Restrict to this exact VM ID; repeatable")
-    parser.add_argument("--allow", choices=GROUPS, action="append", default=[], help="Enable this group for named VMs; repeatable")
+    parser.add_argument("--allow", choices=GROUPS, nargs="+", action="extend", default=[], metavar="GROUP",
+                        help="Enable these groups for named VMs: " + ", ".join(GROUPS))
     parser.add_argument("--files", help="Absolute path of the only Mac folder put-file and get-file may use")
     parser.add_argument("--timeout", type=int, default=40, help="Guest reply timeout in seconds, 1..900")
     options = parser.parse_args()

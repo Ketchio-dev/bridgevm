@@ -1,10 +1,14 @@
 use super::super::clip_paste::LEGACY_PASTE_MARKER;
-use super::super::protocol::valid_request_id;
+use super::super::protocol::{controls_args, valid_request_id};
 
 /// Input payloads belong on the wire, never in diagnostic command labels.
 pub(super) fn label(command: &str) -> &str {
     if let Some(label) = legacy_paste_label(command) {
         return label;
+    }
+    // `<id> set ... <text>`: the last word is what goes into the field.
+    if controls_args(command).is_some_and(|args| args.split(' ').nth(1) == Some("set")) {
+        return command.rsplit_once(' ').map_or(command, |(label, _)| label);
     }
     let (verb, rest) = command.split_once(' ').unwrap_or((command, ""));
     if !matches!(verb, "TEXTINPUT" | "KEYINPUT" | "POINTERINPUT") {
