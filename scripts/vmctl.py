@@ -31,7 +31,7 @@ NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", 
 def private_diagnostics(options):
     # Discovery and launch never expose paths or native diagnostics, even in text mode.
     return getattr(options, "json", False) or getattr(options, "command", None) in (
-        "apps", "launch-app", "windows", "focus-window", "input-capabilities")
+        "apps", "launch-app", "windows", "focus-window", "input-capabilities", "caret")
 
 
 class ControlError(Exception):
@@ -120,10 +120,11 @@ def wait_guest(options):
 
 class Guest:
     deadline = None
+    capability_header = None
 
     def __init__(self, options):
         self.options = options
-        if (getattr(options, "command", None) == "focus-window" or getattr(options, "window", None) is not None
+        if (getattr(options, "command", None) in ("focus-window", "caret") or getattr(options, "window", None) is not None
                 or getattr(options, "expect_window", None) is not None):
             self.deadline = time.monotonic() + options.timeout
         self.identity = self.current()
@@ -140,6 +141,8 @@ class Guest:
             return None
         left = self.deadline - time.monotonic()
         if left <= 0:
+            if self.options.command == "caret":
+                raise ControlError("Caret query timed out. Check Windows and Guest Tools.")
             raise ControlError("Window check timed out. Check Windows before trying again.")
         return left
 
@@ -167,7 +170,12 @@ class Guest:
         identity, session = owned_session(self.options, timeout=self.remaining())
         # A queued command could run much later on Resume. Keep accepting already completed replies.
         host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
-        if not after_reply and not host_capture and not guest_ready(session):
+        if self.options.command == "caret":
+            # Unlike an action receipt, a position is not useful after disconnect or pause.
+            if (not guest_ready(session) or session.get("guestServiceStarted") is not True or session.get("pendingStart")
+                    or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
+                raise ControlError("Check that Windows is running and Guest Tools has started in the current app.")
+        elif not after_reply and not host_capture and not guest_ready(session):
             raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
         return identity
 
@@ -187,6 +195,8 @@ class Guest:
         if len(gap) > 8 * 1024 * 1024 or log.tell() < current.st_size:
             raise ControlError("Could not verify the guest session since the previous reply. Check VM status.")
         check_guest_restart(gap)
+        if self.capability_header:
+            self.check_caret_tail(gap)
         # Keep a partial record visible if its newline arrives after submission.
         log.seek(offset + gap.rfind(b"\n") + 1)
 
@@ -199,7 +209,11 @@ class Guest:
         log_path = self.evidence / "run.log"
         with regular(log_path, os.O_RDONLY) as log:
             # Only replies produced after this invocation may satisfy the request.
-            log.seek(0, os.SEEK_END)
+            end = log.seek(0, os.SEEK_END)
+            if command.startswith("INPUTCAPS ") and getattr(self.options, "command", None) == "caret":
+                # Don't lose a split restart record at the start of negotiation.
+                start = log.seek(max(0, end - 4096))
+                log.seek(start + log.read(end - start).rfind(b"\n") + 1)
             self.check()
             if frame_size is not None:
                 # Check after the native status call: a resize can finish while it runs.
@@ -219,7 +233,7 @@ class Guest:
                         fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
-                if command.startswith(("STARTAPP ", "TEXTINPUT ")):
+                if command.startswith(("STARTAPP ", "TEXTINPUT ", "CARET ")):
                     self.check_continuation(log, log_path)
                 if self.deadline is not None:
                     timeout = self.remaining()  # Never submit a click after the inventory used up the deadline.
@@ -233,6 +247,32 @@ class Guest:
                 self.previous_reply = os.fstat(log.fileno()), log.tell()
             return reply
 
+    def check_caret_tail(self, data):
+        if self.capability_header and self.capability_header.search(data):
+            raise ControlError("Conflicting input capability replies. Check Guest Tools.")
+        # Don't submit or accept a position across an unfinished restart or reply.
+        pending = data.rpartition(b"\n")[2]
+        if pending and any(tag.startswith(pending) or pending.startswith(tag)
+                           for tag in (b"BVAGENT ", b"PSCI SYSTEM_RESET:", b"stop: PSCI 0x84000009")):
+            raise ControlError("Incomplete host record during the caret query. Check Guest Tools.")
+
+    def check_caret_reply(self, log, path, result, match, finish):
+        # Status can take long enough for a split restart or another frame to arrive.
+        current = path.lstat()
+        extra = current.st_size - log.tell()
+        if not os.path.samestat(current, os.fstat(log.fileno())) or extra < 0:
+            raise ControlError("Run log changed during the caret query. Check VM status.")
+        if len(result) + extra > 8 * 1024 * 1024:
+            raise ControlError("Could not verify the caret reply. Check Guest Tools.")
+        result += log.read(extra)
+        if (log.tell() != current.st_size or match.group(1) != b"0" or b"\nBVAGENT " in result[match.end() - 1:finish]
+                or match.re.search(result, match.end() - 1)):
+            raise ControlError("Could not confirm a single caret query reply. Check Guest Tools.")
+        check_guest_restart(result)
+        self.check_caret_tail(result)
+        self.remaining()
+        return result
+
     def reply(self, log, path, command, timeout=None, *, pixel_input=False):
         deadline = time.monotonic() + (self.options.timeout if timeout is None else timeout)
         result = b""
@@ -240,9 +280,8 @@ class Guest:
             command = " ".join(command.split(" ")[:2])  # relay redacts the input payload
         start = re.compile(rb"(?:^|\n)BVAGENT CMD " + re.escape(command.encode()) + rb" exit=(-?\d+)\r?\n")
         end = b"\nBVAGENT END " + command.encode()
-        # Only the standalone query requires a unique capability envelope.
-        query_caps = getattr(self.options, "command", None) == "input-capabilities"
-        continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT "))
+        query = getattr(self.options, "command", None)
+        continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT ", "CARET "))
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
@@ -257,12 +296,16 @@ class Guest:
                 if finish < 0:
                     finish = result.find(end + b"\r\n", match.end())
                 if finish >= 0:
+                    if query == "input-capabilities" and start.search(result, match.end() - 1):
+                        raise ControlError("Conflicting input capability replies. Check Guest Tools.")
+                    self.check(after_reply=True)
+                    if query == "caret":
+                        result = self.check_caret_reply(log, path, result, match, finish)
+                        if command.startswith("INPUTCAPS "):
+                            self.capability_header = start
                     if continuation:
                         # The next read must include a partial restart record after END.
                         log.seek(result.rfind(b"\n") + 1 - len(result), os.SEEK_CUR)
-                    if query_caps and start.search(result, match.end() - 1):
-                        raise ControlError("Conflicting input capability replies. Check Guest Tools.")
-                    self.check(after_reply=True)
                     output = result[match.end():finish].decode("utf-8", "replace")
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
             if len(result) > 8 * 1024 * 1024:
@@ -388,12 +431,7 @@ INPUT_FLAGS = {
 }
 
 
-def input_capabilities(guest, options):
-    request = str(uuid.uuid4())
-    code, output = guest.run("INPUTCAPS " + request)
-    if code:
-        return report(options, code, error="Windows could not report input capabilities. Check or update Guest Tools.")
-
+def input_flags(request, output):
     # v3 requires all three encodings and a single 64 KiB limit. Ignore extra keywords,
     # but not contradictory limits or repeated core markers. Only later markers grant flags.
     core = False
@@ -418,11 +456,43 @@ def input_capabilities(guest, options):
             flags[known[line]] = True
     if not core:
         raise ControlError(invalid)
+    return flags
+
+
+def input_capabilities(guest, options):
+    request = str(uuid.uuid4())
+    code, output = guest.run("INPUTCAPS " + request)
+    if code:
+        return report(options, code, error="Windows could not report input capabilities. Check or update Guest Tools.")
+    flags = input_flags(request, output)
     capabilities = dict(version=3, actions=["text", "key", "pointer"], maxPayloadBytes=65536, flags=flags)
     summary = "Guest Tools reports input v3: text, key, pointer (65536 bytes per request)."
     if not options.json:
         summary += "\nReported extensions: " + (", ".join(name for name in flags if flags[name]) or "none")
     return report(options, 0, output=summary, inputCapabilities=capabilities)
+
+
+def caret(guest, options):
+    request = str(uuid.uuid4())
+    code, output = guest.run("INPUTCAPS " + request)
+    if code or not input_flags(request, output)["caret"]:
+        raise ControlError("Guest Tools did not report caret support. Check or update Guest Tools.")
+    code, output = guest.run("CARET " + str(uuid.uuid4()))
+    invalid = "Invalid caret reply. Check Guest Tools."
+    line = output.removesuffix("\r")
+    if code:
+        raise ControlError(invalid)
+    if line == "BVCARET none":
+        return report(options, 0, output="Guest Tools reported no caret.", caret=None)
+    # HvfGuestCaret.parse: physical virtual-desktop pixels, including zero-width carets.
+    match = re.fullmatch(r"BVCARET ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})", line)
+    if not match:
+        raise ControlError(invalid)
+    x, y, width, height = map(int, match.groups())
+    if max(x, y, width, height) > 16384 or not height:
+        raise ControlError(invalid)
+    return report(options, 0, output=f"Guest caret: {width}x{height} at {x},{y} (Windows pixels).",
+                  caret=dict(x=x, y=y, width=width, height=height))
 
 
 def input_command(verb, value):
@@ -615,6 +685,7 @@ def parser():
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
     guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
     guest_command("input-capabilities", help="Show reported Guest Tools input support without sending input")
+    guest_command("caret", help="Query the Windows user desktop's text caret rectangle without reading text")
     guest_command("key", help="Send a named key or shortcut, not literal text", description=(
         "Use lowercase names and modifiers in win, ctrl, alt, shift order. For literal digits, letters or "
         "punctuation use text, e.g. vmctl.py text MY_VM 7. Prefer one shortcut to a hold. If keyHold is "
@@ -713,6 +784,8 @@ def main(argv=None):
             return app_command(guest, options)
         if options.command == "input-capabilities":
             return input_capabilities(guest, options)
+        if options.command == "caret":
+            return caret(guest, options)
         if options.command == "text":
             code, output = send_text(guest, stdin_text() if options.stdin else options.value, progress=progress)
             return report(options, code, output=output, **progress)

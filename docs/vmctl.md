@@ -66,7 +66,7 @@ health check. Each later command checks the current run independently.
 ## Machine-readable guest results
 
 Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`,
-`input-capabilities`, `key`, `text`, `pointer`, `resize` or `screenshot`.
+`input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
 
@@ -207,6 +207,18 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 (back and forward), `caret` and `queuedTextDispatch`. False means not
 reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
+
+`python3 scripts/vmctl.py caret MY_VM --json` asks for the text caret on the
+Windows user desktop. It requires a running VM whose app reports Guest Tools
+service startup. It checks `INPUTCAPS` once, then sends one `CARET` query only
+if advertised, sharing one `--timeout`. Success returns `caret` as a rectangle
+such as `{"x":120,"y":340,"width":0,"height":18}` in physical Windows
+virtual-desktop pixels. Width can be zero. `"caret":null` means Guest Tools
+explicitly reported none; it can also mean the application did not respond.
+Missing support, a malformed reply or an observed restart is an error, not
+`null`. There is no fallback or retry. This does not read text or the screen,
+insert input, identify the focused control or check the secure desktop. The
+position may already be stale; it is not a screenshot or a verified click target.
 
 Other examples:
 
