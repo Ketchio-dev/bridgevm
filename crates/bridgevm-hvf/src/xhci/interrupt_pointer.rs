@@ -36,16 +36,10 @@ impl XhciController {
         mem: &mut dyn GuestMemoryMut,
         may_rearm: bool,
     ) -> bool {
-        if self.hid_endpoints[1].state >= EP_STATE_HALTED {
+        if self.hid_endpoints[1].state >= EP_STATE_HALTED || self.slot1_dci5_dequeue == 0 {
             return false;
         }
         for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
-            if self.slot1_dci5_dequeue == 0 {
-                let Some((dequeue, dcs)) = self.output_dequeue(mem, DCI5) else {
-                    return false;
-                };
-                self.set_hid_ring(DCI5, dequeue | u64::from(dcs));
-            }
             let Some(trb) = read_trb(mem, self.slot1_dci5_dequeue) else {
                 return false;
             };

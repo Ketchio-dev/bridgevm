@@ -86,9 +86,6 @@ pub struct XhciController {
     slot1_dci3_ring_base: u64,
     slot1_dci3_dcs: bool,
     slot1_dci3_two_entry_queue_rearm: bool,
-    slot1_dci3_last_dequeue: u64,
-    slot1_dci3_last_dcs: bool,
-    slot1_dci3_last_ring_base: u64,
     slot1_dci5_dequeue: u64,
     slot1_dci5_ring_base: u64,
     slot1_dci5_dcs: bool,
@@ -185,61 +182,19 @@ impl XhciController {
 }
 
 #[cfg(test)]
-mod address_context_bsr_tests;
-#[cfg(test)]
-mod address_context_tests;
-#[cfg(test)]
 mod command_tests;
 #[cfg(test)]
-mod config_descriptor_tests;
-#[cfg(test)]
-mod configure_endpoint_pointer_drain_tests;
-#[cfg(test)]
-mod configure_endpoint_pointer_tests;
-#[cfg(test)]
-mod configure_endpoint_setup_input_event_data_tests;
-#[cfg(test)]
-mod configure_endpoint_setup_input_no_endpoint_tests;
-#[cfg(test)]
-mod configure_endpoint_setup_input_post_hcrst_tests;
-#[cfg(test)]
-mod configure_endpoint_setup_input_readdress_tests;
-#[cfg(test)]
-mod configure_endpoint_setup_input_set_dequeue_tests;
-#[cfg(test)]
-mod configure_endpoint_setup_input_tests;
-#[cfg(test)]
-mod configure_endpoint_tests;
-#[cfg(test)]
-mod dci3_rearm_tests;
-#[cfg(test)]
-mod disable_slot_tests;
-#[cfg(test)]
-mod ep0_clear_feature_tests;
-#[cfg(test)]
-mod ep0_completion_link_tests;
-#[cfg(test)]
-mod ep0_enumeration_tests;
-#[cfg(test)]
-mod ep0_link_tests;
-#[cfg(test)]
-mod ep0_overflow_tests;
+mod ep0_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
-mod hid_pointer_descriptor_tests;
+mod guest_test_support;
 #[cfg(test)]
-mod hid_report_descriptor_tests;
-#[cfg(test)]
-mod hid_semantic_stats_test_support;
-#[cfg(test)]
-mod hid_semantic_stats_tests;
+mod hid_input_tests;
 #[cfg(test)]
 mod hid_stop_tests;
 #[cfg(test)]
-mod hid_unsupported_semantic_stats_tests;
-#[cfg(test)]
-mod interrupt_link_tests;
+mod hid_test_support;
 #[cfg(test)]
 mod interrupter_msix_autoclear_tests;
 #[cfg(test)]
@@ -247,44 +202,16 @@ mod key_hold_tests;
 #[cfg(test)]
 mod linux_hid_tests;
 #[cfg(test)]
-mod msix_tests;
+mod platform_input_tests;
 #[cfg(test)]
 mod platform_keyboard_pacing_tests;
 #[cfg(test)]
-mod platform_pointer_pacing_tests;
-#[cfg(test)]
-mod platform_setup_input_cycle_drain_tests;
-#[cfg(test)]
-mod platform_setup_input_late_drain_tests;
-#[cfg(test)]
-mod platform_setup_input_post_fire_kick_tests;
-#[cfg(test)]
-mod platform_setup_input_support;
-#[cfg(test)]
-mod platform_setup_input_tests;
-#[cfg(test)]
 mod platform_test_support;
 #[cfg(test)]
-mod platform_tests;
-#[cfg(test)]
-mod port_link_state_tests;
-#[cfg(test)]
-mod port_reset_change_tests;
-#[cfg(test)]
-mod set_configuration_msix_tests;
-#[cfg(test)]
-mod set_configuration_tests;
-#[cfg(test)]
-mod set_protocol_tests;
+mod port_tests;
 #[cfg(test)]
 mod snapshot_tests;
-#[cfg(test)]
-mod stop_endpoint_tests;
 #[cfg(test)]
 mod test_support;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod transfer_prefix_tests;
-#[cfg(test)]
-mod transfer_tests;

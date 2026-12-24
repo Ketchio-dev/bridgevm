@@ -62,26 +62,16 @@ impl XhciController {
     }
 
     /// Publishes endpoint `ep`'s dequeue pointer in its output context.
-    pub(super) fn write_output_dequeue(&mut self, mem: &mut dyn GuestMemoryMut, ep: u32) {
+    pub(super) fn write_output_dequeue(&self, mem: &mut dyn GuestMemoryMut, ep: u32) {
         let (dequeue, dcs) = match ep {
             EP0 => (self.slot1_ep0_dequeue, self.slot1_ep0_dcs),
-            DCI3 => {
-                self.remember_slot1_dci3_endpoint_state();
-                (self.slot1_dci3_dequeue, self.slot1_dci3_dcs)
-            }
+            DCI3 => (self.slot1_dci3_dequeue, self.slot1_dci3_dcs),
             _ => (self.slot1_dci5_dequeue, self.slot1_dci5_dcs),
         };
         if let Some(gpa) = self.output_context(mem, ep) {
             let raw = dequeue | u64::from(dcs);
             mem.write_bytes(gpa + EP_TR_DEQUEUE_OFFSET, &raw.to_le_bytes());
         }
-    }
-
-    pub(super) fn output_dequeue(&self, mem: &dyn GuestMemoryMut, ep: u32) -> Option<(u64, bool)> {
-        let gpa = self.output_context(mem, ep)?;
-        let raw = read_mem_u64(mem, gpa + EP_TR_DEQUEUE_OFFSET)?;
-        let dequeue = raw & !0xf;
-        (dequeue != 0).then_some((dequeue, raw & 1 != 0))
     }
 
     pub(super) fn disable_output_endpoint(&self, mem: &mut dyn GuestMemoryMut, ep: u32) {
@@ -133,9 +123,6 @@ impl XhciController {
             pending: None,
         };
         self.set_hid_ring(ep, raw_dequeue);
-        if ep == DCI3 {
-            self.remember_slot1_dci3_endpoint_state();
-        }
         context[0] = (context[0] & !7) | EP_STATE_RUNNING as u8;
         if let Some(gpa) = self.output_context(mem, ep) {
             mem.write_bytes(gpa, &context);
@@ -146,22 +133,11 @@ impl XhciController {
     pub(super) fn invalidate_slot1_dci3_endpoint_state(&mut self) {
         self.hid_endpoints[0] = HidEndpoint::default();
         self.set_hid_ring(DCI3, 0);
-        self.slot1_dci3_last_dequeue = 0;
-        self.slot1_dci3_last_dcs = false;
-        self.slot1_dci3_last_ring_base = 0;
     }
 
     pub(super) fn invalidate_slot1_dci5_endpoint_state(&mut self) {
         self.hid_endpoints[1] = HidEndpoint::default();
         self.set_hid_ring(DCI5, 0);
-    }
-
-    fn remember_slot1_dci3_endpoint_state(&mut self) {
-        if self.slot1_dci3_dequeue != 0 && self.slot1_dci3_ring_base != 0 {
-            self.slot1_dci3_last_dequeue = self.slot1_dci3_dequeue;
-            self.slot1_dci3_last_dcs = self.slot1_dci3_dcs;
-            self.slot1_dci3_last_ring_base = self.slot1_dci3_ring_base;
-        }
     }
 
     pub(super) fn restart_hid(&mut self, mem: &mut dyn GuestMemoryMut, ep: u32) {

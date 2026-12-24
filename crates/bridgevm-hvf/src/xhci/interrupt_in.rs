@@ -30,16 +30,10 @@ impl XhciController {
         mem: &mut dyn GuestMemoryMut,
         policy: Dci3RearmPolicy,
     ) -> bool {
-        if self.hid_endpoints[0].state >= EP_STATE_HALTED {
+        if self.hid_endpoints[0].state >= EP_STATE_HALTED || self.slot1_dci3_dequeue == 0 {
             return false;
         }
         for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
-            if self.slot1_dci3_dequeue == 0 {
-                if self.reacquire_slot1_dci3_from_output_context_if_ready(mem) {
-                    continue;
-                }
-                return false;
-            }
             let ready = read_trb(mem, self.slot1_dci3_dequeue)
                 .filter(|trb| trb.has_cycle(self.slot1_dci3_dcs));
             match ready {
@@ -132,33 +126,5 @@ impl XhciController {
         }
         self.write_output_dequeue(mem, DCI3);
         true
-    }
-
-    fn reacquire_slot1_dci3_from_output_context_if_ready(
-        &mut self,
-        mem: &dyn GuestMemoryMut,
-    ) -> bool {
-        let Some((dequeue, dcs)) = self.output_dequeue(mem, DCI3).or_else(|| {
-            (self.slot1_dci3_last_dequeue != 0)
-                .then_some((self.slot1_dci3_last_dequeue, self.slot1_dci3_last_dcs))
-        }) else {
-            return false;
-        };
-        self.reacquire_slot1_dci3_from_dequeue(mem, dequeue, dcs)
-    }
-
-    pub(super) fn reacquire_slot1_dci3_from_dequeue(
-        &mut self,
-        mem: &dyn GuestMemoryMut,
-        dequeue: u64,
-        dcs: bool,
-    ) -> bool {
-        let ready = read_trb(mem, dequeue).is_some_and(|trb| {
-            trb.has_cycle(dcs) && matches!(trb_type(trb.control), TRB_TYPE_LINK | TRB_TYPE_NORMAL)
-        });
-        if ready {
-            self.set_hid_ring(DCI3, dequeue | u64::from(dcs));
-        }
-        ready
     }
 }

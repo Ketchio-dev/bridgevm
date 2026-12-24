@@ -1,6 +1,5 @@
 //! Host-time pacing of DCI3 reports against guests that ring after each one.
 
-use super::platform_setup_input_support::*;
 use super::platform_test_support::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::platform_virt::{FlatGuestRam, VirtPlatform};
@@ -27,9 +26,7 @@ struct Guest {
 
 impl Guest {
     fn new(interval: Duration, tds: u64, rings_again: bool) -> Self {
-        let (mut platform, mut mem) = new_platform_and_ram();
-        program_xhci_bar0(&mut platform, &mut mem);
-        configure_dci3_interrupt_in_over_bar0(&mut platform, &mut mem);
+        let (mut platform, mem) = configured_platform();
         platform.set_xhci_report_interval(interval);
         let mut guest = Self {
             platform,
@@ -50,8 +47,7 @@ impl Guest {
 
     fn post_td(&mut self) {
         let trb = DCI3_RING + TRB_SIZE * self.next_td;
-        write_dci3_normal_trb(&mut self.mem, trb, DCI3_KEY_BUFFER);
-        assert!(self.mem.write_bytes(trb + 12, &LINUX_NORMAL.to_le_bytes()));
+        write_trb(&mut self.mem, trb, KEY_BUFFER, 8, LINUX_NORMAL);
         self.next_td += 1;
     }
 
@@ -61,18 +57,14 @@ impl Guest {
         self.platform.drain_xhci_setup_input_reports(&mut self.mem);
     }
 
-    fn write(&mut self, write: BarWrite) {
+    fn write(&mut self, offset: u64, value: u64) {
         self.platform.set_host_now(self.base + self.now);
-        write_xhci_bar0(&mut self.platform, &mut self.mem, write);
+        write_bar(&mut self.platform, &mut self.mem, offset, 4, value);
         self.drain();
     }
 
     fn ring(&mut self) {
-        self.write(BarWrite {
-            offset: 0x2004,
-            size: 4,
-            value: u64::from(DCI3),
-        });
+        self.write(0x2004, u64::from(DCI3));
     }
 
     fn handle_events(&mut self) {
@@ -82,18 +74,15 @@ impl Guest {
             if read_u32(&self.mem, event + 12) & 1 != cycle {
                 return;
             }
-            let report = read_bytes(&self.mem, DCI3_KEY_BUFFER, 8);
+            let report = key_report(&self.mem, 0);
             self.seen.push((self.now, report.try_into().unwrap()));
             self.next_event += 1;
             if self.rings_again {
                 self.post_td();
                 self.ring();
             }
-            self.write(BarWrite {
-                offset: 0x1038,
-                size: 8,
-                value: (EVENT_RING + TRB_SIZE * (self.next_event % EVENT_RING_TRBS)) | 8,
-            });
+            let next = EVENT_RING + TRB_SIZE * (self.next_event % EVENT_RING_TRBS);
+            self.write(0x1038, next | 8);
         }
     }
 
@@ -183,15 +172,8 @@ fn a_stopped_endpoint_keeps_the_held_release() {
     assert_eq!(guest.seen.len(), 1);
 
     let stop = COMMAND_RING + TRB_SIZE;
-    assert!(guest
-        .mem
-        .write_bytes(stop + 12, &command_control(15, 1).to_le_bytes()));
-    assert!(guest.mem.write_bytes(stop + 14, &[DCI3 as u8]));
-    guest.write(BarWrite {
-        offset: 0x2000,
-        size: 4,
-        value: 0,
-    });
+    write_trb(&mut guest.mem, stop, 0, 0, command(15) | (DCI3 << 16));
+    guest.write(0x2000, 0);
     let stopped = EVENT_RING + TRB_SIZE * guest.next_event;
     assert_eq!(read_u64(&guest.mem, stopped), DCI3_RING + TRB_SIZE);
     assert_eq!(read_u32(&guest.mem, stopped + 8) >> 24, 26);
@@ -209,23 +191,21 @@ fn a_stopped_endpoint_keeps_the_held_release() {
 /// after a single TD, so a held doorbell must still move the dequeue pointer.
 #[test]
 fn a_held_doorbell_still_rewinds_a_reposted_ring() {
-    let (mut platform, mut mem) = new_platform_and_ram();
-    program_xhci_bar0(&mut platform, &mut mem);
-    configure_dci3_interrupt_in_over_bar0(&mut platform, &mut mem);
+    let (mut platform, mut mem) = configured_platform();
     platform.set_xhci_report_interval(INTERVAL);
     let base = Instant::now();
     platform.set_host_now(base);
-    write_dci3_normal_trb(&mut mem, DCI3_RING, DCI3_KEY_BUFFER);
+    post_key_transfer(&mut mem, 0);
     platform
         .queue_xhci_setup_input_actions_with_mem(&[SetupInputAction::Enter], &mut mem)
         .unwrap();
     assert_eq!(platform.pending_keyboard_reports(), 1);
 
-    write_dci3_normal_trb(&mut mem, DCI3_RING, DCI3_RELEASE_BUFFER);
-    assert!(mem.write_bytes(DCI3_RELEASE_BUFFER, &[0xaa; 8]));
-    ring_dci3_doorbell(&mut platform, &mut mem);
-    assert_eq!(read_bytes(&mem, DCI3_RELEASE_BUFFER, 8), [0xaa; 8]);
+    post_key_transfer(&mut mem, 0);
+    assert!(mem.write_bytes(KEY_BUFFER, &[0xaa; 8]));
+    ring_hid(&mut platform, &mut mem, DCI3);
+    assert_eq!(key_report(&mem, 0), [0xaa; 8]);
     platform.set_host_now(base + INTERVAL);
     assert!(platform.drain_xhci_setup_input_reports(&mut mem));
-    assert_eq!(read_bytes(&mem, DCI3_RELEASE_BUFFER, 8), [0; 8]);
+    assert_eq!(key_report(&mem, 0), [0; 8]);
 }

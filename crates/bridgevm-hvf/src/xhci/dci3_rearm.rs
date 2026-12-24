@@ -72,20 +72,12 @@ impl XhciController {
         if !two_entry && trb.has_cycle(self.slot1_dci3_dcs) == at_base {
             return false;
         }
-        if matches!(trb_type(trb.control), TRB_TYPE_LINK | TRB_TYPE_NORMAL) {
-            self.slot1_dci3_dcs = trb.has_cycle(true);
-            self.slot1_dci3_dequeue = base;
-            return true;
+        if !matches!(trb_type(trb.control), TRB_TYPE_LINK | TRB_TYPE_NORMAL) {
+            return false;
         }
-        two_entry
-            && self.slot1_dci3_last_dequeue != 0
-            && self.slot1_dci3_last_dequeue != base
-            && self.slot1_dci3_last_ring_base == base
-            && self.reacquire_slot1_dci3_from_dequeue(
-                mem,
-                self.slot1_dci3_last_dequeue,
-                self.slot1_dci3_last_dcs,
-            )
+        self.slot1_dci3_dcs = trb.has_cycle(true);
+        self.slot1_dci3_dequeue = base;
+        true
     }
 
     pub(super) fn arm_two_entry_dci3_queue_rearm_if_consumed(&mut self) {
