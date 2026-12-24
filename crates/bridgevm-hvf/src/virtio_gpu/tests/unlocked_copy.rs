@@ -315,6 +315,24 @@ fn offset_2d_scanout_honors_a_smaller_view_until_rebound() {
 }
 
 #[test]
+fn restore_does_not_reuse_a_previous_scanout_view() {
+    let mut original = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
+    let mut restored = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
+    // Keep the two guests' rings at the same position, with different views.
+    original.command(&set_scanout_req(1, W, H));
+    restored.command(&request(VIRTIO_GPU_CMD_SET_SCANOUT, &[3, 2, 2, 1, 0, 1]));
+    restored.dev.restore_state(&original.dev.snapshot_state());
+    for guest in [&mut original, &mut restored] {
+        guest.draw(&frame(7));
+        guest.present(rect(0, 0, W, H));
+    }
+    assert_eq!(
+        &restored.display_file()[64..],
+        &original.display_file()[64..]
+    );
+}
+
+#[test]
 fn display_fb_is_byte_identical_to_the_inline_copy() {
     for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8X8_UNORM] {
         let mut inline = Guest::new(format, false);
