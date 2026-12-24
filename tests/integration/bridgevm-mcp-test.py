@@ -226,6 +226,29 @@ print(json.dumps(report))
             self.assertEqual(sum(c.startswith("POINTERINPUT ") for c in self.fixture.commands), 1)
             self.assertIn("new screenshot", (await self.call(client, "pointer_pixel", error=True, **click))["error"])
 
+    async def test_doubleclick_is_one_batch_and_keeps_the_window_hit_guard(self):
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "windows", "--allow", "input") as client:
+            point = dict(vm=self.vm, action="doubleclick", x=0, y=0)
+            inserted = await self.call(client, "pointer", **point)
+            self.assertEqual(inserted["insertedEvents"], 4)
+            self.fixture.window = "123 456 1 0 1 1"
+            shot = await self.call(client, "screenshot", vm=self.vm, window=dict(hwnd="123", pid=456))
+            point["frameId"] = shot["metadata"]["frameId"]
+            inserted = await self.call(client, "pointer_pixel", **point)
+            self.assertEqual(inserted["insertedEvents"], 4)
+            # A single-click receipt is not enough, and consumes the frame on failure.
+            reply = vmctl_fixture.reply
+            def partial(command):
+                label, _ = reply(command)
+                return label, f"BVINPUT_INSERTED {command.split()[1]} 2"
+            with patch.object(vmctl_fixture, "reply", partial):
+                refused = await self.call(client, "pointer_pixel", error=True, **point)
+                self.assertIn("not replayed", refused["error"])
+            await self.call(client, "pointer_pixel", error=True, **point)
+            guarded = b"doubleclick:2x1/24576x16384@123:456:1,0,1,1"
+            self.assertEqual([base64.b64decode(c.split()[2]) for c in self.fixture.commands if c.startswith("POINTERINPUT ")],
+                             [b"doubleclick:0x0", guarded, guarded])
+
     async def test_pixel_input_is_relative_to_latest_image_and_bound_to_its_run(self):
         for group in ("screen", "input"):
             async with self.client("--vm", self.vm, "--allow", group) as client:

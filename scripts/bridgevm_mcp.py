@@ -92,7 +92,7 @@ def tools(options):
         "focus-window": {"hwnd": {"type": "string", "pattern": "^[1-9][0-9]{0,18}$"},
                          "pid": {"type": "integer", "minimum": 1, "maximum": 4294967295}},
         "launch-app": {"appId": {"type": "string", "minLength": 1, "maxLength": 1024}},
-        "pointer": {"action": {"enum": ["move", "click", "rightclick", "middleclick"], "type": "string"},
+        "pointer": {"action": {"enum": ["move", "click", "doubleclick", "rightclick", "middleclick"], "type": "string"},
                     "x": coordinate, "y": coordinate},
         "scroll": {"x": coordinate, "y": coordinate,
                    "ticks": {"type": "integer", "minimum": -128, "maximum": 127, "not": {"const": 0}}},
@@ -107,6 +107,9 @@ def tools(options):
     extra["pointer-pixel"] = {**extra["pointer"], "frameId": {"type": "string", "pattern": "^[a-f0-9]{32}$"}}
     result = {}
     for command, description in descriptions.items():
+        if command in ("pointer", "pointer-pixel"):
+            description += (" doubleclick requires updated Guest Tools. The first click may change the target. "
+                            "Success confirms insertion only, not app handling. Never replay uncertain input.")
         fields = {} if command in ("list", "doctor") else {"vm": vm, **extra.get(command, {})}
         required = list(fields)
         if command == "screenshot":

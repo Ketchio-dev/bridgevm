@@ -239,13 +239,23 @@ python3 scripts/vmctl.py screenshot MY_VM /tmp/view.png --with-run-ref --json
 python3 scripts/vmctl.py pointer MY_VM click:37x51 --pixels 1280x800 --expect-run RUN_REF --json
 ```
 
-Pixel input supports `move`, `click`, `rightclick` and `middleclick`. The tool checks
-the frame size before dispatch. Current Guest Tools must also confirm a single
-active Windows display with matching primary resolution. Older tools reject
+Pixel input supports `move`, `click`, `doubleclick`, `rightclick` and `middleclick`.
+The tool checks the frame size before dispatch. Current Guest Tools must also
+confirm a single active Windows display with matching primary resolution. Older tools reject
 this form; there is no automatic fallback. The optional `--expect-run` checks
 the app and VM process and looks for guest restart markers since capture.
 These checks cannot guarantee that displayed content is still current.
 Inspect the result rather than automatically repeating a click.
+
+For a left double-click, use `pointer MY_VM doubleclick:16000x16000` or
+replace `click` with `doubleclick` in the pixel example. Updated Guest Tools
+insert four events (down, up, down, up) at the same point in one `SendInput`
+batch. No modifier suffix or second-display prefix is accepted. With
+`--expect-window`, the hit check runs before the batch, not between clicks.
+**The first click may change the target of the second.** `insertedEvents: 4`
+in `--json` confirms the insertion receipt, not that the app recognized or
+handled a double-click. Check a new screenshot. The CLI never falls back to two
+clicks on older Tools or replays uncertain or partial input.
 
 `text` sends Unicode through the guest agent without using the clipboard.
 Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8

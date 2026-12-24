@@ -444,9 +444,9 @@ def window_bounds(guest, target):
 
 
 def pixel_pointer(value, size):
-    match = re.fullmatch(r"(move|click|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
+    match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
     if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
-        raise ControlError("Use move, click, rightclick or middleclick with XxY and --pixels WIDTHxHEIGHT.")
+        raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY and --pixels WIDTHxHEIGHT.")
     action, x, y = match.groups()
     x, y = int(x), int(y)
     width, height = map(int, size.split("x"))
@@ -463,6 +463,8 @@ def input_event_count(verb, value):
     if verb == "key":
         return (value.count("+") + 1) * (1 if value.startswith(("down:", "up:")) else 2)
     action, _, rest = value.partition(":")
+    if action == "doubleclick":
+        return 4
     payload, _, modifiers = rest.partition(":")
     count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
     if action == "scrollunits":  # One move, then one wheel event per nonzero axis.
@@ -618,7 +620,8 @@ def parser():
     source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
     pointer = guest_command("pointer")
-    pointer.add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; default coordinates 0..32767")
+    pointer.add_argument("value", help="e.g. click:16000x16000 or doubleclick:16000x16000; default coordinates 0..32767. "
+                         "Double-click requires updated Guest Tools. The first click may change the target.")
     pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
     pointer.add_argument("--expect-window", metavar="HWND:PID:X,Y,WIDTH,HEIGHT", action=SingleOption,
                          help="Recheck the window, bounds and hit target with --pixels and --expect-run (updated Guest Tools)")
@@ -736,6 +739,7 @@ def main(argv=None):
                 output.write(png)
             return report(options, 0, output=str(options.output), metadata=metadata)
         frame_size = None
+        doubleclick = options.command == "pointer" and options.value.startswith("doubleclick:")
         if options.command == "exec":
             # Universal newline translation would also change multiline literals.
             script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
@@ -752,6 +756,10 @@ def main(argv=None):
             value = options.value
             if options.command == "pointer" and options.pixels is not None:
                 value, frame_size = pixel_pointer(value, options.pixels)
+            elif doubleclick:
+                point = re.fullmatch(r"doubleclick:(0|[1-9][0-9]{0,4})x(0|[1-9][0-9]{0,4})", value)
+                if not point or max(map(int, point.groups())) > 32767:
+                    raise ControlError("Use doubleclick:XxY with coordinates 0..32767 and no modifiers.")
             if options.command == "pointer" and options.expect_window is not None:
                 if not frame_size or not options.expect_run:
                     raise ControlError("Use --expect-window with --pixels and --expect-run.")
@@ -769,6 +777,9 @@ def main(argv=None):
             code, output = guest.run(command, frame_size=frame_size, expect_run=options.expect_run)
         else:
             code, output = guest.run(command)
+        if code and doubleclick:
+            return report(options, code, error="Double-click insertion not confirmed; input was not replayed. "
+                          "Check Windows for partial input or overlays and make sure Guest Tools are up to date.")
         if code and frame_size:
             if options.expect_window is not None:
                 return report(options, code, error="Window input not confirmed. Check for overlays, update Guest Tools and take a new screenshot before trying again.")
@@ -778,6 +789,9 @@ def main(argv=None):
             count = input_event_count(options.command, options.value)
             if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(count)]]:
                 raise ControlError("Could not confirm input insertion; input was not replayed.")
+            if doubleclick:
+                return report(options, 0, insertedEvents=count, output="Guest Tools reports four events inserted. "
+                              "The first click may change the target. Check whether the app handled a double-click.")
         if options.command == "resize" and not re.search(
             rf"^BVDISPLAY target={options.value} (?:[^\r\n]* )?after={options.value} (?:[^\r\n]* )?result=0\r?$",
             output, re.M
