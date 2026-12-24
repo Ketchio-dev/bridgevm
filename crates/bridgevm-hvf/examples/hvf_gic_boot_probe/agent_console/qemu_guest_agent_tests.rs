@@ -52,6 +52,11 @@ impl Rig {
         std::fs::write(&self.ctl, [old, line.into_bytes()].concat()).unwrap();
     }
 
+    fn shut_down(&self) {
+        let old = std::fs::read_to_string(&self.ctl).unwrap();
+        std::fs::write(&self.ctl, old + "BVQGA shutdown\n").unwrap();
+    }
+
     fn count(&self, call: &str) -> usize {
         self.sent.iter().filter(|request| request["execute"] == call).count()
     }
@@ -99,6 +104,34 @@ fn a_lost_reply_never_runs_a_script_twice() {
         assert_eq!(rig.step(TICK, b""), None);
     }
     assert_eq!(rig.count("guest-exec"), 1);
+}
+
+#[test]
+fn a_shutdown_the_agent_could_not_take_in_time_is_dropped() {
+    for (late, sent) in [(false, 1), (true, 0)] {
+        let mut rig = Rig::new("shutdown", false);
+        rig.connect();
+        rig.shut_down();
+        rig.step(TICK, &[AGENT_PORT_CLOSED]);
+        if late {
+            rig.step(SHUTDOWN_WAIT, b"");
+        }
+        let reply = rig.sync_reply();
+        rig.step(TICK, &reply);
+        rig.step(TICK, b"");
+        assert_eq!(rig.count("guest-shutdown"), sent, "late: {late}");
+    }
+}
+
+#[test]
+fn a_clock_the_agent_lost_is_set_again() {
+    let mut rig = Rig::new("lost-clock", true);
+    assert_eq!(rig.connect().unwrap()["execute"], "guest-set-time");
+    rig.step(TICK, &[AGENT_PORT_CLOSED]);
+    let reply = rig.sync_reply();
+    assert_eq!(rig.step(TICK, &reply).unwrap()["execute"], "guest-set-time");
+    rig.step(TICK, b"{\"return\": {}}\n");
+    assert_eq!(rig.step(TICK, b""), None);
 }
 
 /// qemu-ga answers the 0xff before a sync with an error of its own. After it

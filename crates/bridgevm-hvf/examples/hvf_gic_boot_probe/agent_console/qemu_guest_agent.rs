@@ -1,10 +1,10 @@
 //! qemu-guest-agent in a Linux guest (QEMU's "Guest Agent Protocol Reference"):
 //! one JSON object per line, answered in order, with no request IDs.
 //!
-//! One request is on the wire at a time and none is sent twice. Its reply may
-//! never come (the agent stopped, the VM was suspended), so when it is late a
-//! `guest-sync-delimited` follows it: once that is answered, the earlier reply
-//! is not coming. The port closing asks for a sync too.
+//! One request is on the wire at a time, and only setting the clock is ever
+//! repeated. Its reply may never come (the agent stopped, the VM was suspended),
+//! so when it is late a `guest-sync-delimited` follows it: once that is answered,
+//! the earlier reply is not coming. The port closing asks for a sync too.
 //!
 //! Requests come as lines on the VM's control file:
 //! - `BVQGA exec <id> <seconds> <base64 script>` runs it with `/bin/sh -c`. The
@@ -14,7 +14,7 @@
 //!   `BVQGA get <id> <seconds> <base64 Linux path> <base64 new Mac file>` copy
 //!   one file to a new path (qemu_guest_copy.rs): `BVQGA done <id> bytes=<n>`
 //!   or `BVQGA failed <id>: <reason>`.
-//! - `BVQGA shutdown` asks Linux to power off.
+//! - `BVQGA shutdown` asks Linux to power off, if the agent can be asked soon.
 //!
 //! Linux has no other source for its clock after a suspend, a pause or a Mac
 //! sleep, so this sets it then.
@@ -29,6 +29,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How late a reply or a sync may be before the next sync.
 const REPLY_WAIT: Duration = Duration::from_secs(5);
+/// Linux must not power off long after the user asked.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(10);
 const EXEC_POLL: Duration = Duration::from_millis(250);
 /// The agent keeps 16 MiB each of stdout and stderr, sent as base64.
 const MAX_REPLY_BYTES: usize = 48 * 1024 * 1024;
@@ -76,7 +78,8 @@ pub struct QemuGuestAgent {
     waiting: VecDeque<Job>,
     open_files: Vec<i64>,
     next_poll: Option<Instant>,
-    shutdown: bool,
+    /// Asked for, until then.
+    shutdown: Option<Instant>,
     clock: HostClock,
     set_clock: bool,
 }
@@ -112,7 +115,7 @@ impl QemuGuestAgent {
             waiting: VecDeque::new(),
             open_files: Vec::new(),
             next_poll: None,
-            shutdown: false,
+            shutdown: None,
             clock: HostClock::from_env(),
             set_clock: resumed,
         }
@@ -137,7 +140,7 @@ impl QemuGuestAgent {
         for line in lines {
             let words: Vec<_> = line.split_whitespace().collect();
             match words[..] {
-                ["BVQGA", "shutdown"] => self.shutdown = true,
+                ["BVQGA", "shutdown"] => self.shutdown = Some(now + SHUTDOWN_WAIT),
                 ["BVQGA", verb, id, seconds, ref fields @ ..] => {
                     let id = escape_guest_text(id.as_bytes());
                     let queued = job_work(verb, fields).and_then(|work| {
@@ -170,8 +173,10 @@ impl QemuGuestAgent {
                     LINUX_ANSWERED.store(true, Ordering::Relaxed);
                 }
                 // Replies keep the order of the requests: this one's is lost.
-                if let Some((Call::Job, _)) = self.in_flight.take() {
-                    self.fail_job("the agent stopped answering; the request may have run");
+                match self.in_flight.take() {
+                    Some((Call::Job, _)) => self.fail_job("the agent stopped answering; the request may have run"),
+                    Some((Call::SetTime, _)) => self.set_clock = true,
+                    _ => {}
                 }
             }
             return;
@@ -249,8 +254,11 @@ impl QemuGuestAgent {
 
     /// The next request, when the wire is free.
     fn next_call(&mut self, now: Instant) -> Option<(Call, Value)> {
-        if std::mem::take(&mut self.shutdown) {
-            return Some((Call::Shutdown, json!({"execute": "guest-shutdown"})));
+        if let Some(until) = self.shutdown.take() {
+            if now < until {
+                return Some((Call::Shutdown, json!({"execute": "guest-shutdown"})));
+            }
+            println!("BVQGA shutdown failed: not asked, the agent did not answer in time");
         }
         if std::mem::take(&mut self.set_clock) {
             let time = self.clock.resync_target(SystemTime::now()).duration_since(UNIX_EPOCH).ok()?;
