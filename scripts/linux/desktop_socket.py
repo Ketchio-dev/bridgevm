@@ -81,11 +81,19 @@ class SocketConsole(Console):
         if not isinstance(request, dict):
             return {"ok": False, "error": "invalid-request"}
         command = request.get("command")
+        permissions = dict(input=self.allow_input, click=self.allow_click,
+                           resize=self.allow_resize, scroll=self.allow_scroll)
+        if (command == "status" and request.keys() == {"command", "includePermissions"}
+                and type(request["includePermissions"]) is bool):
+            reply = self.answer(child, {"command": "status"})
+            return dict(reply, launcherPermissions=permissions) if request["includePermissions"] else reply
         if command in ("request-power-button", "key", "click", "resize", "scroll"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
-            if ((command == "click" and self.allow_click) or (command == "resize" and self.allow_resize)
-                    or (command == "scroll" and self.allow_scroll)):
+            # A disabled action never reaches frame validation or the write queue.
+            if command != "request-power-button" and not permissions["input" if command == "key" else command]:
+                return {"ok": False, "error": "invalid-request"}
+            if command in ("click", "resize", "scroll"):
                 return self.frame_action(child, request)
         elif command not in ("status", "screenshot"):
             return {"ok": False, "error": "invalid-request"}

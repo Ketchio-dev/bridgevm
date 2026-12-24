@@ -48,7 +48,9 @@ def tools(allow):
                                               idempotentHint=readonly, openWorldHint=not readonly))
 
     available = {STATUS: tool(STATUS, "Check whether the probe process is running, not whether Linux is ready. "
-                                     "Returns this launcher's sessionId.", {})}
+                                     "Returns sessionId. Set includePermissions to true to compare launcher and MCP "
+                                     "permissions without sending input.",
+                              {"includePermissions": {"type": "boolean"}})}
     if "screen" in allow:
         fields = {k: dict(type="integer", minimum=0 if k in ("x", "y") else 1, maximum=16384) for k in CROP}
         crop = dict(type="object", properties=fields, required=list(CROP), additionalProperties=False)
@@ -88,8 +90,11 @@ def tools(allow):
 
 
 def request(name, args):
-    if name == STATUS and not args:
-        return {"command": "status"}
+    if name == STATUS:
+        if not args or (args.keys() == {"includePermissions"} and args["includePermissions"] is False):
+            return {"command": "status"}
+        if args.keys() == {"includePermissions"} and args["includePermissions"] is True:
+            return {"command": "status", "includePermissions": True}
     if name == SCREEN:
         if not args:
             return {"command": "screenshot"}
@@ -252,6 +257,20 @@ def response(name, sent, reply):
     raise ValueError
 
 
+def permission_status(reply, available):
+    local = dict(input=KEY in available, click=CLICK in available,
+                 resize=RESIZE in available, scroll=SCROLL in available)
+    if isinstance(reply, dict) and reply.get("ok") is True:
+        grants = reply.get("launcherPermissions")
+        if (type(reply.get("running")) is bool and valid_session(reply.get("sessionId"))
+                and isinstance(grants, dict) and all(type(grants.get(k)) is bool for k in local)):
+            return result(dict(ok=True, running=reply["running"], sessionId=reply["sessionId"],
+                               launcherPermissions={k: grants[k] for k in local}, mcpPermissions=local))
+    # Older launchers reject the extra field. Never guess permissions from a screenshot or try an action.
+    return result(dict(ok=False, launcherPermissions=None, mcpPermissions=local,
+                       error="Launcher permissions unavailable. Check the original socket, launcher version and flags."))
+
+
 async def serve(path, pinned, available):
     async def list_tools(_context, _params):
         return types.ListToolsResult(tools=list(available.values()))
@@ -279,10 +298,14 @@ async def serve(path, pinned, available):
                     sending = True
                     await loop.sock_sendall(peer, wire)
                     reply = await read_reply(loop, peer)
+            if name == STATUS and message.get("includePermissions"):
+                return permission_status(reply, available)
             if name == SCREEN and not ({CLICK, RESIZE, SCROLL} & available.keys()) and isinstance(reply, dict):
                 reply.pop("frameId", None)
             return response(name, message, reply)
         except (OSError, ValueError, RecursionError, struct.error, zlib.error):
+            if name == STATUS and message.get("includePermissions"):
+                return permission_status(None, available)
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
             if name in (KEY, CLICK, RESIZE, SCROLL):
