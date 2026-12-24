@@ -216,6 +216,26 @@ namespace BridgeVM {
             return app && (style & SizeBorder) != 0 && !minimized && !maximized;
         }
 
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+        [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+
+        // Unlike the Mac app's own numeric WINRESTORE, automation supplies both identifiers.
+        // Recheck them here: the request may have waited in the guest command queue.
+        public static bool FocusListed(long handle, uint pid) {
+            IntPtr hwnd = new IntPtr(handle);
+            string id = handle.ToString(CultureInfo.InvariantCulture);
+            bool found = false;
+            foreach (InventoryWindow row in Enumerate()) {
+                if (row.Handle == id && row.ProcessId == pid && !row.Bar && !row.Popup) found = true;
+            }
+            uint current;
+            if (!found || !IsWindowEnabled(hwnd) || ReadOtherDesktop() != null ||
+                GetWindowThreadProcessId(hwnd, out current) == 0 || current != pid) return false;
+            // SW_RESTORE also unmaximizes ordinary windows. Only use it for minimized ones.
+            return IsIconic(hwnd) ? ShowWindowAsync(hwnd, 9) : SetForegroundWindow(hwnd);
+        }
+
         // Whether a shown window is up the owner chain (bounded).
         private static bool ShownOwner(IntPtr hwnd) {
             IntPtr owner = GetWindow(hwnd, Owner);

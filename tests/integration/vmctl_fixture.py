@@ -132,6 +132,8 @@ class Fixture:
         self.library = root / "library"
         self.commands = []
         self.window = "123 456 -4 50 800 600"
+        self.window_flags = "fg=1"
+        self.focus_outcome = "ok"
         (root / "pid").write_text(str(os.getpid()))
         (root / "calls").touch()
         self.bridgevm.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
@@ -166,8 +168,16 @@ class Fixture:
                         self.commands.append(command)
                         if command.startswith("WINLIST "):
                             title = base64.b64encode("문서 🙂".encode()).decode()
-                            print(f"BVAGENT {command} WIN {self.window} {title} fg=1", file=log)
+                            print(f"BVAGENT {command} WIN {self.window} {title} {self.window_flags}", file=log)
                             print(f"BVAGENT {command} WINEND", file=log, flush=True)
+                            continue
+                        if command.startswith("WINRESTORE focus:"):
+                            if self.focus_outcome == "ok":
+                                self.window_flags = "fg=1"
+                            if self.focus_outcome == "restart":
+                                print("BVAGENT re-READY guest", file=log)
+                            status = "ERR" if self.focus_outcome == "refused" else "OK"
+                            print(f"BVAGENT {command} -> {status} WINRESTORE", file=log, flush=True)
                             continue
                         label, output = reply(command)
                         print(f"BVAGENT CMD {label} exit=0\n| {output}\nBVAGENT END {label}", file=log, flush=True)

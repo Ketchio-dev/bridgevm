@@ -155,6 +155,21 @@ coordinates can be placeholders. An empty list is a complete reply, not a timeou
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
 
+To bring an app window to the front, use its handle and PID from the same row:
+
+```sh
+python3 scripts/vmctl.py focus-window MY_VM 123:456 --json
+```
+
+Updated Guest Tools check the listed window and its PID before asking Windows
+to focus it or restore it if minimized. Popups and the taskbar aren't targets.
+Success requires observing it as the sole foreground window, not minimized.
+`requested` is false if already in front, not sent or refused; true on observed
+success after a request. A null value means the request may still take effect.
+Check `windows` again rather than resending. Windows can refuse focus, and
+another user or client can change it immediately. In App Windows mode this
+can also bring the corresponding Mac window forward.
+
 On a **single primary display**, crop the desktop to a foreground app window.
 Replace the example handle and PID with values from the same row of `windows`:
 

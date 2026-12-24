@@ -776,6 +776,29 @@ class GuestJSONTests(unittest.TestCase):
             with self.assertRaisesRegex(vmctl.ControlError, "foreground window"):
                 vmctl.window_bounds(SimpleNamespace(deadline=None), "7:9")
 
+    def test_focus_rejects_a_split_restart_between_the_inventory_and_action(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            logs = bundle / "logs/hvf"
+            logs.mkdir(parents=True)
+            log = logs / "run.log"
+            log.write_bytes(b"BVAGENT re-")
+            (bundle / "metadata").mkdir()
+            ctl = bundle / "metadata/hvf.ctl"
+            ctl.touch()
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+            def before_dispatch(guest, *, deadline):
+                with log.open("ab") as out:
+                    out.write(b"READY BRIDGEVM\n")
+                return [dict(hwnd="7", pid=9, foreground=False, minimized=True, popup=False, taskbar=False)]
+            with patch.object(vmctl, "native", return_value=inventory), \
+                    patch.object(vmctl.Guest, "current", return_value=("app", "run", os.getpid())), \
+                    patch("vmctl_windows.windows", side_effect=before_dispatch):
+                result = self.result(["focus-window", "work", "7:9"], 1)
+            self.assertIn("restarted", result["error"])
+            self.assertIs(result["requested"], False)
+            self.assertEqual(ctl.read_bytes(), b"")
+
     def test_window_check_cannot_send_a_late_click(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory)

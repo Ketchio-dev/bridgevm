@@ -63,11 +63,25 @@ function ConvertTo-BvWindowInventoryLines {
     }
     return $lines.ToArray()
 }
-function Get-BvWindowInventoryLines {
+function Get-BvWindowInventoryType {
     $ErrorActionPreference = 'Stop'
     if (-not ('BridgeVM.NativeWindowInventory' -as [type])) {
         Add-Type -Path (Join-Path $PSScriptRoot 'bv-window-inventory.cs') -ErrorAction Stop
     }
-    $rows = @([BridgeVM.NativeWindowInventory]::Enumerate())
+    return [BridgeVM.NativeWindowInventory]
+}
+# Keep the typed locals out of the resident loop: its file drop target is a path.
+function Invoke-BvWindowFocus([string]$Request) {
+    $ErrorActionPreference = 'Stop'
+    [long]$target = 0; [uint32]$wpid = 0
+    if ($Request -cnotmatch '\Afocus:([1-9][0-9]{0,18}):([1-9][0-9]{0,9}):[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\z' -or
+        -not [long]::TryParse($Matches[1], [ref]$target) -or -not [uint32]::TryParse($Matches[2], [ref]$wpid)) { return $false }
+    $inventory = Get-BvWindowInventoryType
+    return $inventory::FocusListed($target, $wpid)
+}
+function Get-BvWindowInventoryLines {
+    $ErrorActionPreference = 'Stop'
+    $inventory = Get-BvWindowInventoryType
+    $rows = @($inventory::Enumerate())
     ConvertTo-BvWindowInventoryLines -Rows $rows
 }

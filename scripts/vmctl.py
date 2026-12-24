@@ -18,7 +18,7 @@ import unicodedata
 import uuid
 
 from vmctl_frame import CropError, capture, dimensions
-from vmctl_windows import WindowError, guest_restarted, windows
+from vmctl_windows import WindowError, focus_window, guest_restarted, windows
 
 
 NO_VM = ("doctor", "list")
@@ -31,7 +31,7 @@ NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", 
 def private_diagnostics(options):
     # Discovery and launch never expose paths or native diagnostics, even in text mode.
     return getattr(options, "json", False) or getattr(options, "command", None) in (
-        "apps", "launch-app", "windows", "input-capabilities")
+        "apps", "launch-app", "windows", "focus-window", "input-capabilities")
 
 
 class ControlError(Exception):
@@ -123,7 +123,8 @@ class Guest:
 
     def __init__(self, options):
         self.options = options
-        if getattr(options, "window", None) is not None or getattr(options, "expect_window", None) is not None:
+        if (getattr(options, "command", None) == "focus-window" or getattr(options, "window", None) is not None
+                or getattr(options, "expect_window", None) is not None):
             self.deadline = time.monotonic() + options.timeout
         self.identity = self.current()
         inventory = native(options, "inspect", options.vm, query=True, timeout=self.remaining())
@@ -605,6 +606,8 @@ def parser():
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
     guest_command("windows", help="List guest windows and their bounds in Windows pixels")
+    guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
+        "target", metavar="HWND:PID", help="Exact handle and process ID from windows --json")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
@@ -640,8 +643,8 @@ def report(options, code, *, output=None, metadata=None, error=None, **fields):
     if options.json and options.command not in NATIVE_COMMANDS:
         result = dict(schema="bridgevm.vmctl.v1", command=options.command, vm=options.vm,
                       ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error)
-        if options.command == "launch-app":
-            # Before STARTAPP (including Guest initialization) no launch was requested.
+        if options.command in ("launch-app", "focus-window"):
+            # Before dispatch (including Guest initialization) no action was requested.
             # Preserve an explicit None when a submitted launch could not be confirmed.
             fields.setdefault("requested", False)
         print(json.dumps({key: value for key, value in result.items() if value is not None} | fields))
@@ -684,6 +687,18 @@ def main(argv=None):
                 summary += "".join(f"\n{row['hwnd']}\t{row['width']}x{row['height']} at "
                                    f"{row['x']},{row['y']}\t{row['title']!r}" for row in rows)
             return report(options, 0, output=summary, windows=rows)
+        if options.command == "focus-window":
+            guest.command_written = False
+            try:
+                sent = focus_window(guest, options.target)
+            except OPERATION_ERRORS:
+                if guest.command_written:
+                    return report(options, 1, requested=None, error="Focus not confirmed. Check Windows and Guest Tools. "
+                                  "The request may still take effect; it was not repeated.")
+                raise
+            if sent is None:
+                return report(options, 1, error="Windows refused focus. Check the window and update Guest Tools.")
+            return report(options, 0, output="Window observed in the foreground.", requested=sent, foreground=True)
         if options.command in ("apps", "launch-app"):
             return app_command(guest, options)
         if options.command == "input-capabilities":
