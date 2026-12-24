@@ -50,7 +50,7 @@ def tools(allow):
     available = {STATUS: tool(STATUS, "Check whether the probe process is running, not whether Linux is ready. "
                                      "Returns sessionId. Set includePermissions to true to compare launcher and MCP "
                                      "permissions without sending input.",
-                              {"includePermissions": {"type": "boolean", "const": True}})}
+                              {"includePermissions": {"type": "boolean"}})}
     if "screen" in allow:
         fields = {k: dict(type="integer", minimum=0 if k in ("x", "y") else 1, maximum=16384) for k in CROP}
         crop = dict(type="object", properties=fields, required=list(CROP), additionalProperties=False)
@@ -91,7 +91,7 @@ def tools(allow):
 
 def request(name, args):
     if name == STATUS:
-        if not args:
+        if not args or (args.keys() == {"includePermissions"} and args["includePermissions"] is False):
             return {"command": "status"}
         if args.keys() == {"includePermissions"} and args["includePermissions"] is True:
             return {"command": "status", "includePermissions": True}
@@ -260,12 +260,12 @@ def response(name, sent, reply):
 def permission_status(reply, available):
     local = dict(input=KEY in available, click=CLICK in available,
                  resize=RESIZE in available, scroll=SCROLL in available)
-    if isinstance(reply, dict) and reply.keys() == {"ok", "running", "sessionId", "launcherPermissions"}:
-        grants = reply["launcherPermissions"]
-        if (reply["ok"] is True and type(reply["running"]) is bool and valid_session(reply["sessionId"])
-                and isinstance(grants, dict) and grants.keys() == local.keys()
-                and all(type(v) is bool for v in grants.values())):
-            return result(dict(reply, mcpPermissions=local))
+    if isinstance(reply, dict) and reply.get("ok") is True:
+        grants = reply.get("launcherPermissions")
+        if (type(reply.get("running")) is bool and valid_session(reply.get("sessionId"))
+                and isinstance(grants, dict) and all(type(grants.get(k)) is bool for k in local)):
+            return result(dict(ok=True, running=reply["running"], sessionId=reply["sessionId"],
+                               launcherPermissions={k: grants[k] for k in local}, mcpPermissions=local))
     # Older launchers reject the extra field. Never guess permissions from a screenshot or try an action.
     return result(dict(ok=False, launcherPermissions=None, mcpPermissions=local,
                        error="Launcher permissions unavailable. Check the original socket, launcher version and flags."))

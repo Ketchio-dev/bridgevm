@@ -122,13 +122,19 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             local = dict(input=True, click=False, resize=False, scroll=False)
             self.assertEqual(discovered, dict(plain, launcherPermissions=launcher, mcpPermissions=local))
             self.assertEqual({t.name for t in (await client.list_tools()).tools}, {STATUS, "bridgevm_linux_key"})
-            for value in (False, 1, "true"):
+            self.assertEqual(await self.call(client, STATUS, includePermissions=False), plain)
+            self.assertEqual(self.console.exchange(Probe(), dict(query, includePermissions=False)), dict(ok=True, running=True))
+            for value in (0, 1, "true"):
                 await self.call(client, STATUS, includePermissions=value, error=True)
                 self.assertFalse(self.console.exchange(Probe(), dict(query, includePermissions=value))["ok"])
-            self.assertEqual(self.requests, [{"command": "status"}, query])
+            self.assertEqual(self.requests, [{"command": "status"}, query, {"command": "status"}])
         async with self.client("screen", "click", "scroll") as client:
             local = dict(input=False, click=True, resize=False, scroll=True)
             self.assertEqual((await self.call(client, STATUS, includePermissions=True))["mcpPermissions"], local)
+            future = dict(plain, launcherPermissions=dict(launcher, futureGrant=True), private=str(self.path))
+            self.malformed = json.dumps(future).encode() + b"\n"
+            self.assertEqual(await self.call(client, STATUS, includePermissions=True),
+                             dict(plain, launcherPermissions=launcher, mcpPermissions=local))
             for wire in (dict(ok=False, error="invalid-request", sessionId=self.console.session),
                          dict(plain, launcherPermissions=dict(launcher, input=1)), dict(plain, launcherPermissions={})):
                 self.malformed = json.dumps(wire).encode() + b"\n"
@@ -139,7 +145,7 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("unavailable", failed["error"])
             self.malformed = None
             self.assertEqual(await self.call(client, STATUS), plain)
-            self.assertEqual(self.requests[2:], [query] * 4 + [{"command": "status"}])
+            self.assertEqual(self.requests[3:], [query] * 5 + [{"command": "status"}])
             self.assertEqual(self.control.read_bytes(), b"")
 
     async def test_disabled_actions_do_not_spend_the_frame_but_validation_does(self):

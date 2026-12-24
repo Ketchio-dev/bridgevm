@@ -130,7 +130,7 @@ press the guest power button. Don't share the socket or expose it over a network
 Send one JSON line per Unix socket connection. The `status` and `screenshot`
 requests above work unchanged. Responses include a per-launch `sessionId`.
 For the launcher's optional grants, send `{"command":"status","includePermissions":true}`.
-Plain `status` does not include `launcherPermissions`.
+Omit `includePermissions` or set it to `false` for plain status without `launcherPermissions`.
 For a power press, send `{"command":"request-power-button","sessionId":"ID"}`
 with the exact ID from status. Cancelling a complete request doesn't withdraw
 it. Do not resend an unconfirmed press. Disconnecting

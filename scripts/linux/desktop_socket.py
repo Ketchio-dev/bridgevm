@@ -84,8 +84,9 @@ class SocketConsole(Console):
         permissions = dict(input=self.allow_input, click=self.allow_click,
                            resize=self.allow_resize, scroll=self.allow_scroll)
         if (command == "status" and request.keys() == {"command", "includePermissions"}
-                and request["includePermissions"] is True):
-            return dict(self.answer(child, {"command": "status"}), launcherPermissions=permissions)
+                and type(request["includePermissions"]) is bool):
+            reply = self.answer(child, {"command": "status"})
+            return dict(reply, launcherPermissions=permissions) if request["includePermissions"] else reply
         if command in ("request-power-button", "key", "click", "resize", "scroll"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
