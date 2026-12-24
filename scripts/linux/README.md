@@ -51,6 +51,54 @@ directory keeps only the probe and serial logs, which may contain guest data.
 A forced kill can leave temporary files; verify the probe has exited before
 removing that run directory.
 
+## Headless control over private pipes
+
+Instead of `--viewer`, launch with `--stdio` from a trusted local client:
+
+```sh
+python3 scripts/linux/run-desktop.py "$LINUX_RAW" "$PROBE" "$SCRATCH" --stdio --no-network
+```
+
+Use separate pipes for stdin and stdout, not a terminal. Send one UTF-8 JSON object per line
+(up to 4096 bytes before LF), flush, then read one reply. There is no greeting.
+Keep stderr separate for the launcher PID, log directory and diagnostics.
+Use a separate process session to isolate terminal signals. Only these requests are accepted, for this launcher's
+own disposable session; no paths, PIDs, shell commands or extra fields:
+
+```jsonl
+{"command":"status"}
+{"command":"screenshot"}
+{"command":"screenshot","crop":[0,0,320,240]}
+{"command":"request-power-button"}
+```
+
+- `status` reports `running` for the probe process, not Linux readiness.
+- `screenshot` returns `pngBase64` and `metadata` (width, height, sequence,
+  scope and source/crop geometry). The last published 2D frame may be stale or
+  show firmware. It can contain private guest data. Optional crop coordinates
+  are `[x,y,width,height]` in pixels from the top left. Limit: 8,847,360 pixels
+  and 8 MiB of PNG before base64. Try a smaller crop for `too-large` or try
+  later for `frame-unavailable`.
+- `request-power-button` queues at most one ACPI button press per session.
+  `{"ok":true,"requested":true}` confirms the write only. Linux may prompt,
+  suspend or ignore it. Wait for Linux to be ready: a press early in boot may
+  take effect later. A second press is refused even if the first was ignored.
+  Do not retry an unconfirmed write.
+
+Replies have `ok` and, on failure, `error`. The session can end instead of
+replying. Only a final `{"event":"exit","probeExitCode":0,"cleanPowerOff":true}`
+confirms that the probe exited successfully and its terminal report showed
+PSCI SYSTEM_OFF. A nonzero launcher exit is not a clean power-off.
+
+Closing stdin discards any unfinished line and stops requests, **not the VM**.
+Keep draining stdout: a broken pipe, two seconds without write progress, or
+30 seconds on one reply detaches control. A partial line is not a reply, and
+there may be no exit event. The launcher still
+waits for the probe and cleans up. Keep the launcher process handle to stop it
+explicitly if needed; SIGINT, SIGTERM and SIGHUP are not guest shutdown requests.
+
+## Experimental Vulkan
+
 For experimental Vulkan use the [host stack builder](../build-3d-host-stack.sh),
 build the probe with `--features venus` and sign it again. Pass
 `--venus-prefix "$BRIDGEVM_VENUS_PREFIX"` to the launcher. Check the actual
