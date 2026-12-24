@@ -191,8 +191,11 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   power request replaces or clears the old target. Once the launcher validates
   a click, scroll or resize against the current ID, it consumes that ID even if
   the coordinates or mode are invalid. Disabled actions do not consume it.
-  A changed sequence or size requires a new screenshot; moving desktops may be too
-  busy. These checks are not atomic with delivery. The frame may be stale, and
+  A repaint outside a crop is fine if the source size and every visible RGB
+  pixel in the returned image still match. A full screenshot checks the whole
+  frame. Use a crop large enough to recognize the target: changes outside it
+  are not checked. If the frame is busy or different, take a new screenshot.
+  These checks are not atomic with delivery. The frame may be stale, and
   input can reach firmware, another control or a dialog. Confirm the target and
   check the result visually: `queued: true` means only a control-file write.
   Never repeat an unconfirmed click.
@@ -202,8 +205,8 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60,"direction":"down"}`.
   Only `up` (+1) and `down` (−1) are accepted. Same-account socket clients add
   `"command":"scroll"`. Use unscaled pixels from the top left of the latest
-  screenshot or crop. As for click, a changed publication or size invalidates
-  the target. The same single-use rules apply. `queued: true` confirms
+  screenshot or crop. As for click, the source size and the entire returned
+  image must still match. The same single-use rules apply. `queued: true` confirms
   only a write. A wheel event can change a control instead of scrolling a page.
   Check a fresh screenshot before acting again. Never replay an uncertain request.
 - For display changes, start with `--control-socket --allow-resize` and give MCP

@@ -202,6 +202,18 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             display.write_bytes(original.read_bytes())
             self.assertEqual(resize(frame)["error"], "frame-unavailable")
             original.replace(display)
+            frame = shot()
+            from vmctl_frame import dimensions
+
+            def rotate_after_read(*args, **kwargs):
+                size = dimensions(*args, **kwargs)
+                display.rename(original)
+                display.write_bytes(original.read_bytes())
+                return size
+
+            with patch("desktop_socket.dimensions", side_effect=rotate_after_read):
+                self.assertEqual(resize(frame)["error"], "frame-unavailable")
+            original.replace(display)
             self.assertEqual(control.read_bytes(), b"")
             console.allow_click = True
             frame = shot()
@@ -259,7 +271,8 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertEqual(control.read_bytes(), b"")
             console.allow_scroll = True
             frame = shot()
-            self.assertTrue(scroll(frame)["queued"])
+            with patch("desktop_socket.capture", side_effect=AssertionError("unchanged frame reread")):
+                self.assertTrue(scroll(frame)["queued"])
             self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
             frame = shot()
             self.assertTrue(send("resize", frameId=frame, mode="1280x800")["queued"])

@@ -10,7 +10,7 @@ import struct
 import time
 
 from desktop_stdio import Console, MAX_LINE, check_file, unique_object
-from vmctl_frame import dimensions
+from vmctl_frame import capture, dimensions
 
 
 RESIZE_LINES = {mode: f"RESIZE {mode}\n".encode("ascii")
@@ -99,17 +99,19 @@ class SocketConsole(Console):
             return {"ok": False, "error": "invalid-request"}
         if command != "status":
             self.frame = None
-        reply = self.answer(child, request)
-        if (self.allow_click or self.allow_resize or self.allow_scroll) and command == "screenshot" and reply["ok"]:
+        pointer = self.allow_click or self.allow_scroll
+        reply = self.answer(child, request, digest_prefix=self.session.encode() if pointer else b"")
+        if (pointer or self.allow_resize) and command == "screenshot" and reply["ok"]:
             reply["frameId"] = secrets.token_hex(16)
-            self.frame = reply["frameId"], reply["metadata"]
+            digest = reply["metadata"].pop("rgbDigest", None)
+            self.frame = reply["frameId"], reply["metadata"], digest
         return reply
 
     def frame_action(self, child, request):
         # Serialized across all clients by serve(). Never reuse a frame after a write attempt.
         if not self.frame or self.frame[0] != request.get("frameId"):
             return {"ok": False, "error": "stale-frame"}
-        meta = self.frame[1]
+        _, meta, digest = self.frame
         self.frame = None
         w, h = meta["sourceWidth"], meta["sourceHeight"]
         if request["command"] == "resize":
@@ -136,11 +138,21 @@ class SocketConsole(Console):
             line = f"POINTER {action}{px}x{py}\n".encode("ascii")
         try:
             check_file(self.display)
-            # Only resize permits a same-size repaint since capture. Click and scroll target content.
             fd = self.display.fileno()
-            sequence = os.pread(fd, 8, 24) if request["command"] == "resize" else struct.pack("<Q", meta["sequence"])
-            if (len(sequence) != 8 or sequence == bytes(8) or dimensions(self.display, timeout=0.2) != (w, h)
-                    or os.pread(fd, 8, 24) != sequence):
+            sequence = os.pread(fd, 8, 24)
+            if len(sequence) != 8 or sequence == bytes(8) or dimensions(self.display, timeout=0.2) != (w, h):
+                return {"ok": False, "error": "stale-frame"}
+            # Compare the entire returned image, not just the target pixel. Resize and
+            # unchanged publications need only the stable geometry check.
+            if request["command"] != "resize" and sequence != struct.pack("<Q", meta["sequence"]):
+                area = (meta["cropX"], meta["cropY"], meta["width"], meta["height"])
+                current = capture(self.display, timeout=0.2, crop=area, expected_size=(w, h),
+                                  include_digest=True, digest_prefix=self.session.encode())[1]
+                if (current["rgbDigest"] != digest or current["sequence"] <= meta["sequence"]
+                        or struct.pack("<Q", current["sequence"]) != sequence):
+                    return {"ok": False, "error": "stale-frame"}
+            check_file(self.display)
+            if os.pread(fd, 8, 24) != sequence:
                 return {"ok": False, "error": "stale-frame"}
         except (ValueError, OSError):
             return {"ok": False, "error": "frame-unavailable"}
@@ -166,4 +178,6 @@ class SocketConsole(Console):
                     except OSError:
                         # The client may have closed its request. Never resend a press.
                         continue
+                    finally:
+                        reply = None  # Release any screenshot before waiting for the next connection.
         return child.wait()

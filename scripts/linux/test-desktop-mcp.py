@@ -214,6 +214,8 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             with (self.path.parent / "display.fb").open("r+b") as fb:
                 fb.seek(24)
                 fb.write(struct.pack("<Q", 4))
+                fb.seek(68)
+                fb.write(b"\xff")  # Visible pixel inside the crop changed.
             await self.call(client, click, error=True, **args)
             self.assertEqual(self.control.read_bytes(), b"")
             args = await target()
@@ -226,6 +228,58 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.malformed = None
             await self.call(client, click, error=True, **args)
             self.assertEqual(self.control.read_bytes(), b"POINTER click:24576x16384\n" * 2)
+
+    async def test_repaint_must_preserve_the_whole_returned_region(self):
+        self.console.allow_click = self.console.allow_scroll = True
+        display = self.path.parent / "display.fb"
+        pixels = bytearray(18 * 18 * 4)
+
+        def publish(sequence, width=18):
+            header = struct.pack("<6IQ32x", 0x42564642, 1, width, 18, 72, 0x34325258, sequence)
+            display.write_bytes(header + pixels)
+
+        async with self.client("screen", "click", "scroll") as client:
+            async def target():
+                shot = await self.call(client, SCREEN, crop=dict(x=1, y=1, width=16, height=16))
+                return dict(sessionId=shot["sessionId"], frameId=shot["frameId"], x=0, y=0)
+
+            publish(2)
+            old = await target()
+            click = "bridgevm_linux_click"
+            for index, (name, extra) in enumerate(((click, {}), (SCROLL, {"direction": "down"}))):
+                args = dict(await target(), **extra)
+                pixels[0] ^= 1  # Repaint outside the returned crop.
+                pixels[4 * 19 + 3] ^= 1  # The unused X byte at the target isn't visible RGB.
+                publish(4 + index * 4)
+                await self.call(client, name, error=True, **dict(old, **extra))
+                await self.call(client, name, error=True, **dict(args, frameId=""))
+                self.assertTrue((await self.call(client, name, **args))["queued"])
+                await self.call(client, name, error=True, **args)
+                args = dict(await target(), **extra)
+                pixels[4 * (16 * 18 + 16) + 2] ^= 1  # Far corner inside crop, not the target.
+                publish(6 + index * 4)
+                self.assertEqual((await self.call(client, name, error=True, **args))["error"], "stale-frame")
+
+            args = await target()
+            publish(11)  # Busy publication.
+            self.assertIs((await self.call(client, click, error=True, **args))["queued"], False)
+            publish(12)
+            await self.call(client, click, error=True, **args)  # Even a failed validation spends the ID.
+            args = await target()
+            publish(14, width=17)  # Same crop still fits, but the pointer mapping changed.
+            await self.call(client, click, error=True, **args)
+            args = await target()
+            original = display.rename(self.path.parent / "original")
+            display.write_bytes(original.read_bytes())
+            await self.call(client, SCROLL, error=True, **args, direction="up")
+            original.replace(display)
+            args = await target()
+            publish(16, width=17)
+            old_control = self.control.rename(self.path.parent / "old-control")
+            self.control.touch()
+            self.assertEqual((await self.call(client, click, error=True, **args))["error"], "control-unavailable")
+            self.assertEqual(self.control.read_bytes(), b"")
+            self.assertEqual(old_control.read_bytes(), b"POINTER click:2730x2730\nPOINTER scroll:-1@2730x2730\n")
 
     async def test_resize_requires_both_grants_and_a_single_use_frame(self):
         modes = ["1280x800", "1440x900", "1600x900", "1920x1080"]
@@ -290,6 +344,8 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             with (self.path.parent / "display.fb").open("r+b") as fb:
                 fb.seek(24)
                 fb.write(struct.pack("<Q", 4))
+                fb.seek(68)
+                fb.write(b"\xff")  # Full frame: even a different pixel from the target matters.
             self.assertEqual((await self.call(client, SCROLL, error=True, **args))["error"], "stale-frame")
             self.assertEqual(self.control.read_bytes(), b"")
             args = await target(crop=crop)
