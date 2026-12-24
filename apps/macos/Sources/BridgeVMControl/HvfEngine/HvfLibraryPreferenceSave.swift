@@ -106,6 +106,7 @@ extension VMConfig {
         copy.createSharedFolderOnStart = other.createSharedFolderOnStart
         copy.portForwards = other.portForwards
         copy.dataDisks = other.dataDisks
+        copy.isoPath = other.isoPath
         return copy
     }
 }
@@ -128,6 +129,7 @@ extension HvfEngineConfig {
         if saved.commandKeyMode != previous.commandKeyMode { rebound.commandKeyMode = launch.commandKeyMode }
         if saved.portForwards != previous.portForwards { rebound.portForwards = launch.portForwards }
         if saved.dataDisks != previous.dataDisks { rebound.dataDisks = launch.dataDisks }
+        if saved.isoPath != previous.isoPath { rebound.installerISO = launch.installerISO }
         if saved.virtioDisplayDriverInstalled != previous.virtioDisplayDriverInstalled
             || saved.experimental3DAllowed != previous.experimental3DAllowed {
             rebound.virtioGpu3d = launch.virtioGpu3d

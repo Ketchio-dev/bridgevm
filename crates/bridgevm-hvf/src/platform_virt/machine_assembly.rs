@@ -51,6 +51,12 @@ pub(crate) const DEFAULT_NVME_DISK_BYTES: usize = 16 * 1024 * 1024;
 /// The boot media's firmware path: virtio-blk is PCI device 3.
 pub(crate) const VIRTIO_BLK_PCI_BOOTORDER: &[u8] = b"/pci@i0cf8/scsi@3/disk@0,0\n\0";
 
+/// The NVMe controller (00:01.0) before the boot media. The firmware connects
+/// only the devices listed here, and takes a path without a namespace as a
+/// prefix for the whole controller.
+pub(crate) const DISK_FIRST_BOOTORDER: &[u8] =
+    b"/pci@i0cf8/pci8086,5845@1\n/pci@i0cf8/scsi@3/disk@0,0\n\0";
+
 /// The assembled Path A platform.
 #[derive(Debug)]
 pub struct VirtPlatform {
@@ -144,7 +150,12 @@ impl VirtPlatform {
         let mut fw_cfg = FwCfg::new();
         // Minimal real control entries the firmware/OS consult.
         if config.devices.virtio_boot_media_present {
-            fw_cfg.add_file("bootorder", VIRTIO_BLK_PCI_BOOTORDER.to_vec());
+            let order = if config.devices.disk_boots_first {
+                DISK_FIRST_BOOTORDER
+            } else {
+                VIRTIO_BLK_PCI_BOOTORDER
+            };
+            fw_cfg.add_file("bootorder", order.to_vec());
         }
         // `etc/system-states` advertises which ACPI S-states are enabled; the
         // firmware may write it back, so it is writable. 6 bytes: S3, S4, ... .

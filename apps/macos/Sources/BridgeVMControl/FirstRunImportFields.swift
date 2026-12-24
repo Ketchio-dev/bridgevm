@@ -8,10 +8,12 @@ struct FirstRunImportFields: View {
     /// FirstRunFormDraft.showsOriginalVMFiles
     @Binding var showsOriginalVMFiles: Bool
     @Binding var linux: Bool
+    let installsLinux: Bool
+    @Binding var diskGiB: Int
     @Binding var memGiB: Int
     @Binding var cpuCount: Int
 
-    static let linuxDiskHelp = "Choose a RAW or QCOW2 disk with ARM64 (aarch64) Linux that starts with UEFI. You need a user name and password for it: BridgeVM doesn’t set up accounts. Clipboard, shared folders, 3D and suspend don’t work in Linux yet."
+    static let linuxDiskHelp = "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password. Clipboard, shared folders, 3D and suspend don’t work in Linux yet."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -25,7 +27,7 @@ struct FirstRunImportFields: View {
             FirstRunImportNameField(displayName: $displayName)
             LibraryCard {
                 VStack(alignment: .leading, spacing: 20) {
-                    LibraryFileField(title: linux ? "Linux disk" : "Windows disk", detail: linux ? Self.linuxDiskHelp : "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed. For a Parallels VM, drop its .pvm or .hdd here.", accessibilityIdentifier: "bridgevm.first-run.disk", path: $diskPath, acceptsParallelsDisk: true)
+                    LibraryFileField(title: linux ? "Linux installer ISO or disk" : "Windows disk", detail: linux ? Self.linuxDiskHelp : "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed. For a Parallels VM, drop its .pvm or .hdd here.", accessibilityIdentifier: "bridgevm.first-run.disk", path: $diskPath, acceptsParallelsDisk: true)
                     if !linux {
                         // SwiftUI leaves collapsed rows out of the accessibility tree; automation opens the
                         // group through its labelled button first (A9ImportFormEntry), as in the Create sheet.
@@ -57,6 +59,13 @@ struct FirstRunImportFields: View {
                     Divider().frame(height: 36)
                     Stepper(value: $cpuCount, in: 1...max(1, ProcessInfo.processInfo.activeProcessorCount - 1)) {
                         LibraryMetadataLabel(title: "CPUs", value: "\(cpuCount)", symbol: "cpu")
+                    }
+                    if installsLinux {
+                        Divider().frame(height: 36)
+                        Stepper(value: $diskGiB, in: 16...2048, step: 16) {
+                            LibraryMetadataLabel(title: "New disk", value: "\(diskGiB) GiB", symbol: "internaldrive")
+                        }
+                        .accessibilityIdentifier("bridgevm.first-run.disk-size")
                     }
                 }
             } label: {

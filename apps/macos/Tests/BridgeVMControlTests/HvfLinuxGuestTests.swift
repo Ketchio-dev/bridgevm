@@ -54,6 +54,37 @@ final class HvfLinuxGuestTests: XCTestCase {
         }
     }
 
+    /// The ISO is read in place, and stays attached until the user removes it.
+    func testALinuxInstallerISOGetsAnEmptyDiskAndCanBeRemoved() throws {
+        var iso = Data(count: 0x8001)
+        iso.append(Data("CD001".utf8))
+        let (root, config) = try importLinux(iso, named: "fedora.iso")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = root.appendingPathComponent("library"), source = root.appendingPathComponent("fedora.iso")
+        XCTAssertTrue(config.isLinux)
+        XCTAssertEqual(config.isoPath, source.path)
+        let disk = try URL(fileURLWithPath: XCTUnwrap(config.diskPath)).resourceValues(forKeys: [.fileSizeKey, .totalFileAllocatedSizeKey])
+        XCTAssertEqual(disk.fileSize, 64 << 30)
+        XCTAssertLessThan(try XCTUnwrap(disk.totalFileAllocatedSize), 1 << 20, "sparse")
+
+        func arguments(_ config: VMConfig) throws -> [String] {
+            try XCTUnwrap(HvfEngineConfig.libraryVM(config, rootURL: library))
+                .runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        }
+        let args = try arguments(config)
+        XCTAssertEqual(args.firstIndex(of: "--helper-installer-iso").map { args[$0 + 1] }, source.path)
+
+        let model = LibraryModel(rootURL: library, migrateLegacy: false)
+        let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: config))
+        XCTAssertNotNil(session.applyInstallerISO(config.diskPath), "not an ISO")
+        XCTAssertNil(session.applyInstallerISO(nil))
+        XCTAssertNil(session.config.installerISO)
+        let saved = try XCTUnwrap(VMLibrary.list(rootURL: library).first)
+        XCTAssertNil(saved.isoPath)
+        XCTAssertFalse(try arguments(saved).contains("--helper-installer-iso"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+    }
+
     private func linuxSession(_ f: Owned) throws -> HvfEngineSession {
         var config = f.base.config
         config.linuxGuest = true

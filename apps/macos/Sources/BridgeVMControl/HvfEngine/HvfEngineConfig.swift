@@ -64,6 +64,8 @@ struct HvfEngineConfig: Equatable {
     var libraryContext: HvfLibraryLaunchContext? = nil
     /// An experimental Linux VM (HvfLinuxGuest): no guest agent, on one virtio display.
     var linuxGuest = false
+    /// The Linux installer ISO, read-only; the firmware starts the disk first.
+    var installerISO: String? = nil
 
     /// Retina resolution needs the 2D virtio display: the signed display driver with 3D off.
     var offersRetinaResolution: Bool { virtioGpu2d && !virtioGpu3d && !linuxGuest }
@@ -95,6 +97,7 @@ struct HvfEngineConfig: Equatable {
             "--helper-evidence-dir", evidenceDir
         ]
         args.append(contentsOf: linuxGuest ? ["--helper-linux-guest"] : ["--helper-agent-control", ctlFilePath])
+        if linuxGuest, let installerISO { args.append(contentsOf: ["--helper-installer-iso", installerISO]) }
         if let tools = HvfGuestTools.attachment(self) {
             args.append(contentsOf: ["--helper-guest-tools", tools])
         }

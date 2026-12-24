@@ -210,13 +210,19 @@ Encrypted disks and disks that keep data outside their own folder are refused.
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
 installation from Parallels has been started in BridgeVM yet.
 
-### Import a Linux disk (experimental)
+### Install or import Linux (experimental)
 
-On the import page choose **Linux (experimental)** and a RAW or QCOW2 disk with
-ARM64 (aarch64) Linux that starts with UEFI, such as Fedora or Ubuntu for ARM64.
-BridgeVM copies it, and changes in the VM are kept. You need an account on that
-disk already: a cloud image without a configured login has none. BridgeVM can't
-install Linux from an ISO yet.
+Choose **Import an existing disk**, then **Linux (experimental)**, and one of:
+
+- An installer ISO for ARM64 (aarch64) Linux. BridgeVM creates an empty disk of
+  the size you choose and starts the installer. The VM starts from its disk as
+  soon as Linux is installed there, even with the ISO still attached. To detach
+  the ISO, shut down the VM and choose **Remove** beside **Installer ISO** in
+  its **Settings**. BridgeVM reads the ISO where you keep it, so leave it there
+  until Linux is installed.
+- A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. BridgeVM copies it.
+  You need an account on that disk already: a cloud image without a configured
+  login has none.
 
 The VM has a display, keyboard, mouse, sound output, NAT networking with port
 forwards, pause, and snapshots while it is shut down. Linux needs its virtio GPU,

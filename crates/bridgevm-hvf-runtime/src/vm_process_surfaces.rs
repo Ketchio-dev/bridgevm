@@ -54,6 +54,14 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
             share.max_kb.to_string(),
         ));
     }
+    // Checked at each start: the user may delete the ISO, or unplug its drive,
+    // once Linux is installed. The helper can't start without a named ISO.
+    if let Some(iso) = &surfaces.installer_iso {
+        if std::fs::File::open(iso).is_ok() {
+            env.push(("BRIDGEVM_INSTALLER_ISO", iso.display().to_string()));
+            env.push(("BRIDGEVM_DISK_BOOTS_FIRST", "1".to_string()));
+        }
+    }
     if let Some(tools) = &surfaces.guest_tools {
         env.push(("BRIDGEVM_GUEST_TOOLS", tools.display().to_string()));
     }

@@ -5,7 +5,7 @@ extension HvfEngineSession {
     func append(_ event: BvAgentEvent) {
         shareRootNotice.consume(event)
         diskSyncNotice.consume(event)
-        bootFailureNotice.consume(event, linux: isLinuxGuest)
+        bootFailureNotice.consume(event, linux: isLinuxGuest, installer: config.installerISO != nil)
         agentUpdateNotice.consume(event)
         fileDrops.consume(event)
         clipboardImageNotice.consume(event)

@@ -11,8 +11,11 @@ final class HvfBootFailureNotice: ObservableObject {
     /// The user closed the strip; `text` stays, so other notices still know.
     @Published private(set) var dismissed = false
 
-    nonisolated static func text(for line: String, linux: Bool = false) -> String? {
+    nonisolated static func text(for line: String, linux: Bool = false, installer: Bool = false) -> String? {
         guard line.hasPrefix("BVBOOT no-bootable-disk") else { return nil }
+        if linux, installer {
+            return "Neither this VM’s disk nor its installer ISO started. Check in Settings that the ISO is still there, and that it’s for ARM64 (aarch64)."
+        }
         if linux {
             return line.contains("loader=other-cpu")
                 ? "Linux can’t start because this disk has Linux for Intel or AMD PCs. Import an ARM64 (aarch64) disk instead."
@@ -23,10 +26,10 @@ final class HvfBootFailureNotice: ObservableObject {
             : "Windows can’t start because this VM’s disk has nothing to start. If you imported the disk, check that it has Windows 11 for Arm on it."
     }
 
-    func consume(_ event: BvAgentEvent, linux: Bool = false) {
+    func consume(_ event: BvAgentEvent, linux: Bool = false, installer: Bool = false) {
         guard case let .unknown(raw) = event else { return }
         let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
-        if let text = Self.text(for: line, linux: linux), text != self.text { self.text = text }
+        if let text = Self.text(for: line, linux: linux, installer: installer), text != self.text { self.text = text }
     }
 
     func dismiss() { dismissed = true }

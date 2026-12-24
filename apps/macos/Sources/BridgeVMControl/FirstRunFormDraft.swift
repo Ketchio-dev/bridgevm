@@ -10,7 +10,11 @@ struct FirstRunFormDraft {
             if linux != oldValue, names.contains(displayName) { displayName = names[linux ? 1 : 0] }
         }
     }
-    var diskPath = ""
+    var diskPath = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(diskPath) } }
+    private(set) var isInstallerISO = false
+    /// A Linux installer ISO gets a new, empty disk.
+    var installsLinux: Bool { linux && isInstallerISO }
+    var diskGiB = 64
     var varsPath = ""
     var vtpmPath = ""
     var vtpmPackagePath = ""

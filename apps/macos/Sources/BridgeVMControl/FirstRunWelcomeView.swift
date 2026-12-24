@@ -40,7 +40,7 @@ struct FirstRunWelcomeView: View {
                     choice: .installer, action: createAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.create")
                 FirstRunChoiceCard(title: "Import an existing disk", symbol: "externaldrive",
-                    description: "Choose or drop a disk with Windows or ARM64 Linux (experimental). The original stays intact.",
+                    description: "Choose or drop a disk with Windows or ARM64 Linux. To install Linux (experimental), click and choose its ISO.",
                     choice: .disk, action: importAction, dropAction: dropAction)
                     .accessibilityIdentifier("bridgevm.first-run.import")
             }

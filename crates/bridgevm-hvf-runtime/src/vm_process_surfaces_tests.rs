@@ -25,6 +25,7 @@ fn surfaces() -> DeviceSurfaces {
         rollback_dir: None,
         second_display: false,
         linux_guest: false,
+        installer_iso: None,
         host_diagnostic_stop: false,
     }
 }
@@ -231,4 +232,18 @@ fn only_the_users_resolution_choice_reaches_the_vmm_verbatim() {
         values(&surfaces, "BRIDGEVM_GUEST_RESOLUTION"),
         ["1920x1080"]
     );
+}
+
+#[test]
+fn an_installer_iso_starts_after_the_disk_and_may_go_missing() {
+    let mut surfaces = surfaces();
+    let iso = std::env::temp_dir().join(format!("bv-linux-{}.iso", std::process::id()));
+    surfaces.installer_iso = Some(iso.clone());
+    assert!(values(&surfaces, "BRIDGEVM_INSTALLER_ISO").is_empty());
+    std::fs::write(&iso, b"iso").unwrap();
+    let paths = values(&surfaces, "BRIDGEVM_INSTALLER_ISO");
+    let first = values(&surfaces, "BRIDGEVM_DISK_BOOTS_FIRST");
+    std::fs::remove_file(&iso).unwrap();
+    assert_eq!(paths, [iso.display().to_string()]);
+    assert_eq!(first, ["1"]);
 }

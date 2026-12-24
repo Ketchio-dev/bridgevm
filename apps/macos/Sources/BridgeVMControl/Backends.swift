@@ -43,7 +43,7 @@ struct VMConfig: Codable, Identifiable, Equatable, Sendable {
     var displayHeight: Int
     var startWithBridgeVM: Bool? = nil
     var installPending: Bool? = nil  // true for a freshly-created ISO VM not yet installed
-    var isoPath: String? = nil       // Windows install ISO
+    var isoPath: String? = nil       // a Linux VM's installer ISO, read where the user keeps it
     var diskPath: String? = nil      // qcow2/raw install target
     var memMiB: Int? = nil
     var cpuCount: Int? = nil

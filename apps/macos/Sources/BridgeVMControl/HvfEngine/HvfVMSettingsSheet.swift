@@ -39,7 +39,7 @@ struct HvfVMSettingsSheet: View {
             case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
             case .keyboard: "Command key Windows Mac shortcuts"
-            case .disk: "virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
+            case .disk: "installer ISO virtual disk size expand new data disks add remove wait until each save reaches your Mac’s disk durable writes rollback storage discard changes at shutdown"
             case .snapshots: "create snapshot name restore revert delete"
             case .allVMs: "keep Mac awake while a VM is running or installing Windows sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             }
@@ -183,7 +183,7 @@ struct HvfVMSettingsSheet: View {
             .id(Destination.hardware)
             Section("Disk") {
                 HvfDiskSizeSetting(session: session, config: session.config)
-                if !session.isLinuxGuest { HvfDataDiskSettings(session: session) }
+                if session.isLinuxGuest { HvfInstallerISOSetting(session: session) } else { HvfDataDiskSettings(session: session) }
                 durableWritesToggle
                 rollbackToggle
             }

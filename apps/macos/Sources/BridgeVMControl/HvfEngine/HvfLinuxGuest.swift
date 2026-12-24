@@ -5,7 +5,6 @@ import SwiftUI
 enum HvfLinuxGuest {
     static let bootMode = "linux-hvf"
     static let label = "Linux · Experimental"
-    static let installerISO = "This is an installer ISO, not a disk with Linux installed. Choose a disk image with ARM64 Linux on it."
     static let noFileDrops = "BridgeVM can’t copy files into a Linux VM yet. Use the network instead, for example scp."
 
     /// The app's sentences name Windows. The ones a Linux VM shares name Linux.
@@ -14,6 +13,16 @@ enum HvfLinuxGuest {
         return sentence.replacingOccurrences(of: "Windows Defender Firewall", with: "the firewall in Linux")
             .replacingOccurrences(of: "Windows", with: "Linux")
             .replacingOccurrences(of: "Linux key", with: "Windows key")
+    }
+
+    /// A sparse disk to install on: it takes Mac storage only as Linux writes.
+    static func writeEmptyDisk(to url: URL, gib: Int) throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(gib) << 30)
     }
 
     /// An empty UEFI variable store, as the firmware's own template (ArmVirtQemu): the firmware then starts
