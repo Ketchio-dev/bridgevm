@@ -87,7 +87,7 @@ enum HvfMediaImport {
 /// Whether the drive that will hold the imported disk lacks the room for it, checked before the copy: it
 /// used to run for as long as the copy took, fill the drive to the last byte (pausing VMs running from
 /// it), and only then fail. The copy stays sparse, so it needs about the bytes the source holds, not
-/// its size; a RAW disk cloned on its own APFS volume needs none.
+/// its size, except on a drive without holes (exFAT); a RAW disk cloned on its own APFS volume needs none.
 enum HvfImportSpace {
     /// Left free after the copy, so the drive is not filled to the last byte.
     static let margin: Int64 = 1 << 30
@@ -105,10 +105,13 @@ enum HvfImportSpace {
             }
             return tooLittle(Int64(held), into: directory, available: available)
         }
-        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .volumeIdentifierKey]
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .totalFileSizeKey, .volumeIdentifierKey]
+        let target = try? directory.resourceValues(forKeys: [.volumeSupportsSparseFilesKey, .volumeSupportsFileCloningKey])
         guard let source = try? disk.resolvingSymlinksInPath().resourceValues(forKeys: keys),
-              let held = source.totalFileAllocatedSize else { return false }
-        if sameVolume(source, directory) && HvfImportedDiskFormat.detect(path: disk.path) == nil { return false }
+              let held = target?.volumeSupportsSparseFiles == false ? source.totalFileSize : source.totalFileAllocatedSize
+        else { return false }
+        if sameVolume(source, directory), target?.volumeSupportsFileCloning != false,
+           HvfImportedDiskFormat.detect(path: disk.path) == nil { return false }
         return tooLittle(Int64(held), into: directory, available: available)
     }
 
