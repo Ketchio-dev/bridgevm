@@ -31,7 +31,7 @@ enum WindowsHVFUnattendPolicy {
         in bundlePath: String, timeZone: TimeZone = .current, locale: Locale = .current, repoRoot: URL
     ) -> StagedAnswerFile? {
         let template = repoRoot.appendingPathComponent("scripts/win-assets/unattend.xml")
-        guard let data = try? HvfWindowsInstallDurability.readRegularFile(
+        guard let data = try? DurableFile.read(
                 template, maximumBytes: 1_048_576),
               let text = String(data: data, encoding: .utf8) else { return nil }
         let zone = windowsTimeZone(for: timeZone.identifier)

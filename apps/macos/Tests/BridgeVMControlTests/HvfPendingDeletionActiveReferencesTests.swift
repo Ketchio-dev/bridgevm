@@ -16,7 +16,7 @@ final class HvfPendingDeletionActiveReferencesTests: XCTestCase {
         fixture.cacheFake(in: library, config: target)
         let session = library.windowsInstallSession(for: consumer)
         session.attemptActive = true
-        session.transition(to: .preparingSource)
+        session.stage = .preparingSource
         defer { session.finish(.cancelled) }
         try FileManager.default.removeItem(at: fixture.registration(consumer))
         library.reload()
@@ -38,7 +38,7 @@ final class HvfPendingDeletionActiveReferencesTests: XCTestCase {
         fixture.cacheFake(in: library, config: target)
         let session = library.windowsInstallSession(for: consumer)
         session.attemptActive = true
-        session.transition(to: .preparingSource)
+        session.stage = .preparingSource
         try FileManager.default.removeItem(at: fixture.registration(consumer))
         library.reload()
         session.finish(.cancelled)
@@ -59,7 +59,7 @@ final class HvfPendingDeletionActiveReferencesTests: XCTestCase {
         fixture.cacheFake(in: library, config: target)
         let session = library.windowsInstallSession(for: consumer)
         session.attemptActive = true
-        session.transition(to: .preparingSource)
+        session.stage = .preparingSource
         defer { session.finish(.cancelled) }
         request.isoPath = fixture.root.appendingPathComponent("new.iso").path
         XCTAssertTrue(request.save(bundlePath: consumer.bundlePath))

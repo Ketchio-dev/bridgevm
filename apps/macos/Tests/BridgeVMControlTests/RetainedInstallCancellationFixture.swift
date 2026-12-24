@@ -23,7 +23,7 @@ final class RetainedInstallCancellationFixture {
             prepareMedia: { [unowned self] _ in preparations += 1 },
             finalize: { [unowned self] _ in finalizations += 1; if finalizing { await gate.hold() } })
         return HvfWindowsInstallSession(plan: plan, validate: { _ in nil }, schedule: queue.enqueue,
-            execution: execution, recovery: .init(inspect: { _ in .fresh }))
+            execution: execution)
     }, startsModelsAutomatically: false)
     var repo: URL { root.appendingPathComponent("repo") }
 

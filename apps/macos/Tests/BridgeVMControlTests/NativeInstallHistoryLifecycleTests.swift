@@ -13,17 +13,18 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         let queue = HvfWindowsInstallPipelineQueue()
         defer { queue.discard() }
         let validator = HvfWindowsInstallValidationProbe(error: "Synthetic first-attempt failure")
-        let process = HvfWindowsInstallRecoveryProcess(originalDisk: Data(repeating: 0x41, count: 4096))
+        let process = HvfWindowsInstallCancellationProcess(gate: .init(), holdProcess: false)
         let library = LibraryModel(rootURL: fixture.root, migrateLegacy: false, installSessionFactory: { plan in
             HvfWindowsInstallSession(plan: plan, validate: { validator.validate($0) }, schedule: queue.enqueue,
                 execution: HvfWindowsInstallExecution(process: process, verifySource: { _ in true },
                     prepareMedia: { plan in
                         try FileManager.default.createDirectory(atPath: plan.stagingDirectory,
                             withIntermediateDirectories: true)
+                        try Data(repeating: 0x41, count: 4096).write(to: URL(fileURLWithPath: plan.stagingTargetPath))
                         try Data(repeating: 0x31, count: 8192).write(to: URL(fileURLWithPath: plan.stagingVarsPath))
                     }, finalize: { plan in
                         try HvfWindowsInstallFinalization.finalize(plan: plan,
-                            secureBootSeeder: HvfWindowsInstallRecoveryFixture.syntheticSeeder)
+                            secureBootSeeder: HvfWindowsInstallStagingFixture.seeder)
                     }))
         }, installPreparation: .init(repoRoot: fixture.root), startsModelsAutomatically: false)
         let handle = try NativeRuntimeLibraryHandle.open(rootURL: fixture.root, create: false)

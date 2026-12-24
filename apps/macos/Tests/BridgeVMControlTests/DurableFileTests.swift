@@ -3,7 +3,7 @@ import Darwin
 import XCTest
 @testable import BridgeVMControl
 
-final class VMRelocationRecordReaderTests: XCTestCase {
+final class DurableFileTests: XCTestCase {
     private func directory() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -16,11 +16,11 @@ final class VMRelocationRecordReaderTests: XCTestCase {
         let file = root.appendingPathComponent("record")
         let payload = Data("private-record".utf8)
         try payload.write(to: file)
-        XCTAssertEqual(VMRelocationRecordReader.read(file), payload)
+        XCTAssertEqual(try? DurableFile.read(file), payload)
         let handle = try FileHandle(forWritingTo: file)
         try handle.truncate(atOffset: 128 * 1024 * 1024)
         try handle.close()
-        XCTAssertNil(VMRelocationRecordReader.read(file))
+        XCTAssertNil(try? DurableFile.read(file))
     }
 
     func testSymlinkDirectoryMissingFileAndFIFOAreRefused() throws {
@@ -29,11 +29,11 @@ final class VMRelocationRecordReaderTests: XCTestCase {
         try Data("private-record".utf8).write(to: file)
         let alias = root.appendingPathComponent("alias")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
-        XCTAssertNil(VMRelocationRecordReader.read(alias))
-        XCTAssertNil(VMRelocationRecordReader.read(root))
-        XCTAssertNil(VMRelocationRecordReader.read(root.appendingPathComponent("missing")))
+        XCTAssertNil(try? DurableFile.read(alias))
+        XCTAssertNil(try? DurableFile.read(root))
+        XCTAssertNil(try? DurableFile.read(root.appendingPathComponent("missing")))
         let fifo = root.appendingPathComponent("fifo")
         XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
-        XCTAssertNil(VMRelocationRecordReader.read(fifo))
+        XCTAssertNil(try? DurableFile.read(fifo))
     }
 }

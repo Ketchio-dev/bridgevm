@@ -64,10 +64,6 @@ extension HvfLibraryLaunchContext {
             issues.append(.init(code: "relocation-pending", scope: .launch,
                 summary: "This VM’s last move didn’t finish. Check both of its folders in Finder before you start it."))
         }
-        if HvfWindowsInstallTransactionResidue.isPresent(config, rootURL: rootURL) {
-            issues.append(.init(code: "install-cleanup-pending", scope: .launch,
-                summary: "BridgeVM is still cleaning up the Windows installation. Press Command-K in the library window and choose Refresh Library, then start Windows again."))
-        }
         return issues
     }
 }

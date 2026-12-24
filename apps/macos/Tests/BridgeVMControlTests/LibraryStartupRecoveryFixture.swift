@@ -10,9 +10,7 @@ struct LibraryStartupRecoveryFixture {
     let plan: HvfWindowsInstallPlan
     let disk = Data(repeating: 0x41, count: 4096)
     let vars = Data(repeating: 0x31, count: 8192)
-    var paths: HvfWindowsInstallFinalizationPaths {
-        .init(libraryRoot: library, bundle: URL(fileURLWithPath: plan.bundlePath), slug: plan.slug)
-    }
+    var files: HvfWindowsInstallFiles { plan.files }
 
     init() throws {
         root = LibraryDeletionTestDirectory.temporary.resolvingSymlinksInPath()
@@ -36,15 +34,10 @@ struct LibraryStartupRecoveryFixture {
     func stageInterruption() throws {
         try disk.write(to: URL(fileURLWithPath: plan.stagingTargetPath))
         try vars.write(to: URL(fileURLWithPath: plan.stagingVarsPath))
+        // Past the seeding: the scan's own seeder needs a real Windows disk.
         XCTAssertThrowsError(try HvfWindowsInstallFinalization.finalize(plan: plan,
-            faultInjector: { if $0 == .secureBootStaged { throw LibraryStartupRecoveryInterruption() } },
-            secureBootSeeder: { _, _ in
-                try JSONEncoder().encode(HvfSecureBootProvisioningReceipt(schemaVersion: 1,
-                    policy: "test-only", sourceTag: "test", sourceCommit: "test",
-                    sourceAssetSha256: String(repeating: "a", count: 64), firmwareFileName: "test.fd",
-                    firmwareSha256: String(repeating: "b", count: 64), firmwareEdk2Commit: "test",
-                    provisionedAt: "2026-10-14T00:00:00Z", variables: []))
-            }))
+            secureBootSeeder: HvfWindowsInstallStagingFixture.seeder,
+            checkpoint: { if FileManager.default.fileExists(atPath: files.disk.path) { throw LibraryStartupRecoveryInterruption() } }))
     }
 
     func clean() { try? FileManager.default.removeItem(at: root) }

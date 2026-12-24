@@ -18,7 +18,7 @@ final class LibraryStartupCompatibilityTests: XCTestCase {
         XCTAssertEqual(model.vms.first?.installPending, false)
         XCTAssertEqual(model.selectedID, fixture.recovery.plan.slug)
         XCTAssertTrue(model.libraryIssues.isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.recovery.paths.journal.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.recovery.files.installed.path))
         await startup.load()
         XCTAssertTrue(startup.model === model)
         startup.close()
@@ -45,7 +45,7 @@ final class LibraryStartupCompatibilityTests: XCTestCase {
         try fixture.stageInterruption()
         let model = LibraryModel(rootURL: fixture.library, migrateLegacy: false, startsModelsAutomatically: false)
         XCTAssertEqual(model.vms.first?.installPending, false)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.journal.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.files.installed.path))
         var added = try XCTUnwrap(model.vms.first)
         added.id = "second"; added.name = "Second"; added.displayName = "Second"
         added.bundlePath = fixture.root.appendingPathComponent("second-bundle").path

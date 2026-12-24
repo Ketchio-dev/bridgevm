@@ -20,13 +20,14 @@ struct HvfWindowsInstallExecution {
     init(process: (any HvfWindowsInstallProcessRunning)? = nil,
         verifySource: ((HvfWindowsInstallPlan) async -> Bool)? = nil,
         prepareMedia: ((HvfWindowsInstallPlan) async throws -> Void)? = nil,
-        preparationWorker: @escaping @Sendable (HvfWindowsInstallPlan) throws -> Void = { try HvfWindowsInstallStaging.prepare($0) },
         finalize: ((HvfWindowsInstallPlan) async throws -> Void)? = nil) {
         self.process = process ?? HvfWindowsInstallProcess()
         self.verifySource = verifySource ?? { await $0.sourceImageCacheIsVerified() }
         self.prepareMedia = prepareMedia ?? { plan in
-            try await Task.detached(priority: .utility) { try preparationWorker(plan) }.value
+            try await Task.detached(priority: .utility) { try HvfWindowsInstallStaging.prepare(plan) }.value
         }
-        let worker = HvfWindowsInstallFinalizationWorker(); self.finalize = finalize ?? { try await worker.run($0) }
+        self.finalize = finalize ?? { plan in
+            try await Task.detached(priority: .userInitiated) { try HvfWindowsInstallFinalization.finalize(plan: plan) }.value
+        }
     }
 }

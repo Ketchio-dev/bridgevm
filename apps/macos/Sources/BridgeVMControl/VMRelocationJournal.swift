@@ -45,7 +45,7 @@ extension VMRelocationJournal {
     static func recoveryIssue(_ config: VMConfig, rootURL: URL) -> String {
         let fallback = "BridgeVM found a move that didn’t finish, so either copy of this VM may be missing files. Check both folders in Finder before you open it."
         let recordURL = url(config, rootURL: rootURL)
-        guard let data = VMRelocationRecordReader.read(recordURL),
+        guard let data = try? DurableFile.read(recordURL, maximumBytes: 1_048_576),
               let record = try? JSONDecoder().decode(Record.self, from: data),
               record.schema == "bridgevm.relocation-pending.v1",
               record.original.slug == config.slug, record.destination.slug == config.slug,

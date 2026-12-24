@@ -21,9 +21,8 @@ enum HvfPendingDeletionGuard {
                   directory.path == directory.resolvingSymlinksInPath().standardizedFileURL.path,
                   ownedDirectory(directory) else { throw failure() }
         }
-        _ = try HvfWindowsInstallRequestSnapshot.load(
-            bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName))
-        try validateStaging(HvfWindowsInstallStaging.root(bundle: bundle))
+        _ = try HvfWindowsInstallRequest.read(bundlePath: bundle.path)
+        try validateStaging(HvfWindowsInstallFiles(bundlePath: bundle.path).staging)
         for absent in [disk, metadata.appendingPathComponent("hvf-vars.fd"),
                        metadata.appendingPathComponent("hvf-install-finalization"),
                        bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName),

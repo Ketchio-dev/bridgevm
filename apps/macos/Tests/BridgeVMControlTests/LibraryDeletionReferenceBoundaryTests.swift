@@ -16,7 +16,7 @@ final class LibraryDeletionReferenceBoundaryTests: XCTestCase {
             if requestOnly {
                 destination = URL(fileURLWithPath: sibling.bundlePath)
                     .appendingPathComponent(HvfWindowsInstallRequest.fileName)
-                var request = try HvfWindowsInstallRequestSnapshot.load(destination).request
+                var request = try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: Data(contentsOf: destination))
                 request.isoPath = f.bundle.appendingPathComponent("disks/installer.iso").path
                 try JSONEncoder().encode(request).write(to: replacement)
             } else {

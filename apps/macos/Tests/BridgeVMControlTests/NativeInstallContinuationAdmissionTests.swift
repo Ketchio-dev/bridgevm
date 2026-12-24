@@ -43,7 +43,7 @@ final class NativeInstallContinuationAdmissionTests: XCTestCase {
                         var changed = saved; changed.memMiB = 8192
                         try f.save(changed); library.reload()
                     }
-                }), recovery: .init(inspect: { _ in .fresh }))
+                }))
             session = value
             return value
         })

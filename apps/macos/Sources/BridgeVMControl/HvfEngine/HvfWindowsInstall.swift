@@ -21,9 +21,11 @@ struct HvfWindowsInstallRequest: Codable, Equatable, Sendable {
     static let doneFileName = "metadata/hvf-install-done.json"
 
     static func load(bundlePath: String) -> HvfWindowsInstallRequest? {
+        try? read(bundlePath: bundlePath)
+    }
+    static func read(bundlePath: String) throws -> HvfWindowsInstallRequest {
         let url = URL(fileURLWithPath: bundlePath).appendingPathComponent(fileName)
-        guard let data = try? HvfWindowsInstallDurability.readRegularFile(url, maximumBytes: VMLibrary.maximumConfigBytes) else { return nil }
-        return try? JSONDecoder().decode(HvfWindowsInstallRequest.self, from: data)
+        return try JSONDecoder().decode(HvfWindowsInstallRequest.self, from: DurableFile.read(url))
     }
     @discardableResult
     func save(bundlePath: String) -> Bool {
@@ -84,6 +86,12 @@ struct HvfWindowsInstallPlan: Equatable, Sendable {
         HvfWindowsCatalogVerifier.resolve(repoRoot: repoRoot)
     }
     var fileComparePath: String { repoRoot.appendingPathComponent("helpers/bv-file-compare.exe").path }
+
+    var files: HvfWindowsInstallFiles { HvfWindowsInstallFiles(bundlePath: bundlePath) }
+    var stagingDirectory: String { files.staging.path }
+    var stagingTargetPath: String { files.stagedDisk.path }
+    var stagingVarsPath: String { files.stagedVars.path }
+    var stagingEvidenceDir: String { files.evidence.path }
 
     // MARK: commands
 

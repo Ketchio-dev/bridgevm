@@ -79,7 +79,7 @@ final class HvfWindowsInstallPreparationStore {
     ) {
         let builder = options.builder
         let task = Task { [weak self, weak owner, weak handle] in
-            let plan = await HvfWindowsInstallPlanWorker.build(input, using: builder)
+            let plan = await Task.detached(priority: .userInitiated) { builder(input) }.value
             guard let handle, handle.attemptID == attempt else { return }
             guard let self, let owner else {
                 handle.complete(.failed(Handle.ownerMessage), attempt: attempt)

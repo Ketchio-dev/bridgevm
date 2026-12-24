@@ -31,7 +31,7 @@ final class NativeInstallOwnedModelTests: XCTestCase {
             at: bundle.appendingPathComponent(HvfWindowsInstallRequest.fileName),
             to: bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName))
         XCTAssertTrue(VMLibrary.save(finished, rootURL: fixture.root))
-        session.completeInstallation()
+        session.appendLog("Windows installation complete."); session.finish(.done); session.onCompleted?()
         return finished
     }
 

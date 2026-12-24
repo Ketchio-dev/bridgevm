@@ -100,8 +100,7 @@ extension VMConfig {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(self)
-        guard let previous = try? HvfWindowsInstallDurability.readRegularFile(
-                  existing, maximumBytes: VMLibrary.maximumConfigBytes),
+        guard let previous = try? DurableFile.read(existing),
               let saved = (try? JSONSerialization.jsonObject(with: previous)) as? [String: Any] else { return data }
         let unknown = saved.filter { CodingKeys(stringValue: $0.key) == nil }
         guard !unknown.isEmpty, var merged = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {

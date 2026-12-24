@@ -147,10 +147,9 @@ final class NativeCLIReadinessTests: XCTestCase {
         let (root, config) = try fixture()
         let marker = root.appendingPathComponent(config.slug).appendingPathComponent(".relocation-pending.json")
         try Data("unexamined relocation record".utf8).write(to: marker)
-        let paths = HvfWindowsInstallFinalizationPaths(libraryRoot: root,
-            bundle: URL(fileURLWithPath: config.bundlePath), slug: config.slug)
-        try FileManager.default.createDirectory(at: paths.transaction, withIntermediateDirectories: true)
-        try Data("{\"phase\":12}".utf8).write(to: paths.journal)
+        let files = HvfWindowsInstallFiles(bundlePath: config.bundlePath)
+        try FileManager.default.createDirectory(at: files.staging, withIntermediateDirectories: true)
+        try Data().write(to: files.installed)
         let before = try contents(root)
         let result = try NativeCLIReadiness.snapshot(rootURL: root, id: config.slug, repoRoot: root)
         XCTAssertFalse(result.launchReady)

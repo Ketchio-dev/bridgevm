@@ -3,7 +3,7 @@ import Combine
 
 @MainActor
 final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSession {
-    @Published private(set) var stage: HvfWindowsInstallStage = .idle {
+    @Published var stage: HvfWindowsInstallStage = .idle {
         didSet { if stage != oldValue { onStageChange?() } }
     }
     var onStageChange: (() -> Void)?
@@ -36,11 +36,13 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
     nonisolated static let setupFilesFailed = "Couldn’t prepare the setup files from the Windows ISO. Choose Try Again."
 
     let plan: HvfWindowsInstallPlan
-    var lifecycle = HvfWindowsInstallLifecycle()
+    var workAdmission: LibraryWorkAdmission?
+    /// Called after the completed config is saved.
+    var onCompleted: (() -> Void)?
     let execution: HvfWindowsInstallExecution
-    let validate: HvfWindowsInstallValidationWorker.Validator
+    typealias Validator = @Sendable (HvfWindowsInstallPlan) -> String?
+    let validate: Validator
     let schedule: (@escaping @MainActor () async -> Void) -> Void
-    let recovery: HvfWindowsInstallRecoveryWorker
     var continuationAdmission: (@MainActor () -> String?)?
     var admissionPending = false
     private(set) var admittedBundle: NativeRuntimeFileIdentity?
@@ -62,16 +64,14 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 
     init(
         plan: HvfWindowsInstallPlan,
-        validate: @escaping HvfWindowsInstallValidationWorker.Validator = { $0.validationError() },
+        validate: @escaping Validator = { $0.validationError() },
         schedule: @escaping (@escaping @MainActor () async -> Void) -> Void = { work in Task { await work() } },
-        execution: HvfWindowsInstallExecution? = nil,
-        recovery: HvfWindowsInstallRecoveryWorker = .init()
+        execution: HvfWindowsInstallExecution? = nil
     ) {
         self.plan = plan
         self.validate = validate
         self.schedule = schedule
         self.execution = execution ?? HvfWindowsInstallExecution()
-        self.recovery = recovery
     }
 
     // The reservation is committed before Published callbacks and survives every await.
@@ -96,48 +96,23 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
         appendLog("Installation canceled by user.")
     }
 
-    func prepareAttemptPresentation() {
-        startedAt = Date()
-        logLines = []
-        sourceActivity = nil
-        replacement = nil
-        stage = cancelled ? .cancelling : .validating
-    }
-
-    func transition(to next: HvfWindowsInstallStage) { stage = next }
-
     func finish(_ terminal: HvfWindowsInstallStage) {
         stage = terminal
         attemptActive = false
     }
 
-    func completeInstallation() {
-        appendLog("Windows installation complete.")
-        finish(.done)
-        onCompleted?()
-    }
-
     func failUnlessCancelled(_ message: String, replacing input: Replacement? = nil) {
         guard !acknowledgeCancellation(cleanup: true) else { return }
-        cleanupTemporaryMedia()
+        HvfWindowsInstallStaging.discardMedia(plan)
         replacement = diskFull ? nil : input
         finish(.failed(diskFull ? Self.diskFullMessage : message))
     }
 
     func acknowledgeCancellation(cleanup: Bool = false) -> Bool {
         guard cancelled, !commitStarted else { return false }
-        if cleanup { cleanupTemporaryMedia() }
+        if cleanup { HvfWindowsInstallStaging.discardMedia(plan) }
         finish(.cancelled)
         return true
-    }
-
-    private func cleanupTemporaryMedia() {
-        // A journal, ambiguous path or failed inspection owns these inputs until recovery.
-        guard (try? HvfWindowsInstallRecovery.inspect(plan: plan)) == .fresh else {
-            appendLog("Temporary files were kept to recover the interrupted installation.")
-            return
-        }
-        try? HvfWindowsInstallStaging.discardMedia(plan)
     }
 
     private func updatePower() {
@@ -165,87 +140,7 @@ final class HvfWindowsInstallSession: ObservableObject, ControlAppTerminationSes
 }
 
 extension HvfWindowsInstallSession {
-    func run() async {
-        guard await continueFreshInstallation() else { return }
-        let sourceLock: HvfWindowsInstallSourceLock
-        do {
-            sourceLock = try HvfWindowsInstallSourceLock(sourceImagePath: plan.sourceImagePath)
-        } catch {
-            appendLog(WindowsFileFailureFeedback.diagnostic("source-lock", error))
-            finish(.failed(WindowsFileFailureFeedback.source))
-            return
-        }
-        defer { withExtendedLifetime(sourceLock) {} }
-        let sourceVerified = await execution.verifySource(plan)
-        guard !acknowledgeCancellation() else { return }
-        guard await continueFreshInstallation() else { return }
-        if !sourceVerified {
-            transition(to: .preparingSource)
-            guard !acknowledgeCancellation() else { return }
-            let build = plan.sourceBuildCommand()
-            guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment,
-                                   progressLog: nil) else {
-                try? FileManager.default.removeItem(atPath: plan.sourceImagePath)
-                if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
-                    failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
-                } else if let message = Self.unusableDrivers(logLines) {
-                    failUnlessCancelled(message, replacing: .drivers)
-                } else {
-                    failUnlessCancelled(Self.setupFilesFailed)
-                }
-                return
-            }
-            guard !acknowledgeCancellation(cleanup: true) else { return }
-        } else {
-            appendLog("Reusing cached installation media at \(plan.sourceImagePath).")
-        }
-
-        transition(to: .installing)
-        guard !acknowledgeCancellation(cleanup: true) else { return }
-        guard await continueFreshInstallation() else { return }
-        do {
-            try await execution.prepareMedia(plan)
-        } catch {
-            appendLog(WindowsFileFailureFeedback.diagnostic("preparation", error))
-            failUnlessCancelled(WindowsFileFailureFeedback.preparation)
-            return
-        }
-        guard !acknowledgeCancellation(cleanup: true) else { return }
-        guard await continueFreshInstallation(cleanupOnCancellation: true) else { return }
-        guard !acknowledgeCancellation(cleanup: true) else { return }
-        if let refusal = continuationAdmission?() {
-            failUnlessCancelled(refusal)
-            return
-        }
-        let installLog = URL(fileURLWithPath: plan.stagingEvidenceDir).appendingPathComponent("run.log")
-        installVMRunning = true
-        let installed = await runProcess(arguments: plan.installCommand(), extraEnvironment: [:], progressLog: installLog)
-        installVMRunning = false
-        guard installed else {
-            appendLog("Windows Setup log: \(installLog.path)")
-            failUnlessCancelled(Self.setupDidNotFinish)
-            return
-        }
-        guard !acknowledgeCancellation(cleanup: true) else { return }
-        guard await continueFreshInstallation() else { return }
-
-        // Durable publication has no rollback-on-cancel promise, including reentrant observers.
-        commitStarted = true
-        transition(to: .finalizing)
-        do {
-            try await execution.finalize(plan)
-            appendLog("Verified and seeded the UEFI boot entry and Microsoft-only Secure Boot keys.")
-        } catch {
-            appendLog(WindowsFileFailureFeedback.diagnostic("finalization", error))
-            finish(.failed(WindowsFileFailureFeedback.finalization))
-            return
-        }
-        completeInstallation()
-    }
-}
-
-extension HvfWindowsInstallSession {
-    /// Acknowledges inspection, validation and pipeline scheduling, not completion.
+    /// Acknowledges validation and pipeline scheduling, not completion.
     /// Use cancel(); cancelling this task handle does not cancel the installation.
     @discardableResult
     func start(admit: () -> Bool = { true }) -> Task<Void, Never>? {
@@ -260,65 +155,104 @@ extension HvfWindowsInstallSession {
         commitStarted = false
         diskFull = false
         execution.process.reset()
-        prepareAttemptPresentation()
-        return Task { await inspectAndSchedule() }
+        startedAt = Date()
+        logLines = []
+        sourceActivity = nil
+        replacement = nil
+        stage = .validating
+        return Task { await validateAndSchedule() }
     }
 
-    private func inspectAndSchedule() async {
+    private func validateAndSchedule() async {
         guard !acknowledgeCancellation() else { return }
+        if plan.files.isInterrupted {
+            stage = .recovering
+            schedule {
+                guard !self.acknowledgeCancellation() else { return }
+                self.appendLog("Recovering the previous Windows installation.")
+                await self.save(as: .recovering, failure: WindowsFileFailureFeedback.recovery)
+            }
+            return
+        }
+        let error = await Task.detached(priority: .userInitiated) { [plan, validate] in validate(plan) }.value
+        guard !acknowledgeCancellation() else { return }
+        if let error { finish(.failed(error)); return }
+        stage = .preparingSource
+        schedule { await self.run() }
+    }
+
+    func run() async {
+        guard !acknowledgeCancellation() else { return }
+        let sourceLock: HvfWindowsInstallSourceLock
         do {
-            let decision = try await recovery.decision(for: plan)
-            guard !acknowledgeCancellation() else { return }
-            if case let .pending(ticket) = decision {
-                transition(to: .recovering)
-                schedule { await self.recoverExisting(ticket) }
+            sourceLock = try HvfWindowsInstallSourceLock(sourceImagePath: plan.sourceImagePath)
+        } catch {
+            appendLog(WindowsFileFailureFeedback.diagnostic("source-lock", error))
+            finish(.failed(WindowsFileFailureFeedback.source))
+            return
+        }
+        defer { withExtendedLifetime(sourceLock) {} }
+        let sourceVerified = await execution.verifySource(plan)
+        guard !acknowledgeCancellation() else { return }
+        if sourceVerified {
+            appendLog("Reusing cached installation media at \(plan.sourceImagePath).")
+        } else {
+            stage = .preparingSource
+            let build = plan.sourceBuildCommand()
+            guard await runProcess(arguments: build.arguments, extraEnvironment: build.environment,
+                                   progressLog: nil) else {
+                try? FileManager.default.removeItem(atPath: plan.sourceImagePath)
+                if logLines.contains(where: { $0.contains("FAIL: not-arm64-iso") }) {
+                    failUnlessCancelled(Self.notArm64ISO, replacing: .installer)
+                } else if let message = Self.unusableDrivers(logLines) {
+                    failUnlessCancelled(message, replacing: .drivers)
+                } else {
+                    failUnlessCancelled(Self.setupFilesFailed)
+                }
                 return
             }
-            let error = await HvfWindowsInstallValidationWorker.validate(plan, using: validate)
-            guard !acknowledgeCancellation() else { return }
-            if let error { finish(.failed(error)); return }
-            transition(to: .preparingSource)
-            schedule { await self.run() }
-        } catch {
-            if !acknowledgeCancellation() {
-                appendLog(WindowsFileFailureFeedback.diagnostic("recovery-inspection", error))
-                finish(.failed(WindowsFileFailureFeedback.recovery))
-            }
+            guard !acknowledgeCancellation(cleanup: true) else { return }
         }
-    }
 
-    /// Recheck inside the scheduled pipeline and after awaits, before fresh effects.
-    func continueFreshInstallation(cleanupOnCancellation: Bool = false) async -> Bool {
-        guard !acknowledgeCancellation(cleanup: cleanupOnCancellation) else { return false }
+        stage = .installing
         do {
-            let decision = try await recovery.decision(for: plan)
-            guard !acknowledgeCancellation(cleanup: cleanupOnCancellation) else { return false }
-            switch decision {
-            case .fresh: return true
-            case let .pending(ticket):
-                await recoverExisting(ticket)
-                return false
-            }
+            try await execution.prepareMedia(plan)
         } catch {
-            if !acknowledgeCancellation(cleanup: cleanupOnCancellation) {
-                appendLog(WindowsFileFailureFeedback.diagnostic("recovery-inspection", error))
-                finish(.failed(WindowsFileFailureFeedback.recovery))
-            }
-            return false
+            appendLog(WindowsFileFailureFeedback.diagnostic("preparation", error))
+            failUnlessCancelled(WindowsFileFailureFeedback.preparation)
+            return
         }
+        if let refusal = continuationAdmission?() {
+            failUnlessCancelled(refusal)
+            return
+        }
+        let installLog = URL(fileURLWithPath: plan.stagingEvidenceDir).appendingPathComponent("run.log")
+        installVMRunning = true
+        let installed = await runProcess(arguments: plan.installCommand(), extraEnvironment: [:], progressLog: installLog)
+        installVMRunning = false
+        guard installed else {
+            appendLog("Windows Setup log: \(installLog.path)")
+            failUnlessCancelled(Self.setupDidNotFinish)
+            return
+        }
+        guard !acknowledgeCancellation(cleanup: true) else { return }
+        await save(as: .finalizing, failure: WindowsFileFailureFeedback.finalization)
     }
 
-    func recoverExisting(_ ticket: HvfWindowsInstallRecovery.Ticket) async {
-        guard !acknowledgeCancellation() else { return }
+    /// The save has no rollback: from here a cancellation waits for it.
+    private func save(as saving: HvfWindowsInstallStage, failure: String) async {
         commitStarted = true
-        transition(to: .recovering)
-        appendLog("Recovering the previous Windows installation.")
+        stage = saving
         do {
-            _ = try await recovery.resume(plan: plan, ticket: ticket)
-            completeInstallation()
+            try await execution.finalize(plan)
         } catch {
-            appendLog(WindowsFileFailureFeedback.diagnostic("recovery", error))
-            finish(.failed(WindowsFileFailureFeedback.recovery))
+            appendLog(WindowsFileFailureFeedback.diagnostic("\(saving)", error))
+            finish(.failed(failure))
+            return
         }
+        appendLog("Verified and seeded the UEFI boot entry and Microsoft-only Secure Boot keys.")
+        appendLog("Windows installation complete.")
+        finish(.done)
+        onCompleted?()
     }
 }
