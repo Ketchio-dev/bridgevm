@@ -1196,14 +1196,14 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         }
         defer { NotificationCenter.default.removeObserver(ended) }
         display.toggleAppWindows() // as the mode entering by itself after a wait
-        settle { display.detachedSheet != nil }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        settle { display.detachedSheet != nil && rig.session.openSettingsSheets.count == 1 }
         XCTAssertEqual(endedInSight, true, "the sheet closes before the VM window hides")
         XCTAssertFalse(vmWindow.isVisible)
         XCTAssertNil(vmWindow.attachedSheet, "no sheet left on the hidden VM window")
         XCTAssertEqual(display.detachedSheet?.title, "Settings")
+        let window = display.detachedSheet
         display.show(.settings)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertTrue(display.detachedSheet === window, "the same window")
         XCTAssertEqual(rig.session.openSettingsSheets.count, 1, "one Settings draft")
         display.closeDetachedSheet()
     }
