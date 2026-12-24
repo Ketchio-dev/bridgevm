@@ -83,6 +83,10 @@ describe host output startup, not whether you can hear sound now. If output
 wasn't requested the value is `not-requested`. Missing means unknown. This
 doesn't report microphone access or identify a Mac audio device.
 
+If `audioOutputReplacementFailed: true` appears alongside `started`, the app saw
+a later attempt to open the Mac’s default output fail. It hasn’t observed a
+successful replacement since. A missing warning does not confirm playback.
+
 ## Enable just the actions you need
 
 Use a disposable VM and a client you trust. Every additional group requires at

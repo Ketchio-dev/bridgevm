@@ -212,6 +212,11 @@ or `failed` (the output didn't start for this run). An omitted field means
 unknown. This reports startup only, not current audibility, the selected device
 or microphone access.
 
+A session with `started` can also report `audioOutputReplacementFailed: true`
+if a later attempt to open the Mac’s default output failed. The app clears the
+warning when it observes a successful replacement or the helper restarts.
+Notices can be delayed or missed. An absent warning is not a health check.
+
 For owned and attached sessions, `guestServiceStarted` reports whether the app
 has seen Guest Tools start its command service in this boot. The first agent
 hello can set `connectionState` to `connected` before that. A Windows restart

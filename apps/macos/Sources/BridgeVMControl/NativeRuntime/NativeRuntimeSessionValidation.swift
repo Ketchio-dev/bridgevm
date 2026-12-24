@@ -18,6 +18,9 @@ extension NativeRuntimeCodec {
         if session.audioOutputStartup != nil && !session.canReportAudioStartup {
             throw NativeRuntimeError.invalidMessage
         }
+        if let failed = session.audioOutputReplacementFailed, !failed || session.audioOutputStartup != .started {
+            throw NativeRuntimeError.invalidMessage
+        }
         switch session.ownership {
         case .owned:
             guard session.ownedProcess != nil else { throw NativeRuntimeError.invalidMessage }

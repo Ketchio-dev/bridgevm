@@ -42,6 +42,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var guestServiceStarted: Bool? = nil
     /// The current owned helper's output startup, not device health or evidence of playback.
     var audioOutputStartup: AudioOutputStartup? = nil
+    /// A replacement failed after startup and no successful replacement has been observed since.
+    var audioOutputReplacementFailed: Bool? = nil
 
     var canReportAudioStartup: Bool {
         ownership == .owned && ownedProcess != nil && ownedProcess != lastOwnedExit?.process

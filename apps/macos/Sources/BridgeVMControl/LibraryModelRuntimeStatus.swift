@@ -34,6 +34,9 @@ extension LibraryModel {
                 if !controller.config.audioEnabled { status.audioOutputStartup = .notRequested }
                 else if notice.soundOff { status.audioOutputStartup = .failed }
                 else { status.audioOutputStartup = notice.outputStarted ? .started : .requested }
+                if status.audioOutputStartup == .started, notice.soundNotMoved {
+                    status.audioOutputReplacementFailed = true
+                }
             }
             if status.ownership == .owned || status.ownership == .attachedObservation {
                 status.guestServiceStarted = session.serviceStarted
