@@ -60,10 +60,8 @@ not separate owners of the VM.
 ## Tests
 
 - `Tests/BridgeVMControlTests` and `Tests/BridgeVMProductE2ETests` are XCTest
-  targets. Without Xcode,
-  `scripts/run-xctest-shim-suites.sh` runs them under a small XCTest shim.
-  `scripts/run-control-xctest.sh` runs the app product-flow selection with
-  Apple XCTest.
+  targets. `scripts/run-app-tests.sh` builds their helper binaries and runs
+  them; extra arguments go to `swift test`.
 - `Tests/BridgeVMAppUIHostTests` checks the DEBUG UI host contracts of
   `BridgeVMControl`.
 - `Tests/*SwiftTests` are swift-testing suites run by `scripts/run-swift-tests.sh`.
