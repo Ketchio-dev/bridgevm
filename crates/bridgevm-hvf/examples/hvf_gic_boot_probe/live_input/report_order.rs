@@ -14,6 +14,7 @@ struct Endpoint {
     /// When a report last left, or none was waiting.
     since: Option<Instant>,
     waiting: bool,
+    unread: bool,
 }
 
 impl Endpoint {
@@ -22,10 +23,11 @@ impl Endpoint {
             self.sent = sent;
             self.since = Some(now);
         }
-        self.waiting = pending
+        self.unread = pending
             && self
                 .since
-                .is_some_and(|since| now.saturating_duration_since(since) < UNREAD_AFTER);
+                .is_some_and(|since| now.saturating_duration_since(since) >= UNREAD_AFTER);
+        self.waiting = pending && !self.unread;
     }
 }
 
@@ -55,6 +57,11 @@ impl ReportOrder {
 
     pub(super) fn keyboard_waiting(&self) -> bool {
         self.keyboard.waiting
+    }
+
+    /// Whether an endpoint has reports the guest does not take.
+    pub(super) fn unread(&self) -> bool {
+        self.keyboard.unread || self.pointer.unread
     }
 
     pub(super) fn pointer_waiting(&self) -> bool {

@@ -33,6 +33,7 @@ impl LiveInputController {
             return;
         }
         self.order.observe(platform, now);
+        self.apply_host_commands(platform, mem);
         let Some(command) = self.pending.front() else {
             drain_linux_keyboard(platform, mem, now);
             return;
@@ -41,66 +42,14 @@ impl LiveInputController {
         // modifies, a whole text before the click that moves the focus.
         let waits = match command {
             LiveInputCommand::Key(_) => self.order.pointer_waiting(),
-            LiveInputCommand::Pointer(_) => {
-                self.order.keyboard_waiting() && !command.is_plain_move()
-            }
-            _ => false,
+            _ => self.order.keyboard_waiting() && !command.is_plain_move(),
         };
         if waits {
             drain_linux_keyboard(platform, mem, now);
             return;
         }
         platform.set_host_now(now);
-        let result = match command {
-            LiveInputCommand::Key(_) | LiveInputCommand::Pointer(_) => {
-                queue_input(command, platform, mem)
-            }
-            LiveInputCommand::Resize {
-                width,
-                height,
-                scale,
-            } => {
-                let size = (*width, *height);
-                platform.request_virtio_gpu_resolution(size.0, size.1);
-                // The device now reports the size (also when it already did);
-                // Windows only switches when the guest agent asks it to.
-                if platform.virtio_gpu_resolution() == Some(size) {
-                    crate::agent_console::request_desktop_mode(size);
-                    match scale {
-                        // The agent sets it once the desktop has switched.
-                        Some(percent) => {
-                            crate::agent_console::request_desktop_scale(*percent);
-                            println!("live input accepted: resize={width}x{height}@{percent}");
-                        }
-                        None => println!("live input accepted: resize={width}x{height}"),
-                    }
-                } else {
-                    eprintln!(
-                        "live input rejected: kind=resize {width}x{height} (no-gpu/out-of-range)"
-                    );
-                }
-                Ok(false)
-            }
-            LiveInputCommand::ResizeSecond(width, height) => {
-                let changed = platform.request_second_display_resolution(*width, *height);
-                println!("live input accepted: resize2={width}x{height} changed={changed}");
-                Ok(false)
-            }
-            LiveInputCommand::Snapshot(label) => {
-                crate::ramfb_dump::print_checkpoint_for_platform(label, platform, mem);
-                println!("live input accepted: snapshot={label:?}");
-                Ok(false)
-            }
-            LiveInputCommand::Disc(path) => {
-                let changed = platform.change_disc(path.as_deref(), mem);
-                crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));
-                Ok(false)
-            }
-            LiveInputCommand::PowerButton | LiveInputCommand::Reset | LiveInputCommand::Pause(_) | LiveInputCommand::Suspend | LiveInputCommand::Save(_) => {
-                unreachable!("host control lines are handled above")
-            }
-        };
-        match result {
+        match queue_input(command, platform, mem) {
             Ok(accepted) => {
                 if accepted {
                     note_accepted(command, &mut self.accepted_pointer_moves);
@@ -122,6 +71,36 @@ impl LiveInputController {
 }
 
 impl LiveInputController {
+    /// Apply the commands that are not input, wherever they are in the queue:
+    /// the guest may be reading none of the input before them. Only while it
+    /// does read, a resize waits for the click before it, which was aimed at
+    /// the old size, and a checkpoint for everything it is to show.
+    fn apply_host_commands(&mut self, platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMut) {
+        let unread = self.order.unread();
+        let (mut input, mut click) = (false, false);
+        let mut index = 0;
+        while let Some(command) = self.pending.get(index) {
+            let waits = match command {
+                LiveInputCommand::Key(_) | LiveInputCommand::Pointer(_) => {
+                    input = true;
+                    click |= matches!(command, LiveInputCommand::Pointer(_))
+                        && !command.is_plain_move();
+                    true
+                }
+                LiveInputCommand::Resize { .. } | LiveInputCommand::ResizeSecond(..) => {
+                    click && !unread
+                }
+                LiveInputCommand::Snapshot(_) => input && !unread,
+                _ => false,
+            };
+            if waits {
+                index += 1;
+            } else if let Some(command) = self.pending.remove(index) {
+                apply_host_command(&command, platform, mem);
+            }
+        }
+    }
+
     /// The front command's endpoint is busy. The first command behind it for
     /// the other endpoint goes ahead if it is a plain move, so that typing does
     /// not freeze the mouse, or if the guest does not read the busy endpoint.
@@ -210,6 +189,51 @@ fn drain_linux_keyboard(platform: &mut VirtPlatform, mem: &mut dyn GuestMemoryMu
     if platform.pending_keyboard_reports() != 0 && crate::env_flag("BRIDGEVM_LINUX_KEYBOARD") {
         platform.set_host_now(now);
         platform.drain_xhci_setup_input_reports(mem);
+    }
+}
+
+fn apply_host_command(
+    command: &LiveInputCommand,
+    platform: &mut VirtPlatform,
+    mem: &mut dyn GuestMemoryMut,
+) {
+    match command {
+        LiveInputCommand::Resize {
+            width,
+            height,
+            scale,
+        } => {
+            let size = (*width, *height);
+            platform.request_virtio_gpu_resolution(size.0, size.1);
+            // The device now reports the size (also when it already did);
+            // Windows only switches when the guest agent asks it to.
+            if platform.virtio_gpu_resolution() != Some(size) {
+                eprintln!("live input rejected: kind=resize {width}x{height} (no-gpu/out-of-range)");
+                return;
+            }
+            crate::agent_console::request_desktop_mode(size);
+            match scale {
+                // The agent sets it once the desktop has switched.
+                Some(percent) => {
+                    crate::agent_console::request_desktop_scale(*percent);
+                    println!("live input accepted: resize={width}x{height}@{percent}");
+                }
+                None => println!("live input accepted: resize={width}x{height}"),
+            }
+        }
+        LiveInputCommand::ResizeSecond(width, height) => {
+            let changed = platform.request_second_display_resolution(*width, *height);
+            println!("live input accepted: resize2={width}x{height} changed={changed}");
+        }
+        LiveInputCommand::Snapshot(label) => {
+            crate::ramfb_dump::print_checkpoint_for_platform(label, platform, mem);
+            println!("live input accepted: snapshot={label:?}");
+        }
+        LiveInputCommand::Disc(path) => {
+            let changed = platform.change_disc(path.as_deref(), mem);
+            crate::boot_media_setup::report_disc(path.as_deref(), changed.map(drop));
+        }
+        _ => unreachable!("input and run control are handled in apply_pending"),
     }
 }
 

@@ -253,13 +253,33 @@ fn a_second_command_for_an_unread_endpoint_does_not_block_the_other() {
 }
 
 #[test]
-fn nothing_passes_a_resize() {
-    let mut desktop = Desktop::new(false, true);
+fn a_resize_does_not_wait_for_keys_but_keeps_its_place_among_clicks() {
+    let resizes = |input: &LiveInputController| {
+        let resize = |command: &&LiveInputCommand| matches!(command, LiveInputCommand::ResizeSecond(..));
+        input.pending.iter().filter(resize).count()
+    };
     let keys = ["KEY text-hex:61", "KEY text-hex:62"];
+    // An unread keyboard: the resize goes at once, then the click it was sent before.
+    let mut desktop = Desktop::new(false, true);
     let lines = [keys[0], keys[1], "RESIZE2 800x600", "POINTER click:1x2"];
+    desktop.run(&lines, POLL_INTERVAL);
+    assert_eq!((resizes(&desktop.input), desktop.order()), (0, vec![]));
+    desktop.run(&[], SECOND);
+    assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+
+    // A click before it was aimed at the old size, so it still goes first.
+    let mut desktop = Desktop::new(true, true);
+    let lines = [TEXT, "POINTER click:1x2", "RESIZE2 800x600"];
     desktop.run(&lines, SECOND);
-    assert_eq!(desktop.order(), [], "the click is meant for the new size");
-    assert_eq!(desktop.input.pending.len(), 3);
+    assert_eq!(resizes(&desktop.input), 1);
+    desktop.run(&[], SECOND);
+    assert_eq!(resizes(&desktop.input), 0);
+    assert_eq!(desktop.order()[40..], [Pointer(1), Pointer(0)]);
+
+    // Unless the guest reads nothing.
+    let mut desktop = Desktop::new(false, false);
+    desktop.run(&lines, SECOND);
+    assert_eq!(resizes(&desktop.input), 0);
 }
 
 #[test]
