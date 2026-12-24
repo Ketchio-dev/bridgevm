@@ -33,7 +33,6 @@ macro_rules! persist_and_report_stop {
         let serial = $platform.uart_output().to_vec();
         let host_media = persist_stop_media($platform, &$media, &mut $media_lease);
         maybe_write_file("BRIDGEVM_BOOT_PROBE_SERIAL_OUT", &serial, "serial log");
-        let symbols = symbol_lines(&serial);
 
         print_vcpu_registers(0, $vcpu, $exits);
         println!("=== EDK2 boot probe (with Apple hv_gic) ===");
@@ -82,39 +81,10 @@ macro_rules! persist_and_report_stop {
         for script in &$scripted_input {
             script.print_summary();
         }
-        if let Some(stats) = $platform.pci_boot_media_stats() {
-            print_block_media_stats("PCI boot-media stats", stats);
-        }
-        if let Some(stats) = $platform.virtio_iso_stats() {
-            print_block_media_stats("legacy virtio-mmio ISO stats", stats);
-        }
-        if let Some(stats) = $platform.virtio_net_run_stats() {
-            println!(
-                "virtio-net stats: notify={} tx={} rx={} tx_bytes={} rx_bytes={} status={:#x} driver_features={:#x} interrupt_status={:#x} pending_rx={}",
-                stats.notify_count,
-                stats.tx_count,
-                stats.rx_count,
-                stats.tx_bytes,
-                stats.rx_bytes,
-                stats.status,
-                stats.driver_features,
-                stats.interrupt_status,
-                stats.pending_rx_frame,
-            );
-            for (i, q) in stats.queues.iter().enumerate() {
-                println!(
-                    "virtio-net queue[{i}]: ready={} size={} desc={:#x} last_avail_idx={} msix_vector={}",
-                    q.ready, q.size, q.desc, q.last_avail_idx, q.msix_vector,
-                );
-            }
-        }
         if let Some(stats) = $platform.virtio_net_nat_stats() {
             print_net_nat_stats(stats);
         }
         if let Some(stats) = $platform.virtio_console_stats() {
-            const QNAME: [&str; 6] = [
-                "port0-rx", "port0-tx", "ctrl-rx", "ctrl-tx", "port1-rx", "port1-tx",
-            ];
             println!(
                 "virtio-console stats: status={:#x} driver_features={:#x} interrupt_status={:#x} \
                  port1(ready={} guest_open={} host_open={}) agent_confirmed={} \
@@ -130,47 +100,14 @@ macro_rules! persist_and_report_stop {
                 stats.host_to_guest_len,
                 stats.host_inbound_len,
             );
-            for (i, q) in stats.queues.iter().enumerate() {
-                // RX progress requires notify/avail/used counters to climb together.
-                println!(
-                    "virtio-console queue[{i}] {name}: ready={ready} size={size} \
-                     notify={notify} avail_seen={seen} last_consumed={consumed} \
-                     used_produced={used} rx_no_buffers={nobuf} msix_vector={vec}",
-                    name = QNAME[i],
-                    ready = q.ready,
-                    size = q.size,
-                    notify = q.notify_count,
-                    seen = q.last_avail_seen,
-                    consumed = q.last_avail_idx,
-                    used = q.used_produced,
-                    nobuf = q.rx_no_buffers,
-                    vec = q.msix_vector,
-                );
-            }
         }
         let ramfb_config = $platform.ramfb_config();
         let virtio_gpu_scanout = $platform.virtio_gpu_scanout();
-        match ramfb_config {
-            Some(config) => println!(
-                "ramfb config: addr={:#x} fourcc={:#010x} xrgb8888={} {}x{} stride={}",
-                config.addr,
-                config.fourcc,
-                config.is_xrgb8888(),
-                config.width,
-                config.height,
-                config.stride
-            ),
-            None => println!("ramfb config: inactive"),
-        }
         ramfb_dump::print_and_dump(ramfb_dump::capture(
             virtio_gpu_scanout,
             ramfb_config,
             &$guest_ram,
         ));
-        println!("symbol lines: {}", symbols.len());
-        for line in crate::guest_text::symbol_report_lines(&symbols, 8) {
-            println!("{line}");
-        }
         // Each serial line after `| `: the guest cannot print a host record here.
         let rendered = crate::guest_text::guest_lines(&String::from_utf8_lossy(&serial));
         println!("serial raw bytes: {} output bytes: {}", serial.len(), rendered.len());

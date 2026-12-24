@@ -1,4 +1,4 @@
-//! Storage persistence and block/network trace reporting.
+//! NVMe persistence and the run's media and network records.
 
 use crate::*;
 
@@ -21,29 +21,6 @@ pub(crate) fn print_media_writes(subject: &str, writes: &[MediaWrite]) {
 #[path = "storage_persistence.rs"]
 mod persistence;
 pub(crate) use persistence::*;
-
-pub(crate) fn print_block_media_stats(label: &str, stats: VirtioMmioBlockStats) {
-    println!(
-        "{label}: version={} status={:#x} features={:#x} queue_ready={} queue_num={} qdesc={:#x} qavail={:#x} qused={:#x} notify={} requests={} reads={} unsupported={} io_errors={} bytes_read={} last_sector={:?} last_len={} last_status={:?}",
-        stats.transport_version,
-        stats.status,
-        stats.driver_features,
-        stats.queue_ready,
-        stats.queue_num,
-        stats.queue_desc,
-        stats.queue_driver,
-        stats.queue_device,
-        stats.notify_count,
-        stats.request_count,
-        stats.read_count,
-        stats.unsupported_count,
-        stats.io_error_count,
-        stats.bytes_read,
-        stats.last_sector,
-        stats.last_len,
-        stats.last_status
-    );
-}
 
 pub(crate) fn print_net_nat_stats(stats: NatStats) {
     println!(
@@ -69,16 +46,6 @@ pub(crate) fn print_net_nat_stats(stats: NatStats) {
         stats.tcp_noflow_drops,
     );
     println!(
-        "virtio-net NAT replies: arp={} dhcp_offers={} dhcp_acks={} dns={} icmp={} tcp={} udp={}",
-        stats.arp_replies,
-        stats.dhcp_offers,
-        stats.dhcp_acks,
-        stats.dns_replies,
-        stats.icmp_replies,
-        stats.tcp_segments_out,
-        stats.udp_datagrams_out,
-    );
-    println!(
         "virtio-net NAT drops/again: malformed={} oversize={} ipv4_fragments={} unsupported_ipv6={} no_guest_mac={} udp_recv_again={} tcp_connect_again={} tcp_read_again={} tcp_write_again={} socket_errors={}",
         stats.dropped_malformed_frames, stats.dropped_oversize_frames,
         stats.dropped_ipv4_fragments, stats.dropped_unsupported_ipv6, stats.dropped_no_guest_mac,
@@ -87,13 +54,5 @@ pub(crate) fn print_net_nat_stats(stats: NatStats) {
         stats.tcp_read_again,
         stats.tcp_write_again,
         stats.socket_errors,
-    );
-    println!(
-        "virtio-net NAT tcp send: fast_retransmits={} timeout_retransmits={} zero_window_probes={} window_full={} sweeps_deferred={}",
-        stats.tcp_fast_retransmits,
-        stats.tcp_timeout_retransmits,
-        stats.tcp_zero_window_probes,
-        stats.tcp_window_full,
-        stats.sweeps_deferred,
     );
 }

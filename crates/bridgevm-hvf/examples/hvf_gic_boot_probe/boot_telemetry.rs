@@ -10,14 +10,6 @@ pub(crate) fn maybe_write_file(path_env: &str, bytes: &[u8], description: &str) 
     }
 }
 
-pub(crate) fn symbol_lines(serial: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(serial)
-        .lines()
-        .filter(|line| line.starts_with("add-symbol-file "))
-        .map(str::to_owned)
-        .collect()
-}
-
 pub(crate) fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }

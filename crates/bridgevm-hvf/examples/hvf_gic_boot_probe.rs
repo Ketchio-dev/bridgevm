@@ -62,7 +62,7 @@ use bridgevm_hvf::platform_virt::{
 use bridgevm_hvf::ramfb::RamfbConfig;
 use bridgevm_hvf::stage1::{self, Stage1Context};
 use bridgevm_hvf::tpm_tis::{SwtpmUnixBackend, Tpm2Backend};
-use bridgevm_hvf::virtio_blk::{VirtioMmioBlockStats, INSTALLER_ISO_SLOT};
+use bridgevm_hvf::virtio_blk::INSTALLER_ISO_SLOT;
 use bridgevm_hvf::virtio_gpu_3d::{GpuShmMapPort, GpuShmPageSize};
 
 // Every module lives in the hvf_gic_boot_probe/ directory beside this
