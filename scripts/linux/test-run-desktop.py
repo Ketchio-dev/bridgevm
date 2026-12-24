@@ -259,7 +259,8 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertEqual(control.read_bytes(), b"")
             console.allow_scroll = True
             frame = shot()
-            self.assertTrue(scroll(frame)["queued"])
+            with patch("desktop_socket.capture", side_effect=AssertionError("unchanged frame reread")):
+                self.assertTrue(scroll(frame)["queued"])
             self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
             frame = shot()
             self.assertTrue(send("resize", frameId=frame, mode="1280x800")["queued"])

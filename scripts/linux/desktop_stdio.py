@@ -53,14 +53,15 @@ def check_file(file):
         raise ValueError("session file changed")
 
 
-def screenshot(source, crop):
+def screenshot(source, crop, digest_prefix=b""):
     check_file(source)
     # A bounded crop even for a full frame: the writer can resize after dimensions().
     size = dimensions(source, timeout=0.5)
     area = (0, 0, *size) if crop is None else crop
     if area[2] * area[3] > MAX_PIXELS:
         return {"ok": False, "error": "too-large"}
-    png, metadata = capture(source, timeout=0.5, crop=area)
+    png, metadata = capture(source, timeout=0.5, crop=area, include_digest=bool(digest_prefix),
+                            digest_prefix=digest_prefix)
     check_file(source)
     if size != (metadata["sourceWidth"], metadata["sourceHeight"]) or not metadata["sequence"]:
         raise ValueError("display changed or not published")
@@ -143,7 +144,7 @@ class Console:
             request = None
         return self.answer(child, request)
 
-    def answer(self, child, request):
+    def answer(self, child, request, *, digest_prefix=b""):
         if request == {"command": "status"}:
             return {"ok": True, "running": child.poll() is None}
         if request == {"command": "request-power-button"}:
@@ -161,7 +162,7 @@ class Console:
                                           and crop[2] and crop[3]):
                 return {"ok": False, "error": "invalid-crop"}
             try:
-                reply = screenshot(self.display, crop)
+                reply = screenshot(self.display, crop, digest_prefix)
                 # The pinned framebuffer outlives its writer, including during PNG encoding.
                 if reply["ok"] and child.poll() is not None:
                     return {"ok": False, "error": "exited"}
