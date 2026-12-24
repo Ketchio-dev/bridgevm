@@ -11,10 +11,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
+from unicodedata import normalize
 import uuid
 
 from vmctl_frame import CropError, NoChange, capture, dimensions
@@ -33,6 +37,7 @@ UNCERTAIN = {
     "focus-window": "Focus not confirmed. Check Windows and Guest Tools. The request may still take effect; it was not repeated.",
     "pointer": "Windows may still hold the left button down. Check Windows before sending anything else; a click there "
                "releases it. The drag was not replayed.",
+    "put-file": "Copy not confirmed. The file may still arrive; check the Windows desktop before copying it again.",
 }
 
 
@@ -199,6 +204,14 @@ class Guest:
             data = (command + "\n").encode()
             if ctl.write(data) != len(data):
                 raise ControlError("Incomplete control write; command was not retried.")
+
+    def cancel(self, command):
+        """Best effort, after an error or the deadline."""
+        try:
+            with regular(self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
+                ctl.write((command + "\n").encode())
+        except (ControlError, OSError):
+            pass
 
     def run(self, command, *, label=None, refusal=None, **how):
         """The exit code and output of one command. label: how the relay names it; it redacts input payloads."""
@@ -371,6 +384,73 @@ def controls(guest, options):
         summary += "".join(f"\n{b['width']}x{b['height']} at {b['x']},{b['y']}\t{b['name']!r}\t{b['automationId']!r}"
                            for b in buttons)
     return report(options, 0, output=summary, window=window, buttons=buttons)
+
+
+def transfer(guest, kind, request, command):
+    """Hand one file to the relay's own copy (file_drop.rs, file_out.rs). Its contents never reach the log."""
+    guest.send(command, action=kind == "DROP")
+    while True:
+        words = guest.next_line().decode("utf-8", "replace").split()
+        if words[:2] == ["BVAGENT", kind] and words[3:4] == [request] and words[2] in ("done", "failed", "none"):
+            return words[2], words[4:]
+
+
+def put_file(guest, options):
+    name = normalize("NFC", options.name or options.file.name)
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise ControlError("Use a file name without a folder for --name.")
+    if not options.file.is_file():
+        raise ControlError("Choose an existing file on this Mac. Put a folder in a ZIP first.")
+    # Removing the staged copy on any exit also stops a copy that is still waiting for its turn.
+    with tempfile.TemporaryDirectory(prefix="bridgevm-put-") as temp:
+        folder = os.path.realpath(temp)
+        shutil.copyfile(options.file, Path(folder) / name)
+        request = str(uuid.uuid4())
+        state, words = transfer(guest, "DROP", request, f"BVDROP {request} {b64(folder)} name")
+    if state != "done":
+        reason = " ".join(words)
+        return report(options, 1, error=(
+            "Update Guest Tools to copy files." if reason.startswith("agent-too-old") else
+            "Windows can't use this file name. Choose another name." if reason.startswith("guest-error bad-name") else
+            "Windows did not save the file. Check its free space and that the desktop is signed in, then try again."))
+    fields = dict(word.partition("=")[::2] for word in words)
+    # An app older than this script doesn't say which name Windows used when the first was taken.
+    final = base64.b64decode(fields["name"]).decode() if "name" in fields else None
+    where = f"as {final!r}" if final else "(update BridgeVM to see its final name)"
+    return report(options, 0, output=f"Copied to the Windows desktop {where}.",
+                  file=dict(folder="Desktop", name=final, bytes=int(fields["bytes"])))
+
+
+def get_file(guest, options):
+    if os.path.lexists(options.output):
+        raise FileExistsError(f"{options.output} already exists. Choose a new path.")
+    with tempfile.TemporaryDirectory(prefix="bridgevm-get-") as temp:
+        folder = Path(os.path.realpath(temp)) / "file"
+        request = str(uuid.uuid4())
+        try:
+            state, words = transfer(guest, "DRAGOUT", request,
+                                    f"BVDRAGOUT {request} {b64(str(folder))} {b64(options.path)}")
+        except BaseException:
+            guest.cancel(f"BVDRAGOUT cancel {request}")
+            raise
+        if state != "done":
+            reason = " ".join(words)
+            return report(options, 1, error=(
+                r"Windows has no file at that path, or Guest Tools needs an update. Use a full path such as "
+                r"C:\Users\Public\Documents\result.txt, not a folder." if state == "none" else
+                "The file is too large to copy this way. Use the shared folder." if reason.startswith("too-large") else
+                "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
+                "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."
+                if reason.startswith("changed") else "The file could not be copied. Check Windows, then try again."))
+        staged = folder / (folder / "items").read_text().splitlines()[0][2:]
+        size = staged.stat().st_size
+        options.output.open("xb").close()  # Claim the name; cp then keeps the quarantine mark.
+        try:
+            subprocess.run(["/bin/cp", "-p", staged, options.output], check=True, capture_output=True)
+        except BaseException:
+            options.output.unlink()
+            raise
+    return report(options, 0, output=str(options.output), file=dict(name=options.output.name, bytes=size))
 
 
 def frame_size(guest, options):
@@ -587,6 +667,12 @@ def parser():
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
     guest_command("windows", help="List guest windows and their bounds in Windows pixels")
+    put = guest_command("put-file", help="Copy one Mac file to the Windows desktop, never replacing a file there")
+    put.add_argument("file", type=Path, help="File on this Mac")
+    put.add_argument("--name", help="Name to use in Windows (default: the Mac file's name)")
+    get = guest_command("get-file", help="Copy one Windows file to this Mac")
+    get.add_argument("path", help=r"Full Windows path, e.g. C:\Users\Public\Documents\result.txt")
+    get.add_argument("output", type=Path, help="New file on this Mac (never overwritten)")
     guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
         "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")
     guest_command("controls", help="List foreground Windows app buttons using the separate desktop button observer").add_argument(
@@ -659,7 +745,7 @@ def failed(options, error, **fields):
     if not options.json or isinstance(error, (ControlError, CropError)):
         message = str(error)
     elif isinstance(error, FileExistsError):
-        message = "The screenshot file already exists. Choose a new path."
+        message = "A file with this name already exists. Choose a new path."
     elif isinstance(error, OSError):
         message = "Could not access BridgeVM or a required file. Check the VM, paths and permissions."
     else:
@@ -670,7 +756,7 @@ def failed(options, error, **fields):
 COMMANDS = {"exec": exec_script, "apps": list_apps, "launch-app": launch_app, "windows": list_windows,
             "focus-window": focus, "controls": controls, "input-capabilities": input_capabilities, "caret": caret,
             "key": key, "text": send_text, "pointer": pointer, "resize": resize, "frame-size": frame_size,
-            "screenshot": screenshot}
+            "screenshot": screenshot, "put-file": put_file, "get-file": get_file}
 
 
 def main(argv=None):
@@ -678,6 +764,8 @@ def main(argv=None):
     if options.command in NATIVE_COMMANDS:
         return subprocess.run(native(options, options.command, *options.operands)).returncode
     guest = None
+    # Unwind on a client's cancellation too, so no staged copy of a file is left behind.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         if not 0 < options.timeout <= 900:
             raise ControlError("--timeout must be between 0 and 900 seconds.")
@@ -688,7 +776,7 @@ def main(argv=None):
     except OPERATION_ERRORS as error:
         if guest and guest.acted:
             return report(options, 1, error=UNCERTAIN[options.command],
-                          **({} if options.command == "pointer" else {"requested": None}))
+                          **({"requested": None} if options.command in ("launch-app", "focus-window") else {}))
         return failed(options, error)
     finally:
         if guest:

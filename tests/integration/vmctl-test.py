@@ -531,6 +531,83 @@ class QueryTests(Run):
         self.assertIn("HWND:PID", self.result("controls", "7:9\nPING", status=1)["error"])
 
 
+class FileTests(Run):
+    def setUp(self):
+        super().setUp()
+        self.staged = []
+        self.source = self.root / "보고서.txt"
+        self.source.write_bytes(b"private bytes")
+
+    def put(self, state):
+        """The relay: file_drop.rs reads a staging folder and logs only its ID."""
+        def answer(command):
+            verb, request, folder, flag = command.split()
+            self.assertEqual((verb, flag), ("BVDROP", "name"))
+            folder = Path(base64.b64decode(folder).decode())
+            self.staged.append(folder)
+            self.received = {item.name: item.read_bytes() for item in folder.iterdir()}
+            self.write(f"BVAGENT DROP done other files=1 bytes=9\nBVAGENT DROP start {request} files=1 bytes=13 t=1\n")
+            self.write(state.format(request))
+        return answer
+
+    def test_put_reports_the_name_windows_used_and_removes_its_copy(self):
+        name = b64("보고서 (2).txt")
+        self.answer = self.put(f"BVAGENT DROP done {{}} files=1 bytes=13 ms=2 name={name} t=2\n")
+        self.assertEqual(self.result("put-file", self.source)["file"],
+                         dict(folder="Desktop", name="보고서 (2).txt", bytes=13))
+        self.assertEqual(self.received, {"보고서.txt": b"private bytes"})
+        self.answer = self.put("BVAGENT DROP done {} files=1 bytes=13 ms=2 t=2\n")  # A relay without the name field.
+        self.assertIsNone(self.result("put-file", self.source, "--name", "b.txt")["file"]["name"])
+        self.assertEqual(list(self.received), ["b.txt"])
+        for state, message in (("BVAGENT DROP failed {} guest-error bad-name files=0/1\n", "file name"),
+                               ("BVAGENT DROP failed {} agent-too-old files=0/1\n", "Update Guest Tools"),
+                               ("", "may still arrive")):
+            self.answer = self.put(state)
+            self.assertIn(message, self.result("put-file", self.source, status=1)["error"])
+        self.assertFalse([folder for folder in self.staged if folder.exists()])
+        sent = len(self.sent)
+        for bad in ("a/b", "a\\b", ".."):
+            self.assertIn("without a folder", self.result("put-file", self.source, "--name", bad, status=1)["error"])
+        self.assertEqual(len(self.sent), sent)
+
+    def get(self, state):
+        """The relay: file_out.rs makes the folder, its items list and the file."""
+        def answer(command):
+            verb, request, folder, *path = command.split()
+            if request == "cancel":
+                return
+            folder = Path(base64.b64decode(folder).decode())
+            self.staged.append(folder)
+            self.assertEqual(base64.b64decode(path[0]).decode(), r"C:\out\결과 1.txt")
+            (folder / "0").mkdir(parents=True)
+            staged = folder / "0/결과 1.txt"
+            staged.write_bytes(b"result")
+            vmctl.subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", "0081;0;BridgeVM;", staged], check=True)
+            (folder / "items").write_text("f 0/결과 1.txt\n")
+            self.write(f"BVAGENT DRAGOUT offered {request} items=1 files=1 bytes=6\n" + state.format(request))
+        return answer
+
+    def test_get_saves_a_new_quarantined_file_and_cancels_what_it_gives_up_on(self):
+        get = "get-file", r"C:\out\결과 1.txt", self.root / "result.txt"
+        for state, message in (("BVAGENT DRAGOUT none {}\n", "full path"), ("BVAGENT DRAGOUT failed {} changed\n", "finished writing"),
+                               ("", "Timed out")):
+            self.answer = self.get(state)
+            self.assertIn(message, self.result(*get, status=1)["error"])
+            self.assertFalse(get[2].exists())
+        request = self.ctl.read_text().splitlines()[-2].split()[1]
+        self.assertEqual(self.ctl.read_text().splitlines()[-1], f"BVDRAGOUT cancel {request}")
+        self.sent.append("cancel")
+        self.answer = self.get("BVAGENT DRAGOUT done {} files=1 bytes=6 t=3\n")
+        self.assertEqual(self.result(*get)["file"], dict(name="result.txt", bytes=6))
+        self.assertEqual(get[2].read_bytes(), b"result")
+        mark = vmctl.subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", get[2]], capture_output=True, text=True)
+        self.assertTrue(mark.stdout.startswith("0081;"))  # Still quarantined, like any other file from Windows.
+        sent = len(self.ctl.read_text())
+        self.assertIn("already exists", self.result(*get, status=1)["error"])
+        self.assertEqual(len(self.ctl.read_text()), sent)
+        self.assertFalse([folder for folder in self.staged if folder.exists()])
+
+
 class InputTests(Run):
     def receipt(self, count):
         return lambda command: (0, f"BVINPUT_INSERTED {command.split()[1]} {count}")

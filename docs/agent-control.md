@@ -126,8 +126,19 @@ PowerShell, keyboard input or shutdown.
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
 | `caret` | `bridgevm_caret` (`vm` only). Query the Windows user desktop’s text caret without reading text or taking a screenshot. Returns `caret` with `x`, `y`, `width`, `height` in physical virtual-desktop pixels, or `null` if none was reported. |
 | `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `doubleclick`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels). With `screen` too: `bridgevm_pointer_pixel` and `bridgevm_drag_pixel` |
+| `put-file` | `bridgevm_put_file` (`name`: a file in the `--files` folder). Copy it to the Windows desktop, never over an existing file. |
+| `get-file` | `bridgevm_get_file` (`windowsPath`: full path of one file). Copy it into the `--files` folder, never over an existing file. |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
+
+To copy files, make a folder on the Mac for this purpose and add, for example,
+`"--files", "/Users/me/VM transfer", "--allow", "put-file", "--allow", "get-file"`.
+The client can only name files directly inside that folder, not links or hidden
+files, and cannot choose another folder. `file.name` in the result is the name
+Windows used: `notes (2).txt` if `notes.txt` was taken. In `bridgevm_exec`, the
+desktop is `[Environment]::GetFolderPath('Desktop')`. To get a result back
+without knowing the Windows user name, save it under `C:\Users\Public\Documents`.
+Files from Windows keep the macOS quarantine mark. Raise `--timeout` for large files.
 
 `--allow caret` is independent of `input-info`, `screen` and `input`. It grants
 no screenshot or click permission, and none of those groups grants a caret query.

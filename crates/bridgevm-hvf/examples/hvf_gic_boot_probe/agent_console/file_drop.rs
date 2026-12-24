@@ -6,6 +6,7 @@
 //! `BVDROP <id> <b64> at=<x>,<y>` (a drop on the display, guest pixels) then drops the top-level
 //! items on the window at that point (DROPAT), as a drag from Explorer would: a folder window
 //! moves them in, an app opens them. Whatever the window does not take stays on the Desktop.
+//! `BVDROP <id> <b64> name` (vmctl put-file) ends its done line with the first item's final name.
 //!
 //! Every wire step is its own lockstep request, so control and clipboard traffic still go out
 //! between chunks, and a file is read one chunk at a time. The guest's reply wakes the service at
@@ -92,6 +93,8 @@ struct ActiveDrop {
     /// `BVDROP ... at=<x>,<y>`: drop the items there once all are copied, and how that went.
     at: Option<(u32, u32)>,
     placed: Option<String>,
+    /// `BVDROP ... name`: the done line gives the first item's final name, in base64.
+    name: bool,
     /// The top-level items' final guest names, opened or dropped in this order once all are copied.
     top: Vec<String>,
     open_next: usize,
@@ -106,6 +109,8 @@ struct DropJob {
     open: bool,
     /// Drop the items on the window at this guest point after copying.
     at: Option<(u32, u32)>,
+    /// Report the first item's final name.
+    name: bool,
 }
 
 #[derive(Default)]
@@ -117,7 +122,7 @@ pub(super) struct FileDrops {
 }
 
 impl FileDrops {
-    /// `<id> <b64(staging folder)> [open] [at=<x>,<y>]` from a `BVDROP` control line. Unknown
+    /// `<id> <b64(staging folder)> [open] [at=<x>,<y>] [name]` from a `BVDROP` control line. Unknown
     /// fields, and a point that is not one, are ignored.
     pub(super) fn submit(&mut self, request: &str) {
         let parsed = request.split_once(' ').and_then(|(id, rest)| {
@@ -126,9 +131,10 @@ impl FileDrops {
                 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
             let mut fields = rest.split_whitespace();
             let path = String::from_utf8(base64_decode(fields.next()?).ok()?).ok()?;
-            let (mut open, mut at) = (false, None);
+            let (mut open, mut at, mut name) = (false, None, false);
             for field in fields {
                 open |= field == "open";
+                name |= field == "name";
                 if let Some(point) = field.strip_prefix("at=").and_then(drop_point) {
                     at = Some(point);
                 }
@@ -138,6 +144,7 @@ impl FileDrops {
                 staging: PathBuf::from(path),
                 open,
                 at,
+                name,
             })
         });
         match parsed {
@@ -272,10 +279,14 @@ impl ActiveDrop {
 }
 
 /// The done line's ` opened=<ok>/<asked>`, or ` opened=old-agent` when the agent has no OPENFILE;
-/// ` placed=<what the window did>` for a drop at a point; nothing for a plain drop.
+/// ` placed=<what the window did>` for a drop at a point; ` name=<b64(final name)>` for a named one;
+/// nothing for a plain drop.
 fn opened_field(active: &ActiveDrop) -> String {
     if let Some(placed) = &active.placed {
         return format!(" placed={placed}");
+    }
+    if let Some(name) = active.top.first().filter(|_| active.name) {
+        return format!(" name={}", base64_encode(name.as_bytes()));
     }
     match (active.open, active.agent_opens) {
         (false, _) => String::new(),
@@ -406,7 +417,7 @@ impl AgentConsoleHarness {
     }
 
     fn start_next_drop(&mut self, now: Instant) -> bool {
-        while let Some(DropJob { id, staging: root, open, at }) = self.drops.waiting.pop_front() {
+        while let Some(DropJob { id, staging: root, open, at, name }) = self.drops.waiting.pop_front() {
             let mut entries = Vec::new();
             if walk_staged(&root, "", &mut entries).is_err() {
                 println!("BVAGENT DROP failed {id} staging-unreadable t={}", self.t_ms(now));
@@ -438,6 +449,7 @@ impl AgentConsoleHarness {
                 agent_opens: self.drops.agent_opens,
                 at,
                 placed: None,
+                name,
                 top: Vec::new(),
                 open_next: 0,
                 opened: 0,
@@ -508,7 +520,7 @@ impl AgentConsoleHarness {
             DropReply::Placed(effect) => active.placed = Some(effect),
             DropReply::Named(name) => {
                 let host_rel = active.entries[active.next].host_rel.clone();
-                if (active.open || active.at.is_some()) && !host_rel.contains('/') {
+                if (active.open || active.name || active.at.is_some()) && !host_rel.contains('/') {
                     active.top.push(name.clone());
                 }
                 // The file's chunks follow; only a folder's final name matters to later requests.
@@ -536,7 +548,7 @@ impl AgentConsoleHarness {
                 // A top-level file's name went on `top` at its DROPBEG: the copy opens by the name it has.
                 if let Some(name) = renamed {
                     let top_level = !active.entries[active.next].host_rel.contains('/');
-                    if (active.open || active.at.is_some()) && top_level {
+                    if (active.open || active.name || active.at.is_some()) && top_level {
                         if let Some(last) = active.top.last_mut() {
                             *last = name;
                         }

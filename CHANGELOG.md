@@ -6,6 +6,10 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
+- `vmctl.py` and the MCP server can copy a file to the Windows desktop
+  (`put-file`) and copy one back (`get-file`). In MCP each direction is a
+  separate `--allow` group, limited to one Mac folder you name with `--files`.
+  Not yet release-verified.
 - **Open Windows files on Mac**, off by default in the VM's settings, adds
   **Open on Mac** to the menu Windows shows for a file (under **Show more
   options** in Windows 11). Documents, pictures, sound and video open in the

@@ -15,6 +15,7 @@ IDS = (VM, "other-vm")
 EXEC_OUTPUT = "synthetic guest output"
 APP_ID = "Fixture.편집기"
 APP_NAME = "편집기"
+GUEST_FILE = r"C:\out\result.txt"
 
 
 def native(root, args):
@@ -109,6 +110,7 @@ class Fixture:
         self.bridgevm = root / "bridgevm"
         self.library = root / "library"
         self.commands = []
+        self.received = {}
         self.window = "123 456 -4 50 800 600"
         self.window_flags = "fg=1"
         self.focus_outcome = "ok"
@@ -131,6 +133,23 @@ class Fixture:
     def calls(self):
         return [json.loads(line) for line in (self.bridgevm.parent / "calls").read_text().splitlines()]
 
+    def copy(self, command, log):
+        """The relay's file copy: one fixed Windows file, and whatever was put."""
+        verb, request, *fields = command.split()
+        folder, *path = (base64.b64decode(field).decode() for field in fields if field != "name")
+        if verb == "BVDROP":
+            item, = Path(folder).iterdir()
+            self.received[item.name] = item.read_bytes()
+            name = base64.b64encode(item.name.encode()).decode()
+            print(f"BVAGENT DROP done {request} files=1 bytes={item.stat().st_size} name={name} t=1", file=log, flush=True)
+        elif path == [GUEST_FILE]:
+            Path(folder, "0").mkdir(parents=True)
+            Path(folder, "0/result.txt").write_text("from Windows")
+            Path(folder, "items").write_text("f 0/result.txt\n")
+            print(f"BVAGENT DRAGOUT done {request} files=1 bytes=12 t=1", file=log, flush=True)
+        else:
+            print(f"BVAGENT DRAGOUT none {request}", file=log, flush=True)
+
     def serve(self, stop):
         with ExitStack() as files:
             channels = []
@@ -144,6 +163,9 @@ class Fixture:
                     for line in ctl:
                         command = line.rstrip("\n")
                         self.commands.append(command)
+                        if command.startswith(("BVDROP ", "BVDRAGOUT ")):
+                            self.copy(command, log)
+                            continue
                         if command.startswith("WINLIST "):
                             title = base64.b64encode("문서 🙂".encode()).decode()
                             print(f"BVAGENT {command} WIN {self.window} {title} {self.window_flags}", file=log)
