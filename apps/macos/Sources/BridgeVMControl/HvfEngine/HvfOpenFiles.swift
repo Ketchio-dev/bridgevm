@@ -66,7 +66,7 @@ extension HvfEngineSession {
     /// guest agent is not ready yet).
     var runsWindows: Bool {
         switch connectionState {
-        case .booting, .connected: return true
+        case .booting, .connected: return !isLinuxGuest
         case .stopped, .stopping, .timedOut: return false
         }
     }

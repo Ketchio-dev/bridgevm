@@ -304,7 +304,7 @@ fn vcpu_exits_and_the_tick_never_deadlock_or_duplicate_msis() {
     }
     assert!(seen.attempts() > 0);
     // Every MSI the controller emitted reached exactly one sender.
-    let emitted = platform.lock().unwrap().hda_diagnostic_records()[0].clone();
+    let emitted = platform.lock().unwrap().hda_poll_record().unwrap();
     let sent = exit_msis.load(SeqCst) + seen.sends.load(SeqCst);
     assert!(
         emitted.ends_with(&format!(" msis_sent={sent}")),

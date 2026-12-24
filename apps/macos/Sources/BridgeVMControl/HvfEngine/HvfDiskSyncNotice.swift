@@ -40,13 +40,13 @@ struct HvfDiskSyncNoticeView: View {
         if notice.isVisible {
             HvfNoticeStrip(identifier: "bridgevm.storage.durability", title: "disk save notice",
                            announcement: HvfDiskSyncNotice.text, dismiss: { notice.dismiss() }) {
-                Text(HvfDiskSyncNotice.text)
+                HvfGuestText(HvfDiskSyncNotice.text)
             }
         }
         if notice.trimUnsupportedVisible {
             HvfNoticeStrip(identifier: "bridgevm.storage.trim-unsupported", title: "disk file size notice",
                            announcement: HvfDiskSyncNotice.trimText, dismiss: { notice.dismissTrimUnsupported() }) {
-                Text(HvfDiskSyncNotice.trimText)
+                HvfGuestText(HvfDiskSyncNotice.trimText)
             }
         }
     }

@@ -62,9 +62,13 @@ struct HvfEngineConfig: Equatable {
     var swtpmBin: String = VTPMStateSecurity.defaultSwtpmCommand()
     var vtpmKeyID: String? = nil
     var libraryContext: HvfLibraryLaunchContext? = nil
+    /// An experimental Linux VM (HvfLinuxGuest): no guest agent, on one virtio display.
+    var linuxGuest = false
+    /// The Linux installer ISO, read-only; the firmware starts the disk first.
+    var installerISO: String? = nil
 
     /// Retina resolution needs the 2D virtio display: the signed display driver with 3D off.
-    var offersRetinaResolution: Bool { virtioGpu2d && !virtioGpu3d }
+    var offersRetinaResolution: Bool { virtioGpu2d && !virtioGpu3d && !linuxGuest }
     var requestsRetinaResolution: Bool { retinaResolution == true && offersRetinaResolution }
     /// HvfDisplayResizeRequest's `retina`: nil for a VM that never set it, otherwise whether it draws at Retina.
     var retinaResizeSetting: Bool? { retinaResolution == nil ? nil : requestsRetinaResolution }
@@ -90,15 +94,18 @@ struct HvfEngineConfig: Equatable {
             "--launch-spec", manifestPath,
             "--helper", probePath,
             "--helper-firmware", firmwareCodePath,
-            "--helper-agent-control", ctlFilePath,
             "--helper-evidence-dir", evidenceDir
         ]
+        args.append(contentsOf: linuxGuest ? ["--helper-linux-guest"] : ["--helper-agent-control", ctlFilePath])
+        if linuxGuest, let installerISO { args.append(contentsOf: ["--helper-installer-iso", installerISO]) }
         if let tools = HvfGuestTools.attachment(self) {
             args.append(contentsOf: ["--helper-guest-tools", tools])
         }
         for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
         if let libraryContext {
-            args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
+            if !linuxGuest {
+                args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
+            }
             if rollback {
                 args.append(contentsOf: ["--helper-rollback-dir", HvfRollback.directory(bundlePath: libraryContext.config.bundlePath).path])
             }
@@ -126,7 +133,7 @@ struct HvfEngineConfig: Equatable {
         }
         if audioEnabled { args.append("--helper-hda") }
         if audioEnabled && microphoneEnabled && microphone.status == .authorized { args.append("--helper-hda-microphone") }
-        if let libraryContext, let agentAssetsDir {
+        if !linuxGuest, let libraryContext, let agentAssetsDir {
             args.append(contentsOf: HvfAgentUpdate.runnerArguments(bundlePath: libraryContext.config.bundlePath, assetsDir: agentAssetsDir))
         }
         if clipboardSync { args.append("--agent-clipboard-sync") }

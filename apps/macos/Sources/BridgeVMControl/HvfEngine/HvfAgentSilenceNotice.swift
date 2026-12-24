@@ -175,6 +175,7 @@ struct HvfNoticeStrip<Content: View>: View {
     let dismiss: () -> Void
     @ViewBuilder var content: () -> Content
     @Environment(\.hvfAnnouncesNotices) private var announces
+    @Environment(\.hvfLinuxGuest) private var linux
 
     static func dismissLabel(_ title: String) -> String { "Dismiss the \(title)" }
 
@@ -196,7 +197,7 @@ struct HvfNoticeStrip<Content: View>: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(title)
             .accessibilityIdentifier(identifier)
-            .onAppear { if announces { HvfNoticeAnnouncement.post(announcement) } }
+            .onAppear { if announces { HvfNoticeAnnouncement.post(HvfLinuxGuest.text(announcement, linux: linux)) } }
     }
 }
 

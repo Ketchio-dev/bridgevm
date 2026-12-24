@@ -20,7 +20,7 @@ enum HvfDockMenu {
     /// are the Windows Apps submenu's (HvfGuestStartAppsController.menuApps, statusText).
     static func entries(state: HvfVirtualMachineMenuState, apps: [HvfGuestStartApp], appsStatus: String) -> [Entry] {
         var entries: [Entry] = []
-        if state.sendsKeys { entries.append(Entry(title: startMenuTitle, action: .startMenu)) }
+        if state.sendsKeys && !state.linux { entries.append(Entry(title: startMenuTitle, action: .startMenu)) }
         if state.windowsAppsUnavailable == nil {
             if apps.isEmpty { entries.append(Entry(title: appsStatus, action: nil)) }
             entries += apps.map { Entry(title: $0.name, action: .startApp($0)) }
@@ -32,6 +32,19 @@ enum HvfDockMenu {
             entries.append(Entry(title: HvfAppWindows.taskbarMenuTitle(shown: state.taskbarShown), action: .taskbar))
         }
         return entries
+    }
+
+    /// NSApp's but in tests.
+    static var appIsActive: @MainActor () -> Bool = { NSApp.isActive }
+    static var activateApp: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
+
+    /// macOS leaves the app in the background for a choice in its Dock menu: Start and a started app opened behind the
+    /// Mac app in front. BridgeVM comes forward first, and the choice waits a moment for it: the app window that
+    /// becomes key then takes Windows' focus, which would close a Start opened before.
+    static func whenActive(_ run: @escaping @MainActor () -> Void) {
+        guard !appIsActive() else { return run() }
+        activateApp()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { MainActor.assumeIsolated(run) }
     }
 
     static func perform(_ action: Action, display: HvfDisplayWindowState) {
@@ -62,7 +75,9 @@ enum HvfDockMenu {
             for line in lines {
                 let item = NSMenuItem(title: line.title, action: nil, keyEquivalent: "")
                 if let action = line.action {
-                    let run = HvfMenuAction { [weak display] in if let display { perform(action, display: display) } }
+                    let run = HvfMenuAction { [weak display] in
+                        whenActive { if let display { perform(action, display: display) } }
+                    }
                     item.target = run
                     item.action = #selector(HvfMenuAction.run)
                     item.representedObject = run // the item keeps its target

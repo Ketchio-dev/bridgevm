@@ -31,6 +31,7 @@ enum HvfDiskGrow {
 
     static let sparseHelp = "Additional space uses Mac storage as Windows writes to it. You can’t shrink the disk here. Restoring an older snapshot returns the disk to its size at that snapshot."
     static let pendingNote = "BridgeVM will extend the C: drive the next time Windows starts. If needed, open Disk Management in Windows and extend the C: volume."
+    static let linuxNote = "Extend the partition and its file system in Linux to use the added space."
     static let stopFirst = "Shut down Windows before resizing the disk."
 
     /// Whole GiB sizes at least 1 GiB above the current one (the extend acts only on more than
@@ -245,7 +246,7 @@ extension HvfEngineSession {
                 let grown = try await Task.detached {
                     try HvfDiskGrow.grow(plan, to: UInt64(gib) * HvfDiskGrow.bytesPerGiB)
                 }.value
-                diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + HvfDiskGrow.pendingNote
+                diskGrowNotice = "Expanded the disk to \(HvfDiskGrow.gibText(grown)). " + (isLinuxGuest ? HvfDiskGrow.linuxNote : HvfDiskGrow.pendingNote)
             } catch {
                 diskGrowNotice = error.localizedDescription
             }

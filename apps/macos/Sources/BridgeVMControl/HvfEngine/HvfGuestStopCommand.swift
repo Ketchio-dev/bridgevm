@@ -20,6 +20,12 @@ enum HvfGuestStopCommand: Equatable, Sendable {
 enum HvfGuestStopWait: Equatable, Sendable {
     case waitingForGuestAgent, windowsClosingApps, windowsStillRunning
 
+    func message(linux: Bool) -> String {
+        guard linux else { return message }
+        return self == .windowsStillRunning ? HvfLinuxGuest.text(message, linux: true)
+            : "BridgeVM pressed the power button in Linux. Answer any prompt in the VM window, or use Force Stop to stop the VM now."
+    }
+
     var message: String {
         switch self {
         case .waitingForGuestAgent:

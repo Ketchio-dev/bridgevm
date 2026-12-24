@@ -54,7 +54,7 @@ struct HvfAudioNoticeView: View {
 
     var body: some View {
         if let text = notice.text {
-            Label(text, systemImage: "speaker.slash").font(.caption).foregroundStyle(.secondary)
+            Label { HvfGuestText(text) } icon: { Image(systemName: "speaker.slash") }.font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("bridgevm.runtime.audio.notice")
         }
     }

@@ -3,7 +3,18 @@ import SwiftUI
 /// Keep an unsubmitted form in its owning window while SwiftUI rearranges the library.
 struct FirstRunFormDraft {
     var displayName = "Windows 11"
-    var diskPath = ""
+    /// The disk holds ARM64 Linux (experimental). A name the user typed stays.
+    var linux = false {
+        didSet {
+            let names = ["Windows 11", "Linux"]
+            if linux != oldValue, names.contains(displayName) { displayName = names[linux ? 1 : 0] }
+        }
+    }
+    var diskPath = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(diskPath) } }
+    private(set) var isInstallerISO = false
+    /// A Linux installer ISO gets a new, empty disk.
+    var installsLinux: Bool { linux && isInstallerISO }
+    var diskGiB = 64
     var varsPath = ""
     var vtpmPath = ""
     var vtpmPackagePath = ""

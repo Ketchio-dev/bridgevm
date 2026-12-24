@@ -601,7 +601,7 @@ extension LibraryModel {
             action: run { LibraryDashboardPrimaryAction.perform(config: config, model: $0, library: self) })]
         if let session, HvfVirtualMachineMenuState(session: session).stops {
             commands.append(.init(id: "stop.\(config.slug)", title: "Shut Down \(config.name)",
-                subtitle: "Ask Windows to shut down" + suffix, systemImage: "stop.fill",
+                subtitle: HvfLinuxGuest.text("Ask Windows to shut down", linux: config.isLinux) + suffix, systemImage: "stop.fill",
                 action: run { LibraryDashboardPrimaryAction.stop(config: config, model: $0, library: self) }))
         }
         return commands

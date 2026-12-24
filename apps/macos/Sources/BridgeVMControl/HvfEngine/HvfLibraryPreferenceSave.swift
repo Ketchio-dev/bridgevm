@@ -106,6 +106,7 @@ extension VMConfig {
         copy.createSharedFolderOnStart = other.createSharedFolderOnStart
         copy.portForwards = other.portForwards
         copy.dataDisks = other.dataDisks
+        copy.isoPath = other.isoPath
         return copy
     }
 }
@@ -128,6 +129,7 @@ extension HvfEngineConfig {
         if saved.commandKeyMode != previous.commandKeyMode { rebound.commandKeyMode = launch.commandKeyMode }
         if saved.portForwards != previous.portForwards { rebound.portForwards = launch.portForwards }
         if saved.dataDisks != previous.dataDisks { rebound.dataDisks = launch.dataDisks }
+        if saved.isoPath != previous.isoPath { rebound.installerISO = launch.installerISO }
         if saved.virtioDisplayDriverInstalled != previous.virtioDisplayDriverInstalled
             || saved.experimental3DAllowed != previous.experimental3DAllowed {
             rebound.virtioGpu3d = launch.virtioGpu3d
@@ -145,10 +147,20 @@ extension HvfEngineConfig {
 extension View {
     /// Why a setting was not saved, or what the save could not confirm.
     func settingAlert(_ title: String, _ message: Binding<String?>) -> some View {
-        alert(title, isPresented: Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })) {
-            Button("OK") { message.wrappedValue = nil }
+        modifier(HvfSettingAlert(title: title, message: message))
+    }
+}
+
+private struct HvfSettingAlert: ViewModifier {
+    let title: String
+    @Binding var message: String?
+    @Environment(\.hvfLinuxGuest) private var linux
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK") { message = nil }
         } message: {
-            Text(message.wrappedValue ?? "")
+            Text(HvfLinuxGuest.text(message ?? "", linux: linux))
         }
     }
 }

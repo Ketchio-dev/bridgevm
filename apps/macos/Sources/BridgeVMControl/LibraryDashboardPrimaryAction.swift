@@ -53,7 +53,7 @@ extension LibraryDashboardPrimaryAction {
         if !observedRunning {
             switch requestStart(session) {
             case .accepted: report("Starting VM…"); present(session)
-            case let .refused(reason): report(reason)
+            case let .refused(reason): report(session.guestText(reason))
             }
             return
         }

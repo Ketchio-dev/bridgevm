@@ -52,9 +52,7 @@ impl HdaController {
             pcm_sink_overridden: _,
             interrupt_asserted,
             interrupt_pending,
-            // Only decides whether the diagnostics count the message.
-            interrupt_pending_beyond_capture: _,
-            diagnostics: _,
+            polls: _,
             stream_activity: _,
         } = self;
         let mut out = StateWriter::new();
@@ -148,7 +146,6 @@ impl HdaController {
         self.codec = CodecState::read_from(&mut input);
         self.interrupt_asserted = input.read_u32();
         self.interrupt_pending = input.read_bool();
-        self.interrupt_pending_beyond_capture = false;
         input.finish();
 
         if self.capture.ctl & SDCTL_RUN != 0 {

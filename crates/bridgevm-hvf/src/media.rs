@@ -272,6 +272,7 @@ impl VirtBootMediaConfig {
         cfg.platform_devices.virtio_boot_media_present = virtio_iso_present
             && cfg.installer_iso_path.is_some()
             && cfg.installer_iso_transport == InstallerIsoTransport::Pci;
+        cfg.platform_devices.disk_boots_first = env_flag("BRIDGEVM_DISK_BOOTS_FIRST");
         cfg.platform_devices.virtio_net_present = env_flag("BRIDGEVM_VIRTIO_NET");
         cfg.platform_devices.virtio_gpu_present = env_flag("BRIDGEVM_VIRTIO_GPU");
         // Beside the 3D device it would get the 3D driver too, without a renderer.

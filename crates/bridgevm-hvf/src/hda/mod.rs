@@ -7,7 +7,6 @@ mod layout;
 mod pcm;
 mod playback_dma;
 mod playback_entry;
-mod repeat_detector;
 mod snapshot;
 mod stream_activity;
 mod stream_control;
@@ -19,7 +18,6 @@ use crate::fwcfg::GuestMemoryMut;
 
 pub(crate) use codec_and_stream_format::*;
 pub use controller::*;
-pub use diagnostics::HdaHostRecords;
 pub use pcm::{FilePcmSink, HdaPcmSink, HdaPcmSource};
 pub use stream_activity::HdaStreamActivity;
 pub use wav_pcm_source::WavPcmSource;

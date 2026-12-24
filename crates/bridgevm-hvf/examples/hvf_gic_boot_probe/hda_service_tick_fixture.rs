@@ -184,18 +184,14 @@ impl Guest {
         self.next_refill ^= 1;
     }
 
-    /// The `hda poll:` and `hda repeat:` fields.
+    /// The `hda poll:` fields.
     pub(super) fn records(&self) -> BTreeMap<String, u64> {
-        let records = self.platform.lock().unwrap().hda_diagnostic_records();
-        let fields = records
-            .iter()
-            .filter(|record| record.starts_with("hda poll:") || record.starts_with("hda repeat:"))
-            .flat_map(|record| record.split(' ').skip(2));
+        let record = self.platform.lock().unwrap().hda_poll_record().unwrap();
         let field = |pair: &str| {
             let (name, value) = pair.split_once('=').unwrap();
             (name.to_string(), value.parse().unwrap())
         };
-        fields.map(field).collect()
+        record.split(' ').skip(2).map(field).collect()
     }
 }
 

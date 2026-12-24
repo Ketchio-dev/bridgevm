@@ -120,7 +120,7 @@ block on current macOS, so the Settings route is the real one.
    The view shows the elapsed time and the steps **Check files**, **Prepare
    media**, **Install Windows** and **Save VM**.
 4. Leave the Mac awake until installation finishes. **Keep Mac awake while
-   Windows is running or installing** (on by default, in any VM’s **Settings**
+   a VM is running or installing** (on by default, in any VM’s **Settings**
    under **All VMs**) prevents idle sleep during installation.
 5. When installation finishes, choose **Start**. Finish Windows
    setup and sign in in the VM window. BridgeVM then connects to Windows.
@@ -209,6 +209,32 @@ Encrypted disks and disks that keep data outside their own folder are refused.
 
 BridgeVM has been checked against disks made by Parallels Desktop, but no Windows
 installation from Parallels has been started in BridgeVM yet.
+
+### Install or import Linux (experimental)
+
+Choose **Import an existing disk**, then **Linux (experimental)**, and one of:
+
+- An installer ISO for ARM64 (aarch64) Linux. BridgeVM creates an empty disk of
+  the size you choose and starts the installer. The VM starts from its disk as
+  soon as Linux is installed there, even with the ISO still attached. To detach
+  the ISO, shut down the VM and choose **Remove** beside **Installer ISO** in
+  its **Settings**. BridgeVM reads the ISO where you keep it, so leave it there
+  until Linux is installed.
+- A RAW or QCOW2 disk with ARM64 Linux that starts with UEFI. BridgeVM copies it.
+  You need an account on that disk already: a cloud image without a configured
+  login has none.
+
+The VM has a display, keyboard, mouse, sound output, NAT networking with port
+forwards, pause, and snapshots while it is shut down. Linux needs its virtio GPU,
+virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
+images leave the sound driver out. **Shut Down** presses the virtual power button,
+so a desktop may ask first. **Restart** in BridgeVM resets the VM: restart from
+inside Linux to keep your work.
+
+Linux has no Guest Tools, so there is no clipboard sharing, shared folder, file
+drop, disc image, microphone, suspend, snapshot of a running VM or 3D graphics,
+and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in
+Linux.
 
 ### Disc images
 

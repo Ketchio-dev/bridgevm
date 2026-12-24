@@ -5,11 +5,12 @@ struct FirstRunImportStatusView: View {
     /// What Import still needs (hint(displayName:diskPath:)); nil when it can run.
     let hint: String?
     let recoveryIssue: FirstRunImport.ValidationError?
+    var installs = false
     let importAction: () -> Void
 
     /// Import was greyed out with no reason. The name field shows its own error, so the disk comes first.
-    static func hint(displayName: String, diskPath: String) -> String? {
-        if diskPath.isEmpty { return "Choose the Windows disk to continue." }
+    static func hint(displayName: String, diskPath: String, linux: Bool = false) -> String? {
+        if diskPath.isEmpty { return linux ? "Choose a Linux installer ISO or disk to continue." : "Choose the Windows disk to continue." }
         return FirstRunImportNameField.hasName(displayName) ? nil : FirstRunImport.ValidationError.emptyName.description
     }
 
@@ -83,7 +84,7 @@ struct FirstRunImportStatusView: View {
                     if let hint {
                         Text(hint).font(.caption).accessibilityIdentifier("bridgevm.first-run.import.hint")
                     }
-                    Button("Import", action: importAction)
+                    Button(installs ? "Create" : "Import", action: importAction)
                         .keyboardShortcut(.defaultAction).accessibilityIdentifier("bridgevm.first-run.import.commit")
                         .disabled(hint != nil || recoveryIssue != nil)
                 } else if library.firstRunImport.stage?.canCancel == true {

@@ -105,6 +105,11 @@ struct HvfAppWindow: Equatable {
     /// A restored window Windows lets the user resize (`resize=1`): Window › Move & Resize, Fill and other Mac tiling
     /// resize its Mac window too, and the new size goes to Windows (WINBOUNDS). Others only move on the Mac.
     var resizable: Bool
+    /// Start, Search, Quick Settings or the notification center, open: Windows closes it once another window has the
+    /// keys. By its process: another popup that has them (a system dialog) must stay.
+    var openFlyout = false
+    private static let flyoutHosts: Set<String> = ["startmenuexperiencehost.exe", "searchhost.exe",
+                                                   "shellexperiencehost.exe", "shellhost.exe"]
 
     init(id: String, guestFrame: CGRect, title: String, minimized: Bool = false, foreground: Bool = false,
          owner: String? = nil, popup: Bool = false, outerFrame: CGRect? = nil, taskbar: Bool = false,
@@ -127,6 +132,7 @@ struct HvfAppWindow: Equatable {
                   title: record.title, minimized: record.isMinimized || (record.x <= -32000 && record.y <= -32000),
                   foreground: record.isForeground, owner: record.owner, popup: record.isPopup, outerFrame: record.outer,
                   taskbar: record.isTaskbar, resizable: record.isResizable)
+        openFlyout = popup && owner == nil && foreground && Self.flyoutHosts.contains(record.exe?.lowercased() ?? "")
     }
 }
 

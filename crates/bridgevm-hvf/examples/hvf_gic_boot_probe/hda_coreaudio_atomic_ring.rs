@@ -1,15 +1,13 @@
-//! Fixed-capacity PCM transport: one serialized producer and a non-waiting consumer.
-//! Atomic frame slots avoid both unsafe shared storage and producer/callback locks.
+//! Fixed-capacity stereo frames from one producer to one consumer, neither of
+//! which waits, locks or allocates.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-const FRAME_BYTES: usize = 4;
+use super::hda_audio_queue::FRAME_BYTES;
 
 pub(super) struct AtomicPcmRing {
     slots: Box<[AtomicU32]>,
-    // Like the PCM slots, published by head and reusable only after tail.
-    padding: Box<[AtomicU8]>,
-    logical_frames: usize,
+    capacity_frames: usize,
     mask: usize,
     head: AtomicUsize,
     tail: AtomicUsize,
@@ -18,28 +16,48 @@ pub(super) struct AtomicPcmRing {
 
 impl AtomicPcmRing {
     pub(super) fn new(capacity_bytes: usize) -> Self {
-        let logical_frames = capacity_bytes / FRAME_BYTES;
-        // The logical capacity is unchanged by physical allocation rounding.
+        let capacity_frames = capacity_bytes / FRAME_BYTES;
         // A power-of-two mask divides the usize counter period, including wrap.
-        let physical_frames = logical_frames.max(1).next_power_of_two();
+        let slots = capacity_frames.max(1).next_power_of_two();
         Self {
-            slots: (0..physical_frames).map(|_| AtomicU32::new(0)).collect(),
-            padding: (0..physical_frames).map(|_| AtomicU8::new(0)).collect(),
-            logical_frames,
-            mask: physical_frames - 1,
+            slots: (0..slots).map(|_| AtomicU32::new(0)).collect(),
+            capacity_frames,
+            mask: slots - 1,
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             consuming: AtomicBool::new(false),
         }
     }
 
-    /// Only the owning sink's serialized producer may publish to this ring.
-    pub(super) fn producer(&self) -> Producer<'_> {
-        Producer { ring: self }
+    /// Append `first` then `second`, whole frames together, all or nothing.
+    /// Only the one producer calls this.
+    pub(super) fn publish(&self, first: &[u8], second: &[u8]) -> bool {
+        let frames = (first.len() + second.len()) / FRAME_BYTES;
+        debug_assert_eq!((first.len() + second.len()) % FRAME_BYTES, 0);
+        let head = self.head.load(Ordering::Relaxed);
+        let used = head.wrapping_sub(self.tail.load(Ordering::Acquire));
+        if frames > self.capacity_frames.saturating_sub(used) {
+            return false;
+        }
+        let mut bytes = first.iter().chain(second).copied();
+        for frame in 0..frames {
+            let word = u32::from_le_bytes(std::array::from_fn(|_| bytes.next().unwrap_or(0)));
+            self.slots[head.wrapping_add(frame) & self.mask].store(word, Ordering::Relaxed);
+        }
+        // Publishes every frame of the batch together, after all slot stores.
+        self.head
+            .store(head.wrapping_add(frames), Ordering::Release);
+        true
     }
 
-    /// One callback owns the read cursor at a time, without waiting on either
-    /// another callback or the producer. Its published-head snapshot never grows.
+    /// The bytes buffered, as the producer sees them.
+    pub(super) fn len(&self) -> usize {
+        let head = self.head.load(Ordering::Relaxed);
+        head.wrapping_sub(self.tail.load(Ordering::Acquire)) * FRAME_BYTES
+    }
+
+    /// The one read cursor over what is published now, or `None` while another
+    /// holder has it.
     pub(super) fn try_consumer(&self) -> Option<Consumer<'_>> {
         self.consuming
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -51,104 +69,6 @@ impl AtomicPcmRing {
             cursor,
             published,
         })
-    }
-
-    /// A bounded observation for contracts; actual playback uses a captured head.
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        let tail = self.tail.load(Ordering::Acquire);
-        let head = self.head.load(Ordering::Acquire);
-        head.wrapping_sub(tail).min(self.logical_frames) * FRAME_BYTES
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-pub(super) struct Producer<'a> {
-    ring: &'a AtomicPcmRing,
-}
-
-impl Producer<'_> {
-    /// Reserve the whole batch and copy it into free slots without exposing it.
-    /// The returned borrow prevents this producer from publishing another batch.
-    fn prepare_parts(
-        &mut self,
-        first: &[u8],
-        second: &[u8],
-        capacity: usize,
-    ) -> Option<PendingPublication<'_>> {
-        let bytes = first.len().checked_add(second.len())?;
-        if bytes % FRAME_BYTES != 0 {
-            return None;
-        }
-        let frames = bytes / FRAME_BYTES;
-        let head = self.ring.head.load(Ordering::Relaxed);
-        let used = head.wrapping_sub(self.ring.tail.load(Ordering::Acquire));
-        let limit = self.ring.logical_frames.min(capacity / FRAME_BYTES);
-        if frames > limit.saturating_sub(used) {
-            return None;
-        }
-        let byte = |offset: usize| {
-            if offset < first.len() {
-                first[offset]
-            } else {
-                second[offset - first.len()]
-            }
-        };
-        for frame in 0..frames {
-            let offset = frame * FRAME_BYTES;
-            let word = u32::from_le_bytes(std::array::from_fn(|i| byte(offset + i)));
-            let slot = head.wrapping_add(frame) & self.ring.mask;
-            self.ring.slots[slot].store(word, Ordering::Relaxed);
-            self.ring.padding[slot].store(0, Ordering::Relaxed);
-        }
-        Some(PendingPublication {
-            ring: self.ring,
-            end: head.wrapping_add(frames),
-        })
-    }
-
-    pub(super) fn len(&self) -> usize {
-        let head = self.ring.head.load(Ordering::Relaxed);
-        head.wrapping_sub(self.ring.tail.load(Ordering::Acquire)) * FRAME_BYTES
-    }
-
-    pub(super) fn publish_parts(&mut self, first: &[u8], second: &[u8], capacity: usize) -> bool {
-        let Some(publication) = self.prepare_parts(first, second, capacity) else {
-            return false;
-        };
-        publication.commit();
-        true
-    }
-
-    pub(super) fn publish_tail(
-        &mut self,
-        padded: &[u8; FRAME_BYTES],
-        source: usize,
-        capacity: usize,
-    ) -> bool {
-        let Some(publication) = self.prepare_parts(padded, &[], capacity) else {
-            return false;
-        };
-        let slot = publication.end.wrapping_sub(1) & publication.ring.mask;
-        publication.ring.padding[slot].store((FRAME_BYTES - source) as u8, Ordering::Relaxed);
-        publication.commit();
-        true
-    }
-}
-
-struct PendingPublication<'a> {
-    ring: &'a AtomicPcmRing,
-    end: usize,
-}
-
-impl PendingPublication<'_> {
-    fn commit(self) {
-        // Publish every frame in the batch together, after all slot stores.
-        self.ring.head.store(self.end, Ordering::Release);
     }
 }
 
@@ -167,45 +87,30 @@ impl Consumer<'_> {
         self.len() == 0
     }
 
-    /// Account for reset fragments before releasing these slots for reuse.
-    /// Only a high-water trim needs to inspect the padding, not ordinary playback.
-    pub(super) fn trim(&mut self, bytes: usize) -> (usize, usize) {
-        debug_assert!(bytes <= self.len() && bytes % FRAME_BYTES == 0);
-        let mut complete = bytes / FRAME_BYTES;
-        let mut source = bytes;
-        for offset in 0..bytes / FRAME_BYTES {
-            let slot = self.cursor.wrapping_add(offset) & self.ring.mask;
-            let padding = self.ring.padding[slot].load(Ordering::Relaxed);
-            if padding != 0 {
-                complete -= 1;
-                source -= padding as usize;
-            }
-        }
-        self.discard(bytes);
-        (complete, source)
-    }
-
     /// Drops the oldest `bytes` (whole frames, at most what is buffered).
     pub(super) fn discard(&mut self, bytes: usize) {
-        let frames = (self.len() / FRAME_BYTES).min(bytes / FRAME_BYTES);
-        self.cursor = self.cursor.wrapping_add(frames);
-        self.ring.tail.store(self.cursor, Ordering::Release);
+        self.advance(bytes.min(self.len()) / FRAME_BYTES);
     }
 
+    /// Copies the oldest frames out; the bytes copied.
     pub(super) fn drain_into(&mut self, destination: &mut [u8]) -> usize {
-        let frames = (self.len() / FRAME_BYTES).min(destination.len() / FRAME_BYTES);
-        for (i, chunk) in destination[..frames * FRAME_BYTES]
+        let frames = self.len().min(destination.len()) / FRAME_BYTES;
+        for (i, chunk) in destination
             .chunks_exact_mut(FRAME_BYTES)
+            .take(frames)
             .enumerate()
         {
-            let word = self.ring.slots[self.cursor.wrapping_add(i) & self.ring.mask]
-                .load(Ordering::Relaxed);
-            chunk.copy_from_slice(&word.to_le_bytes());
+            let slot = &self.ring.slots[self.cursor.wrapping_add(i) & self.ring.mask];
+            chunk.copy_from_slice(&slot.load(Ordering::Relaxed).to_le_bytes());
         }
-        self.cursor = self.cursor.wrapping_add(frames);
-        // Reuse becomes legal only after the destination has received all bytes.
-        self.ring.tail.store(self.cursor, Ordering::Release);
+        self.advance(frames);
         frames * FRAME_BYTES
+    }
+
+    /// Hands the slots back to the producer, after they were read.
+    fn advance(&mut self, frames: usize) {
+        self.cursor = self.cursor.wrapping_add(frames);
+        self.ring.tail.store(self.cursor, Ordering::Release);
     }
 }
 
@@ -216,5 +121,38 @@ impl Drop for Consumer<'_> {
 }
 
 #[cfg(test)]
-#[path = "hda_coreaudio_atomic_ring_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_is_published_whole_or_not_at_all() {
+        let ring = AtomicPcmRing::new(12); // Three frames in four slots.
+        assert!(ring.publish(&[1, 2, 3], &[4, 5, 6, 7, 8]));
+        assert!(!ring.publish(&[9; 8], &[]), "only one frame fits");
+        let mut consumer = ring.try_consumer().unwrap();
+        assert!(ring.try_consumer().is_none(), "one consumer at a time");
+        let mut out = [0xee; 6];
+        assert_eq!(consumer.drain_into(&mut out), 4);
+        assert_eq!(out, [1, 2, 3, 4, 0xee, 0xee]);
+        // The consumer keeps to what was published when it began.
+        assert!(ring.publish(&[9, 10, 11, 12], &[]));
+        assert_eq!(consumer.len(), 4);
+        drop(consumer);
+        assert_eq!(ring.try_consumer().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn frames_stay_in_order_as_the_counters_wrap() {
+        let ring = AtomicPcmRing::new(12);
+        ring.head.store(usize::MAX - 1, Ordering::Relaxed);
+        ring.tail.store(usize::MAX - 1, Ordering::Relaxed);
+        for first in (0..60).step_by(12) {
+            let batch: Vec<u8> = (first..first + 12).collect();
+            assert!(ring.publish(&batch, &[]));
+            assert!(!ring.publish(&[0; 4], &[]));
+            let mut out = [0; 12];
+            assert_eq!(ring.try_consumer().unwrap().drain_into(&mut out), 12);
+            assert_eq!(out[..], batch);
+        }
+    }
+}
