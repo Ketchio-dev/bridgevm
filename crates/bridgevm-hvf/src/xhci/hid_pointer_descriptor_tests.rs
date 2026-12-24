@@ -1,7 +1,6 @@
 use super::usb::{
     data_in_for_setup_packet, is_clear_endpoint_halt_request, is_hid_set_idle_request,
-    is_hid_set_protocol_request, is_hid_set_report_request, ControlInData, SetupPacket,
-    CONFIGURATION_DESCRIPTOR,
+    is_hid_set_protocol_request, is_hid_set_report_request, SetupPacket, CONFIGURATION_DESCRIPTOR,
 };
 
 const HID_REPORT_DESCRIPTOR_REQUEST: u16 = 0x2200;
@@ -35,7 +34,7 @@ fn interface_one_gets_pointer_hid_report_descriptor() {
     };
 
     // When: EP0 maps the setup packet to data.
-    let Some(ControlInData::Static(descriptor)) = data_in_for_setup_packet(packet, 1) else {
+    let Some(descriptor) = data_in_for_setup_packet(packet, &1) else {
         panic!("interface 1 HID report descriptor was not returned");
     };
 

@@ -174,8 +174,6 @@ fn controller_second_setup_input_rearms_from_live_dequeue_when_ring_base_is_stal
     controller.slot1_dci3_last_dequeue = live_dequeue;
     controller.slot1_dci3_last_dcs = true;
     controller.slot1_dci3_last_ring_base = DCI3_RING;
-    controller.slot1_dci3_last_ring_dcs = true;
-    controller.slot1_dci3_last_reusable = true;
 
     // When: delayed setup-input queues a second sequence after the ring base is stale.
     assert_eq!(

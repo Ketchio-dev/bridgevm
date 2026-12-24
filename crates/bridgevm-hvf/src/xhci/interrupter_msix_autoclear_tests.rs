@@ -28,13 +28,13 @@ fn one_event_raises_exactly_one_message_and_auto_clears_ip() {
     assert_eq!(xhci.mmio_read(IMAN_INTERRUPTER0, 4), 0x3);
 
     // When: the interrupter is flushed once.
-    let first = xhci.raise_pending_interrupter_msix(true, false);
+    let first = xhci.sent_messages();
 
     // Then: exactly one message is delivered and IMAN.IP is auto-cleared, so a
     // second flush without a new event delivers nothing.
     assert_eq!(first, vec![expected_message()]);
     assert_eq!(xhci.mmio_read(IMAN_INTERRUPTER0, 4), 0x2);
-    assert_eq!(xhci.raise_pending_interrupter_msix(true, false), Vec::new());
+    assert_eq!(xhci.sent_messages(), Vec::new());
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn masked_vector_keeps_ip_pending_until_drained_after_unmask() {
     assert!(xhci.post_event(&mut mem, 0x2222, 0, TRANSFER_EVENT_CONTROL));
 
     // When: the interrupter is flushed while masked.
-    let masked = xhci.raise_pending_interrupter_msix(true, false);
+    let masked = xhci.sent_messages();
 
     // Then: no message is sent, the PBA records it, and IMAN.IP stays set.
     assert_eq!(masked, Vec::new());
@@ -60,12 +60,12 @@ fn masked_vector_keeps_ip_pending_until_drained_after_unmask() {
 
     // When: software unmasks the vector and the pending message is drained.
     unmask_vector0(&mut xhci);
-    let drained = xhci.drain_pending_msix(true, false);
+    let drained = xhci.sent_messages();
 
     // Then: the deferred message is delivered and IMAN.IP is finally cleared.
     assert_eq!(drained, vec![expected_message()]);
     assert_eq!(xhci.mmio_read(IMAN_INTERRUPTER0, 4), 0x2);
-    assert_eq!(xhci.drain_pending_msix(true, false), Vec::new());
+    assert_eq!(xhci.sent_messages(), Vec::new());
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn guest_iman_write_one_to_clear_stops_further_messages_without_new_event() {
     assert_eq!(xhci.mmio_read(IMAN_INTERRUPTER0, 4), 0x2);
 
     // Then: no message is raised until a new event posts.
-    assert_eq!(xhci.raise_pending_interrupter_msix(true, false), Vec::new());
+    assert_eq!(xhci.sent_messages(), Vec::new());
 }
 
 #[test]
@@ -97,16 +97,13 @@ fn pending_event_becomes_deliverable_when_iman_is_enabled_later() {
     xhci.mmio_write(IMAN_INTERRUPTER0, 4, 0);
     assert!(xhci.post_event(&mut mem, 0x4444, 0, TRANSFER_EVENT_CONTROL));
     assert_eq!(xhci.mmio_read(IMAN_INTERRUPTER0, 4), 0x1);
-    assert_eq!(xhci.raise_pending_interrupter_msix(true, false), Vec::new());
+    assert_eq!(xhci.sent_messages(), Vec::new());
 
     // When: the guest enables that interrupter without clearing the pending bit.
     xhci.mmio_write(IMAN_INTERRUPTER0, 4, 0x2);
 
     // Then: the cached pending+enabled bit is refreshed and the message is sent.
-    assert_eq!(
-        xhci.raise_pending_interrupter_msix(true, false),
-        vec![expected_message()]
-    );
+    assert_eq!(xhci.sent_messages(), vec![expected_message()]);
     assert_eq!(xhci.mmio_read(IMAN_INTERRUPTER0, 4), 0x2);
 }
 
@@ -121,12 +118,12 @@ fn two_events_each_raise_exactly_one_message() {
 
     // When: two events are posted back-to-back, each followed by a flush.
     assert!(xhci.post_event(&mut mem, 0x4444, 0, TRANSFER_EVENT_CONTROL));
-    let first = xhci.raise_pending_interrupter_msix(true, false);
+    let first = xhci.sent_messages();
     assert!(xhci.post_event(&mut mem, 0x5555, 0, TRANSFER_EVENT_CONTROL));
-    let second = xhci.raise_pending_interrupter_msix(true, false);
+    let second = xhci.sent_messages();
 
     // Then: exactly one message per event and no re-raise storm.
     assert_eq!(first, vec![expected_message()]);
     assert_eq!(second, vec![expected_message()]);
-    assert_eq!(xhci.raise_pending_interrupter_msix(true, false), Vec::new());
+    assert_eq!(xhci.sent_messages(), Vec::new());
 }

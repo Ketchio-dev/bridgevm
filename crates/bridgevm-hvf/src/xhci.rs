@@ -3,37 +3,23 @@ use crate::msix::MsixTable;
 use crate::pcie::{XHCI_MSIX_PBA_OFFSET, XHCI_MSIX_TABLE_OFFSET};
 
 mod commands;
-mod dci3_endpoint_state;
+mod control;
 mod dci3_rearm;
-mod dci5_endpoint_state;
 mod device_context;
-mod device_context_mem;
 mod event;
 mod hid_endpoint;
 mod hid_semantics;
 mod interrupt_in;
 mod interrupt_pointer;
-mod interrupt_trb;
 mod interrupts;
 mod lifecycle;
-mod mmio;
 mod pointer_input_report;
 mod ports;
 mod registers;
-mod reset;
-mod reset_input;
 mod setup_input_report;
 mod snapshot;
-pub(crate) mod trace;
-mod trace_dci3_drain;
-mod trace_dci3_input_capture;
-mod trace_dci5_drain;
-mod trace_dci5_emission;
-mod trace_dci5_emission_format;
-mod trace_dci5_input_capture;
-mod trace_host_controller_reset;
-mod trace_mmio;
-mod transfers;
+mod trace;
+mod trb;
 mod usb;
 mod usb_descriptors;
 
@@ -41,7 +27,6 @@ pub use hid_semantics::{
     XhciHidSemanticStats, XHCI_HID_BOOT_KEYBOARD_REPORT_BYTES, XHCI_HID_PROTOCOL_BOOT,
     XHCI_HID_PROTOCOL_REPORT,
 };
-use mmio::{checked_region_offset, mask_to_size, merge_dword};
 pub use pointer_input_report::{
     PointerInputAction, PointerPosition, XhciPointerInputQueueError, XhciPointerInputReportStats,
     XHCI_HID_ABSOLUTE_POINTER_REPORT_BYTES,
@@ -104,12 +89,9 @@ pub struct XhciController {
     slot1_dci3_last_dequeue: u64,
     slot1_dci3_last_dcs: bool,
     slot1_dci3_last_ring_base: u64,
-    slot1_dci3_last_ring_dcs: bool,
-    slot1_dci3_last_reusable: bool,
     slot1_dci5_dequeue: u64,
     slot1_dci5_ring_base: u64,
     slot1_dci5_dcs: bool,
-    slot1_dci5_last_drain_blocked: Option<trace::Dci5DrainBlockedTrace<'static>>,
     boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue,
     /// Set by the platform during a guest access while report pacing is on:
     /// DCI3 then NAKs, and the platform's own drain sends the next report.
@@ -124,66 +106,45 @@ pub struct XhciController {
 
 impl XhciController {
     pub fn mmio_read(&self, offset: u64, size: u8) -> u64 {
-        if let Some(table_offset) = checked_region_offset(
-            offset,
-            u64::from(XHCI_MSIX_TABLE_OFFSET),
-            self.msix.table_byte_len(),
-        ) {
-            return self.msix.table_read(table_offset, size);
+        let msix = self
+            .msix
+            .bar_read(XHCI_MSIX_TABLE_OFFSET, XHCI_MSIX_PBA_OFFSET, offset, size);
+        if let Some(value) = msix {
+            return value;
         }
-        if let Some(pba_offset) = checked_region_offset(
-            offset,
-            u64::from(XHCI_MSIX_PBA_OFFSET),
-            self.msix.pba_byte_len(),
-        ) {
-            return self.msix.pba_read(pba_offset, size);
-        }
-
         let mut value = 0u64;
-        for byte in 0..usize::from(size.min(8)) {
-            value |= u64::from(self.register_byte(offset + byte as u64)) << (byte * 8);
+        for byte in 0..u64::from(size.min(8)) {
+            value |= u64::from(self.register_byte(offset + byte)) << (byte * 8);
         }
-        let value = mask_to_size(value, size);
-        trace_mmio::mmio_read(offset, size, value);
         value
     }
 
     pub fn mmio_write(&mut self, offset: u64, size: u8, value: u64) -> bool {
-        trace_mmio::mmio_write(offset, size, value);
-        if let Some(table_offset) = checked_region_offset(
+        if self.msix.bar_write(
+            XHCI_MSIX_TABLE_OFFSET,
+            XHCI_MSIX_PBA_OFFSET,
             offset,
-            u64::from(XHCI_MSIX_TABLE_OFFSET),
-            self.msix.table_byte_len(),
+            size,
+            value,
         ) {
-            self.msix.table_write(table_offset, size, value);
             return false;
         }
-        if let Some(pba_offset) = checked_region_offset(
-            offset,
-            u64::from(XHCI_MSIX_PBA_OFFSET),
-            self.msix.pba_byte_len(),
-        ) {
-            self.msix.pba_write(pba_offset, size, value);
-            return false;
-        }
-
-        let mut consumed = 0u8;
+        let bytes = &value.to_le_bytes()[..usize::from(size.min(8))];
+        let end = offset + bytes.len() as u64;
         let mut port_status_change_generated = false;
-        while consumed < size.min(8) {
-            let current = offset + u64::from(consumed);
-            let aligned = current & !0x3;
-            let chunk = (4 - (current & 0x3) as u8).min(size.min(8) - consumed);
+        for dword in (offset & !3..end).step_by(4) {
             // USBSTS is write-1-to-clear: bytes the guest did not write count as
             // zeros, or the EINT it reads there would acknowledge itself.
-            let old = if aligned == USB_STS_OFFSET {
+            let old = if dword == USB_STS_OFFSET {
                 0
             } else {
-                self.read_dword(aligned)
+                self.read_dword(dword)
             };
-            let part = value >> (u32::from(consumed) * 8);
-            port_status_change_generated |=
-                self.write_dword(aligned, merge_dword(old, current, chunk, part));
-            consumed += chunk;
+            let mut merged = old.to_le_bytes();
+            for at in dword.max(offset)..(dword + 4).min(end) {
+                merged[(at - dword) as usize] = bytes[(at - offset) as usize];
+            }
+            port_status_change_generated |= self.write_dword(dword, u32::from_le_bytes(merged));
         }
         port_status_change_generated
     }
@@ -212,12 +173,12 @@ impl XhciController {
             interrupt |= self.process_command_doorbell(mem);
             return interrupt;
         }
-        if transfers::is_slot_doorbell(offset, size) {
-            interrupt |= self.process_slot_doorbell(offset, value, mem);
+        if commands::is_slot_doorbell(offset, size) {
+            interrupt |= self.process_slot_doorbell(value, mem);
             return interrupt;
         }
         if self.has_queued_setup_input_report() {
-            interrupt |= self.process_dci3_interrupt_in_transfer(mem);
+            interrupt |= self.process_queued_dci3_input(mem);
         }
         interrupt
     }
@@ -282,6 +243,8 @@ mod interrupt_link_tests;
 #[cfg(test)]
 mod interrupter_msix_autoclear_tests;
 #[cfg(test)]
+mod key_hold_tests;
+#[cfg(test)]
 mod linux_hid_tests;
 #[cfg(test)]
 mod msix_tests;
@@ -321,8 +284,6 @@ mod stop_endpoint_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod trace_tests;
 #[cfg(test)]
 mod transfer_prefix_tests;
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use crate::fwcfg::GuestMemoryMut;
+use crate::msix::MsixMessage;
 
 use super::XhciController;
 
@@ -17,6 +18,15 @@ const ERST1: u64 = 0x2040;
 pub(super) const EVENT_RING: u64 = 0x3000;
 pub(super) const EVENT_RING1: u64 = 0x3800;
 const DCBAA: u64 = 0x4000;
+
+impl XhciController {
+    /// The messages sent now, with MSI-X enabled and the function unmasked.
+    pub(super) fn sent_messages(&mut self) -> Vec<MsixMessage> {
+        let mut messages = Vec::new();
+        self.drain_pending_msix_into(true, false, &mut messages);
+        messages
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct SetupPacketFields {

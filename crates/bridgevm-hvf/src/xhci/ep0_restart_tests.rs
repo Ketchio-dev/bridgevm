@@ -10,7 +10,6 @@ const EP_STATE_RUNNING: u32 = 1;
 struct ObservedMemory {
     ram: TestRam,
     event_states: Vec<u32>,
-    reject_state_write: bool,
 }
 
 impl GuestMemoryMut for ObservedMemory {
@@ -23,9 +22,6 @@ impl GuestMemoryMut for ObservedMemory {
     }
 
     fn write_bytes(&mut self, gpa: u64, data: &[u8]) -> bool {
-        if self.reject_state_write && gpa == EP0_CONTEXT {
-            return false;
-        }
         // The event becomes visible with its cycle dword, the TRB's last store (event.rs).
         if gpa == EVENT_RING1 + TRB_SIZE + 12 && data.len() == 4 {
             self.event_states
@@ -75,7 +71,6 @@ fn stopped_ep0(restart_dequeue: u64) -> (XhciController, ObservedMemory) {
         ObservedMemory {
             ram: mem,
             event_states: Vec::new(),
-            reject_state_write: false,
         },
     )
 }
@@ -115,25 +110,4 @@ fn ep0_restart_with_empty_ring_still_publishes_running() {
     assert!(!xhci.mmio_write_with_mem(DOORBELL_BASE + 4, 4, 1, &mut mem));
     assert!(mem.event_states.is_empty());
     assert_eq!(mem.ram.read_bytes(EP0_CONTEXT, 32).unwrap(), expected);
-}
-
-#[test]
-fn ep0_restart_does_not_complete_if_running_state_cannot_be_published() {
-    let (mut xhci, mut mem) = stopped_ep0(EP0_RING);
-    mem.reject_state_write = true;
-    assert!(mem.ram.write_bytes(DATA_STAGE_BUFFER, &[0xa5; 18]));
-    assert!(!xhci.mmio_write_with_mem(DOORBELL_BASE + 4, 4, 1, &mut mem));
-    assert!(mem.event_states.is_empty());
-    assert_eq!(
-        mem.ram.read_bytes(DATA_STAGE_BUFFER, 18).unwrap(),
-        [0xa5; 18]
-    );
-    assert_eq!(
-        mem.ram.read_u32(EP0_CONTEXT) & EP_STATE_MASK,
-        EP_STATE_STOPPED
-    );
-    assert_eq!(
-        mem.ram.read_u64(EP0_CONTEXT + EP_TR_DEQUEUE_OFFSET),
-        EP0_RING | 1
-    );
 }

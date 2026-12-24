@@ -146,7 +146,7 @@ impl Linux {
     }
 
     fn deliver_messages(&mut self) {
-        self.interrupt |= !self.xhci.drain_pending_msix(true, false).is_empty();
+        self.interrupt |= !self.xhci.sent_messages().is_empty();
     }
 
     /// xhci_irq, then usbhid queueing the next input transfer.

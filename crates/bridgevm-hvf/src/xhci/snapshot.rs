@@ -55,14 +55,11 @@ impl XhciController {
             slot1_dci3_last_dequeue,
             slot1_dci3_last_dcs,
             slot1_dci3_last_ring_base,
-            slot1_dci3_last_ring_dcs,
-            slot1_dci3_last_reusable,
             slot1_dci5_dequeue,
             slot1_dci5_ring_base,
             slot1_dci5_dcs,
-            slot1_dci5_last_drain_blocked: _, // trace
-            boot_keyboard_report_queue: _,    // queued_keyboard_reports
-            hold_keyboard_reports: _,         // set only during a guest access
+            boot_keyboard_report_queue: _, // queued_keyboard_reports
+            hold_keyboard_reports: _,      // set only during a guest access
             setup_input_report_stats: _,
             pointer_input_report_queue,
             pointer_input_report_stats: _,
@@ -102,8 +99,9 @@ impl XhciController {
         out.write_u64(*slot1_dci3_last_dequeue);
         out.write_bool(*slot1_dci3_last_dcs);
         out.write_u64(*slot1_dci3_last_ring_base);
-        out.write_bool(*slot1_dci3_last_ring_dcs);
-        out.write_bool(*slot1_dci3_last_reusable);
+        // Both follow from the fields above; restore skips them.
+        out.write_bool(*slot1_dci3_last_dcs);
+        out.write_bool(*slot1_dci3_last_dequeue != 0);
         out.write_u64(*slot1_dci5_dequeue);
         out.write_u64(*slot1_dci5_ring_base);
         out.write_bool(*slot1_dci5_dcs);
@@ -168,12 +166,13 @@ impl XhciController {
             slot1_dci3_last_dequeue: input.read_u64(),
             slot1_dci3_last_dcs: input.read_bool(),
             slot1_dci3_last_ring_base: input.read_u64(),
-            slot1_dci3_last_ring_dcs: input.read_bool(),
-            slot1_dci3_last_reusable: input.read_bool(),
-            slot1_dci5_dequeue: input.read_u64(),
+            slot1_dci5_dequeue: {
+                input.read_bool();
+                input.read_bool();
+                input.read_u64()
+            },
             slot1_dci5_ring_base: input.read_u64(),
             slot1_dci5_dcs: input.read_bool(),
-            slot1_dci5_last_drain_blocked: None,
             boot_keyboard_report_queue: Default::default(),
             hold_keyboard_reports: false,
             setup_input_report_stats: Default::default(),

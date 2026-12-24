@@ -35,16 +35,12 @@ fn read_bytes(mem: &TestRam, gpa: u64, len: usize) -> Result<Vec<u8>, String> {
 #[test]
 fn queued_setup_input_after_hcrst_reacquires_only_fresh_dci3_output_dequeue() -> Result<(), String>
 {
-    // Given: DCI3 was configured before a real HCRST, leaving a stale diagnostic snapshot behind.
+    // Given: DCI3 was configured before a real HCRST.
     let mut xhci = XhciController::new();
     let mut mem = TestRam::new(0xa000);
     setup_configure_endpoint_command(&mut xhci, &mut mem);
     assert!(xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem));
     xhci.mmio_write(0x40, 4, u64::from(USB_CMD_HCRST));
-    xhci.slot1_dci3_last_dequeue = DCI3_RING;
-    xhci.slot1_dci3_last_dcs = true;
-    xhci.slot1_dci3_last_ring_base = DCI3_RING;
-    xhci.slot1_dci3_last_ring_dcs = true;
     assert!(mem.write_bytes(DCI3_BUFFER, &[0xaa; 8]));
     assert_eq!(
         xhci.queue_setup_input_actions(&[SetupInputAction::Enter]),
@@ -54,7 +50,7 @@ fn queued_setup_input_after_hcrst_reacquires_only_fresh_dci3_output_dequeue() ->
     // When: queued setup-input drain runs before any post-reset DCI3 output dequeue exists.
     let drained = xhci.process_queued_dci3_input(&mut mem);
 
-    // Then: the stale last snapshot is not used as a post-HCRST endpoint.
+    // Then: the endpoint from before the reset is not used.
     assert!(!drained);
     assert_eq!(read_bytes(&mem, DCI3_BUFFER, 8)?, [0xaa; 8]);
     let stats = xhci.setup_input_report_stats();

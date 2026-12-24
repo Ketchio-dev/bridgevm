@@ -2,7 +2,7 @@ use super::configure_endpoint_tests::{
     assert_success_dci3_transfer_event, setup_configure_endpoint_command, write_dci3_normal_trb,
     DCI3, DCI3_BUFFER, DCI3_RING, DCI3_WRAP_BUFFER, DCI3_WRAP_RING, TRB_TYPE_LINK, TRB_TYPE_NORMAL,
 };
-use super::dci3_rearm::{Dci3RearmPolicy, Dci3RearmResult};
+use super::dci3_rearm::Dci3RearmPolicy;
 use super::test_support::{TestRam, DOORBELL_BASE, EVENT_RING, TRB_SIZE};
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
@@ -21,7 +21,6 @@ fn reusable_dci3_rearm_rejects_last_dequeue_from_stale_ring_base() {
     xhci.slot1_dci3_dequeue = CURRENT_DCI3_RING;
     xhci.slot1_dci3_dcs = true;
     xhci.slot1_dci3_two_entry_queue_rearm = true;
-    xhci.slot1_dci3_last_reusable = true;
     xhci.slot1_dci3_last_ring_base = STALE_DCI3_RING;
     xhci.slot1_dci3_last_dequeue = STALE_DCI3_DEQUEUE;
     xhci.slot1_dci3_last_dcs = true;
@@ -34,10 +33,7 @@ fn reusable_dci3_rearm_rejects_last_dequeue_from_stale_ring_base() {
 
     // Then: stale-ring provenance is rejected instead of rearming to an
     // unrelated old dequeue pointer.
-    assert!(matches!(
-        result,
-        Dci3RearmResult::Refused("rearm_refused_unsupported_ring_base_trb_type")
-    ));
+    assert!(!result);
     assert_eq!(xhci.slot1_dci3_dequeue, CURRENT_DCI3_RING);
     assert_eq!(xhci.slot1_dci3_ring_base, CURRENT_DCI3_RING);
 }

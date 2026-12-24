@@ -69,11 +69,11 @@ impl MsixTable {
         window(offset, pba, self.pba_byte_len()).is_some()
     }
 
-    pub fn table_byte_len(&self) -> u64 {
+    fn table_byte_len(&self) -> u64 {
         self.entries.len() as u64 * Self::ENTRY_BYTES
     }
 
-    pub fn pba_byte_len(&self) -> u64 {
+    fn pba_byte_len(&self) -> u64 {
         self.pending_bits.len() as u64 * 8
     }
 
@@ -114,9 +114,6 @@ impl MsixTable {
         }
         value
     }
-
-    /// PBA is read-only from the guest's perspective.
-    pub fn pba_write(&mut self, _offset: u64, _size: u8, _value: u64) {}
 
     /// Raise one vector. If MSI-X is disabled, nothing is recorded; while MSI-X
     /// is enabled, function/vector masks defer delivery by setting the PBA bit.

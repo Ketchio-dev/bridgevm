@@ -1,27 +1,19 @@
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
-    dci3_rearm::{Dci3RearmPolicy, Dci3RearmResult},
-    interrupt_trb::{
-        read_chained_event_data, read_transfer_trb, trb_transfer_length, trb_type,
-        InterruptTransferTrb, LINK_TRB_POINTER_MASK, TRB_CYCLE, TRB_LINK_TOGGLE_CYCLE,
-        TRB_SIZE_BYTES, TRB_TYPE_LINK, TRB_TYPE_NORMAL,
-    },
+    dci3_rearm::Dci3RearmPolicy,
+    hid_endpoint::{DCI3, EP_STATE_HALTED},
     setup_input_report::{HID_BOOT_KEYBOARD_NO_KEY_REPORT, HID_BOOT_KEYBOARD_REPORT_LEN},
+    trace::xhci_trace,
+    trb::{
+        read_chained_event_data, read_trb, trb_transfer_length, trb_type, Trb,
+        MAX_LINK_TRBS_PER_DOORBELL, TRB_LINK_TOGGLE_CYCLE, TRB_SIZE, TRB_TYPE_LINK,
+        TRB_TYPE_NORMAL,
+    },
     XhciController,
 };
 
-const ENDPOINT_ID_DCI3: u32 = 3;
-pub(super) const MAX_LINK_TRBS_PER_DOORBELL: usize = 8;
-
 impl XhciController {
-    pub(crate) fn process_dci3_interrupt_in_transfer(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> bool {
-        self.process_dci3_interrupt_in_transfer_with_rearm(mem, Dci3RearmPolicy::ReusableQueueDrain)
-    }
-
     pub(crate) fn process_queued_dci3_input(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
         self.process_dci3_interrupt_in_transfer_with_rearm(mem, Dci3RearmPolicy::ReusableQueueDrain)
     }
@@ -36,75 +28,57 @@ impl XhciController {
     fn process_dci3_interrupt_in_transfer_with_rearm(
         &mut self,
         mem: &mut dyn GuestMemoryMut,
-        rearm_policy: Dci3RearmPolicy,
+        policy: Dci3RearmPolicy,
     ) -> bool {
-        if matches!(self.hid_endpoints[0].state, 2..=4) {
+        if self.hid_endpoints[0].state >= EP_STATE_HALTED {
             return false;
         }
         for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
-            let transfer_ring = self.slot1_dci3_dequeue;
-            if transfer_ring == 0 {
+            if self.slot1_dci3_dequeue == 0 {
                 if self.reacquire_slot1_dci3_from_output_context_if_ready(mem) {
                     continue;
                 }
-                self.trace_dci3_drain_blocked("no_dci3_endpoint", rearm_policy);
                 return false;
             }
-            let Some(interrupt_transfer) = read_transfer_trb(mem, transfer_ring) else {
-                if self.rearm_slot1_dci3_or_trace_blocked(mem, rearm_policy) {
-                    continue;
-                }
-                return false;
-            };
-            let expected_cycle = if self.slot1_dci3_dcs { TRB_CYCLE } else { 0 };
-            if interrupt_transfer.control & TRB_CYCLE != expected_cycle {
-                trace_blocked_trb("cycle_mismatch", &interrupt_transfer, self.slot1_dci3_dcs);
-                if self.rearm_slot1_dci3_or_trace_blocked(mem, rearm_policy) {
-                    continue;
-                }
-                return false;
-            }
-            match trb_type(interrupt_transfer.control) {
-                TRB_TYPE_LINK => {
-                    let next_dequeue = interrupt_transfer.parameter & LINK_TRB_POINTER_MASK;
-                    let wraps_to_ring_base =
-                        next_dequeue == self.slot1_dci3_ring_base && self.slot1_dci3_ring_base != 0;
-                    self.slot1_dci3_dequeue = next_dequeue;
-                    if interrupt_transfer.control & TRB_LINK_TOGGLE_CYCLE != 0 {
+            let ready = read_trb(mem, self.slot1_dci3_dequeue)
+                .filter(|trb| trb.has_cycle(self.slot1_dci3_dcs));
+            match ready {
+                Some(link) if trb_type(link.control) == TRB_TYPE_LINK => {
+                    self.slot1_dci3_dequeue = link.link_target();
+                    if link.control & TRB_LINK_TOGGLE_CYCLE != 0 {
                         self.slot1_dci3_dcs = !self.slot1_dci3_dcs;
-                        if wraps_to_ring_base {
+                        if self.slot1_dci3_dequeue == self.slot1_dci3_ring_base
+                            && self.slot1_dci3_ring_base != 0
+                        {
                             self.slot1_dci3_two_entry_queue_rearm = true;
                         }
                     }
-                    self.write_slot1_dci3_output_dequeue(mem);
+                    self.write_output_dequeue(mem, DCI3);
                 }
-                TRB_TYPE_NORMAL => {
-                    return self.complete_slot1_dci3_normal_td(
-                        mem,
-                        interrupt_transfer,
-                        rearm_policy,
-                    );
+                Some(normal) if trb_type(normal.control) == TRB_TYPE_NORMAL => {
+                    return self.complete_slot1_dci3_normal_td(mem, normal);
                 }
                 _ => {
-                    trace_blocked_trb("unexpected_type", &interrupt_transfer, self.slot1_dci3_dcs);
-                    if !self.rearm_slot1_dci3_or_trace_blocked(mem, rearm_policy) {
+                    if !self.rearm_slot1_dci3_to_ring_base_if_queued(mem, policy) {
+                        if self.has_queued_setup_input_report() {
+                            xhci_trace!(
+                                "DCI3 drain blocked dequeue={:#x} ring_base={:#x} dcs={} trb={ready:x?}",
+                                self.slot1_dci3_dequeue,
+                                self.slot1_dci3_ring_base,
+                                self.slot1_dci3_dcs,
+                            );
+                        }
                         return false;
                     }
                 }
             }
         }
-        self.trace_dci3_drain_blocked("link_trb_limit", rearm_policy);
         false
     }
 
     /// Completes the Normal TD at the DCI3 dequeue pointer with the next
     /// queued boot-keyboard report. Returns whether its event was posted.
-    fn complete_slot1_dci3_normal_td(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-        normal: InterruptTransferTrb,
-        rearm_policy: Dci3RearmPolicy,
-    ) -> bool {
+    fn complete_slot1_dci3_normal_td(&mut self, mem: &mut dyn GuestMemoryMut, normal: Trb) -> bool {
         self.hid_endpoints[0].pending = Some((normal.gpa, normal.status));
         // Windows chains the interrupt-IN Normal TRB to an Event Data TRB
         // carrying the URB cookie; the TD completes with one Event Data
@@ -113,8 +87,7 @@ impl XhciController {
         let last_td_trb_gpa = event_data
             .as_ref()
             .map_or(normal.gpa, |event_data| event_data.trb.gpa);
-        let Some(next_dequeue) = last_td_trb_gpa.checked_add(TRB_SIZE_BYTES) else {
-            self.trace_dci3_drain_blocked("dequeue_overflow", rearm_policy);
+        let Some(next_dequeue) = last_td_trb_gpa.checked_add(TRB_SIZE) else {
             return false;
         };
         let Some(queued_report) = self.boot_keyboard_report_queue.peek() else {
@@ -127,13 +100,11 @@ impl XhciController {
             // interrupt per poll). Leave the Normal TD pending (no report
             // write, no event, no dequeue advance) until real input is queued
             // and drained.
-            self.trace_dci3_drain_blocked("no_queued_input_report", rearm_policy);
             return false;
         };
         if self.hold_keyboard_reports {
             // The walk above still ran: only a doorbell may rewind a reposted
             // ring, and Stop Endpoint must name this TD.
-            self.trace_dci3_drain_blocked("held_for_report_pacing", rearm_policy);
             return false;
         }
         let can_emit_queued_report =
@@ -141,33 +112,15 @@ impl XhciController {
         let report = if can_emit_queued_report {
             queued_report.bytes()
         } else {
-            self.trace_dci3_drain_blocked("short_interrupt_in_buffer", rearm_policy);
             HID_BOOT_KEYBOARD_NO_KEY_REPORT
         };
         // Without Event Data a boot-keyboard TD completes Success even when short.
-        let Some(fill) = self.fill_interrupt_in_td(
-            mem,
-            ENDPOINT_ID_DCI3,
-            &normal,
-            event_data.as_ref(),
-            &report,
-            false,
-        ) else {
-            self.trace_dci3_drain_blocked("write_failed", rearm_policy);
-            return false;
-        };
-        if !fill.posted {
-            self.trace_dci3_drain_blocked("event_post_failed", rearm_policy);
+        if !self.fill_interrupt_in_td(mem, DCI3, &normal, event_data.as_ref(), &report, false) {
             return false;
         }
         self.hid_endpoints[0].pending = None;
         if can_emit_queued_report {
-            self.record_setup_input_report_emitted(
-                queued_report,
-                report,
-                normal.gpa,
-                normal.parameter,
-            );
+            self.record_setup_input_report_emitted(queued_report);
             self.boot_keyboard_report_queue.pop_front();
             if !self.has_queued_setup_input_report() {
                 self.slot1_dci3_two_entry_queue_rearm = false;
@@ -177,32 +130,16 @@ impl XhciController {
         if event_data.is_some_and(|event_data| event_data.toggles_cycle) {
             self.slot1_dci3_dcs = !self.slot1_dci3_dcs;
         }
-        self.write_slot1_dci3_output_dequeue(mem);
+        self.write_output_dequeue(mem, DCI3);
         true
-    }
-
-    /// Re-arms DCI3 at its ring base when input is queued, else traces why
-    /// not. Returns whether the ring walk goes on.
-    fn rearm_slot1_dci3_or_trace_blocked(
-        &mut self,
-        mem: &dyn GuestMemoryMut,
-        rearm_policy: Dci3RearmPolicy,
-    ) -> bool {
-        match self.rearm_slot1_dci3_to_ring_base_if_queued(mem, rearm_policy) {
-            Dci3RearmResult::Rearmed => true,
-            Dci3RearmResult::Refused(rearm_reason) => {
-                self.trace_dci3_drain_blocked(rearm_reason, rearm_policy);
-                false
-            }
-        }
     }
 
     fn reacquire_slot1_dci3_from_output_context_if_ready(
         &mut self,
         mem: &dyn GuestMemoryMut,
     ) -> bool {
-        let Some((dequeue, dcs)) = self.slot1_dci3_output_dequeue_state(mem).or_else(|| {
-            (self.slot1_dci3_last_reusable && self.slot1_dci3_last_dequeue != 0)
+        let Some((dequeue, dcs)) = self.output_dequeue(mem, DCI3).or_else(|| {
+            (self.slot1_dci3_last_dequeue != 0)
                 .then_some((self.slot1_dci3_last_dequeue, self.slot1_dci3_last_dcs))
         }) else {
             return false;
@@ -216,34 +153,12 @@ impl XhciController {
         dequeue: u64,
         dcs: bool,
     ) -> bool {
-        let Some(interrupt_transfer) = read_transfer_trb(mem, dequeue) else {
-            return false;
-        };
-        let expected_cycle = if dcs { TRB_CYCLE } else { 0 };
-        if interrupt_transfer.control & TRB_CYCLE != expected_cycle {
-            return false;
+        let ready = read_trb(mem, dequeue).is_some_and(|trb| {
+            trb.has_cycle(dcs) && matches!(trb_type(trb.control), TRB_TYPE_LINK | TRB_TYPE_NORMAL)
+        });
+        if ready {
+            self.set_hid_ring(DCI3, dequeue | u64::from(dcs));
         }
-        match trb_type(interrupt_transfer.control) {
-            TRB_TYPE_LINK | TRB_TYPE_NORMAL => {
-                self.slot1_dci3_dequeue = dequeue;
-                self.slot1_dci3_ring_base = dequeue;
-                self.slot1_dci3_dcs = dcs;
-                self.slot1_dci3_two_entry_queue_rearm = false;
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
-fn trace_blocked_trb(reason: &str, trb: &InterruptTransferTrb, expected_dcs: bool) {
-    if super::trace::bringup_enabled() {
-        println!(
-            "XHCI DCI3 blocked_trb reason={reason} gpa={gpa:#x} parameter={parameter:#x} status={status:#010x} control={control:#010x} expected_dcs={expected_dcs}",
-            gpa = trb.gpa,
-            parameter = trb.parameter,
-            status = trb.status,
-            control = trb.control,
-        );
+        ready
     }
 }

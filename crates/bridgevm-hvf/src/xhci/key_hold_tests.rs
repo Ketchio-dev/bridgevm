@@ -1,7 +1,8 @@
 //! Held keys (`KEY down:<key>` / `KEY up:<key>`): one report per change, and every report carries
 //! the keys still held, so the guest sees one continuous press.
 
-use super::{BootKeyboardReportQueue, SetupInputAction, XhciSetupInputQueueError};
+use super::setup_input_report::BootKeyboardReportQueue;
+use super::{SetupInputAction, XhciSetupInputQueueError};
 
 const LEFT: SetupInputAction = SetupInputAction::Key {
     name: "left",
