@@ -79,9 +79,8 @@ pub struct VirtioGpu3d {
     pub(crate) typed_blobs: BTreeMap<u32, TypedBlob>,
     pub(crate) mapped_intervals: BTreeMap<u64, (u64, u32)>,
     pub(crate) host_iovecs_scratch: Vec<BlobHostIovec>,
-    /// Leave local copies in `queued_copy` for the queue thread
-    /// (virtio_gpu/unlocked_copy.rs) instead of running them inline.
-    pub(crate) unlocked_copy: bool,
+    /// The local copy the last command asked for, for the caller to run
+    /// (virtio_gpu/unlocked_copy.rs).
     pub(crate) queued_copy: Option<LocalCopy>,
     pub(crate) last_submit_diagnostic: Option<Submit3dDiagnostic>,
     pub(crate) local_copy_submits: u64,

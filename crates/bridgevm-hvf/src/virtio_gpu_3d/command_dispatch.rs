@@ -16,6 +16,10 @@ impl VirtioGpu3d {
         if let Err(error) = self.execute(mem, request, hdr, &mut out) {
             response_hdr_into(&mut out, error, Some(hdr));
         }
+        if let Some((mem, copy)) = mem.zip(self.queued_copy.take()) {
+            copy.run(mem);
+            self.finish_local_copy(copy);
+        }
         out
     }
 
@@ -40,7 +44,7 @@ impl VirtioGpu3d {
             VIRTIO_GPU_CMD_RESOURCE_CREATE_3D => self.resource_create_3d(request),
             VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D => self.transfer_3d(request, hdr, true),
             VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D => self.transfer_3d(request, hdr, false),
-            VIRTIO_GPU_CMD_SUBMIT_3D => self.submit_3d(mem, request, hdr),
+            VIRTIO_GPU_CMD_SUBMIT_3D => self.submit_3d(request, hdr),
             VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB => self.resource_map_blob(request, hdr, out),
             VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB => self.resource_unmap_blob(request),
             _ => Err(VIRTIO_GPU_RESP_ERR_UNSPEC),

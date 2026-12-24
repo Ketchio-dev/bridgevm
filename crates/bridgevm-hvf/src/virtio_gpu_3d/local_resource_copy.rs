@@ -307,16 +307,6 @@ impl VirtioGpu3d {
         })
     }
 
-    /// Run `copy` now, or leave it for the queue thread (`unlocked_copy`).
-    pub(crate) fn start_local_copy(&mut self, mem: &dyn GuestMemoryMut, copy: LocalCopy) {
-        if self.unlocked_copy {
-            self.queued_copy = Some(copy);
-        } else {
-            copy.run(mem);
-            self.finish_local_copy(copy);
-        }
-    }
-
     pub(crate) fn finish_local_copy(&mut self, copy: LocalCopy) {
         for resource_id in copy.mapped.into_keys() {
             self.scanout_unmap_blob(resource_id);
