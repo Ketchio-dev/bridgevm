@@ -25,6 +25,7 @@ mod queue_wake;
 mod read_into;
 mod readback_failure;
 mod resize;
+mod row_formats;
 mod transfer_offset;
 mod unlocked_copy;
 mod virgl_backend;
