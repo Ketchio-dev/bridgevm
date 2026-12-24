@@ -334,8 +334,8 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 `key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
 `shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
 `keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
-(back and forward), `caret` and `queuedTextDispatch`. False means not
-reported. Unknown extensions are ignored. This does not test focus, a
+(back and forward), `doubleClick`, `caret` and `queuedTextDispatch`. False means
+not reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
 
 `python3 scripts/vmctl.py caret MY_VM --json` asks for the text caret on the
@@ -388,6 +388,12 @@ this form; there is no automatic fallback. The optional `--expect-run` checks
 the app and VM process and looks for guest restart markers since capture.
 These checks cannot guarantee that displayed content is still current.
 Inspect the result rather than automatically repeating a click.
+
+To check double-click support without sending input, look for
+`inputCapabilities.flags.doubleClick: true` in `input-capabilities --json`.
+Guest Tools built the four mouse events in order without inserting them.
+Version 3 alone doesn't establish support. Older builds can handle a double-click
+without reporting the flag. This check doesn't verify display or window guards.
 
 For a left double-click, use `pointer MY_VM doubleclick:16000x16000` or
 replace `click` with `doubleclick` in the pixel example. Updated Guest Tools

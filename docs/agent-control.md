@@ -195,6 +195,12 @@ the pixel still belongs to the same top-level window. A separate menu, popup
 or overlay may cause a refusal. These checks aren't atomic. Other windows can
 cover the area, and a multi-display desktop can give the wrong crop.
 
+With `--allow input-info`, call `bridgevm_input_capabilities` with just `vm`.
+`inputCapabilities.flags.doubleClick: true` means Guest Tools built the four
+mouse events in order without sending them. Version 3 alone is not enough;
+false or missing means not reported, not necessarily unsupported. The query
+doesn't grant input or verify display or window guards.
+
 For `bridgevm_pointer` or `bridgevm_pointer_pixel`, `"action":"doubleclick"`
 requests two left clicks at one point in a single four-event batch. This
 requires updated Guest Tools. A window hit check applies to the batch, not
