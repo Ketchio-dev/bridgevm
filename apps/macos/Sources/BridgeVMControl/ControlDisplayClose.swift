@@ -6,9 +6,9 @@ enum ControlDisplayCloseChoice: String, CaseIterable {
     var title: String {
         switch self {
         case .background: return "Keep Running in the Background"
-        case .pause: return "Pause Windows"
-        case .suspend: return "Suspend Windows"
-        case .shutdown: return "Shut Down Windows"
+        case .pause: return "Pause"
+        case .suspend: return "Suspend"
+        case .shutdown: return "Shut Down"
         case .cancel: return "Cancel"
         }
     }
@@ -43,7 +43,7 @@ enum ControlDisplayClose {
         let alert = NSAlert()
         alert.messageText = HvfLinuxGuest.text("What should Windows do when you close this window?", linux: linux)
         choices.forEach {
-            let button = alert.addButton(withTitle: HvfLinuxGuest.text($0.title, linux: linux))
+            let button = alert.addButton(withTitle: $0.title)
             if $0 == .cancel { button.keyEquivalent = "\u{1b}" }
         }
         alert.showsSuppressionButton = true

@@ -303,14 +303,3 @@ extension HvfEngineSession {
         return (printToMacWanted, message)
     }
 }
-
-struct HvfGuestPrintNoticeView: View {
-    @ObservedObject var notice: HvfGuestPrintNotice
-
-    var body: some View {
-        if let text = notice.text {
-            Label(text, systemImage: "printer").font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("bridgevm.runtime.print-to-mac.notice")
-        }
-    }
-}

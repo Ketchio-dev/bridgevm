@@ -80,6 +80,48 @@ final class HvfLiveSnapshotTests: XCTestCase {
         XCTAssertFalse(left.contains { $0.hasPrefix(snapshot.id) }, "\(left)")
     }
 
+    /// Deleting removed the files one by one: stopped in between, the snapshot stayed in the list without its disk,
+    /// and a file with Windows' memory could stay for good.
+    func testAnInterruptedDeleteLeavesNoBrokenSnapshotAndTheNextStartFinishesIt() throws {
+        let files = FileManager.default
+        let bundle = files.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("delete-" + UUID().uuidString)
+        defer { try? files.removeItem(at: bundle) }
+        let snapshot = HvfWindowsSnapshotStore.directory(bundle: bundle).appendingPathComponent("20261224-120000.snapshot")
+        let manifest = snapshot.appendingPathComponent("manifest.json")
+        try files.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        for name in ["disk.raw", "vars.fd", "manifest.json"] { try Data([1]).write(to: snapshot.appendingPathComponent(name)) }
+        let state = HvfLiveSnapshot.stateFile(snapshot)
+        try Data("memory".utf8).write(to: state)
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: bundle).count, 1)
+
+        // A locked file stops the removal part of the way.
+        XCTAssertEqual(chflags(manifest.path, UInt32(UF_IMMUTABLE)), 0)
+        XCTAssertThrowsError(try HvfWindowsSnapshotStore.delete(snapshot, bundle: bundle))
+        XCTAssertEqual(HvfWindowsSnapshotStore.list(bundle: bundle), [])
+        let folder = HvfWindowsSnapshotStore.directory(bundle: bundle)
+        for file in try files.subpathsOfDirectory(atPath: folder.path) {
+            _ = chflags(folder.appendingPathComponent(file).path, 0)
+        }
+        HvfWindowsSnapshotStore.removeLeftovers(bundle: bundle)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), [])
+    }
+
+    /// The app gave up after 120 s and removed the folder the VMM was still writing to: with much memory on a slow
+    /// drive a live snapshot could never succeed.
+    func testASaveIsGivenUpOnlyWhenNothingIsWrittenAnyMore() throws {
+        let staging = FileManager.default.temporaryDirectory.appendingPathComponent("save-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        let began = Date(timeIntervalSinceNow: -600)
+        XCTAssertTrue(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
+        XCTAssertFalse(HvfLiveSnapshot.saveStalled(staging: staging, began: Date()))
+        let writing = staging.appendingPathComponent("suspend.saving")
+        try Data([1]).write(to: writing)
+        XCTAssertFalse(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -300)], ofItemAtPath: writing.path)
+        XCTAssertTrue(HvfLiveSnapshot.saveStalled(staging: staging, began: began))
+    }
+
     /// An app crash or force quit after `SAVE` left a file as large as Windows' memory, and a disk clone, for good.
     func testAStartClearsWhatAnInterruptedSnapshotLeftButNotOneStillBeingMade() async throws {
         let f = try HvfGUIStartFixture()

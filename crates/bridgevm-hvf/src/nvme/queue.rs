@@ -21,9 +21,7 @@ pub const CQ_ENTRY_SIZE: u64 = 16;
 /// (`CAP.MQES` is 0-based, so the wire value is `MAX_QUEUE_ENTRIES - 1`).
 pub const MAX_QUEUE_ENTRIES: u16 = 1024;
 
-/// I/O queue-pair capacity advertised to SET FEATURES (NUMBER OF QUEUES). The
-/// model only drives one, but exposes a small pool so a multi-queue guest gets
-/// a sane non-zero allocation back.
+/// I/O queue pairs granted to SET FEATURES (NUMBER OF QUEUES).
 pub const MAX_IO_QUEUE_PAIRS: u16 = 8;
 
 // ---- CREATE I/O COMPLETION QUEUE fields (NVMe 1.4 §5.3) -------------------
@@ -67,6 +65,18 @@ pub(crate) struct CompletionQueue {
     pub(crate) interrupts_enabled: bool,
 }
 
+/// The admin commands that first wait for the flushes and transfers in flight:
+/// a queue deletion, whose queues they complete to, and turning the write cache
+/// off, which makes them durable. The wait holds the platform lock, so the
+/// commands Windows sends while it runs (health log, Identify) skip it.
+fn waits_for_io(cmd: &SubmissionEntry) -> bool {
+    match cmd.opcode {
+        ADMIN_OP_DELETE_IO_SQ | ADMIN_OP_DELETE_IO_CQ => true,
+        ADMIN_OP_SET_FEATURES => cmd.cdw10 as u8 == FEATURE_VOLATILE_WRITE_CACHE,
+        _ => false,
+    }
+}
+
 impl NvmeController {
     // ---- Queue processing -------------------------------------------------
     /// Drain every submission queue whose doorbell has advanced past the
@@ -86,14 +96,9 @@ impl NvmeController {
         mem: &mut dyn GuestMemoryMut,
         completions: &mut Vec<NvmeCompletionEvent>,
     ) {
-        // Finished flushes first; an admin command (queue deletion among them)
-        // waits for the ones still in flight.
-        let admin_pending = self
-            .pending_sq_bits
-            .first()
-            .is_some_and(|word| word & 1 != 0);
-        if self.flushes_ready() || admin_pending && self.flushes_in_flight() {
-            self.complete_flushes(mem, completions, admin_pending);
+        // Finished flushes and unlocked jobs first.
+        if self.flushes_ready() {
+            self.complete_flushes(mem, completions, false);
         }
         // Admin queue (index 0) first, then I/O queues whose tail doorbell has
         // advanced. The run loop calls this speculatively, so avoid scanning the
@@ -163,6 +168,10 @@ impl NvmeController {
             let new_head = (head + 1) % size;
             if let Some(Some(sq)) = self.sqs.get_mut(qid) {
                 sq.head = new_head;
+            }
+
+            if qid == 0 && waits_for_io(&cmd) {
+                self.complete_flushes(mem, completions, true);
             }
 
             // Completed when the worker's sync returns (flush_worker.rs): a

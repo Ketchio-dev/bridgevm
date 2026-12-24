@@ -95,6 +95,9 @@ pub(crate) fn attach_boot_media(
                     .attach_pci_boot_media(path)
                     .unwrap_or_else(|e| panic!("attach PCI installer ISO {}: {e}", path.display()));
                 pci_installer_iso_attached = true;
+                if env_flag("BRIDGEVM_DISK_BOOTS_FIRST") {
+                    platform.boot_disk_before_media();
+                }
                 println!(
                     "Installer ISO attached on PCI boot media 00:03.0: {}",
                     path.display()

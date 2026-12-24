@@ -32,3 +32,52 @@ fn a_running_vms_copies_match_the_state_and_a_failure_leaves_nothing() {
     assert!(copy_disks(&media, &live, never).is_err());
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A new field in the device config changes the text `load` compares, and then
+/// refuses every VM suspended, or snapshotted while running, before it.
+#[test]
+fn a_vm_suspended_by_an_earlier_version_still_loads() {
+    const SHAPE: &str = "cpus=1 ram=134217728 battery=false data_disks=0 \
+        VirtPlatformDeviceConfig { xhci_present: true, hda_present: false, \
+        virtio_boot_media_present: false, virtio_net_present: false, \
+        virtio_gpu_present: false, second_display_present: false, \
+        virtio_console_present: false, virtio_gpu_pci_device_id: 4176, \
+        virtio_net_backend: Nat, legacy_virtio_mmio_present: true, \
+        ramfb_present: false, tpm_tis_present: false, host_power: None }";
+    let root = std::env::temp_dir().join(format!("bridgevm-shape-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut config = ProbeConfig::from_env();
+    config.smp_cpus = 1;
+    config.ram_size = 128 << 20;
+    config.media.nvme_disk = None;
+    config.media.flash_vars = WritableMedia::new(root.join("vars"));
+    std::fs::write(root.join("vars"), b"boot order").unwrap();
+    config.platform_cfg.devices = bridgevm_hvf::platform_virt::VirtPlatformDeviceConfig {
+        virtio_boot_media_present: false,
+        ..Default::default()
+    };
+    let mut platform = VirtPlatform::new_with_config(config.platform_cfg);
+    let mut ram = vec![0u8; config.ram_size];
+    ram[4096] = 7;
+    let state = root.join("suspend.state");
+    let saved = SavedVm {
+        shape: SHAPE.into(),
+        disks: Vec::new(),
+        disc: None,
+        vars: checkpoint::file_digest(&root.join("vars")).unwrap(),
+        guest_count: 1,
+        vcpus: Vec::new(),
+        gic: Vec::new(),
+        devices: platform.snapshot_state(),
+    };
+    saved.save(&state, &ram).unwrap();
+    ram[4096] = 0;
+
+    std::env::set_var("BRIDGEVM_SUSPEND_STATE", &state);
+    let loaded = load(&config, &mut platform, &mut ram);
+    std::env::remove_var("BRIDGEVM_SUSPEND_STATE");
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(loaded.unwrap().is_some());
+    assert_eq!(ram[4096], 7);
+}

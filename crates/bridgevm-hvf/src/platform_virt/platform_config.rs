@@ -9,9 +9,6 @@ pub struct VirtPlatformDeviceConfig {
     pub xhci_present: bool,
     pub hda_present: bool,
     pub virtio_boot_media_present: bool,
-    /// With boot media: the firmware starts the NVMe disk first, and the media
-    /// only while the disk has nothing to start.
-    pub disk_boots_first: bool,
     pub virtio_net_present: bool,
     pub virtio_gpu_present: bool,
     /// A second 2D virtio-gpu, exporting to `display2.fb` beside the first one's file.
@@ -46,7 +43,6 @@ impl Default for VirtPlatformDeviceConfig {
             xhci_present: true,
             hda_present: false,
             virtio_boot_media_present: true,
-            disk_boots_first: false,
             virtio_net_present: false,
             virtio_gpu_present: false,
             second_display_present: false,

@@ -9,7 +9,8 @@
 //! inline under the platform lock, and completes them as usual; the first one
 //! that still finds the disk full stays held with those after it, and the VM
 //! stays paused. The guest's buffers and PRP lists stay valid meanwhile: it
-//! has seen no completion. Other host errors complete with today's statuses.
+//! has seen no completion. Other host errors complete at once, as a
+//! media error for a transfer and an internal error for a sync.
 
 use std::io;
 use std::path::PathBuf;
@@ -31,6 +32,24 @@ pub(crate) fn host_failure(error: &io::Error, otherwise: u16) -> u16 {
         Some(errno @ (libc::ENOSPC | libc::EDQUOT)) => HELD | errno as u16,
         _ => otherwise,
     }
+}
+
+/// The status for a failed transfer of disk data. The first error that is
+/// not a full disk is logged: the guest's own log names no cause.
+pub(crate) fn transfer_failure(error: &io::Error, write: bool) -> u16 {
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    let (otherwise, verb) = if write {
+        (SC_WRITE_FAULT, "writing")
+    } else {
+        (SC_UNRECOVERED_READ, "reading")
+    };
+    let status = host_failure(error, otherwise);
+    if status == otherwise && !LOGGED.swap(true, Ordering::Relaxed) {
+        crate::host_log::err(format_args!(
+            "nvme: {verb} the disk image failed: {error}; the guest gets a disk error"
+        ));
+    }
+    status
 }
 
 fn held_errno(status: u16) -> Option<i32> {
