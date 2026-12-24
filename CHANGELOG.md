@@ -105,6 +105,11 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- When the Mac can't read or write the disk image, Windows now gets a disk
+  error instead of being told its request was invalid.
+- A slow disk write or TRIM no longer holds back later reads from the same
+  virtual CPU, and Windows' disk health queries no longer stop the VM until
+  running disk work ends.
 - A Windows edit or deletion could overwrite a Mac edit of the same size
   and timestamp in the shared folder. For files up to 8 MiB with a known
   synced hash, BridgeVM now checks the Mac contents first and keeps a
