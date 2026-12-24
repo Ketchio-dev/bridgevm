@@ -82,16 +82,35 @@ pub(crate) fn read_scattered_backing_into(
     copied == dst.len()
 }
 
+/// The entry where the last write into a backing began, and that entry's
+/// offset. Windows backs a surface with one entry per 4 KiB page, 8,100 at 4K,
+/// so rows that each search from the first entry cost more than their pixels.
+#[derive(Debug, Default)]
+pub(crate) struct BackingWriteCursor {
+    pub(crate) index: usize,
+    base: u64,
+}
+
 pub(crate) fn write_scattered_backing(
     mem: &dyn GuestMemoryMut,
     backing: &[BlobMemEntry],
     mut offset: u64,
     src: &[u8],
+    cursor: &mut BackingWriteCursor,
 ) -> bool {
+    if offset < cursor.base {
+        *cursor = BackingWriteCursor::default();
+    }
+    offset -= cursor.base;
     let mut copied = 0usize;
-    for entry in backing {
+    for entry in backing.get(cursor.index..).unwrap_or_default() {
         let entry_len = u64::from(entry.len);
         if offset >= entry_len {
+            // Once the write began, this is only an empty entry inside it.
+            if copied == 0 {
+                cursor.index += 1;
+                cursor.base += entry_len;
+            }
             offset -= entry_len;
             continue;
         }
@@ -242,6 +261,7 @@ impl VirtioGpu3d {
         };
         self.local_copy_scratch.resize(row_bytes, 0);
 
+        let mut cursor = BackingWriteCursor::default();
         for row in 0..region.height {
             let Some(src_offset) = resource_32bpp_offset(
                 src_info.width,
@@ -262,8 +282,13 @@ impl VirtioGpu3d {
                 src_backing,
                 src_offset,
                 &mut self.local_copy_scratch,
-            ) || !write_scattered_backing(mem, dst_backing, dst_offset, &self.local_copy_scratch)
-            {
+            ) || !write_scattered_backing(
+                mem,
+                dst_backing,
+                dst_offset,
+                &self.local_copy_scratch,
+                &mut cursor,
+            ) {
                 return false;
             }
         }
@@ -465,6 +490,7 @@ impl VirtioGpu3d {
         let bytes = conversion.source_bytes_per_pixel() as usize;
         let row_bytes = r.width as usize * bytes;
         let mut scratch = std::mem::take(&mut self.local_copy_scratch);
+        let mut cursor = BackingWriteCursor::default();
         let backing = &self.local_3d_backing[&r.dst_resource_id];
         let copied = !mapped.host_ptr.is_null() && {
             // SAFETY: the mapping lives until the unmap below.
@@ -478,7 +504,7 @@ impl VirtioGpu3d {
                 };
                 let row = conversion.apply(row, &mut scratch);
                 resource_32bpp_offset(dst.width, r.dst_x, r.dst_y + y)
-                    .is_some_and(|to| write_scattered_backing(mem, backing, to, row))
+                    .is_some_and(|to| write_scattered_backing(mem, backing, to, row, &mut cursor))
             })
         };
         self.local_copy_scratch = scratch;

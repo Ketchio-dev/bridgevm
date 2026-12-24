@@ -1,6 +1,10 @@
-//! Row conversions against plain per-channel arithmetic.
+//! Row conversions against plain per-channel arithmetic, and row writes
+//! against a byte-by-byte model.
 use super::super::*;
-use crate::virtio_gpu_3d::{row_conversion, ten_bit_to_xrgb};
+use super::helpers::*;
+use crate::virtio_gpu_3d::{
+    row_conversion, ten_bit_to_xrgb, write_scattered_backing, BackingWriteCursor, BlobMemEntry,
+};
 
 fn legacy(format: u32, source: &[u8]) -> Vec<u8> {
     let mut scratch = vec![0xa5; 3];
@@ -95,5 +99,76 @@ fn random_rows_of_every_length_convert_like_single_channels() {
             assert!(scanout(format, &source) == row(&|[r, g, b, _], _| [b, g, r, 0]));
         }
         assert!(scanout(8, &source) == row(&|_, w| [ten(w, 20), ten(w, 10), ten(w, 0), 0]));
+    }
+}
+
+#[test]
+fn a_write_cursor_never_changes_where_a_write_lands() {
+    const BASE: u64 = 0x4000_0000;
+    // Uneven, out of order, with empty entries at the start, inside and at the end.
+    let lens = [0u32, 5, 0, 0, 16, 3, 64, 1, 0, 40, 7, 0];
+    let total: u32 = lens.iter().sum();
+    let mut at = BASE + 4096;
+    let backing: Vec<BlobMemEntry> = lens
+        .iter()
+        .map(|&len| {
+            at -= u64::from(len) + 9;
+            BlobMemEntry { addr: at, len }
+        })
+        .collect();
+    let address: Vec<u64> = backing
+        .iter()
+        .flat_map(|e| (0..u64::from(e.len)).map(move |i| e.addr + i))
+        .collect();
+    let mut cursor = BackingWriteCursor::default();
+    let mem = TestMem::new(BASE, 4096);
+    let mut model = TestMem::new(BASE, 4096);
+    let mut fill = 0u8;
+    // Forwards, overlapping, backwards and past the end, all with one cursor.
+    for step in [1, 7, 31, total - 1, total + 5, 2 * total - 11] {
+        for i in 0..total * 2 {
+            let (offset, len) = ((i * step) % (total + 3), 1 + i % 50);
+            fill = fill.wrapping_add(1);
+            let row = vec![fill; len as usize];
+            let fits = offset + len <= total;
+            let wrote = write_scattered_backing(&mem, &backing, offset.into(), &row, &mut cursor);
+            assert_eq!(wrote, fits, "{len} bytes at {offset}");
+            for gpa in address.iter().skip(offset as usize).take(len as usize) {
+                model.write(*gpa, &[fill]);
+            }
+            assert!(
+                mem.read(BASE, 4096) == model.read(BASE, 4096),
+                "{len} at {offset}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_write_cursor_moves_past_the_entries_behind_it() {
+    let mem = TestMem::new(0x4000_0000, 0x10_000);
+    let backing: Vec<BlobMemEntry> = (0..16)
+        .map(|i| BlobMemEntry {
+            addr: 0x4000_0000 + i * 4096,
+            len: 4096,
+        })
+        .collect();
+    let mut cursor = BackingWriteCursor::default();
+    for (offset, begins_in) in [
+        (0, 0),
+        (4090, 0),
+        (4096, 1),
+        (40_000, 9),
+        (40_000, 9),
+        (100, 0),
+    ] {
+        assert!(write_scattered_backing(
+            &mem,
+            &backing,
+            offset,
+            &[1; 8],
+            &mut cursor
+        ));
+        assert_eq!(cursor.index, begins_in, "after a write at {offset}");
     }
 }
