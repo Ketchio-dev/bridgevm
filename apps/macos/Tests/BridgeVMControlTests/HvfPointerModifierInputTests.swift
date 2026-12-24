@@ -160,6 +160,22 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    /// macOS calls a press a few points from the last one a double-click; Windows wants it within 2 pixels.
+    func testTheSecondPressOfADoubleClickLandsOnTheFirst() throws {
+        try withOrderedDisplay(pointer: []) { view, session, fixture in
+            let drifted = NSPoint(x: 163, y: 98)
+            view.mouseDown(with: PointerEvent())
+            view.mouseUp(with: PointerEvent())
+            view.mouseDown(with: PointerEvent(at: drifted, clicks: 2))
+            view.mouseUp(with: PointerEvent(at: drifted, clicks: 2))
+            view.mouseDown(with: PointerEvent(at: drifted))
+            let presses = try deliver(fixture, session).filter { $0.hasPrefix("press:") }
+            XCTAssertEqual(presses.count, 3, "\(presses)")
+            XCTAssertEqual(presses.prefix(2), ["press:16384x16384", "press:16384x16384"])
+            XCTAssertNotEqual(presses.last, "press:16384x16384", "a new click goes where it is")
+        }
+    }
+
     func testAMiddleClickAndDragReachOnlyAnAgentThatTakesTheMiddleButton() throws {
         try withOrderedDisplay(pointer: ["MIDDLE"]) { view, session, fixture in
             view.otherMouseDown(with: PointerEvent(.command, button: 2))
