@@ -113,6 +113,7 @@ unsafe fn run_vm(
         "hv_vcpu_create"
     );
     let _vcpu_guard = HvVcpuGuard { vcpu };
+    hide_sme(vcpu);
     // vCPU0 runs on this thread.
     raise_vcpu_qos();
 

@@ -2,6 +2,10 @@ use super::*;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
+fn read(mem: &FragmentedMem, backing: &[BackingEntry], offset: u64, dst: &mut [u8]) -> bool {
+    read_from_backing_into_from(mem, backing, offset, dst, &mut BackingReadCursor::default())
+}
+
 struct FragmentedMem {
     regions: BTreeMap<u64, Vec<u8>>,
     reads: Cell<usize>,
@@ -69,7 +73,7 @@ fn reads_one_logical_range_across_fragmented_entries() {
     ];
     let mut dst = [0; 7];
 
-    assert!(read_from_backing_into(&mem, &backing, 2, &mut dst));
+    assert!(read(&mem, &backing, 2, &mut dst));
     assert_eq!(&dst, b"cdefghi");
     assert_eq!(mem.reads.get(), 3);
 }
@@ -83,7 +87,7 @@ fn rejects_out_of_range_before_touching_guest_memory() {
     }];
     let mut dst = [0xaa; 3];
 
-    assert!(!read_from_backing_into(&mem, &backing, 2, &mut dst));
+    assert!(!read(&mem, &backing, 2, &mut dst));
     assert_eq!(dst, [0xaa; 3]);
     assert_eq!(mem.reads.get(), 0);
 }
@@ -103,7 +107,7 @@ fn fails_closed_when_a_fragment_is_unreadable() {
     ];
     let mut dst = [0; 8];
 
-    assert!(!read_from_backing_into(&mem, &backing, 0, &mut dst));
+    assert!(!read(&mem, &backing, 0, &mut dst));
     assert_eq!(mem.reads.get(), 2);
 }
 
@@ -116,6 +120,6 @@ fn rejects_overflowing_guest_address() {
     }];
     let mut dst = [0; 1];
 
-    assert!(!read_from_backing_into(&mem, &backing, 1, &mut dst));
+    assert!(!read(&mem, &backing, 1, &mut dst));
     assert_eq!(mem.reads.get(), 0);
 }

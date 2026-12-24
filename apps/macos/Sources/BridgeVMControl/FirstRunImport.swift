@@ -19,6 +19,9 @@ enum FirstRunImport {
         var linux = false
         /// The new disk's size, when `diskPath` is a Linux installer ISO.
         var diskGiB = 64
+        /// Where the VM's files go; nil is the library.
+        var storageDir: URL?
+        var networkEnabled = true
     }
 
     enum ValidationError: LocalizedError, Equatable, CustomStringConvertible {
@@ -136,7 +139,7 @@ extension FirstRunImport {
         converting: @escaping (HvfImportedDiskFormat, Int) -> Void = { _, _ in }
     ) throws -> FirstRunImportPreparation {
         let destination = try FirstRunImportDestination(
-            slug: slug, libraryRoot: libraryRoot, fileManager: fileManager)
+            slug: slug, libraryRoot: libraryRoot, storageDir: inputs.storageDir, fileManager: fileManager)
         var completed = false
         defer { if !completed { destination.removeIfOwned() } }
         let bundleURL = destination.root.appendingPathComponent("bundle", isDirectory: true)
@@ -180,6 +183,7 @@ extension FirstRunImport {
         config.diskPath = layout.diskURL.path
         config.memMiB = inputs.memMiB
         config.cpuCount = inputs.cpuCount
+        config.networkEnabled = inputs.networkEnabled
         completed = true
         return FirstRunImportPreparation(config: config, destination: destination, importedVTPMKey: keyCustody)
     }

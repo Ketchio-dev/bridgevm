@@ -2,7 +2,7 @@
 # The project check: no live Hypervisor.framework, Windows media or GPU.
 #
 #   scripts/check-project.sh           # everything
-#   scripts/check-project.sh --fast    # no Rust or Swift builds beyond the contracts
+#   scripts/check-project.sh --fast    # no Rust or Swift builds beyond the contracts, which open apps and attach disk images
 #   scripts/check-project.sh --repo    # only the checks that also run on Linux
 set -uo pipefail
 

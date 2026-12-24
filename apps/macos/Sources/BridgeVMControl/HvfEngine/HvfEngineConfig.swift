@@ -35,6 +35,8 @@ struct HvfEngineConfig: Equatable {
     var durableDiskWrites: Bool = false
     /// Windows runs on a copy of its disk that goes when it shuts down (HvfRollback.swift).
     var rollback: Bool = false
+    /// A second Windows display in a window of its own (HvfSecondDisplay.swift).
+    var secondDisplay: Bool = false
     /// The user's microphone setting. It reaches the VM only with macOS's permission
     /// (HvfMicrophoneSetting.swift); otherwise the guest has no microphone.
     var microphoneEnabled: Bool = false
@@ -69,6 +71,8 @@ struct HvfEngineConfig: Equatable {
 
     /// Retina resolution needs the 2D virtio display: the signed display driver with 3D off.
     var offersRetinaResolution: Bool { virtioGpu2d && !virtioGpu3d && !linuxGuest }
+    /// Only the 2D display driver runs a second display.
+    var usesSecondDisplay: Bool { secondDisplay && offersRetinaResolution }
     var requestsRetinaResolution: Bool { retinaResolution == true && offersRetinaResolution }
     /// HvfDisplayResizeRequest's `retina`: nil for a VM that never set it, otherwise whether it draws at Retina.
     var retinaResizeSetting: Bool? { retinaResolution == nil ? nil : requestsRetinaResolution }
@@ -93,19 +97,17 @@ struct HvfEngineConfig: Equatable {
             runnerPath,
             "--launch-spec", manifestPath,
             "--helper", probePath,
-            "--helper-firmware", firmwareCodePath,
-            "--helper-evidence-dir", evidenceDir
+            "--helper-firmware", firmwareCodePath
         ]
         args.append(contentsOf: linuxGuest ? ["--helper-linux-guest"] : ["--helper-agent-control", ctlFilePath])
+        args.append(contentsOf: ["--helper-evidence-dir", evidenceDir])
         if linuxGuest, let installerISO { args.append(contentsOf: ["--helper-installer-iso", installerISO]) }
         if let tools = HvfGuestTools.attachment(self) {
             args.append(contentsOf: ["--helper-guest-tools", tools])
         }
         for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
         if let libraryContext {
-            if !linuxGuest {
-                args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
-            }
+            args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
             if rollback {
                 args.append(contentsOf: ["--helper-rollback-dir", HvfRollback.directory(bundlePath: libraryContext.config.bundlePath).path])
             }
@@ -118,6 +120,7 @@ struct HvfEngineConfig: Equatable {
             args.append(contentsOf: ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"])
         } else if virtioGpu2d {
             args.append("--virtio-gpu")
+            if usesSecondDisplay { args.append("--helper-second-display") }
         }
         if nvmeBufferedIO { args.append("--nvme-buffered-io") }
         if durableDiskWrites { args.append("--nvme-durable-flush") }
@@ -162,7 +165,7 @@ struct HvfEngineConfig: Equatable {
         guard virtioGpu3d, !HvfGraphics3DStack.available(repoRoot: repoRoot) else { return self }
         var config = self
         config.virtioGpu3d = false
-        if let saved = libraryContext?.config { config.virtioGpu2d = saved.virtioDisplayDriverInstalled == true }
+        if let saved = libraryContext?.config { config.virtioGpu2d = saved.isLinux || saved.virtioDisplayDriverInstalled == true }
         return config
     }
 }

@@ -18,6 +18,8 @@ extension HvfEngineSession {
             case let .key(command):
                 if command.hasPrefix(HvfModifierChord.up) { continue }
                 let key = HvfModifierChord.heldAction(command) ?? command
+                // A captured mouse's held key: a tap of it would type into the sign-in or UAC screen.
+                if key != command, HvfModifierChord.isCharacter(key) || HvfModifierChord.modifiers.contains(key) { continue }
                 sent = legacyPaste.pending != nil ? legacyPaste.hold(.key(key)) : appendLiveInput("KEY " + key)
             case let .text(text, draft):
                 if legacyPaste.pending != nil {
@@ -45,10 +47,12 @@ extension HvfEngineSession {
     }
 
     /// The input.ctl form of an ordered pointer event without its held modifiers (the HID route has none), or nil
-    /// for what the VMM's mouse cannot do: the middle button, and a scroll of less than one vertical notch.
+    /// for what the VMM's mouse cannot do: the second display, the middle button, a captured mouse, and a scroll of
+    /// less than one vertical notch.
     static func legacyPointerLine(_ pointer: String) -> String? {
         let fields = pointer.split(separator: ":", omittingEmptySubsequences: false)
-        guard fields.count >= 2 else { return nil }
+        guard fields.count >= 2, !fields[1].hasSuffix("here"),
+              HvfPointerInputEncoding.secondDisplayPlace(pointer) == nil else { return nil }
         if fields[0] == "scrollunits" {
             let parts = fields[1].split(separator: "@")
             guard parts.count == 2, let vertical = parts[0].split(separator: ",").first.flatMap({ Int($0) }) else { return nil }

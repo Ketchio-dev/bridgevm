@@ -10,177 +10,66 @@ use std::time::Duration;
 use std::time::Instant;
 
 #[test]
-fn async_present_returns_flush_without_blocking_on_the_renderer() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    backend.lock().unwrap().async_present_stall = true;
-    dev.gpu.set_3d_scanout_async_present(true);
+fn a_flush_does_not_wait_for_the_renderer() {
+    let (mut dev, backend, mut mem) = rendered_scanout_dev();
+    dev.gpu.scanout.fill(0xaa);
+    backend.lock().unwrap().stall_scanout_reads = true;
 
     let resp = submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
     assert_eq!(read_le_u32(&resp, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    assert!(backend.lock().unwrap().scanout_reads.is_empty());
+    assert_eq!(dev.gpu.service_scanout_readback(), None);
+    assert_eq!(backend.lock().unwrap().scanout_reads, [(31, 1280, 800)]);
+    assert_eq!(dev.gpu.scanout[..4], [0xaa; 4], "the renderer still works");
 
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-
-    // The present was handed to the worker, and the device thread did not wait
-    // for it: no readback has landed even though the frame was dispatched.
-    assert_eq!(
-        backend.lock().unwrap().async_present_starts,
-        vec![(31, 1280, 800)]
-    );
-    assert_eq!(dev.stats().scanout_readbacks, 0);
+    backend.lock().unwrap().finish_scanout_reads();
+    dev.gpu.service_scanout_readback();
+    assert_eq!(dev.gpu.scanout[..8], [0, 1, 2, 3, 4, 5, 6, 7]);
+    // The whole frame was swapped in, not copied.
+    assert_eq!(dev.gpu.scanout_readback_scratch[..4], [0xaa; 4]);
 }
 
 #[test]
-fn async_present_applies_the_readback_once_the_worker_finishes() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    dev.gpu.set_3d_scanout_async_present(true);
-    dev.gpu.scanout.fill(0xaa);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-
-    assert_eq!(
-        backend.lock().unwrap().async_present_starts,
-        vec![(31, 1280, 800)]
-    );
-    assert_eq!(dev.stats().scanout_readbacks, 1);
-    assert!(dev
-        .gpu
-        .scanout_readback_scratch
-        .iter()
-        .all(|byte| *byte == 0xaa));
-}
-
-#[test]
-fn async_readback_keeps_the_last_flush_until_pacing_allows_it() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    dev.gpu.set_3d_scanout_async_present(true);
-    dev.gpu
-        .set_3d_scanout_readback_interval(Duration::from_secs(60));
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    for _ in 0..3 {
-        dev.gpu.service_deferred_3d_scanout();
-    }
-    assert_eq!(dev.stats().scanout_readbacks, 1);
-    dev.gpu.scanout.fill(0xaa);
-
-    // The guest draws once more and goes idle. No IOSurface blit can show this frame.
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    for _ in 0..3 {
-        dev.gpu.service_deferred_3d_scanout();
-    }
-    assert_eq!(dev.stats().scanout_readbacks, 1);
-    dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
-    for _ in 0..3 {
-        dev.gpu.service_deferred_3d_scanout();
-    }
-    assert_eq!(dev.stats().scanout_readbacks, 2);
-    assert_eq!(&dev.gpu.scanout[..4], &[0, 1, 2, 3]);
-    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 2);
-}
-
-#[test]
-fn queue_scanout_arms_only_for_pending_paced_damage() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    dev.gpu.set_3d_scanout_async_present(true);
+fn readbacks_are_paced_and_the_last_flush_is_never_lost() {
+    let (mut dev, backend, mut mem) = rendered_scanout_dev();
     let interval = Duration::from_secs(60);
     dev.gpu.set_3d_scanout_readback_interval(interval);
-    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+    assert_eq!(dev.gpu.service_scanout_readback(), None);
     submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    assert!(dev.gpu.queue_scanout_deadline().unwrap() <= Instant::now());
-    assert_eq!(dev.gpu.queue_scanout_deadline(), None); // Worker now owns it.
-    assert_eq!(dev.gpu.queue_scanout_deadline(), None); // Completion wake.
-    assert_eq!(dev.stats().scanout_readbacks, 1);
+    assert_eq!(dev.gpu.service_scanout_readback(), None);
+    dev.gpu.scanout.fill(0xaa);
+
+    // The guest draws once more and goes idle.
     submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
     let due = dev.gpu.last_3d_scanout_readback.unwrap() + interval;
-    assert_eq!(dev.gpu.queue_scanout_deadline(), Some(due));
-    assert_eq!(dev.gpu.queue_scanout_deadline(), Some(due));
+    assert_eq!(dev.gpu.service_scanout_readback(), Some(due));
+    assert_eq!(dev.gpu.service_scanout_readback(), Some(due));
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
     dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
-    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
-    assert_eq!(dev.gpu.queue_scanout_deadline(), None);
-    assert_eq!(dev.stats().scanout_readbacks, 2);
+    assert_eq!(dev.gpu.service_scanout_readback(), None);
+    assert_eq!(dev.gpu.scanout[..4], [0, 1, 2, 3]);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
 }
 
 #[test]
-fn async_present_never_queues_more_than_one_pending_frame() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    backend.lock().unwrap().async_present_stall = true;
-    dev.gpu.set_3d_scanout_async_present(true);
-
-    dev.gpu
-        .set_3d_scanout_readback_interval(Duration::from_secs(60));
-    // Many flushes while the worker is stalled must not accumulate work.
+fn flushes_during_a_read_become_one_next_read() {
+    let (mut dev, backend, mut mem) = rendered_scanout_dev();
+    backend.lock().unwrap().stall_scanout_reads = true;
     for _ in 0..50 {
         submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-        dev.gpu.service_deferred_3d_scanout();
-        dev.gpu.service_deferred_3d_scanout();
+        dev.gpu.service_scanout_readback();
     }
-
-    // Exactly one present is executing; the rest were superseded, not queued.
-    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
-    backend.lock().unwrap().async_present_stall = false;
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(dev.stats().scanout_readbacks, 1);
-    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
-    // Completion restarted the pacing interval. Only the latest replacement
-    // should reach the worker when the interval expires, even without a kick.
-    dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(dev.stats().scanout_readbacks, 2);
-    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 2);
-}
-
-#[test]
-fn disabling_async_present_drains_the_worker_before_switching_back() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    dev.gpu.set_3d_scanout_async_present(true);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-
-    // Switching modes must not abandon a buffer the worker still owns.
-    dev.gpu.set_3d_scanout_async_present(false);
-
-    // The synchronous path is authoritative again.
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert!(!backend.lock().unwrap().scanout_reads.is_empty());
-}
-
-#[test]
-fn a_backend_without_an_async_path_falls_back_to_the_inline_present() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    // async_present stays false: the mock refuses scanout_present_start.
-    dev.gpu.set_3d_scanout_async_present(true);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-
-    // No async start was served, and the synchronous readback still happened,
-    // so enabling async on an unsupporting backend cannot lose frames.
-    assert!(backend.lock().unwrap().async_present_starts.is_empty());
-    assert_eq!(backend.lock().unwrap().scanout_reads, vec![(31, 1280, 800)]);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
+    backend.lock().unwrap().finish_scanout_reads();
+    dev.gpu.service_scanout_readback();
+    dev.gpu.service_scanout_readback();
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
 }
 
 #[test]
 fn repeated_set_scanout_keeps_in_flight_damage_before_a_disjoint_flush() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    backend.lock().unwrap().async_present_stall = true;
-    dev.set_3d_scanout_async_present(true);
+    let (mut dev, backend, mut mem) = rendered_scanout_dev();
+    backend.lock().unwrap().stall_scanout_reads = true;
     let first = Rect {
         x: 0,
         y: 0,
@@ -188,23 +77,14 @@ fn repeated_set_scanout_keeps_in_flight_damage_before_a_disjoint_flush() {
         height: 1,
     };
     let second = Rect { x: 2, ..first };
-
-    let response = submit_control(&mut dev, &mut mem, &flush_req(31, first), 24);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-    dev.gpu.queue_scanout_deadline(); // Fresh flush.
-    dev.gpu.queue_scanout_deadline(); // Worker owns the first update.
-    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
+    submit_control(&mut dev, &mut mem, &flush_req(31, first), 24);
+    dev.gpu.service_scanout_readback();
 
     // Same resource, same source rectangle. The second flush doesn't cover the first.
-    let repeat = set_scanout_req(31, 1280, 800);
-    let response = submit_control(&mut dev, &mut mem, &repeat, 24);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-    let response = submit_control(&mut dev, &mut mem, &flush_req(31, second), 24);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-    dev.gpu.queue_scanout_deadline();
-    backend.lock().unwrap().async_present_stall = false;
-    dev.gpu.queue_scanout_deadline(); // Collect first, dispatch second.
-    dev.gpu.queue_scanout_deadline(); // Collect second. No more guest commands.
+    submit_control(&mut dev, &mut mem, &set_scanout_req(31, 1280, 800), 24);
+    submit_control(&mut dev, &mut mem, &flush_req(31, second), 24);
+    backend.lock().unwrap().finish_scanout_reads();
+    dev.gpu.service_scanout_readback();
 
     let frame = dev.scanout().unwrap();
     assert_eq!(&frame.bytes[8..12], &[8, 9, 10, 11]);
@@ -212,176 +92,23 @@ fn repeated_set_scanout_keeps_in_flight_damage_before_a_disjoint_flush() {
 }
 
 #[test]
-fn async_present_survives_a_scanout_change_without_applying_a_stale_frame() {
-    // Disable the scanout.
-    assert_present_discarded(&set_scanout_req(0, 1280, 800));
-    // The source rectangle changes even though the resource and display size don't.
-    assert_present_discarded(&set_scanout_req(31, 1024, 768));
-}
+fn a_read_from_before_a_scanout_change_is_not_shown() {
+    // The scanout goes off, or shows another part of the same resource.
+    for change in [
+        set_scanout_req(0, 1280, 800),
+        set_scanout_req(31, 1024, 768),
+    ] {
+        let (mut dev, backend, mut mem) = rendered_scanout_dev();
+        backend.lock().unwrap().stall_scanout_reads = true;
+        submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
+        dev.gpu.service_scanout_readback();
+        assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
 
-fn assert_present_discarded(change: &[u8]) {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    backend.lock().unwrap().async_present = true;
-    backend.lock().unwrap().async_present_stall = true;
-    dev.gpu.set_3d_scanout_async_present(true);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
-
-    let response = submit_control(&mut dev, &mut mem, change, 24);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-
-    // Let the stalled present finish and be collected; it must be discarded
-    // rather than composited onto the now-different scanout.
-    backend.lock().unwrap().async_present_stall = false;
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(dev.stats().scanout_readbacks, 0);
-}
-
-#[test]
-fn deferred_scanout_moves_readback_off_the_flush_path() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-
-    let resp = submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    assert_eq!(read_le_u32(&resp, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-    // Flush responded OK without any backend readback.
-    assert!(backend.lock().unwrap().scanout_reads.is_empty());
-
-    // The drain pass of the arming exit skips (fresh guard)...
-    dev.gpu.service_deferred_3d_scanout();
-    assert!(backend.lock().unwrap().scanout_reads.is_empty());
-    // ...and the next drain pass services it.
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().scanout_reads, vec![(31, 1280, 800)]);
-
-    let stats = dev.stats();
-    assert_eq!(stats.deferred_scanout_flushes, 1);
-    assert_eq!(stats.deferred_scanout_serviced, 1);
-    assert_eq!(stats.scanout_readbacks, 1);
-    assert_eq!(stats.scanout_readback_throttled, 0);
-}
-
-#[test]
-fn deferred_scanout_coalesces_flushes_into_one_readback() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
-
-    let stats = dev.stats();
-    assert_eq!(stats.deferred_scanout_flushes, 3);
-    assert_eq!(stats.deferred_scanout_serviced, 1);
-}
-
-#[test]
-fn iosurface_scanout_blits_on_every_service_while_readback_stays_paced() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    dev.gpu.set_3d_scanout_iosurface(true, false);
-
-    // First frame: blit + readback (readback always due first time).
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    {
-        let inner = backend.lock().unwrap();
-        assert_eq!(inner.scanout_blits, vec![(31, 1280, 800)]);
-        assert_eq!(inner.scanout_reads.len(), 1);
+        submit_control(&mut dev, &mut mem, &change, 24);
+        backend.lock().unwrap().finish_scanout_reads();
+        dev.gpu.service_scanout_readback();
+        assert!(dev.gpu.scanout.iter().all(|&byte| byte == 0));
     }
-
-    // With pacing far out, later frames still blit (fresh display) but
-    // the CPU readback is withheld.
-    dev.gpu
-        .set_3d_scanout_readback_interval(Duration::from_secs(60));
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    let inner = backend.lock().unwrap();
-    assert_eq!(inner.scanout_blits.len(), 3);
-    assert_eq!(inner.scanout_reads.len(), 2);
-    drop(inner);
-    assert_eq!(dev.stats().scanout_blits, 3);
-}
-
-#[test]
-fn a_new_helper_or_a_device_reset_forgets_the_published_iosurface() {
-    let (mut dev, _backend, mut mem) = deferred_scanout_dev();
-    let path =
-        std::env::temp_dir().join(format!("bvm-iosurface-{}.fb.iosurface", std::process::id()));
-    // Left by the helper that ran before a Windows restart.
-    std::fs::write(&path, "7 1280 800\n").unwrap();
-    dev.gpu.published_iosurface = Some(path.clone());
-    dev.gpu.set_3d_scanout_iosurface(true, false);
-    assert!(
-        !path.exists(),
-        "the old surface is not shown over the boot screens"
-    );
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert!(
-        path.exists(),
-        "Windows drawing through 3D publishes its surface"
-    );
-    dev.gpu.reset_runtime_state();
-    assert!(!path.exists());
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn iosurface_scanout_blits_on_sync_flush_too() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-    dev.gpu.set_3d_scanout_deferred(false);
-    dev.gpu.set_3d_scanout_iosurface(true, false);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    let inner = backend.lock().unwrap();
-    assert_eq!(inner.scanout_blits.len(), 1);
-    assert_eq!(inner.scanout_reads.len(), 1);
-}
-
-#[test]
-fn deferred_scanout_holds_pending_when_pacing_not_due_instead_of_dropping() {
-    let (mut dev, backend, mut mem) = deferred_scanout_dev();
-
-    // First flush services immediately (no prior readback).
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 1);
-
-    // With a long pacing interval, the next flush stays pending —
-    // not dropped, and not counted as throttled.
-    dev.gpu
-        .set_3d_scanout_readback_interval(Duration::from_secs(60));
-    // Re-arm pacing state: interval setter clears last-readback, so
-    // perform one readback to start the pacing window.
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
-
-    submit_control(&mut dev, &mut mem, &flush_res_31(), 24);
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
-    assert_eq!(dev.stats().scanout_readback_throttled, 0);
-
-    // Dropping the pacing interval lets the held frame service.
-    dev.gpu.set_3d_scanout_readback_interval(Duration::ZERO);
-    dev.gpu.service_deferred_3d_scanout();
-    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 3);
-    assert_eq!(dev.stats().deferred_scanout_serviced, 3);
 }
 
 #[test]
@@ -792,7 +519,6 @@ fn host_vblank_pacing_parks_empty_context_zero_submits_and_retires_one_per_inter
         u16::from_le_bytes(mem.read(0x4000_3000 + 2, 2).try_into().unwrap()),
         1
     );
-    assert_eq!(dev.stats().vblank_paced_count, 1);
     assert_eq!(
         read_le_u32(&mem.read(0x4000_9000, 24), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
@@ -807,7 +533,6 @@ fn host_vblank_pacing_parks_empty_context_zero_submits_and_retires_one_per_inter
         u16::from_le_bytes(mem.read(0x4000_3000 + 2, 2).try_into().unwrap()),
         2
     );
-    assert_eq!(dev.stats().vblank_paced_count, 2);
     assert_eq!(dev.gpu.pending_vblank.len(), 1);
 
     dev.gpu.drain_host_vblank_at(&mut mem, late + interval);
@@ -815,7 +540,6 @@ fn host_vblank_pacing_parks_empty_context_zero_submits_and_retires_one_per_inter
         u16::from_le_bytes(mem.read(0x4000_3000 + 2, 2).try_into().unwrap()),
         3
     );
-    assert_eq!(dev.stats().vblank_paced_count, 3);
     assert!(dev.gpu.pending_vblank.is_empty());
 }
 

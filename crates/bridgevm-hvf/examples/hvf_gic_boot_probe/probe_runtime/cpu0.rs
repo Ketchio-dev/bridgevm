@@ -251,7 +251,7 @@ impl BootGeneration {
                 )));
             }
             if let Some(&action) = secondaries.shared.terminal.get() {
-                return Err(Stop::guest(action));
+                return Err(guest_stop(probe, action));
             }
         }
         let max_exits = probe.config.max_exits;
@@ -311,7 +311,7 @@ impl BootGeneration {
             Handled::CpuOff => {
                 hv_vcpu_set_reg(probe.vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
             }
-            Handled::Terminal(action) => return Err(Stop::guest(action)),
+            Handled::Terminal(action) => return Err(guest_stop(probe, action)),
         }
         Ok(Some(Wake::Guest))
     }
@@ -352,4 +352,14 @@ impl BootGeneration {
 /// does, so the runtime recreates the helper.
 fn host_reset() -> Stop {
     Stop::new(StopKind::Reset, "host reset (input.ctl RESET)")
+}
+
+/// The guest's SYSTEM_OFF or SYSTEM_RESET, from any vCPU. A power-off that
+/// answers a restart asked for through input.ctl counts as the reset.
+fn guest_stop(probe: &Probe<'_>, action: PsciTerminalAction) -> Stop {
+    let off = action == PsciTerminalAction::SystemOff;
+    if off && probe.services.live_input.restarts(Instant::now()) {
+        return Stop::guest(PsciTerminalAction::SystemReset);
+    }
+    Stop::guest(action)
 }

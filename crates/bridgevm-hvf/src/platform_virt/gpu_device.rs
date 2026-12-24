@@ -188,15 +188,13 @@ impl VirtPlatform {
     pub fn has_virtio_gpu_queue_scanout(&self) -> bool {
         self.virtio_gpu.as_ref().is_some_and(|dev| {
             let gpu = &dev.gpu;
-            gpu.scanout_async_present
-                && !gpu.scanout_iosurface
-                && (gpu.pending_3d_scanout.is_some() || gpu.async_present_pending.is_some())
+            gpu.pending_3d_scanout.is_some() || gpu.scanout_readback.is_some()
         })
     }
 
     /// Called on the queue thread after sending the pass's interrupts.
     pub fn service_virtio_gpu_queue_scanout(&mut self) -> Option<std::time::Instant> {
-        self.virtio_gpu.as_mut()?.gpu.queue_scanout_deadline()
+        self.virtio_gpu.as_mut()?.gpu.service_scanout_readback()
     }
 
     pub fn virtio_gpu_host_visible_bar_base(&self) -> Option<u64> {
@@ -303,7 +301,6 @@ impl VirtPlatform {
     /// while timer exits keep it running.
     pub fn poll_virtio_gpu_fences(&mut self, mem: &mut dyn GuestMemoryMut) {
         if let Some(dev) = self.virtio_gpu.as_mut() {
-            dev.service_deferred_3d_scanout();
             dev.drain_host_vblank(mem);
             dev.drain_completed_fences(mem);
             self.flush_virtio_gpu_pending_msix();

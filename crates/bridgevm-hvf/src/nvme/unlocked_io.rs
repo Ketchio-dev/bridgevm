@@ -237,7 +237,7 @@ impl NvmeController {
 
     /// Queue an I/O-queue READ, WRITE or Deallocate to run without the
     /// platform lock. `false` leaves it to the inline path, which reports any
-    /// error: unlocked I/O off, not a write-back raw file, no host pointers,
+    /// error: unlocked I/O off, not a write-back raw file or a disc's contents, no host pointers,
     /// an invalid range, PRP list or range list, or nothing to deallocate.
     pub(crate) fn defer_io(
         &mut self,
@@ -252,10 +252,7 @@ impl NvmeController {
             NVM_OP_DATASET_MANAGEMENT => return self.defer_deallocate(sqid, cqid, cmd, mem),
             _ => return false,
         };
-        let Some((file, byte_len)) = self.unlocked_file(sqid, cmd.nsid) else {
-            return false;
-        };
-        let Some((offset, len)) = transfer_range(cmd, byte_len) else {
+        let Some((file, offset, len)) = self.unlocked_range(sqid, cmd, write) else {
             return false;
         };
         let Some(scratch) = self.guest_segments(cmd, len, mem) else {
@@ -322,10 +319,37 @@ impl NvmeController {
         true
     }
 
+    /// The file, offset and length a READ or WRITE without the lock transfers:
+    /// also a READ of an inserted disc's contents.
+    fn unlocked_range(
+        &self,
+        sqid: u16,
+        cmd: &SubmissionEntry,
+        write: bool,
+    ) -> Option<(Arc<File>, u64, usize)> {
+        if let Some((file, byte_len)) = self.unlocked_file(sqid, cmd.nsid) {
+            let (offset, len) = transfer_range(cmd, byte_len)?;
+            return Some((file, offset, len));
+        }
+        let Some(DiskBackend::Iso(disc)) = self.backend_for_nsid(cmd.nsid) else {
+            return None;
+        };
+        if write || !self.unlocked_queue(sqid) {
+            return None;
+        }
+        let (offset, len) = transfer_range(cmd, disc.byte_len())?;
+        let (file, at) = disc.file_range(offset, len)?;
+        Some((file, at, len))
+    }
+
+    fn unlocked_queue(&self, sqid: u16) -> bool {
+        self.unlocked_io && sqid != 0 && self.direct_dma_enabled
+    }
+
     /// The file and length of `nsid` for a job without the lock: unlocked
     /// I/O and direct DMA on, an I/O queue and a write-back raw file.
     fn unlocked_file(&self, sqid: u16, nsid: u32) -> Option<(Arc<File>, u64)> {
-        if !self.unlocked_io || sqid == 0 || !self.direct_dma_enabled {
+        if !self.unlocked_queue(sqid) {
             return None;
         }
         match self.backend_for_nsid(nsid) {

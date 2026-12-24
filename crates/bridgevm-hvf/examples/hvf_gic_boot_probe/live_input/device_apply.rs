@@ -24,7 +24,11 @@ impl LiveInputController {
             .iter()
             .position(LiveInputCommand::is_power_button)
         {
-            self.pending.remove(index);
+            let restart = matches!(
+                self.pending.remove(index),
+                Some(LiveInputCommand::PowerButton(true))
+            );
+            self.restart_pressed = restart.then_some(now);
             press_power_button(platform);
         }
         self.read_suspend();
@@ -162,6 +166,14 @@ impl LiveInputController {
             Err(_) => return, // busy, or judged once it is in front
         }
         self.pending.remove(index);
+    }
+
+    /// Whether a guest power-off at `now` is the restart the app asked for. A
+    /// desktop may ask first for a minute, and its services take their time;
+    /// after that the user kept the guest running, and a power-off is one.
+    pub fn restarts(&self, now: Instant) -> bool {
+        self.restart_pressed
+            .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(180))
     }
 
     /// True when a RESET line was read since the last call: the run loop then

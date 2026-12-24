@@ -18,7 +18,10 @@ final class HvfWindowsSnapshotModel: ObservableObject {
             operation == .restore ? "Restore “\(label)”?" : "Delete “\(label)”?"
         }
         var message: String {
-            operation == .restore ? "Restoring “\(label)” discards all disk changes made since this snapshot." + (live ? " The next start continues Windows as it was then." : "") : "This permanently deletes the snapshot “\(label)” and preserves the current VM disk."
+            operation == .restore
+                ? "The VM’s disk goes back to this snapshot. Everything changed on it since then is lost."
+                    + (live ? " The next start continues Windows as it was then." : "")
+                : "You can’t undo this. The VM and its other snapshots stay as they are."
         }
         var action: String { operation == .restore ? "Restore" : "Delete" }
     }

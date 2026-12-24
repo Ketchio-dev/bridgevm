@@ -410,3 +410,40 @@ fn a_data_disk_that_cannot_be_used_is_left_out_and_a_leased_one_is_held() {
     drop(owner);
     MediaLease::acquire([data.as_path()]).unwrap();
 }
+
+/// Each save cut short by a crash or Force Stop left 64 MiB beside the vars.
+#[test]
+fn a_save_removes_what_an_interrupted_run_left() {
+    let s = Scratch::new("runtime-staging-debris");
+    let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    let mut media = VirtBootMediaConfig::qemu_defaults();
+    media.flash_vars = WritableMedia::new(s.write("vars", b"old")).with_write_back(true);
+    let left = s.write(&format!(".bridgevm-write-{dead}-3.tmp"), b"cut short");
+    // launchd's process ID stands for another VM that is still running.
+    let running = s.write(".bridgevm-write-1-0.tmp", b"another VM");
+    let other = s.write(&format!(".bridgevm-write-{dead}-notes.tmp"), b"not ours");
+    let mut guard = acquire(&mut media).unwrap();
+    guard.persist_vars(b"new").unwrap();
+    assert_eq!(fs::read(s.path("vars")).unwrap(), b"new");
+    assert!(!left.exists());
+    assert!(running.exists() && other.exists());
+}
+
+/// The firmware's vars image is 64 MiB, nearly all of it zeros.
+#[test]
+#[cfg(target_os = "macos")]
+fn saved_vars_take_only_the_space_of_their_contents() {
+    let s = Scratch::new("runtime-sparse-vars");
+    let mut media = VirtBootMediaConfig::qemu_defaults();
+    media.flash_vars = WritableMedia::new(s.write("vars", b"old")).with_write_back(true);
+    let mut vars = vec![0u8; 64 << 20];
+    vars[5000] = 7;
+    vars[700_000] = 9;
+    let mut guard = acquire(&mut media).unwrap();
+    guard.persist_vars(&vars).unwrap();
+    assert!(fs::read(s.path("vars")).unwrap() == vars);
+    let allocated = fs::metadata(s.path("vars")).unwrap().blocks() * 512;
+    assert!(allocated < 8 << 20, "{allocated} bytes");
+}

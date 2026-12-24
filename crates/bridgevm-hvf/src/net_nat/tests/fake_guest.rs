@@ -24,7 +24,7 @@ const GUEST_ISN: u32 = 0x5100_0000;
 
 pub(super) struct FakeGuest {
     server_port: u16,
-    seq: u32,
+    pub(super) seq: u32,
     rcv_nxt: u32,
     capacity: usize,
     unread: usize,

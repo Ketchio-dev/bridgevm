@@ -72,6 +72,8 @@ struct HvfVirtualMachineMenuState: Equatable {
     var appWindowsOn = false
     var appWindowsAvailable = false // Leave always; Enter while Windows runs with Guest Tools connected
     var linux = false // hides what only Windows with Guest Tools takes
+    var secondDisplay = false // the VM has one (HvfSecondDisplay)
+    var secondDisplayAvailable = false
     var taskbarShown = false // App Windows shows Windows' taskbar (offered while App Windows is on)
 }
 
@@ -92,6 +94,8 @@ extension HvfVirtualMachineMenuState {
         stops = session.mayHaveOwnedWork && session.terminationStopAvailable && !session.runtimeStartupWorkerPending
         if case .connected = session.connectionState { listsWindows = !session.pause.holdsInput }
         windowsAppsUnavailable = HvfGuestStartApps.unavailableReason(session)
+        secondDisplay = session.config.usesSecondDisplay
+        secondDisplayAvailable = session.secondDisplay.drawn && session.appWindows == nil
         appWindowsOn = session.appWindows != nil || session.appWindowsPending != nil
         appWindowsAvailable = appWindowsOn
             || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))
@@ -114,7 +118,7 @@ extension EnvironmentValues {
 }
 
 enum HvfVirtualMachineMenuAction {
-    case ctrlAltDelete, screenCapture, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar
+    case ctrlAltDelete, screenCapture, pause, suspend, insertDisc, ejectDisc, restart, stop, windows, appWindows, taskbar, secondDisplay
     case startApp(HvfGuestStartApp), allApps, refreshApps
 }
 
@@ -134,6 +138,8 @@ extension HvfDisplayWindowState {
             if let url = HvfDisc.choose() { tell(session.insertDisc(url)) }
         case .ejectDisc:
             tell(session.ejectDisc())
+        case .secondDisplay:
+            session.secondDisplay.show()
         case .restart:
             switch session.requestRestart() {
             case .requested: break
@@ -160,8 +166,8 @@ extension HvfDisplayWindowState {
     /// The dashboard's Reset confirmation (HvfRestartControl), as a sheet on the VM window.
     private func confirmReset(_ prompt: HvfResetPrompt) {
         let alert = NSAlert()
-        alert.messageText = HvfRestartControl<EmptyView>.title(prompt)
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt, linux: session.isLinuxGuest)
+        alert.messageText = session.guestText(HvfRestartControl<EmptyView>.title(prompt))
+        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Reset").hasDestructiveAction = true
         if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
@@ -298,7 +304,7 @@ struct HvfVirtualMachineMenuItems: View {
         if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
-        if !state.linux { Button("Suspend") { perform(.suspend) }.disabled(!state.suspends) }
+        Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
         if !state.linux { windowsItems }
@@ -319,6 +325,10 @@ struct HvfVirtualMachineMenuItems: View {
         .accessibilityIdentifier("runtime.windowsApps")
         Button("Show Open Windows") { perform(.windows) }.disabled(!state.listsWindows)
             .accessibilityIdentifier("runtime.windows.open")
+        if state.secondDisplay {
+            Button("Show Second Display") { perform(.secondDisplay) }.disabled(!state.secondDisplayAvailable)
+                .accessibilityIdentifier("runtime.secondDisplay")
+        }
         Button(HvfAppWindows.menuTitle(on: state.appWindowsOn)) { perform(.appWindows) }.disabled(!state.appWindowsAvailable)
             .keyboardShortcut(HvfAppWindows.shortcut)
             .accessibilityIdentifier("runtime.appWindows")

@@ -397,7 +397,7 @@ pub(super) fn program_config_msix_vector(dev: &mut VirtioPciGpu, vector: u16) {
     );
 }
 
-pub(super) fn deferred_scanout_dev() -> (VirtioPciGpu, Arc<Mutex<MockBackend>>, TestMem) {
+pub(super) fn rendered_scanout_dev() -> (VirtioPciGpu, Arc<Mutex<MockBackend>>, TestMem) {
     let (mut dev, backend) = dev_with_mock();
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
     let mut create = ctrl_req_ctx(VIRTIO_GPU_CMD_RESOURCE_CREATE_3D, 0);
@@ -419,7 +419,6 @@ pub(super) fn deferred_scanout_dev() -> (VirtioPciGpu, Arc<Mutex<MockBackend>>, 
     }
     submit_control(&mut dev, &mut mem, &create, 24);
     submit_control(&mut dev, &mut mem, &set_scanout_req(31, 1280, 800), 24);
-    dev.gpu.set_3d_scanout_deferred(true);
     (dev, backend, mem)
 }
 

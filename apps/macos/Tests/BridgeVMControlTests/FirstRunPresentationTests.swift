@@ -12,12 +12,13 @@ final class FirstRunPresentationTests: XCTestCase {
         let disk = root.appendingPathComponent("installed Windows")
         for file in [installer, disk] { try Data([0]).write(to: file) }
 
-        XCTAssertEqual(FirstRunMediaChoice.installer.droppedFile([installer]), installer)
-        XCTAssertEqual(FirstRunMediaChoice.disk.droppedFile([disk]), disk)
-        XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([installer]))
-        XCTAssertNil(FirstRunMediaChoice.installer.droppedFile([disk]))
-        XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([root]))
-        XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([disk, disk]))
+        XCTAssertEqual(NewVMDraft.Kind.installWindows.droppedFile([installer]), installer)
+        XCTAssertEqual(NewVMDraft.Kind.importDisk.droppedFile([disk]), disk)
+        XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([installer]))
+        XCTAssertNil(NewVMDraft.Kind.installWindows.droppedFile([disk]))
+        for file in [installer, disk] { XCTAssertEqual(NewVMDraft.Kind.linux.droppedFile([file]), file) }
+        XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([root]))
+        XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([disk, disk]))
     }
 
     /// An installer image not named .iso (the Create sheet also takes .img) goes to Install Windows, as
@@ -33,53 +34,46 @@ final class FirstRunPresentationTests: XCTestCase {
 
         XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: image.path, varsPath: ""),
                        VMLibrary.installerISORefusal)
-        XCTAssertEqual(FirstRunMediaChoice.installer.droppedFile([image]), image)
-        XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([image]))
+        XCTAssertEqual(NewVMDraft.Kind.installWindows.droppedFile([image]), image)
+        XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([image]))
     }
 
-    func testEmptyLibraryOffersWelcomeWithoutImportFieldsOrStatus() throws {
+    func testEmptyLibraryOffersWelcomeWithoutImportStatus() throws {
         try withLibrary { library in
             let body = FirstRunView(library: library).body
             XCTAssertEqual(values(FirstRunWelcomeView.self, in: body).count, 1)
-            XCTAssertTrue(values(FirstRunImportFields.self, in: body).isEmpty)
             XCTAssertTrue(values(FirstRunImportStatusView.self, in: body).isEmpty)
         }
     }
 
     /// A first-time user needs the installer before Install Windows can do anything.
     func testWelcomeLinksTheMicrosoftISODownload() throws {
-        let welcome = FirstRunWelcomeView(createAction: {}, importAction: {}, dropAction: { _, _ in false })
+        let welcome = FirstRunWelcomeView(choose: { _, _ in })
         let links = values(URL.self, in: welcome.choices)
         XCTAssertTrue(links.contains(CreateWindowsInstallFields.windowsISODownload), "\(links)")
     }
 
-    func testWelcomeCreateRequestsBlankFormInItsOwnWindow() throws {
+    func testAWelcomeChoiceOpensItsOwnBlankFormWithTheDroppedFile() throws {
         try withLibrary { library in
             var presentation = LibraryWindowPresentation()
             let binding = Binding(get: { presentation }, set: { presentation = $0 })
-            let welcome = FirstRunView(library: library).welcome(in: binding, diskPath: .constant(""))
-            XCTAssertNil(presentation.sheet)
-            welcome.createAction()
-            XCTAssertEqual(presentation.sheet, .create(installer: nil))
+            presentation.newVMDraft.varsPath = "/earlier/vars.fd"
+            let file = URL(fileURLWithPath: "/owned/file")
+            for kind in NewVMDraft.Kind.allCases {
+                presentation.sheet = nil
+                FirstRunView(library: library).choose(kind, file: file, in: binding)
+                XCTAssertEqual(presentation.sheet, .create)
+                let draft = presentation.newVMDraft
+                XCTAssertEqual(draft.kind, kind)
+                XCTAssertEqual(kind == .installWindows ? draft.isoPath : draft.diskPath, file.path)
+                XCTAssertEqual(draft.varsPath, "")
+            }
             XCTAssertNil(library.selectedID)
-            XCTAssertFalse(library.preparingNewVM)
+            XCTAssertFalse(library.preparingNewVM || library.firstRunImportBusy)
         }
     }
 
-    func testWelcomeImportOpensAnUnsubmittedWindowDraft() throws {
-        try withLibrary { library in
-            var presentation = LibraryWindowPresentation()
-            let binding = Binding(get: { presentation }, set: { presentation = $0 })
-            let welcome = FirstRunView(library: library).welcome(in: binding, diskPath: .constant(""))
-            welcome.importAction()
-            XCTAssertTrue(presentation.showsImportDraft)
-            XCTAssertNil(library.selectedID)
-            XCTAssertFalse(library.firstRunImportBusy)
-            XCTAssertNil(presentation.sheet)
-        }
-    }
-
-    func testActiveImportStagesAlwaysKeepStatusAndHideEditableFields() throws {
+    func testActiveImportStagesAlwaysKeepStatus() throws {
         try withLibrary { library in
             let operation = library.firstRunImport.begin()
             let stages: [FirstRunImportStage] = [.validating, .copying, .saving, .readingLibrary]
@@ -88,17 +82,17 @@ final class FirstRunPresentationTests: XCTestCase {
                 XCTAssertNil(library.selectedID, "Busy state must preserve progress without a route sentinel")
                 XCTAssertTrue(library.firstRunImportBusy)
                 XCTAssertEqual(library.firstRunImport.stage, stage)
-                assertImportPresentation(library, editable: false)
+                assertImportPresentation(library)
             }
         }
     }
 
-    func testFailedImportKeepsRetryFieldsAndStatusOnlyWhileTheImportIsShown() throws {
+    func testFailedImportKeepsItsStatusOnlyWhileTheImportIsShown() throws {
         try withLibrary { library in
             library.selectedID = LibraryModel.firstRunImportSelectionID
             library.firstRunImport.finish(error: "Owned test validation refusal")
             XCTAssertFalse(library.firstRunImportBusy)
-            assertImportPresentation(library, editable: true)
+            assertImportPresentation(library)
 
             // An old error alone does not keep the import form in front of Get Started.
             library.selectedID = nil
@@ -106,7 +100,7 @@ final class FirstRunPresentationTests: XCTestCase {
         }
     }
 
-    func testPublishedImportKeepsRecoveryStatusWithoutEditableFields() throws {
+    func testPublishedImportKeepsRecoveryStatus() throws {
         try withLibrary { library in
             let config = VMConfig(id: "owned-unadopted", name: "Owned unadopted", displayName: "Owned",
                 backendKind: "hvf-engine", bootMode: "windows-hvf",
@@ -118,20 +112,18 @@ final class FirstRunPresentationTests: XCTestCase {
                 library.firstRunImport.finish(error: warning, publishedConfig: config)
                 XCTAssertNil(library.selectedID)
                 XCTAssertFalse(library.firstRunImportBusy)
-                assertImportPresentation(library, editable: false)
+                assertImportPresentation(library)
             }
             library.firstRunImport.beginRecovery()
             XCTAssertTrue(library.firstRunImportBusy)
-            assertImportPresentation(library, editable: false)
+            assertImportPresentation(library)
         }
     }
 
-    private func assertImportPresentation(_ library: LibraryModel, editable: Bool,
+    private func assertImportPresentation(_ library: LibraryModel,
         file: StaticString = #filePath, line: UInt = #line) {
         let body = FirstRunView(library: library).body
         XCTAssertTrue(values(FirstRunWelcomeView.self, in: body).isEmpty, file: file, line: line)
-        XCTAssertEqual(values(FirstRunImportFields.self, in: body).count, editable ? 1 : 0,
-            file: file, line: line)
         let status = values(FirstRunImportStatusView.self, in: body)
         XCTAssertEqual(status.count, 1, file: file, line: line)
         XCTAssertTrue(status.first?.library === library, file: file, line: line)

@@ -95,6 +95,7 @@ pub(crate) fn create_secondary_hvf_vcpu(
         );
     }
     let guard = HvVcpuGuard { vcpu };
+    hide_sme(vcpu);
     unsafe {
         assert_eq!(
             hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MPIDR_EL1, control.mpidr),

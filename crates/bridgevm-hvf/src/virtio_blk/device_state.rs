@@ -1,6 +1,5 @@
 //! The VirtioMmioBlock device model, stats, constructors, and reset.
 
-use super::VIRTIO_BLK_F_RO;
 use super::*;
 use std::io;
 use std::path::Path;
@@ -9,7 +8,6 @@ use std::path::Path;
 pub struct VirtioMmioBlock {
     pub(crate) backend: RawFileBackend,
     pub(crate) stats: VirtioMmioBlockStats,
-    pub(crate) transport: VirtioMmioTransport,
     pub(crate) device_features_sel: u32,
     pub(crate) driver_features_sel: u32,
     pub(crate) driver_features: [u32; 2],
@@ -30,7 +28,6 @@ pub struct VirtioMmioBlock {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VirtioMmioBlockStats {
-    pub transport_version: u32,
     pub notify_count: u64,
     pub request_count: u64,
     pub read_count: u64,
@@ -51,21 +48,9 @@ pub struct VirtioMmioBlockStats {
 
 impl VirtioMmioBlock {
     pub fn open_read_only(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::open_read_only_with_transport(path, VirtioMmioTransport::Legacy)
-    }
-
-    pub(crate) fn open_read_only_modern(path: impl AsRef<Path>) -> io::Result<Self> {
-        Self::open_read_only_with_transport(path, VirtioMmioTransport::Modern)
-    }
-
-    pub(crate) fn open_read_only_with_transport(
-        path: impl AsRef<Path>,
-        transport: VirtioMmioTransport,
-    ) -> io::Result<Self> {
         Ok(Self {
             backend: RawFileBackend::open(path)?,
             stats: VirtioMmioBlockStats::default(),
-            transport,
             device_features_sel: 0,
             driver_features_sel: 0,
             driver_features: [0; 2],
@@ -95,7 +80,6 @@ impl VirtioMmioBlock {
 
     pub fn stats(&self) -> VirtioMmioBlockStats {
         let mut stats = self.stats;
-        stats.transport_version = self.transport.version();
         stats.queue_num = self.queue_num;
         stats.queue_ready = self.queue_ready;
         stats.queue_desc = self.queue_desc;
@@ -129,16 +113,5 @@ impl VirtioMmioBlock {
         self.last_avail_idx = 0;
         self.descriptor_scratch.clear();
         self.read_scratch.clear();
-    }
-
-    pub(crate) fn device_features(&self) -> u32 {
-        if self.transport == VirtioMmioTransport::Legacy {
-            return VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE;
-        }
-        match self.device_features_sel {
-            0 => VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE,
-            1 => VIRTIO_F_VERSION_1,
-            _ => 0,
-        }
     }
 }

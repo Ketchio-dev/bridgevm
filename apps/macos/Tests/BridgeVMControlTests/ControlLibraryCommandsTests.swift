@@ -40,16 +40,17 @@ final class ControlLibraryCommandsTests: XCTestCase {
         defer { f.clean() }
         let requests = LibraryWindowRequests()
         let iso = URL(fileURLWithPath: "/Volumes/Media/Win11.iso")
-        var presentation = LibraryWindowPresentation(sheet: .create(installer: iso))
+        var presentation = LibraryWindowPresentation()
+        presentation.newVM(file: iso)
         requests.createRequested = true
         requests.take(into: &presentation)
-        XCTAssertEqual(presentation.sheet, .create(installer: iso))
+        XCTAssertEqual(presentation.newVMDraft.isoPath, iso.path)
         XCTAssertFalse(requests.createRequested)
 
         presentation = LibraryWindowPresentation(sheet: .palette)
         requests.createRequested = true
         requests.take(into: &presentation)
-        XCTAssertEqual(presentation.sheet, .create(installer: nil))
+        XCTAssertEqual(presentation.sheet, .create)
 
         presentation = LibraryWindowPresentation()
         presentation.cloneSource = f.library.vms.first

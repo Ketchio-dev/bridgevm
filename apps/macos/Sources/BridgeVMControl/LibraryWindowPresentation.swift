@@ -6,13 +6,18 @@ struct LibraryWindowPresentation {
     var deletionTarget: VMConfig?
     /// The VM whose dashboard should open its Settings sheet (Settings… in the VM actions menu).
     var settingsRequest: String?
-    var showsImportDraft = false
+    var newVMDraft = NewVMDraft()
 
-    enum Sheet: Hashable, Identifiable {
-        case palette
-        case create(installer: URL?)
+    enum Sheet: Identifiable {
+        case palette, create
 
         var id: Self { self }
+    }
+
+    /// Opens a new form; `sheet = .create` alone opens the last one again.
+    mutating func newVM(_ kind: NewVMDraft.Kind = .installWindows, file: URL? = nil) {
+        newVMDraft = .new(kind, file: file)
+        sheet = .create
     }
 }
 
@@ -26,9 +31,8 @@ final class LibraryWindowRequests: ObservableObject {
     func take(into presentation: inout LibraryWindowPresentation) {
         guard createRequested else { return }
         createRequested = false
-        if case .create = presentation.sheet { return }
-        guard presentation.cloneSource == nil else { return }
-        presentation.sheet = .create(installer: nil)
+        guard presentation.sheet != .create, presentation.cloneSource == nil else { return }
+        presentation.newVM()
     }
 }
 

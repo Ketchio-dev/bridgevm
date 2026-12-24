@@ -16,6 +16,11 @@ Python 3.9+, a current installed app and its guest agent. No Python packages,
 Accessibility permission, screen recording permission, SSH server in Windows
 or system clipboard access are needed.
 
+An experimental Linux VM has no Guest Tools. Only `screenshot`, `frame-size`, `key`,
+`text`, `pointer` and `resize` work there, on the VM's own screen, keyboard and mouse.
+Text is limited to printable ASCII, Tab and new lines, and needs the US layout in Linux.
+The result says the input was sent, not what Linux did with it.
+
 From the source checkout, substitute the exact ID returned by `list`:
 
 ```sh
@@ -120,7 +125,7 @@ health check. Each later command checks the current run independently.
 
 ## Machine-readable guest results
 
-Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `press-control`, `exec`,
+Add `--json` after `wait-guest`, `apps`, `launch-app`, `put-file`, `get-file`, `windows`, `controls`, `press-control`, `set-field`, `exec`,
 `input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
@@ -259,7 +264,8 @@ To read a window without a screenshot, use its handle and PID from the same list
 
 ```sh
 python3 scripts/vmctl.py controls MY_VM 123:456 --json
-python3 scripts/vmctl.py press-control MY_VM 123:456 button 'Seven' --json
+python3 scripts/vmctl.py press-control MY_VM 123:456 button 'Seven' --state --json
+python3 scripts/vmctl.py set-field MY_VM 123:456 edit 'File name:' 'notes.txt' --json
 ```
 
 `controls` lists what Windows UI Automation reports as visible: `type`, `name`,
@@ -272,12 +278,26 @@ untrusted app data, may be sensitive and stay in the run log.
 
 `press-control` needs the exact `type` and `name` of one enabled control; add
 `--id AUTOMATION_ID` if several match. It clicks a button, toggles a checkbox, selects an
-item, or opens or closes a menu or list, once. `requested` is true when the app finished
-handling it, false when nothing was pressed, and null when it was sent without a
-confirmation. An app can hold its answer until a dialog it opened is closed, so check
-`windows` after a null result and don't repeat the press.
+item, or opens or closes a menu or list, once. `requested` is false when nothing was
+pressed, true when the press was sent, and null when it may have been. With `requested: true`,
+`confirmed` says whether the app finished handling it. An ordinary Windows button gets a
+click like the user's own, which nobody confirms (`confirmed: false`). Check `windows` or
+`controls` for the result and don't repeat the press.
 
-Both need updated Guest Tools, which run the query in a small separate program as the
+Some dialogs can't be read through UI Automation, for example one another program's
+message opened. Their ordinary buttons and texts are still listed, with `complete: false`,
+and the buttons can be pressed.
+
+`set-field` replaces the whole text of one `edit`, `document` or `combobox` the same way,
+up to 4,096 UTF-16 units, or reads it with `--stdin`. It doesn't press Enter and refuses
+password and read-only fields. The text isn't written to the run log, but `controls` shows it.
+
+With `--state`, `press-control` and `set-field` also return `windows` and the front
+window's `controls`, read just afterwards; `windows --state` adds those controls to the
+list. A dialog that opened is the front window. If they can't be read, `stateError` says
+why and the action's own result still stands.
+
+These commands need updated Guest Tools, which run the query in a small separate program as the
 signed-in user, not as administrator, and end it after a few seconds. They can't use
 windows that run as administrator, the lock screen or an administrator prompt, and don't
 work if Windows runs its whole desktop as administrator. Not every app describes its controls.
@@ -346,7 +366,7 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 `key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
 `shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
 `keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
-(back and forward), `doubleClick`, `relativePointer`, `caret`, `queuedTextDispatch` and `drag`. False
+(back and forward), `doubleClick`, `relativePointer`, `physicalKeys`, `caret`, `queuedTextDispatch` and `drag`. False
 means not reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
 
@@ -384,8 +404,9 @@ python3 scripts/vmctl.py stop MY_VM --json
 For a game that reads mouse movement, `pointer MY_VM moveby:40,-10` moves by mouse
 counts, right and down positive, up to 32767 each. Use `here` in place of the
 position to click or scroll without moving: `press:here`, `release:here`,
-`scrollunits:120,0@here`. Both need the `relativePointer` flag. Some games
-ignore injected input.
+`scrollunits:120,0@here`. Both need the `relativePointer` flag. With
+`physicalKeys`, `key MY_VM down:w` holds a letter, digit or punctuation key until
+`key MY_VM up:w`; always send the `up:`. Some games ignore injected input.
 
 By default, pointer coordinates span the Windows primary display from 0 to
 32767 on each axis. With a single primary display, use `--pixels WIDTHxHEIGHT`

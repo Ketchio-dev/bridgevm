@@ -15,7 +15,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
 
         let asked = try XCTUnwrap(model.confirmation(for: .restore, snapshotDate: made, run: run))
         XCTAssertEqual(asked.title, "Restore “\(HvfWindowsSnapshotModel.dateText(made))”?")
-        XCTAssertEqual(asked.message, "Restoring “\(HvfWindowsSnapshotModel.dateText(made))” discards all disk changes made since this snapshot.")
+        XCTAssertEqual(asked.message, "The VM’s disk goes back to this snapshot. Everything changed on it since then is lost.")
         XCTAssertEqual(asked.action, "Restore")
         XCTAssertEqual(ran, [], "asking runs nothing")
         await Task.yield()
@@ -38,7 +38,7 @@ final class HvfWindowsSnapshotModelTests: XCTestCase {
         XCTAssertEqual(ran, [.create])
         let asked = try XCTUnwrap(model.confirmation(for: .delete, snapshotDate: made, label: "설치 완료", run: run))
         XCTAssertEqual(asked.title, "Delete “설치 완료”?")
-        XCTAssertEqual(asked.message, "This permanently deletes the snapshot “설치 완료” and preserves the current VM disk.")
+        XCTAssertEqual(asked.message, "You can’t undo this. The VM and its other snapshots stay as they are.")
         XCTAssertEqual(ran, [.create])
         await model.confirm(asked)?.value
         XCTAssertEqual(ran, [.create, .delete])

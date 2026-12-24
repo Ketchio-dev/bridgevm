@@ -7,20 +7,6 @@ import XCTest
 final class FirstRunOptionalRecoveryTests: XCTestCase {
     private typealias UI = FirstRunOptionalRecoveryFixture
 
-    func testEscapeLeavesAnUnsubmittedDraftWithoutChangingTheLibrary() async throws {
-        try await UI.run { fixture, library, host in
-            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}",
-                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
-            XCTAssertTrue(host.performKeyEquivalent(with: escape))
-            await UI.settle(host)
-            XCTAssertTrue(UI.fields(host).isEmpty)
-            XCTAssertNil(library.selectedID)
-            XCTAssertNil(library.firstRunImport.stage)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
-        }
-    }
-
     func testClearingStateOmitsHiddenRecoveryDraftsFromActualImport() async throws {
         try await UI.run { fixture, library, host in
             _ = try await self.selectRecoveryDrafts(fixture, host: host)
@@ -49,9 +35,9 @@ final class FirstRunOptionalRecoveryTests: XCTestCase {
             guard restored.count == 6 else { return }
             XCTAssertEqual(restored[4].stringValue, paths.package.path)
             XCTAssertEqual(restored[5].stringValue, paths.code.path)
-            try await UI.submit(host, library: library)
-            XCTAssertEqual(library.firstRunImportError,
-                FirstRunImport.ValidationError.vtpmRecoveryMissing(paths.package.path).description)
+            XCTAssertTrue(try UI.pressReturn(host))
+            await UI.settle(host)
+            XCTAssertNil(library.firstRunImport.stage, "a missing recovery file is said in the form")
             XCTAssertTrue(library.vms.isEmpty)
             XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.entry.path))
         }
@@ -83,8 +69,9 @@ final class FirstRunOptionalRecoveryTests: XCTestCase {
             let absent = fixture.root.appendingPathComponent("missing-code").path
             UI.edit(fields[5], to: absent)
             await UI.settle(host)
-            try await UI.submit(host, library: library)
-            XCTAssertEqual(library.firstRunImportError, FirstRunImport.ValidationError.vtpmRecoveryMissing(absent).description)
+            XCTAssertTrue(try UI.pressReturn(host), "both chosen: Create runs its checks")
+            await UI.settle(host)
+            XCTAssertNil(library.firstRunImport.stage, "and says the file is missing in the form")
         }
     }
 

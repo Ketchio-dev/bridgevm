@@ -160,11 +160,44 @@ impl RuntimeLease {
         let mut staged = StagedFile::create(&destination)?;
         // Both stay owned if publication fails: either may then be the file.
         owner.extend([&*destination, &*staged.path])?;
-        staged.file.write_all(bytes)?;
+        write_without_tail(&mut staged.file, bytes)?;
         staged.file.sync_all()?;
         publish(&staged.path, &destination)?;
         self.retained.insert(destination);
         owner.replace(self.retained.iter().map(PathBuf::as_path))
+    }
+}
+
+/// Write `bytes` to the new, empty `file`, leaving its zero tail as a hole: a
+/// vars image is 64 MiB, under 1 MiB of it in use, and is saved whole each time.
+fn write_without_tail(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    let used = bytes.iter().rposition(|&byte| byte != 0);
+    file.write_all(&bytes[..used.map_or(0, |last| last + 1)])?;
+    file.set_len(bytes.len() as u64)
+}
+
+/// Remove the staging files in `directory` of processes that no longer run: a
+/// crash, a Force Stop or a power loss during a save leaves one behind.
+fn remove_abandoned_staging(directory: &Path) {
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some((pid, sequence)) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".bridgevm-write-"))
+            .and_then(|name| name.strip_suffix(".tmp"))
+            .and_then(|name| name.split_once('-'))
+        else {
+            continue;
+        };
+        let (Ok(pid @ 1..), Ok(_)) = (pid.parse::<libc::pid_t>(), sequence.parse::<u64>()) else {
+            continue;
+        };
+        // SAFETY: signal 0 only asks whether the process exists.
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -178,6 +211,7 @@ impl StagedFile {
     fn create(destination: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let parent = destination.parent().unwrap();
+        remove_abandoned_staging(parent);
         loop {
             let path = parent.join(format!(
                 ".bridgevm-write-{}-{}.tmp",
