@@ -245,7 +245,7 @@ impl BootGeneration {
     /// The app's Reset: end this boot exactly as the guest's PSCI
     /// SYSTEM_RESET does, so the runtime recreates the helper.
     fn host_reset(&mut self) -> String {
-        self.requested_system_reset = true;
+        self.terminal = Some(PsciTerminalAction::SystemReset);
         "host reset (input.ctl RESET)".into()
     }
 
@@ -276,7 +276,7 @@ impl BootGeneration {
 
     /// The stop for a guest SYSTEM_OFF or SYSTEM_RESET, from any vCPU.
     fn psci_stop(&mut self, action: PsciTerminalAction) -> String {
-        self.requested_system_reset = action == PsciTerminalAction::SystemReset;
+        self.terminal = Some(action);
         psci_stop_reason(action)
     }
 

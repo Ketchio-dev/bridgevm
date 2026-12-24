@@ -9,58 +9,32 @@ mod host_term_stop;
 pub(crate) use host_diagnostic_stop::*;
 pub(crate) use host_term_stop::*;
 
-impl RebootPlan {
-    pub(crate) fn from_env() -> Self {
-        let mut plan = Self::from_env_value(
-            std::env::var("BRIDGEVM_BOOT_PROBE_MAX_REBOOTS")
-                .ok()
-                .as_deref(),
-        );
-        plan.exit_on_reset = env_flag("BRIDGEVM_EXIT_ON_RESET");
-        plan
-    }
-    pub(crate) fn from_env_value(value: Option<&str>) -> Self {
-        Self {
-            max_reboots: value.and_then(parse_u64).unwrap_or(DEFAULT_MAX_REBOOTS),
-            exit_on_reset: false,
-        }
-    }
+/// What a guest SYSTEM_RESET does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RebootPlan {
+    /// The product (BRIDGEVM_EXIT_ON_RESET): exit with `RESET_EXIT_CODE`, and
+    /// the runtime starts a fresh helper.
+    Recreate,
+    /// Scripts and diagnostics: reset in this process, this many times.
+    InProcess { max_reboots: u64 },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SystemResetDecision {
-    Reboot {
-        next_reboot_count: u64,
-    },
-    Stop {
-        reason: String,
-    },
-    /// Exit the process with `RESET_EXIT_CODE`; the supervisor flushes,
-    /// writes the receipt, and starts a fresh helper (PLAN.md R1 order).
-    ExitForRecreate,
+impl RebootPlan {
+    pub(crate) fn from_env() -> Self {
+        let max_reboots = env_u64("BRIDGEVM_BOOT_PROBE_MAX_REBOOTS", DEFAULT_MAX_REBOOTS);
+        println!("PSCI SYSTEM_RESET max reboots: {max_reboots}");
+        if env_flag("BRIDGEVM_EXIT_ON_RESET") {
+            Self::Recreate
+        } else {
+            Self::InProcess { max_reboots }
+        }
+    }
 }
 
 /// The exit code by which this process tells its supervisor that the guest
 /// requested SYSTEM_RESET. Contract shared with the runtime's
 /// `run_prepared_vm` (bridgevm-hvf-runtime controlled_run.rs).
 pub(crate) const RESET_EXIT_CODE: u8 = 42;
-
-pub(crate) fn decide_system_reset(reboot_count: u64, plan: RebootPlan) -> SystemResetDecision {
-    if plan.exit_on_reset {
-        return SystemResetDecision::ExitForRecreate;
-    }
-    if reboot_count < plan.max_reboots {
-        return SystemResetDecision::Reboot {
-            next_reboot_count: reboot_count + 1,
-        };
-    }
-    SystemResetDecision::Stop {
-        reason: format!(
-            "PSCI {PSCI_SYSTEM_RESET:#x} max reboot count {} reached",
-            plan.max_reboots
-        ),
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PsciTerminalAction {

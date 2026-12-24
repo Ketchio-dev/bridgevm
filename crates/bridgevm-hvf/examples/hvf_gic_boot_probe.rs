@@ -168,14 +168,10 @@ mod platform_lock_holds;
 use platform_lock_holds::lock_platform;
 use platform_lock_holds::HoldSite;
 
-fn probe_exit_code(
-    fatal_vcpu_run_error: bool,
-    fatal_reset_error: bool,
-    exit_for_recreate: bool,
-) -> ExitCode {
-    if fatal_vcpu_run_error || fatal_reset_error {
+fn probe_exit_code(failed: bool, recreate: bool) -> ExitCode {
+    if failed {
         ExitCode::FAILURE
-    } else if exit_for_recreate {
+    } else if recreate {
         // The supervisor contract: 42 = the guest requested SYSTEM_RESET
         // and this process ended cleanly for recreation, storage synced.
         ExitCode::from(RESET_EXIT_CODE)

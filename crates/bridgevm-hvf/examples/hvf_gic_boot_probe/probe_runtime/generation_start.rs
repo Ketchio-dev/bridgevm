@@ -47,7 +47,7 @@ impl BootGeneration {
             automation,
             drain: InterruptDrain::default(),
             exits: 0,
-            requested_system_reset: false,
+            terminal: None,
             pause_requested: false,
             suspend_requested: false,
             save_requested: None,
