@@ -1,7 +1,7 @@
 use super::platform_test_support::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::msix::MsixMessage;
-use crate::platform_virt::{MmioOp, MmioOutcome, XhciHidBootKeyQueueError};
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::xhci::{
     PointerInputAction, PointerPosition, SetupInputAction, XhciSetupInputQueueError,
 };
@@ -77,10 +77,6 @@ fn refused_input_sends_nothing() {
     let (mut platform, mut mem) = configured_platform();
     post_key_transfer(&mut mem, 0);
     assert_eq!(
-        platform.queue_xhci_hid_boot_key_usage(0x04),
-        Err(XhciHidBootKeyQueueError::UnsupportedUsage { usage: 0x04 })
-    );
-    assert_eq!(
         platform.queue_xhci_setup_input_actions(&[]),
         Err(XhciSetupInputQueueError::EmptySequence)
     );
@@ -103,7 +99,9 @@ fn keys_wait_for_transfers_posted_later() {
     for notice in ways_to_notice {
         let (mut platform, mut mem) = configured_platform();
         (0..2).for_each(|index| post_key_transfer(&mut mem, index));
-        platform.queue_xhci_hid_boot_key_usage(0x2c).unwrap();
+        platform
+            .queue_xhci_setup_input_actions(&[SetupInputAction::Space])
+            .unwrap();
         for _ in 0..2 {
             ring_hid(&mut platform, &mut mem, DCI3);
         }

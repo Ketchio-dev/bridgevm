@@ -129,7 +129,6 @@ fn complete(dev: &VirtioPciBlock, mem: &TestMem, used: u64) {
     assert_eq!(mem.read(0x4000_5000, 512), [0x5a; 512]);
     assert_eq!(mem.read(0x4000_6000, 1), [VIRTIO_BLK_S_OK]);
     assert_eq!(mem.read(used + 2, 2), 1u16.to_le_bytes());
-    assert_eq!(dev.stats().request_count, 1);
     assert!(dev.interrupt_line_level());
 }
 
@@ -142,7 +141,6 @@ fn modern_queue_waits_for_driver_ok() {
         mem.bytes == before,
         "premature notification changed guest memory"
     );
-    assert_eq!(dev.stats().request_count, 0);
     assert!(!dev.interrupt_line_level());
     write(&mut dev, &mut mem, COMMON_DEVICE_STATUS, 1, 0x0f);
     notify(&mut dev, &mut mem);
@@ -162,7 +160,7 @@ fn modern_ready_queue_completes_once() {
 #[test]
 fn legacy_pio_queue_may_complete_before_driver_ok() {
     let (mut dev, mut mem, _media, used) = fixture("legacy-ready-exception", true);
-    assert_eq!(dev.stats().status & 4, 0);
+    assert_eq!(dev.block.status & 4, 0);
     dev.legacy_io_access(0x10, MmioOp::Write { size: 2, value: 0 }, &mut mem);
     complete(&dev, &mem, used);
 }

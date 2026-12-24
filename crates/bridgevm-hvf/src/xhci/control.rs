@@ -10,10 +10,9 @@ use super::{
         TRB_TYPE_EVENT_DATA, TRB_TYPE_LINK,
     },
     usb::{
-        data_in_for_setup_packet, is_clear_endpoint_halt_request,
-        is_hid_class_descriptor_get_request, is_hid_report_descriptor_get_request,
-        is_hid_set_idle_request, is_hid_set_protocol_request, is_hid_set_report_request,
-        is_supported_setup_packet, parse_setup_packet, set_configuration_value,
+        data_in_for_setup_packet, is_clear_endpoint_halt_request, is_hid_set_idle_request,
+        is_hid_set_protocol_request, is_hid_set_report_request, parse_setup_packet,
+        set_configuration_value,
     },
     XhciController,
 };
@@ -64,10 +63,6 @@ impl XhciController {
             return None;
         }
         let packet = parse_setup_packet(setup.parameter);
-        self.record_ep0_setup_packet(packet);
-        if !is_supported_setup_packet(packet, &self.usb_configuration) {
-            self.record_unsupported_setup_packet(packet);
-        }
         let next_gpa = setup.gpa.checked_add(TRB_SIZE)?;
         let set_configuration = set_configuration_value(packet);
         let set_protocol = is_hid_set_protocol_request(packet);
@@ -79,15 +74,6 @@ impl XhciController {
             if posted {
                 if let Some(value) = set_configuration {
                     self.usb_configuration = value;
-                }
-                if set_protocol {
-                    self.record_hid_set_protocol(packet.index, packet.value);
-                }
-                if set_idle {
-                    self.record_hid_set_idle(packet.index);
-                }
-                if clear_endpoint_halt {
-                    self.record_clear_endpoint_halt();
                 }
             }
             return Some(posted);
@@ -109,17 +95,13 @@ impl XhciController {
             if device_to_host || !readable {
                 return None;
             }
-            let posted = self.post_control_completion_events(
+            return Some(self.post_control_completion_events(
                 mem,
                 setup,
                 Some(data),
                 completion,
                 data_length,
-            );
-            if posted {
-                self.record_hid_set_report(packet.index);
-            }
-            return Some(posted);
+            ));
         }
 
         let reply = data_in_for_setup_packet(packet, &self.usb_configuration)?;
@@ -131,15 +113,7 @@ impl XhciController {
             return None;
         }
         let transferred = reply.len() as u32;
-        let posted =
-            self.post_control_completion_events(mem, setup, Some(data), completion, transferred);
-        if posted && is_hid_report_descriptor_get_request(packet) {
-            self.record_hid_report_descriptor_get(packet.index, packet.length);
-        }
-        if posted && is_hid_class_descriptor_get_request(packet) {
-            self.record_hid_class_descriptor_get(packet.index, packet.length);
-        }
-        Some(posted)
+        Some(self.post_control_completion_events(mem, setup, Some(data), completion, transferred))
     }
 
     fn post_control_completion_events(

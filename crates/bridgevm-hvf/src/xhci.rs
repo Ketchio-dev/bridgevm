@@ -7,7 +7,6 @@ mod control;
 mod device_context;
 mod event;
 mod hid_endpoint;
-mod hid_semantics;
 mod interrupt_in;
 mod interrupt_pointer;
 mod interrupts;
@@ -22,10 +21,6 @@ mod trb;
 mod usb;
 mod usb_descriptors;
 
-pub use hid_semantics::{
-    XhciHidSemanticStats, XHCI_HID_BOOT_KEYBOARD_REPORT_BYTES, XHCI_HID_PROTOCOL_BOOT,
-    XHCI_HID_PROTOCOL_REPORT,
-};
 pub use pointer_input_report::{
     PointerInputAction, PointerPosition, XhciPointerInputQueueError, XhciPointerInputReportStats,
     XHCI_HID_ABSOLUTE_POINTER_REPORT_BYTES,
@@ -42,24 +37,6 @@ const USB_STS_OFFSET: u64 = USB_CMD_OFFSET + 4;
 const USB_CMD_RS: u32 = 1 << 0;
 const USB_CMD_HCRST: u32 = 1 << 1;
 const USB_STS_HCH: u32 = 1 << 0;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct XhciEventLifecycleStats {
-    pub event_post_attempts: u64,
-    pub event_post_successes: u64,
-    pub event_post_failures: u64,
-    pub command_completion_event_posts: u64,
-    pub transfer_event_posts: u64,
-    pub port_status_change_event_posts: u64,
-    pub erdp_updates: u64,
-    pub erdp_ehb_consumed: u64,
-    pub last_erdp: u64,
-    pub last_event_interrupter: usize,
-    pub last_event_gpa: u64,
-    pub last_event_parameter: u64,
-    pub last_event_status: u32,
-    pub last_event_control: u32,
-}
 
 #[derive(Debug, Clone)]
 pub struct XhciController {
@@ -92,8 +69,6 @@ pub struct XhciController {
     setup_input_report_stats: XhciSetupInputReportStats,
     pointer_input_report_queue: pointer_input_report::PointerInputReportQueue,
     pointer_input_report_stats: XhciPointerInputReportStats,
-    event_lifecycle_stats: XhciEventLifecycleStats,
-    hid_semantic_stats: XhciHidSemanticStats,
     usb_configuration: u8,
 }
 

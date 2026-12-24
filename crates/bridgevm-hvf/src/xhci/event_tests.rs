@@ -32,50 +32,9 @@ fn an_event_interrupts_until_iman_or_erdp_acknowledges_it() {
 }
 
 #[test]
-fn event_lifecycle_stats_count_post_results_and_erdp_consumption() {
-    let mut xhci = XhciController::new();
+fn an_event_without_a_segment_table_is_not_posted() {
     let mut mem = TestRam::new(0x5000);
-
-    assert!(!xhci.post_event(&mut mem, 0x1111, 0, 33 << 10));
-    let failed = xhci.event_lifecycle_stats();
-    assert_eq!(failed.event_post_attempts, 1);
-    assert_eq!(failed.event_post_failures, 1);
-    assert_eq!(failed.event_post_successes, 0);
-
-    setup_command_rings(
-        &mut xhci,
-        &mut mem,
-        command_control(TRB_TYPE_ENABLE_SLOT, ENABLE_SLOT_ID),
-    );
-    let before_completion = xhci.event_lifecycle_stats();
-    xhci.mmio_write_with_mem(DOORBELL_BASE, 4, 0, &mut mem);
-    let after_completion = xhci.event_lifecycle_stats();
-    assert_eq!(
-        after_completion.event_post_attempts,
-        before_completion.event_post_attempts + 1
-    );
-    assert_eq!(
-        after_completion.event_post_successes,
-        before_completion.event_post_successes + 1
-    );
-    assert_eq!(
-        after_completion.command_completion_event_posts,
-        before_completion.command_completion_event_posts + 1
-    );
-    assert_eq!(
-        after_completion.last_event_parameter,
-        super::test_support::CMD_RING
-    );
-    assert_eq!(after_completion.last_event_gpa, EVENT_RING);
-
-    xhci.mmio_write(0x1038, 8, (EVENT_RING + TRB_SIZE) | 0x8);
-    let after_erdp = xhci.event_lifecycle_stats();
-    assert_eq!(after_erdp.erdp_updates, after_completion.erdp_updates + 2);
-    assert_eq!(
-        after_erdp.erdp_ehb_consumed,
-        after_completion.erdp_ehb_consumed + 1
-    );
-    assert_eq!(after_erdp.last_erdp, EVENT_RING + TRB_SIZE);
+    assert!(!XhciController::new().post_event(&mut mem, 0x1111, 0, 33 << 10));
 }
 
 /// Guest RAM that records each store's address and length.

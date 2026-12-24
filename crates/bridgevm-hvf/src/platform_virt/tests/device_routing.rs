@@ -6,81 +6,7 @@ use crate::machine;
 use crate::pcie::PciePioTarget;
 use crate::pcie::VIRTIO_BLK_BDF;
 use crate::ramfb::RAMFB_CONFIG_SIZE;
-use crate::virtio_blk::INSTALLER_ISO_SLOT;
 use std::fs;
-
-#[test]
-fn virtio_iso_completion_queues_legacy_spi_level_changes() {
-    const REG_GUEST_PAGE_SIZE: u64 = 0x28;
-    const REG_QUEUE_NUM: u64 = 0x38;
-    const REG_QUEUE_ALIGN: u64 = 0x3c;
-    const REG_QUEUE_PFN: u64 = 0x40;
-    const REG_QUEUE_NOTIFY: u64 = 0x50;
-    const REG_INTERRUPT_ACK: u64 = 0x64;
-    const DESC_F_NEXT: u16 = 1;
-    const DESC_F_WRITE: u16 = 2;
-    const VIRTIO_BLK_T_IN: u32 = 0;
-    const VIRTIO_BLK_S_OK: u8 = 0;
-
-    let path = temp_path("virtio-iso");
-    let mut media = vec![0u8; 1024];
-    media[512..520].copy_from_slice(b"WINSETUP");
-    fs::write(&path, media).unwrap();
-
-    let mut p = platform();
-    p.attach_virtio_iso(&path).unwrap();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x10000);
-    let slot_base = machine::virtio_mmio_slot(INSTALLER_ISO_SLOT).base;
-    let desc = machine::RAM_BASE + 0x1000;
-    let avail = desc + 8 * 16;
-    let used = (avail + 4 + 8 * 2).div_ceil(4096) * 4096;
-    let header = machine::RAM_BASE + 0x4000;
-    let data = machine::RAM_BASE + 0x5000;
-    let status = machine::RAM_BASE + 0x6000;
-
-    assert!(mem.write_bytes(header, &VIRTIO_BLK_T_IN.to_le_bytes()));
-    assert!(mem.write_bytes(header + 8, &1u64.to_le_bytes()));
-    write_vring_desc(&mut mem, desc, 0, header, 16, DESC_F_NEXT, 1);
-    write_vring_desc(&mut mem, desc, 1, data, 512, DESC_F_NEXT | DESC_F_WRITE, 2);
-    write_vring_desc(&mut mem, desc, 2, status, 1, DESC_F_WRITE, 0);
-    assert!(mem.write_bytes(avail + 2, &1u16.to_le_bytes()));
-    assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
-
-    for (reg, value) in [
-        (REG_QUEUE_NUM, 8),
-        (REG_GUEST_PAGE_SIZE, 4096),
-        (REG_QUEUE_ALIGN, 4096),
-        (REG_QUEUE_PFN, desc >> 12),
-    ] {
-        write(&mut p, &mut mem, slot_base + reg, 4, value);
-    }
-    write(&mut p, &mut mem, slot_base + REG_QUEUE_NOTIFY, 4, 0);
-
-    assert_eq!(mem.read_bytes(data, 8).unwrap(), b"WINSETUP");
-    assert_eq!(mem.read_bytes(status, 1).unwrap(), [VIRTIO_BLK_S_OK]);
-    assert_eq!(
-        u16::from_le_bytes(mem.read_bytes(used + 2, 2).unwrap().try_into().unwrap()),
-        1
-    );
-    assert_eq!(
-        p.take_pending_spi_levels(),
-        vec![(
-            machine::spi_to_intid(machine::virtio_mmio_spi(INSTALLER_ISO_SLOT as u32)),
-            true
-        )]
-    );
-
-    write(&mut p, &mut mem, slot_base + REG_INTERRUPT_ACK, 4, 1);
-    assert_eq!(
-        p.take_pending_spi_levels(),
-        vec![(
-            machine::spi_to_intid(machine::virtio_mmio_spi(INSTALLER_ISO_SLOT as u32)),
-            false
-        )]
-    );
-
-    fs::remove_file(path).ok();
-}
 
 #[test]
 fn pcie_boot_media_reads_from_attached_iso_and_posts_interrupt() {
@@ -163,7 +89,7 @@ fn pcie_boot_media_legacy_pio_bar_decodes_without_unimplemented() {
     );
     assert_eq!(read(&mut p, &mut mem, machine::PCIE_PIO.base, 4), 0x60);
     write(&mut p, &mut mem, machine::PCIE_PIO.base + 0x12, 1, 4);
-    assert_eq!(p.pci_boot_media.as_ref().unwrap().stats().status, 4);
+    assert_eq!(p.pci_boot_media.as_ref().unwrap().block.status, 4);
 
     fs::remove_file(path).ok();
 }
@@ -216,7 +142,7 @@ fn pcie_nvme_reads_and_writes_preloaded_disk_media() {
         .collect();
     let start = SLBA as usize * crate::nvme::LBA_SIZE;
     disk[start..start + crate::nvme::LBA_SIZE].copy_from_slice(&pattern);
-    p.load_nvme_disk(disk);
+    p.nvme.load_disk_image(disk);
 
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x9000);
     program_nvme_bar0(&mut p, &mut mem);
@@ -272,7 +198,7 @@ fn pcie_nvme_reads_and_writes_preloaded_disk_media() {
         2,
     );
     assert_eq!(
-        &p.nvme_disk()[start..start + crate::nvme::LBA_SIZE],
+        &p.nvme.disk_image()[start..start + crate::nvme::LBA_SIZE],
         replacement.as_slice()
     );
 }
@@ -287,24 +213,22 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     const MSI_ADDRESS: u64 = machine::GIC_ITS.base + 0x40;
     const MSI_DATA: u32 = 35;
 
-    // Given: persistent media, virtio installer media, RAMFB fw_cfg bytes,
+    // Given: persistent media, installer media, RAMFB fw_cfg bytes,
     // and UEFI vars have guest-visible writes, while device runtime state
     // and pending interrupts are dirty.
-    let virtio_iso_path = temp_path("reset-virtio-iso");
     let pci_boot_media_path = temp_path("reset-pci-boot-media");
     let mut installer_media = vec![0u8; 1024];
     installer_media[512..520].copy_from_slice(b"WINSETUP");
-    fs::write(&virtio_iso_path, &installer_media).unwrap();
     fs::write(&pci_boot_media_path, &installer_media).unwrap();
 
     let mut p = platform_with_ramfb();
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x18000);
-    p.attach_virtio_iso(&virtio_iso_path).unwrap();
     p.attach_pci_boot_media(&pci_boot_media_path).unwrap();
     write_valid_ramfb_config(&mut p, &mut mem);
     assert!(p.ramfb_config().is_some());
-    p.load_nvme_disk(vec![0u8; crate::nvme::LBA_SIZE * 16]);
-    p.attach_nvme_second_namespace(crate::nvme::LBA_SIZE * 8);
+    p.nvme
+        .load_disk_image(vec![0u8; crate::nvme::LBA_SIZE * 16]);
+    p.nvme.attach_second_namespace(crate::nvme::LBA_SIZE * 8);
     program_nvme_bar0(&mut p, &mut mem);
     enable_nvme_msix_vector0(&mut p, &mut mem, MSI_ADDRESS, MSI_DATA);
     enable_nvme_controller(&mut p, &mut mem, ASQ, ACQ);
@@ -346,9 +270,6 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     let identify_controller = encode_nvme_sqe(0x06, 0x33, 0, DATA, 0x01, 0, 0);
     submit_admin_sqe(&mut p, &mut mem, ASQ, 2, &identify_controller);
     assert!(!p.pending_msix.is_empty());
-    assert!(p.nvme_pcie_liveness().nvme_admin_doorbell_rung);
-
-    assert_eq!(read_virtio_iso_sector(&mut p, &mut mem, 1, 8), b"WINSETUP");
     let pci_boot_media_bar = machine::PCIE_MMIO_32.base + 0x8000;
     let pci_boot_media_msix_bar = machine::PCIE_MMIO_32.base + 0x1_8000;
     program_virtio_blk_bar(&mut p, &mut mem, 4, pci_boot_media_bar);
@@ -377,7 +298,7 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     // no longer carries over to the next boot.
     let ns1_start = 2 * crate::nvme::LBA_SIZE;
     assert_eq!(
-        &p.nvme_disk()[ns1_start..ns1_start + crate::nvme::LBA_SIZE],
+        &p.nvme.disk_image()[ns1_start..ns1_start + crate::nvme::LBA_SIZE],
         ns1_pattern.as_slice()
     );
     assert_eq!(&p.flash_vars_image()[0..8], flash_after_program.as_slice());
@@ -387,13 +308,7 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     );
     assert_eq!(
         p.take_pending_spi_levels(),
-        vec![
-            (
-                machine::spi_to_intid(machine::virtio_mmio_spi(INSTALLER_ISO_SLOT as u32)),
-                false,
-            ),
-            (machine::spi_to_intid(machine::SPI_PCIE_INTA), false),
-        ]
+        vec![(machine::spi_to_intid(machine::SPI_PCIE_INTA), false)]
     );
     assert_eq!(p.take_pending_spi_levels(), Vec::<(u32, bool)>::new());
     assert_eq!(p.fw_cfg.read_data(4), b"QEMU");
@@ -401,31 +316,13 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
     assert_eq!(ramfb_size_after_reset, RAMFB_CONFIG_SIZE);
     p.refresh_ramfb();
     assert_eq!(p.ramfb_config(), None);
-    let virtio_iso_stats = p.virtio_iso.as_ref().unwrap().stats();
-    assert_eq!(virtio_iso_stats.request_count, 0);
-    assert_eq!(virtio_iso_stats.read_count, 0);
-    assert_eq!(virtio_iso_stats.notify_count, 0);
-    assert!(!virtio_iso_stats.queue_ready);
-    assert_eq!(virtio_iso_stats.status, 0);
-    let pci_boot_media_stats = p.pci_boot_media.as_ref().unwrap().stats();
-    assert_eq!(pci_boot_media_stats.request_count, 0);
-    assert_eq!(pci_boot_media_stats.read_count, 0);
-    assert_eq!(pci_boot_media_stats.notify_count, 0);
-    assert!(!pci_boot_media_stats.queue_ready);
-    assert_eq!(pci_boot_media_stats.status, 0);
+    let boot_media = &p.pci_boot_media.as_ref().unwrap().pci;
+    assert!(!boot_media.queues[0].ready);
+    assert_eq!(boot_media.status, 0);
     program_virtio_blk_bar(&mut p, &mut mem, 1, pci_boot_media_msix_bar);
     assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar, 4), 0);
     assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 8, 4), 0);
     assert_eq!(read(&mut p, &mut mem, pci_boot_media_msix_bar + 12, 4), 1);
-    let reset_liveness = p.nvme_pcie_liveness();
-    assert!(reset_liveness.nvme_advertised);
-    assert!(!reset_liveness.nvme_ecam_touched);
-    assert!(!reset_liveness.nvme_command_memory_enabled);
-    assert!(!reset_liveness.nvme_command_bus_master_enabled);
-    assert!(!reset_liveness.nvme_bar0_assigned);
-    assert!(!reset_liveness.nvme_mmio_reached);
-    assert!(!reset_liveness.nvme_cc_enabled);
-    assert!(!reset_liveness.nvme_admin_doorbell_rung);
     assert_eq!(p.pcie_mmio_target(machine::PCIE_MMIO_32.base), None);
 
     program_nvme_bar0(&mut p, &mut mem);
@@ -449,7 +346,6 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
         mem.read_bytes(DATA, crate::nvme::LBA_SIZE).unwrap(),
         ns2_pattern
     );
-    assert_eq!(read_virtio_iso_sector(&mut p, &mut mem, 1, 8), b"WINSETUP");
     let pci_boot_media_bar = machine::PCIE_MMIO_32.base + 0x8000;
     program_virtio_blk_bar(&mut p, &mut mem, 4, pci_boot_media_bar);
     assert_eq!(
@@ -457,7 +353,6 @@ fn platform_reset_preserving_media_and_vars_clears_runtime_state() {
         b"WINSETUP"
     );
 
-    fs::remove_file(virtio_iso_path).ok();
     fs::remove_file(pci_boot_media_path).ok();
 }
 

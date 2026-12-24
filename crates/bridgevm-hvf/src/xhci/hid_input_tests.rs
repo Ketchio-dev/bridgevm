@@ -87,7 +87,9 @@ impl Guest {
     /// Queues one Space tap or pointer click: two reports.
     fn queue(&mut self, hid: Hid) {
         if hid.ep == 3 {
-            assert!(self.xhci.queue_boot_keyboard_space());
+            self.xhci
+                .queue_setup_input_actions(&[SetupInputAction::Space])
+                .unwrap();
         } else {
             let position = PointerPosition::new(0x3000, 0x5000).unwrap();
             self.xhci

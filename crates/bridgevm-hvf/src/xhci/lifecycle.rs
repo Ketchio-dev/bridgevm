@@ -4,7 +4,7 @@ use crate::pcie::XHCI_MSIX_VECTOR_COUNT;
 use super::event::{Interrupter, XHCI_INTERRUPTER_COUNT};
 use super::{
     pointer_input_report, ports::initial_ports, setup_input_report, XhciController,
-    XhciHidSemanticStats, XhciPointerInputReportStats, XhciSetupInputReportStats,
+    XhciPointerInputReportStats, XhciSetupInputReportStats,
 };
 
 impl Default for XhciController {
@@ -42,8 +42,6 @@ impl XhciController {
             setup_input_report_stats: XhciSetupInputReportStats::default(),
             pointer_input_report_queue: pointer_input_report::PointerInputReportQueue::default(),
             pointer_input_report_stats: XhciPointerInputReportStats::default(),
-            event_lifecycle_stats: Default::default(),
-            hid_semantic_stats: XhciHidSemanticStats::default(),
             usb_configuration: 0,
         }
     }

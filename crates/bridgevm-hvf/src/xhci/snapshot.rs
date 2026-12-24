@@ -13,7 +13,7 @@ use super::{
     event::{Interrupter, XHCI_INTERRUPTER_COUNT},
     hid_endpoint::HidEndpoint,
     ports::PortState,
-    PointerInputAction, PointerPosition, SetupInputAction, XhciController, XhciHidSemanticStats,
+    PointerInputAction, PointerPosition, SetupInputAction, XhciController,
 };
 use crate::checkpoint::{StateReader, StateWriter};
 
@@ -56,8 +56,6 @@ impl XhciController {
             setup_input_report_stats: _,
             pointer_input_report_queue,
             pointer_input_report_stats: _,
-            event_lifecycle_stats: _,
-            hid_semantic_stats,
             usb_configuration,
         } = self;
 
@@ -99,10 +97,9 @@ impl XhciController {
         out.write_u64(*slot1_dci5_dequeue);
         out.write_u64(0);
         out.write_bool(*slot1_dci5_dcs);
-        // The HID protocol the guest selected is kept with the counters.
-        out.write_u8(hid_semantic_stats.current_protocol);
-        for protocol in hid_semantic_stats.current_protocol_by_interface {
-            out.write_u8(protocol);
+        // Once the HID protocol the guest selected; nothing depends on it.
+        for _ in 0..3 {
+            out.write_u8(1);
         }
         out.write_u8(*usb_configuration);
 
@@ -171,13 +168,10 @@ impl XhciController {
             setup_input_report_stats: Default::default(),
             pointer_input_report_queue: Default::default(),
             pointer_input_report_stats: Default::default(),
-            event_lifecycle_stats: Default::default(),
-            hid_semantic_stats: XhciHidSemanticStats {
-                current_protocol: input.read_u8(),
-                current_protocol_by_interface: std::array::from_fn(|_| input.read_u8()),
-                ..Default::default()
+            usb_configuration: {
+                let _protocols = [(); 3].map(|()| input.read_u8());
+                input.read_u8()
             },
-            usb_configuration: input.read_u8(),
         };
 
         let reports: Vec<KeyboardReport> = read_reports(&mut input);

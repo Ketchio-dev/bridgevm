@@ -62,33 +62,6 @@ pub(super) fn data_in_for_setup_packet(
     descriptor_for_setup_packet(packet)
 }
 
-pub(super) fn is_supported_setup_packet(packet: SetupPacket, current_configuration: &u8) -> bool {
-    set_configuration_value(packet).is_some()
-        || is_hid_set_protocol_request(packet)
-        || is_hid_set_idle_request(packet)
-        || is_clear_endpoint_halt_request(packet)
-        || is_hid_set_report_request(packet)
-        || data_in_for_setup_packet(packet, current_configuration).is_some()
-}
-
-pub(super) fn is_hid_report_descriptor_get_request(packet: SetupPacket) -> bool {
-    let [descriptor_index, descriptor_type] = packet.value.to_le_bytes();
-    packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE
-        && packet.request == USB_REQUEST_GET_DESCRIPTOR
-        && descriptor_index == 0
-        && descriptor_type == USB_DESCRIPTOR_TYPE_HID_REPORT
-        && matches!(packet.index, 0 | 1)
-}
-
-pub(super) fn is_hid_class_descriptor_get_request(packet: SetupPacket) -> bool {
-    let [descriptor_index, descriptor_type] = packet.value.to_le_bytes();
-    packet.bm_request_type == USB_REQUEST_TYPE_DEVICE_TO_HOST_STANDARD_INTERFACE
-        && packet.request == USB_REQUEST_GET_DESCRIPTOR
-        && descriptor_index == 0
-        && descriptor_type == USB_DESCRIPTOR_TYPE_HID
-        && matches!(packet.index, 0 | 1)
-}
-
 fn descriptor_for_setup_packet(packet: SetupPacket) -> Option<&'static [u8]> {
     let [descriptor_index, descriptor_type] = packet.value.to_le_bytes();
     if packet.request != USB_REQUEST_GET_DESCRIPTOR || descriptor_index != 0 {

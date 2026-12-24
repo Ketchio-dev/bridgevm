@@ -23,6 +23,5 @@ pub use cfg_addr::*;
 pub use cfg_regs::*;
 pub use ecam::*;
 pub use endpoint_ids::*;
-pub use endpoint_queries::*;
 pub(crate) use function::*;
 pub use msix_capability::*;

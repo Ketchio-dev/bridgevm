@@ -241,9 +241,9 @@ fn a_control_ring_at_the_end_of_the_address_space_is_ignored() {
 }
 
 #[test]
-fn hid_requests_are_counted_by_interface() {
+fn hid_requests_are_answered_on_both_interfaces() {
     let mut guest = Guest::addressed();
-    for interface in [0, 1, 1] {
+    for interface in [0, 1] {
         let report = setup(0x81, 6, 0x2200, interface, 63);
         assert!(guest.ep0(&[report, (DATA, 63, DATA_IN), STATUS_TRB]));
         assert!(guest.ep0(&[setup(0x21, 0x0b, 0, interface, 0), STATUS_TRB]));
@@ -252,14 +252,6 @@ fn hid_requests_are_counted_by_interface() {
     }
     // A request to the device is no interface's.
     assert!(!guest.ep0(&[setup(0x80, 6, 0x03ee, 0, 0), STATUS_TRB]));
-    let stats = guest.xhci.hid_semantic_stats();
-    assert_eq!(stats.total_setup_packets, 13);
-    assert_eq!(stats.hid_report_descriptor_gets_by_interface, [1, 2]);
-    assert_eq!(stats.hid_set_protocol_boot_by_interface, [1, 2]);
-    assert_eq!(stats.hid_set_idle_by_interface, [1, 2]);
-    assert_eq!(stats.unsupported_setup_packets, 4);
-    assert_eq!(stats.unsupported_setup_packets_by_interface, [1, 2]);
-    assert_eq!(stats.last_unsupported_setup_value, 0x03ee);
 }
 
 /// Records the control endpoint's state each time an event becomes visible on interrupter 1.

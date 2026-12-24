@@ -9,7 +9,6 @@ use crate::machine;
 use crate::pcie;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
 use crate::ramfb::RAMFB_CONFIG_SIZE;
-use crate::virtio_blk::INSTALLER_ISO_SLOT;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -33,7 +32,7 @@ pub(super) fn platform() -> VirtPlatform {
 }
 
 pub(super) fn platform_with_ramfb() -> VirtPlatform {
-    VirtPlatform::new_with_ramfb(VirtFdtConfig::default())
+    VirtPlatform::new_with_config(VirtPlatformConfig::with_ramfb(VirtFdtConfig::default()))
 }
 
 pub(super) fn platform_with_devices(devices: VirtPlatformDeviceConfig) -> VirtPlatform {
@@ -123,48 +122,6 @@ pub(super) fn write_valid_ramfb_config(p: &mut VirtPlatform, mem: &mut FlatGuest
     assert!(mem.write_bytes(ctrl, &dma));
 
     write(p, mem, machine::FW_CFG.base + REG_DMA, 8, ctrl.swap_bytes());
-}
-
-pub(super) fn read_virtio_iso_sector(
-    p: &mut VirtPlatform,
-    mem: &mut FlatGuestRam,
-    sector: u64,
-    expected_prefix_len: usize,
-) -> Vec<u8> {
-    const REG_GUEST_PAGE_SIZE: u64 = 0x28;
-    const REG_QUEUE_NUM: u64 = 0x38;
-    const REG_QUEUE_ALIGN: u64 = 0x3c;
-    const REG_QUEUE_PFN: u64 = 0x40;
-    const REG_QUEUE_NOTIFY: u64 = 0x50;
-    const DESC_F_NEXT: u16 = 1;
-    const DESC_F_WRITE: u16 = 2;
-    const VIRTIO_BLK_T_IN: u32 = 0;
-
-    let slot_base = machine::virtio_mmio_slot(INSTALLER_ISO_SLOT).base;
-    let desc = machine::RAM_BASE + 0x9000;
-    let avail = desc + 8 * 16;
-    let header = machine::RAM_BASE + 0xb000;
-    let data = machine::RAM_BASE + 0xc000;
-    let status = machine::RAM_BASE + 0xd000;
-    assert!(mem.write_bytes(header, &VIRTIO_BLK_T_IN.to_le_bytes()));
-    assert!(mem.write_bytes(header + 8, &sector.to_le_bytes()));
-    write_vring_desc(mem, desc, 0, header, 16, DESC_F_NEXT, 1);
-    write_vring_desc(mem, desc, 1, data, 512, DESC_F_NEXT | DESC_F_WRITE, 2);
-    write_vring_desc(mem, desc, 2, status, 1, DESC_F_WRITE, 0);
-    assert!(mem.write_bytes(avail + 2, &1u16.to_le_bytes()));
-    assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
-
-    for (reg, value) in [
-        (REG_QUEUE_NUM, 8),
-        (REG_GUEST_PAGE_SIZE, 4096),
-        (REG_QUEUE_ALIGN, 4096),
-        (REG_QUEUE_PFN, desc >> 12),
-    ] {
-        write(p, mem, slot_base + reg, 4, value);
-    }
-    write(p, mem, slot_base + REG_QUEUE_NOTIFY, 4, 0);
-
-    mem.read_bytes(data, expected_prefix_len).unwrap()
 }
 
 pub(super) fn read_pci_boot_media_sector(

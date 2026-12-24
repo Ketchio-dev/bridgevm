@@ -13,7 +13,7 @@ pub(crate) struct RequestCompletion {
     pub(crate) written_len: u32,
 }
 
-impl VirtioMmioBlock {
+impl VirtioBlock {
     pub(crate) fn process_descriptor_chain(
         &mut self,
         mem: &mut dyn GuestMemoryMut,
@@ -32,20 +32,14 @@ impl VirtioMmioBlock {
         };
         let req_type = u32::from_le_bytes(header[0..4].try_into().unwrap());
         let sector = u64::from_le_bytes(header[8..16].try_into().unwrap());
-        self.stats.request_count = self.stats.request_count.saturating_add(1);
-        self.stats.last_sector = Some(sector);
         if req_type != VIRTIO_BLK_T_IN {
             let status = if req_type == VIRTIO_BLK_T_OUT {
-                self.stats.io_error_count = self.stats.io_error_count.saturating_add(1);
                 VIRTIO_BLK_S_IOERR
             } else {
-                self.stats.unsupported_count = self.stats.unsupported_count.saturating_add(1);
                 VIRTIO_BLK_S_UNSUPP
             };
-            self.stats.last_status = Some(status);
             return RequestCompletion::write_status(mem, &layout, status, 0);
         }
-        self.stats.read_count = self.stats.read_count.saturating_add(1);
         let mut written_len = 0u32;
         let media_len = self.backend.capacity_sectors().saturating_mul(SECTOR_SIZE);
         let valid_offset = sector.checked_mul(SECTOR_SIZE).filter(|offset| {
@@ -73,18 +67,12 @@ impl VirtioMmioBlock {
                     byte_offset += chunk_len as u64;
                     copied += chunk_len;
                     written_len += chunk_len as u32;
-                    self.stats.bytes_read = self.stats.bytes_read.saturating_add(chunk_len as u64);
                 }
             }
             status
         } else {
             VIRTIO_BLK_S_IOERR
         };
-        if status == VIRTIO_BLK_S_IOERR {
-            self.stats.io_error_count = self.stats.io_error_count.saturating_add(1);
-        }
-        self.stats.last_len = written_len;
-        self.stats.last_status = Some(status);
         RequestCompletion::write_status(mem, &layout, status, written_len)
     }
 }
