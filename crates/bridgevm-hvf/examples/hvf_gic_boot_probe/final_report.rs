@@ -10,17 +10,19 @@ pub(crate) fn print_present_health(platform: &bridgevm_hvf::platform_virt::VirtP
             stats.cursor_updates, stats.cursor_moves, stats.cursor_hides
         );
     }
+    // Counts only legacy 3D resources. Guests using blob scanouts can show every frame and still
+    // report zero here; whether frames were published is in the display file's sequence.
     let create3d = stats.resource_create_3d_count;
     let flush = stats.scanout_3d_flushes;
     if flush == 0 {
         println!(
-            "present health create3d={create3d} flush={flush} ratio=n/a healthy=false threshold=0.10"
+            "present health create3d={create3d} flush={flush} ratio=n/a healthy=false threshold=0.10 (blob scanouts not counted)"
         );
         return;
     }
     let ratio = create3d as f64 / flush as f64;
     println!(
-        "present health create3d={create3d} flush={flush} ratio={ratio:.4} healthy={} threshold=0.10",
+        "present health create3d={create3d} flush={flush} ratio={ratio:.4} healthy={} threshold=0.10 (blob scanouts not counted)",
         ratio <= 0.10
     );
 }
