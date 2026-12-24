@@ -134,7 +134,9 @@ or Tab in text: look at what was typed in a screenshot, then send the `enter` ke
   control-file line, **not** characters that Linux received. A refused request
   queues none. Never replay an uncertain one: it could type the text twice.
 - Reports are paced at 30 ms, so 32 characters take about two seconds or longer.
-  Later requests wait behind the text. Take a new screenshot before clicking.
+  Later keys and text wait behind it. Clicks, scrolls, resizes and power
+  requests do **not**: a click can land after the first character. Before
+  clicking or scrolling, take screenshots until all the text appears.
   If focus moves meanwhile, the rest goes to the new target. A guest USB reset or
   restart can discard characters.
 - With `--allow-input`, a client can type and run commands in Linux. Do not send
