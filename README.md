@@ -203,8 +203,8 @@ For an AI client, [connect the local MCP server](docs/agent-control.md) over
 stdio. Point it to the same CLI with `--bridgevm`, set `--vm dev-vm` and start
 without extra permissions. Ask **“Is Windows
 running, and are Guest Tools ready?”** Then enable only the actions you need.
-For example, a client can open Calculator, inspect its window and click buttons
-using a cropped screenshot without a PowerShell tool. Input can still run
+For example, a client can open Calculator, press its buttons by name and read the
+result without a screenshot or a PowerShell tool. Input can still run
 commands, so use a disposable VM and keep confirmations on.
 
 ## Develop the VMM
