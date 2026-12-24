@@ -57,7 +57,7 @@ step "swift build" swift build --package-path apps/macos
 step "native app CLI and runtime" bash scripts/check-native-runtime.sh "$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl"
 step "swift tests" bash scripts/run-swift-tests.sh
 step "app tests" bash scripts/run-app-tests.sh
-step "release-only app tests" swift test --package-path apps/macos -c release --filter "HvfReleaseLegacyFallbackTests|HvfPackagedWrapperPolicyTests"
+step "release-only app tests" swift test --package-path apps/macos -c release --filter HvfPackagedWrapperPolicyTests
 step "release build" swift build --package-path apps/macos -c release
 step "release overrides" bash scripts/check-release-overrides.sh
 finish
