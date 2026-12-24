@@ -2,7 +2,9 @@
 //! endpoint has its own queue and pacing.
 
 use super::*;
-use crate::probe_env::{XHCI_POINTER_REPORT_INTERVAL, XHCI_REPORT_INTERVAL_DEFAULT_MS};
+use crate::probe_env::{
+    XHCI_POINTER_REPORT_INTERVAL, XHCI_REPORT_INTERVAL_DEFAULT_MS, XHCI_TEXT_REPORT_INTERVAL,
+};
 use crate::xhci_hid_input::test_support::{
     acknowledge_event_ring_dequeue, configure_dci3_and_dci5_interrupt_in_over_bar0,
     new_platform_and_ram, program_xhci_bar0, read_bytes, write_dci3_normal_trb,
@@ -39,6 +41,7 @@ impl Desktop {
         program_xhci_bar0(&mut platform, &mut mem);
         let first_event = configure_dci3_and_dci5_interrupt_in_over_bar0(&mut platform, &mut mem);
         platform.set_xhci_report_interval(Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS));
+        platform.set_xhci_text_report_interval(XHCI_TEXT_REPORT_INTERVAL);
         platform.set_xhci_pointer_report_interval(XHCI_POINTER_REPORT_INTERVAL);
         let mut desktop = Self {
             input: LiveInputController::without_file(),
@@ -135,6 +138,38 @@ fn a_click_waits_for_the_whole_text_before_it() {
 }
 
 #[test]
+fn text_goes_faster_than_the_keys_beside_it_and_the_click_still_comes_last() {
+    let mut desktop = Desktop::new(true, true);
+    // The Linux viewer sends one line per character.
+    let lines = [
+        "KEY text-hex:6161",
+        "KEY text-hex:41",
+        "KEY enter",
+        "KEY down:shift",
+        "KEY text-hex:61",
+        "KEY up:shift",
+        "POINTER click:1x2",
+    ];
+    desktop.run(&lines, SECOND);
+    let (enter, shift) = (Key(0, 0x28), Key(2, 0));
+    let upper = Key(2, 0x04);
+    let expected = [
+        LETTER, KEYS_UP, LETTER, KEYS_UP, upper, KEYS_UP, // text
+        enter, KEYS_UP, shift, upper, shift, KEYS_UP, // the held Shift is in the text's reports
+        Pointer(1), Pointer(0),
+    ];
+    assert_eq!(desktop.order(), expected);
+    let gaps: Vec<_> = desktop.seen.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();
+    let key = Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS);
+    for (index, gap) in gaps[..11].iter().enumerate() {
+        let between_text = index < 5 || index == 9;
+        let least = if between_text { XHCI_TEXT_REPORT_INTERVAL } else { key };
+        assert!(*gap >= least, "{index}: {gaps:?}");
+        assert!(!between_text || *gap < key, "{index}: {gaps:?}");
+    }
+}
+
+#[test]
 fn a_modifier_surrounds_the_press_it_was_held_for() {
     let mut desktop = Desktop::new(true, true);
     let lines = [
@@ -175,7 +210,7 @@ fn a_key_waits_for_the_gesture_before_it() {
 #[test]
 fn a_click_waits_for_text_a_slow_guest_is_still_reading() {
     let mut desktop = Desktop::new(true, true);
-    desktop.run(&["KEY text-hex:6161", "POINTER click:1x2"], POLL_INTERVAL);
+    desktop.run(&["KEY text-hex:6161", "POINTER click:1x2"], POLL_INTERVAL / 2);
     assert_eq!(desktop.order(), [LETTER]);
     // The transfer posted after that report is taken back: the guest is busy.
     let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
@@ -295,7 +330,7 @@ fn a_resize_does_not_wait_for_keys_but_keeps_its_place_among_clicks() {
     // A click before it was aimed at the old size, so it still goes first.
     let mut desktop = Desktop::new(true, true);
     let lines = [TEXT, "POINTER click:1x2", "RESIZE2 800x600"];
-    desktop.run(&lines, SECOND);
+    desktop.run(&lines, SECOND / 2);
     assert_eq!(resizes(&desktop.input), 1);
     desktop.run(&[], SECOND);
     assert_eq!(resizes(&desktop.input), 0);

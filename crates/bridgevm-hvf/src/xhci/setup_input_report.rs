@@ -19,6 +19,13 @@ pub enum SetupInputAction {
         modifier: u8,
         usage: u8,
     },
+    /// A typed character. Its reports may follow each other faster than a
+    /// key's (`VirtPlatform::set_xhci_text_report_interval`).
+    Text {
+        name: &'static str,
+        modifier: u8,
+        usage: u8,
+    },
 }
 
 impl SetupInputAction {
@@ -27,7 +34,7 @@ impl SetupInputAction {
             Self::Tab => "tab",
             Self::Enter => "enter",
             Self::Space => "space",
-            Self::Key { name, .. } => name,
+            Self::Key { name, .. } | Self::Text { name, .. } => name,
         }
     }
 
@@ -36,13 +43,13 @@ impl SetupInputAction {
             Self::Tab => 0x2b,
             Self::Enter => 0x28,
             Self::Space => 0x2c,
-            Self::Key { usage, .. } => usage,
+            Self::Key { usage, .. } | Self::Text { usage, .. } => usage,
         }
     }
 
     const fn modifier(self) -> u8 {
         match self {
-            Self::Key { modifier, .. } => modifier,
+            Self::Key { modifier, .. } | Self::Text { modifier, .. } => modifier,
             Self::Tab | Self::Enter | Self::Space => 0,
         }
     }
@@ -78,6 +85,7 @@ enum SetupInputReportKind {
 pub(super) struct SetupInputReport {
     kind: SetupInputReportKind,
     report: [u8; 8],
+    text: bool,
 }
 
 impl SetupInputReport {
@@ -147,13 +155,16 @@ impl BootKeyboardReportQueue {
         }
         let release = self.held_report(None);
         for action in actions {
+            let text = matches!(action, SetupInputAction::Text { .. });
             self.reports.push_back(SetupInputReport {
                 kind: SetupInputReportKind::Key,
                 report: self.held_report(Some((action.modifier(), action.usage()))),
+                text,
             });
             self.reports.push_back(SetupInputReport {
                 kind: SetupInputReportKind::Release,
                 report: release,
+                text,
             });
         }
         Ok(actions.len() * 2)
@@ -194,6 +205,7 @@ impl BootKeyboardReportQueue {
         self.reports.push_back(SetupInputReport {
             kind,
             report: self.held_report(None),
+            text: false,
         });
         Ok(1)
     }
@@ -250,6 +262,13 @@ impl XhciController {
 
     pub(crate) fn pending_keyboard_reports(&self) -> usize {
         self.boot_keyboard_report_queue.reports.len()
+    }
+
+    /// Whether the next keyboard report is part of a typed character.
+    pub(crate) fn next_keyboard_report_is_text(&self) -> bool {
+        self.boot_keyboard_report_queue
+            .peek()
+            .is_some_and(|report| report.text)
     }
 
     pub(super) fn has_queued_setup_input_report(&self) -> bool {
