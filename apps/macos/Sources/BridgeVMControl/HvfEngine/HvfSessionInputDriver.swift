@@ -7,7 +7,7 @@ final class HvfSessionInputDriver {
     /// Each admission with the queue depth before and after it, and each stream update, for the session's
     /// `app ordered input:` record (HvfOrderedInputRecord.swift); observing never changes the routing.
     var onAdmission: ((HvfNegotiatedInputStream.Admission, _ held: Int, _ depth: Int) -> Void)?
-    var onUpdate: ((HvfAcknowledgedInputStream.Update?) -> Void)?
+    var onUpdate: ((HvfOrderedInputQueue.Update?) -> Void)?
     /// Writes events the guest inserted nothing of, or Ctrl+Alt+Delete held behind ordered input and the input after
     /// it, to input.ctl, in this order, before any later input is routed.
     var onLegacyReplay: (([HvfOrderedInputQueue.Event]) -> Void)?
@@ -184,6 +184,27 @@ final class HvfSessionInputDriver {
         guard router.count > 0, timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.onPoll?() }
+        }
+    }
+}
+
+struct HvfTextInputTargetIdentity: Equatable {
+    let owner: ObjectIdentifier
+    let generation: UUID
+    let binding: [String]
+}
+
+extension HvfSessionInputDriver {
+    func invalidatesTextInputTarget(previous: HvfNegotiatedInputStream.State, lines: [String]) -> Bool {
+        (previous == .ready && router.state != .ready) || lines.contains(where: HvfSessionInputFailure.endsAgentInstance)
+    }
+
+    func reportPollUpdate(_ update: HvfOrderedInputQueue.Update?, previous: HvfNegotiatedInputStream.State? = nil) {
+        if case let .cancelled(reason, discarded) = update, discarded > 0 {
+            onDiagnostic?("ordered input cancelled: \(reason), discarded=\(discarded)")
+        }
+        if let previous, previous != .ready, router.state == .ready {
+            onDiagnostic?("ordered input active: receipts confirm insertion, not application consumption")
         }
     }
 }

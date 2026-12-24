@@ -3,68 +3,91 @@ import XCTest
 @testable import BridgeVMControl
 
 final class HvfOrderedInputQueueTests: XCTestCase {
-    private let now = Date(timeIntervalSince1970: 10_000)
+    private let now = Date(timeIntervalSince1970: 2_000)
 
-    func testCompositionCommitsAndEditingKeyWaitForAcknowledgements() throws {
-        var queue = HvfOrderedInputQueue()
-        XCTAssertTrue(queue.enqueue(.text("\u{d55c}"), now: now))
-        XCTAssertTrue(queue.enqueue(.text("\u{ae00}"), now: now))
-        XCTAssertTrue(queue.enqueue(.key("enter"), now: now))
-        let first = try ticket(queue.poll(now: now))
-        XCTAssertEqual(first.event, .text("\u{d55c}"))
-        XCTAssertEqual(queue.poll(now: now), .waiting)
-        XCTAssertEqual(queue.acknowledge(first, succeeded: true, now: now), .completed)
-        let second = try ticket(queue.poll(now: now))
-        XCTAssertEqual(second.event, .text("\u{ae00}"))
-        XCTAssertEqual(queue.acknowledge(first, succeeded: true, now: now), .ignored)
-        XCTAssertEqual(queue.poll(now: now), .waiting)
-        XCTAssertEqual(queue.acknowledge(second, succeeded: true, now: now), .completed)
-        let last = try ticket(queue.poll(now: now))
-        XCTAssertEqual(last.event, .key("enter"))
-        XCTAssertEqual(queue.acknowledge(last, succeeded: true, now: now), .completed)
-        XCTAssertEqual(queue.poll(now: now), .idle)
-        XCTAssertEqual(queue.byteCount, 0)
+    private func receipt(_ command: String, count: Int) -> [String] {
+        let id = command.split(separator: " ")[1]
+        return ["BVAGENT CMD \(command) exit=0", "BVINPUT_INSERTED \(id) \(count)", "BVAGENT END \(command)"]
     }
 
-    func testTransportFailureCancelsDependentInputWithoutSendingIt() throws {
-        var queue = HvfOrderedInputQueue()
-        XCTAssertTrue(queue.enqueue(.text("\u{d55c}"), now: now))
-        XCTAssertTrue(queue.enqueue(.key("enter"), now: now))
-        let first = try ticket(queue.poll(now: now))
-        XCTAssertEqual(queue.acknowledge(first, succeeded: false, now: now),
+    func testTextThenEnterIsSentOnlyAfterExactTextReceipt() {
+        var stream = HvfOrderedInputQueue()
+        XCTAssertTrue(stream.enqueue(.text("\u{D55C}"), now: now))
+        XCTAssertTrue(stream.enqueue(.key("enter"), now: now))
+        var sent: [String] = []
+        let first = stream.advance(lines: [], now: now) { sent.append($0); return true }
+        guard case let .sent(id) = first else { return XCTFail("first request not sent") }
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(sent[0].hasPrefix("TEXTINPUT "))
+        XCTAssertEqual(stream.advance(lines: [], now: now) { _ in XCTFail("duplicate send"); return true }, .waiting)
+        XCTAssertEqual(stream.advance(lines: receipt(sent[0], count: 2), now: now) {
+            _ in XCTFail("next request sent inside receipt batch"); return true
+        }, .inserted(id))
+        guard case .sent = stream.advance(lines: [], now: now, send: { sent.append($0); return true }) else {
+            return XCTFail("key request not sent")
+        }
+        XCTAssertTrue(sent[1].hasPrefix("KEYINPUT "))
+        XCTAssertEqual(stream.count, 1)
+    }
+
+    func testPartialInsertionCancelsAllWithoutReplay() {
+        var stream = HvfOrderedInputQueue()
+        XCTAssertTrue(stream.enqueue(.key("ctrl+v"), now: now))
+        XCTAssertTrue(stream.enqueue(.text("next"), now: now))
+        var command = ""
+        _ = stream.advance(lines: [], now: now) { command = $0; return true }
+        XCTAssertEqual(stream.advance(lines: receipt(command, count: 1), now: now) { _ in false },
                        .cancelled(.transportFailed, discarded: 2))
-        XCTAssertEqual(queue.poll(now: now), .idle)
-        XCTAssertEqual(queue.count, 0)
-        XCTAssertEqual(queue.byteCount, 0)
+        XCTAssertEqual(stream.count, 0)
+        XCTAssertEqual(stream.advance(lines: receipt(command, count: 4), now: now) {
+            _ in XCTFail("replayed failed batch"); return true
+        }, .idle)
     }
 
-    func testResetRejectsLateReceiptsEvenForIdenticalNewText() throws {
-        var queue = HvfOrderedInputQueue()
-        XCTAssertTrue(queue.enqueue(.text("same"), now: now))
-        let old = try ticket(queue.poll(now: now))
-        XCTAssertEqual(queue.cancel(.sessionChanged), .cancelled(.sessionChanged, discarded: 1))
-        XCTAssertTrue(queue.enqueue(.text("same"), now: now))
-        let current = try ticket(queue.poll(now: now))
-        XCTAssertNotEqual(old.generation, current.generation)
-        XCTAssertEqual(queue.acknowledge(old, succeeded: true, now: now), .ignored)
-        XCTAssertEqual(queue.poll(now: now), .waiting)
-        XCTAssertEqual(queue.cancel(.targetChanged), .cancelled(.targetChanged, discarded: 1))
-        XCTAssertEqual(queue.acknowledge(current, succeeded: true, now: now), .ignored)
+    func testTransportFailureAndExpiryCancelQueuedEvents() {
+        var stream = HvfOrderedInputQueue()
+        XCTAssertTrue(stream.enqueue(.text("a"), now: now))
+        XCTAssertEqual(stream.advance(lines: [], now: now) { _ in false },
+                       .cancelled(.transportFailed, discarded: 1))
+        XCTAssertTrue(stream.enqueue(.text("b"), now: now))
+        XCTAssertEqual(stream.advance(lines: [], now: now.addingTimeInterval(30)) {
+            _ in XCTFail("expired event sent"); return true
+        }, .cancelled(.expired, discarded: 1))
+    }
+
+    func testTargetChangeAndOldReceiptDoNotCompleteNewRequest() {
+        var stream = HvfOrderedInputQueue()
+        XCTAssertTrue(stream.enqueue(.text("old"), now: now))
+        var old = ""
+        _ = stream.advance(lines: [], now: now) { old = $0; return true }
+        XCTAssertEqual(stream.cancel(.targetChanged), .cancelled(.targetChanged, discarded: 1))
+        XCTAssertTrue(stream.enqueue(.text("new"), now: now))
+        var fresh = ""
+        _ = stream.advance(lines: receipt(old, count: 6), now: now) { fresh = $0; return true }
+        XCTAssertNotEqual(old, fresh)
+        XCTAssertEqual(stream.advance(lines: receipt(old, count: 6), now: now) { _ in false }, .waiting)
+    }
+
+    func testInvalidKeysAreRejectedBeforeQueueAdmission() {
+        var stream = HvfOrderedInputQueue()
+        XCTAssertFalse(stream.enqueue(.key("ctrl+alt+delete"), now: now))
+        XCTAssertFalse(stream.enqueue(.text(""), now: now))
+        XCTAssertEqual(stream.count, 0)
     }
 
     func testQueuedAndActiveTimeoutsNeverReplayUnknownInput() throws {
         var queue = HvfOrderedInputQueue()
         XCTAssertTrue(queue.enqueue(.text("queued"), now: now))
-        XCTAssertEqual(queue.poll(now: now.addingTimeInterval(30)), .cancelled(.expired, discarded: 1))
+        XCTAssertEqual(queue.advance(lines: [], now: now.addingTimeInterval(30)) { _ in true }, .cancelled(.expired, discarded: 1))
         XCTAssertTrue(queue.enqueue(.text("active"), now: now))
-        let active = try ticket(queue.poll(now: now))
+        let active = try queue.take(now: now)
         XCTAssertTrue(queue.enqueue(.key("enter"), now: now))
-        XCTAssertEqual(queue.acknowledge(active, succeeded: true, now: now.addingTimeInterval(30)),
+        XCTAssertEqual(queue.advance(lines: HvfOrderedInputQueue.receipt(active), now: now.addingTimeInterval(30)) { _ in true },
                        .cancelled(.expired, discarded: 2))
-        XCTAssertEqual(queue.poll(now: now.addingTimeInterval(31)), .idle)
+        XCTAssertEqual(queue.advance(lines: [], now: now.addingTimeInterval(31)) { _ in true }, .idle)
         XCTAssertTrue(queue.enqueue(.text("waiting"), now: now))
-        _ = try ticket(queue.poll(now: now))
-        XCTAssertEqual(queue.poll(now: now.addingTimeInterval(30)), .cancelled(.expired, discarded: 1))
+        _ = try queue.take(now: now)
+        XCTAssertEqual(queue.advance(lines: [], now: now.addingTimeInterval(30)) { _ in true }, .cancelled(.expired, discarded: 1))
     }
 
     func testCountAndUTF8ByteLimitsIncludeActiveInputAndRejectWithoutEviction() throws {
@@ -72,15 +95,15 @@ final class HvfOrderedInputQueueTests: XCTestCase {
         XCTAssertFalse(queue.enqueue(.text(""), now: now))
         let full = String(repeating: "\u{d55c}", count: 21_845) + "x"
         XCTAssertTrue(queue.enqueue(.text(full), now: now))
-        let active = try ticket(queue.poll(now: now))
+        let active = try queue.take(now: now)
         XCTAssertEqual(queue.byteCount, HvfOrderedInputQueue.maximumBytes)
-        XCTAssertFalse(queue.enqueue(.key("a"), now: now))
-        XCTAssertEqual(queue.acknowledge(active, succeeded: true, now: now), .completed)
+        XCTAssertFalse(queue.enqueue(.key("tab"), now: now))
+        XCTAssertTrue(queue.confirm(active, now: now))
         for _ in 0..<HvfOrderedInputQueue.maximumEvents {
-            XCTAssertTrue(queue.enqueue(.key("a"), now: now))
+            XCTAssertTrue(queue.enqueue(.key("tab"), now: now))
         }
-        _ = try ticket(queue.poll(now: now))
-        XCTAssertFalse(queue.enqueue(.key("b"), now: now))
+        _ = try queue.take(now: now)
+        XCTAssertFalse(queue.enqueue(.key("tab"), now: now))
         XCTAssertEqual(queue.count, HvfOrderedInputQueue.maximumEvents)
     }
 
@@ -90,7 +113,7 @@ final class HvfOrderedInputQueueTests: XCTestCase {
     func testTypedTextJoinsTheUnsentTextBeforeItBehindAnAwaitedReceipt() throws {
         var queue = HvfOrderedInputQueue()
         XCTAssertTrue(queue.enqueue(.text("a"), now: now))
-        let first = try ticket(queue.poll(now: now))
+        let first = try queue.take(now: now)
         let typed = (0..<148).map { String(UnicodeScalar(UInt8(97 + $0 % 26))) }
         for character in typed { XCTAssertTrue(queue.enqueue(.text(character), now: now), "\(character) refused") }
         XCTAssertTrue(queue.enqueue(.key("enter"), now: now))
@@ -100,21 +123,41 @@ final class HvfOrderedInputQueueTests: XCTestCase {
         XCTAssertTrue(queue.enqueue(.text("draft", draft: draft), now: now))
         XCTAssertEqual(queue.count, 5, "the awaited text, the typed text, enter, 한글, the draft")
 
-        XCTAssertEqual(queue.acknowledge(first, succeeded: true, now: now), .completed)
+        XCTAssertTrue(queue.confirm(first, now: now))
         var sent: [HvfOrderedInputQueue.Event] = []
-        while case .send(let next) = queue.poll(now: now) {
+        while queue.count > 0 {
+            let next = try queue.take(now: now)
             sent.append(next.event)
-            XCTAssertEqual(queue.acknowledge(next, succeeded: true, now: now), .completed)
+            XCTAssertTrue(queue.confirm(next, now: now))
         }
         XCTAssertEqual(sent, [.text(typed.joined()), .key("enter"), .text("한글"), .text("draft", draft: draft)])
         XCTAssertEqual(queue.byteCount, 0)
     }
+}
 
-    private func ticket(_ transition: HvfOrderedInputQueue.Transition) throws -> HvfOrderedInputQueue.Ticket {
-        guard case .send(let ticket) = transition else {
-            XCTFail("Expected a dispatched input ticket")
-            throw NSError(domain: "HvfOrderedInputQueueTests", code: 1)
-        }
-        return ticket
+/// What the agent does with the queue's requests.
+extension HvfOrderedInputQueue {
+    typealias Sent = (event: Event, command: String)
+
+    /// Sends the next request.
+    mutating func take(now: Date) throws -> Sent {
+        var command: String?
+        let update = advance(lines: [], now: now) { command = $0; return true }
+        guard case .sent = update, let event = events.first else { throw UnexpectedUpdate(update: update) }
+        return (event, try XCTUnwrap(command))
     }
+
+    /// Windows inserted all of it.
+    mutating func confirm(_ sent: Sent, now: Date) -> Bool {
+        if case .inserted = advance(lines: Self.receipt(sent), now: now, send: { _ in false }) { return true }
+        return false
+    }
+
+    static func receipt(_ sent: Sent) -> [String] {
+        let words = sent.command.split(separator: " "), label = words.prefix(2).joined(separator: " ")
+        return ["BVAGENT CMD \(label) exit=0", "BVINPUT_INSERTED \(words[1]) \(HvfGuestInputEncoding(sent.event)?.insertedEventCount ?? 0)",
+                "BVAGENT END \(label)"]
+    }
+
+    private struct UnexpectedUpdate: Error { let update: Update }
 }

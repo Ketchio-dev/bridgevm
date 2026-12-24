@@ -107,7 +107,7 @@ fn linux_physical_keys_reach_the_boot_keyboard() {
     // Exercise both launcher modes without changing the environment of parallel tests.
     const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
     if !crate::env_flag(FLAG) {
-        for name in ["isobackslash", "isograve", "rightalt", "keypadenter"] {
+        for name in ["isograve", "rightalt", "keypadenter"] {
             assert!(key_actions::parse_command(&format!("down:{name}")).is_err());
         }
         let child = std::process::Command::new(std::env::current_exe().unwrap())

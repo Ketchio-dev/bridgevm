@@ -99,6 +99,25 @@ final class HvfFramebufferTextInputTests: XCTestCase {
         XCTAssertEqual(view.texts, ["한"], "a chord commits the syllable first, as on a Mac")
     }
 
+    /// ⌥↩ opens the Korean input method's Hanja list while a syllable is composed. An input method that has no use for it
+    /// hands it back as a command: then the text goes first and Windows gets Alt+Enter, as without composition.
+    func testOptionReturnWhileComposingGoesToTheInputMethodFirst() throws {
+        let view = RecordingView()
+        view.chords = true
+        view.interceptInterpretation = true
+        mark("한", in: view)
+        view.keyDown(with: try event("\r", flags: .option, keyCode: 0x24))
+        XCTAssertEqual(view.interpreted, ["\r"])
+        XCTAssertTrue(view.hasMarkedText())
+        XCTAssertEqual(view.keys, [])
+        view.duringInterpretation = { $0.doCommand(by: #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))) }
+        view.keyDown(with: try event("\r", flags: .option, keyCode: 0x24))
+        XCTAssertEqual(view.texts, ["한"])
+        XCTAssertEqual(view.keys, ["\r"])
+        view.keyDown(with: try event("\r", flags: .option, keyCode: 0x24))
+        XCTAssertEqual(view.keys, ["\r", "\r"], "nothing composed: Alt+Enter at once")
+    }
+
     func testOptionTextGoesThroughInterpreterAndAltTabRemainsPhysical() throws {
         let view = RecordingView()
         view.interceptInterpretation = true
@@ -174,6 +193,8 @@ final class HvfFramebufferTextInputTests: XCTestCase {
         var duringInterpretation: ((RecordingView) -> Void)?
         override var acceptsFirstResponder: Bool { true }
         override var guestInputAvailable: Bool { true }
+        var chords = false
+        override var guestModifierChords: Bool { chords }
         override var guestInputIdentity: HvfTextInputTargetIdentity? {
             .init(owner: ObjectIdentifier(self), generation: targetGeneration, binding: [])
         }

@@ -1,16 +1,11 @@
 import Foundation
 
-/// What the session last wrote to input.ctl, the VMM's HID route, as far as the ordered route's switch cares.
-/// The two routes reach Windows through separate queues, so the agent route may take over only when nothing
-/// written to input.ctl can still be ahead of it. Elapsed time is no evidence of that: the VMM takes at most one
-/// command per tick and keeps it queued, everything behind it too, while its xHCI queue is busy. So the switch
-/// waits until the VMM has taken every KEY and non-move POINTER line off its queue (its run.log line for each,
-/// `observe`), and then a second after the last such line or write, for the guest to read the reports. A move
-/// prints no such line (a late one would drag an ordered press back), so one written after the last counted line
-/// needs a `barrier`; and never while a button pressed there, or a key held there (`KEY down:<key>`), is still down
-/// (its release must take the same route: the HID mouse and keyboard cannot release a SendInput press, nor SendInput
-/// an HID one). A VMM that prints no such lines (an older one) never lets the switch happen after HID input: the HID
-/// route stays.
+/// Whether anything written to input.ctl can still be ahead of the ordered route (HvfSessionInputRouter). Elapsed time
+/// alone is no evidence: the VMM takes at most one command per tick and keeps it, and all behind it, while its xHCI
+/// queue is busy. So the switch waits until the VMM has taken every KEY and non-move POINTER line (its run.log line for
+/// each, `observe`), and then a second, for the guest to read the reports. A move prints no such line, so one written
+/// after the last counted line needs a `barrier`. No switch while a button or key pressed there is still down. A VMM
+/// that prints no such lines (an older one) keeps the basic route after any input on it.
 struct HvfLegacyInputActivity {
     static let settle: TimeInterval = 1
     private var last = Date.distantPast

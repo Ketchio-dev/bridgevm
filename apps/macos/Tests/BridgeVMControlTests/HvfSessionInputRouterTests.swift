@@ -28,7 +28,7 @@ final class HvfSessionInputRouterTests: XCTestCase {
     }
 
     private func poll(_ router: inout HvfSessionInputRouter, at seconds: TimeInterval, lines: [String] = [],
-                      sent: ((String) -> Void)? = nil) -> HvfAcknowledgedInputStream.Update? {
+                      sent: ((String) -> Void)? = nil) -> HvfOrderedInputQueue.Update? {
         router.poll(binding: binding, serviceReady: true, lines: lines, now: now.addingTimeInterval(seconds)) {
             if let sent { sent($0); return true }
             XCTFail("unexpected send \($0)"); return false

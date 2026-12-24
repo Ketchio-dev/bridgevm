@@ -143,6 +143,85 @@ namespace BridgeVM {
         [DllImport("user32.dll")]
         private static extern uint MapVirtualKeyW(uint code, uint type);
 
+        [DllImport("user32.dll")] static extern short VkKeyScanExW(char character, IntPtr layout);
+        [DllImport("user32.dll")] static extern uint MapVirtualKeyExW(uint code, uint type, IntPtr layout);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int ToUnicodeEx(uint key, uint scan, byte[] state, [Out] char[] typed, int size, uint flags, IntPtr layout);
+        [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint action, uint size, ref IntPtr value, uint update);
+
+        // What a US keyboard types from scan code 2 on, plain and with Shift.
+        private const string UsPlain = "1234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./";
+        private const string UsShift = "!@#$%^&*()_+\0\0QWERTYUIOP{}\0\0ASDFGHJKL:\"~\0|ZXCVBNM<>?";
+
+        // The sign-in screen takes only a keyboard's keys, and the host knows only the US ones. This lists the ASCII
+        // characters that sit elsewhere here, as " <character><-, or d for a dead key><key>": the key as the character a US
+        // keyboard types with it, or as a chord's name (AltGr is Ctrl+Alt). A lone space: all as on a US keyboard.
+        // `find` says how the layout types one: scan code, shift state (1 Shift, 2 Ctrl, 4 Alt) and 1 for a dead key,
+        // which needs Space after it; or null.
+        public static string DescribeKeyboard(Func<char, int[]> find) {
+            System.Text.StringBuilder found = new System.Text.StringBuilder(" ");
+            for (char character = '!'; character <= '~'; character++) {
+                int[] place = find(character);
+                if (place == null || (place[1] & ~7) != 0) continue;
+                int modifiers = place[1] & 6;
+                bool dead = place[2] != 0;
+                if (modifiers != 0 && modifiers != 6) continue;
+                bool shift = (place[1] & 1) != 0;
+                int index = place[0] - 2;
+                char us = index >= 0 && index < UsPlain.Length ? UsPlain[index] : '\0';
+                string key;
+                if (us != '\0' && modifiers == 0) {
+                    key = (shift ? UsShift[index] : us).ToString();
+                    if (key[0] == character && !dead) continue;
+                } else {
+                    if (us != '\0') {
+                        int name = "-=[]\\;'`,./".IndexOf(us);
+                        key = name < 0 ? us.ToString() : "minus equal lbracket rbracket backslash semicolon quote grave comma period slash".Split(' ')[name];
+                    } else if (place[0] == 0x56) key = "isobackslash"; // left of Z on a European keyboard
+                    else continue;
+                    key = (modifiers == 0 ? "" : "ctrl+alt+") + (shift ? "shift+" : "") + key;
+                }
+                if (found.Length > 1) found.Append(' ');
+                found.Append(character).Append(dead ? 'd' : '-').Append(key);
+            }
+            return found.ToString();
+        }
+
+        // The keyboard of the sign-in screen, when it is certain: the system's first layout is the user's too. Else, and
+        // for any failure, as if it were a US one.
+        public static string SignInKeyboard() {
+            try {
+                IntPtr layout = IntPtr.Zero;
+                string id = FirstLayout(Microsoft.Win32.Registry.CurrentUser, "");
+                if (id == null || id != FirstLayout(Microsoft.Win32.Registry.Users, ".DEFAULT\\") ||
+                    !SystemParametersInfoW(0x59, 0, ref layout, 0) || // SPI_GETDEFAULTINPUTLANG
+                    ((uint)layout.ToInt64() & 0xFFFF) != (Convert.ToUInt32(id.Substring(0, 8), 16) & 0xFFFF)) return " ";
+                return DescribeKeyboard(delegate(char character) {
+                    short found = VkKeyScanExW(character, layout);
+                    if (found == -1) return null;
+                    uint key = (uint)found & 0xFF, scan = MapVirtualKeyExW(key, 0, layout);
+                    int shift = (found >> 8) & 0xFF;
+                    byte[] state = new byte[256];
+                    if ((shift & 1) != 0) state[0x10] = 0x80;
+                    if ((shift & 2) != 0) state[0x11] = 0x80;
+                    if ((shift & 4) != 0) state[0x12] = 0x80;
+                    // Flag 4: leave Windows' own dead-key state alone.
+                    bool dead = ToUnicodeEx(key, scan, state, new char[8], 8, 4, layout) < 0;
+                    return new int[] { (int)scan, shift, dead ? 1 : 0 };
+                });
+            } catch (Exception) { return " "; }
+        }
+
+        // "<Preload 1>=<its substitute>", such as 00000407= for German.
+        private static string FirstLayout(Microsoft.Win32.RegistryKey root, string prefix) {
+            using (Microsoft.Win32.RegistryKey preload = root.OpenSubKey(prefix + "Keyboard Layout\\Preload"))
+            using (Microsoft.Win32.RegistryKey substitutes = root.OpenSubKey(prefix + "Keyboard Layout\\Substitutes")) {
+                string first = preload == null ? null : preload.GetValue("1") as string;
+                if (first == null || first.Length != 8) return null;
+                return (first + "=" + (substitutes == null ? "" : substitutes.GetValue(first) as string)).ToLowerInvariant();
+            }
+        }
+
         private static uint InsertEvents(Input[] inputs) {
             if (Environment.OSVersion.Platform != PlatformID.Win32NT || IntPtr.Size != 8) {
                 throw new PlatformNotSupportedException("guest-input-requires-win64");

@@ -63,7 +63,7 @@ final class HvfGuestResetRecordTests: XCTestCase {
             else { XCTFail("inventory discarded on \(line)") }
             var paste = HvfClipboardPaste(base64: "YWJj", now: now)
             XCTAssertEqual(paste.consume(lines: pasted(paste) + [line], now: now), true, line)
-            var stream = HvfAcknowledgedInputStream()
+            var stream = HvfOrderedInputQueue()
             XCTAssertTrue(stream.enqueue(.text("a"), now: now))
             var command = ""
             guard case let .sent(id) = stream.advance(lines: [], now: now, send: { command = $0; return true }) else {

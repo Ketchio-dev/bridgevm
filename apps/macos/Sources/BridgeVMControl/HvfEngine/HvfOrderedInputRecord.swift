@@ -46,7 +46,7 @@ struct HvfOrderedInputRecord {
     }
 
     /// One stream update at `now` (nanoseconds).
-    mutating func note(_ update: HvfAcknowledgedInputStream.Update?, now: UInt64) {
+    mutating func note(_ update: HvfOrderedInputQueue.Update?, now: UInt64) {
         switch update {
         case let .sent(id)?:
             sent &+= 1
