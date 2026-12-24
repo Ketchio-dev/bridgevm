@@ -61,7 +61,7 @@ impl VirtioGpu {
             return;
         };
         if view.x == 0 && view.y == 0 && clip_to_frame(rect, view.width, view.height).width != 0 {
-            self.skipped_3d_frame = true;
+            self.missed_3d_damage = Some(rect);
         }
     }
 
@@ -83,24 +83,39 @@ impl VirtioGpu {
     }
 
     pub(super) fn readback_damage(&self, rect: Rect) -> Option<Rect> {
-        // Recheck the binding at dispatch. Only visible damage may trigger
-        // a full-view repaint after a failed read or skipped flip.
+        // Only a visible flush can trigger recovery. A cancelled read from
+        // a different-sized view contributes just its still-visible damage.
         let visible = self.visible_cpu_damage(rect)?;
-        match self.last_set_scanout_rect {
-            Some(view) if self.skipped_3d_frame && !self.scanout_iosurface => Some(view),
+        match self.missed_3d_damage {
+            Some(missed) if !self.scanout_iosurface => Some(union_rect(missed, visible)),
             _ => Some(visible),
         }
     }
 
-    pub(super) fn has_unpublished_3d_frame(&self, view: Rect) -> bool {
-        let Some(bound) = self.scanout_resource else {
-            return false;
-        };
-        let visible =
-            |id, damage| id == bound && clip_to_frame(damage, view.width, view.height).width != 0;
-        self.skipped_3d_frame
-            || matches!(self.pending_3d_scanout, Some((id, r)) if visible(id, r))
-            || matches!(self.async_present_pending, Some((_, req, r)) if visible(req.resource_id, r))
+    pub(super) fn rebind_cpu_damage(&self, resource_id: u32, view: Rect) -> Option<Rect> {
+        let bound = self.scanout_resource?;
+        let old = self.last_set_scanout_rect?;
+        if old.x != 0 || old.y != 0 {
+            return None;
+        }
+        let cancelled = self.async_present_pending.as_ref().and_then(|(_, req, r)| {
+            self.async_present
+                .resolve_completion(*req, Some(bound))
+                .ok()?;
+            Some(*r)
+        });
+        if bound == resource_id {
+            // The epoch change rejects the old pixels, not their damage.
+            // An undispatched flush is still pending and clips at dispatch.
+            let missed = cancelled.or(self.missed_3d_damage)?;
+            let overlap = clip_to_frame(missed, view.width, view.height);
+            return (overlap.width != 0).then_some(overlap);
+        }
+        // On a page flip the replacement image covers the previous frame.
+        let pending = matches!(self.pending_3d_scanout, Some((id, r))
+            if id == bound && clip_to_frame(r, view.width, view.height).width != 0);
+        (old == view && (pending || cancelled.is_some() || self.missed_3d_damage.is_some()))
+            .then_some(view)
     }
 
     pub(crate) fn defer_3d_scanout(&mut self, resource_id: u32, rect: Rect) {
@@ -340,7 +355,7 @@ impl VirtioGpu {
             std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
         }
         if readback_ok {
-            self.skipped_3d_frame = false;
+            self.missed_3d_damage = None;
             self.last_3d_scanout_readback = Some(Instant::now());
             self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
             let bytes = u64::from(readback_width)

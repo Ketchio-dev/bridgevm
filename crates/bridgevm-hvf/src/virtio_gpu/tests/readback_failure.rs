@@ -188,6 +188,76 @@ fn smaller_cpu_view_clips_old_pending_damage_before_union() {
     assert_eq!(&frame.bytes[..8], &[0, 1, 2, 3, 0, 0, 0, 0]);
 }
 
+fn check_view_change(shrink: bool, failed: bool) {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    dev.set_3d_scanout_async_present(true);
+    backend.lock().unwrap().async_present = true;
+    let path = trace_test_path(&format!("view-change-{shrink}-{failed}")).with_extension("fb");
+    dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+    let bind = |dev: &mut VirtioPciGpu, mem: &mut TestMem, small| {
+        let (w, h) = if small { (1024, 768) } else { (1280, 800) };
+        let reply = submit_control(dev, mem, &set_scanout_req(31, w, h), 24);
+        assert_eq!(read_le_u32(&reply, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    };
+    let pixel = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    bind(&mut dev, &mut mem, !shrink);
+    {
+        let mut host = backend.lock().unwrap();
+        let mut image = vec![0x55; scanout_len(1280, 800)];
+        image[..4].fill(0xa0);
+        host.scanout_images.insert(31, image);
+        host.async_present_stall = !failed;
+        host.fail_next_scanout_read = failed;
+    }
+    flush(&mut dev, &mut mem, pixel);
+    drain(&mut dev);
+    // A is still visible after the view changes. B is an adjacent update,
+    // queued behind the worker on shrink or after collection on expansion.
+    backend.lock().unwrap().scanout_images.get_mut(&31).unwrap()[4..8].fill(0xb1);
+    let b = Rect { x: 1, ..pixel };
+    if shrink {
+        flush(&mut dev, &mut mem, b);
+    }
+    bind(&mut dev, &mut mem, shrink);
+    backend.lock().unwrap().async_present_stall = false;
+    dev.gpu.queue_scanout_deadline();
+    assert!(!path.exists(), "no stale completion or bind-time repaint");
+    if !shrink {
+        assert_eq!(dev.gpu.queue_scanout_deadline(), None);
+        flush(&mut dev, &mut mem, b);
+    }
+    drain(&mut dev);
+    let file = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(&file[64..], dev.scanout().unwrap().bytes);
+    assert_eq!(&file[68..72], &[0xb1; 4]);
+    assert_eq!(&file[64..68], &[0xa0; 4]);
+    assert_eq!(&file[72..76], &[0; 4], "no implicit full repaint");
+    assert_eq!(&file[64 + 4096..68 + 4096], &[0; 4]);
+    assert_eq!(backend.lock().unwrap().scanout_reads.len(), 2);
+    assert_eq!(dev.stats().scanout_readbacks, 1);
+}
+
+#[test]
+fn view_change_preserves_queued_damage_on_shrink() {
+    check_view_change(true, false);
+}
+
+#[test]
+fn view_change_preserves_cancelled_damage_on_expansion() {
+    check_view_change(false, false);
+}
+
+#[test]
+fn view_change_preserves_failed_damage_on_expansion() {
+    check_view_change(false, true);
+}
+
 #[test]
 fn failed_inline_readback_recovers_on_next_flush() {
     check_recovery(false, false);
