@@ -172,6 +172,13 @@ for removed registrations accessible.
 Ownership distinguishes `owned`, `attached-observation`, `owned-exit-observed`, and
 `not-observed`. Current-app owned sessions may add `graphicsMode` as `basic-3d-off` or `experimental-3d`; attached sessions report `unverified`, while older app responses omit it. An observed owned child
 exit does not prove guest shutdown, guest health, or descendant cleanup.
+
+During an app-owned run, `audioOutputStartup` may report `not-requested`,
+`requested` (no startup result observed yet), `started` (the host output opened)
+or `failed` (the output didn't start for this run). An omitted field means
+unknown. This reports startup only, not current audibility, the selected device
+or microphone access.
+
 For owned and attached sessions, `guestServiceStarted` reports whether the app
 has seen Guest Tools start its command service in this boot. The first agent
 hello can set `connectionState` to `connected` before that. A Windows restart
