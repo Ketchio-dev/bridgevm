@@ -183,6 +183,11 @@ impl VirtPlatform {
         }
     }
 
+    /// Whether keyboard reports are held to host time at all.
+    pub(crate) fn keyboard_pacing_active(&self) -> bool {
+        self.host_now.is_some() && !self.xhci_report_interval.is_zero()
+    }
+
     fn pointer_pacing_allows_emission(&self) -> bool {
         self.host_now.is_none_or(|now| {
             report_pacing_allows_emission(

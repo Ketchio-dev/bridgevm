@@ -47,6 +47,7 @@ impl XhciController {
             slot1_dci5_dcs: false,
             slot1_dci5_last_drain_blocked: None,
             boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue::default(),
+            hold_keyboard_reports: false,
             setup_input_report_stats: XhciSetupInputReportStats::default(),
             pointer_input_report_queue: pointer_input_report::PointerInputReportQueue::default(),
             pointer_input_report_stats: XhciPointerInputReportStats::default(),

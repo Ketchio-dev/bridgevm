@@ -63,6 +63,7 @@ impl XhciController {
             slot1_dci5_dcs,
             slot1_dci5_last_drain_blocked: _, // trace
             boot_keyboard_report_queue: _,    // queued_keyboard_reports
+            hold_keyboard_reports: _,         // set only during a guest access
             setup_input_report_stats: _,
             pointer_input_report_queue,
             pointer_input_report_stats: _,
@@ -175,6 +176,7 @@ impl XhciController {
             slot1_dci5_dcs: input.read_bool(),
             slot1_dci5_last_drain_blocked: None,
             boot_keyboard_report_queue: Default::default(),
+            hold_keyboard_reports: false,
             setup_input_report_stats: Default::default(),
             pointer_input_report_queue: Default::default(),
             pointer_input_report_stats: Default::default(),

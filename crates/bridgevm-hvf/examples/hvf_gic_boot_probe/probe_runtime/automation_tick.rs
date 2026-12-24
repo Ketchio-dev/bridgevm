@@ -132,7 +132,9 @@ impl BootGeneration {
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
-        let followup = input_prepared.then(|| live_input.followup(locked_platform));
+        // Triggers above queue keys on ticks that read no live input.
+        let followup = (input_prepared || locked_platform.pending_keyboard_reports() != 0)
+            .then(|| live_input.followup(locked_platform));
         let stop = AutomationStop::check(
             probe.config.stop_on_linux,
             locked_platform.uart_output(),

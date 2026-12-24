@@ -251,13 +251,21 @@ impl VirtPlatform {
                     MmioOutcome::ReadValue(self.xhci.mmio_read(target.offset, size))
                 }
                 MmioOp::Write { size, value } => {
+                    // Controller MMIO must not bypass host-time report pacing: the
+                    // drains below send whatever is due. Unpaced, the controller
+                    // answers each keyboard poll itself.
+                    let paced = self.keyboard_pacing_active();
+                    self.xhci.hold_keyboard_reports = paced;
                     let posted_completion =
                         self.xhci
                             .mmio_write_with_mem(target.offset, size, value, mem);
+                    self.xhci.hold_keyboard_reports = false;
                     if posted_completion {
                         self.queue_xhci_completion_msix();
                     }
-                    // Controller MMIO must not bypass pointer host-time pacing.
+                    if paced {
+                        self.drain_xhci_setup_input_reports(mem);
+                    }
                     self.drain_xhci_pointer_input_reports(mem);
                     self.flush_xhci_pending_msix();
                     MmioOutcome::WriteAck
