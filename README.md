@@ -54,13 +54,13 @@ none of it release-verified:
 
 | New in the current source | What it does |
 | --- | --- |
-| [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux from its ISO or import a disk. Display, sound, networking, suspend and snapshots work without anything from BridgeVM in Linux; clipboard, shared folders and file drops don't work yet. |
+| [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux from its ISO or import a disk. Display, sound, networking, suspend and snapshots work without anything from BridgeVM in Linux; dropping files on the window needs `qemu-guest-agent` in Linux. Clipboard and shared folders don't work yet. |
 | [App Windows](docs/install.md#app-windows) (experimental) | Each Windows app window as its own Mac window, without the Windows desktop. |
 | [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |
 | [Capture Mouse](docs/install.md#capture-mouse) (experimental) | For Windows games that turn with the mouse. Not yet tried in a game. |
 | [Suspend](docs/install.md#suspend) and [live snapshots](docs/install.md#snapshots) | Save a running VM with its open apps to disk and continue later. Not with 3D graphics. |
 | Disks and files | [Data disks](docs/install.md#data-disks), [disc images](docs/install.md#disc-images), [discarding changes at shutdown](docs/install.md#discard-changes-at-shutdown), [Parallels disk import](docs/install.md#parallels-disks), [dragging files out of Windows](docs/install.md#shared-folder-and-dropped-files) and [**Open Windows files on Mac**](docs/install.md#open-windows-files-on-mac). |
-| [Control by an AI client](docs/agent-control.md) | A local MCP server lets Claude Code, Codex or another client start a VM, look at its screen and use its apps. Windows apps can be used by the names of their controls; Linux by screenshot, keyboard and mouse only. |
+| [Control by an AI client](docs/agent-control.md) | A local MCP server lets Claude Code, Codex or another client start a VM, look at its screen and use its apps. Windows apps can be used by the names of their controls; Linux by screenshot, keyboard and mouse, and by command with `qemu-guest-agent`. |
 
 These are preview capabilities. ISO installation and installed-disk import on
 a clean Mac remain the open release criterion. The

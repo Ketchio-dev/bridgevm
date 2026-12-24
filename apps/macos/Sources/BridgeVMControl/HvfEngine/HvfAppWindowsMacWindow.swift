@@ -92,6 +92,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     private let act: @MainActor (HvfAppWindowAction) -> Void
     /// While AppKit miniaturizes or restores to follow the guest, the delegate reports nothing back.
     private var following = false
+    private var icon: NSImage?
     /// While any app window is placed where Windows has it (AppKit moves child windows with their parent), and the
     /// frame this one was last placed at: a move or resize the Mac made itself is told to Windows (`.moved`) once it
     /// settles for `reportDelay` (Window › Center animates through two dozen frames).
@@ -108,9 +109,6 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     static var answerWait: TimeInterval = 1
     private var answerCheck: DispatchWorkItem?
     private var asked = false
-    private let popup: Bool
-    /// The visible frame's place in the crop, and the crop's size: the shadow is computed again when they change.
-    private var shape: (visible: CGRect, crop: CGSize)
     /// While the VM is paused, the VM window's paused overlay (dimmed, Resume) over the visible frame: the VM window is
     /// hidden in App Windows. Popups get none.
     private(set) var pausedOverlay: NSView?
@@ -138,10 +136,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         let view = session.map { FBLayerView(session: $0, crop: crop, display: guest.display) }
         view?.visibleFrame = guest.minimized ? nil : guest.guestFrame
         self.view = view
-        shape = Self.shape(guest.guestFrame, in: crop)
         placedFrame = rect
         windowsFrame = rect
-        popup = guest.popup
         super.init()
         window.title = guest.title
         window.isReleasedWhenClosed = false
@@ -214,7 +210,8 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             return // Windows' parked placeholder is no frame to show
         }
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
-        window.miniwindowImage = nil // its own picture from now on
+        window.miniwindowImage = icon // for the next time; without one, its own picture
+        let shape = view.map { Self.shape($0.visibleFrame, in: $0.crop) }
         view?.show(display: guest.display)
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
@@ -227,9 +224,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             dropPlace?.midX.constant = visible.midX
             dropPlace?.bottom.constant = visible.maxY - Self.dropGap
         }
-        let shape = Self.shape(guest.guestFrame, in: crop)
-        if shape != self.shape {
-            self.shape = shape
+        if let shape, shape != Self.shape(guest.guestFrame, in: crop) {
             window.invalidateShadow() // it follows the opaque part, not the see-through border
         }
     }
@@ -253,8 +248,9 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window.hasShadow = true
     }
 
-    private static func shape(_ visible: CGRect, in crop: CGRect) -> (visible: CGRect, crop: CGSize) {
-        (visible.offsetBy(dx: -crop.minX, dy: -crop.minY), crop.size)
+    /// The visible frame's place in the crop, and the crop's size.
+    private static func shape(_ visible: CGRect?, in crop: CGRect?) -> [CGRect?] {
+        [visible?.offsetBy(dx: -(crop?.minX ?? 0), dy: -(crop?.minY ?? 0)), crop.map { CGRect(origin: .zero, size: $0.size) }]
     }
 
     func order(behind other: any HvfAppMacWindow) {
@@ -308,7 +304,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
     /// Moved or resized by the Mac, not to follow Windows: a top-level app window tells Windows its new frame once it
     /// settles, unless Windows placed it since. Owned windows and popups follow their owner or Windows only.
     private func reportFrame() {
-        guard Self.placing == 0, !following, !popup, window.parent == nil else { return }
+        guard Self.placing == 0, !following, window is HvfAppBorderlessWindow, window.parent == nil else { return }
         report?.cancel()
         answerCheck?.cancel() // a new move: its own answer decides
         answerCheck = nil
@@ -323,6 +319,12 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         placedFrame = window.frame
         asked = true
         act(.moved(window.frame))
+    }
+
+    /// The Dock's own picture of it is taken after Windows minimized it, and shows what was behind it.
+    func setIcon(_ image: CGImage) {
+        icon = NSImage(cgImage: image, size: .zero)
+        window.miniwindowImage = icon
     }
 
     func windowsAnswered() {

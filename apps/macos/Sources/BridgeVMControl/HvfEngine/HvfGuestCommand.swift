@@ -6,7 +6,7 @@ enum HvfGuestCommand {
     static let relayProtocolVerbs: Set<String> = [
         "CLIPGET", "CLIPSET", "CLIPPASTE", "LS", "LSR", "GET", "PUT", "PUTBEG", "PUTCHUNK", "PUTEND", "DEL", "PING",
         "WINLIST", "WINBOUNDS", "WINFOCUS", "WINCLOSE", "TEXTINPUT", "KEYINPUT", "POINTERINPUT", "INPUTCAPS", "LINKWATCH",
-        "CARET", "STARTAPPS", "STARTAPP", "PRINTWATCH", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH"
+        "CARET", "STARTAPPS", "STARTAPP", "PRINTWATCH", "WINMIN", "WINRESTORE", "SHELLBAR", "WINWATCH", "WINICON"
     ]
 
     /// One control-file line; the diagnostics box and window inventory send verbs on purpose.
