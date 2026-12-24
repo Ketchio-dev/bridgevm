@@ -115,6 +115,23 @@ class ChangedAreas(unittest.TestCase):
                 self.assertEqual(self.areas(scene + [other]), self.areas([other]))
                 self.assertEqual(self.areas([other])["rust"], "true")
 
+    def test_linux_desktop_skips_only_swift_suites(self):
+        desktop = ["scripts/linux/" + name for name in ("run-desktop.py", "desktop_stdio.py", "desktop_socket.py",
+                   "desktop_mcp.py", "test-run-desktop.py", "test-desktop-mcp.py")]
+        readme = "scripts/linux/README.md"
+        docs = self.areas(["README.md"])
+        self.assertEqual(self.areas([readme]), docs)
+        for files in [[path] for path in desktop] + [desktop + [readme, "docs/agent-control.md"]]:
+            with self.subTest(files=files):
+                self.assertEqual(self.areas(files), dict(docs, rust="true", host_contracts="true"))
+        # Mixed changes and both names of a rename must still select the other input's jobs.
+        for other in ("scripts/linux/desktop_socket_v2.py", "scripts/linux/viewer.swift", "scripts/hvf-terminal-report.sh",
+                      "apps/macos/Package.swift", "crates/bridgevm-hvf/src/lib.rs", ".github/workflows/ci.yml"):
+            with self.subTest(other=other):
+                expected = self.areas([other])
+                self.assertEqual(expected["swift"], "true")
+                self.assertEqual(self.areas(["scripts/linux/desktop_socket.py", other]), expected)
+
     def test_perf_contract_runs_in_truth_without_selecting_native_suites(self):
         import yaml
         path = "tests/integration/vm-bench-contract.py"

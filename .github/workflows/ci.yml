@@ -78,8 +78,11 @@ jobs:
           files=$(printf '%s\n' "$files" | grep -vE "$automation" || true)
           native=$(printf '%s\n' "$other" | grep -vE "$automation" || true)
           host_contracts=false; [ -n "$native$ci" ] && host_contracts=true
+          # The standalone Linux launcher has APFS host contracts and its MCP
+          # server has Python SDK tests. Neither is an input to the app suites.
+          swift_files=$(printf '%s\n' "$files" | sed -E '/^scripts\/linux\/((run-desktop|desktop_stdio|desktop_socket|desktop_mcp|test-run-desktop|test-desktop-mcp)\.py|README\.md)$/d')
           swift=false
-          printf '%s\n' "$files" | grep -qE '^(apps/|packaging/|tests/integration/|tests/fixtures/owned-runtime-v1/|install\.sh$|\.github/workflows/ci\.yml$)|^scripts/[^p]|^scripts/p[^e]' && swift=true
+          printf '%s\n' "$swift_files" | grep -qE '^(apps/|packaging/|tests/integration/|tests/fixtures/owned-runtime-v1/|install\.sh$|\.github/workflows/ci\.yml$)|^scripts/[^p]|^scripts/p[^e]' && swift=true
           # The app job also builds and runs Rust: the test helpers (hvf-runner,
           # the bridgevm CLI, snapshot_pair_cli) and the probe's input-receipt
           # transcript; every remaining crate is one of them or a dependency.
