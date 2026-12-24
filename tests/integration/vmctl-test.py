@@ -243,6 +243,109 @@ class FrameTests(unittest.TestCase):
             capture(io.BytesIO(frame()[:-5]), crop=(0, 0, 1, 1))
 
 
+class FrameSizeTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "logs/hvf/display.fb"
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(frame())
+        self.session = dict(ownership="owned", configurationMatch="same", connectionState="booting",
+                            guestServiceStarted=False, ownedProcess=dict(token="run", processID=os.getpid()))
+        self.inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory.name}]}
+
+    def query(self, *, final=None, width=None):
+        ok = width is not None
+        calls = []
+
+        def native(options, command, vm, *, query, timeout):
+            self.assertTrue(query and 0 < timeout <= 1)
+            calls.append(command)
+            if command == "inspect":
+                return self.inventory
+            self.assertEqual(command, "status")
+            if final and calls.count("status") == 3:
+                final()
+            return {"appInstanceID": "app", "sessions": [self.session]}
+
+        with patch.object(vmctl, "native", native), patch.object(vmctl.Guest, "run", side_effect=AssertionError), \
+                patch("sys.stdout", new=io.StringIO()) as out, patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertEqual(vmctl.main(["--timeout", "1", "frame-size", "work", "--json"]), 0 if ok else 1)
+        self.assertEqual(err.getvalue(), "")
+        result = json.loads(out.getvalue())
+        expected = dict(schema="bridgevm.vmctl.v1", command="frame-size", vm="work", ok=ok, exitCode=0 if ok else 1)
+        if ok:
+            self.assertEqual(calls, ["status", "inspect", "status", "status"])
+            expected["metadata"] = dict(scope="last-published-2d-frame", width=width, height=1)
+        else:
+            self.assertNotIn(str(self.path.parent), result.pop("error"))
+        self.assertEqual(result, expected)
+
+    def test_header_only_without_guest_service(self):
+        class HeaderOnly(io.FileIO):
+            def read(self, n=-1):
+                if n < 0 or self.tell() + n > 64:
+                    raise AssertionError("pixel read")
+                return super().read(n)
+
+        def open_header(fd, mode, buffering):
+            self.assertEqual((mode, buffering), ("rb", 0))
+            return HeaderOnly(fd, mode)
+
+        with patch.object(vmctl.os, "fdopen", open_header), patch.object(vmctl, "capture", side_effect=AssertionError):
+            self.query(width=2)
+            self.session.update(connectionState="connected", paused=True)
+            self.query(width=2)
+        self.assertEqual(self.path.read_bytes(), frame())
+
+    def test_only_owned_hvf_opens_the_framebuffer(self):
+        with patch.object(vmctl, "regular", side_effect=AssertionError):
+            self.session.update(ownership="attached-observation")
+            self.query()
+            self.session.update(ownership="owned", pendingStart=True)
+            self.query()
+            self.session.pop("pendingStart")
+            self.inventory["records"][0]["backendKind"] = "other"
+            self.query()
+
+    def test_requires_current_run_and_same_file_through_final_status(self):
+        self.query(final=lambda: self.session.update(pendingStart=True))
+        self.session.pop("pendingStart")
+        self.query(final=lambda: self.session.update(lastOwnedExit={"process": self.session["ownedProcess"]}))
+        self.session.pop("lastOwnedExit")
+        self.query(final=lambda: self.session["ownedProcess"].update(token="new"))
+        replacement = self.path.with_suffix(".other")
+        replacement.write_bytes(frame())
+        self.query(final=lambda: replacement.replace(self.path))
+        self.path.rename(replacement)
+        self.path.symlink_to(replacement)
+        self.query()
+
+    def test_rechecks_the_publication_after_the_final_status(self):
+        self.query(final=lambda: self.path.write_bytes(frame(sequence=4, width=1)), width=1)
+        self.query(final=lambda: self.path.write_bytes(frame(sequence=0)))
+
+    def test_unpublished_incomplete_busy_or_late_is_not_a_size(self):
+        for data in (frame(sequence=0), frame()[:-1]):
+            self.path.write_bytes(data)
+            self.query()
+        with patch.object(vmctl.time, "monotonic", return_value=0) as clock:
+            def expire(*args):
+                clock.return_value += 2
+
+            self.path.write_bytes(frame())
+            with patch.object(vmctl.time, "sleep", side_effect=expire):
+                self.query(final=lambda: self.path.write_bytes(frame(sequence=1)))
+            self.path.write_bytes(frame())
+            self.query(final=expire)
+
+    def test_plain_failure_does_not_disclose_native_diagnostics(self):
+        failure = SimpleNamespace(returncode=1, stderr="/private/bundle", stdout="")
+        with patch.object(vmctl.subprocess, "run", return_value=failure), patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertEqual(vmctl.main(["frame-size", "work"]), 1)
+        self.assertNotIn("/private", err.getvalue())
+
+
 class NativeCommandTests(unittest.TestCase):
     def test_option_like_vm_ids_and_duplicate_libraries_fail_before_dispatch(self):
         for args in (

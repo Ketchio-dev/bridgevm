@@ -68,10 +68,12 @@ def _complete(source, length, sequence_bytes):
     return True
 
 
-def dimensions(source, timeout=5):
+def dimensions(source, timeout=5, *, require_published=False):
     """Check a full publication without reading its pixels. A stable size doesn't imply freshness."""
-    for width, height, stride, _, sequence_bytes in _headers(source, time.monotonic() + timeout):
+    for width, height, stride, sequence, sequence_bytes in _headers(source, time.monotonic() + timeout):
         if _complete(source, stride * height, sequence_bytes):
+            if require_published and not sequence:
+                raise ValueError("No frame published yet.")
             return width, height
     raise ValueError("Framebuffer stayed busy; could not check dimensions.")
 

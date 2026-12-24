@@ -33,7 +33,9 @@ NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", 
 
 
 def private_diagnostics(options):
-    # Discovery and launch never expose paths or native diagnostics, even in text mode.
+    # Keep native diagnostics private even in plain text mode for these commands.
+    if getattr(options, "command", None) == "frame-size":
+        return True
     return getattr(options, "json", False) or getattr(options, "command", None) in (
         "apps", "launch-app", "windows", "focus-window", "input-capabilities", "caret")
 
@@ -131,7 +133,8 @@ class Guest:
         if (getattr(options, "command", None) in ("focus-window", "caret") or getattr(options, "window", None) is not None
                 or getattr(options, "expect_window", None) is not None):
             self.deadline = time.monotonic() + options.timeout
-        if getattr(options, "with_change_ref", False) or getattr(options, "after_change", None) is not None:
+        if (getattr(options, "command", None) == "frame-size" or getattr(options, "with_change_ref", False)
+                or getattr(options, "after_change", None) is not None):
             self.deadline = time.monotonic() + options.timeout
         self.identity = self.current()
         inventory = native(options, "inspect", options.vm, query=True, timeout=self.remaining())
@@ -174,6 +177,12 @@ class Guest:
         identity, session = owned_session(self.options, timeout=self.remaining())
         # A queued command could run much later on Resume. Keep accepting already completed replies.
         host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
+        if self.options.command == "frame-size":
+            # Like a host-only screenshot, a published size doesn't require Guest Tools or Resume.
+            if (session.get("pendingStart") or session.get("connectionState") == "stopped"
+                    or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
+                raise ControlError("Check that the VM is running in BridgeVM.")
+            return identity
         if self.options.command == "caret":
             # Unlike an action receipt, a position is not useful after disconnect or pause.
             if (not guest_ready(session, require_service=True) or session.get("pendingStart")
@@ -584,6 +593,29 @@ def change_capture(guest, options, crop):
     return report(options, 0, output=str(options.output), metadata=meta, **({"changed": True} if previous is not None else {}))
 
 
+def report_frame_size(guest, options):
+    path = guest.evidence / "display.fb"
+    with regular(path, os.O_RDONLY) as source:
+        opened = os.fstat(source.fileno())
+
+        def published_size():
+            try:
+                size = dimensions(source, min(guest.remaining(), 5), require_published=True)
+            except ValueError as error:
+                raise ControlError("No complete 2D frame available. Check the VM and try again.") from error
+            current = path.lstat()
+            if not os.path.samestat(opened, current) or current.st_uid != os.getuid():
+                raise ControlError("The framebuffer changed. Check the VM and try again.")
+            return size
+
+        published_size()
+        guest.check()
+        # The same file can be resized or become busy while native status runs.
+        width, height = published_size()
+        guest.remaining()
+    return report(options, 0, metadata=dict(scope="last-published-2d-frame", width=width, height=height))
+
+
 def pixel_pointer(value, size):
     match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
     if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
@@ -785,6 +817,8 @@ def parser():
                          help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
                               "Checks size, not freshness. Use only with a single primary display.")
     guest_command("resize").add_argument("value", help="WidthxHeight, e.g. 2560x1600")
+    description = "Read the last published 2D frame size without reading pixels. The frame may be stale."
+    guest_command("frame-size", help=description, description=description)
     screenshot = guest_command("screenshot")
     screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
     screenshot.add_argument("--with-run-ref", action="store_true", help="Include an opaque runRef for pointer --expect-run")
@@ -812,7 +846,7 @@ def report(options, code, *, output=None, metadata=None, error=None, **fields):
             fields.setdefault("requested", False)
         print(json.dumps({key: value for key, value in result.items() if value is not None} | fields))
     elif metadata is not None:
-        print(json.dumps(dict(metadata, output=output)))
+        print(json.dumps(metadata if output is None else dict(metadata, output=output)))
     elif output is not None:
         print(output)
     else:
@@ -877,6 +911,8 @@ def main(argv=None):
         if options.command == "text":
             code, output = send_text(guest, stdin_text() if options.stdin else options.value, progress=progress)
             return report(options, code, output=output, **progress)
+        if options.command == "frame-size":
+            return report_frame_size(guest, options)
         if options.command == "screenshot":
             if options.with_change_ref or options.after_change is not None:
                 return change_capture(guest, options, crop)
