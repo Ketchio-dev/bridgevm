@@ -26,7 +26,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::Release;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::hda_coreaudio_callback::{fill_with_silence, output_callback};
 use super::hda_coreaudio_idle::{IdleGate, Step};
@@ -42,9 +42,6 @@ use super::{
 };
 
 const QUEUE_PROPERTY_IS_RUNNING: u32 = u32::from_be_bytes(*b"aqrn");
-/// Test-only: report a default-output change this often while the queue plays.
-const TEST_REBUILD_ENV: &str = "BRIDGEVM_HDA_COREAUDIO_TEST_REBUILD_MS";
-
 /// One AudioQueue on the default output and the context its callback receives.
 pub(super) struct OutputQueue {
     queue: *mut c_void,
@@ -200,14 +197,9 @@ impl Output {
     pub(super) fn supervise(queue: OutputQueue, shared: &Arc<Shared>) -> Self {
         let queue = Arc::new(Mutex::new(queue));
         let (owned, thread_shared) = (Arc::clone(&queue), Arc::clone(shared));
-        let test_rebuild = std::env::var(TEST_REBUILD_ENV)
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-            .filter(|&ms| ms > 0)
-            .map(Duration::from_millis);
         let supervisor = thread::Builder::new()
             .name("hda-coreaudio".into())
-            .spawn(move || supervise(&owned, &thread_shared, test_rebuild))
+            .spawn(move || supervise(&owned, &thread_shared))
             .map_err(|error| eprintln!("hda CoreAudio output: no idle pause, {error}"))
             .ok();
         let listener = supervisor
@@ -250,13 +242,12 @@ fn lock(queue: &Mutex<OutputQueue>) -> MutexGuard<'_, OutputQueue> {
 
 /// Pause the queue while the guest is quiet, start it at the next write, and
 /// replace it when the default output changes or it fails.
-fn supervise(queue: &Mutex<OutputQueue>, shared: &Arc<Shared>, test_rebuild: Option<Duration>) {
+fn supervise(queue: &Mutex<OutputQueue>, shared: &Arc<Shared>) {
     let control = &shared.output;
     control.register_supervisor(thread::current());
     let started = Instant::now();
     let mut gate = IdleGate::new(control.writes(), started);
     let mut watch = Watch::started(started);
-    let mut test_due = test_rebuild.map(|every| started + every);
     // A replacement that failed is retried at every later wake.
     let mut retry: Option<Rebuild> = None;
     while !control.stopping() {
@@ -280,12 +271,6 @@ fn supervise(queue: &Mutex<OutputQueue>, shared: &Arc<Shared>, test_rebuild: Opt
             None => {}
         }
         let playing = !gate.paused();
-        if let (Some(due), Some(every)) = (test_due, test_rebuild) {
-            if playing && now >= due {
-                signals.default_output_changed = true;
-                test_due = Some(now + every);
-            }
-        }
         let reason = watch
             .rebuild(signals, now, || lock(queue).is_running())
             .or(retry);

@@ -20,22 +20,20 @@
 //!   pass's MSI-X, copies in its own view of guest RAM, locks again to finish
 //!   the copy (which completes the flush and runs the queue on) and sends that
 //!   hold's MSI-X, until no copy is left (the library's unlocked_copy.rs).
-//!   All within the gate. `BRIDGEVM_VIRTIO_GPU_UNLOCKED_COPY=0`, or a
-//!   checkpoint, keeps the copy under the lock.
+//!   All within the gate. A checkpoint keeps the copy under the lock.
 //! - The renderer's retired fences wake it too (`fence_done_hook`), not an
 //!   exit of vCPU0. It never calls `hv_vcpus_exit` and holds no vCPU handle.
 //! - Lock order: it takes its gate, then the platform lock. Under the lock it
 //!   waits only on the renderer worker, which never takes either.
 //! - Only the 3D device takes it; the 2D device, and firmware on it, keep
-//!   kicks inline. `BRIDGEVM_VIRTIO_GPU_QUEUE_THREAD=0` keeps them inline on
-//!   the 3D device too.
+//!   kicks inline.
 //! - One per probe process, started outside the reboot loop before any vCPU
 //!   runs, so its first pass also takes chains a restored checkpoint left.
 //!   The probe drops it, stopping and joining it, after every vCPU stopped
 //!   and before guest RAM is unmapped. The reboot arm holds `quiesce()`
 //!   across the GIC and platform resets, so an MSI taken in one boot never
 //!   lands in the next.
-//! - A failed MSI send is counted and its first printed; the thread goes on.
+//! - The first failed MSI send is printed; the thread goes on.
 
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -47,7 +45,6 @@ use bridgevm_hvf::machine;
 use bridgevm_hvf::msix::MsixMessage;
 use bridgevm_hvf::virtio_gpu::{GpuCopy, VirtioGpuQueueWake};
 
-use crate::gpu_unlocked_copy::configure_gpu_blob_copy;
 use crate::{
     hv_vcpus_exit, lock_platform, raise_vcpu_qos, send_msix, HoldSite, HvReturn,
     HvVcpuT, MappedRam, VirtPlatform,
@@ -137,25 +134,14 @@ impl GpuQueueThread {
     /// `ram`/`len` are the live guest-RAM mapping at `machine::RAM_BASE`.
     pub fn start(platform: &Arc<Mutex<VirtPlatform>>, ram: *mut u8, len: usize) -> Self {
         let wake = Arc::new(VirtioGpuQueueWake::default());
-        if std::env::var("BRIDGEVM_VIRTIO_GPU_QUEUE_THREAD").as_deref() == Ok("0") {
-            return Self::inert();
-        }
-        let unlocked = {
+        {
             let mut locked = lock_platform(platform, HoldSite::GpuQueue);
             if !locked.set_virtio_gpu_queue_wake(Arc::clone(&wake)) {
                 return Self::inert();
             }
-            configure_gpu_blob_copy(&mut locked)
-        };
-        println!(
-            "virtio-gpu control queue: host thread (a kick only wakes it; \
-             BRIDGEVM_VIRTIO_GPU_QUEUE_THREAD=0 runs kicks in the exit); blob flush copies: {}",
-            if unlocked {
-                "on that thread without the platform lock"
-            } else {
-                "under the platform lock"
-            }
-        );
+            locked.set_virtio_gpu_unlocked_copy(true);
+        }
+        println!("virtio-gpu control queue: host thread");
         let _ = KICK.set(Arc::clone(&wake));
         // Publish the group before the queue thread and vCPUs join it.
         crate::frame_workgroup::start(bridgevm_hvf::virtio_gpu::display_refresh_hz());
@@ -243,7 +229,7 @@ impl Drop for GpuQueueThread {
 /// per claimed wake, parked in between, until a stop. A pass's frame copies
 /// run before the gate opens.
 fn run(mut port: impl QueuePort, wake: &VirtioGpuQueueWake, shared: &Shared) {
-    let (mut passes, mut sent) = (0u64, Sent::default());
+    let mut send_failed = false;
     let mut messages = Vec::new();
     let mut display_only = false;
     'passes: while !shared.stop.load(SeqCst) {
@@ -251,10 +237,9 @@ fn run(mut port: impl QueuePort, wake: &VirtioGpuQueueWake, shared: &Shared) {
             let _gate = shared.gate.lock().unwrap_or_else(PoisonError::into_inner);
             if !display_only {
                 let mut copying = port.service(&mut messages);
-                passes += 1;
                 crate::frame_workgroup::note_queue_pass();
                 loop {
-                    sent.send_all(&mut port, &mut messages);
+                    send_all(&mut port, &mut messages, &mut send_failed);
                     if !copying {
                         break;
                     }
@@ -281,34 +266,18 @@ fn run(mut port: impl QueuePort, wake: &VirtioGpuQueueWake, shared: &Shared) {
             }
         }
     }
-    let Sent { msis, failures } = sent;
-    println!(
-        "virtio-gpu queue thread: stopped passes={passes} msis={msis} send_failures={failures}"
-    );
 }
 
-#[derive(Default)]
-struct Sent {
-    msis: u64,
-    failures: u64,
-}
-
-impl Sent {
-    fn send_all(&mut self, port: &mut impl QueuePort, messages: &mut Vec<MsixMessage>) {
-        for message in messages.drain(..) {
-            match port.send(message) {
-                0 => self.msis += 1,
-                status => {
-                    if self.failures == 0 {
-                        eprintln!(
-                            "virtio-gpu queue thread: MSI send failed: status={status:#x} \
-                             vector={} address={:#x} data={}",
-                            message.vector, message.address, message.data
-                        );
-                    }
-                    self.failures += 1;
-                }
-            }
+/// The first failed send is printed; the thread goes on.
+fn send_all(port: &mut impl QueuePort, messages: &mut Vec<MsixMessage>, failed: &mut bool) {
+    for message in messages.drain(..) {
+        let status = port.send(message);
+        if status != 0 && !std::mem::replace(failed, true) {
+            eprintln!(
+                "virtio-gpu queue thread: MSI send failed: status={status:#x} \
+                 vector={} address={:#x} data={}",
+                message.vector, message.address, message.data
+            );
         }
     }
 }

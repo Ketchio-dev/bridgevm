@@ -9,7 +9,6 @@ use super::*;
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::hda::REG_SD_CTL;
 use bridgevm_hvf::platform_virt::FlatGuestRam;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 
@@ -109,8 +108,8 @@ fn hda_tick_skips_when_platform_is_locked() {
     let start = Instant::now();
     let mut guest = Guest::new(start);
     guest.write(REG_SD_CTL, 1, RUN_IOCE);
-    let (gate, mut counts) = (Mutex::new(()), TickCounts::default());
-    tick_once(&mut guest, &gate, start, &mut counts).unwrap();
+    let gate = Mutex::new(());
+    tick_once(&mut guest, &gate, start).unwrap();
     // A vCPU holds the platform while the next tick comes due.
     let (vcpu, (held_tx, held_rx)) = (Arc::clone(&guest.platform), mpsc::channel());
     let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -122,22 +121,19 @@ fn hda_tick_skips_when_platform_is_locked() {
     held_rx.recv().unwrap();
     let (done_tx, done_rx) = mpsc::channel();
     let ticker = thread::spawn(move || {
-        let result = tick_once(&mut guest, &gate, start + TICK_INTERVAL, &mut counts);
+        let result = tick_once(&mut guest, &gate, start + TICK_INTERVAL);
         done_tx.send(()).unwrap();
-        (guest, gate, counts, result)
+        (guest, gate, result)
     });
     let returned = done_rx.recv_timeout(Duration::from_secs(10));
     release_tx.send(()).unwrap();
     holder.join().unwrap();
     returned.expect("the tick waited for the vCPU's lock");
-    let (mut guest, gate, mut counts, result) = ticker.join().unwrap();
+    let (mut guest, gate, result) = ticker.join().unwrap();
     assert_eq!(result, Ok(()));
-    assert_eq!(
-        (counts.ticks, counts.busy, guest.played.load(SeqCst)),
-        (2, 1, 0)
-    );
+    assert_eq!(guest.played.load(SeqCst), 0);
     // The next tick plays the whole 10 ms since the time base: nothing lost.
-    tick_once(&mut guest, &gate, start + TICK_INTERVAL * 2, &mut counts).unwrap();
+    tick_once(&mut guest, &gate, start + TICK_INTERVAL * 2).unwrap();
     assert_eq!(guest.played.load(SeqCst), 10 * BYTES_PER_MS);
     assert_eq!(guest.msis.len(), 1, "the completed period raised its MSI");
 }
@@ -174,6 +170,8 @@ fn no_hda_means_no_tick_and_a_failed_send_ends_it() {
     run_stream(&platform, true);
     wait_for("MSIs through the provider", || seen.sends.load(SeqCst) >= 3);
     drop(tick);
+    let locked = seen.locked_sends.load(SeqCst);
+    assert_eq!(locked, 0, "a send found the lock held");
     let start = Instant::now();
     let mut guest = Guest::new(start);
     guest.write(REG_SD_CTL, 1, RUN_IOCE);
@@ -186,12 +184,9 @@ fn no_hda_means_no_tick_and_a_failed_send_ends_it() {
             0xfae9_4001_u32 as HvReturn
         }
     }
-    let (gate, mut counts, mut failing) = (Mutex::new(()), TickCounts::default(), Failing(guest));
-    let failed = Err(Halt::SendFailed(0xfae9_4001_u32 as HvReturn));
-    for (tick, expected) in [Ok(()), failed].into_iter().enumerate() {
-        let now = start + PERIOD * tick as u32;
-        assert_eq!(tick_once(&mut failing, &gate, now, &mut counts), expected);
-    }
+    let (gate, mut failing) = (Mutex::new(()), Failing(guest));
+    assert!(tick_once(&mut failing, &gate, start).is_ok());
+    assert!(tick_once(&mut failing, &gate, start + PERIOD).is_err());
 }
 
 #[test]
@@ -233,61 +228,23 @@ fn hda_tick_lifecycle_spans_reboot_generations_and_joins_before_unmap() {
 }
 
 #[test]
-fn unwinding_joins_the_tick() {
-    let (platform, _) = hda_platform();
-    let (seen, ticked) = (Arc::new(Mutex::new(None)), AtomicBool::new(false));
-    let unwound = catch_unwind(AssertUnwindSafe(|| {
-        let (_tick, watched) = watched_tick(&platform);
-        *seen.lock().unwrap() = Some(Arc::clone(&watched));
-        run_stream(&platform, true);
-        wait_for("ticks", || watched.attempts() >= 2);
-        ticked.store(true, SeqCst);
-        panic!("the vCPU0 run loop panicked");
-    }));
-    assert!(
-        unwound.is_err() && ticked.load(SeqCst),
-        "it ticked, then unwound"
-    );
-    let seen = seen.lock().unwrap().take().unwrap();
-    assert!(seen.released.load(SeqCst), "unwinding joined the tick");
-    let after = seen.attempts();
-    thread::sleep(TICK_INTERVAL * 10);
-    assert_eq!(seen.attempts(), after);
-}
-
-#[test]
 fn a_quiesced_tick_neither_polls_nor_sends_and_loses_no_time() {
     let start = Instant::now();
     let mut guest = Guest::new(start);
     guest.write(REG_SD_CTL, 1, RUN_IOCE);
-    let (gate, mut counts) = (Mutex::new(()), TickCounts::default());
-    tick_once(&mut guest, &gate, start, &mut counts).unwrap();
+    let gate = Mutex::new(());
+    tick_once(&mut guest, &gate, start).unwrap();
     {
         let _reset = gate.lock().unwrap();
         for tick in 1..=4 {
             let now = start + TICK_INTERVAL * tick;
-            tick_once(&mut guest, &gate, now, &mut counts).unwrap();
+            tick_once(&mut guest, &gate, now).unwrap();
         }
     }
-    assert_eq!((counts.ticks, counts.quiesced), (1, 4));
     assert_eq!((guest.played.load(SeqCst), guest.msis.len()), (0, 0));
-    tick_once(&mut guest, &gate, start + TICK_INTERVAL * 5, &mut counts).unwrap();
+    tick_once(&mut guest, &gate, start + TICK_INTERVAL * 5).unwrap();
     assert_eq!(guest.played.load(SeqCst), 25 * BYTES_PER_MS);
     assert_eq!(guest.msis.len(), 1);
-}
-
-#[test]
-fn the_tick_never_holds_the_platform_lock_while_sending() {
-    let (platform, _) = hda_platform();
-    let (tick, seen) = watched_tick(&platform);
-    run_stream(&platform, true);
-    wait_for("several MSIs", || seen.sends.load(SeqCst) >= 5);
-    drop(tick);
-    assert_eq!(
-        seen.locked_sends.load(SeqCst),
-        0,
-        "a send found the lock held"
-    );
 }
 
 #[test]

@@ -29,7 +29,6 @@ use crate::agent_console::ServiceThread;
 use crate::boot_media_setup::attach_boot_media;
 use crate::final_report::persist_and_report_stop;
 use crate::gpu_queue_thread::GpuQueueThread;
-use crate::gpu_unlocked_copy::configure_gpu_unlocked_copy;
 use crate::guest_ram_backing::GuestRamBacking;
 use crate::hvf_setup::{create_gic, create_vm};
 use crate::probe_config::ProbeConfig;
@@ -167,7 +166,8 @@ unsafe fn run_vm(
         None
     };
     install_gpu_shm_port(&mut platform, shm_page_size);
-    configure_gpu_unlocked_copy(&mut platform);
+    // The 3D device keeps its copies locked until its queue thread starts.
+    platform.set_virtio_gpu_unlocked_copy(true);
     #[cfg(feature = "venus")]
     let venus_work_wake = (matches!(shm_page_size, GpuShmPageSize::KiB4)
         && env_flag("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER"))

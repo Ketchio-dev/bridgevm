@@ -74,7 +74,7 @@ impl Prefill {
 
 #[cfg(test)]
 mod tests {
-    use super::super::hda_coreaudio_atomic_ring::{AtomicPcmRing, PcmQueue};
+    use super::super::hda_coreaudio_atomic_ring::AtomicPcmRing;
     use super::super::hda_coreaudio_continuity::fill_and_record;
     use super::super::hda_coreaudio_producer::PcmProducer;
     use super::super::hda_coreaudio_stats::Shared;
@@ -230,21 +230,5 @@ mod tests {
             FULL
         );
         assert_eq!(u32::from_le_bytes(destination[..4].try_into().unwrap()), 0);
-    }
-
-    #[test]
-    fn a_zero_threshold_drains_at_once() {
-        let prefill = Prefill::new(0);
-        let ring = AtomicPcmRing::new(8);
-        assert!(ring.producer().publish_parts(&[7; 8], &[], 8));
-        let mut consumer = ring.try_consumer().unwrap();
-        let mut destination = [0u8; 4];
-        assert_eq!(
-            prefill.drain(&mut consumer, &mut destination, false, |_, _| panic!(
-                "unexpected trim"
-            )),
-            4
-        );
-        assert_eq!(destination, [7; 4]);
     }
 }

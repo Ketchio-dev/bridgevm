@@ -29,7 +29,6 @@
 //! stays silent does not reopen in a loop.
 
 use super::hda_coreaudio_atomic_ring::AtomicPcmRing;
-use super::hda_coreaudio_atomic_ring::PcmQueue;
 use super::hda_coreaudio_output::{DefaultDeviceListener, DEFAULT_INPUT};
 use bridgevm_hvf::hda::HdaPcmSource;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

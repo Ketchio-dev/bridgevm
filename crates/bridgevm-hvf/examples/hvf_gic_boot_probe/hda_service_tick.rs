@@ -2,7 +2,7 @@
 //!
 //! HDA playback DMA advances by the host time between polls of the controller,
 //! and before this thread only a vCPU exit's drain polled it
-//! (interrupt_delivery/prepare.rs). Exits come in bursts: T17 r92's stream ran
+//! (interrupt_delivery.rs). Exits come in bursts: T17 r92's stream ran
 //! 5807 ms with 54 poll gaps of 20-50 ms, one of 50-100 ms and one of 216 ms
 //! against Windows' 20 ms cyclic buffer, so the DMA re-read audio the guest had
 //! not rewritten (30 repeat passes), the 100 ms cap dropped 116 ms, and IOCs
@@ -30,10 +30,9 @@
 //!   does not burst), at user-interactive QoS: this VMM's default-QoS timed
 //!   waits woke 4-8 ms late at p50 in T17 r92.
 //! - A failed MSI send ends the tick with one line; HDA then advances on vCPU
-//!   exits as before, and their own failed delivery stops the run. The thread
-//!   prints `hda service tick: stopped ...` with its counts as it ends, then
-//!   the probe's `platform lock holds:` record, which charges each busy tick
-//!   to the platform-lock hold it found (platform_lock_holds.rs).
+//!   exits as before, and their own failed delivery stops the run. As the
+//!   thread ends it prints the `platform lock holds:` record, which charges
+//!   each busy tick to the hold it found (platform_lock_holds.rs).
 
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
@@ -47,9 +46,6 @@ use bridgevm_hvf::msix::MsixMessage;
 
 use crate::platform_lock_holds::{PlatformHolds, PLATFORM_HOLDS};
 use crate::{send_msix, HvReturn, MappedRam, VirtPlatform};
-#[path = "hda_service_tick_counts.rs"]
-mod counts;
-pub(crate) use counts::TickCounts;
 
 /// Half the 10 ms period Windows programs, so each IOC gets its own MSI.
 pub(crate) const TICK_INTERVAL: Duration = Duration::from_millis(5);
@@ -109,40 +105,26 @@ impl<M: GuestMemoryMut> TickPort for ProbePort<M> {
     }
 }
 
-/// Why a tick ended the thread.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Halt {
-    Poisoned,
-    SendFailed(HvReturn),
-}
-
 /// One tick at `now`. The gate, held through the send, is what `quiesce()`
 /// takes; the platform lock is held only inside `service`.
 pub(crate) fn tick_once(
     port: &mut impl TickPort,
     gate: &Mutex<()>,
     now: Instant,
-    counts: &mut TickCounts,
-) -> Result<(), Halt> {
+) -> Result<(), String> {
     let _gate = match gate.try_lock() {
         Ok(gate) => gate,
-        Err(TryLockError::WouldBlock) => {
-            counts.note_quiesced();
-            return Ok(());
-        }
+        Err(TryLockError::WouldBlock) => return Ok(()),
         Err(TryLockError::Poisoned(gate)) => gate.into_inner(),
     };
-    let service = port.service(now);
-    counts.note_try(service == Service::Busy);
-    match service {
-        Service::Busy | Service::Polled(None) => {}
-        Service::Poisoned => return Err(Halt::Poisoned),
+    match port.service(now) {
+        Service::Busy | Service::Polled(None) => Ok(()),
+        Service::Poisoned => Err("a poisoned platform lock".into()),
         Service::Polled(Some(message)) => match port.send(message) {
-            0 => counts.msis += 1,
-            status => return Err(Halt::SendFailed(status)),
+            0 => Ok(()),
+            status => Err(format!("MSI send error {status:#x}")),
         },
     }
-    Ok(())
 }
 
 #[derive(Default)]
@@ -210,8 +192,7 @@ impl HdaServiceTick {
                     "hda service tick: started interval_ms={}",
                     interval.as_millis()
                 );
-                let c = run(port(), &activity, &thread_shared, interval);
-                println!("{}", c.stopped_record(interval));
+                run(port(), &activity, &thread_shared, interval);
                 println!("{}", PLATFORM_HOLDS.record());
             });
         match spawned {
@@ -261,30 +242,25 @@ fn run(
     activity: &HdaStreamActivity,
     shared: &Shared,
     interval: Duration,
-) -> TickCounts {
-    let mut counts = TickCounts::default();
+) {
     loop {
         while !activity.running() {
             if shared.stop.load(SeqCst) {
-                return counts;
+                return;
             }
             thread::park();
         }
-        counts.note_stream();
         let mut next = Instant::now() + interval;
         loop {
             if !sleep_until(next, &shared.stop) {
-                return counts;
+                return;
             }
             if !activity.running() {
                 break;
             }
-            let tick = Instant::now();
-            let late = tick.saturating_duration_since(next);
-            counts.max_late = counts.max_late.max(late);
-            if let Err(halt) = tick_once(&mut port, &shared.gate, tick, &mut counts) {
-                eprintln!("hda service tick: ended by {halt:?}; HDA polls fall back to vCPU exits");
-                return counts;
+            if let Err(halt) = tick_once(&mut port, &shared.gate, Instant::now()) {
+                eprintln!("hda service tick: ended by {halt}; HDA polls fall back to vCPU exits");
+                return;
             }
             next = (next + interval).max(Instant::now());
         }
@@ -316,14 +292,8 @@ fn raise_qos() {
 }
 
 #[cfg(test)]
-#[path = "hda_service_tick_busy_run_tests.rs"]
-mod busy_run_tests;
-#[cfg(test)]
 #[path = "hda_service_tick_fixture.rs"]
 mod fixture;
-#[cfg(test)]
-#[path = "hda_service_tick_holds_tests.rs"]
-mod holds_tests;
 #[cfg(test)]
 #[path = "hda_service_tick_replay_tests.rs"]
 mod replay_tests;

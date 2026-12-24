@@ -318,23 +318,13 @@ mod clock_tests;
 #[cfg(test)]
 mod tests {
     use super::{InputControlFile, LiveInputCommand, LiveInputController, COMPACT_AFTER_BYTES};
-    use std::collections::VecDeque;
     use std::fs::{self, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
     use std::time::Instant;
 
     fn controller() -> LiveInputController {
-        LiveInputController {
-            source: None,
-            offset: 0,
-            lines: Default::default(),
-            power_scanned_to: 0,
-            order: Default::default(),
-            pending: VecDeque::new(),
-            accepted_pointer_moves: 0,
-            next_poll: Instant::now(),
-        }
+        LiveInputController::without_file()
     }
 
     #[test]
@@ -488,30 +478,10 @@ mod tests {
         assert!(matches!(input.pending[0], LiveInputCommand::Pointer(_)));
     }
 
-    /// RESUME must reach a paused VM even behind a full queue of input.
+    /// A hung guest reads no HID, which is when Reset is needed most, and
+    /// RESUME must reach a paused VM behind a full queue of input.
     #[test]
-    fn resume_is_read_past_a_full_queue() {
-        let path = std::env::temp_dir().join(format!(
-            "bridgevm-live-input-resume-{}-{}.ctl",
-            std::process::id(),
-            Instant::now().elapsed().as_nanos()
-        ));
-        let mut contents = String::new();
-        for index in 0..super::MAX_PENDING_COMMANDS {
-            contents.push_str(&format!("POINTER click:{index}x1\n"));
-        }
-        contents.push_str("RESUME\n");
-        fs::write(&path, contents).unwrap();
-        let mut input = controller();
-        input.source = Some(InputControlFile::from_path(path.clone()));
-        input.read_new_commands();
-        assert_eq!(input.take_host_pause(), Some(false));
-        fs::remove_file(path).unwrap();
-    }
-
-    /// A hung guest reads no HID, which is when Reset is needed most.
-    #[test]
-    fn reset_is_read_past_a_full_queue_and_taken_once() {
+    fn reset_and_resume_are_read_past_a_full_queue_and_taken_once() {
         let path = std::env::temp_dir().join(format!(
             "bridgevm-live-input-reset-{}-{}.ctl",
             std::process::id(),
@@ -521,18 +491,20 @@ mod tests {
         for index in 0..super::MAX_PENDING_COMMANDS {
             contents.push_str(&format!("POINTER click:{index}x1\n"));
         }
-        contents.push_str("RESET\n");
+        contents.push_str("RESUME\nRESET\n");
         fs::write(&path, contents).unwrap();
         let mut input = controller();
         input.source = Some(InputControlFile::from_path(path.clone()));
 
         input.read_new_commands();
+        assert_eq!(input.take_host_pause(), Some(false));
         assert!(input.take_host_reset());
 
         // When the queue moves again, the reader skips the line it already took.
         input.pending.clear();
         input.read_new_commands();
         assert!(!input.take_host_reset());
+        assert_eq!(input.take_host_pause(), None);
         assert!(input.pending.is_empty());
         fs::remove_file(path).unwrap();
     }
@@ -631,16 +603,7 @@ mod tests {
 
     #[test]
     fn live_input_accepts_a_bounded_snapshot_label_and_rejects_an_empty_one() {
-        let mut input = LiveInputController {
-            source: None,
-            offset: 0,
-            lines: Default::default(),
-            power_scanned_to: 0,
-            order: Default::default(),
-            pending: VecDeque::new(),
-            accepted_pointer_moves: 0,
-            next_poll: Instant::now(),
-        };
+        let mut input = controller();
 
         input.push_line("SNAPSHOT ppi-uac");
         assert!(matches!(
@@ -664,16 +627,8 @@ mod tests {
         contents.resize(COMPACT_AFTER_BYTES as usize + 1, b'x');
         contents.push(b'\n');
         fs::write(&path, contents).unwrap();
-        let mut input = LiveInputController {
-            source: Some(InputControlFile::from_path(PathBuf::from(&path))),
-            offset: 0,
-            lines: Default::default(),
-            power_scanned_to: 0,
-            order: Default::default(),
-            pending: VecDeque::new(),
-            accepted_pointer_moves: 0,
-            next_poll: Instant::now(),
-        };
+        let mut input = controller();
+        input.source = Some(InputControlFile::from_path(path.clone()));
 
         input.read_new_commands();
         assert_eq!(input.offset, COMPACT_AFTER_BYTES);
@@ -694,16 +649,8 @@ mod tests {
             Instant::now().elapsed().as_nanos()
         ));
         fs::write(&path, b"KEY text:first\n").unwrap();
-        let mut input = LiveInputController {
-            source: Some(InputControlFile::from_path(PathBuf::from(&path))),
-            offset: 0,
-            lines: Default::default(),
-            power_scanned_to: 0,
-            order: Default::default(),
-            pending: VecDeque::new(),
-            accepted_pointer_moves: 0,
-            next_poll: Instant::now(),
-        };
+        let mut input = controller();
+        input.source = Some(InputControlFile::from_path(path.clone()));
 
         input.read_new_commands();
         assert_eq!(input.pending.len(), 1);

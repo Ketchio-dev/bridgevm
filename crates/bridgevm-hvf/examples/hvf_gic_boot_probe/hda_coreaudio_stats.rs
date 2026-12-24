@@ -37,7 +37,7 @@ impl Shared {
             dropped_bytes: AtomicU64::new(0),
             format_drops: AtomicU64::new(0),
             ring_full_drops: AtomicU64::new(0),
-            callback_failures: CallbackFailureCounters::new(),
+            callback_failures: CallbackFailureCounters::default(),
             continuity: ContinuityCounters::default(),
             prefill: Prefill::new(prefill_bytes),
             output: OutputControl::default(),
@@ -72,12 +72,16 @@ impl Shared {
     }
 
     pub(super) fn print_stats(&self, lifecycle: [i32; 2]) {
-        let load = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
-        let (frames, drops) = (load(&self.frames_rendered), load(&self.dropped_writes));
-        let (bytes, format) = (load(&self.dropped_bytes), load(&self.format_drops));
-        let ring_full = load(&self.ring_full_drops);
+        let dropped = [
+            &self.dropped_writes,
+            &self.dropped_bytes,
+            &self.format_drops,
+            &self.ring_full_drops,
+        ]
+        .map(|counter| counter.load(Ordering::Relaxed));
+        let frames = self.frames_rendered.load(Ordering::Relaxed);
         self.callback_failures
-            .print_stats(frames, drops, bytes, format, ring_full, lifecycle);
+            .print_stats(frames, dropped, lifecycle);
     }
 }
 #[cfg(test)]
