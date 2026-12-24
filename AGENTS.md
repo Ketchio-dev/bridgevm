@@ -91,7 +91,8 @@ operator's own data, images or VMs.
 ## 6. Pull requests and CI
 
 - Small PRs. Before pushing, run the focused tests for what you changed, and
-  `scripts/check-project.sh --fast` when you touch build or CI plumbing.
+  `scripts/check-project.sh --repo` when you touch build or CI plumbing. Leave
+  `--fast` to CI: its contracts open apps and attach disk images.
 - Merge with a merge commit once the required checks pass on the exact head.
   Other workflows are signal: if one turns `main` red, fix or revert first.
 - The commit message and PR body are the record: what changed, why, how it

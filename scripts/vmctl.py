@@ -477,6 +477,7 @@ CONTROL_ERRORS = {
     "disabled": "The control is disabled.",
     "password": "This is a password field. The user must fill it in.",
     "unsettable": "This control's text can't be set by name. Click it, then type.",
+    "modal": "This window is waiting for a dialog it opened. Answer the dialog first: list the windows.",
     "unpressable": "The control can't be pressed by name. Use a screenshot and a click.",
     "too-many": "The window has too many controls to be sure this is the right one. Use a screenshot and a click.",
     "window": "The window is closed, minimized or belongs to another process. List the windows again.",
@@ -538,10 +539,13 @@ def act_on_control(guest, options, verb, done, *more, **how):
         verb, window_target(options.target).replace(":", " "), options.type,
         *(b64(text) or "-" for text in (options.name, options.id or "", *more))]), action=True, **how)
     state = screen_state(guest, options)
-    if lines[-1] != "DONE":
+    if lines[-1] not in ("DONE", "POSTED"):
         return report(options, 1, error=UNCERTAIN[options.command], requested=None, **state)
+    confirmed = lines[-1] == "DONE"
+    if not confirmed:  # In the button's message queue, like the user's own click. Nobody says when it's handled.
+        done = "Click sent once. Windows doesn't report what the app did with it: check the result."
     output = done if options.json else "\n".join([done, *state_lines(state)])
-    return report(options, 0, output=output, requested=True, **state)
+    return report(options, 0, output=output, requested=True, confirmed=confirmed, **state)
 
 
 def press_control(guest, options):

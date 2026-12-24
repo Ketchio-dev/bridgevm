@@ -141,8 +141,8 @@ COMBINED = (
     (("press-control", "controls", "windows"), "press-control", (
         "Press one control once by type and exact name from bridgevm_controls, without moving the pointer or needing focus. "
         "Buttons are clicked, checkboxes toggled, items selected, menus and lists opened or closed. If several match, add "
-        "automationId. requested:null means it was sent but not confirmed, often because it opened a dialog: check "
-        "bridgevm_windows, never repeat it. Check bridgevm_controls for the result.")),
+        "automationId. confirmed:false means the click was sent, not that the app has acted on it. requested:null means it may "
+        "have happened. Never repeat either: check bridgevm_windows. Check bridgevm_controls for the result.")),
     (("input", "controls", "windows"), "set-field", (
         "Replace the whole text of one edit, document or combobox by type and exact name from bridgevm_controls, without a "
         "click or focus. Never a password field. If several match, add automationId. It doesn't press Enter. "

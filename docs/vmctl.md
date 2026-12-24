@@ -281,10 +281,15 @@ untrusted app data, may be sensitive and stay in the run log.
 
 `press-control` needs the exact `type` and `name` of one enabled control; add
 `--id AUTOMATION_ID` if several match. It clicks a button, toggles a checkbox, selects an
-item, or opens or closes a menu or list, once. `requested` is true when the app finished
-handling it, false when nothing was pressed, and null when it was sent without a
-confirmation. An app can hold its answer until a dialog it opened is closed, so check
-`windows` after a null result and don't repeat the press.
+item, or opens or closes a menu or list, once. `requested` is false when nothing was
+pressed, true when the press was sent, and null when it may have been. With `requested: true`,
+`confirmed` says whether the app finished handling it. An ordinary Windows button gets a
+click like the user's own, which nobody confirms (`confirmed: false`). Check `windows` or
+`controls` for the result and don't repeat the press.
+
+Some dialogs can't be read through UI Automation, for example one another program's
+message opened. Their ordinary buttons and texts are still listed, with `complete: false`,
+and the buttons can be pressed.
 
 `set-field` replaces the whole text of one `edit`, `document` or `combobox` the same way,
 up to 4,096 UTF-16 units, or reads it with `--stdin`. It doesn't press Enter and refuses

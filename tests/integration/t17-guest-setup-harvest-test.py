@@ -454,7 +454,9 @@ class AttachedImageTest(LaneFixture):
             os.close(fd)
         self.assertEqual([(item["index"], item["type"]) for item in partitions], [(1, "basic-data")])
         disk_hash = file_hash(self.disk)
-        with mock.patch.object(harvest, "NTFS_OEM", sectors[1][3:11]), mock.patch.object(harvest, "ITEM_CAP", 64):
+        # Real tools on a loaded Mac can outlast the live limits, which the stand-in tools test.
+        with mock.patch.object(harvest, "NTFS_OEM", sectors[1][3:11]), mock.patch.object(harvest, "ITEM_CAP", 64), \
+                mock.patch.multiple(harvest, SECONDS=900, TOOL_SECONDS=600, RELEASE_SECONDS=300):
             summary = self.capture()
         self.assertEqual((summary["outcome"], summary["selected_partition"], summary["mounted"],
                           summary["filesystem"], summary["cleanup"], summary["source_unchanged"]),
