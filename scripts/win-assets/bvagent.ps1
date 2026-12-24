@@ -262,75 +262,18 @@ try {
 function Get-InputCapabilities([string]$Request) {
     try {
         $probe = Invoke-UnicodeInput ($Request + ' YQ==') { param($text) [uint32]2 }
-        if ($probe.Exit -ne 0 -or [BridgeVM.BvUnicodeInput]::BuildKey('enter').Length -ne 2 -or [BridgeVM.BvUnicodeInput]::BuildPointer('click:0x0').Length -ne 2 -or [BridgeVM.BvUnicodeInput]::BuildPointer('wheel:-1').Length -ne 1 -or [BridgeVM.BvUnicodeInput]::BuildPointer('scroll:-128@32767x0').Length -ne 2 -or ([BridgeVM.BvUnicodeInput]::BuildPointer('releaseall:0x0')[0].Data.Mouse.Flags -band 0x8015) -ne 0x8015) {
-            throw 'input-support-unavailable'
-        }
-        $keySupport = ''
-        # A running older C# module remains valid v3; advertise only keys it can build.
-        try {
-            if ([BridgeVM.BvUnicodeInput]::BuildKey('shift+enter').Length -eq 4 -and [BridgeVM.BvUnicodeInput]::BuildKey('shift+space').Length -eq 4) {
-                $keySupport = "`nBVINPUT_KEYS $Request SHIFT_ENTER_SPACE"
-            }
-        } catch { }
-        # Hosts that predate the separate chord marker ignore it. Advertise it only when every chord dry-builds.
-        try {
-            $chords = @([char[]]'abcdefghijklmnopqrstuvwxyz' | ForEach-Object { 'ctrl+' + $_ }) + @(1..12 | ForEach-Object { 'shift+f' + $_ }) + @('ctrl+enter', 'ctrl+tab', 'shift+delete')
-            foreach ($chord in $chords) { if ([BridgeVM.BvUnicodeInput]::BuildKey($chord).Length -ne 4) { throw 'chord-unavailable' } }
-            if ([BridgeVM.BvUnicodeInput]::BuildKey('ctrl+shift+tab').Length -eq 6) { $keySupport += "`nBVINPUT_CHORDS $Request CTRL_SHIFT_CHORDS" }
-        } catch { }
-        # Any modifiers plus a key, and a bare modifier tap; advertised only when every probe dry-builds.
-        try {
-            foreach ($chord in @('win', 'alt', 'win+e', 'win+shift+s', 'alt+f', 'ctrl+1', 'ctrl+slash', 'ctrl+shift+esc', 'win+ctrl+alt+shift+f12')) {
-                if ([BridgeVM.BvUnicodeInput]::BuildKey($chord).Length -ne 2 * $chord.Split('+').Length) { throw 'modifier-chord-unavailable' }
-            }
-            $keySupport += "`nBVINPUT_CHORDS $Request MODIFIER_CHORDS"
-        } catch { }
-        # The Print Screen key (VK_SNAPSHOT); a resident older key module refuses it, so hosts send it to the VMM or not at all.
-        try { if ([BridgeVM.BvUnicodeInput]::BuildKey('printscreen').Length -eq 2) { $keySupport += "`nBVINPUT_KEYS $Request PRINTSCREEN" } } catch { }
-        # Keys held from the Mac's key-down to its key-up (down:<key>, up:<key>); a resident older key module refuses the probe.
-        try {
-            $hold = @([BridgeVM.BvUnicodeInput]::BuildKey('down:ctrl+left')) + @([BridgeVM.BvUnicodeInput]::BuildKey('up:ctrl+left'))
-            if ((($hold | ForEach-Object { '{0}:{1}' -f $_.Data.Keyboard.VirtualKey, $_.Data.Keyboard.Flags }) -join ',') -ceq '17:0,37:1,37:3,17:2') { $keySupport += "`nBVINPUT_KEYS $Request HOLD" }
-        } catch { }
-        # Raw wheel units on both axes (scrollunits:<v>,<h>@XxY); a resident older pointer module refuses the probe.
-        try {
-            $units = [BridgeVM.BvUnicodeInput]::BuildPointer('scrollunits:-1200,1200@32767x0')
-            if ($units.Length -eq 3 -and $units[1].Data.Mouse.Flags -eq 0x0800 -and $units[2].Data.Mouse.Flags -eq 0x1000) { $keySupport += "`nBVINPUT_POINTER $Request SCROLL_UNITS" }
-        } catch { }
-        # Modifiers held for one pointer action (<verb>:<args>:<wcas subset>): down, the pointer events, up in reverse.
-        try {
-            $held = [BridgeVM.BvUnicodeInput]::BuildPointer('click:32767x0:wcas')
-            $order = ($held | ForEach-Object { if ($_.Type -eq 1) { '{0}:{1}' -f $_.Data.Keyboard.VirtualKey, $_.Data.Keyboard.Flags } else { 'm{0}' -f $_.Data.Mouse.Flags } }) -join ','
-            if ($order -ceq '91:1,17:0,18:0,16:0,m32771,m32773,16:2,18:2,17:2,91:3' -and [BridgeVM.BvUnicodeInput]::BuildPointer('scroll:-1@0x0:s').Length -eq 4) { $keySupport += "`nBVINPUT_POINTER $Request MODIFIERS" }
-        } catch { }
-        # Middle button verbs; releaseall then also lifts the middle button.
-        try {
-            $middle = @('middlepress:0x0', 'middlerelease:0x0', 'middleclick:0x0', 'releaseall:0x0' | ForEach-Object { [BridgeVM.BvUnicodeInput]::BuildPointer($_) | ForEach-Object { $_.Data.Mouse.Flags } }) -join ','
-            if ($middle -ceq '32801,32833,32801,32833,32853') { $keySupport += "`nBVINPUT_POINTER $Request MIDDLE" }
-        } catch { }
-        # Back and forward buttons (XBUTTON1, XBUTTON2 in mouseData).
-        try {
-            $xbuttons = @('backpress:0x0', 'backrelease:0x0', 'forwardpress:0x0', 'forwardrelease:0x0' | ForEach-Object {
-                [BridgeVM.BvUnicodeInput]::BuildPointer($_) | ForEach-Object { '{0}/{1}' -f $_.Data.Mouse.Flags, $_.Data.Mouse.MouseData } }) -join ','
-            if ($xbuttons -ceq '32897/1,33025/1,32897/2,33025/2') { $keySupport += "`nBVINPUT_POINTER $Request XBUTTONS" }
-        } catch { }
-        # A resident older pointer module can support v3 without a double-click batch.
-        try {
-            $doubleClick = [BridgeVM.BvUnicodeInput]::BuildPointer('doubleclick:0x0')
-            $events = ($doubleClick | ForEach-Object { '{0}:{1}' -f $_.Type, $_.Data.Mouse.Flags }) -join ','
-            if ($events -ceq '0:32771,0:32773,0:32771,0:32773') { $keySupport += "`nBVINPUT_POINTER $Request DOUBLECLICK" }
-        } catch { }
+        if ($probe.Exit -ne 0) { throw 'input-support-unavailable' }
+        # The input sources install as one set with this script, so what they build is known here. Hosts ask for these by name.
+        $keySupport = -join (@('KEYS {0} SHIFT_ENTER_SPACE', 'CHORDS {0} CTRL_SHIFT_CHORDS', 'CHORDS {0} MODIFIER_CHORDS', 'KEYS {0} PRINTSCREEN',
+            'KEYS {0} HOLD', 'POINTER {0} SCROLL_UNITS', 'POINTER {0} MODIFIERS', 'POINTER {0} MIDDLE', 'POINTER {0} XBUTTONS',
+            'POINTER {0} DOUBLECLICK') | ForEach-Object { "`nBVINPUT_" + ($_ -f $Request) })
         # The text caret query (CARET, Get-BvCaret), once its helper compiled.
         try { if (Initialize-BvCaret) { $keySupport += "`nBVINPUT_TEXT $Request CARET" } } catch { }
         # Queued committed-text dispatch is optional; older hosts ignore the marker.
         if (('BridgeVM.BvTextPackets' -as [type]) -and (Test-Path -LiteralPath (Join-Path $script:BvInputSourceRoot 'bvagent-text-packets-arm64.dll'))) {
             $keySupport += "`nBVINPUT_TEXT $Request QUEUED_DISPATCH"
         }
-        # A paced left drag: press, twelve moves, release. A resident older pointer module has no builder for it.
-        try {
-            $dragged = ([BridgeVM.BvUnicodeInput]::BuildDrag('0x0,32767x32767') | ForEach-Object { $_.Data.Mouse.Flags }) -join ','
-            if ($dragged -ceq ('32771' + (',32769' * 12) + ',32773')) { $keySupport += "`nBVINPUT_POINTER $Request DRAG" }
-        } catch { }
+        $keySupport += "`nBVINPUT_POINTER $Request DRAG"
         return @{ Exit = 0; Out = (('BVINPUT_CAPS {0} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536' -f $Request) + $keySupport) }
     } catch {
         return @{ Exit = 1; Out = 'BVINPUT_CAPS_FAILED unavailable' }

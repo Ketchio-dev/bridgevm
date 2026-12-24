@@ -1,15 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot 'win-assets'
-$tokens = $null; $errors = $null
-$ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'bvagent.ps1'), [ref]$tokens, [ref]$errors)
-if ($errors.Count -ne 0) { throw 'guest agent parse failure' }
-if (-not $ast.Extent.Text.Contains(". (Join-Path `$PSScriptRoot 'bvagent-input.ps1')")) {
-    throw 'resident agent does not load the fixed sibling input module'
-}
 . (Join-Path $root 'bvagent-input.ps1')
-if (-not $ast.Extent.Text.Contains("{ `$_ -in @('TEXTINPUT', 'KEYINPUT', 'POINTERINPUT') } { Write-CommandResult `$h (Invoke-UnicodeInput `$arg `$null (`$tok -eq 'KEYINPUT') (`$tok -eq 'POINTERINPUT')) }")) {
-    throw 'guest dispatch does not invoke the Unicode handler/result writer'
-}
 $id = '01234567-89AB-CDEF-0123-456789ABCDEF'
 $text = [string][char]0xD55C + [char]::ConvertFromUtf32(0x1F642)
 $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))

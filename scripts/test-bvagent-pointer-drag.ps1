@@ -1,31 +1,10 @@
-param([ValidateSet('current', 'no-drag')][string]$Mode = 'current')
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot 'win-assets'
 $id = '12345678-1234-1234-1234-123456789abc'
-if ($Mode -eq 'no-drag') {
-    # A fresh process models a resident pointer module from before drags.
-    $source = [IO.File]::ReadAllText((Join-Path $root 'bvagent-pointer-input.cs'))
-    if (-not $source.Contains('BuildDrag(') -or -not $source.Contains('middleclick|drag)')) { throw 'missing drag builder' }
-    $old = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString() + '.cs')
-    try {
-        [IO.File]::WriteAllText($old, $source.Replace('BuildDrag(', 'BuildUnsupported(').Replace('middleclick|drag)', 'middleclick)'))
-        Add-Type -Path (Join-Path $root 'bvagent-unicode-input.cs'),(Join-Path $root 'bvagent-key-input.cs'),$old
-    } finally { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }
-} elseif (-not ('BridgeVM.BvUnicodeInput' -as [type])) {
+if (-not ('BridgeVM.BvUnicodeInput' -as [type])) {
     Add-Type -Path (Join-Path $root 'bvagent-unicode-input.cs'),(Join-Path $root 'bvagent-key-input.cs'),(Join-Path $root 'bvagent-pointer-input.cs')
 }
 . (Join-Path $root 'bvagent-input.ps1')
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'bvagent.ps1'), [ref]$tokens, [ref]$errors)
-if ($errors.Count -ne 0) { throw 'agent parse failure' }
-$definition = $ast.Find({ param($node)
-    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-InputCapabilities'
-}, $true)
-. ([scriptblock]::Create($definition.Extent.Text))
-$advertised = (Get-InputCapabilities $id).Out.Split("`n")
-if (-not $advertised[0].StartsWith("BVINPUT_CAPS $id 3 ")) { throw 'base capabilities lost' }
-if (($advertised -ccontains "BVINPUT_POINTER $id DRAG") -ne ($Mode -eq 'current')) { throw "wrong drag marker: $Mode" }
-
 $primary = [BridgeVM.BvUnicodeInput]::PrimaryScreen
 $script:screen = [int[]](1, 1280, 800)
 [BridgeVM.BvUnicodeInput]::PrimaryScreen = [Func[int[]]] { , $script:screen }
@@ -45,13 +24,6 @@ function Drag([string]$Command, [int[]]$Refuse = @(), [int[]]$Broken = @()) {
 }
 function Flags { return ($script:sent | ForEach-Object { $_[0] }) -join ',' }
 $drag = 'drag:1280x800/16384x16384,24576x8192'
-if ($Mode -eq 'no-drag') {
-    [void](Drag $drag)
-    if ($script:sent.Count -ne 0) { throw 'an older module sent part of a drag' }
-    Write-Output 'PASS: an older pointer module neither advertises nor sends a drag'
-    return
-}
-
 $wait = [BridgeVM.BvUnicodeInput]::DragWait
 [BridgeVM.BvUnicodeInput]::DragWait = [Action[int]] { param($ms) $script:waits += $ms }
 $moves = ',32769' * 12
@@ -135,6 +107,4 @@ if (-not $reply.Out.EndsWith('"pointer-input-display"')) { throw "display reason
 [BridgeVM.BvUnicodeInput]::DragWait = $wait
 [BridgeVM.BvUnicodeInput]::WindowHit = $null
 [BridgeVM.BvUnicodeInput]::PrimaryScreen = $primary
-& (Get-Process -Id $PID).Path -NoProfile -File $PSCommandPath -Mode no-drag
-if ($LASTEXITCODE -ne 0) { throw 'older pointer module check failed' }
 Write-Output 'PASS: paced drag, guarded start, bounded hold, and a release after any failed move (no SendInput)'
