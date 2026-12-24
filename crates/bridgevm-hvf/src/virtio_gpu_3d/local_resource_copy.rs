@@ -320,9 +320,9 @@ impl VirtioGpu3d {
                 stride: word(9)?,
                 offset: word(10)?,
             };
-            let end = u64::from(typed.offset)
-                + u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride)
-                + u64::from(typed.width) * 4;
+            // Guest values: only this sum can exceed u64.
+            let end = (u64::from(typed.height.checked_sub(1)?) * u64::from(typed.stride))
+                .checked_add(u64::from(typed.offset) + u64::from(typed.width) * 4)?;
             if swaps_red_blue(typed.format, 2).is_none() || end > blob.size {
                 return None;
             }

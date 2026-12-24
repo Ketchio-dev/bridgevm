@@ -147,3 +147,32 @@ fn legacy_present_reaches_the_guest_staging_pages() {
         "every command answered OK but the staging surface lacks the pixels"
     );
 }
+
+#[test]
+fn an_overflowing_blob_layout_is_left_to_the_renderer() {
+    let (mut dev, backend) = dev_with_mock();
+    let mut mem = TestMem::new(0x4000_0000, 0x8_0000);
+    let max = u32::MAX;
+    for request in [
+        ctx_create_req(84, 2, b"virgl-shadow-win32"),
+        create_blob_req(59, VIRTIO_GPU_BLOB_MEM_HOST3D, LEN as u64, &[]),
+        words(VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE, 84, &[59, 0]),
+        submit(&[
+            0x000a_0031,
+            59,
+            67,
+            0x0010_0002,
+            max,
+            max,
+            0,
+            0,
+            0,
+            max,
+            max,
+        ]),
+    ] {
+        submit_control(&mut dev, &mut mem, &request, 24);
+    }
+    assert!(dev.gpu.three_d.typed_blobs.is_empty());
+    assert_eq!(backend.lock().unwrap().submits.len(), 1);
+}
