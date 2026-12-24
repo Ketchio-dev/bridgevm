@@ -186,8 +186,8 @@ pub(crate) fn format_supported(format: u32) -> bool {
 }
 
 /// Formats of a blob scanout, all four bytes per pixel. Every blob copy goes
-/// through `convert_row_to_xrgb`; a 3D resource's readback does not, so
-/// `format_supported` stays narrower.
+/// through `convert_row_to_xrgb`; a 3D resource's readback only reorders
+/// alpha-first pixels, so `format_supported` stays narrower.
 pub(crate) fn blob_format_supported(format: u32) -> bool {
     format_supported(format)
         || matches!(

@@ -47,7 +47,6 @@ impl VirtioGpu3d {
         self.typed_blobs.clear();
         self.blob_resources.clear();
         self.mapped_intervals.clear();
-        self.local_copy_scratch.clear();
         self.last_submit_diagnostic = None;
         self.local_copy_submits = 0;
         self.submits = 0;
@@ -73,13 +72,17 @@ pub struct VirtioGpu3d {
     pub(crate) resource_2d_ids: BTreeSet<u32>,
     pub(crate) resource_3d_ids: BTreeSet<u32>,
     pub(crate) resource_3d_info: BTreeMap<u32, Create3dArgs>,
-    pub(crate) local_3d_backing: BTreeMap<u32, Vec<BlobMemEntry>>,
+    /// Shared with a copy running without the platform lock.
+    pub(crate) local_3d_backing: BTreeMap<u32, Arc<Vec<BlobMemEntry>>>,
     pub(crate) blob_resources: BTreeMap<u32, BlobResource>,
     /// Layout the guest gave a HOST3D blob (PIPE_RESOURCE_SET_TYPE).
     pub(crate) typed_blobs: BTreeMap<u32, TypedBlob>,
     pub(crate) mapped_intervals: BTreeMap<u64, (u64, u32)>,
     pub(crate) host_iovecs_scratch: Vec<BlobHostIovec>,
-    pub(crate) local_copy_scratch: Vec<u8>,
+    /// Leave local copies in `queued_copy` for the queue thread
+    /// (virtio_gpu/unlocked_copy.rs) instead of running them inline.
+    pub(crate) unlocked_copy: bool,
+    pub(crate) queued_copy: Option<LocalCopy>,
     pub(crate) last_submit_diagnostic: Option<Submit3dDiagnostic>,
     pub(crate) local_copy_submits: u64,
     pub(crate) submits: u64,

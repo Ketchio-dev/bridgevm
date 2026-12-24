@@ -41,7 +41,8 @@ impl VirtioGpu3d {
         self.resource_3d_ids.insert(args.resource_id);
         self.resource_3d_info.insert(args.resource_id, args);
         if local_scanout {
-            self.local_3d_backing.insert(args.resource_id, Vec::new());
+            self.local_3d_backing
+                .insert(args.resource_id, Default::default());
         }
         Ok(())
     }

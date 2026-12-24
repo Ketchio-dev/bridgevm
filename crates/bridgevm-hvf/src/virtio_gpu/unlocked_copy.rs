@@ -17,16 +17,21 @@
 //! out; their kicks meanwhile wait in the avail rings, and the finish runs both
 //! queues, so commands keep their order and each completes once.
 //!
-//! The 3D device copies only its direct publish of a HOST3D blob scanout
-//! (scanout.rs `publish_blob_flush`: the whole 4 MB frame from the blob's host
-//! mapping into the display file at 1280x800), and only while its queue thread
-//! runs the control queue (queue_wake.rs), which takes the copy after its pass
-//! as the vCPU does after a kick. That copy owns the display-file writer; the
-//! blob stays bound and mapped, since with the queues stopped only a device
-//! reset can release it. The renderer's reset frees every mapping, so the copy
-//! reads holding the epoch lock and the reset waits for that read; a copy
-//! from before a reset reads nothing. Its 2D copies stay inline: its
-//! readbacks share the scanout.
+//! The 3D device has two copies, and only while its queue thread runs the
+//! control queue (queue_wake.rs), which takes the copy after its pass as the
+//! vCPU does after a kick:
+//! - the direct publish of a HOST3D blob scanout (scanout.rs
+//!   `publish_blob_flush`: the whole 4 MB frame from the blob's host mapping
+//!   into the display file at 1280x800), which owns the display-file writer;
+//! - a SUBMIT_3D that only copies into guest-backed surfaces
+//!   (virtio_gpu_3d/local_resource_copy.rs): the Windows driver's legacy
+//!   present and GDI blts. A fenced one gets its renderer fence at the finish.
+//!
+//! Their blobs stay mapped, since with the queues stopped only a device reset
+//! can release them. The renderer's reset frees every mapping, so the copy
+//! runs holding the epoch lock and the reset waits for it; a copy from before
+//! a reset copies nothing. The device's 2D copies stay inline: its readbacks
+//! share the scanout.
 //!
 //! A device reset while a copy runs clears the queues and resources as
 //! always; its finish (from an older reset epoch) then posts nothing and only
@@ -40,11 +45,12 @@ use super::compositor_2d::composite_resource_to_scanout;
 use super::scanout_publish::publish_fb_damage;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use crate::virtio_gpu_3d::LocalCopy;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// One TRANSFER_TO_HOST_2D or RESOURCE_FLUSH whose pixels are copied after the
-/// kicking vCPU (or the 3D device's queue thread) drops the platform lock. Run
-/// it, then hand it back under the lock to [`VirtioPciGpu::finish_copy`]; its
+/// One TRANSFER_TO_HOST_2D, RESOURCE_FLUSH or local SUBMIT_3D whose pixels are
+/// copied after the kicking vCPU (or the 3D device's queue thread) drops the
+/// platform lock. Run it, then hand it back under the lock to [`VirtioPciGpu::finish_copy`]; its
 /// queues stay stopped until then.
 #[must_use = "the virtio-gpu queues stay stopped until the copy is finished"]
 #[derive(Debug)]
@@ -83,6 +89,12 @@ enum CopyWork {
         /// The device's `copy_epoch`, held while reading.
         device_epoch: Arc<Mutex<u64>>,
     },
+    /// The 3D device's copy into guest-backed surfaces.
+    Local {
+        copy: LocalCopy,
+        /// The device's `copy_epoch`, held while copying.
+        device_epoch: Arc<Mutex<u64>>,
+    },
 }
 
 /// The control-queue chain the copy completes.
@@ -90,6 +102,7 @@ enum CopyWork {
 struct CopyChain {
     queue: VirtioGpuQueue,
     head: u16,
+    hdr: CtrlHdr,
     descs: Vec<Descriptor>,
     response: Vec<u8>,
 }
@@ -144,6 +157,13 @@ impl GpuCopy {
                 let device_epoch = lock_epoch(device_epoch);
                 if *device_epoch == self.epoch {
                     self.rect = write_blob_flush(fb_sink, blob, *width, *height, self.rect);
+                }
+            }
+            CopyWork::Local { copy, device_epoch } => {
+                // A reset frees the mappings, and gives the guest its pages back.
+                let device_epoch = lock_epoch(device_epoch);
+                if *device_epoch == self.epoch {
+                    copy.run(mem);
                 }
             }
         }
@@ -229,12 +249,26 @@ impl VirtioGpu {
         true
     }
 
+    /// Queue the copy a SUBMIT_3D left for the queue thread.
+    pub(crate) fn queue_local_copy(&mut self, copy: LocalCopy) {
+        let device_epoch = Arc::clone(&self.copy_epoch);
+        // Not part of the scanout.
+        let nowhere = Rect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+        self.queue_copy(nowhere, CopyWork::Local { copy, device_epoch });
+    }
+
     /// The chain whose command queued a copy completes with it. `false`: the
     /// command queued none, so the chain completes now.
     pub(crate) fn defer_chain_to_copy(
         &mut self,
         queue: &VirtioGpuQueue,
         head: u16,
+        hdr: CtrlHdr,
         descs: &mut Vec<Descriptor>,
         response: &mut Vec<u8>,
     ) -> bool {
@@ -245,6 +279,7 @@ impl VirtioGpu {
         copy.chain = Some(CopyChain {
             queue: *queue,
             head,
+            hdr,
             descs: std::mem::take(descs),
             response: std::mem::take(response),
         });
@@ -271,7 +306,7 @@ impl VirtioGpu {
         self.copy = CopyState::Idle;
         if copy.epoch != *lock_epoch(&self.copy_epoch) {
             match copy.work {
-                CopyWork::Transfer { .. } => {}
+                CopyWork::Transfer { .. } | CopyWork::Local { .. } => {}
                 CopyWork::Flush { fb_sink, .. } => self.fb_sink = fb_sink,
                 CopyWork::BlobFlush { fb_sink, .. } => self.fb_sink = Some(fb_sink),
             }
@@ -304,12 +339,16 @@ impl VirtioGpu {
                     self.fb_sink = Some(fb_sink);
                     self.lag_scanout(copy.rect);
                 }
+                CopyWork::Local { copy, .. } => self.three_d.finish_local_copy(copy),
             }
-            if let Some(chain) = copy.chain {
-                let used_len = Self::scatter_write(mem, &chain.descs, &chain.response);
-                Self::write_used(mem, &chain.queue, chain.head, used_len);
-                self.pci.mark_queue_interrupt(QUEUE_CONTROL);
-                self.recycle_parked_response_buffers(chain.descs, chain.response);
+            if let Some(mut chain) = copy.chain {
+                let (queue, head, hdr) = (&chain.queue, chain.head, chain.hdr);
+                if !self.park_on_fence(queue, head, hdr, &mut chain.descs, &mut chain.response) {
+                    let used_len = Self::scatter_write(mem, &chain.descs, &chain.response);
+                    Self::write_used(mem, &chain.queue, chain.head, used_len);
+                    self.pci.mark_queue_interrupt(QUEUE_CONTROL);
+                    self.recycle_parked_response_buffers(chain.descs, chain.response);
+                }
             }
         }
         self.process_control_queue(mem);
@@ -320,12 +359,13 @@ impl VirtioGpu {
 impl VirtioPciGpu {
     /// Live VMMs enable this. The 2D device's kicking vCPU runs its copies. A
     /// device with a 3D backend keeps its 2D copies inline, since its
-    /// readbacks share the scanout, and copies its direct blob flushes on its
-    /// queue thread, so only after [`Self::set_queue_wake`]. Returns whether
-    /// it is on.
+    /// readbacks share the scanout, and runs its blob flushes and local copies
+    /// on its queue thread, so only after [`Self::set_queue_wake`]. Returns
+    /// whether it is on.
     pub fn set_unlocked_copy(&mut self, enabled: bool) -> bool {
         let gpu = &mut self.gpu;
         gpu.unlocked_copy = enabled && (!gpu.three_d.has_backend() || gpu.queue_wake.is_some());
+        gpu.three_d.unlocked_copy = gpu.unlocked_copy;
         gpu.unlocked_copy
     }
 
