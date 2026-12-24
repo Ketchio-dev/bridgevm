@@ -195,6 +195,14 @@ pub(super) fn create_blob_req(
     out
 }
 
+pub(super) fn set_scanout_req(resource_id: u32, width: u32, height: u32) -> Vec<u8> {
+    let mut request = ctrl_req(VIRTIO_GPU_CMD_SET_SCANOUT);
+    for field in [0, 0, width, height, 0, resource_id] {
+        request.extend_from_slice(&field.to_le_bytes());
+    }
+    request
+}
+
 pub(super) fn set_scanout_blob_req(
     resource_id: u32,
     width: u32,
@@ -409,11 +417,7 @@ pub(super) fn deferred_scanout_dev() -> (VirtioPciGpu, Arc<Mutex<MockBackend>>, 
         create.extend_from_slice(&field.to_le_bytes());
     }
     submit_control(&mut dev, &mut mem, &create, 24);
-    let mut set_scanout = ctrl_req(VIRTIO_GPU_CMD_SET_SCANOUT);
-    for field in [0u32, 0, 1280, 800, 0, 31] {
-        set_scanout.extend_from_slice(&field.to_le_bytes());
-    }
-    submit_control(&mut dev, &mut mem, &set_scanout, 24);
+    submit_control(&mut dev, &mut mem, &set_scanout_req(31, 1280, 800), 24);
     dev.gpu.set_3d_scanout_deferred(true);
     (dev, backend, mem)
 }

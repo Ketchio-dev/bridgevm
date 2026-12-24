@@ -120,6 +120,8 @@ pub struct VirtioGpu {
     pub(crate) pending_config_change: bool,
     pub(crate) resources: BTreeMap<u32, GpuResource>,
     pub(crate) scanout_resource: Option<u32>,
+    /// SET_SCANOUT source rectangle, which can differ from the active display size.
+    pub(crate) last_set_scanout_rect: Option<Rect>,
     pub(crate) blob_scanout: Option<BlobScanout>,
     /// Host mappings of HOST3D blobs bound as scanout, kept across flips and
     /// released on unref, context destroy, reset or scanout disable.
@@ -238,6 +240,7 @@ impl VirtioGpu {
             pending_config_change: false,
             resources: BTreeMap::new(),
             scanout_resource: None,
+            last_set_scanout_rect: None,
             blob_scanout: None,
             scanout_mappings: BTreeMap::new(),
             scanout: vec![0; len],
