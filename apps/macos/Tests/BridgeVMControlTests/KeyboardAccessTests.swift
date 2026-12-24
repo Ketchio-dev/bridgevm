@@ -40,7 +40,7 @@ final class KeyboardAccessTests: XCTestCase {
         library.selectedID = config.slug
         var presentation = LibraryWindowPresentation()
         let binding = Binding(get: { presentation }, set: { presentation = $0 })
-        let menu = NSHostingMenu(rootView: LibraryVirtualMachineMenuItems(library: library, config: config, presentation: binding))
+        let menu = NSHostingMenu(rootView: try XCTUnwrap(LibraryVirtualMachineMenuItems(library: library, presentation: binding)))
         menu.update()
         let titles = menu.items.map(\.title)
         XCTAssertEqual(titles.first, "Start \(config.name)")
@@ -50,5 +50,25 @@ final class KeyboardAccessTests: XCTestCase {
         menu.performActionForItem(at: try XCTUnwrap(titles.firstIndex(of: "Delete…")))
         for _ in 0..<50 where presentation.deletionTarget == nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(presentation.deletionTarget?.slug, config.slug, library.deletionError ?? "no refusal")
+    }
+
+    /// Under an open sheet (Settings, New VM, an alert) the selected VM's menu actions are off; another window's sheet doesn't count.
+    func testAnOpenSheetTurnsTheSelectedVMsActionsOff() throws {
+        let f = try HvfRuntimeSessionStoreFixture(); defer { f.clean() }
+        let config = f.config("menu")
+        XCTAssertTrue(VMLibrary.save(config, rootURL: f.root))
+        let library = f.library()
+        library.selectedID = config.slug
+        let window = NSWindow(), other = NSWindow()
+        for each in [window, other] { each.isReleasedWhenClosed = false }
+        var presentation = LibraryWindowPresentation()
+        func offered(after name: Notification.Name, _ sender: NSWindow) -> Bool {
+            presentation.sheetChanged(Notification(name: name, object: sender), on: window)
+            return LibraryVirtualMachineMenuItems(library: library, presentation: .constant(presentation)) != nil
+        }
+        XCTAssertTrue(offered(after: NSWindow.willBeginSheetNotification, other))
+        XCTAssertFalse(offered(after: NSWindow.willBeginSheetNotification, window))
+        XCTAssertFalse(offered(after: NSWindow.didEndSheetNotification, other))
+        XCTAssertTrue(offered(after: NSWindow.didEndSheetNotification, window))
     }
 }
