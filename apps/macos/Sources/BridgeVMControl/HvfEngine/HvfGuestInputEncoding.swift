@@ -33,6 +33,7 @@ struct HvfGuestInputEncoding {
     /// half (`down:`/`up:`) inserts half of its tap's events.
     private static func keyEventCount(_ command: String) -> Int? {
         let action = HvfModifierChord.heldAction(command) ?? command
+        if action != command, HvfModifierChord.isCharacter(action) { return 1 }
         guard !isSecureAttention(action), let count = HvfModifierChord.eventCount(action) else { return nil }
         return action == command ? count : count / 2
     }

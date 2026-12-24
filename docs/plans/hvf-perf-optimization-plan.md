@@ -343,9 +343,7 @@ bridgevm-hvf` must stay green at every stage boundary.
 - **P1 — daily env profile** (wrapper-only): `BRIDGEVM_RAM_MIB=6144` (8192 on
   ≥32 GiB hosts), `BRIDGEVM_BOOT_PROBE_WATCHDOG_MS=86400000`,
   `BRIDGEVM_NVME_DISK_WRITABLE=1` for persistent disks (default COW overlay grows
-  unbounded), keep a host-side image backup; `--daily` now also pins
-  `BRIDGEVM_XHCI_REPORT_INTERVAL_MS=30` so measurement runs record the pacing
-  policy explicitly.
+  unbounded), keep a host-side image backup.
 - **P2 — SMP default + NVMe interrupt spread** (small code, after Stage 4):
   NVMe interrupt spread is implemented: `NVME_MSIX_VECTOR_COUNT` is 9
   (`src/pcie.rs`) so Windows can spread storage completions across vCPUs, and

@@ -21,6 +21,7 @@ struct HvfLiveDisplaySurface: View {
                 // Hidden in App Windows: its notice panel says them then (HvfAppWindowsNoticePanel).
                 HvfDisplayNoticeStrips(session: session).environment(\.hvfAnnouncesNotices, session.appWindows == nil)
             }
+            .overlay(alignment: .top) { HvfMouseCaptureNotice(session: session) }
             .overlay(alignment: .bottom) { HvfFileDropNoticeView(drops: session.fileDrops) }
             .environment(\.hvfLinuxGuest, session.isLinuxGuest)
             .sheet(isPresented: $window.showsSettings) { HvfVMSettingsSheet(session: session) }

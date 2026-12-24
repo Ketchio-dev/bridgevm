@@ -50,11 +50,10 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
         let varsHandle = try FileHandle(forWritingTo: vars)
         try varsHandle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
         try varsHandle.close()
-        guard case .created(let imported)? = VMLibrary.createWindowsHVF(
-            name: "Imported 3D Off \(UUID().uuidString.prefix(8))",
-            targetDiskPath: disk.path, varsPath: vars.path,
-            storageDir: storage, persist: false, snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("expected created") }
-        XCTAssertEqual(imported.experimental3DAllowed, false)
+        let imported = try FirstRunImport.register(
+            .init(displayName: "Imported", diskPath: disk.path, varsPath: vars.path, memMiB: 4096, cpuCount: 2),
+            slug: "imported", libraryRoot: storage, snapshotHelper: HvfMediaImportTestSupport.helper)
+        XCTAssertNotEqual(imported.experimental3DAllowed, true)
         try assertThreeDOff(try XCTUnwrap(HvfEngineConfig.libraryVM(imported)))
     }
 

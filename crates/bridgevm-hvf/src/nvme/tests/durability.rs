@@ -112,7 +112,7 @@ fn a_flush_syncs_the_disks_it_names_and_reports_any_failure() {
 
 #[test]
 fn an_inline_flush_or_fua_write_is_a_full_sync() {
-    // Without the flush worker (checkpoints, BRIDGEVM_NVME_ASYNC_FLUSH=0)
+    // Without the flush worker (checkpoints)
     // nothing would follow a barrier with the promised F_FULLFSYNC.
     let mut disks = TwoDisks::new();
     assert_eq!(disks.flush(NSID), SC_SUCCESS);

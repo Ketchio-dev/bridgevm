@@ -31,10 +31,10 @@ impl BootGeneration {
             (watchdog_generation, boot_generation),
         );
         let watchdog_fired = Arc::new(AtomicBool::new(false));
-        if config.watchdog_enabled {
+        if let Some(watchdog_ms) = config.watchdog_ms {
             spawn_boot_watchdog(
                 vcpu,
-                config.watchdog_ms,
+                watchdog_ms,
                 Arc::clone(watchdog_generation),
                 boot_generation,
                 Arc::clone(&watchdog_fired),

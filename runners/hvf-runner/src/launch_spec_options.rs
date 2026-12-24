@@ -5,7 +5,7 @@ use bridgevm_hvf_runtime::{
 use std::path::{Path, PathBuf};
 
 /// The 3D device, when asked for and the host 3D stack is there: the app
-/// bundle's, or for a development runner the wrapper's prefix. Without it the
+/// bundle's, or for a development runner the default build prefix. Without it the
 /// VM starts with its normal display instead of a 3D device that cannot draw.
 fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> Option<GpuSurface> {
     if !args.virtio_gpu_3d {
@@ -18,20 +18,12 @@ fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> 
     Some(GpuSurface {
         device_id: args.virtio_gpu_device_id.clone(),
         stack,
-        trace_jsonl: args.gpu_trace.clone(),
     })
 }
 
-/// scripts/run-hvf-windows-installed-boot.sh's prefix.
+/// scripts/build-3d-host-stack.sh's default prefix.
 fn dev_prefix() -> Option<PathBuf> {
-    let var = |name| {
-        std::env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    var("BRIDGEVM_VENUS_PREFIX")
-        .or_else(|| var("BRIDGEVM_3D_DIR").map(|dir| dir.join("prefix")))
-        .or_else(|| var("HOME").map(|home| home.join("BridgeVM/3d/prefix")))
+    std::env::var_os("HOME").map(|home| Path::new(&home).join("BridgeVM/3d/prefix"))
 }
 
 pub(super) fn build(args: &crate::Args, helper: &Path) -> HelperLaunch {
@@ -153,10 +145,9 @@ mod tests {
         );
     }
 
-    /// 3D takes the stack beside the runner, and the trace only when asked for;
-    /// without the stack the VM keeps its normal display.
+    /// 3D takes the stack beside the runner; without it the VM keeps its normal display.
     #[test]
-    fn experimental_3d_needs_the_bundled_stack_and_traces_only_on_request() {
+    fn experimental_3d_needs_the_bundled_stack() {
         let root = std::env::temp_dir().join(format!("bv-runner-3d-{}", std::process::id()));
         let contents = root.join("BridgeVM.app/Contents");
         let runner = contents.join("Resources/target/release/hvf-runner");
@@ -179,10 +170,6 @@ mod tests {
         let gpu = super::gpu_surface(&three_d, &runner, None).unwrap();
         assert_eq!(gpu.stack, stack);
         assert_eq!(gpu.device_id.as_deref(), Some("1050"));
-        assert!(gpu.trace_jsonl.is_none());
-        let traced = parse(&["--virtio-gpu-3d", "--gpu-trace", "/ev/gpu.jsonl"]).unwrap();
-        let gpu = super::gpu_surface(&traced, &runner, None).unwrap();
-        assert_eq!(gpu.trace_jsonl.as_deref(), Some(Path::new("/ev/gpu.jsonl")));
         assert!(super::gpu_surface(&parse(&[]).unwrap(), &runner, None).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -124,13 +124,21 @@ final class ControlAppTerminationTests: XCTestCase {
 
         typealias P = ControlAppTermination.Presenter
         XCTAssertEqual(P.shutdownDelayAlert(afterForce: false, names: ["Games"]).messageText,
-                       "Windows is still shutting down in “Games”.")
+                       "“Games” is still shutting down.")
         XCTAssertEqual(P.shutdownDelayAlert(afterForce: false, names: ["Work", "Games", "Dev"]).messageText,
-                       "Windows is still shutting down in “Work”, “Games” and “Dev”.")
+                       "“Work”, “Games” and “Dev” are still shutting down.")
         XCTAssertEqual(P.shutdownDelayAlert(afterForce: true, names: ["Games"]).messageText, "“Games” is still stopping.")
         XCTAssertEqual(P.shutdownDelayAlert(afterForce: true, names: ["Work", "Games"]).messageText,
                        "“Work” and “Games” are still stopping.")
-        XCTAssertEqual(P.shutdownDelayAlert(afterForce: false).messageText, "Windows is still shutting down.")
+        XCTAssertEqual(P.shutdownDelayAlert(afterForce: false).messageText, "The VM is still shutting down.")
+    }
+
+    /// Linux VMs quit through the same question.
+    func testTheQuitQuestionNamesNoGuestSystem() {
+        for running in [1, 3] {
+            let alert = ControlAppTermination.Presenter.quitAlert(running: running)
+            XCTAssertFalse((alert.messageText + alert.informativeText).contains("Windows"))
+        }
     }
 
     func testDeadlineOffersForceStopThenQuitAnyway() {

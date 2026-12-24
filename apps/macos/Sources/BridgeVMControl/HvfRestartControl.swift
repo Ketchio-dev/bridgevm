@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Restart for one VM. With the guest agent Windows restarts itself; otherwise the user confirms a
+/// Restart for one VM. With the guest agent Windows restarts itself, and Linux gets the power button; otherwise the user confirms a
 /// Reset, which restarts the VM at once, as after a power cut. The confirmation belongs to the guest
 /// boot it was asked for: the session drops it when that boot ends, which closes the dialog.
 @MainActor
@@ -21,7 +21,7 @@ struct HvfRestartControl<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             content(session.vmmControlAvailable && !session.runtimeStartupWorkerPending) { press() }
-            if let text = session.restartRequest?.kind.message ?? session.restartNotice ?? resultMessage {
+            if let text = session.restartRequest?.kind.message(linux: session.isLinuxGuest) ?? session.restartNotice ?? resultMessage {
                 Text(text).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(identifier + ".restart-status")
@@ -38,11 +38,11 @@ struct HvfRestartControl<Content: View>: View {
                 .accessibilityIdentifier(identifier + ".confirm-reset")
             Button("Cancel", role: .cancel) { session.cancelResetConfirmation() }
         } message: { confirmation in
-            Text(Self.message(confirmation.prompt, linux: session.isLinuxGuest))
+            Text(Self.message(confirmation.prompt))
         }
     }
 
-    private var title: String { Self.title(session.resetConfirmation?.prompt ?? .agentUnavailable) }
+    private var title: String { session.guestText(Self.title(session.resetConfirmation?.prompt ?? .agentUnavailable)) }
 
     static func title(_ prompt: HvfResetPrompt) -> String {
         prompt == .windowsHasNotRestarted ? "Windows hasn’t restarted yet" : "Reset this VM?"
@@ -59,9 +59,8 @@ struct HvfRestartControl<Content: View>: View {
         if case .needsResetConfirmation = outcome { asked = true } else { resultMessage = outcome.message }
     }
 
-    static func message(_ prompt: HvfResetPrompt, linux: Bool = false) -> String {
+    static func message(_ prompt: HvfResetPrompt) -> String {
         let reset = "Reset turns the VM off and on again right away. You will lose any unsaved work."
-        if linux { return "To keep your work, restart from inside Linux instead. " + reset }
         switch prompt {
         case .agentUnavailable:
             return "Guest Tools isn’t ready to restart Windows. " + reset

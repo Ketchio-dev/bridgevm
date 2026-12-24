@@ -38,3 +38,7 @@ lto = "thin"
 codegen-units = 1
 overflow-checks = true
 debug = 1
+
+# Tests hash hundreds of MiB, which takes many times longer unoptimized.
+[profile.dev.package.sha2]
+opt-level = 3

@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class FirstRunImportNavigationActionsTests: XCTestCase {
-    func testAnotherImportReturnsToFieldsAfterOverviewAndProOff() throws {
+    func testAnotherImportClearsTheSavedOneAfterOverviewAndProOff() throws {
         try withLibrary { library, config in
             library.firstRunImport.finish(error: "Owned publication warning", publishedConfig: config)
             library.selectedID = nil
@@ -20,8 +20,7 @@ final class FirstRunImportNavigationActionsTests: XCTestCase {
             XCTAssertNil(library.firstRunImport.publishedConfig)
             XCTAssertNil(library.firstRunImportError)
             let body = FirstRunView(library: library).body
-            XCTAssertEqual(values(FirstRunImportFields.self, in: body).count, 1)
-            XCTAssertTrue(values(FirstRunWelcomeView.self, in: body).isEmpty)
+            XCTAssertEqual(values(FirstRunWelcomeView.self, in: body).count, 1)
         }
     }
 

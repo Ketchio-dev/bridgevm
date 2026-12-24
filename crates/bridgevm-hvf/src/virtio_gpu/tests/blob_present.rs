@@ -571,23 +571,27 @@ fn a_flip_between_formats_reads_each_blob_in_its_own() {
             command(&mut dev, &mut mem, &flush_req(52, rect(0, 0, W, H)));
             assert_eq!(published(&path), new, "{first} to {second}");
             assert_eq!(dev.scanout().unwrap().bytes, new);
-            // A shorter blob is composited over what the last one left.
+            // A shorter blob is a smaller display.
             command(&mut dev, &mut mem, &flush_req(52, rect(0, 0, W, H)));
             bind(&mut dev, &mut mem, 51, H - 1, first);
             command(&mut dev, &mut mem, &flush_req(51, rect(0, 0, W, H)));
             let covered = (STRIDE * (H - 1)) as usize;
-            let mixed = [&old[..covered], &new[covered..]].concat();
-            assert_eq!(published(&path), mixed, "{second} to a short {first}");
+            let short = &old[..covered];
+            assert_eq!(
+                &published(&path)[..covered],
+                short,
+                "{second} to a short {first}"
+            );
             // Unbinding, a checkpoint and a reset keep or clear those pixels.
             command(&mut dev, &mut mem, &flush_req(51, rect(0, 0, W, H)));
             flip(&mut dev, &mut mem, 0);
-            assert_eq!(dev.gpu.scanout, mixed);
+            assert_eq!(dev.gpu.scanout, short);
             bind(&mut dev, &mut mem, 52, H, second);
             command(&mut dev, &mut mem, &flush_req(52, rect(0, 0, W, H)));
             let state = dev.snapshot_state();
             assert_eq!(dev.gpu.scanout, new, "checkpointed as shown");
             pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
-            assert_eq!(dev.gpu.scanout, vec![0; SIZE]);
+            assert!(dev.gpu.scanout.iter().all(|&byte| byte == 0));
             dev.restore_state(&state);
             assert_eq!(published(&path), new, "restored as shown");
             std::fs::remove_file(path).unwrap();

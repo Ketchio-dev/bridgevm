@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 E2E = ROOT / "apps/macos/Sources/BridgeVMProductE2E"
 GUEST = ROOT / "scripts/win-assets/bv-product-e2e.ps1"
 READY_WRITE = 'Write-Exact "t17-keyboard-pointer-ready-$Prefix.txt" "bridgevm-t17-keyboard-pointer-ready-v1`n$Nonce`n"'
-INPUTS = ('ui.press("bridgevm.runtime.display.open"', "ui.clickDisplaySurface(",
+INPUTS = ("ui.clickDisplaySurface(",
           'ui.fill("t17kbd\\(prefix)", identifier: "bridgevm.runtime.keyboard.input"',
           'ui.press("bridgevm.runtime.keyboard.send"')
 

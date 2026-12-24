@@ -8,6 +8,8 @@
 //! set it after the user signed in (agent_console time_resync.rs): the lock
 //! screen, Setup and everything before sign-in ran on the wrong time. QEMU gives
 //! Windows guests the same with `-rtc base=localtime`.
+//!
+//! Linux reads the hardware clock as UTC: `BRIDGEVM_RTC_UTC=1` starts it there.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,7 +20,13 @@ pub(super) fn host_epoch_seconds() -> u32 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let host = (utc as i64).saturating_add(utc_offset_seconds(utc)) as u32;
+    let utc_clock = std::env::var("BRIDGEVM_RTC_UTC").is_ok_and(|value| value == "1");
+    let offset = if utc_clock {
+        0
+    } else {
+        utc_offset_seconds(utc)
+    };
+    let host = (utc as i64).saturating_add(offset) as u32;
     guest_epoch_override(std::env::var(GUEST_RTC_EPOCH_ENV).ok().as_deref()).unwrap_or(host)
 }
 

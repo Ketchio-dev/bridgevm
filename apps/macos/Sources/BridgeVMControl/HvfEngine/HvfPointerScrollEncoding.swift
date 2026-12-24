@@ -9,8 +9,8 @@ enum HvfPointerScrollEncoding {
         let parts = command.dropFirst(7).split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, let ticks = Int(parts[0]), String(ticks) == parts[0],
               ticks != 0, (-128...127).contains(ticks),
-              HvfPointerInputEncoding.eventCount("move:" + parts[1]) == 1 else { return nil }
-        return 2
+              let moves = moves(to: parts[1]) else { return nil }
+        return 1 + moves
     }
 
     /// `scrollunits:<v>,<h>@<x>x<y>`, signed Windows wheel units: a move, then a WHEEL when v != 0 and
@@ -24,7 +24,12 @@ enum HvfPointerScrollEncoding {
             Int(field).flatMap { String($0) == field && abs($0) <= maxUnits ? $0 : nil }
         }
         guard fields.count == 2, axes.count == 2, axes != [0, 0],
-              HvfPointerInputEncoding.eventCount("move:" + parts[1]) == 1 else { return nil }
-        return 1 + axes.filter { $0 != 0 }.count
+              let moves = moves(to: parts[1]) else { return nil }
+        return moves + axes.filter { $0 != 0 }.count
+    }
+
+    /// One move to the scroll's position, or none for `here`.
+    private static func moves(to place: Substring) -> Int? {
+        place == "here" ? 0 : HvfPointerInputEncoding.eventCount("move:" + place)
     }
 }

@@ -25,7 +25,7 @@ struct HvfInstallerISOSetting: View {
                     .accessibilityLabel("Choose an installer ISO")
                     .accessibilityIdentifier("bridgevm.runtime.installer-iso.choose")
                 }
-                .disabled(!session.canChange(.saved))
+                .disabled(!session.canChange(.machine))
                 Text("The VM starts from its disk. It starts the ISO only while nothing is installed on the disk.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -39,6 +39,6 @@ extension HvfEngineSession {
     func applyInstallerISO(_ path: String?,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
         if let path, !VMLibrary.isInstallerISO(path) { return "Choose an ISO file with a Linux installer for ARM64 (aarch64)." }
-        return saveLibraryPreference("Installer ISO", publish: publish) { $0.isoPath = path }
+        return saveLibraryPreference("Installer ISO", machine: true, publish: publish) { $0.isoPath = path }
     }
 }

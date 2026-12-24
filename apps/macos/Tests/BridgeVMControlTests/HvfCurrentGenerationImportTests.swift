@@ -78,7 +78,7 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
         XCTAssertEqual(try prefix(fixture.vars), "vars-new")
     }
 
-    func testNoVarsBothEntryPointsCopySelectedGeneration() throws {
+    func testNoVarsImportCopiesSelectedGeneration() throws {
         let fixture = try restoredFixture()
         defer { fixture.remove() }
         var inputs = fixture.inputs("first")
@@ -87,20 +87,15 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
         let beforeVars = try FileManager.default.attributesOfItem(atPath: fixture.vars.path)[.modificationDate] as? Date
         let first = try FirstRunImport.register(inputs, slug: "first",
             libraryRoot: fixture.root.appendingPathComponent("first-library"), snapshotHelper: helper)
-        guard case .created(let ordinary)? = VMLibrary.createWindowsHVF(name: "ordinary", targetDiskPath: fixture.disk.path,
-            varsPath: "", libraryRoot: fixture.root.appendingPathComponent("ordinary-library"),
-            persist: false, snapshotHelper: helper) else { return XCTFail("expected created") }
-        for config in [first, ordinary] {
-            let layout = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: config.bundlePath))
-            XCTAssertEqual(try prefix(layout.diskURL), "disk-old")
-            XCTAssertEqual(try prefix(layout.varsURL), "vars-old")
-        }
+        let layout = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: first.bundlePath))
+        XCTAssertEqual(try prefix(layout.diskURL), "disk-old")
+        XCTAssertEqual(try prefix(layout.varsURL), "vars-old")
         try assertOriginals(fixture)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: fixture.disk.path)[.modificationDate] as? Date, beforeDisk)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: fixture.vars.path)[.modificationDate] as? Date, beforeVars)
     }
 
-    func testNoVarsBothEntryPointsRefuseHeldNativeOwnership() throws {
+    func testNoVarsImportRefusesHeldNativeOwnership() throws {
         let fixture = try restoredFixture()
         defer { fixture.remove() }
         let owner = try HvfMediaLeaseSession(executable: helper, disk: fixture.disk.path, vars: fixture.vars.path)
@@ -116,13 +111,7 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
             libraryRoot: fixture.root.appendingPathComponent("comparison-library"), snapshotHelper: helper)) {
                 XCTAssertEqual($0.localizedDescription, withoutVarsMessage)
             }
-        let library = fixture.root.appendingPathComponent("ordinary-library")
-        guard case .refused(_)? = VMLibrary.createWindowsHVF(name: "ordinary", targetDiskPath: fixture.disk.path,
-            varsPath: "", libraryRoot: library, persist: false, snapshotHelper: helper) else {
-            return XCTFail("the Create sheet says why")
-        }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("first-library/first").path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.path), [])
         try assertOriginals(fixture)
         try owner.finish()
     }
@@ -155,18 +144,10 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: firstLayout.diskURL).count, 512)
         XCTAssertEqual(try prefix(firstLayout.diskURL), "disk-old")
         XCTAssertEqual(try prefix(firstLayout.varsURL), "vars-old")
-
-        guard case .created(let vm)? = VMLibrary.createWindowsHVF(name: "ordinary",
-            targetDiskPath: fixture.disk.path, varsPath: fixture.vars.path,
-            libraryRoot: fixture.root.appendingPathComponent("ordinary-library"), snapshotHelper: helper)
-        else { return XCTFail("expected the selected fixed VHD to import") }
-        let created = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: vm.bundlePath))
-        XCTAssertEqual(try prefix(created.diskURL), "disk-old")
-        XCTAssertEqual(try prefix(created.varsURL), "vars-old")
         try assertOriginals(fixture)
     }
 
-    func testBothImportEntryPointsCopySelectedGeneration() throws {
+    func testImportCopiesSelectedGeneration() throws {
         let fixture = try restoredFixture()
         defer { fixture.remove() }
         XCTAssertNil(FirstRunImport.validate(fixture.inputs("first")))
@@ -175,30 +156,18 @@ final class HvfCurrentGenerationImportTests: XCTestCase {
         let firstLayout = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: first.bundlePath))
         XCTAssertEqual(try prefix(firstLayout.diskURL), "disk-old")
         XCTAssertEqual(try prefix(firstLayout.varsURL), "vars-old")
-        guard case .created(let ordinary)? = VMLibrary.createWindowsHVF(name: "ordinary", targetDiskPath: fixture.disk.path,
-            varsPath: fixture.vars.path, libraryRoot: fixture.root.appendingPathComponent("ordinary-library"),
-            persist: false, snapshotHelper: helper) else { return XCTFail("expected created") }
-        let ordinaryLayout = FirstRunImport.BundleLayout(bundleURL: URL(fileURLWithPath: ordinary.bundlePath))
-        XCTAssertEqual(try prefix(ordinaryLayout.diskURL), "disk-old")
-        XCTAssertEqual(try prefix(ordinaryLayout.varsURL), "vars-old")
         try assertOriginals(fixture)
     }
 
-    func testBothImportEntryPointsRefuseHeldNativeOwnership() throws {
+    func testImportRefusesHeldNativeOwnership() throws {
         let fixture = try restoredFixture()
         defer { fixture.remove() }
         let owner = try HvfMediaLeaseSession(executable: helper, disk: fixture.disk.path, vars: fixture.vars.path)
         defer { owner.abort() }
         XCTAssertThrowsError(try FirstRunImport.register(fixture.inputs("first"), slug: "first",
             libraryRoot: fixture.root.appendingPathComponent("first-library"), snapshotHelper: helper))
-        let ordinaryLibrary = fixture.root.appendingPathComponent("ordinary-library")
-        guard case .refused(_)? = VMLibrary.createWindowsHVF(name: "ordinary", targetDiskPath: fixture.disk.path,
-            varsPath: fixture.vars.path, libraryRoot: ordinaryLibrary, persist: false, snapshotHelper: helper) else {
-            return XCTFail("the Create sheet says why")
-        }
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: fixture.root.appendingPathComponent("first-library/first").path))
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: ordinaryLibrary.path), [])
         try assertOriginals(fixture)
         try owner.finish()
     }

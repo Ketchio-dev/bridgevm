@@ -1,11 +1,20 @@
 # Reads the mouse the two ways a mouse-look game does and reports what it saw. No install; Windows PowerShell 5.1.
 #   raw:      Raw Input (WM_INPUT) relative counts; absolute raw events are counted apart, a game may ignore or misread them.
 #   recenter: the pointer's distance from the window's middle at each WM_MOUSEMOVE, then SetCursorPos back to the middle.
-# F5 starts again from zero, Esc or the time limit ends. The result is one JSON line, also written to -OutFile.
-param([int]$Seconds = 120, [string]$OutFile = (Join-Path $env:SystemDrive 'BridgeVM\mouse-look.json'))
+#   keys:     Raw Input key downs, repeats and ups, those without a scan code, and the most keys and buttons held at once.
+#             pressed_now lists what Windows itself still holds down (virtual-key codes in hex; 1, 2 and 4 are mouse buttons).
+# F5 starts again from zero, Esc or the time limit ends. The result is one JSON line, also written to
+# -OutFile (the Desktop by default), whose path is printed.
+param([int]$Seconds = 120, [string]$OutFile = '')
+if (-not $OutFile) {
+    $folder = [Environment]::GetFolderPath('Desktop')
+    if (-not $folder) { $folder = [IO.Path]::GetTempPath() }
+    $OutFile = Join-Path $folder 'mouse-look.json'
+}
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -22,6 +31,12 @@ public class BvMouseLook : Form {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint action, uint size, int[] value, uint update);
 
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+
+    readonly List<int> held = new List<int>();
+    int keyDowns, keyRepeats, keyUps, keysWithoutScan, mostHeld;
+    long movesWhileHeld;
+    string pressed = "";
     long rawEvents, rawX, rawY, absoluteEvents, injectedEvents, lookMoves, lookX, lookY, wheel, tilt;
     int downs, ups, focusLosses, largest;
     readonly int seconds, speed, acceleration;
@@ -56,6 +71,7 @@ public class BvMouseLook : Form {
         timer.Interval = 100;
         timer.Tick += delegate {
             foreground = GetForegroundWindow() == Handle;
+            pressed = Pressed();
             Invalidate();
             if ((DateTime.UtcNow - started).TotalSeconds >= seconds) Close();
         };
@@ -65,9 +81,10 @@ public class BvMouseLook : Form {
 
     protected override void OnShown(EventArgs e) {
         base.OnShown(e);
-        Device[] mouse = new Device[1];
-        mouse[0].Page = 1; mouse[0].Usage = 2; mouse[0].Window = Handle;
-        if (!RegisterRawInputDevices(mouse, 1, (uint)Marshal.SizeOf(typeof(Device))))
+        Device[] devices = new Device[2]; // mouse and keyboard
+        devices[0].Page = 1; devices[0].Usage = 2; devices[0].Window = Handle;
+        devices[1].Page = 1; devices[1].Usage = 6; devices[1].Window = Handle;
+        if (!RegisterRawInputDevices(devices, 2, (uint)Marshal.SizeOf(typeof(Device))))
             throw new InvalidOperationException("RegisterRawInputDevices " + Marshal.GetLastWin32Error());
         SetForegroundWindow(Handle);
         Point middle = Middle();
@@ -90,6 +107,9 @@ public class BvMouseLook : Form {
         if (e.KeyCode != Keys.F5) return;
         rawEvents = rawX = rawY = absoluteEvents = injectedEvents = lookMoves = lookX = lookY = wheel = tilt = 0;
         downs = ups = focusLosses = largest = 0;
+        keyDowns = keyRepeats = keyUps = keysWithoutScan = mostHeld = 0;
+        movesWhileHeld = 0;
+        held.Clear();
         Point middle = Middle();
         SetCursorPos(middle.X, middle.Y);
     }
@@ -115,18 +135,43 @@ public class BvMouseLook : Form {
         byte[] data = new byte[64];
         uint size = (uint)data.Length;
         uint read = GetRawInputData(input, 0x10000003, data, ref size, 24);
-        if (read == 0xFFFFFFFF || read < 48 || BitConverter.ToInt32(data, 0) != 0) return;
+        if (read == 0xFFFFFFFF) return;
+        if (read >= 40 && BitConverter.ToInt32(data, 0) == 1) { Key(data); return; }
+        if (read < 48 || BitConverter.ToInt32(data, 0) != 0) return;
         rawEvents++;
         if (BitConverter.ToInt64(data, 8) == 0) injectedEvents++; // SendInput has no device
         ushort buttons = BitConverter.ToUInt16(data, 28);
         short turn = BitConverter.ToInt16(data, 30);
         for (int bit = 0; bit < 10; bit++)
-            if ((buttons & (1 << bit)) != 0) { if (bit % 2 == 0) downs++; else ups++; }
+            if ((buttons & (1 << bit)) != 0) { if (bit % 2 == 0) downs++; else ups++; Hold(-1 - bit / 2, bit % 2 == 0); }
         if ((buttons & 0x0400) != 0) wheel += turn;
         if ((buttons & 0x0800) != 0) tilt += turn;
         if ((BitConverter.ToUInt16(data, 24) & 1) != 0) { absoluteEvents++; return; }
+        if (held.Count > 0 && (BitConverter.ToInt32(data, 36) != 0 || BitConverter.ToInt32(data, 40) != 0)) movesWhileHeld++;
         rawX += BitConverter.ToInt32(data, 36);
         rawY += BitConverter.ToInt32(data, 40);
+    }
+
+    // RAWKEYBOARD: MakeCode at 24, Flags at 26 (1 is up), VKey at 30.
+    void Key(byte[] data) {
+        int key = BitConverter.ToUInt16(data, 30);
+        if (key == 0x1B || key == 0x74) return; // Esc and F5 are this program's own
+        if (BitConverter.ToUInt16(data, 24) == 0) keysWithoutScan++;
+        bool up = (BitConverter.ToUInt16(data, 26) & 1) != 0;
+        if (up) keyUps++; else if (held.Contains(key)) keyRepeats++; else keyDowns++;
+        Hold(key, !up);
+    }
+
+    void Hold(int what, bool down) {
+        if (!down) held.Remove(what); else if (!held.Contains(what)) held.Add(what);
+        mostHeld = Math.Max(mostHeld, held.Count);
+    }
+
+    static string Pressed() {
+        List<string> keys = new List<string>();
+        for (int key = 1; key < 255; key++)
+            if (key != 0x1B && key != 0x74 && (GetAsyncKeyState(key) & 0x8000) != 0) keys.Add(key.ToString("X2"));
+        return String.Join(" ", keys.ToArray());
     }
 
     string Report() {
@@ -134,6 +179,9 @@ public class BvMouseLook : Form {
             ",\"raw_absolute_events\":" + absoluteEvents + ",\"raw_injected_events\":" + injectedEvents +
             ",\"recenter_dx\":" + lookX + ",\"recenter_dy\":" + lookY + ",\"recenter_moves\":" + lookMoves +
             ",\"recenter_largest_step\":" + largest + ",\"button_downs\":" + downs + ",\"button_ups\":" + ups +
+            ",\"key_downs\":" + keyDowns + ",\"key_repeats\":" + keyRepeats + ",\"key_ups\":" + keyUps +
+            ",\"keys_without_scan\":" + keysWithoutScan + ",\"most_held\":" + mostHeld +
+            ",\"moves_while_held\":" + movesWhileHeld + ",\"held_now\":" + held.Count + ",\"pressed_now\":\"" + pressed + "\"" +
             ",\"wheel\":" + wheel + ",\"tilt\":" + tilt + ",\"focus_losses\":" + focusLosses +
             ",\"foreground\":" + (foreground ? "true" : "false") +
             ",\"pointer_speed\":" + speed + ",\"pointer_acceleration\":" + acceleration + "}";
@@ -141,6 +189,6 @@ public class BvMouseLook : Form {
 }
 '@
 $result = [BvMouseLook]::Run($Seconds)
-[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($OutFile)) | Out-Null
-[IO.File]::WriteAllText($OutFile, $result + "`r`n")
 Write-Output $result
+[IO.File]::WriteAllText($OutFile, $result + "`r`n")
+Write-Output "Written to $OutFile"

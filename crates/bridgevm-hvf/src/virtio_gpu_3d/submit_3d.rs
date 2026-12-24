@@ -7,11 +7,9 @@ impl VirtioGpu3d {
         let Some(backend) = self.backend.as_mut() else {
             return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         };
-        let result = backend.submit_3d(hdr.ctx_id, cmdbuf);
-        self.last_submit_diagnostic = result.diagnostic;
-        if !result.accepted {
-            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
-        }
+        backend
+            .submit_3d(hdr.ctx_id, cmdbuf)
+            .map_err(|_| VIRTIO_GPU_RESP_ERR_UNSPEC)?;
         if let Some(wake) = &self.venus_work_wake {
             if !cmdbuf.is_empty()
                 && self
@@ -22,12 +20,10 @@ impl VirtioGpu3d {
                 wake.submitted();
             }
         }
-        self.submits = self.submits.saturating_add(1);
         Ok(())
     }
 
     pub(crate) fn submit_3d(&mut self, request: &[u8], hdr: CtrlHdr3d) -> Result<(), u32> {
-        self.last_submit_diagnostic = None;
         if self.backend.is_none() {
             return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         }
@@ -55,7 +51,6 @@ impl VirtioGpu3d {
         if let Some(copy) = self.plan_local_copy(cmdbuf) {
             self.queued_copy = Some(copy?);
             self.local_copy_submits = self.local_copy_submits.saturating_add(1);
-            self.submits = self.submits.saturating_add(1);
             return Ok(());
         }
         if !self.live_contexts.contains_key(&hdr.ctx_id) {

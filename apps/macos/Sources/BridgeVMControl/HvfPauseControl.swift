@@ -20,7 +20,7 @@ struct HvfPauseControl<Content: View>: View {
                 resultMessage = session.togglePause().message
             }
             if let text = session.pauseNotice ?? resultMessage {
-                Text(text).font(.caption).foregroundStyle(.secondary)
+                HvfGuestText(text).font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(identifier + ".pause-status")
             }
@@ -106,7 +106,7 @@ struct HvfPausedDisplayOverlay: View {
                     .accessibilityIdentifier("bridgevm.display.resume")
                     Text(label).font(.headline).foregroundStyle(.white)
                     if let notice = session.pauseNotice {
-                        Text(notice).font(.callout).foregroundStyle(.white.opacity(0.85))
+                        HvfGuestText(notice).font(.callout).foregroundStyle(.white.opacity(0.85))
                     }
                 }
             }
@@ -122,7 +122,7 @@ struct HvfPausedDisplayOverlay: View {
     }
 
     private func announce(_ notice: String?) {
-        if let notice { HvfNoticeAnnouncement.post(notice) }
+        if let notice { HvfNoticeAnnouncement.post(session.guestText(notice)) }
     }
 
     private var label: String {

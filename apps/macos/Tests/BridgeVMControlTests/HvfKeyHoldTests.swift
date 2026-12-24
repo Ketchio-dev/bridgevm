@@ -241,7 +241,7 @@ final class HvfKeyHoldTests: XCTestCase {
         XCTAssertEqual(HvfGuestInputEncoding(.key("down:left"))?.insertedEventCount, 1)
         XCTAssertEqual(HvfGuestInputEncoding(.key("up:ctrl+shift+left"))?.insertedEventCount, 3)
         XCTAssertEqual(HvfGuestInputEncoding(.key("ctrl+left"))?.insertedEventCount, 4)
-        for invalid in ["down:", "down:a", "down:ctrl+alt+delete", "up:down:left", "hold:left"] {
+        for invalid in ["down:", "a", "down:shift+a", "down:ctrl+alt+delete", "up:down:left", "hold:left"] {
             XCTAssertNil(HvfGuestInputEncoding(.key(invalid)), invalid)
         }
         let id = UUID()
@@ -253,6 +253,7 @@ final class HvfKeyHoldTests: XCTestCase {
             XCTAssertEqual(receipt.supports(.key("down:ctrl+s")), hold)
             XCTAssertEqual(receipt.supports(.key("up:left")), hold)
             XCTAssertTrue(receipt.supports(.key("ctrl+s")))
+            XCTAssertFalse(receipt.supports(.key("down:a")), "needs PHYSICAL")
         }
 
         var held = HvfPointerHeldState()

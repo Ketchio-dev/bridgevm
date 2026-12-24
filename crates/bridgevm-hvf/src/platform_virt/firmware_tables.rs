@@ -2,12 +2,6 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::fwcfg::KEY_CMDLINE_DATA;
-use crate::fwcfg::KEY_CMDLINE_SIZE;
-use crate::fwcfg::KEY_INITRD_DATA;
-use crate::fwcfg::KEY_INITRD_SIZE;
-use crate::fwcfg::KEY_KERNEL_DATA;
-use crate::fwcfg::KEY_KERNEL_SIZE;
 use crate::ramfb::RamfbConfig;
 use crate::ramfb::RAMFB_FW_CFG_FILE;
 
@@ -40,37 +34,6 @@ impl VirtPlatform {
             return None;
         }
         self.ramfb.config()
-    }
-
-    /// Register direct-Linux-boot payloads in the fixed fw_cfg slots that the
-    /// bundled firmware reads before BDS falls through to
-    /// normal boot options. `cmdline` must include the terminating NUL byte.
-    pub fn set_linux_boot_blobs(
-        &mut self,
-        kernel: Vec<u8>,
-        initrd: Option<Vec<u8>>,
-        cmdline: Vec<u8>,
-    ) {
-        assert!(
-            cmdline.last().copied() == Some(0),
-            "Linux fw_cfg cmdline blob must be NUL-terminated"
-        );
-        let initrd = initrd.unwrap_or_default();
-        // SAFE-EXPECT: fw_cfg direct-boot size registers are u32 by protocol.
-        let kernel_len = u32::try_from(kernel.len()).expect("kernel blob >4 GiB");
-        // SAFE-EXPECT: fw_cfg direct-boot size registers are u32 by protocol.
-        let initrd_len = u32::try_from(initrd.len()).expect("initrd blob >4 GiB");
-        // SAFE-EXPECT: fw_cfg direct-boot size registers are u32 by protocol.
-        let cmdline_len = u32::try_from(cmdline.len()).expect("cmdline blob >4 GiB");
-        self.fw_cfg
-            .add_item(KEY_KERNEL_SIZE, kernel_len.to_le_bytes().to_vec());
-        self.fw_cfg.add_item(KEY_KERNEL_DATA, kernel);
-        self.fw_cfg
-            .add_item(KEY_INITRD_SIZE, initrd_len.to_le_bytes().to_vec());
-        self.fw_cfg.add_item(KEY_INITRD_DATA, initrd);
-        self.fw_cfg
-            .add_item(KEY_CMDLINE_SIZE, cmdline_len.to_le_bytes().to_vec());
-        self.fw_cfg.add_item(KEY_CMDLINE_DATA, cmdline);
     }
 
     /// The generated device tree blob (DTB magic `0xd00dfeed`).

@@ -4,15 +4,11 @@ use bridgevm_hvf::{
 
 pub(super) fn print_device_shape(
     devices: VirtPlatformDeviceConfig,
-    pci_installer_iso_attached: bool,
-    legacy_mmio_installer_iso_attached: bool,
     nvme_namespace_bytes: u64,
 ) {
     println!("BridgeVM device shape:");
     for line in device_shape_lines(
         devices,
-        pci_installer_iso_attached,
-        legacy_mmio_installer_iso_attached,
         nvme_namespace_bytes,
     ) {
         println!("  {line}");
@@ -38,8 +34,6 @@ fn pci_id((bus, dev, func): (u8, u8, u8), kind: &str, ids: (u16, u16), class: u3
 /// evidence verifier the `tpm2-tis:` one: keep their text.
 fn device_shape_lines(
     devices: VirtPlatformDeviceConfig,
-    pci_installer_iso_attached: bool,
-    legacy_mmio_installer_iso_attached: bool,
     nvme_namespace_bytes: u64,
 ) -> Vec<String> {
     vec![
@@ -69,12 +63,12 @@ fn device_shape_lines(
         or_disabled(devices.virtio_boot_media_present, "boot-media installer ISO", || {
             let ids = (pcie::VIRTIO_BLK_VENDOR_ID, pcie::VIRTIO_BLK_DEVICE_ID);
             let id = pci_id(pcie::VIRTIO_BLK_BDF, "virtio-blk-pci ", ids, pcie::VIRTIO_BLK_CLASS_CODE);
-            format!("boot-media installer ISO: {id} attached={pci_installer_iso_attached}")
+            format!("boot-media installer ISO: {id}")
         }),
         or_disabled(devices.legacy_virtio_mmio_present, "boot-media installer ISO fallback", || {
             let base = machine::virtio_mmio_slot(INSTALLER_ISO_SLOT).base;
             format!(
-                "boot-media installer ISO fallback: virtio-mmio slot {INSTALLER_ISO_SLOT} base={base:#x} attached={legacy_mmio_installer_iso_attached}"
+                "boot-media installer ISO fallback: virtio-mmio slot {INSTALLER_ISO_SLOT} base={base:#x}"
             )
         }),
         or_disabled(devices.virtio_net_present, "virtio-net-pci", || {
@@ -111,7 +105,7 @@ mod tests {
 
     #[test]
     fn the_rows_that_have_readers_keep_their_text() {
-        let lines = |devices| device_shape_lines(devices, true, false, 1 << 24);
+        let lines = |devices| device_shape_lines(devices, 1 << 24);
         let off = lines(VirtPlatformDeviceConfig::default());
         for row in ["virtio-gpu-pci: disabled", "tpm2-tis: disabled"] {
             assert!(off.iter().any(|line| line == row), "{off:?}");

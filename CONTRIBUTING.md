@@ -35,7 +35,7 @@ git clone https://github.com/Ketchio-dev/bridgevm.git
 cd bridgevm
 cargo +1.97.0 build --workspace --locked
 swift build --package-path apps/macos
-scripts/check-project.sh --fast
+scripts/check-project.sh --repo
 ```
 
 Windows HVF import does not need QEMU: it converts QCOW2 and VHDX disks to RAW
@@ -110,7 +110,7 @@ physical-Mac live queue; it never runs on a public pull-request runner. See the
 Fast deterministic feedback:
 
 ```sh
-scripts/check-project.sh --fast
+scripts/check-project.sh --repo
 ```
 
 Focused Rust checks:

@@ -92,7 +92,7 @@ struct HvfWindowsInstallStatusCard: View {
     }
 
     private func newVM(installer: URL?) -> some View {
-        Button("New VM…") { presentation?.wrappedValue.sheet = .create(installer: installer) }
+        Button("New VM…") { presentation?.wrappedValue.newVM(file: installer) }
             .buttonStyle(.borderedProminent).controlSize(.large)
             .accessibilityIdentifier("bridgevm.windows.install.new-vm")
     }

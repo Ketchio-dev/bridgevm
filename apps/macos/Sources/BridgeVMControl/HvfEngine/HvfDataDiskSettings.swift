@@ -57,7 +57,7 @@ struct HvfDataDiskSettings: View {
                 Button("Move to Trash", role: .destructive) { message = session.removeDataDisk(name) }
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
-                Text("Windows no longer has this drive, and its file, with everything on it, moves to the Trash.")
+                Text("Windows loses this drive. The disk file, with everything on it, moves to the Trash.")
             }
             .settingAlert("Data disks", $message)
         }

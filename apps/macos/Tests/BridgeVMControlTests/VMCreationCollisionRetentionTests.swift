@@ -49,13 +49,18 @@ final class VMCreationCollisionRetentionTests: XCTestCase {
                 prepared = config
                 return self.collideThenMoveWinner(config, root: root, archive: archive)
             }
-            let outcome = importing
-                ? VMLibrary.createWindowsHVF(name: "Collision", targetDiskPath: source.disk.path,
-                    varsPath: source.vars.path, storageDir: fixture.storage, libraryRoot: fixture.library,
-                    snapshotHelper: HvfMediaImportTestSupport.helper, publish: publish)
-                : fixture.createExternal(publish: publish)
             // Preservation never advertises a created VM; it says the files were kept.
-            guard case .refused(let message)? = outcome else { return XCTFail("expected a refusal") }
+            let message: String
+            if importing {
+                var inputs = source.inputs("Collision")
+                inputs.storageDir = fixture.storage
+                guard case .failed(let text) = FirstRunImportWorker.run(inputs, libraryRoot: fixture.library,
+                    snapshotHelper: HvfMediaImportTestSupport.helper, publish: publish) else { return XCTFail("expected a refusal") }
+                message = text
+            } else {
+                guard case .refused(let text)? = fixture.createExternal(publish: publish) else { return XCTFail("expected a refusal") }
+                message = text
+            }
             XCTAssertTrue(message.contains("BridgeVM kept the files it prepared"), message)
             let config = try XCTUnwrap(prepared)
             XCTAssertFalse(NativeLibraryReader.entryMayExist(fixture.library.appendingPathComponent(config.slug + "/vm.json")))

@@ -653,6 +653,13 @@ class ControlTests(Run):
             self.assertIn(message, result["error"])
             self.assertNotIn("controls", result)
 
+    def test_a_posted_click_is_requested_but_not_confirmed(self):
+        for ending, confirmed in (("DONE", True), ("POSTED", False)):
+            self.answer = lambda command: (0, "SENT click\n" + ending)
+            result = self.result("press-control", "7:9", "button", "OK")
+            self.assertEqual((result["requested"], result["confirmed"]), (True, confirmed))
+            self.assertEqual("check the result" in result["output"], not confirmed)
+
     def test_a_press_is_repeated_never_and_uncertain_once_it_may_have_been_sent(self):
         for reply, requested, message in [((0, "SENT invoke\nDONE"), True, None), ((0, "SENT invoke"), None, "may have opened a dialog"),
                                           ((0, "ERR ambiguous"), False, "automationId"), ((0, "ERR timeout"), False, "isn't responding"),

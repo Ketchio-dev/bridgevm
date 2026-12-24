@@ -40,19 +40,30 @@ extension HvfOrderedInputQueue {
         /// What takes this unsent event's place when `newer` is queued right behind it, or nil when both go: a newer
         /// move, or one `scrollunits:` scroll with the same held modifiers at the newer position, each axis summed
         /// within the agent's bound (a trackpad sends scrolls faster than the agent's round trip). A sum of zero
-        /// stays two scrolls, since the agent refuses `0,0`. Typed text joins the typed text before it, so typing
+        /// stays two scrolls, since the agent refuses `0,0`. Captured mouse movement (`moveby:`) is summed the same way. Typed text joins the typed text before it, so typing
         /// while Windows has not yet taken the last text fills no slot per key (64 keys refused the rest); a
         /// draft's text keeps its own delivery. Nothing else merges.
         func absorbing(_ newer: Self) -> Self? {
             if isPointerMove, newer.isPointerMove { return newer }
             if case let .text(old, nil) = self, case let .text(new, nil) = newer { return .text(old + new) }
+            if let old = movedBy, let new = newer.movedBy {
+                let x = old.x + new.x, y = old.y + new.y, sum = "moveby:\(x),\(y)"
+                return HvfPointerInputEncoding.eventCount(sum) == nil ? nil : .pointer(sum)
+            }
             guard let old = scrollUnits, let new = newer.scrollUnits,
-                  old.at.drop(while: { $0 != ":" }) == new.at.drop(while: { $0 != ":" }) else { return nil }
+                  old.at.drop(while: { $0 != ":" }) == new.at.drop(while: { $0 != ":" }),
+                  old.at.hasPrefix("2/") == new.at.hasPrefix("2/") else { return nil }
             let bound = HvfPointerScrollEncoding.maxUnits
             let vertical = max(-bound, min(bound, old.vertical + new.vertical))
             let horizontal = max(-bound, min(bound, old.horizontal + new.horizontal))
             guard vertical != 0 || horizontal != 0 else { return nil }
             return .pointer("scrollunits:\(vertical),\(horizontal)@\(new.at)")
+        }
+
+        private var movedBy: (x: Int, y: Int)? {
+            guard case let .pointer(value) = self, value.hasPrefix("moveby:") else { return nil }
+            let axes = value.dropFirst(7).split(separator: ",").compactMap { Int($0) }
+            return axes.count == 2 ? (axes[0], axes[1]) : nil
         }
 
         /// `scrollunits:<v>,<h>@<x>x<y>[:<held modifiers>]` (HvfPointerScrollEncoding): its axes and what follows `@`.

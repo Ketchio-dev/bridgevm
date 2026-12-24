@@ -1,12 +1,11 @@
 import Foundation
 
-/// The first-run import form is not a sheet, so its name field has no focus when the form
-/// opens, and SwiftUI binds a value set through accessibility only while the field has focus.
+/// The New VM form's import choice. SwiftUI binds a value set through accessibility only while the field has focus.
 /// A name set without focus imports under the default "Windows 11" (vTPM key account
 /// `windows-11`). Choosing the inputs updates the view, which
 /// then shows the bound name; a name that did not persist stops the run before the commit.
 enum A9ImportFormEntry {
-    static let name = "bridgevm.first-run.name"
+    static let name = "bridgevm.create.name"
     /// The UEFI and TPM choosers live in the form's collapsed "Keep BitLocker and boot settings"
     /// group, which SwiftUI omits from the accessibility tree until it is opened.
     static let originalVMFiles = "bridgevm.first-run.original-vm-files"
@@ -26,6 +25,6 @@ enum A9ImportFormEntry {
         guard try ui.text(name, timeout: 10) == request.vmName else {
             throw T17Blocker(code: "input-selection-failed", detail: "import name field does not show the requested name after input selection")
         }
-        try ui.press("bridgevm.first-run.import.commit", timeout: 15)
+        try ui.press("bridgevm.create.commit", timeout: 15)
     }
 }
