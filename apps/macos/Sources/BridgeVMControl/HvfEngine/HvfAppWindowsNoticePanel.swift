@@ -3,31 +3,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// The notices over the VM display (HvfLiveDisplaySurface), and in App Windows' notice panel while App Windows hides
-/// the VM window.
-struct HvfDisplayNoticeStrips: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HvfRunFailureStrip(session: session)
-            HvfBootFailureNoticeView(notice: session.bootFailureNotice)
-            HvfStopWaitStrip(session: session)
-            HvfAgentSilenceStrip(notice: session.agentSilenceNotice)
-            HvfInputStoppedStrip(session: session)
-            HvfGuestToolsStrip(session: session)
-            HvfDisplayDriverNoticeView(session: session)
-            HvfGraphics3DNoticeView(session: session)
-            HvfDiskSyncNoticeView(notice: session.diskSyncNotice)
-            HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
-            HvfDiskExtendNoticeView(session: session)
-            HvfDataDiskNoticeView(session: session)
-            HvfDiscNoticeView(session: session)
-            HvfDragOutNoticeView(session: session)
-        }
-    }
-}
-
 /// App Windows hides the VM window and its notices ("Guest Tools stopped responding", low disk space): while one shows,
 /// the same strips show in this panel at the bottom centre of the screen's visible frame, above the Dock, or above
 /// Windows' taskbar when the user shows it. The panel takes the strips' size, not the screen's: a hosting view takes

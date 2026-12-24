@@ -115,19 +115,6 @@ extension HvfEngineSession {
     }
 }
 
-struct HvfGraphics3DNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let notice = session.graphics3DNotice, let run = session.ownedController?.identity.token {
-            HvfNoticeStrip(identifier: "bridgevm.display.graphics-3d", title: "3D graphics notice", announcement: notice,
-                           dismiss: { session.graphics3DNoticeDismissedRun = run }) {
-                Text(notice)
-            }
-        }
-    }
-}
-
 /// Remove 3D Driver: one agent command (Windows PowerShell 5.1, ASCII) that deletes every driver
 /// package whose INF adds the viogpu3d service (`pnputil /delete-driver oemNN.inf /uninstall /force`;
 /// INFs are matched by content, which no Windows language changes), stops and deletes the vgpusrv

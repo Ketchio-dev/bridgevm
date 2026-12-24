@@ -51,21 +51,7 @@ struct LibraryDashboardRuntimeControls: View {
             if let unsaved = session.hostSettingsSaveMessage {
                 Label(unsaved, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
             }
-            HvfBootFailureNoticeView(notice: session.bootFailureNotice)
-            HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
-            HvfSharedMemoryNoticeView(session: session)
-            HvfKeepAwakeNoticeView(power: session.sleepPrevention, runtime: session.sleepPreventionID)
-            HvfAgentSilenceNoticeView(notice: session.agentSilenceNotice)
-            HvfGuestToolsAction(session: session)
-            HvfShareRootNoticeView(notice: session.shareRootNotice)
-            HvfDiskSyncNoticeView(notice: session.diskSyncNotice)
-            HvfPortForwardNoticeView(notice: session.portForwardNotice)
-            HvfAudioNoticeView(notice: session.audioNotice)
-            HvfMicrophoneNoticeView(session: session)
-            HvfAgentUpdateNoticeView(notice: session.agentUpdateNotice)
-            HvfClipboardImageNoticeView(notice: session.clipboardImageNotice)
-            HvfGuestLinkNoticeView(notice: session.guestLinkNotice)
-            HvfGuestPrintNoticeView(notice: session.printNotice)
+            HvfDashboardNotices(session: session)
         }
         .environment(\.hvfLinuxGuest, session.isLinuxGuest)
         .onChange(of: session.runtimeStartupWorkerPending) { wasPending, isPending in

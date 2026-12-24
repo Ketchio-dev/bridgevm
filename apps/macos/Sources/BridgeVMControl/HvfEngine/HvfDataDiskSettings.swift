@@ -68,17 +68,3 @@ struct HvfDataDiskSettings: View {
         return "Windows shows each data disk as another drive, and Guest Tools formats a new one the next time Windows starts. Disks use Mac storage only as Windows writes to them. Snapshots don’t include data disks."
     }
 }
-
-/// A new disk's drive letter, or a disk Windows started without, over the VM display.
-struct HvfDataDiskNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let text = session.dataDiskNotice {
-            HvfNoticeStrip(identifier: "bridgevm.storage.data-disk", title: "data disk notice",
-                           announcement: text, dismiss: { session.dataDiskNotice = nil }) {
-                Text(text)
-            }
-        }
-    }
-}

@@ -115,17 +115,3 @@ struct HvfDiscMenuItem: View {
         }
     }
 }
-
-/// The disc's drive letter, or why there is no disc, over the VM display.
-struct HvfDiscNoticeView: View {
-    @ObservedObject var session: HvfEngineSession
-
-    var body: some View {
-        if let text = session.discNotice {
-            HvfNoticeStrip(identifier: "bridgevm.storage.disc", title: "disc notice",
-                           announcement: text, dismiss: { session.discNotice = nil }) {
-                Text(text)
-            }
-        }
-    }
-}
