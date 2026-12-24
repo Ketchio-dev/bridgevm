@@ -161,6 +161,50 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertIn(b"--allow-in", result.stderr)
             self.assertFalse(list(self.root.glob("linux.*")))
 
+    def test_frame_size_is_socket_only_and_reads_only_a_published_header(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            from vmctl_frame import dimensions
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control)
+            child = Mock()
+            child.poll.return_value = None
+            request = {"command": "frame-size"}
+            header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
+            display.write_bytes(header + bytes(8))
+            self.assertEqual(console.reply(child, b'{"command":"frame-size"}')["error"], "invalid-request")
+            self.assertEqual(console.exchange(child, dict(request, crop=[0, 0, 1, 1]))["error"], "invalid-request")
+            read = console.display.read
+
+            def header_only(size=-1):
+                self.assertGreaterEqual(size, 0)
+                self.assertLessEqual(console.display.tell() + size, 64)
+                return read(size)
+
+            with patch.object(console.display, "read", side_effect=header_only) as reads:
+                self.assertEqual(console.exchange(child, request), dict(ok=True, metadata=dict(
+                    scope="last-published-2d-frame", width=2, height=1)))
+                self.assertTrue(reads.called)
+            for data in (header + bytes(7), header[:24] + bytes(48)):
+                display.write_bytes(data)  # Truncated backing or sequence zero.
+                self.assertEqual(console.exchange(child, request), dict(ok=False, error="frame-unavailable"))
+            display.write_bytes(header + bytes(8))
+            child.poll.side_effect = [None, 23]
+            self.assertEqual(console.exchange(child, request), dict(ok=False, error="exited"))
+            child.poll.side_effect = None
+
+            def rotate(*args, **kwargs):
+                size = dimensions(*args, **kwargs)
+                display.rename(self.root / "old")
+                display.write_bytes(header + bytes(8))
+                return size
+
+            with patch("desktop_socket.dimensions", side_effect=rotate):
+                self.assertEqual(console.exchange(child, request), dict(ok=False, error="frame-unavailable"))
+            with patch("desktop_socket.dimensions", side_effect=AssertionError("read after rotation")):
+                self.assertEqual(console.exchange(child, request), dict(ok=False, error="frame-unavailable"))
+            self.assertEqual(control.read_bytes(), b"")
+
     def test_resize_is_socket_only_and_shares_the_click_target(self):
         result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-resize"],
                                 cwd=self.root, capture_output=True, timeout=5)

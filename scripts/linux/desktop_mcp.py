@@ -28,6 +28,7 @@ MAX_PIXELS = 4096 * 2160
 SESSION = r"[0-9a-f]{32}"
 CROP = ("x", "y", "width", "height")
 STATUS = "bridgevm_linux_status"
+FRAME_SIZE = "bridgevm_linux_frame_size"
 SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
 KEY = "bridgevm_linux_key"
@@ -41,7 +42,7 @@ TAPS = ("enter", "esc", "space", "tab", "left", "right", "up", "down")
 
 def tools(allow):
     def tool(name, description, properties, required=()):
-        readonly = name in (STATUS, SCREEN)
+        readonly = name in (STATUS, FRAME_SIZE, SCREEN)
         return types.Tool(name=name, description=description,
             inputSchema=dict(type="object", properties=properties, required=list(required), additionalProperties=False),
             annotations=types.ToolAnnotations(readOnlyHint=readonly, destructiveHint=not readonly,
@@ -51,6 +52,9 @@ def tools(allow):
                                      "Returns sessionId. Set includePermissions to true to compare launcher and MCP "
                                      "permissions without sending input.",
                               {"includePermissions": {"type": "boolean"}})}
+    if "frame-info" in allow:
+        available[FRAME_SIZE] = tool(FRAME_SIZE, "Read the last published 2D framebuffer width and height in pixels "
+                                             "without reading the image. May be stale. Not display count, DPI or physical size.", {})
     if "screen" in allow:
         fields = {k: dict(type="integer", minimum=0 if k in ("x", "y") else 1, maximum=16384) for k in CROP}
         crop = dict(type="object", properties=fields, required=list(CROP), additionalProperties=False)
@@ -95,6 +99,8 @@ def request(name, args):
             return {"command": "status"}
         if args.keys() == {"includePermissions"} and args["includePermissions"] is True:
             return {"command": "status", "includePermissions": True}
+    if name == FRAME_SIZE and not args:
+        return {"command": "frame-size"}
     if name == SCREEN:
         if not args:
             return {"command": "screenshot"}
@@ -246,6 +252,13 @@ def response(name, sent, reply):
         raise ValueError
     if name == STATUS and reply.keys() == {"ok", "running", "sessionId"} and type(reply["running"]) is bool:
         return result(reply)
+    if name == FRAME_SIZE and reply.keys() == {"ok", "metadata", "sessionId"}:
+        meta = reply["metadata"]
+        if (isinstance(meta, dict) and meta.keys() == {"scope", "width", "height"}
+                and meta["scope"] == "last-published-2d-frame"
+                and all(type(meta[k]) is int and 1 <= meta[k] <= 16384 for k in ("width", "height"))
+                and meta["width"] * meta["height"] <= 64 * 1024 * 1024):
+            return result(reply)
     if name == SCREEN and reply.keys() - {"frameId"} == {"ok", "metadata", "pngBase64", "sessionId"}:
         return screenshot(reply, sent.get("crop"))
     if (name in (KEY, CLICK, RESIZE, SCROLL) and reply.keys() == {"ok", "queued", "sessionId"}
@@ -308,6 +321,8 @@ async def serve(path, pinned, available):
                 return permission_status(None, available)
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
+            if name == FRAME_SIZE:
+                return result(dict(ok=False, error="No valid frame size. Check the launcher and its version."))
             if name in (KEY, CLICK, RESIZE, SCROLL):
                 return result(dict(ok=False, queued=None, error="Request unconfirmed. Do not repeat it."))
             if name == POWER:
@@ -325,7 +340,8 @@ async def serve(path, pinned, available):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--socket", required=True, help="Absolute path to the launcher's existing private control.sock")
-    parser.add_argument("--allow", choices=("screen", "power", "input", "click", "resize", "scroll"), action="append", default=[])
+    parser.add_argument("--allow", choices=("frame-info", "screen", "power", "input", "click", "resize", "scroll"),
+                        action="append", default=[])
     args = parser.parse_args()
     try:
         pinned = identity(args.socket)

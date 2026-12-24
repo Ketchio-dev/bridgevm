@@ -111,6 +111,42 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.control.read_bytes(), b"POWERBUTTON\n")
             self.assertEqual(len(self.requests), 5, "Never replay an ambiguous write")
 
+    async def test_frame_size_is_independent_and_preserves_the_latest_click_target(self):
+        size = "bridgevm_linux_frame_size"
+        click = "bridgevm_linux_click"
+        meta = dict(scope="last-published-2d-frame", width=2, height=1)
+        expected = dict(ok=True, sessionId=self.console.session, metadata=meta)
+        async with self.client("frame-info") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertEqual(set(tools), {STATUS, size})
+            self.assertTrue(tools[size].annotations.read_only_hint)
+            self.assertEqual(tools[size].input_schema["properties"], {})
+            await self.call(client, SCREEN, error=True)
+            await self.call(client, size, error=True, sessionId=self.console.session)
+            self.assertEqual(await self.call(client, size), expected)
+            self.assertEqual(self.requests, [{"command": "frame-size"}])
+            status = await self.call(client, STATUS, includePermissions=True)
+            for field in ("launcherPermissions", "mcpPermissions"):
+                self.assertEqual(status[field], dict(input=False, click=False, resize=False, scroll=False))
+            for extra in (dict(frameId="0" * 32), dict(pngBase64="private"), dict(metadata=dict(meta, sequence=2)),
+                          dict(metadata=dict(meta, scope="live")), dict(metadata=dict(meta, width=True)),
+                          dict(metadata=dict(meta, height=0)), dict(metadata=dict(meta, width=16385))):
+                self.malformed = json.dumps(dict(expected, **extra)).encode() + b"\n"
+                failed = await self.call(client, size, error=True)
+                self.assertEqual(set(failed), {"ok", "error"})
+            self.malformed = None
+        self.assertEqual(self.control.read_bytes(), b"")
+        self.console.allow_click = True
+        async with self.client("screen", "click") as client:
+            await self.call(client, size, error=True)
+            shot = await self.call(client, SCREEN, crop=dict(x=1, y=0, width=1, height=1))
+            async with self.client("frame-info") as observer:
+                self.assertEqual(await self.call(observer, size), expected)
+            args = dict(sessionId=shot["sessionId"], frameId=shot["frameId"], x=0, y=0)
+            self.assertTrue((await self.call(client, click, **args))["queued"])
+            await self.call(client, click, error=True, **args)
+            self.assertEqual(self.control.read_bytes(), b"POINTER click:24576x16384\n")
+
     async def test_permission_status_is_explicit_read_only_and_separates_grants(self):
         self.console.allow_resize = self.console.allow_scroll = True
         plain = dict(ok=True, running=True, sessionId=self.console.session)
