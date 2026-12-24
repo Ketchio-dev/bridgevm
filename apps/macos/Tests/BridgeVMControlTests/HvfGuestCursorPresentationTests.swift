@@ -17,10 +17,10 @@ final class HvfGuestCursorPresentationTests: XCTestCase {
     }
 
     func testThePointerOnTheImageOfTheKeyWindowTakesTheGuestImage() {
-        XCTAssertEqual(decide(shown), HvfGuestCursorPresentation(macCursor: true, sprite: nil))
+        XCTAssertEqual(decide(shown), HvfGuestCursorPresentation(pointer: .guestImage, sprite: nil))
         // The image's edges count, exactly where pointer input still goes to the guest.
         for edge in [CGPoint(x: 0, y: 25), CGPoint(x: 100, y: 75)] {
-            XCTAssertTrue(decide(shown, pointer: edge).macCursor)
+            XCTAssertTrue(decide(shown, pointer: edge).pointer == .guestImage)
             XCTAssertNotNil(HvfDisplayCoordinates.absolutePointer(
                 location: edge, viewSize: CGSize(width: 100, height: 100), imageSize: imageSize))
         }
@@ -35,7 +35,7 @@ final class HvfGuestCursorPresentationTests: XCTestCase {
             let fit = try XCTUnwrap(HvfDisplayFit(viewSize: view, imageSize: image))
             func usesGuestCursor(_ point: CGPoint) -> Bool {
                 HvfGuestCursorPresentation.decide(cursor: shown, keyWindow: true, pointer: point,
-                                                  fit: fit, imageSize: image).macCursor
+                                                  fit: fit, imageSize: image).pointer == .guestImage
             }
             XCTAssertTrue(usesGuestCursor(edge), "\(image)")
             let at = HvfDisplayCoordinates.absolutePointer(location: edge, viewSize: view, imageSize: image)
@@ -48,7 +48,7 @@ final class HvfGuestCursorPresentationTests: XCTestCase {
 
     func testOffTheImageOrInAnInactiveWindowTheSpriteIsDrawnAtTheGuestPosition() {
         // The sprite's top left (100, 50) at half scale, from the image's origin (0, 25).
-        let sprite = HvfGuestCursorPresentation(macCursor: false, sprite: CGRect(x: 50, y: 50, width: 32, height: 32))
+        let sprite = HvfGuestCursorPresentation(pointer: .arrow, sprite: CGRect(x: 50, y: 50, width: 32, height: 32))
         XCTAssertEqual(decide(shown, pointer: CGPoint(x: 50, y: 10)), sprite, "black bar")
         XCTAssertEqual(decide(shown, pointer: nil), sprite, "outside the view")
         XCTAssertEqual(decide(shown, key: false), sprite, "the window is not key")
@@ -64,7 +64,7 @@ final class HvfGuestCursorPresentationTests: XCTestCase {
         earlierBoot.shapeThisBoot = false
         var outside = shown
         outside.x = 199  // the pointer, at the hot spot, is at 201: off the 200-pixel guest frame
-        XCTAssertEqual(decide(hidden), HvfGuestCursorPresentation(macCursor: false, hidden: true, sprite: nil))
+        XCTAssertEqual(decide(hidden), HvfGuestCursorPresentation(pointer: .hidden, sprite: nil))
         for cursor in [nil, earlierBoot] { XCTAssertEqual(decide(cursor), .none) }
         for cursor in [nil, hidden, earlierBoot] {
             XCTAssertEqual(decide(cursor, pointer: nil), .none)

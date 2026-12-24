@@ -124,6 +124,7 @@ extension HvfEngineSession {
         linuxAgentReady = false
         guestStartApps = false
         guestSecondDisplay = false
+        guestShowsPointer = false
         abandonDragOuts()
         lastHeartbeatDate = nil
         lastHeartbeatAge = nil

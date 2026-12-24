@@ -169,6 +169,8 @@ final class HvfEngineSession: ObservableObject {
     @Published var dragOutNotice: String?
     /// The agent's last READY carried `dragout`; the drag asked for, and those whose files are coming (HvfDragOut).
     var guestDragOut = false
+    /// The last `BVAGENT POINTER` of this agent: Windows shows a pointer, drawn by the display or by itself.
+    var guestShowsPointer = false
     var dragOutAsked: (id: String, folder: URL, answer: (HvfDragOutOffer?) -> Void)?
     var dragOuts: [String: HvfDragOutOffer] = [:]
     var chosenDisc: String? // the one the user inserted here, for the next Windows restart

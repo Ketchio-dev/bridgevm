@@ -2,6 +2,7 @@
 //! and otherwise every 10 s; an older agent keeps the 1 s poll.
 
 use super::*;
+use crate::agent_console::guest_link::pointer_line;
 
 fn caps(rig: &mut ClipRig, reply: &str) {
     rig.h.queue.push_back(ServiceReq::ClipCaps);
@@ -84,4 +85,21 @@ fn push_comes_with_images_and_ends_with_an_agent_restart() {
         .handle_service_reply("READY BRIDGEVM v3-share2 agent=new", None, None, rig.now);
     assert!(!rig.h.clip_push, "the new agent sends no notices before CLIPCAPS");
     assert!(matches!(rig.h.queue.front(), Some(ServiceReq::ClipCaps)));
+}
+
+/// Whether Windows shows a pointer, written between replies: it never answers the request on the wire.
+#[test]
+fn a_pointer_notice_leaves_the_request_on_the_wire_waiting() {
+    for request in [ServiceReq::ClipPoll, ServiceReq::ClipCaps, ServiceReq::Ctl("RUN ver".into()), ServiceReq::Ctl("CARET x".into())] {
+        let mut rig = ClipRig::new("guest-1");
+        rig.h.queue.push_back(request);
+        rig.send();
+        for line in ["POINTER 1", "POINTER 0"] {
+            rig.h.handle_service_reply(line, None, None, rig.now);
+        }
+        assert!(rig.h.in_flight.is_some());
+    }
+    assert_eq!(pointer_line("POINTER 1"), Some("BVAGENT POINTER 1"));
+    assert_eq!(pointer_line("POINTER 0"), Some("BVAGENT POINTER 0"));
+    assert_eq!(pointer_line("POINTER 1 x"), None);
 }
