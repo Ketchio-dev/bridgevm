@@ -251,3 +251,40 @@ fn a_second_command_for_an_unread_endpoint_does_not_block_the_other() {
     desktop.run(&lines, limit + Duration::from_millis(200));
     assert_eq!(desktop.order(), typed);
 }
+
+#[test]
+fn nothing_passes_a_resize() {
+    let mut desktop = Desktop::new(false, true);
+    let keys = ["KEY text-hex:61", "KEY text-hex:62"];
+    let lines = [keys[0], keys[1], "RESIZE2 800x600", "POINTER click:1x2"];
+    desktop.run(&lines, SECOND);
+    assert_eq!(desktop.order(), [], "the click is meant for the new size");
+    assert_eq!(desktop.input.pending.len(), 3);
+}
+
+#[test]
+fn a_paused_guest_is_not_one_that_stopped_reading() {
+    const CHILD: &str = "BVM_PAUSED_ORDER_FIXTURE";
+    // The pause clock is shared by the whole process.
+    if std::env::var_os(CHILD).is_none() {
+        let test = "live_input::input_order_tests::a_paused_guest_is_not_one_that_stopped_reading";
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let passed = String::from_utf8_lossy(&child.stdout).contains("1 passed");
+        assert!(child.status.success() && passed, "{child:?}");
+        return;
+    }
+    let mut desktop = Desktop::new(false, true);
+    desktop.run(&["KEY text-hex:61", "POINTER click:1x2"], POLL_INTERVAL);
+    bridgevm_hvf::vm_clock::pause();
+    desktop.now += POLL_INTERVAL * 1000;
+    desktop.run(&[], POLL_INTERVAL);
+    assert_eq!(desktop.order(), [], "no guest time passed");
+    // The same 16 seconds of running guest are over the limit.
+    bridgevm_hvf::vm_clock::resume();
+    desktop.run(&[], POLL_INTERVAL);
+    assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+}

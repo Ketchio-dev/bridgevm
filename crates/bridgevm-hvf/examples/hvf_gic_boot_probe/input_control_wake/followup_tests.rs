@@ -96,6 +96,25 @@ fn a_blocked_endpoint_backs_off_until_progress_or_new_input() {
     assert_eq!(delay(1200, Some((16, 1, 1))), Some(POLL_INTERVAL));
 }
 
+impl InputControlWake {
+    /// A timer that no thread waits for.
+    pub(in crate::probe_runtime) fn simulated() -> Self {
+        let mut wake = Self::new();
+        wake.followup = Some(Arc::new(FollowupTimer::new().unwrap()));
+        wake
+    }
+
+    /// The deadline asked for, which stays set.
+    pub(in crate::probe_runtime) fn asked_wake(&self) -> Option<Instant> {
+        let timer = self.followup.as_ref().unwrap();
+        let due = timer.take_due();
+        if let Some(due) = due {
+            timer.wake_by(due);
+        }
+        due
+    }
+}
+
 /// The timer in simulated time: a test takes the wake asked for instead of
 /// waiting for it, so a loaded test host cannot make it late.
 pub(super) struct SimulatedWake {
@@ -108,22 +127,14 @@ pub(super) const LATE: Duration = Duration::from_micros(50);
 
 impl SimulatedWake {
     pub(super) fn new() -> Self {
-        let mut wake = InputControlWake::new();
-        wake.followup = Some(Arc::new(FollowupTimer::new().unwrap()));
         Self {
-            wake,
+            wake: InputControlWake::simulated(),
             now: Instant::now(),
         }
     }
 
-    /// The deadline asked for, which stays set.
     pub(super) fn due(&self) -> Option<Instant> {
-        let timer = self.wake.followup.as_ref().unwrap();
-        let due = timer.take_due();
-        if let Some(due) = due {
-            timer.wake_by(due);
-        }
-        due
+        self.wake.asked_wake()
     }
 
     /// Sleep until the wake asked for, or until `end` if that comes first.
@@ -294,6 +305,23 @@ fn a_key_down_sent_by_another_vcpu_after_a_stall_is_released_on_time() {
     assert!(longest < STALLED_RETRY + Duration::from_millis(1), "{longest:?}");
 }
 
+/// Whether the kernel has a time constraint set for the calling thread.
+fn on_realtime_thread() -> bool {
+    let mut policy = [0u32; libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT as usize];
+    let (mut count, mut default) = (libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT, 0);
+    // SAFETY: reads the calling thread's policy into locals of the size given.
+    let status = unsafe {
+        libc::thread_policy_get(
+            libc::pthread_mach_thread_np(libc::pthread_self()),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
+            policy.as_mut_ptr().cast(),
+            &mut count,
+            &mut default,
+        )
+    };
+    status == 0 && default == 0
+}
+
 /// The one test that waits for the real timer. It only says that wakes come,
 /// and not early; how late they are depends on the test host.
 #[test]
@@ -301,10 +329,12 @@ fn the_real_timer_wakes_vcpu0_again_and_again() {
     let (exit, exits) = mpsc::channel();
     let mut wake = InputControlWake::new();
     wake.start_followups(move || {
-        let _ = exit.send(());
+        let _ = exit.send(on_realtime_thread());
     });
-    let woken = || exits.recv_timeout(Duration::from_secs(60)).is_ok();
-    assert!(woken(), "a resumed VM can start with a key-up queued");
+    let next = || exits.recv_timeout(Duration::from_secs(60));
+    let woken = || next().is_ok();
+    let realtime = next().expect("a resumed VM can start with a key-up queued");
+    assert!(realtime, "a loaded Mac runs an ordinary thread late");
     // The watchdog stops that boot; the next one shares this timer.
     assert!(!wake.canceled(EXIT_CANCELED, &AtomicBool::new(true)));
     wake.wake_by(Instant::now() + Duration::from_secs(600));

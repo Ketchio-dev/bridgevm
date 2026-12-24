@@ -5,6 +5,9 @@
 mod automation_stop;
 #[path = "automation_tick.rs"]
 mod automation_tick;
+#[cfg(test)]
+#[path = "automation_tick_tests.rs"]
+mod automation_tick_tests;
 #[path = "cpu0_debug_exits.rs"]
 mod cpu0_debug_exits;
 #[path = "cpu0_mmio.rs"]
