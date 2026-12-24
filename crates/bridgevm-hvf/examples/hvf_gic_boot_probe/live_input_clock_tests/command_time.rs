@@ -3,7 +3,6 @@ use crate::xhci_hid_input::test_support::{
     configure_dci3_and_dci5_interrupt_in_over_bar0, new_platform_and_ram, program_xhci_bar0,
     write_dci5_normal_trb, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
 };
-use std::collections::VecDeque;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -21,9 +20,10 @@ fn live_pointer_uses_command_now_instead_of_stale_cached_time() {
     let path = std::env::temp_dir().join(format!("b4-live-clock-{}.ctl", std::process::id()));
     fs::write(&path, b"POINTER click:16384x16384\n").unwrap();
     let command_now = base + Duration::from_millis(900);
-    let mut input = LiveInputController { source: Some(InputControlFile::from_path(path.clone())), offset: 0,
-        lines: Default::default(), pending: VecDeque::new(), accepted_pointer_moves: 0,
-        next_poll: command_now - POLL_INTERVAL, power_scanned_to: 0, order: Default::default() };
+    let mut input = LiveInputController {
+        next_poll: command_now - POLL_INTERVAL,
+        ..LiveInputController::new(Some(InputControlFile::from_path(path.clone())))
+    };
     input.tick(&mut platform, &mut mem, command_now, false);
     assert_eq!(platform.xhci_pointer_input_report_stats().emitted_button_reports, 1); assert_eq!(platform.xhci_pointer_report_deadline(), Some(command_now + Duration::from_secs(1)));
     platform.set_host_now(base + Duration::from_secs(1));

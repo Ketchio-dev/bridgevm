@@ -53,7 +53,15 @@ impl VirtPlatform {
     /// runs set this to avoid bursting keystrokes the guest then drops.
     pub fn set_xhci_report_interval(&mut self, interval: Duration) {
         self.xhci_report_interval = interval;
+        self.xhci_text_report_interval = interval;
         self.xhci_pointer_report_interval = interval;
+    }
+
+    /// Between the reports of typed characters only; call after
+    /// `set_xhci_report_interval`. A key beside them keeps that wider gap: a
+    /// program that polls the keyboard can miss a short press.
+    pub fn set_xhci_text_report_interval(&mut self, interval: Duration) {
+        self.xhci_text_report_interval = interval;
     }
 
     /// Pointer reports (DCI5) only; call after `set_xhci_report_interval`.
@@ -153,7 +161,13 @@ impl VirtPlatform {
             .saturating_add(stats.emitted_release_reports);
         let pending_reports = stats.queued_reports.saturating_sub(emitted_reports);
         for _ in 0..pending_reports.min(MAX_XHCI_SETUP_INPUT_DRAIN_ATTEMPTS as u64) {
-            if !self.report_pacing_allows_emission(self.xhci_dci3_last_emission) {
+            let text = self.xhci.next_keyboard_report_is_text();
+            let interval = if text && self.xhci_dci3_last_was_text {
+                self.xhci_text_report_interval
+            } else {
+                self.xhci_report_interval
+            };
+            if !self.report_pacing_allows_emission(interval, self.xhci_dci3_last_emission) {
                 break;
             }
             if !self.xhci.process_queued_dci3_input(mem) {
@@ -162,6 +176,7 @@ impl VirtPlatform {
             posted_completion = true;
             self.queue_xhci_completion_msix();
             self.xhci_dci3_last_emission = self.host_now.or(self.xhci_dci3_last_emission);
+            self.xhci_dci3_last_was_text = text;
         }
         if posted_completion {
             self.flush_xhci_pending_msix();
@@ -174,13 +189,13 @@ impl VirtPlatform {
     /// held off until the configured interval has elapsed since this endpoint's
     /// last emission. Because a single drain call sees one fixed `host_now`, this
     /// releases at most one report per run-loop iteration once pacing is active.
-    pub(crate) fn report_pacing_allows_emission(&self, last_emission: Option<Instant>) -> bool {
-        match self.host_now {
-            None => true,
-            Some(now) => {
-                report_pacing_allows_emission(self.xhci_report_interval, last_emission, now)
-            }
-        }
+    fn report_pacing_allows_emission(
+        &self,
+        interval: Duration,
+        last_emission: Option<Instant>,
+    ) -> bool {
+        self.host_now
+            .is_none_or(|now| report_pacing_allows_emission(interval, last_emission, now))
     }
 
     /// Whether keyboard reports are held to host time at all.
@@ -189,13 +204,10 @@ impl VirtPlatform {
     }
 
     fn pointer_pacing_allows_emission(&self) -> bool {
-        self.host_now.is_none_or(|now| {
-            report_pacing_allows_emission(
-                self.xhci_pointer_report_interval,
-                self.xhci_dci5_last_emission,
-                now,
-            )
-        })
+        self.report_pacing_allows_emission(
+            self.xhci_pointer_report_interval,
+            self.xhci_dci5_last_emission,
+        )
     }
 
     pub fn xhci_hid_boot_key_report_stats(&self) -> XhciHidBootKeyReportStats {
@@ -211,6 +223,11 @@ impl VirtPlatform {
     /// Whether a DCI5 report is queued; a controller reset discards them.
     pub fn has_pending_pointer_reports(&self) -> bool {
         self.xhci.has_queued_pointer_input_report()
+    }
+
+    /// Whether the guest has the keyboard and the pointer endpoint started.
+    pub fn xhci_hid_endpoints_running(&self) -> [bool; 2] {
+        self.xhci.hid_endpoints_running()
     }
 
     pub fn xhci_setup_input_report_stats(&self) -> XhciSetupInputReportStats {

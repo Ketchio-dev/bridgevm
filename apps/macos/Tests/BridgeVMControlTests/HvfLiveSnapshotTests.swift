@@ -79,4 +79,29 @@ final class HvfLiveSnapshotTests: XCTestCase {
         let left = try files.contentsOfDirectory(atPath: HvfWindowsSnapshotStore.directory(bundle: bundle).path)
         XCTAssertFalse(left.contains { $0.hasPrefix(snapshot.id) }, "\(left)")
     }
+
+    /// An app crash or force quit after `SAVE` left a file as large as Windows' memory, and a disk clone, for good.
+    func testAStartClearsWhatAnInterruptedSnapshotLeftButNotOneStillBeingMade() async throws {
+        let f = try HvfGUIStartFixture()
+        let bundle = f.root.appendingPathComponent("library/vm/bundle.vmbridge")
+        let staging = HvfLiveSnapshot.stagingURL(bundle: bundle), state = staging.appendingPathComponent("suspend.state")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        try Data("memory".utf8).write(to: state)
+        var config = f.base.config
+        config.libraryContext = HvfLibraryLaunchContext(config: VMConfig(
+            id: "vm", name: "VM", displayName: "VM", backendKind: "hvf-engine", bootMode: "windows-hvf",
+            bundlePath: bundle.path, runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
+            leasesPath: "", guestName: "Windows", displayWidth: 1280, displayHeight: 800, installPending: false,
+            memMiB: 6144, cpuCount: 4, experimental3DAllowed: false), rootURL: f.root)
+        for making in [true, false] {
+            var launched = false
+            _ = await HvfGUIStartWorker.run(.init(config: config, repoRoot: f.root, policy: .attachOrStart,
+                keyProvider: f.effects, processIsRunning: { _ in false },
+                launch: { _ in launched = true; throw CocoaError(.executableNotLoadable) },
+                makingSnapshot: making, effectAdmission: .init(), permit: { true }))
+            XCTAssertTrue(launched)
+            XCTAssertEqual(FileManager.default.fileExists(atPath: state.path), making)
+        }
+        await f.clean()
+    }
 }

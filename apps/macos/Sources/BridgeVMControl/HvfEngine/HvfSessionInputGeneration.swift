@@ -29,6 +29,9 @@ enum HvfSessionInputFailure: Equatable {
         line.hasPrefix("BVAGENT READY") || line.hasPrefix("BVAGENT re-READY") || line.hasPrefix("BVAGENT SERVICE start")
     }
 
+    /// An agent restart or a guest reset: nothing sent to the old instance gets a receipt any more.
+    static func endsAgentInstance(_ line: String) -> Bool { isAgentRestart(line) || HvfGuestResetRecord.matches(line) }
+
     var endsAtGuestReset: Bool {
         switch self {
         case .guestReset, .agentRestarted, .serviceLost, .requestFailed: return true

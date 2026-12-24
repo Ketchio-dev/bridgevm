@@ -27,8 +27,10 @@
 //!   `quiesce()` across the GIC and platform resets, so an MSI taken in one
 //!   boot generation never lands in the next.
 //! - Deadline-paced like the ramfb exporter (a late tick resynchronises, it
-//!   does not burst), at user-interactive QoS: this VMM's default-QoS timed
-//!   waits woke 4-8 ms late at p50 in T17 r92.
+//!   does not burst), on a realtime thread with a critical timer
+//!   (followup_timer.rs). On a busy Mac a 5 ms wait at user-interactive QoS came
+//!   22-30 ms late at p50 and up to 137 ms: past the playback reserve, and the
+//!   DMA then replays Windows' 20 ms buffer to catch up.
 //! - A failed MSI send ends the tick with one line; HDA then advances on vCPU
 //!   exits as before, and their own failed delivery stops the run. As the
 //!   thread ends it prints the `platform lock holds:` record, which charges
@@ -45,6 +47,7 @@ use bridgevm_hvf::machine;
 use bridgevm_hvf::msix::MsixMessage;
 
 use crate::platform_lock_holds::{PlatformHolds, PLATFORM_HOLDS};
+use crate::probe_runtime::input_control_wake::followup_timer::{self, FollowupTimer};
 use crate::{send_msix, HvReturn, MappedRam, VirtPlatform};
 
 /// Half the 10 ms period Windows programs, so each IOC gets its own MSI.
@@ -187,12 +190,19 @@ impl HdaServiceTick {
                     eprintln!("hda service tick: not started, another thread waits on HDA");
                     return;
                 }
-                raise_qos();
+                let timer = match FollowupTimer::new() {
+                    Ok(timer) => timer,
+                    Err(error) => {
+                        eprintln!("hda service tick: not started, no timer: {error}");
+                        return;
+                    }
+                };
+                followup_timer::run_on_time();
                 println!(
                     "hda service tick: started interval_ms={}",
                     interval.as_millis()
                 );
-                run(port(), &activity, &thread_shared, interval);
+                run(port(), &activity, &thread_shared, interval, &timer);
                 println!("{}", PLATFORM_HOLDS.record());
             });
         match spawned {
@@ -242,6 +252,7 @@ fn run(
     activity: &HdaStreamActivity,
     shared: &Shared,
     interval: Duration,
+    timer: &FollowupTimer,
 ) {
     loop {
         while !activity.running() {
@@ -252,7 +263,9 @@ fn run(
         }
         let mut next = Instant::now() + interval;
         loop {
-            if !sleep_until(next, &shared.stop) {
+            timer.wake_by(next);
+            timer.wait();
+            if shared.stop.load(SeqCst) {
                 return;
             }
             if !activity.running() {
@@ -264,30 +277,6 @@ fn run(
             }
             next = (next + interval).max(Instant::now());
         }
-    }
-}
-
-/// Park until `deadline`; false as soon as a stop is requested.
-fn sleep_until(deadline: Instant, stop: &AtomicBool) -> bool {
-    loop {
-        if stop.load(SeqCst) {
-            return false;
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return true;
-        }
-        thread::park_timeout(left);
-    }
-}
-
-/// User-interactive QoS for the calling thread, so its 5 ms wakes are prompt.
-fn raise_qos() {
-    use libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE;
-    // SAFETY: sets only the calling thread's own QoS class; no pointers.
-    let status = unsafe { libc::pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
-    if status != 0 {
-        eprintln!("hda service tick: QoS not raised: {status}");
     }
 }
 

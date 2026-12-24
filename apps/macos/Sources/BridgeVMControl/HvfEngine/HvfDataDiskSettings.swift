@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Hardware: the VM's data disks, added and removed while Windows is shut down.
+/// Settings › Disk: the VM's data disks, added and removed while Windows is shut down.
 struct HvfDataDiskSettings: View {
     @ObservedObject var session: HvfEngineSession
     @State private var sizeText = "64"
@@ -19,7 +19,7 @@ struct HvfDataDiskSettings: View {
 
     var body: some View {
         if let saved {
-            let editable = session.libraryPreferencesEditable
+            let editable = session.machineSettingsEditable
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(names, id: \.self) { name in
                     HStack {
@@ -64,7 +64,7 @@ struct HvfDataDiskSettings: View {
     }
 
     private func note(editable: Bool) -> String {
-        if !editable { return session.settingsWait(HvfDataDisks.stopFirst) }
+        if !editable { return session.isSuspended ? HvfSuspend.resumeFirst : session.settingsWait(HvfDataDisks.stopFirst) }
         return "Windows shows each data disk as another drive, and Guest Tools formats a new one the next time Windows starts. Disks use Mac storage only as Windows writes to them. Snapshots don’t include data disks."
     }
 }

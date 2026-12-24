@@ -1,3 +1,5 @@
+use super::scanout::full_rect;
+use super::unlocked_copy::CopyWork;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_DESTROY;
@@ -56,7 +58,11 @@ impl VirtioGpu {
                         self.release_scanout_blob(resource_id);
                     }
                 }
-                self.three_d.execute(Some(mem), request, hdr, out)
+                let result = self.three_d.execute(Some(mem), request, hdr, out);
+                if let Some(copy) = self.three_d.queued_copy.take() {
+                    self.start_copy(full_rect(0, 0), CopyWork::Local(copy), mem);
+                }
+                result
             }
         };
         if let Err(error) = result {

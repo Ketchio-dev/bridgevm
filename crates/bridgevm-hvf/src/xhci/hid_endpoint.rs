@@ -37,6 +37,12 @@ impl XhciController {
         }
     }
 
+    /// DCI3 (keyboard) and DCI5 (pointer).
+    pub(crate) fn hid_endpoints_running(&self) -> [bool; 2] {
+        self.hid_endpoints
+            .map(|endpoint| endpoint.state == EP_STATE_RUNNING)
+    }
+
     /// Slot 1's output context for device context index `dci`; 0 is the slot context itself.
     pub(super) fn output_context(&self, mem: &dyn GuestMemoryMut, dci: u32) -> Option<u64> {
         let entry = (self.dcbaap & CONTEXT_POINTER_MASK).checked_add(8)?;
@@ -87,12 +93,9 @@ impl XhciController {
         let dcs = raw_dequeue & 1 != 0;
         if ep == DCI3 {
             self.slot1_dci3_dequeue = dequeue;
-            self.slot1_dci3_ring_base = dequeue;
             self.slot1_dci3_dcs = dcs;
-            self.slot1_dci3_two_entry_queue_rearm = false;
         } else {
             self.slot1_dci5_dequeue = dequeue;
-            self.slot1_dci5_ring_base = dequeue;
             self.slot1_dci5_dcs = dcs;
         }
     }

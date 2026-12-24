@@ -176,8 +176,8 @@ final class HvfSharedFolderPreferenceSaveTests: XCTestCase {
         var edited = session.config; edited.ramMiB = 8192
         XCTAssertTrue(session.acceptStartConfiguration(edited))
         XCTAssertNil(session.saveSharedFolderPreference(selection))
-        XCTAssertNil(session.saveNetworkPreference(false))
-        XCTAssertNil(session.saveClipboardSyncPreference(false))
+        XCTAssertNil(session.applyNetworkToggle(false).message)
+        XCTAssertNil(session.applyClipboardSyncToggle(false).message)
         let latest = library.latestConfiguration(for: saved)
         XCTAssertEqual(latest.sharedFolder, selection)
         XCTAssertEqual(latest.networkEnabled, false)

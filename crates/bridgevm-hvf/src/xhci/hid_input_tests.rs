@@ -220,9 +220,8 @@ fn a_transfer_of_the_other_cycle_is_not_the_controllers_yet() {
         assert!(!guest.ring_hid(hid));
         guest.assert_untouched(hid, 0);
         assert_eq!(hid.dequeue(&guest), hid.trb(0));
-        // A host-side drain does take a ring the guest reposted from its base.
-        assert!(guest.drain(hid));
-        guest.assert_press(hid, 0);
+        assert!(!guest.drain(hid));
+        guest.assert_untouched(hid, 0);
     }
 }
 
@@ -305,37 +304,43 @@ fn event_data_transfers_complete_with_their_cookie_wherever_the_link_trb_is() {
     }
 }
 
-/// Linux and EDK2 post one new IOC transfer per report, so the TRB at the ring's base stays a
-/// completed one until the ring wraps. Windows' rings, without plain IOC transfers, are reused.
+/// A guest that is slow to post the next transfer still has the completed ones in its ring. Going
+/// back to one loses the report and completes a request the guest has already finished with.
 #[test]
-fn only_rings_without_plain_ioc_transfers_are_reused() {
-    // The base links to the first transfer, for the keyboard, or the first transfer is followed
-    // by a link back to it.
+fn a_report_waits_for_the_next_transfer_and_never_takes_a_completed_one() {
+    let event_data = |index| (COOKIE + index, INTERRUPTER_1, EVENT_DATA | IOC);
     for hid in [KEYBOARD, POINTER] {
-        for (flags, reused) in [(IOC, false), (CHAIN, true), (0, true)] {
-            let mut guest = Guest::configured(hid, &[]);
-            if hid.ep == 3 {
-                guest.write_trbs(hid.ring, &[(hid.trb(4), 0, LINK)]);
-                guest.write_trbs(hid.trb(4), &[hid.normal(0, flags)]);
-            } else {
-                let link = (hid.ring, 0, LINK | TOGGLE_CYCLE);
-                guest.write_trbs(hid.ring, &[hid.normal(0, flags), link]);
-            }
+        for windows in [true, false] {
+            let transfer = |index| match windows {
+                true => vec![hid.normal(index, CHAIN), event_data(index)],
+                false => vec![hid.normal(index, IOC)],
+            };
+            let events = usize::from(windows);
+            // Three transfers and a Link TRB back to the first; two are posted at a time.
+            let slots = transfer(0).len() as u64;
+            let mut guest = Guest::configured(hid, &[transfer(0), transfer(1)].concat());
+            guest.write_trbs(hid.trb(3 * slots), &[(hid.ring, 0, LINK | TOGGLE_CYCLE)]);
             guest.queue(hid);
-            assert!(guest.drain(hid));
-            guest.assert_press(hid, 0);
-            assert_eq!(guest.drain(hid), reused, "{flags:#x}");
-            if reused {
-                guest.assert_release(hid, 0);
-                continue;
+            assert!(guest.drain(hid) && guest.drain(hid));
+
+            // Mid-ring, then with the Link TRB crossed and the base not posted again yet.
+            for (index, slot) in [(2, 2 * slots), (3, 0)] {
+                if guest.events(events).len() == 2 {
+                    guest.queue(hid);
+                }
+                let before = guest.events(events);
+                assert!(
+                    !guest.drain(hid) && !guest.ring_hid(hid),
+                    "{windows} {index}"
+                );
+                assert_eq!(guest.events(events), before);
+                guest.write_trbs(hid.trb(slot), &transfer(index));
+                if index == 3 {
+                    (0..slots).for_each(|trb| guest.flip_cycle(hid.trb(trb)));
+                }
+                assert!(guest.drain(hid), "{windows} {index}");
+                guest.assert_report(hid, index, index == 2);
             }
-            let next = hid.dequeue(&guest);
-            guest.write_trbs(next, &[hid.normal(1, flags)]);
-            if hid.ep == 5 {
-                guest.flip_cycle(next);
-            }
-            assert!(guest.drain(hid));
-            guest.assert_release(hid, 1);
         }
     }
 }
@@ -348,40 +353,6 @@ fn a_pointer_waits_for_the_first_transfer() {
     guest.write_trbs(POINTER.ring, &[POINTER.normal(0, 0)]);
     assert!(guest.drain(POINTER));
     guest.assert_press(POINTER, 0);
-}
-
-/// Windows leaves its transfers in place and expects them to be used again.
-#[test]
-fn a_keyboard_ring_is_reused_from_its_base() {
-    let normal = |index| KEYBOARD.normal(index, 0);
-    let link = (KEYBOARD.ring, 0, LINK | TOGGLE_CYCLE);
-    for ring in [
-        vec![normal(0), normal(1)],
-        vec![normal(0), normal(1), link],
-        vec![normal(0), normal(1), normal(2), normal(3)],
-    ] {
-        let transfers = ring.iter().filter(|trb| trb.2 == NORMAL).count() as u64;
-        let mut guest = Guest::configured(KEYBOARD, &ring);
-        for _ in 0..3 {
-            guest.queue(KEYBOARD);
-            assert!(guest.drain(KEYBOARD) && guest.drain(KEYBOARD));
-        }
-        let used: Vec<_> = guest.events(0).iter().map(|event| event.0).collect();
-        let expected: Vec<_> = (0..6).map(|n| KEYBOARD.trb(n % transfers)).collect();
-        assert_eq!(used, expected, "{ring:x?}");
-    }
-
-    // Reposted for the next pass, with the other cycle bit.
-    let mut guest = Guest::configured(KEYBOARD, &[normal(0), normal(1)]);
-    guest.queue(KEYBOARD);
-    assert!(guest.drain(KEYBOARD) && guest.drain(KEYBOARD));
-    guest.write_trbs(KEYBOARD.ring, &[normal(2), normal(3)]);
-    guest.flip_cycle(KEYBOARD.trb(0));
-    guest.flip_cycle(KEYBOARD.trb(1));
-    guest.queue(KEYBOARD);
-    assert!(guest.drain(KEYBOARD) && guest.drain(KEYBOARD));
-    guest.assert_press(KEYBOARD, 2);
-    guest.assert_release(KEYBOARD, 3);
 }
 
 #[test]

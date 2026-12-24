@@ -30,8 +30,5 @@ enum NativeRuntimeTransportOwnershipContracts {
         }
         try NativeRuntimeTransportFixture.require(descriptorCount() <= before, "listener cancellation failed to release descriptors")
         try NativeRuntimeTransportFixture.require(try endpoint.socketIdentity() == nil, "closed owner left a socket")
-        var info = stat()
-        try NativeRuntimeTransportFixture.require(lstat(endpoint.lockPath, &info) == 0 && info.st_mode & S_IFMT == S_IFREG,
-                                                   "close removed permanent owner lock")
     }
 }

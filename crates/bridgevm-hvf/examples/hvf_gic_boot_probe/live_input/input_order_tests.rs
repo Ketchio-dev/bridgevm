@@ -2,12 +2,15 @@
 //! endpoint has its own queue and pacing.
 
 use super::*;
-use crate::probe_env::{XHCI_POINTER_REPORT_INTERVAL, XHCI_REPORT_INTERVAL_DEFAULT_MS};
+use crate::probe_env::{
+    XHCI_POINTER_REPORT_INTERVAL, XHCI_REPORT_INTERVAL_DEFAULT_MS, XHCI_TEXT_REPORT_INTERVAL,
+};
 use crate::xhci_hid_input::test_support::{
     acknowledge_event_ring_dequeue, configure_dci3_and_dci5_interrupt_in_over_bar0,
     new_platform_and_ram, program_xhci_bar0, read_bytes, write_dci3_normal_trb,
     write_dci5_normal_trb, DCI3_KEY_BUFFER, DCI3_RING, DCI5_POINTER_BUFFER, DCI5_RING, TRB_SIZE,
 };
+use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::platform_virt::{FlatGuestRam, VirtPlatform};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,6 +41,7 @@ impl Desktop {
         program_xhci_bar0(&mut platform, &mut mem);
         let first_event = configure_dci3_and_dci5_interrupt_in_over_bar0(&mut platform, &mut mem);
         platform.set_xhci_report_interval(Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS));
+        platform.set_xhci_text_report_interval(XHCI_TEXT_REPORT_INTERVAL);
         platform.set_xhci_pointer_report_interval(XHCI_POINTER_REPORT_INTERVAL);
         let mut desktop = Self {
             input: LiveInputController::without_file(),
@@ -134,6 +138,38 @@ fn a_click_waits_for_the_whole_text_before_it() {
 }
 
 #[test]
+fn text_goes_faster_than_the_keys_beside_it_and_the_click_still_comes_last() {
+    let mut desktop = Desktop::new(true, true);
+    // The Linux viewer sends one line per character.
+    let lines = [
+        "KEY text-hex:6161",
+        "KEY text-hex:41",
+        "KEY enter",
+        "KEY down:shift",
+        "KEY text-hex:61",
+        "KEY up:shift",
+        "POINTER click:1x2",
+    ];
+    desktop.run(&lines, SECOND);
+    let (enter, shift) = (Key(0, 0x28), Key(2, 0));
+    let upper = Key(2, 0x04);
+    let expected = [
+        LETTER, KEYS_UP, LETTER, KEYS_UP, upper, KEYS_UP, // text
+        enter, KEYS_UP, shift, upper, shift, KEYS_UP, // the held Shift is in the text's reports
+        Pointer(1), Pointer(0),
+    ];
+    assert_eq!(desktop.order(), expected);
+    let gaps: Vec<_> = desktop.seen.windows(2).map(|pair| pair[1].0 - pair[0].0).collect();
+    let key = Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS);
+    for (index, gap) in gaps[..11].iter().enumerate() {
+        let between_text = index < 5 || index == 9;
+        let least = if between_text { XHCI_TEXT_REPORT_INTERVAL } else { key };
+        assert!(*gap >= least, "{index}: {gaps:?}");
+        assert!(!between_text || *gap < key, "{index}: {gaps:?}");
+    }
+}
+
+#[test]
 fn a_modifier_surrounds_the_press_it_was_held_for() {
     let mut desktop = Desktop::new(true, true);
     let lines = [
@@ -168,6 +204,30 @@ fn a_key_waits_for_the_gesture_before_it() {
     let mut expected = vec![Pointer(1); 5];
     expected.extend([Pointer(0), LETTER, KEYS_UP]);
     assert_eq!(desktop.order(), expected);
+}
+
+/// Windows under load can take seconds to come back for its next key report.
+#[test]
+fn a_click_waits_for_text_a_slow_guest_is_still_reading() {
+    let mut desktop = Desktop::new(true, true);
+    desktop.run(&["KEY text-hex:6161", "POINTER click:1x2"], POLL_INTERVAL / 2);
+    assert_eq!(desktop.order(), [LETTER]);
+    // The transfer posted after that report is taken back: the guest is busy.
+    let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
+    assert!(desktop.mem.write_bytes(next, &[0; TRB_SIZE as usize]));
+    desktop.run(&[], SECOND * 3);
+    assert_eq!(desktop.order(), [LETTER], "no click before the rest of the text");
+    desktop.post(0);
+    desktop.run(&[], SECOND);
+    assert_eq!(desktop.order(), [LETTER, KEYS_UP, LETTER, KEYS_UP, Pointer(1), Pointer(0)]);
+
+    // One that never comes back holds the click only for so long.
+    desktop.run(&["KEY text-hex:61"], POLL_INTERVAL);
+    desktop.polls[0] = false;
+    let next = DCI3_RING + TRB_SIZE * desktop.sent[0];
+    assert!(desktop.mem.write_bytes(next, &[0; TRB_SIZE as usize]));
+    desktop.run(&["POINTER click:1x2"], SECOND * 6);
+    assert_eq!(desktop.order()[6..], [LETTER, Pointer(1), Pointer(0)]);
 }
 
 #[test]
@@ -253,13 +313,33 @@ fn a_second_command_for_an_unread_endpoint_does_not_block_the_other() {
 }
 
 #[test]
-fn nothing_passes_a_resize() {
-    let mut desktop = Desktop::new(false, true);
+fn a_resize_does_not_wait_for_keys_but_keeps_its_place_among_clicks() {
+    let resizes = |input: &LiveInputController| {
+        let resize = |command: &&LiveInputCommand| matches!(command, LiveInputCommand::ResizeSecond(..));
+        input.pending.iter().filter(resize).count()
+    };
     let keys = ["KEY text-hex:61", "KEY text-hex:62"];
+    // An unread keyboard: the resize goes at once, then the click it was sent before.
+    let mut desktop = Desktop::new(false, true);
     let lines = [keys[0], keys[1], "RESIZE2 800x600", "POINTER click:1x2"];
+    desktop.run(&lines, POLL_INTERVAL);
+    assert_eq!((resizes(&desktop.input), desktop.order()), (0, vec![]));
+    desktop.run(&[], SECOND);
+    assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+
+    // A click before it was aimed at the old size, so it still goes first.
+    let mut desktop = Desktop::new(true, true);
+    let lines = [TEXT, "POINTER click:1x2", "RESIZE2 800x600"];
+    desktop.run(&lines, SECOND / 2);
+    assert_eq!(resizes(&desktop.input), 1);
+    desktop.run(&[], SECOND);
+    assert_eq!(resizes(&desktop.input), 0);
+    assert_eq!(desktop.order()[40..], [Pointer(1), Pointer(0)]);
+
+    // Unless the guest reads nothing.
+    let mut desktop = Desktop::new(false, false);
     desktop.run(&lines, SECOND);
-    assert_eq!(desktop.order(), [], "the click is meant for the new size");
-    assert_eq!(desktop.input.pending.len(), 3);
+    assert_eq!(resizes(&desktop.input), 0);
 }
 
 #[test]
@@ -288,4 +368,50 @@ fn a_paused_guest_is_not_one_that_stopped_reading() {
     bridgevm_hvf::vm_clock::resume();
     desktop.run(&[], POLL_INTERVAL);
     assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+}
+
+/// How long SUSPEND waits after `lines`, and what the guest has read by then.
+fn suspend_after(desktop: &mut Desktop, lines: &[&str]) -> Duration {
+    let start = desktop.now;
+    desktop.run(lines, Duration::ZERO);
+    desktop.run(&["SUSPEND"], Duration::ZERO);
+    while !desktop.input.take_host_suspend(false) {
+        desktop.run(&[], POLL_INTERVAL);
+        assert!(desktop.now - start < SECOND * 20, "the VM is never saved");
+    }
+    desktop.now - start
+}
+
+#[test]
+fn a_suspend_waits_for_the_input_before_it_while_the_guest_reads() {
+    let mut desktop = Desktop::new(true, true);
+    suspend_after(&mut desktop, &[TEXT, "KEY enter", "POINTER click:1x2"]);
+    let mut expected = [LETTER, KEYS_UP].repeat(20);
+    expected.extend([Key(0, 0x28), KEYS_UP, Pointer(1), Pointer(0)]);
+    assert_eq!(desktop.order(), expected);
+
+    // Nothing to wait for, or a guest that reads nothing.
+    assert!(suspend_after(&mut desktop, &[]) <= POLL_INTERVAL);
+    let mut unread = Desktop::new(false, false);
+    assert!(suspend_after(&mut unread, &[TEXT, "KEY enter"]) < SECOND);
+
+    // A paused guest reads nothing until it is resumed.
+    let mut paused = Desktop::new(true, true);
+    paused.run(&[TEXT, "SUSPEND"], Duration::ZERO);
+    assert!(paused.input.take_host_suspend(true));
+}
+
+#[test]
+fn a_suspend_does_not_wait_for_input_without_a_usb_controller() {
+    use bridgevm_hvf::platform_virt::{VirtPlatformConfig, VirtPlatformDeviceConfig};
+    let mut desktop = Desktop::new(true, true);
+    desktop.platform = VirtPlatform::new_with_config(VirtPlatformConfig {
+        fdt: Default::default(),
+        devices: VirtPlatformDeviceConfig {
+            xhci_present: false,
+            ..Default::default()
+        },
+    });
+    desktop.sent = [0; 2];
+    assert!(suspend_after(&mut desktop, &["KEY enter"]) <= POLL_INTERVAL);
 }

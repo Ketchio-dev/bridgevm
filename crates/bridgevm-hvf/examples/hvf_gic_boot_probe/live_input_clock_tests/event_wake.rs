@@ -1,6 +1,5 @@
 use super::super::{InputControlFile, LiveInputController};
 use crate::xhci_hid_input::test_support::new_platform_and_ram;
-use std::collections::VecDeque;
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -14,14 +13,8 @@ fn vnode_event_wake_bypasses_the_periodic_poll_deadline() {
     fs::write(&path, b"RESIZE 800x600\n").unwrap();
     let now = Instant::now();
     let mut input = LiveInputController {
-        source: Some(InputControlFile::from_path(path.clone())),
-        offset: 0,
-        lines: Default::default(),
-        power_scanned_to: 0,
-        order: Default::default(),
-        pending: VecDeque::new(),
-        accepted_pointer_moves: 0,
         next_poll: now + Duration::from_secs(60),
+        ..LiveInputController::new(Some(InputControlFile::from_path(path.clone())))
     };
     assert!(!input.poll_due(now));
 

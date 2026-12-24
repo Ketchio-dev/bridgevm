@@ -30,7 +30,8 @@ enum T17OwnedApplicationCleanup {
                 return ["cancelled", "failed", "done"].contains(T17InstallMonitor.phaseToken(stage))
             }
         } else {
-            try? press("bridgevm.windows.runtime.stop", 2)
+            try? press("bridgevm.dashboard.back", 2) // Shut Down is on the dashboard; it may be showing already
+            try? press("bridgevm.dashboard.runtime.stop", 2)
             _ = wait(30, systemOffObserved)
         }
         if applicationIsRunning() { terminate() }

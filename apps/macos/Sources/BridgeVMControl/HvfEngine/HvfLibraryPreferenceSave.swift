@@ -14,13 +14,31 @@ extension HvfEngineSession {
         !hasActiveRuntimeWork && !hasRetainedAttachment && !workAdmissionGate.isChecking
     }
 
+    /// A suspended Windows continues only on the machine it was saved on (the VMM's suspend.rs): new CPUs, memory,
+    /// disks, network, display device or firmware resolution would make its next start fail.
+    var machineSettingsEditable: Bool { libraryPreferencesEditable && !isSuspended }
+
+    /// When a Settings control can change: `saved` while stopped, `machine` also not while suspended, `live` also
+    /// while Windows runs (HvfHostSettingLiveSave).
+    enum SettingKind { case saved, machine, live }
+    func canChange(_ kind: SettingKind) -> Bool {
+        guard persistsLibraryPreferences else { return true }
+        switch kind {
+        case .saved: return libraryPreferencesEditable
+        case .machine: return machineSettingsEditable
+        case .live: return libraryPreferencesEditable || HvfHostSettingLiveSave.liveSlug(self) != nil
+        }
+    }
+
     /// Returns nil once vm.json holds `change` (or already did), otherwise the refusal or warning.
     /// Only the keys `change` sets differ from the saved registration; nothing else is migrated.
-    func saveLibraryPreference(_ setting: String, publish: RegistrationPublish,
+    /// `machine`: the change waits while Windows is suspended (`machineSettingsEditable`).
+    func saveLibraryPreference(_ setting: String, machine: Bool = false, publish: RegistrationPublish,
                                change: (inout VMConfig) -> Void) -> String? {
         guard let context = config.libraryContext else { return nil }
         let stopFirst = "Shut down Windows before changing this setting."
         guard libraryPreferencesEditable else { return settingsWait(stopFirst) }
+        if machine, isSuspended { return HvfSuspend.resumeFirst }
         var current = context.config
         current.id = context.config.slug
         var updated = current
@@ -77,6 +95,7 @@ extension VMConfig {
         copy.retinaResolution = other.retinaResolution
         copy.commandKeyMode = other.commandKeyMode
         copy.virtioDisplayDriverInstalled = other.virtioDisplayDriverInstalled
+        copy.waitingDisplayDriver = other.waitingDisplayDriver
         copy.experimental3DAllowed = other.experimental3DAllowed
         copy.hardwareCursor = other.hardwareCursor
         copy.openGuestLinksOnMac = other.openGuestLinksOnMac

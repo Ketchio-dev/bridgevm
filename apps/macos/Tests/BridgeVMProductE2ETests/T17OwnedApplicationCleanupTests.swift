@@ -37,7 +37,7 @@ final class T17OwnedApplicationCleanupTests: XCTestCase {
             systemOffObserved: { systemOffChecks += 1; return false }, applicationIsRunning: { running },
             terminate: { running = false }, interrupt: {}, clock: { now }, pause: { now += $0 })
         XCTAssertTrue(clean, "Cleanup does not promote a missing Windows SYSTEM_OFF")
-        XCTAssertEqual(presses, ["bridgevm.windows.runtime.stop"])
+        XCTAssertEqual(presses, ["bridgevm.dashboard.back", "bridgevm.dashboard.runtime.stop"])
         XCTAssertGreaterThan(systemOffChecks, 0)
         XCTAssertGreaterThanOrEqual(now, 30)
     }

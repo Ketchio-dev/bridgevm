@@ -499,7 +499,7 @@ impl BootGeneration {
             let reason = self.automation_tick(probe, input_wake);
             host_reset = probe.services.live_input.take_host_reset();
             host_pause = probe.services.live_input.take_host_pause();
-            self.suspend_requested |= probe.services.live_input.take_host_suspend();
+            self.suspend_requested |= probe.services.live_input.take_host_suspend(false);
             if let Some(directory) = probe.services.live_input.take_host_save() {
                 self.save_requested = Some(directory);
             }

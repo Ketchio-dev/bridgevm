@@ -6,7 +6,6 @@ import Foundation
 /// `BVINPUT_CHORDS <uuid> MODIFIER_CHORDS` marker (bvagent-key-input.cs). A character key alone or
 /// with only Shift is text, which has its own path.
 enum HvfModifierChord {
-    static let token = "MODIFIER_CHORDS"
     static let modifiers = ["win", "ctrl", "alt", "shift"]
     static let navigation: Set<String> = ["left", "up", "right", "down", "home", "end", "pageup", "pagedown"]
     /// Keys that never type text.
@@ -17,7 +16,7 @@ enum HvfModifierChord {
                                                "\\": "backslash", ";": "semicolon", "'": "quote", "`": "grave",
                                                ",": "comma", ".": "period", "/": "slash"]
     /// The Print Screen key (the Mac's F13). The VMM builds it; an agent only after its
-    /// `BVINPUT_KEYS <uuid> PRINTSCREEN` marker (HvfInputCapabilityReceipt).
+    /// `BVINPUT_KEYS <uuid> PRINTSCREEN` marker (HvfInputCapability).
     static let printScreen = "printscreen"
     /// A held key: `down:<action>` is the first half of the action's events (its keys pressed, in order) and
     /// `up:<action>` the second (released in reverse), from the Mac's key-down to its key-up. The VMM keeps a held key

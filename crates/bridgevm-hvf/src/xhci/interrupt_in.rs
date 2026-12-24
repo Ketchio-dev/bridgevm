@@ -1,7 +1,6 @@
 use crate::fwcfg::GuestMemoryMut;
 
 use super::{
-    dci3_rearm::Dci3RearmPolicy,
     hid_endpoint::{DCI3, EP_STATE_HALTED},
     setup_input_report::{HID_BOOT_KEYBOARD_NO_KEY_REPORT, HID_BOOT_KEYBOARD_REPORT_LEN},
     trace::xhci_trace,
@@ -14,22 +13,10 @@ use super::{
 };
 
 impl XhciController {
+    /// Answers the guest's DCI3 transfer with the next queued report. The ring
+    /// is only consumed forwards: a TRB of the other cycle is one the guest has
+    /// not posted yet, or one that already completed.
     pub(crate) fn process_queued_dci3_input(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
-        self.process_dci3_interrupt_in_transfer_with_rearm(mem, Dci3RearmPolicy::ReusableQueueDrain)
-    }
-
-    pub(super) fn process_dci3_interrupt_in_transfer_after_doorbell(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> bool {
-        self.process_dci3_interrupt_in_transfer_with_rearm(mem, Dci3RearmPolicy::AfterDoorbell)
-    }
-
-    fn process_dci3_interrupt_in_transfer_with_rearm(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-        policy: Dci3RearmPolicy,
-    ) -> bool {
         if self.hid_endpoints[0].state >= EP_STATE_HALTED || self.slot1_dci3_dequeue == 0 {
             return false;
         }
@@ -41,11 +28,6 @@ impl XhciController {
                     self.slot1_dci3_dequeue = link.link_target();
                     if link.control & TRB_LINK_TOGGLE_CYCLE != 0 {
                         self.slot1_dci3_dcs = !self.slot1_dci3_dcs;
-                        if self.slot1_dci3_dequeue == self.slot1_dci3_ring_base
-                            && self.slot1_dci3_ring_base != 0
-                        {
-                            self.slot1_dci3_two_entry_queue_rearm = true;
-                        }
                     }
                     self.write_output_dequeue(mem, DCI3);
                 }
@@ -53,17 +35,14 @@ impl XhciController {
                     return self.complete_slot1_dci3_normal_td(mem, normal);
                 }
                 _ => {
-                    if !self.rearm_slot1_dci3_to_ring_base_if_queued(mem, policy) {
-                        if self.has_queued_setup_input_report() {
-                            xhci_trace!(
-                                "DCI3 drain blocked dequeue={:#x} ring_base={:#x} dcs={} trb={ready:x?}",
-                                self.slot1_dci3_dequeue,
-                                self.slot1_dci3_ring_base,
-                                self.slot1_dci3_dcs,
-                            );
-                        }
-                        return false;
+                    if self.has_queued_setup_input_report() {
+                        xhci_trace!(
+                            "DCI3 drain blocked dequeue={:#x} dcs={} trb={ready:x?}",
+                            self.slot1_dci3_dequeue,
+                            self.slot1_dci3_dcs,
+                        );
                     }
+                    return false;
                 }
             }
         }
@@ -97,8 +76,7 @@ impl XhciController {
             return false;
         };
         if self.hold_keyboard_reports {
-            // The walk above still ran: only a doorbell may rewind a reposted
-            // ring, and Stop Endpoint must name this TD.
+            // The walk above still ran: Stop Endpoint must name this TD.
             return false;
         }
         let can_emit_queued_report =
@@ -116,9 +94,6 @@ impl XhciController {
         if can_emit_queued_report {
             self.record_setup_input_report_emitted(queued_report);
             self.boot_keyboard_report_queue.pop_front();
-            if !self.has_queued_setup_input_report() {
-                self.slot1_dci3_two_entry_queue_rearm = false;
-            }
         }
         self.slot1_dci3_dequeue = next_dequeue;
         if event_data.is_some_and(|event_data| event_data.toggles_cycle) {

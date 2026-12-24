@@ -7,6 +7,8 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+#[path = "media_lease_lock.rs"]
+mod lock;
 #[path = "media_lease_os.rs"]
 mod os;
 #[path = "media_lease_update.rs"]
@@ -31,9 +33,8 @@ impl MediaLease {
 
 impl Drop for MediaLease {
     fn drop(&mut self) {
-        // close alone retains the lock while fork/dup descriptions survive.
-        for file in self.files.values() {
-            let _ = os::lock(file, libc::LOCK_UN);
+        for (key, file) in &self.files {
+            lock::unlock_key(key, file);
         }
     }
 }

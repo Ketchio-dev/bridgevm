@@ -19,6 +19,13 @@ pub enum SetupInputAction {
         modifier: u8,
         usage: u8,
     },
+    /// A typed character. Its reports may follow each other faster than a
+    /// key's (`VirtPlatform::set_xhci_text_report_interval`).
+    Text {
+        name: &'static str,
+        modifier: u8,
+        usage: u8,
+    },
 }
 
 impl SetupInputAction {
@@ -27,7 +34,7 @@ impl SetupInputAction {
             Self::Tab => "tab",
             Self::Enter => "enter",
             Self::Space => "space",
-            Self::Key { name, .. } => name,
+            Self::Key { name, .. } | Self::Text { name, .. } => name,
         }
     }
 
@@ -36,13 +43,13 @@ impl SetupInputAction {
             Self::Tab => 0x2b,
             Self::Enter => 0x28,
             Self::Space => 0x2c,
-            Self::Key { usage, .. } => usage,
+            Self::Key { usage, .. } | Self::Text { usage, .. } => usage,
         }
     }
 
     const fn modifier(self) -> u8 {
         match self {
-            Self::Key { modifier, .. } => modifier,
+            Self::Key { modifier, .. } | Self::Text { modifier, .. } => modifier,
             Self::Tab | Self::Enter | Self::Space => 0,
         }
     }
@@ -78,6 +85,7 @@ enum SetupInputReportKind {
 pub(super) struct SetupInputReport {
     kind: SetupInputReportKind,
     report: [u8; 8],
+    text: bool,
 }
 
 impl SetupInputReport {
@@ -103,6 +111,10 @@ impl BootKeyboardReportQueue {
         self.reports.pop_front();
     }
 
+    pub(super) fn unread(&self) -> impl Iterator<Item = [u8; 8]> + '_ {
+        self.reports.iter().map(|report| report.bytes())
+    }
+
     /// A controller reset: the guest re-enumerates the keyboard, so nothing stays held either.
     pub(super) fn clear(&mut self) {
         self.reports.clear();
@@ -111,7 +123,7 @@ impl BootKeyboardReportQueue {
 
     /// The held keys' report, plus `extra` (a tap's modifier and usage) when given. A tap with every
     /// slot held takes the last one for its own key report.
-    fn held_report(&self, extra: Option<(u8, u8)>) -> [u8; 8] {
+    pub(super) fn held_report(&self, extra: Option<(u8, u8)>) -> [u8; 8] {
         let mut report = HID_BOOT_KEYBOARD_NO_KEY_REPORT;
         let mut slot = 2;
         for (modifier, usage) in self.held.iter().copied().chain(extra) {
@@ -143,13 +155,16 @@ impl BootKeyboardReportQueue {
         }
         let release = self.held_report(None);
         for action in actions {
+            let text = matches!(action, SetupInputAction::Text { .. });
             self.reports.push_back(SetupInputReport {
                 kind: SetupInputReportKind::Key,
                 report: self.held_report(Some((action.modifier(), action.usage()))),
+                text,
             });
             self.reports.push_back(SetupInputReport {
                 kind: SetupInputReportKind::Release,
                 report: release,
+                text,
             });
         }
         Ok(actions.len() * 2)
@@ -190,6 +205,7 @@ impl BootKeyboardReportQueue {
         self.reports.push_back(SetupInputReport {
             kind,
             report: self.held_report(None),
+            text: false,
         });
         Ok(1)
     }
@@ -207,7 +223,6 @@ impl XhciController {
     ) -> Result<(), XhciSetupInputQueueError> {
         match self.boot_keyboard_report_queue.queue_actions(actions) {
             Ok(queued_reports) => {
-                self.arm_two_entry_dci3_queue_rearm_if_consumed();
                 self.setup_input_report_stats.queued_actions += actions.len() as u64;
                 self.setup_input_report_stats.queued_reports += queued_reports as u64;
                 xhci_trace!("setup input queued {actions:?}");
@@ -229,9 +244,6 @@ impl XhciController {
     ) -> Result<(), XhciSetupInputQueueError> {
         match self.boot_keyboard_report_queue.queue_hold(action, down) {
             Ok(queued_reports) => {
-                if queued_reports > 0 {
-                    self.arm_two_entry_dci3_queue_rearm_if_consumed();
-                }
                 let stats = &mut self.setup_input_report_stats;
                 stats.queued_actions += 1;
                 stats.queued_reports += queued_reports as u64;
@@ -250,6 +262,13 @@ impl XhciController {
 
     pub(crate) fn pending_keyboard_reports(&self) -> usize {
         self.boot_keyboard_report_queue.reports.len()
+    }
+
+    /// Whether the next keyboard report is part of a typed character.
+    pub(crate) fn next_keyboard_report_is_text(&self) -> bool {
+        self.boot_keyboard_report_queue
+            .peek()
+            .is_some_and(|report| report.text)
     }
 
     pub(super) fn has_queued_setup_input_report(&self) -> bool {

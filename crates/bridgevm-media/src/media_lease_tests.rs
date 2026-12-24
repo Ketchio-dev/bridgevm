@@ -1,6 +1,7 @@
 use super::*;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 #[path = "media_lease_lifecycle_tests.rs"]
 mod lifecycle;
 
@@ -88,6 +89,49 @@ fn a_later_created_file_still_conflicts_on_its_path() {
         MediaLease::acquire([disk.as_path()]).unwrap_err().kind(),
         io::ErrorKind::WouldBlock
     );
+}
+
+/// macOS' tmp_cleaner unlinks files in /tmp untouched for over three days, locked or not: a VM that
+/// ran longer no longer owned its disks, and the next writer got a lease on them.
+#[test]
+fn cleaning_tmp_does_not_free_owned_media() {
+    let s = Scratch::new("lease-tmp-cleaner");
+    let disk = s.write("disk", b"d");
+    let lease = MediaLease::acquire([disk.as_path()]).unwrap();
+    let in_tmp = PathBuf::from(format!("/tmp/bridgevm-media-leases-{}", os::uid()));
+    for key in lease.files.keys() {
+        let _ = fs::remove_file(in_tmp.join(key));
+    }
+    assert_eq!(
+        MediaLease::acquire([disk.as_path()]).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+}
+
+/// Releasing unlinks the lock file; whoever opened it just before must not end up owning a nameless one.
+#[test]
+fn contending_owners_exclude_each_other_and_leave_no_lock_file() {
+    let (uid, key) = (os::uid(), format!("contend-{}", std::process::id()));
+    let root = os::private_root(uid).unwrap();
+    let (owners, taken) = (AtomicU32::new(0), AtomicU32::new(0));
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    let Ok(file) = lock::lock_key(&root, &key, uid) else {
+                        continue;
+                    };
+                    assert_eq!(owners.fetch_add(1, SeqCst), 0, "two owners");
+                    std::thread::yield_now();
+                    taken.fetch_add(1, SeqCst);
+                    owners.fetch_sub(1, SeqCst);
+                    lock::unlock_key(&key, &file);
+                }
+            });
+        }
+    });
+    assert!(taken.into_inner() > 0);
+    assert!(!root.join(key).exists());
 }
 
 #[test]

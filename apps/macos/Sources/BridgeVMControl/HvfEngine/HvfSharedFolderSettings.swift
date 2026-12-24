@@ -12,7 +12,7 @@ struct HvfSharedFolderSettings: View {
     @FocusState private var focusedField: Field?
     private enum Field { case host, guest }
 
-    var isDisabled: Bool { session.persistsLibraryPreferences && !session.libraryPreferencesEditable }
+    var isDisabled: Bool { !session.canChange(.saved) }
     /// The visible pair, or nil while either half is still empty.
     var draft: HvfSharedFolderSelection? {
         hostDir.isEmpty || guestDir.isEmpty ? nil : HvfSharedFolderSelection(hostPath: hostDir, guestPath: guestDir)

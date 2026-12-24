@@ -4,7 +4,6 @@ import Foundation
 /// residents build only Ctrl+A/C/V/X/Y/Z, so an ordered stream queues the rest of this set
 /// only after the guest's separate `BVINPUT_CHORDS <uuid> CTRL_SHIFT_CHORDS` marker.
 enum HvfControlChordKeys {
-    static let token = "CTRL_SHIFT_CHORDS"
     static let extended: Set<String> = Set("bdefghijklmnopqrstuw".map { "ctrl+\($0)" } + (1...12).map { "shift+f\($0)" }
         + ["ctrl+enter", "ctrl+tab", "ctrl+shift+tab", "shift+delete"])
     /// NSEvent private-use function-key scalars plus forward delete and Insert (a PC keyboard's Insert is the Mac's

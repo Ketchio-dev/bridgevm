@@ -123,6 +123,20 @@ final class HvfKeyHoldTests: XCTestCase {
         }
     }
 
+    /// Alt+F4 closes the app window at the key-down. With no other app window to take the key-up, Windows would repeat
+    /// Alt+F4 until the next press. A window closing behind the key one leaves the keys held in that one alone.
+    func testAnAppWindowThatClosesUnderAHeldKeyReleasesIt() throws {
+        for isKey in [true, false] {
+            try withClockedSession(hold: nil) { session, fixture, _ in
+                let view = FBLayerView(session: session, crop: CGRect(x: 0, y: 0, width: 10, height: 10))
+                view.windowIsKey = { isKey }
+                try press(Key(characters: "\u{f707}", keyCode: 0x76), session, flags: .option)
+                view.teardown() // HvfAppMacNSWindow.close, before the window resigns key
+                XCTAssertEqual(try legacy(fixture), ["KEY down:alt+f4"] + (isKey ? ["KEY up:alt+f4"] : []))
+            }
+        }
+    }
+
     /// Windows keeps its focus when the Mac window loses it (⌘Tab, a click in another app): what is still queued goes
     /// in after the request in flight, in order, and the held key goes up after it.
     func testFocusLossKeepsQueuedInputForWindowsAndStillReleasesAHeldKey() throws {
@@ -232,11 +246,10 @@ final class HvfKeyHoldTests: XCTestCase {
         }
         let id = UUID()
         for hold in [false, true] {
-            var receipt = HvfInputCapabilityReceipt(id: id)
-            for line in ["BVAGENT CMD INPUTCAPS \(id.uuidString) exit=0", "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536",
-                         "BVINPUT_CHORDS \(id.uuidString) MODIFIER_CHORDS"] + (hold ? ["BVINPUT_KEYS \(id.uuidString) HOLD"] : []) {
-                XCTAssertNil(receipt.consume(line))
-            }
+            var receipt = HvfInputCapabilitiesRequest(id: id)
+            XCTAssertEqual(receipt.consume(lines: ["BVAGENT CMD INPUTCAPS \(id.uuidString) exit=0", "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536",
+                         "BVINPUT_CHORDS \(id.uuidString) MODIFIER_CHORDS"] + (hold ? ["BVINPUT_KEYS \(id.uuidString) HOLD"] : [])
+                + ["BVAGENT END INPUTCAPS \(id.uuidString)"]), .supported)
             XCTAssertEqual(receipt.supports(.key("down:ctrl+s")), hold)
             XCTAssertEqual(receipt.supports(.key("up:left")), hold)
             XCTAssertTrue(receipt.supports(.key("ctrl+s")))

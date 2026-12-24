@@ -9,8 +9,8 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         typealias Destination = HvfVMSettingsSheet.Destination
         XCTAssertEqual(Destination.matches(" RAM "), [.hardware])
         XCTAssertEqual(Destination.matches("Use Defaults"), [.hardware])
-        XCTAssertEqual(Destination.matches("background"), [.general])
-        XCTAssertEqual(Destination.matches(ControlDisplayCloseChoice.background.title), [.general])
+        XCTAssertEqual(Destination.matches("background"), [.allVMs])
+        XCTAssertEqual(Destination.matches(ControlDisplayCloseChoice.background.title), [.allVMs])
         XCTAssertTrue(Destination.matches("3D").isEmpty)
         XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics"), [.display])
         XCTAssertEqual(Destination.matches("Install Display Driver"), [.display])
@@ -18,9 +18,9 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertEqual(Destination.matches("Enable networking"), [.network])
         XCTAssertEqual(Destination.matches("Discard changes at shutdown"), [.disk])
         XCTAssertEqual(Destination.matches("Print to Mac"), [.sharing])
-        XCTAssertEqual(Destination.matches("Command key"), [.input])
+        XCTAssertEqual(Destination.matches("Command key"), [.keyboard])
         XCTAssertEqual(Destination.matches("port FORWARD"), [.network])
-        XCTAssertEqual(Destination.matches("disk"), [.hardware, .disk])
+        XCTAssertEqual(Destination.matches("disk"), [.disk])
         XCTAssertTrue(Destination.matches("not a setting").isEmpty)
 
         let fixture = try HvfRuntimeSessionStoreFixture()
@@ -90,8 +90,8 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         }
         XCTAssertFalse(nameFieldIsVisible())
         let jump = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-            timestamp: 0, windowNumber: 0, context: nil, characters: "5", charactersIgnoringModifiers: "5",
-            isARepeat: false, keyCode: 23))
+            timestamp: 0, windowNumber: 0, context: nil, characters: "6", charactersIgnoringModifiers: "6",
+            isARepeat: false, keyCode: 22))
         XCTAssertTrue(host.performKeyEquivalent(with: jump) || window.performKeyEquivalent(with: jump))
         let deadline = ContinuousClock.now + .seconds(2)
         while !nameFieldIsVisible() && ContinuousClock.now < deadline {

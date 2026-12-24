@@ -42,7 +42,7 @@ extension LibraryModel {
               !VMRelocationJournal.isPending(saved, rootURL: rootURL) else { return .configurationChanged }
         guard saved.engineKind == .hvfEngine, saved.installPending != true else { return .unsupportedTarget }
         let hostSettingPending = HvfHostSettingLiveSave.pending[saved.slug] != nil
-        let driverPending = HvfDisplayDriverFlag.pending[saved.slug]
+        let driverPending = HvfDisplayDriverFlag.pending[saved.slug] ?? saved.waitingDisplayDriver
         // A failed save at stop can still be pending. Saving now would drop that choice or report a false no-op.
         var pending = false
         switch request.setting {
@@ -54,7 +54,7 @@ extension LibraryModel {
             // Retrying a failed 3D enable will hide Retina. Keep its saved choice until then.
             pending = hostSettingPending || (driverPending?.use3D == true && (saved.retinaResolution ?? false) != on)
         case .toggle(.hardwareCursor, _):
-            guard HvfHardwareCursorToggle.isShown(saved) else { return .unsupportedTarget }
+            guard saved.virtioDisplayDriverInstalled == true else { return .unsupportedTarget }
             pending = hostSettingPending || driverPending != nil
         case .commandKey, .toggle(.autoStart, _): pending = hostSettingPending
         case .resolution, .toggle: break

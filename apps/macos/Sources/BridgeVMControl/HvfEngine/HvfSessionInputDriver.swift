@@ -172,6 +172,14 @@ final class HvfSessionInputDriver {
         reportStopped()
     }
 
+    /// The router refuses changed ownership after discarding its queue. That path returns no stream
+    /// update; expose only the discarded count to diagnostics without changing routing or polling.
+    private func observeBindingDiscard(held: Int) {
+        if router.failure == .bindingChanged, held > router.count {
+            onUpdate?(.cancelled(.sessionChanged, discarded: held - router.count))
+        }
+    }
+
     private func startPumpIfNeeded() {
         guard router.count > 0, timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] _ in

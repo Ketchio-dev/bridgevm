@@ -88,17 +88,14 @@ class Contracts(NativeRuntimeAliasCases, NativeRuntimeControlCases, NativeRuntim
             self.assertNotEqual(denied.returncode, 0)
             self.assertIn("BridgeVM is already open with this VM library.", denied.stderr)
             self.assertFalse((duplicate / "ready").exists())
-        self.assertTrue((self.namespace / "owner.lock").is_file())
         self.assertFalse((self.namespace / "status.sock").exists())
 
-    def test_crash_reclaims_stale_socket_with_same_permanent_lock(self):
+    def test_crash_reclaims_stale_socket(self):
         with self.owner() as (process, _):
-            lock_inode = (self.namespace / "owner.lock").stat().st_ino
             process.kill()
             process.wait(timeout=3)
         self.assertTrue((self.namespace / "status.sock").exists())
         with self.owner():
-            self.assertEqual((self.namespace / "owner.lock").stat().st_ino, lock_inode)
             result = self.call("query", self.library)
             self.assertEqual(result.returncode, 0, result.stderr)
 

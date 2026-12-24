@@ -83,7 +83,8 @@ final class A9ImportProductRunner {
     }
 
     private func stopOwnedApplication() -> Bool {
-        if let ui { try? ui.press("bridgevm.windows.runtime.stop", timeout: 2) }
+        try? ui?.press("bridgevm.dashboard.back", timeout: 2) // Shut Down is on the dashboard
+        try? ui?.press("bridgevm.dashboard.runtime.stop", timeout: 2)
         _ = T17Wait.until(timeout: 30) { HvfStopLine.systemOffObserved(in: T17BoundedLog.text(self.request.runLog, whole: true)) }
         guard let application else { return true }
         if application.isRunning { application.terminate() }

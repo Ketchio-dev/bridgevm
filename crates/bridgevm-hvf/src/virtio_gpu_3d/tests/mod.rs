@@ -415,11 +415,12 @@ fn pre_context_wddm_copy_region_updates_scattered_local_scanout_backing() {
     );
 
     let mut dst_pixels = vec![0u8; 48];
-    assert!(read_scattered_backing_into(
+    assert!(crate::virtio_gpu::read_from_backing_into_from(
         &mem,
         &dst_entries,
         0,
-        &mut dst_pixels
+        &mut dst_pixels,
+        &mut Default::default()
     ));
     assert_eq!(&dst_pixels[0..8], &src_pixels[20..28]);
     assert_eq!(&dst_pixels[16..24], &src_pixels[36..44]);

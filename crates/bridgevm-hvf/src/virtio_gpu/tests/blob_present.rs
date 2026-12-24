@@ -300,6 +300,35 @@ fn a_device_reset_waits_for_a_blob_copy_reading_the_mapping() {
 }
 
 #[test]
+fn a_late_flush_of_the_old_buffer_does_not_show_the_new_one_early() {
+    for new_height in [H, H - 1] {
+        let Guest {
+            mut dev,
+            mut mem,
+            mut buffers,
+            backend: _backend,
+        } = guest_with_blobs(&[47, 48]);
+        let path = fb_path();
+        dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+        flip(&mut dev, &mut mem, 47);
+        command(&mut dev, &mut mem, &flush_req(47, rect(0, 0, W, H)));
+        let shown = std::fs::read(&path).unwrap();
+        // The new buffer is bound, maybe in a new mode, but not drawn yet.
+        buffers[1].fill(0);
+        dev.request_display_resolution(W, new_height);
+        bind(&mut dev, &mut mem, 48, new_height, RGB10A2);
+        command(&mut dev, &mut mem, &flush_req(47, rect(0, 0, W, H)));
+        assert_eq!(std::fs::read(&path).unwrap(), shown, "height {new_height}");
+        // Its own flush shows it.
+        let want = draw_format(&mut buffers[1], RGB10A2, 0x30);
+        command(&mut dev, &mut mem, &flush_req(48, rect(0, 0, W, H)));
+        let len = (STRIDE * new_height) as usize;
+        assert_eq!(published(&path)[..len], want[..len]);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
 fn flipping_between_two_blobs_and_back_maps_each_once() {
     let Guest {
         mut dev,

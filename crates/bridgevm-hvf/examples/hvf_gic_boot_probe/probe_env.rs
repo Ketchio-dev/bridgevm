@@ -77,6 +77,12 @@ pub(crate) const XHCI_REPORT_INTERVAL_DEFAULT_MS: u64 = 30;
 
 pub(crate) const XHCI_REPORT_INTERVAL_MAX_MS: u64 = 10_000;
 
+/// Between the reports of typed text: just under one input tick
+/// (`live_input::POLL_INTERVAL`), as the default above is just under two, so a
+/// report is due whenever a tick comes.
+pub(crate) const XHCI_TEXT_REPORT_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(15);
+
 /// Pointer reports are spaced at most 4 ms apart (250 Hz), above any host
 /// event rate; adjacent moves are coalesced before they get here.
 pub(crate) const XHCI_POINTER_REPORT_INTERVAL: std::time::Duration =

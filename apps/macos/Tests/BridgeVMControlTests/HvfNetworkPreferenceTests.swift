@@ -25,7 +25,7 @@ final class HvfNetworkPreferenceTests: XCTestCase {
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
         XCTAssertTrue(session.config.virtioNet, "An absent key keeps the default on")
 
-        // HvfNetworkToggle turned off while stopped saves, rebinds in place and reloads.
+        // Enable networking turned off while stopped saves, rebinds in place and reloads.
         XCTAssertTrue(session.applyNetworkToggle(false) == (false, nil))
         XCTAssertEqual(library.latestConfiguration(for: saved).networkEnabled, false)
         XCTAssertTrue(library.hvfRuntimeDetailSession(for: saved) === session, "Rebound, not replaced")
@@ -49,7 +49,7 @@ final class HvfNetworkPreferenceTests: XCTestCase {
         defer { fixture.clean() }
         let saved = fixture.config(); fixture.save(saved)
         let library = fixture.library(probe: probe)
-        XCTAssertNil(try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)).saveNetworkPreference(false))
+        XCTAssertNil(try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved)).applyNetworkToggle(false).message)
         let current = library.latestConfiguration(for: saved)
         XCTAssertEqual(current.networkEnabled, false)
         let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: current))
@@ -70,7 +70,7 @@ final class HvfNetworkPreferenceTests: XCTestCase {
         defer { fixture.clean() }
         let saved = fixture.config(); fixture.save(saved)
         let first = fixture.library(probe: probe)
-        XCTAssertNil(try XCTUnwrap(first.hvfRuntimeDetailSession(for: saved)).saveNetworkPreference(false))
+        XCTAssertNil(try XCTUnwrap(first.hvfRuntimeDetailSession(for: saved)).applyNetworkToggle(false).message)
         XCTAssertEqual(first.latestConfiguration(for: saved).networkEnabled, false)
         let relaunched = fixture.library(probe: HvfClipboardSyncProbe())
         let session = try XCTUnwrap(relaunched.hvfRuntimeDetailSession(for: saved))

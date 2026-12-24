@@ -12,19 +12,10 @@ struct HvfNegotiatedInputStream {
     private var capability: HvfInputCapabilitiesRequest?
     private var stream = HvfAcknowledgedInputStream()
     var count: Int { stream.count }
-    /// Generic chords reach the guest through the VMM until this stream is ready, then only with the agent's marker.
-    var modifierChords: Bool { state != .ready || capability?.modifierChords == true }
-    /// Only a ready stream to an agent with the marker takes raw-unit scrolls; everything else gets notches.
-    var scrollUnits: Bool { state == .ready && capability?.scrollUnits == true }
-    /// Held modifiers on a pointer action and the middle button likewise reach only an agent with their markers.
-    var pointerModifiers: Bool { state == .ready && capability?.pointerModifiers == true }
-    var middleButton: Bool { state == .ready && capability?.middleButton == true }
-    var xButtons: Bool { state == .ready && capability?.xButtons == true }
-    /// And only such an agent is asked where its text caret is.
-    var caret: Bool { state == .ready && capability?.caret == true }
-    /// Keys held from press to release reach the guest through the VMM until this stream is ready, then only with the
-    /// agent's marker (HvfModifierChord.down).
-    var keyHold: Bool { state != .ready || capability?.keyHold == true }
+    /// A stream that is not ready leaves its input to the VMM, which takes none of the agent's extensions.
+    func takes(_ marker: HvfInputCapability) -> Bool { state == .ready && capability?.takes(marker) == true }
+    /// The events not confirmed yet, the one in flight first.
+    var unconfirmed: [HvfOrderedInputQueue.Event] { stream.unconfirmed }
 
     mutating func sealTail() { stream.sealTail() }
 
@@ -41,10 +32,9 @@ struct HvfNegotiatedInputStream {
         if !serviceReady {
             return state == .disconnected ? nil : reset(.sessionChanged)
         }
-        if lines.contains(where: {
-            $0.hasPrefix("BVAGENT READY") || $0.hasPrefix("BVAGENT re-READY") ||
-            $0.hasPrefix("BVAGENT SERVICE start") || HvfGuestResetRecord.matches($0)
-        }) { return reset(.sessionChanged) }
+        // Checked for the whole batch before any receipt in it: neither the handshake nor an input request
+        // outlives the agent instance it was sent to.
+        if lines.contains(where: HvfSessionInputFailure.endsAgentInstance) { return reset(.sessionChanged) }
         switch state {
         case .disconnected:
             // Early guest services can delay the read-only query. Keep serving legacy input while waiting.
@@ -69,7 +59,7 @@ struct HvfNegotiatedInputStream {
         case .waitingForLegacy:
             if legacyQuiescent { state = .ready }
         case .ready:
-            let update = stream.advance(lines: lines, now: now, queuedTextDispatch: capability?.queuedTextDispatch == true, send: send)
+            let update = stream.advance(lines: lines, now: now, queuedTextDispatch: takes(.queuedTextDispatch), send: send)
             if case let .cancelled(reason, _) = update, !reason.permitsLegacyRetry { state = .failed }
             return update
         case .unavailable, .failed:

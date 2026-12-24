@@ -32,11 +32,14 @@ fn drain(dev: &mut VirtioPciGpu) {
 }
 
 fn fixture() -> (VirtioPciGpu, TestMem, Arc<Mutex<MockBackend>>) {
+    fixture_with(FORMAT_B8G8R8X8_UNORM)
+}
+
+fn fixture_with(fmt: u32) -> (VirtioPciGpu, TestMem, Arc<Mutex<MockBackend>>) {
     let backend = Arc::new(Mutex::new(MockBackend::new_venus()));
     let mut dev = VirtioPciGpu::with_3d_backend(16, 16, Box::new(backend.clone()));
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
     let mut create = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_CREATE_3D);
-    let fmt = FORMAT_B8G8R8X8_UNORM;
     for field in [31, 2, fmt, 0x14000a, 20, 19, 1, 1, 0, 0, 1, 0] {
         create.extend_from_slice(&field.to_le_bytes());
     }
@@ -106,6 +109,37 @@ fn check_view(deferred: bool, asynchronous: bool) {
         host.async_present_starts.len(),
         if asynchronous { 3 } else { 0 }
     );
+}
+
+/// The renderer reads these back in guest byte order: alpha, red, green, blue.
+#[test]
+fn alpha_first_readbacks_are_shown_in_their_own_colours() {
+    for format in [FORMAT_A8R8G8B8_UNORM, FORMAT_X8R8G8B8_UNORM] {
+        for asynchronous in [false, true] {
+            let (mut dev, mut mem, backend) = fixture_with(format);
+            dev.set_3d_scanout_deferred(asynchronous);
+            dev.set_3d_scanout_async_present(asynchronous);
+            backend.lock().unwrap().async_present = asynchronous;
+            bind(&mut dev, &mut mem, rect(0, 0, 16, 16));
+            // The whole frame is swapped in; a part of the next is composited.
+            for (area, [r, g, b]) in [
+                (rect(0, 0, 16, 16), [0xc0, 0x40, 0x10]),
+                (rect(0, 0, 1, 1), [0x20, 0x80, 0xe0]),
+            ] {
+                let pixels = [0, r, g, b].repeat(20 * 19);
+                let mut host = backend.lock().unwrap();
+                host.scanout_images.insert(31, pixels);
+                drop(host);
+                send(&mut dev, &mut mem, &flush_req(31, area));
+                drain(&mut dev);
+                assert_eq!(
+                    dev.gpu.scanout[..4],
+                    [b, g, r, 0],
+                    "{format} {asynchronous}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
