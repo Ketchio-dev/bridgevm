@@ -37,7 +37,7 @@ foreach ($command in $cases.Keys) {
     if (@($down | Where-Object { $_.Data.Keyboard.Flags -band 2 }).Count -ne 0 -or @($up | Where-Object { -not ($_.Data.Keyboard.Flags -band 2) }).Count -ne 0) { throw "key-up flag outside up: $command" }
 }
 if ((([BridgeVM.BvUnicodeInput]::BuildKey('down:ctrl+left') + [BridgeVM.BvUnicodeInput]::BuildKey('up:ctrl+left')) | ForEach-Object { '{0}:{1}' -f $_.Data.Keyboard.VirtualKey, $_.Data.Keyboard.Flags }) -join ',' -cne '17:0,37:1,37:3,17:2') { throw 'wrong held chord order' }
-foreach ($bad in @('down:', 'up:', 'down:a', 'up:shift+s', 'down:ctrl+alt+delete', 'up:ctrl+alt+delete', 'down:up:left', 'up:down:left', 'hold:left', 'DOWN:left', 'Up:left', 'down: left', 'down:left ', ('down:ctrl+' + 'a' * 28))) {
+foreach ($bad in @('down:', 'up:', 'down:shift+a', 'down:aa', 'up:shift+s', 'down:ctrl+alt+delete', 'up:ctrl+alt+delete', 'down:up:left', 'up:down:left', 'hold:left', 'DOWN:left', 'Up:left', 'down: left', 'down:left ', ('down:ctrl+' + 'a' * 28))) {
     $blocked = $false
     try { [BridgeVM.BvUnicodeInput]::BuildKey($bad) | Out-Null } catch { $blocked = $true }
     if (-not $blocked) { throw "unsupported held key accepted: $bad" }
@@ -122,4 +122,22 @@ Assert-Pointer 'scroll:-1@0x0' 'm32769,m2048'
 Assert-Pointer 'click:0x0:c' '17:0,m32771,m32773,17:0'
 Assert-Held 'up:ctrl+left' '37:3,17:2'
 Assert-Pointer 'scroll:-1@0x0:c' '17:0,m32769,m2048,17:2'
+# Physical keys held together with the mouse, as in a game (W+D+Shift+Space, a click and a move), released in another order:
+# each is one event and nothing stays down.
+$down = @{}
+$keys = [BridgeVM.BvUnicodeInput+Sender]({ param($events)
+    foreach ($event in $events) {
+        if ($event.Type -eq 1) { $code = "$($event.Data.Keyboard.VirtualKey)"; if ($event.Data.Keyboard.Flags -band 2) { $down.Remove($code) } else { $down[$code] = $true } }
+        elseif ($event.Data.Mouse.Flags -eq 2) { $down['left'] = $true } elseif ($event.Data.Mouse.Flags -eq 4) { $down.Remove('left') }
+    }
+    return [uint32]$events.Length }.GetNewClosure())
+foreach ($step in 'down:w', 'down:shift', 'moveby:5,1', 'down:d', 'press:here', 'down:space', 'moveby:3,0') {
+    $count = if ($step -match 'here|moveby') { [BridgeVM.BvUnicodeInput]::InsertPointer($step, $keys) } else { [BridgeVM.BvUnicodeInput]::InsertKey($step, $keys) }
+    if ($count -ne 1) { throw "more than one event: $step" }
+}
+if (((@($down.Keys) | Sort-Object) -join ',') -cne '16,32,68,87,left') { throw "not all held: $($down.Keys)" }
+foreach ($step in 'up:shift', 'up:w', 'release:here', 'up:d', 'up:space') {
+    if ($step -eq 'release:here') { [void][BridgeVM.BvUnicodeInput]::InsertPointer($step, $keys) } else { [void][BridgeVM.BvUnicodeInput]::InsertKey($step, $keys) }
+}
+if ($down.Count -ne 0) { throw "still down: $($down.Keys)" }
 Write-Output 'Guest key chord contracts: PASS (no native input injected)'
