@@ -532,7 +532,7 @@ def animation_metrics(samples) -> dict:
             held_since = observed
         held = bar
 
-        if not seq_delta:  # rejected header (None) or repeat (0): no new publication
+        if not seq_delta:  # baseline (None) or repeat (0): no new publication
             continue
         skipped += max(0, seq_delta // 2 - 1)
         if bar is None:
@@ -580,9 +580,10 @@ def consume_display(path: Path, seconds: float, hz: float = 120.0, *, animation:
                 frames += 1
                 stamps.append(published)
                 ages.append((now - published) / 1e6)
-            if animation and frames:  # exclude the possibly old baseline and all its repeats
-                bar = animation_bar(view, seq) if stable else None
-                bars.append((delta, published, now, bar))
+            if animation and stable:
+                # Include a frozen baseline, but never its pre-window time. A busy
+                # header is not a gap if the next stable sequence is still adjacent.
+                bars.append((delta, published, now, animation_bar(view, seq)))
             os.pwrite(fd, struct.pack("<Q", now), 32)
             tick += 1 / hz
             time.sleep(max(0.0, tick - time.perf_counter()))

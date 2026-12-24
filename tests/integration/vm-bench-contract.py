@@ -314,10 +314,14 @@ class VmBenchContract(unittest.TestCase):
 
     def test_animation_hold_uses_only_contiguous_observations_including_repeats(self):
         with self.animation_source() as (sample, publish, clock):
-            # Baseline repeats through tick 2. A single publication, already 80 ms old,
-            # is observed on ticks 3..47, not through the end of the six seconds.
-            self.assertNotIn("display-bar-hold-ms-max", sample([]))
-            still = sample([None, None, (4, 100, 320, 80)])
+            # A frozen baseline has no new publications, but we see the same
+            # readable position on ticks 0 through 47. Don't include its prior age.
+            frozen = sample([])
+            self.assertEqual(frozen["display-bar-hold-ms-max"], 5875.0)
+            self.assertEqual(frozen["display-fps"], 0)
+            self.assertEqual(frozen["display-bar-changes"], 0)
+            # Position changes at tick 3. Its publication timestamp is 80 ms old.
+            still = sample([None, None, (4, 90, 320, 80)])
             self.assertEqual(still["display-bar-hold-ms-max"], 5500.0)
             self.assertEqual(still["display-fps"], round(1 / 6, 1))
             self.assertNotIn("display-bar-gap-ms-max", still)
@@ -328,14 +332,16 @@ class VmBenchContract(unittest.TestCase):
             self.assertEqual(moved["display-bar-gap-ms-max"], 330.0)
 
             # A cut preserves the last observed span, never extending to or across it.
-            for cut, after in [((8, 10), 10), ((6, None), 8), ((5, 10), 6), ((6, 10, 300), 8)]:
+            for cut, after in [((8, 10), 10), ((6, None), 8), ((6, 10, 300), 8)]:
                 with self.subTest(cut=cut):
                     run = sample([(4, 10), None, None, cut, (after, 10), (after + 2, None)])
                     self.assertEqual(run["display-bar-hold-ms-max"], 250.0)
                     self.assertNotIn("display-bar-gap-ms-max", run)
 
-            # Tear a repeated read of seq 4. The next stable publication has
-            # the same position, but the two singleton observations can't join.
+            # A busy header isn't a missed publication when the next stable
+            # sequence advances by exactly two. The same applies to a torn header.
+            busy = sample([(4, 10), (5, 10), (6, 10), (8, None)])
+            self.assertEqual(busy["display-bar-hold-ms-max"], 250.0)
             unpack = struct.unpack_from
 
             def tear_repeat(fmt, view, offset):
@@ -348,7 +354,7 @@ class VmBenchContract(unittest.TestCase):
                 repeated = sample([(4, 30), None, None, (8, None)])
             self.assertEqual(repeated["display-fps"], 0.5)
             self.assertEqual(repeated["display-bar-unreadable"], 1)
-            self.assertNotIn("display-bar-hold-ms-max", repeated)
+            self.assertEqual(repeated["display-bar-hold-ms-max"], 250.0)
 
     def test_failed_display_workload_does_not_sample_unrelated_host_frames(self):
         # The guest may fail before the three-second delay to start frame sampling.

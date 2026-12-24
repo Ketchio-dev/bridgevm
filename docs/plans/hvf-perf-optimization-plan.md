@@ -55,13 +55,15 @@ bridgevm-hvf` must stay green at every stage boundary.
 - With BridgeVM `--display`, `display-bar-gap-ms-max` uses publication times
   for completed bar changes. `display-bar-hold-ms-max` instead measures the
   longest span between host observations (`CLOCK_UPTIME_RAW`) of an unchanged
-  bar position (left edge of the white core) at a fixed frame size. It excludes
-  the initial publication and its repeats. Each successive read in a run must
-  see the same stable even sequence or the next one (+2);
-  skipped publications, odd or torn reads, resizes and unreadable bars break
-  the run. A trailing hold counts only through its last good read. Without two
-  matching reads at distinct times the field is absent. Both describe BVFB
-  samples, not onscreen presentation.
+  bar position (left edge of the white core) at a fixed frame size. It includes
+  the first stable observation but not the age of that publication. Busy or
+  torn headers are ignored: successive stable reads must still see the same
+  even sequence or the next one (+2). Skipped publications, resizes and
+  unreadable bars break the run. A trailing hold counts only through its last
+  good read. Without two matching reads at distinct times the field is absent.
+  Both describe BVFB samples, not onscreen presentation. Interpret them with
+  the skipped and unreadable counts; a short observed hold may just mean
+  poor coverage.
 - The installed-boot wrapper exposes the probe's boot timer as `--boot-timer`,
   `--boot-timer-ramfb-ms`, `--boot-timer-desktop-agent`, and the legacy
   `--boot-timer-desktop-checksum64`, so a single boot can be timed without
