@@ -26,17 +26,16 @@ final class HvfGUIStartEffects: VTPMStateKeyProviding, VTPMExistingStateKeyReadi
         var arguments: [String] = []
         var executable: String?
         var child: Process?
-        var deliveryPipeClosed = false
     }
     let root: URL
     let probeGate: HvfGUIStartGate?, keyGate: HvfGUIStartGate?, launchGate: HvfGUIStartGate?
-    let foundExisting: Bool, rejectLaunch: Bool, actualRunner: Bool, failKeyDelivery: Bool
+    let foundExisting: Bool, actualRunner: Bool
     private let lock = NSLock()
     private var stored = Snapshot()
     var snapshot: Snapshot { lock.lock(); defer { lock.unlock() }; return stored }
-    init(root: URL, foundExisting: Bool = false, rejectLaunch: Bool = false, actualRunner: Bool = false, failKeyDelivery: Bool = false,
+    init(root: URL, foundExisting: Bool = false, actualRunner: Bool = false,
          probeGate: HvfGUIStartGate? = nil, keyGate: HvfGUIStartGate? = nil, launchGate: HvfGUIStartGate? = nil) {
-        self.root = root; self.foundExisting = foundExisting; self.rejectLaunch = rejectLaunch; self.actualRunner = actualRunner; self.failKeyDelivery = failKeyDelivery
+        self.root = root; self.foundExisting = foundExisting; self.actualRunner = actualRunner
         self.probeGate = probeGate; self.keyGate = keyGate; self.launchGate = launchGate
     }
     func probe(_ path: String) -> Bool {
@@ -54,27 +53,10 @@ final class HvfGUIStartEffects: VTPMStateKeyProviding, VTPMExistingStateKeyReadi
     func launch(_ process: Process) throws {
         lock.lock(); stored.launches += 1; stored.offMain.append(!Thread.isMainThread)
         stored.arguments = process.arguments ?? []; stored.executable = process.executableURL?.path; lock.unlock()
-        if rejectLaunch { throw CocoaError(.executableNotLoadable) }
-        if actualRunner { process.environment?["TMPDIR"] = "/tmp" }
-        else {
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "trap '' TERM; printf ready > \"$1\"; n=0; while [ ! -e \"$2\" ] && [ $n -lt 400 ]; do /bin/sleep 0.01; n=$((n+1)); done; [ -e \"$2\" ] || exit 98; exit 17",
-                "gui-start-child", root.appendingPathComponent("shell-ready").path, root.appendingPathComponent("fixture-release").path]
-            process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
-        }
+        guard actualRunner else { throw CocoaError(.executableNotLoadable) }
+        process.environment?["TMPDIR"] = "/tmp"
         try process.run()
         lock.lock(); stored.child = process; lock.unlock()
-        if !actualRunner {
-            let deadline = ProcessInfo.processInfo.systemUptime + 2
-            while !FileManager.default.fileExists(atPath: root.appendingPathComponent("shell-ready").path),
-                  process.isRunning, ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.005) }
-        }
-        if failKeyDelivery, let pipe = process.standardInput as? Pipe {
-            do {
-                try pipe.fileHandleForWriting.close()
-                lock.lock(); stored.deliveryPipeClosed = true; lock.unlock()
-            } catch { /* The snapshot assertion reports failure without throwing after spawning. */ }
-        }
         launchGate?.wait()
     }
     func releaseGates() { probeGate?.release(); keyGate?.release(); launchGate?.release() }
@@ -89,27 +71,25 @@ final class HvfGUIStartFixture {
     let nonce = UUID().uuidString
     private var witnesses: [String: HvfOwnedRunnerExitWitness] = [:]
     var root: URL { base.root }
-    init(encrypted: Bool = false, typed: Bool = false, actualRunner: Bool = false, foundExisting: Bool = false,
-         rejectLaunch: Bool = false, failKeyDelivery: Bool = false, probeGate: HvfGUIStartGate? = nil, keyGate: HvfGUIStartGate? = nil,
+    init(encrypted: Bool = false, actualRunner: Bool = false, foundExisting: Bool = false,
+         probeGate: HvfGUIStartGate? = nil, keyGate: HvfGUIStartGate? = nil,
          launchGate: HvfGUIStartGate? = nil) throws {
         base = try HvfOwnedRuntimeFixture(encrypted: encrypted)
-        effects = HvfGUIStartEffects(root: base.root, foundExisting: foundExisting, rejectLaunch: rejectLaunch,
-            actualRunner: actualRunner, failKeyDelivery: failKeyDelivery, probeGate: probeGate, keyGate: keyGate, launchGate: launchGate)
+        effects = HvfGUIStartEffects(root: base.root, foundExisting: foundExisting,
+            actualRunner: actualRunner, probeGate: probeGate, keyGate: keyGate, launchGate: launchGate)
         let effects = effects
         session = HvfEngineSession(config: base.config, repoRoot: base.root,
             processLaunch: { try effects.launch($0) }, processIsRunning: { effects.probe($0) }, vtpmKeyProvider: effects)
         do {
-            if typed || actualRunner {
-                let runner = root.appendingPathComponent("target/release/hvf-runner")
-                if actualRunner {
-                    let path = try XCTUnwrap(ProcessInfo.processInfo.environment["BRIDGEVM_TEST_OWNED_RUNNER"])
-                    try FileManager.default.copyItem(atPath: path, toPath: runner.path)
-                    try installChild(role: "helper", at: root.appendingPathComponent("target/release/examples/hvf_gic_boot_probe"))
-                    try installChild(role: "swtpm", at: URL(fileURLWithPath: base.config.swtpmBin))
-                } else {
-                    try Data("typed selection marker; never executed\n".utf8).write(to: runner)
-                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runner.path)
-                }
+            let runner = root.appendingPathComponent("target/release/hvf-runner")
+            if actualRunner {
+                let path = try XCTUnwrap(ProcessInfo.processInfo.environment["BRIDGEVM_TEST_OWNED_RUNNER"])
+                try FileManager.default.copyItem(atPath: path, toPath: runner.path)
+                try installChild(role: "helper", at: root.appendingPathComponent("target/release/examples/hvf_gic_boot_probe"))
+                try installChild(role: "swtpm", at: URL(fileURLWithPath: base.config.swtpmBin))
+            } else {
+                try Data("selection marker; never executed\n".utf8).write(to: runner)
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runner.path)
             }
         } catch {
             base.clean()
@@ -159,10 +139,7 @@ final class HvfGUIStartFixture {
         return expected.allSatisfy { role, summary in HvfOwnedRunnerReapedEvidence.confirmed(summary, role: role, witness: witnesses[role]) }
     }
     func observeRuntime() {
-        if session.guiStartOperation?.invalidationReason != nil {
-            if let controller = session.ownedController { controller.tick() }
-            else if let child = effects.snapshot.child, session.process === child, !child.isRunning { session.markStopped() }
-        } else { session.poll() }
+        if session.guiStartOperation?.invalidationReason != nil { session.ownedController?.tick() } else { session.poll() }
     }
     func clean() async {
         effects.releaseGates(); try? Data().write(to: root.appendingPathComponent("fixture-release"))
@@ -172,7 +149,7 @@ final class HvfGUIStartFixture {
             if effects.actualRunner { try? observeChildren() }
             observeRuntime()
             let child = effects.snapshot.child
-            let exited = child == nil || (child?.isRunning != true && (!effects.actualRunner || confirmedChildrenExited))
+            let exited = child == nil || (child?.isRunning != true && confirmedChildrenExited)
             safe = !session.hasPendingGUIStart && !session.mayHaveOwnedWork && exited
             if safe { break }; try? await Task.sleep(nanoseconds: 10_000_000)
         } while ProcessInfo.processInfo.systemUptime < deadline

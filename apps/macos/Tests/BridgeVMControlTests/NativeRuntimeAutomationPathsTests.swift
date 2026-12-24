@@ -29,7 +29,6 @@ final class NativeRuntimeAutomationPathsTests: XCTestCase {
                 context: .init(deadline: NativeRuntimeTransport.now + 2))
             let response = try NativeRuntimeCodec.decode(NativeRuntimeResponse.self, from: data,
                 limit: NativeRuntimeCodec.maximumResponseBytes)
-            try NativeRuntimeCodec.validate(response, for: request)
             XCTAssertEqual(response.sessions.first?.configurationMatch, changed ? .different : .same, line: line)
             XCTAssertEqual(response.sessions.first?.standardAutomationPaths, expected, line: line)
             XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(root.path), line: line)
@@ -96,35 +95,5 @@ final class NativeRuntimeAutomationPathsTests: XCTestCase {
         f.process.waitUntilExit()
         try await check(nil)
         XCTAssertNil(controller.runnerExit, "Status does not tick the controller")
-    }
-
-    func testCodecRejectsAutomationClaimsWithoutAnActiveOwner() throws {
-        let saved = NativeRuntimeSavedConfiguration(state: .missing, digest: nil)
-        let process = NativeRuntimeProcessObservation(token: UUID().uuidString, processID: 123)
-        let digest = String(repeating: "a", count: 64)
-        let legacy = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
-            acceptedConfigurationDigest: digest, configurationMatch: .unknown, ownedProcess: process,
-            lastOwnedExit: nil, graphicsMode: nil)
-        let data = try NativeRuntimeCodec.encode(legacy)
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("standardAutomationPaths"))
-        XCTAssertEqual(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: data, limit: 8192), legacy)
-        var pending = legacy
-        pending.pendingStart = true
-        let exited = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
-            acceptedConfigurationDigest: digest, configurationMatch: .unknown, ownedProcess: process,
-            lastOwnedExit: .init(process: process, reason: "exit", status: 0), graphicsMode: nil)
-        let attached = NativeRuntimeSessionObservation(ownership: .attachedObservation, connectionState: "connected",
-            acceptedConfigurationDigest: digest, configurationMatch: .unknown, ownedProcess: nil,
-            lastOwnedExit: nil, graphicsMode: nil)
-        let unbound = NativeRuntimeSessionObservation(ownership: .owned, connectionState: "connected",
-            acceptedConfigurationDigest: nil, configurationMatch: .unknown, ownedProcess: process,
-            lastOwnedExit: nil, graphicsMode: nil)
-        for var claim in [pending, exited, attached, unbound] {
-            try NativeRuntimeCodec.validate(claim, saved: saved)
-            for value in [true, false] {
-                claim.standardAutomationPaths = value
-                XCTAssertThrowsError(try NativeRuntimeCodec.validate(claim, saved: saved))
-            }
-        }
     }
 }

@@ -8,7 +8,7 @@ import XCTest
 @MainActor
 final class HvfRetinaResolutionTests: XCTestCase {
     private func ownedArguments(_ config: HvfEngineConfig) -> [String] {
-        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
     }
 
     /// Never set, on and off again: vm.json keeps nil, true and false, the session's request follows
@@ -24,7 +24,7 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertNil(session.config.retinaResolution, "never set")
         XCTAssertNil(session.config.retinaResizeSetting, "plain requests, as before")
         XCTAssertTrue(session.config.offersRetinaResolution)
-        let arguments = ownedArguments(session.config), wrapper = session.config.wrapperArguments()
+        let arguments = ownedArguments(session.config)
 
         XCTAssertTrue(session.applyRetinaResolutionToggle(false) == (nil, nil), "off on a never-set VM keeps nil")
         XCTAssertFalse(try registration().contains("retinaResolution"))
@@ -35,7 +35,6 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertTrue(library.hvfRuntimeSessions.owns(session, for: latest), "Rebound in place")
         XCTAssertEqual(session.config.retinaResizeSetting, true)
         XCTAssertEqual(ownedArguments(session.config), arguments)
-        XCTAssertEqual(session.config.wrapperArguments(), wrapper)
 
         // Off again is saved as false: Windows may keep the scale Retina mode set.
         XCTAssertTrue(session.applyRetinaResolutionToggle(false) == (false, nil))
@@ -44,7 +43,6 @@ final class HvfRetinaResolutionTests: XCTestCase {
         XCTAssertEqual(session.config.retinaResolution, false)
         XCTAssertEqual(session.config.retinaResizeSetting, false, "points at 100 %")
         XCTAssertEqual(ownedArguments(session.config), arguments)
-        XCTAssertEqual(session.config.wrapperArguments(), wrapper)
         XCTAssertTrue(session.applyRetinaResolutionToggle(true) == (true, nil), "on again")
 
         for (current, enabled, next) in [(nil, false, nil), (nil, true, true), (true, false, false),

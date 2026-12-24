@@ -310,20 +310,13 @@ enum Shell {
     }
 
     /// Whether a VM runs on `pattern` (a VM's disk): a runner holds the disk, or a process other than
-    /// the disk helper has the path on its command line (a wrapper-launched VM).
+    /// the disk helper has the path on its command line.
     static func isProcessRunning(matching pattern: String) -> Bool {
         diskWriterRunner(disk: pattern) != nil || processIDs(matching: pattern).contains { !isDiskHelper($0) }
     }
 
     static func isDiskHelperRunning(matching pattern: String) -> Bool {
         processIDs(matching: pattern).contains(where: isDiskHelper)
-    }
-
-    /// Ends the VM process using the disk, never a helper in the middle of a copy.
-    static func killProcesses(matching pattern: String) {
-        // SIGTERM makes the runner shut Windows down and save the disk.
-        if let runner = diskWriterRunner(disk: pattern) { kill(runner, SIGTERM) }
-        for pid in processIDs(matching: pattern) where !isDiskHelper(pid) { kill(pid, SIGTERM) }
     }
 }
 

@@ -82,7 +82,7 @@ final class NativeInstallHistoryLifecycleTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: bundle.appendingPathComponent(HvfWindowsInstallRequest.doneFileName).path))
         XCTAssertNil(library.windowsInstallSessions.record(for: config.slug))
         XCTAssertNil(tracked.session)
-        XCTAssertEqual(try tracked.observation().phase, .done)
+        XCTAssertEqual(tracked.observation().phase, .done)
         XCTAssertEqual(NativeRuntimeFileIdentity(directoryAt: config.bundlePath), retryIdentity)
 
         let status = try ask()

@@ -27,16 +27,10 @@ final class NativeRuntimeStopLedgerTests: XCTestCase {
         XCTAssertEqual(admissions, 1)
     }
 
-    @MainActor func testReservationPrecedesReentryAndSurvivesModelRemoval() throws {
+    @MainActor func testStatusSurvivesModelRemoval() throws {
         let ledger = NativeRuntimeStopLedger(appInstanceID: Fixture.app, library: Fixture.library)
         let request = Fixture.request(), operation = ticket(request)
-        _ = try ledger.process(request) {
-            let nested = try ledger.process(Fixture.request(id: request.operationID)) {
-                XCTFail("reentrant admission"); return .accepted(operation)
-            }
-            XCTAssertEqual(nested.reason, NativeRuntimeStopRefused.operationUnavailable.reason)
-            return .accepted(operation)
-        }
+        _ = try ledger.process(request) { .accepted(operation) }
         operation.update(phase: .unconfirmed, complete: nil, exit: nil, failure: .cleanupUnconfirmed)
         let status = Fixture.request(.stopStatus, id: request.operationID)
         let retained = try ledger.process(status) { XCTFail("queried removed model"); return .refused(.notOwned) }

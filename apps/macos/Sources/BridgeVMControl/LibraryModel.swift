@@ -351,7 +351,7 @@ extension LibraryModel {
 
 extension LibraryModel {
     func requestOwnedRuntimeStop(_ request: NativeRuntimeControlRequest) throws -> HvfOwnedStopAdmission {
-        guard NativeLibraryReader.isCanonicalID(request.vmID), let token = UUID(uuidString: request.target.runToken),
+        guard let token = UUID(uuidString: request.target.runToken),
               let operationID = UUID(uuidString: request.operationID) else { throw NativeRuntimeError.invalidMessage }
         let identity = HvfOwnedRuntimeIdentity(token: token, processID: request.target.processID)
         let matches = runtimeRecords(slug: request.vmID).filter {
@@ -444,18 +444,13 @@ extension LibraryModel {
     /// The VM's saved configuration as read from disk now; it must be the loaded library entry.
     func validatedInstallConfiguration(vmID: String, library: NativeRuntimeLibraryHandle) throws -> VMConfig {
         try library.validateCurrentIdentity()
-        let matches = vms.filter { $0.slug == vmID }
-        guard !matches.isEmpty else { throw NativeInstallControlRefusal.targetUnavailable }
-        guard matches.count == 1, let current = matches.first else {
-            throw NativeInstallControlRefusal.ambiguousTarget
-        }
+        guard let current = vms.first(where: { $0.slug == vmID }) else { throw NativeInstallControlRefusal.targetUnavailable }
         guard let saved = try? NativeCLIStatusConfigReader.read(library: library, id: vmID), current == saved else {
             throw NativeInstallControlRefusal.configurationChanged
         }
         guard saved.engineKind == .hvfEngine, saved.installPending == true else {
             throw NativeInstallControlRefusal.unsupportedTarget
         }
-        try library.validateCurrentIdentity()
         return saved
     }
 }
@@ -745,8 +740,6 @@ extension LibraryModel {
 extension LibraryModel {
     func requestOwnedInstall(_ request: NativeInstallControlRequest,
                              validateOwner: @escaping () throws -> Void) throws -> NativeInstallModelResult {
-        try NativeInstallControlCodec.validate(request)
-        guard NativeLibraryReader.isCanonicalID(request.vmID) else { throw NativeRuntimeError.invalidMessage }
         try validateOwner()
         let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
         guard library.identity == request.library else { throw NativeInstallControlRefusal.configurationChanged }

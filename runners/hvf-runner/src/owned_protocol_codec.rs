@@ -1,6 +1,6 @@
 //! The app is our own binary: unknown fields, key order and spacing are not errors. The
-//! fields that bind a run (token, sequence, digest, key) are still checked exactly.
-use super::dto::{Hello, Stop};
+//! manifest digest and the vTPM key are still checked.
+use super::dto::Hello;
 use serde::{de::DeserializeOwned, Serialize};
 use std::io;
 pub(super) const MAX_FRAME: usize = 8192;
@@ -8,17 +8,11 @@ pub(super) fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid owned protocol frame")
 }
 pub(super) fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
+    // Through a Value, whose keys are sorted as in the shared golden frames.
     let value = serde_json::to_value(value).map_err(|_| invalid())?;
-    let bytes = serde_json::to_vec(&value).map_err(|_| invalid())?;
-    if bytes.is_empty() || bytes.len() > MAX_FRAME || !bytes.is_ascii() {
-        return Err(invalid());
-    }
-    Ok(bytes)
+    serde_json::to_vec(&value).map_err(|_| invalid())
 }
 pub(super) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> io::Result<T> {
-    if bytes.is_empty() || bytes.len() > MAX_FRAME {
-        return Err(invalid());
-    }
     serde_json::from_slice(bytes).map_err(|_| invalid())
 }
 pub(super) fn hex(value: &str, length: usize) -> bool {
@@ -27,38 +21,12 @@ pub(super) fn hex(value: &str, length: usize) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-pub(super) fn uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-            }
-        })
-}
+/// The digest binds this run to the manifest the app wrote.
 pub(super) fn hello(bytes: &[u8], digest: &str, needs_key: bool) -> io::Result<Hello> {
     let value: Hello = decode(bytes)?;
-    if value.schema_version != 1
-        || value.kind != "hello"
-        || value.sequence != 0
-        || !uuid(&value.run_token)
-        || !hex(&value.manifest_sha256, 64)
-        || value.manifest_sha256 != digest
+    if value.manifest_sha256 != digest
         || value.key_hex.is_some() != needs_key
         || value.key_hex.as_ref().is_some_and(|key| !hex(key, 64))
-    {
-        return Err(invalid());
-    }
-    Ok(value)
-}
-pub(super) fn stop(bytes: &[u8], token: &str) -> io::Result<Stop> {
-    let value: Stop = decode(bytes)?;
-    if value.schema_version != 1
-        || value.kind != "stop"
-        || value.sequence != 1
-        || value.run_token != token
-        || !uuid(&value.operation_id)
     {
         return Err(invalid());
     }

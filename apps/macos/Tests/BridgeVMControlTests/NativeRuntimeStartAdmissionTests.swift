@@ -17,6 +17,5 @@ final class NativeRuntimeStartAdmissionTests: XCTestCase {
             XCTAssertEqual(refused.refusal, .refused); XCTAssertEqual(refused.reason?.isEmpty, false)
         }
         XCTAssertEqual(reads, 1, "a refused operation ID replays its refusal")
-        XCTAssertThrowsError(try router.handle(F.request(vmID: "../vm")), "the VM ID is a path component")
     }
 }

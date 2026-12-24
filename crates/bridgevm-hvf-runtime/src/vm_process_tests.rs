@@ -11,7 +11,7 @@ fn manifest_for(disk: &Path, vars: &Path) -> LaunchManifest {
         disk.display(),
         vars.display()
     );
-    LaunchManifest::parse(&text, false).expect("valid manifest")
+    LaunchManifest::parse(&text).expect("valid manifest")
 }
 
 fn scratch(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {

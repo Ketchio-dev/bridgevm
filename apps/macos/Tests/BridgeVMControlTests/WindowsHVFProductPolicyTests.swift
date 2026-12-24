@@ -111,7 +111,6 @@ final class WindowsHVFProductPolicyTests: XCTestCase {
             manifestPath: "/tmp/launch.json", runnerPath: "/tmp/runner",
             firmwareCodePath: "/tmp/code.fd", probePath: "/tmp/probe")
         for forbidden in ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050", "virgl"] {
-            XCTAssertFalse(config.wrapperArguments().contains(forbidden))
             XCTAssertFalse(runner.contains(forbidden))
         }
     }

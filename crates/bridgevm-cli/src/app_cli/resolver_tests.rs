@@ -1,14 +1,13 @@
 use super::*;
 use std::os::unix::fs::symlink;
-use std::slice::from_ref;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub(super) struct Fixture(PathBuf);
+struct Fixture(PathBuf);
 
 impl Fixture {
-    pub(super) fn new() -> Self {
+    fn new() -> Self {
         let sequence = NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -22,7 +21,7 @@ impl Fixture {
         Self(path.canonicalize().unwrap())
     }
 
-    pub(super) fn executable(&self, name: &str, bytes: &[u8]) -> PathBuf {
+    fn executable(&self, name: &str, bytes: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, bytes).unwrap();
@@ -74,10 +73,10 @@ fn missing_candidate_falls_back_but_first_old_version_refuses() {
     let old = fixture.executable("old", b"old native app without a CLI");
     let compatible = fixture.executable("current", PROTOCOL_MARKER);
     assert_eq!(
-        resolve_candidates(&[absent, compatible.clone()]).unwrap(),
+        resolve_candidates(vec![absent, compatible.clone()]).unwrap(),
         compatible
     );
-    let error = resolve_candidates(&[old, compatible]).unwrap_err();
+    let error = resolve_candidates(vec![old, compatible]).unwrap_err();
     assert!(format!("{error:#}").contains("this app will not be launched"));
 }
 
@@ -88,7 +87,7 @@ fn marker_can_cross_a_read_boundary() {
     bytes.extend_from_slice(PROTOCOL_MARKER);
     bytes.extend_from_slice(b"suffix");
     let path = fixture.executable("current", &bytes);
-    assert_eq!(resolve_candidates(from_ref(&path)).unwrap(), path);
+    assert_eq!(resolve_candidates(vec![path.clone()]).unwrap(), path);
 }
 
 #[test]
@@ -97,10 +96,10 @@ fn symlinks_directories_and_non_executable_files_are_refused() {
     let target = fixture.executable("current", PROTOCOL_MARKER);
     let link = fixture.0.join("link");
     symlink(&target, &link).unwrap();
-    assert!(resolve_candidates(&[link]).is_err());
-    assert!(resolve_candidates(from_ref(&fixture.0)).is_err());
+    assert!(resolve_candidates(vec![link]).is_err());
+    assert!(resolve_candidates(vec![fixture.0.clone()]).is_err());
     fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(resolve_candidates(&[target]).is_err());
+    assert!(resolve_candidates(vec![target]).is_err());
 }
 
 #[test]
@@ -113,7 +112,7 @@ fn oversized_sparse_file_is_refused_before_marker_read() {
         .unwrap()
         .set_len(MAX_EXECUTABLE_BYTES + 1)
         .unwrap();
-    let error = resolve_candidates(&[path]).unwrap_err();
+    let error = resolve_candidates(vec![path]).unwrap_err();
     assert!(format!("{error:#}").contains("256 MiB"));
 }
 
@@ -124,13 +123,13 @@ fn fifo_is_refused_without_opening_it() {
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     // The owned FIFO is never opened; discovery rejects its file type.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    assert!(resolve_candidates(&[path]).is_err());
+    assert!(resolve_candidates(vec![path]).is_err());
 }
 
 #[test]
 fn absent_installation_provides_installation_guidance() {
     let fixture = Fixture::new();
-    let error = resolve_candidates(&[fixture.0.join("missing")])
+    let error = resolve_candidates(vec![fixture.0.join("missing")])
         .unwrap_err()
         .to_string();
     assert!(error.contains("/Applications"));

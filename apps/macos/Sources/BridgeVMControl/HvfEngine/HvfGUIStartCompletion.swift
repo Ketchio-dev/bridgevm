@@ -37,23 +37,6 @@ extension HvfEngineSession {
                 startInvalidatedOwnedCleanup(controller)
                 outcome = .refused(ticket.invalidationReason ?? invalidation)
             }
-        case let .legacy(started):
-            guiStartCleanupOnly = !admitted || started.keyDeliveryFailure != nil
-            ownedController = nil; process = started.process
-            let identity = HvfOwnedRuntimeIdentity(token: UUID(), processID: started.process.processIdentifier)
-            ownedProcessIdentity = identity; lastOwnedExit = nil; attachedToExistingProcess = false
-            prepareGUIRuntimeObservation()
-            if started.keyDeliveryFailure == nil, beginGUIRuntimeObservation(ticket) {
-                outcome = .ownedLaunchAccepted(identity)
-            } else {
-                let stillAdmitted = admitGUIStartEffect(ticket)
-                guiStartCleanupOnly = true
-                connectionState = .stopping
-                startInvalidatedLegacyCleanup(started.process)
-                if stillAdmitted, let failure = started.keyDeliveryFailure {
-                    outcome = .failed(.keyDelivery, failure)
-                } else { outcome = .refused(ticket.invalidationReason ?? invalidation) }
-            }
         case let .refused(reason): outcome = .refused(admitted ? reason : invalidation)
         case let .failed(stage, detail): outcome = admitted ? .failed(stage, detail) : .refused(invalidation)
         }
@@ -61,9 +44,6 @@ extension HvfEngineSession {
         guiStartExecution = nil
         for diagnostic in result.diagnostics { append(.unknown(diagnostic)) }
         if case let .failed(stage, detail) = result.result {
-            append(.unknown("VM start failed [\(stage)]: \(detail)"))
-        }
-        if case let .failed(stage, detail) = outcome, case .legacy = result.result {
             append(.unknown("VM start failed [\(stage)]: \(detail)"))
         }
         if let failure = guiStartFailureText { append(.unknown(failure)) }
@@ -103,11 +83,6 @@ extension HvfEngineSession {
         return admitGUIStartEffect(ticket)
     }
 
-    func pollGUIStartCleanup() {
-        if let controller = ownedController { controller.tick() }
-        else if let process, !process.isRunning { markStopped() }
-    }
-
     private func startInvalidatedOwnedCleanup(_ controller: HvfOwnedRunController) {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -117,19 +92,5 @@ extension HvfEngineSession {
             }
         }
         controller.tick()
-    }
-
-    private func startInvalidatedLegacyCleanup(_ child: Process) {
-        timer?.invalidate()
-        cancelOrderedInputTarget(); closeLiveInput()
-        // Observe only this owned child; never read or send commands using a changed configuration.
-        if child.isRunning { child.terminate() }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.process === child else { return }
-                if !child.isRunning { self.markStopped() }
-            }
-        }
-        if !child.isRunning { markStopped() }
     }
 }

@@ -20,7 +20,7 @@ final class HvfOwnedRunController {
     private let channel: HvfOwnedRuntimeChannel
     private let guestShutdown: HvfOwnedGuestShutdown
     private let now: () -> TimeInterval
-    private var eventObserver: HvfOwnedRuntimeEventObserver?
+    private var eventTask: Task<Void, Never>?
     private var graceDeadline: TimeInterval?
     private var holdsAfterGrace = false
     private(set) var graceExpired = false
@@ -59,8 +59,9 @@ final class HvfOwnedRunController {
     }
 
     func activate(helloFrame: Data) {
-        eventObserver = HvfOwnedRuntimeEventObserver(events: channel.events, process: process,
-            receive: { [weak self] in self?.receive($0) }, terminated: { [weak self] in self?.tick() })
+        let events = channel.events
+        eventTask = Task { [weak self] in for await event in events { self?.receive(event) } }
+        process.terminationHandler = { [weak self] _ in Task { @MainActor in self?.tick() } }
         channel.start(helloFrame: helloFrame)
     }
 
@@ -76,8 +77,7 @@ final class HvfOwnedRunController {
             deadline: time + (useGrace ? Self.guestGrace : 0) + Self.completionObservation, phase: phase)
         operation = ticket // Publish admission before invoking any effect or callback.
         holdsAfterGrace = useGrace && afterGrace == .offerForceStop
-        do { try ledger.admitStop(operationID: operationID) }
-        catch { recordFailure(.protocolInvalid) }
+        ledger.stopOperationID = operationID
         if ledger.complete != nil { refresh() }
         else if useGrace {
             graceDeadline = time + Self.guestGrace
@@ -211,9 +211,9 @@ final class HvfOwnedRunController {
             }
         case .eof:
             outputEnded = true
-        case .failed:
+        case let .failed(error):
             outputEnded = true; protocolValid = false; recordFailure(.channelFailed)
-            onDiagnostic?("Owned runtime channel failed; cleanup remains unconfirmed")
+            onDiagnostic?("Owned runtime channel failed (\(error)); cleanup remains unconfirmed")
         }
         tick()
     }
@@ -288,8 +288,7 @@ final class HvfOwnedRunController {
         operation.update(phase: .cancelling, deadline: deadline, complete: ledger.complete,
                          exit: runnerExit, failure: failure)
         do {
-            try channel.sendStop(.init(schemaVersion: 1, kind: "stop",
-                runToken: identity.token.uuidString.lowercased(), sequence: 1,
+            try channel.sendStop(.init(runToken: identity.token.uuidString.lowercased(),
                 operationID: operation.operationID.uuidString.lowercased()))
         } catch HvfOwnedRuntimeProtocolError.channelClosed {
             // The worker may already have queued a valid COMPLETE and EOF. Drain before deciding.
@@ -322,5 +321,5 @@ final class HvfOwnedRunController {
     }
 
     func closeOwnerChannel() { channel.close(); guestShutdown.close() }
-    deinit { eventObserver?.cancel(); channel.close(); guestShutdown.close() }
+    deinit { eventTask?.cancel(); channel.close(); guestShutdown.close() }
 }

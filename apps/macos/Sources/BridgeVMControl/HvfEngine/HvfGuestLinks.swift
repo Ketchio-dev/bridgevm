@@ -292,16 +292,11 @@ extension HvfEngineSession {
         // Recording this change replaces the pending one. Read the live value first: the browser
         // may be registered already even though vm.json still says it was never enabled.
         let setting: Bool? = enabled || guestLinksSetting != nil ? enabled : nil
-        let change: HvfHostSettingLiveSave.Change = { $0.openGuestLinksOnMac = setting }
         // The Mac opens each link, so this changes while Windows runs: Windows registers or removes
         // BridgeVM as its browser now, and vm.json follows at the stop.
-        if let slug = HvfHostSettingLiveSave.liveSlug(self) {
-            HvfHostSettingLiveSave.record("Open Windows links on Mac", for: slug, change)
-            if serviceStarted { applyGuestLinksSetting() }
-            objectWillChange.send()
-            return (guestLinksWanted, nil)
+        let message = saveHostSetting("Open Windows links on Mac", publish: publish, live: applyGuestLinksSetting) {
+            $0.openGuestLinksOnMac = setting
         }
-        let message = HvfHostSettingLiveSave.saveNow("Open Windows links on Mac", session: self, publish: publish, change: change)
         return (guestLinksWanted, message)
     }
 }

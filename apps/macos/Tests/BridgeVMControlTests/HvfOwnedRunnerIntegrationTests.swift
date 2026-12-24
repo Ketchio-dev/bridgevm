@@ -7,9 +7,7 @@ final class HvfOwnedRuntimeRunnerIntegrationTests: XCTestCase {
     func testOrdinaryTypedAppStopReceivesActualRunnerCleanupAndExit() async throws {
         let fixture = try HvfOwnedRunnerFixture()
         do {
-            guard case let .ownedLaunchAccepted(identity) = fixture.session.start(policy: .requireNew) else {
-                throw CocoaError(.executableNotLoadable)
-            }
+            let identity = try await fixture.start()
             try await fixture.awaitChildren()
             let unrelatedControl = fixture.base.root.appendingPathComponent("unrelated-control")
             try Data("leave unchanged\n".utf8).write(to: unrelatedControl)
@@ -33,9 +31,7 @@ final class HvfOwnedRuntimeRunnerIntegrationTests: XCTestCase {
     func testReplacedGuestControlUsesOwnedRunnerCancellationWithoutWritingReplacement() async throws {
         let fixture = try HvfOwnedRunnerFixture()
         do {
-            guard case let .ownedLaunchAccepted(identity) = fixture.session.start(policy: .requireNew) else {
-                throw CocoaError(.executableNotLoadable)
-            }
+            let identity = try await fixture.start()
             try await fixture.awaitChildren()
             let control = URL(fileURLWithPath: fixture.base.config.ctlFilePath)
             try Data("replacement remains unchanged\n".utf8).write(to: control, options: .atomic)

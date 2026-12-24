@@ -11,7 +11,129 @@ import sys
 import tempfile
 import time
 import uuid
-from owned_cancellation_fixture import CHILD, Peer
+
+CHILD = r"""
+import json, os, select, signal, socket, sys, time
+from pathlib import Path
+ROLE, SCENARIO, ENDPOINT, NONCE, STARTS = __CONFIG__
+Path(STARTS, ROLE + ".started").write_text(json.dumps({"pid": os.getpid(),
+    "parent": os.getppid(), "nonce": NONCE, "role": ROLE}))
+channels = []
+if ROLE == "swtpm":
+    paths = [a.split("path=", 1)[1].split(",", 1)[0] for a in sys.argv if "path=" in a]
+    assert len(paths) == 2
+    for path in paths:
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(path); listener.listen(2); listener.setblocking(False)
+        channels.append(listener)
+control = socket.socket(socket.AF_UNIX)
+control.connect(ENDPOINT)
+def send(kind):
+    control.sendall((json.dumps({"kind": kind, "role": ROLE, "pid": os.getpid(),
+        "parent": os.getppid(), "nonce": NONCE}) + "\n").encode())
+terminated = False
+def on_term(signum, frame):
+    global terminated
+    terminated = True
+signal.signal(signal.SIGTERM, on_term)
+send("ready")
+control.setblocking(False)
+reported = False
+limit = time.monotonic() + 20
+held = []
+try:
+    while time.monotonic() < limit:
+        if terminated and not reported:
+            reported = True
+            send("term")
+            if SCENARIO != "held" and not (SCENARIO == "ignore" and ROLE == "helper"):
+                break
+        ready, _, _ = select.select([control] + channels, [], [], 0.01)
+        if control in ready:
+            data = control.recv(256)
+            if not data or data == b"finish\n": break
+            assert data == b"ping\n"
+            send("alive")
+        for listener in channels:
+            if listener not in ready: continue
+            stream, _ = listener.accept(); stream.settimeout(0.1)
+            if SCENARIO == "readiness":
+                held.append(stream)
+                continue
+            try:
+                if stream.recv(4) == b"\0\0\0\1":
+                    stream.sendall(b"\0\0\0\0\0\0\0\1")
+            finally:
+                stream.close()
+finally:
+    for stream in held + channels: stream.close()
+    control.close()
+"""
+
+class ExitWatch:
+    def __init__(self, pid):
+        self.pid = pid
+        self.exited = False
+        if hasattr(select, "kqueue"):
+            self.handle = select.kqueue()
+            self.handle.control([select.kevent(pid, filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT)], 0, 0)
+            self.mac = True
+        else:
+            self.handle = os.pidfd_open(pid)
+            self.poller = select.poll()
+            self.poller.register(self.handle, select.POLLIN)
+            self.mac = False
+
+    def wait(self, seconds):
+        if self.exited:
+            return True
+        if self.mac:
+            events = self.handle.control(None, 1, seconds)
+            self.exited = any(event.fflags & select.KQ_NOTE_EXIT for event in events)
+        else:
+            self.exited = bool(self.poller.poll(int(seconds * 1000)))
+        return self.exited
+
+    def close(self):
+        if self.mac:
+            self.handle.close()
+        else:
+            os.close(self.handle)
+
+class Peer:
+    def __init__(self, connection, runner, nonce):
+        self.connection = connection
+        self.buffer = b""
+        self.events = []
+        hello = self.receive("ready", 2)
+        assert hello["parent"] == runner.pid and hello["nonce"] == nonce
+        self.role, self.pid = hello["role"], hello["pid"]
+        self.watch = ExitWatch(self.pid)
+
+    def receive(self, kind, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if b"\n" in self.buffer:
+                row, self.buffer = self.buffer.split(b"\n", 1)
+                event = json.loads(row)
+                self.events.append(event)
+                if event["kind"] == kind:
+                    return event
+                continue
+            self.connection.settimeout(max(0.01, deadline - time.monotonic()))
+            data = self.connection.recv(2048)
+            assert data, "fixture child closed without expected event"
+            self.buffer += data
+            assert len(self.buffer) <= 4096
+        raise AssertionError("fixture event deadline")
+
+    def finish(self):
+        try:
+            self.connection.sendall(b"finish\n")
+        except OSError:
+            pass
 
 
 def encode(value):
@@ -86,8 +208,8 @@ class Fixture:
         self.base = [str(Path(executable).resolve()), "--launch-spec", str(self.work / "spec.json")]
         self.command = self.base + ["--helper", str(self.work / "helper.py"), "--helper-firmware",
             str(self.work / "firmware.fd"), "--helper-vtpm-state", str(self.work / "state"),
-            "--helper-swtpm-bin", str(self.work / "swtpm.py"), "--supervise-receipt",
-            str(self.work / "receipt"), "--helper-evidence-dir", str(self.work / "surfaces"),
+            "--helper-swtpm-bin", str(self.work / "swtpm.py"),
+            "--helper-evidence-dir", str(self.work / "surfaces"),
             "--owned-runtime-stdio"]
         # Framed encrypted vTPM mode demands a key; fake swtpm never persists it.
         self.hello["keyHex"] = bytes(range(32)).hex()

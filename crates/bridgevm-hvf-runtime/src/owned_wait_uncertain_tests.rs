@@ -51,14 +51,12 @@ fn ambiguous_wait_keeps_owner_and_both_leases_until_external_fixture_teardown() 
 #[ignore = "spawned only by the bounded ownership fixture above"]
 fn uncertain_child_process() {
     let root = std::path::PathBuf::from(std::env::var_os("BRIDGEVM_TEST_UNCERTAIN_ROOT").unwrap());
-    let manifest =
-        crate::LaunchManifest::parse(
-            &format!(
+    let manifest = crate::LaunchManifest::parse(&format!(
         "{{\"version\":1,\"disk\":\"{}\",\"uefi_vars\":\"{}\",\"ram_mib\":1024,\"vcpus\":1}}",
-        root.join("disk.raw").display(), root.join("vars.fd").display()),
-            false,
-        )
-        .unwrap();
+        root.join("disk.raw").display(),
+        root.join("vars.fd").display()
+    ))
+    .unwrap();
     let _prepared = prepare(manifest, "uncertain owned fixture").unwrap();
     let process = Command::new("/bin/sh")
         .args(["-c", "exit 17"])

@@ -21,7 +21,8 @@ enum HvfRuntimeWorkAdmissionEntry: CaseIterable {
             var edited = session.config
             edited.ramMiB += 1024
             XCTAssertFalse(session.acceptStartConfiguration(edited))
-        case .start: session.start()
+        case .start:
+            if case .accepted = session.requestGUIStart(configuration: session.config, microphone: nil) { XCTFail("start admitted") }
         case .attach: XCTAssertFalse(session.attachToRunningVM())
         case .silentAttach: XCTAssertFalse(session.attachToRunningVM(reportRefusal: false))
         case .automaticAttach: XCTAssertFalse(session.attachIfStopped())
@@ -193,7 +194,7 @@ final class HvfRuntimeWorkAdmissionFixture {
             XCTAssertEqual(access.processLookups, probes); XCTAssertEqual(access.keyRequests, 0)
             XCTAssertEqual(queue.count, jobs)
             if let library {
-                let eligible = entry != .configuration || state == .stopped
+                let eligible = ![.configuration, .start].contains(entry) || state == .stopped
                 XCTAssertEqual(library.operationError, entry.reports && eligible ? reason : "existing operation notice")
             }
             assertRuntimePathsAbsent(session)

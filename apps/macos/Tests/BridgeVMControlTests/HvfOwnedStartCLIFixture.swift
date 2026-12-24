@@ -55,7 +55,7 @@ final class HvfOwnedStartCLIFixture {
             requestID: UUID().uuidString, library: library.identity, vmID: runner.config.slug, appInstanceID: appInstanceID,
             operationID: operationID)
         let root = runner.libraryRoot
-        return try await Task.detached { try NativeRuntimeStartClient.query(rootURL: root, request: request) }.value
+        return try await Task.detached { try NativeRuntimeClient.query(rootURL: root, request: request) }.value
     }
 
     private func pairedCLI(native: String) throws -> URL {

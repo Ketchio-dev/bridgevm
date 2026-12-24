@@ -6,7 +6,7 @@
     step "swift tests" bash -c 'tests/integration/swift-testing-toolchain-smoke.sh && scripts/run-swift-tests.sh'
     step "A9 diagnostic XCTest" swift test --package-path apps/macos --filter 'T17FirstReadyStopCaptureTests|T17TerminalReportTailTests|HvfHostTailTests|HvfHostDiagnosticsTests|HvfRuntimeDiagnosticStopAdmissionTests'
     step "xctest shim suites" scripts/run-xctest-shim-suites.sh
-    step "release executable boundaries" bash -c 'python3 tests/integration/release-override-object-selection-contract.py && tests/integration/hvf-runner-release-exec-boundary-smoke.sh && tests/integration/hvf-runner-release-profile-override-smoke.sh && tests/integration/hvf-runner-packaged-helper-policy-smoke.sh && tests/integration/hvf-packaged-wrapper-policy-smoke.sh && tests/integration/macos-cargo-artifact-provenance-smoke.sh && swift test --package-path apps/macos --configuration release --filter "HvfReleaseLegacyFallbackTests|HvfPackagedWrapperPolicyTests" && scripts/check-release-overrides.sh --require-artifacts'
+    step "release executable boundaries" bash -c 'python3 tests/integration/release-override-object-selection-contract.py && tests/integration/hvf-runner-release-profile-override-smoke.sh && tests/integration/hvf-runner-packaged-helper-policy-smoke.sh && tests/integration/hvf-packaged-wrapper-policy-smoke.sh && tests/integration/macos-cargo-artifact-provenance-smoke.sh && swift test --package-path apps/macos --configuration release --filter "HvfPackagedWrapperPolicyTests" && scripts/check-release-overrides.sh --require-artifacts'
   else
     printf '\nswift toolchain absent: skipping macOS app checks\n' >&2
   fi

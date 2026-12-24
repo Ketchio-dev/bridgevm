@@ -69,35 +69,20 @@ struct HvfEngineConfig: Equatable {
     /// HvfDisplayResizeRequest's `retina`: nil for a VM that never set it, otherwise whether it draws at Retina.
     var retinaResizeSetting: Bool? { retinaResolution == nil ? nil : requestsRetinaResolution }
 
-    /// Versioned launch manifest consumed by bridgevm-hvf-runtime (`hvf-runner --launch-spec`). Field names and the
-    /// version constant are that crate's contract; drift fails its parser.
-    /// Encoded alongside wrapperArguments() until the runtime owns the full
-    /// lifecycle -- the manifest is the product path, the wrapper the
-    /// evidence-harness path (PLAN.md R1).
-    func launchManifestJSON() -> String {
-        func quoted(_ value: String) -> String {
-            // A folder name may hold a quote, a backslash or a control character.
-            var out = "\""
-            for scalar in value.unicodeScalars {
-                switch scalar {
-                case "\"": out += "\\\""
-                case "\\": out += "\\\\"
-                case _ where scalar.value < 0x20: out += String(format: "\\u%04x", scalar.value)
-                default: out.unicodeScalars.append(scalar)
-                }
-            }
-            return out + "\""
+    /// The manifest hvf-runner reads (`LaunchManifest` in bridgevm-hvf-runtime).
+    func launchManifestJSON() throws -> Data {
+        struct Manifest: Encodable {
+            let version = 1
+            let disk: String, uefi_vars: String, ram_mib: Int, vcpus: Int
         }
-        return """
-        {"version": 1, "disk": \(quoted(targetDiskPath)), \
-        "uefi_vars": \(quoted(uefiVarsPath)), \
-        "ram_mib": \(ramMiB), "vcpus": \(smpCpus)}
-        """
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(Manifest(
+            disk: targetDiskPath, uefi_vars: uefiVarsPath, ram_mib: ramMiB, vcpus: smpCpus))
     }
 
-    /// The default vector remains the legacy launch contract; owned mode frames stdin/stdout.
     /// `agentAssetsDir`: the app's guest agent files, installed over an older agent in a library VM.
-    func runnerArguments(manifestPath: String, runnerPath: String, firmwareCodePath: String, probePath: String, ownedRuntime: Bool = false,
+    func runnerArguments(manifestPath: String, runnerPath: String, firmwareCodePath: String, probePath: String,
                          agentAssetsDir: String? = nil,
                          microphone: any HvfMicrophonePermission = HvfSystemMicrophonePermission()) -> [String] {
         var args = [
@@ -158,83 +143,9 @@ struct HvfEngineConfig: Equatable {
                 "--helper-vtpm-state", vtpmStateDir,
                 "--helper-swtpm-bin", swtpmBin
             ])
-            if !ownedRuntime { args.append("--helper-vtpm-key-stdin") }
         }
-        if ownedRuntime { args.append("--owned-runtime-stdio") }
-        if ownedRuntime && libraryContext?.e2eHostDiagnosticStopAdmitted == true { args.append("--helper-host-diagnostic-stop") }
-        return args
-    }
-
-    func wrapperArguments(microphone: any HvfMicrophonePermission = HvfSystemMicrophonePermission()) -> [String] {
-        var args = [
-            "scripts/run-hvf-windows-installed-boot.sh",
-            "--target", targetDiskPath,
-            "--vars", uefiVarsPath,
-            "--evidence-dir", evidenceDir
-        ]
-        if let watchdogMs {
-            args.append(contentsOf: ["--watchdog-ms", String(watchdogMs)])
-        } else {
-            args.append("--no-watchdog")
-        }
-        args.append(contentsOf: [
-            "--ram-mib", String(ramMiB),
-            "--smp-cpus", String(smpCpus),
-            "--release",
-            "--skip-build",
-            "--agent-service-control", ctlFilePath,
-            "--agent-service-command", "whoami",
-            // The display window reads only display.fb; the PPM export was a
-            // per-interval checksum and re-encode nobody read. Without 3D a ramfb
-            // thread fills display.fb at ~30 fps; 100 ms still paces readback.
-            "--display-export-ms", "100",
-            "--ramfb-display-export-ms", "33",
-            "--display-export-fb", "\(evidenceDir)/display.fb",
-            "--enable-xhci",
-            "--input-control", "\(evidenceDir)/input.ctl"
-        ])
-        if let vtpmStateDir {
-            args.append(contentsOf: [
-                "--vtpm-state-dir", vtpmStateDir,
-                "--swtpm-bin", swtpmBin,
-                "--swtpm-key-stdin"
-            ])
-        }
-        if clipboardSync {
-            args.append("--agent-clipboard-sync")
-        }
-        if let host = shareHostDir, let guest = shareGuestDir, !host.isEmpty, !guest.isEmpty {
-            args.append(contentsOf: [
-                "--agent-share-host", host,
-                "--agent-share-guest", guest,
-                "--agent-share-ms", "2000",
-                "--agent-share-max-kb", String(HvfEngineConfig.shareMaxKiB)
-            ])
-        }
-        if virtioNet {
-            args.append("--virtio-net")
-        }
-        if audioEnabled {
-            args.append("--hda-coreaudio")
-        }
-        if audioEnabled && microphoneEnabled && microphone.status == .authorized {
-            args.append("--hda-microphone")
-        }
-        if nvmeBufferedIO {
-            args.append("--nvme-buffered-io")
-        }
-        if durableDiskWrites {
-            args.append("--nvme-durable-flush")
-        }
-        if let guestResolution {
-            args.append(contentsOf: ["--guest-resolution", guestResolution])
-        }
-        // The wrapper's 3D protocol defaults to Venus.
-        if virtioGpu3d {
-            args.append(contentsOf: ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"])
-        } else if virtioGpu2d {
-            args.append("--virtio-gpu")
-        }
+        args.append("--owned-runtime-stdio")
+        if libraryContext?.e2eHostDiagnosticStopAdmitted == true { args.append("--helper-host-diagnostic-stop") }
         return args
     }
 
@@ -347,10 +258,6 @@ extension HvfEngineConfig {
 
         // The code (in `bridgevm app readiness --json` and the start log) names which component.
         let reinstall = "A BridgeVM component is missing or damaged. Reinstall BridgeVM."
-        let wrapper = repoRoot.appendingPathComponent("scripts/run-hvf-windows-installed-boot.sh")
-        if !fileManager.isExecutableFile(atPath: wrapper.path) {
-            launch("boot-wrapper-missing", reinstall)
-        }
         let runner = repoRoot.appendingPathComponent("target/release/examples/hvf_gic_boot_probe")
         if !fileManager.isExecutableFile(atPath: runner.path) {
             launch("signed-runner-missing", reinstall)

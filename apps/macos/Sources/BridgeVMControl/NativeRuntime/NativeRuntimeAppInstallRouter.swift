@@ -15,13 +15,12 @@ final class NativeRuntimeAppInstallRouter {
 
     /// The request was decoded and checked once by the server (peer, size, library); it is trusted here.
     func handle(_ request: NativeInstallControlRequest) throws -> NativeInstallControlResponse {
-        guard NativeLibraryReader.isCanonicalID(request.vmID) else { throw NativeRuntimeError.invalidMessage }
         guard request.appInstanceID == appInstanceID else { return reply(request, refusal: .ownerChanged) }
         guard let model = retainedModel() else { return reply(request, refusal: .modelUnavailable) }
         do {
             let result = try model.requestOwnedInstall(request, validateOwner: validateOwner)
             return response(request, disposition: result.disposition,
-                observation: try result.operation.observation(), refusal: nil)
+                observation: result.operation.observation(), refusal: nil)
         } catch let refusal as NativeInstallControlRefusal {
             return reply(request, refusal: refusal)
         }

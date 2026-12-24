@@ -43,7 +43,6 @@ enum NativeCLIReason {
         case "unsupportedTarget": return "This VM isn’t waiting to be installed."
         case "targetUnavailable": return "BridgeVM isn’t installing this VM."
         case "cancellationUnavailable": return "The installation can no longer be canceled."
-        case "ambiguousTarget": return "BridgeVM found more than one VM with this ID. Check the library in BridgeVM."
         case "startupFailed": return "BridgeVM couldn’t start Windows. Check the VM in BridgeVM, then try again."
         default:
             return reason.contains(" ") ? reason
@@ -54,100 +53,60 @@ enum NativeCLIReason {
 
 extension NativeCLI {
     static func execute(_ options: NativeCLIOptions) throws -> Int32 {
+        let root = options.libraryRoot
+        func report<Value: Encodable>(_ value: Value, _ text: String, _ status: Int32) throws -> Int32 {
+            try output(value, json: options.json, text: text)
+            return status
+        }
+        func install(_ id: String, _ operation: NativeInstallControlRequest.Operation) throws -> Int32 {
+            let result = NativeCLIInstall.run(rootURL: root, id: id, operation: operation)
+            return try report(result, result.text, result.complete ? 0 : 1)
+        }
+        func snapshot(_ id: String, _ operation: HvfWindowsSnapshotCommand.Operation) throws -> Int32 {
+            let result = NativeCLISnapshot.run(rootURL: root, id: id, operation: operation)
+            return try report(result, result.text, result.exitStatus)
+        }
+        func inventory(_ id: String?) throws -> Int32 {
+            let result = try NativeLibraryReader.snapshot(rootURL: root, id: id)
+            return try report(result, render(result), result.complete ? 0 : 1)
+        }
         switch options.command {
-        case .start, .changePause, .stop: return try executeRuntime(options)
-        case .install, .installStatus, .installCancel: return try executeInstall(options)
+        case .list: return try inventory(nil)
+        case .inspect(let id): return try inventory(id)
+        case .createWindows(let request): return try executeCreateWindows(request, options)
+        case .install(let id): return try install(id, .install)
+        case .installStatus(let id): return try install(id, .installStatus)
+        case .installCancel(let id): return try install(id, .installCancel)
+        case .snapshotCreate(let id): return try snapshot(id, .create)
+        case .snapshotRestore(let id): return try snapshot(id, .restore)
+        case .snapshotExport(let export):
+            let result = NativeCLISnapshotExport.run(rootURL: root, options: export)
+            return try report(result, result.text, result.exitStatus)
         case .snapshotList(let id):
-            let result = NativeCLISnapshotList(rootURL: options.libraryRoot, id: id)
-            try output(result, json: options.json, text: result.text)
-            return result.complete ? 0 : 1
-        case .snapshotCreate, .snapshotRestore: return try executeSnapshot(options)
-        case .snapshotExport: return try executeSnapshotExport(options)
+            let result = NativeCLISnapshotList(rootURL: root, id: id)
+            return try report(result, result.text, result.complete ? 0 : 1)
         case .status(let id):
-            let snapshot = NativeCLIRuntimeStatus.snapshot(rootURL: options.libraryRoot, id: id)
-            try output(snapshot, json: options.json, text: snapshot.text); return snapshot.complete ? 0 : 1
-        case let .setResources(id, cpus, memory):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, cpuCount: cpus, memoryMiB: memory)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setNetwork(id, enabled):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, networkEnabled: enabled)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setDurableDiskWrites(id, enabled):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, durableDiskWritesEnabled: enabled)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setAutoStart(id, enabled):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, startWithBridgeVM: enabled)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setRetina(id, enabled):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, retinaEnabled: enabled)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setHardwareCursor(id, enabled):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, hardwareCursorEnabled: enabled)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setResolution(id, mode):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, guestResolution: mode)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case let .setCommandKey(id, mode):
-            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, commandKeyMode: mode)
-            try output(result, json: options.json, text: result.text)
-            return result.exitStatus
-        case .settings(let id):
-            let settings = try NativeCLISettings(rootURL: options.libraryRoot, id: id)
-            try output(settings, json: options.json, text: settings.text)
-            return 0
-        case .readiness(let id):
-            let snapshot = try NativeCLIReadiness.snapshot(rootURL: options.libraryRoot, id: id)
-            try output(snapshot, json: options.json, text: render(snapshot))
-            return snapshot.launchReady ? 0 : 1
-        case .list, .inspect, .createWindows:
-            if case .createWindows = options.command { return try executeCreateWindows(options) }
-            let id: String?
-            if case .inspect(let value) = options.command { id = value } else { id = nil }
-            let snapshot = try NativeLibraryReader.snapshot(rootURL: options.libraryRoot, id: id)
-            try output(snapshot, json: options.json, text: render(snapshot)); return snapshot.complete ? 0 : 1
-        }
-    }
-}
-
-extension NativeCLI {
-    static func executeRuntime(_ options: NativeCLIOptions) throws -> Int32 {
-        switch options.command {
+            let result = NativeCLIRuntimeStatus.snapshot(rootURL: root, id: id)
+            return try report(result, result.text, result.complete ? 0 : 1)
         case .start(let id):
-            let result = NativeCLIRuntimeStart.run(rootURL: options.libraryRoot, id: id)
-            try output(result, json: options.json, text: result.text)
-            return result.started ? 0 : 1
+            let result = NativeCLIRuntimeStart.run(rootURL: root, id: id)
+            return try report(result, result.text, result.started ? 0 : 1)
         case let .changePause(id, operation):
-            let result = NativeCLIRuntimePause.run(rootURL: options.libraryRoot, id: id, operation: operation)
-            try output(result, json: options.json, text: result.text)
-            return result.requested == true ? 0 : 1
+            let result = NativeCLIRuntimePause.run(rootURL: root, id: id, operation: operation)
+            return try report(result, result.text, result.requested == true ? 0 : 1)
         case .stop(let id):
-            let result = NativeCLIRuntimeStop.run(rootURL: options.libraryRoot, id: id)
-            try output(result, json: options.json, text: result.text)
-            return result.complete ? 0 : 1
-        default: throw NativeCLIError.invalid("Expected a runtime command.")
+            let result = NativeCLIRuntimeStop.run(rootURL: root, id: id)
+            return try report(result, result.text, result.complete ? 0 : 1)
+        case let .set(id, setting):
+            let result = NativeCLISetPreference.run(rootURL: root, id: id, setting: setting)
+            return try report(result, result.text, result.exitStatus)
+        case .settings(let id):
+            let result = try NativeCLISettings(rootURL: root, id: id)
+            return try report(result, result.text, 0)
+        case .readiness(let id):
+            let result = try NativeCLIReadiness.snapshot(rootURL: root, id: id)
+            return try report(result, render(result), result.launchReady ? 0 : 1)
         }
-    }
-}
-
-extension NativeCLI {
-    static func executeInstall(_ options: NativeCLIOptions) throws -> Int32 {
-        let id: String, operation: NativeInstallControlRequest.Operation
-        switch options.command {
-        case let .install(value): id = value; operation = .install
-        case let .installStatus(value): id = value; operation = .installStatus
-        case let .installCancel(value): id = value; operation = .installCancel
-        default: throw NativeCLIError.invalid("Expected an install command.")
-        }
-        let result = NativeCLIInstall.run(rootURL: options.libraryRoot, id: id, operation: operation)
-        try output(result, json: options.json, text: result.text)
-        return result.complete ? 0 : 1
     }
 }
 

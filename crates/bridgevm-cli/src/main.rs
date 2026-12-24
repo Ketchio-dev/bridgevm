@@ -1,12 +1,10 @@
 //! The `bridgevm` command-line front-end.
 //!
 //! Forwards native app commands to the packaged app CLI and runs the local
-//! own-HVF tools and report commands.
+//! own-HVF report commands.
 
 use anyhow::{bail, Context, Result};
-use bridgevm_hvf::probe_virtio_gpu_3d_host_preflight;
 use clap::{Parser, Subcommand, ValueEnum};
-use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, OpenOptions},
@@ -16,24 +14,22 @@ use std::{
     process::Command as ProcessCommand,
 };
 
-#[cfg(test)]
-mod test_support;
-
 mod app_cli;
-mod app_cli_resolver;
 mod args;
-mod entry;
-mod hvf_cmd;
-mod report;
-mod title_gate;
 mod virtio_gpu_trace;
 
 use args::*;
-use hvf_cmd::*;
-use report::*;
-use title_gate::*;
-use virtio_gpu_trace::*;
 
-fn main() -> anyhow::Result<()> {
-    entry::run()
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::App(args) => app_cli::run(args),
+        Command::Hvf(HvfCommand::VirtioGpu3dHostPreflight) => {
+            print!(
+                "{}",
+                bridgevm_hvf::probe_virtio_gpu_3d_host_preflight().render_text()
+            );
+            Ok(())
+        }
+        Command::Hvf(HvfCommand::VirtioGpuTraceReport(args)) => virtio_gpu_trace::run(&args),
+    }
 }

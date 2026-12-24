@@ -12,7 +12,7 @@ final class HvfGUIStartLibraryTests: XCTestCase {
     }
     func testContextMenuAutoStartTogglePreservesPendingStartReservation() async throws {
         let gate = HvfGUIStartGate()
-        let f = try HvfGUIStartFixture(rejectLaunch: true, probeGate: gate)
+        let f = try HvfGUIStartFixture(probeGate: gate)
         do {
             let root = f.root.appendingPathComponent("library"), saved = config(f.root.appendingPathComponent("library"))
             XCTAssertTrue(VMLibrary.save(saved, rootURL: root))
@@ -67,7 +67,7 @@ final class HvfGUIStartLibraryTests: XCTestCase {
 
     func testPendingGUIBlocksCLISavedStartBeforeRegistrationOrAdditionalFactory() async throws {
         let gate = HvfGUIStartGate()
-        let f = try HvfGUIStartFixture(rejectLaunch: true, probeGate: gate)
+        let f = try HvfGUIStartFixture(probeGate: gate)
         do {
             let root = f.root.appendingPathComponent("library"), saved = config(f.root.appendingPathComponent("library"))
             XCTAssertTrue(VMLibrary.save(saved, rootURL: root)); var factories = 0

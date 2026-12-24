@@ -21,13 +21,7 @@ struct HvfDurableDiskWritesToggle: View {
             .disabled(isDisabled)
             .help(explanation
                 + (session.persistsLibraryPreferences ? " Changes made while the VM is stopped are saved for future starts." : ""))
-            .alert("Disk write settings", isPresented: Binding(
-                get: { message != nil }, set: { if !$0 { message = nil } }
-            )) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("Disk write settings", $message)
         Text(explanation)
             .font(.caption)
             .foregroundStyle(.secondary)

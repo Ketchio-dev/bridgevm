@@ -18,7 +18,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             publications += 1
             XCTAssertTrue(operation.reservesWork)
             do {
-                let observed = try operation.observation()
+                let observed = operation.observation()
                 XCTAssertEqual(observed.phase, .validating)
                 XCTAssertTrue(observed.sessionRunning)
                 XCTAssertTrue(observed.canCancel)
@@ -46,18 +46,18 @@ final class NativeInstallOperationStartTests: XCTestCase {
                 guard stage == .validating else { return }
                 publications += 1
                 do {
-                    let validating = try operation.observation()
+                    let validating = operation.observation()
                     XCTAssertEqual(validating.phase, .validating)
                     XCTAssertTrue(operation.cancel())
-                    XCTAssertEqual(try operation.observation().phase, .cancelling)
+                    XCTAssertEqual(operation.observation().phase, .cancelling)
                 } catch { XCTFail("Retry observation is invalid: \(error)") }
             }
             defer { subscription.cancel() }
             XCTAssertTrue(operation.start(session))
-            XCTAssertEqual(try operation.observation().phase, .cancelling)
+            XCTAssertEqual(operation.observation().phase, .cancelling)
             await fixture.waitForAcknowledgment()
             XCTAssertEqual(publications, 1)
-            XCTAssertEqual(try operation.observation().phase, .cancelled)
+            XCTAssertEqual(operation.observation().phase, .cancelled)
             XCTAssertEqual(fixture.validator.snapshot.calls, 0)
             XCTAssertTrue(fixture.queue.jobs.isEmpty)
         }
@@ -75,10 +75,10 @@ final class NativeInstallOperationStartTests: XCTestCase {
         XCTAssertFalse(operation.cancel())
         XCTAssertFalse(session.cancelled)
         XCTAssertEqual(process.cancellations, 0)
-        XCTAssertEqual(try operation.observation().phase, .finalizing)
+        XCTAssertEqual(operation.observation().phase, .finalizing)
         XCTAssertTrue(operation.reservesWork)
         session.finish(.done)
-        XCTAssertEqual(try operation.observation().phase, .done)
+        XCTAssertEqual(operation.observation().phase, .done)
         XCTAssertFalse(operation.reservesWork)
     }
 
@@ -94,7 +94,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             XCTAssertFalse(operation.start(session))
             XCTAssertEqual(session.stage, .idle)
             XCTAssertEqual(process.resets, 0)
-            XCTAssertEqual(try operation.observation().phase, cancelled ? .cancelled : .failed)
+            XCTAssertEqual(operation.observation().phase, cancelled ? .cancelled : .failed)
         }
     }
 }

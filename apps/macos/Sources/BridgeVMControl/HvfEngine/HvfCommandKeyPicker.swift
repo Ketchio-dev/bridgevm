@@ -22,13 +22,7 @@ struct HvfCommandKeyPicker: View {
         .help("In Mac shortcuts mode (the default), Windows receives Command shortcuts such as ⌘C and ⌘V as Ctrl shortcuts. Use ⌘←/→ for line boundaries, ⌘↑/↓ for document boundaries, ⌥←/→ to move by word, and ⌥⌫ or ⌥⌦ to delete a word. Hold Shift with an arrow shortcut to select text. Press and release the left Command key alone to open Start. The right Command key remains available for input switching. "
             + "In Windows key mode, Command acts as the Windows key. For example, ⌘E opens File Explorer. In both modes, other left Option combinations send Alt, and the right Option key types the character your Mac keyboard shows, as AltGr does on a PC. macOS keeps ⌘Q, ⌘H, ⌘M, ⌘Comma, ⌃⌘F, ⌃⌘Space, and ⌘Tab."
             + (session.persistsLibraryPreferences ? " Changes apply at once and are saved for future starts." : ""))
-        .alert("Command key settings", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("OK") { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
+        .settingAlert("Command key settings", $message)
     }
 
     private func update(_ mode: HvfCommandKeyMode) {
@@ -111,6 +105,19 @@ enum HvfHostSettingLiveSave {
 }
 
 extension HvfEngineSession {
+    /// Saves a setting Windows can follow while it runs: `live` tells the guest agent now and vm.json
+    /// follows at the stop.
+    func saveHostSetting(_ setting: String, publish: RegistrationPublish, live: () -> Void,
+                         change: @escaping HvfHostSettingLiveSave.Change) -> String? {
+        guard let slug = HvfHostSettingLiveSave.liveSlug(self) else {
+            return HvfHostSettingLiveSave.saveNow(setting, session: self, publish: publish, change: change)
+        }
+        HvfHostSettingLiveSave.record(setting, for: slug, change)
+        if serviceStarted { live() }
+        objectWillChange.send()
+        return nil
+    }
+
     /// What the picker shows afterwards: vm.json's value for a library VM (the chosen mode while it runs),
     /// plus any message.
     func applyCommandKeyMode(_ mode: HvfCommandKeyMode,

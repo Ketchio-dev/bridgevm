@@ -16,7 +16,5 @@ final class HvfWindowsStaleInjectionMarkerTests: XCTestCase {
             launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "",
             leasesPath: "", guestName: "vm", displayWidth: 1280, displayHeight: 800,
             installPending: false)))
-        XCTAssertFalse(config.wrapperArguments().contains("--placeholder-nsid1"))
-        XCTAssertFalse(config.wrapperArguments().contains("--boot-timer-desktop-agent"))
     }
 }

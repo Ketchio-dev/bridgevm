@@ -22,7 +22,7 @@ pub(super) struct Stop {
     pub operation_id: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Event {
     pub schema_version: u8,
     pub kind: String,
@@ -37,7 +37,7 @@ pub(super) struct Event {
     pub complete: Option<Complete>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Ready {
     #[serde(rename = "manifestSHA256")]
     pub manifest_sha256: String,
@@ -46,14 +46,14 @@ pub(super) struct Ready {
     pub kill_reap_millis: u32,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Ack {
     #[serde(rename = "operationID")]
     pub operation_id: String,
     pub disposition: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Child {
     pub role: String,
     pub pid: u32,
@@ -62,7 +62,7 @@ pub(super) struct Child {
     pub status: Option<i32>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Unconfirmed {
     pub role: String,
     pub pid: u32,
@@ -71,14 +71,14 @@ pub(super) struct Unconfirmed {
     pub media_lease_disposition: String,
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Summary {
     pub spawned_count: u64,
     pub reaped_count: u64,
     pub last: Option<Child>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct Complete {
     #[serde(rename = "operationID")]
     pub operation_id: Option<String>,

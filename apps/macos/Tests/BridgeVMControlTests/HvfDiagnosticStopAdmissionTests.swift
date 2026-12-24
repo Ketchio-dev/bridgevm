@@ -4,9 +4,9 @@ import XCTest
 
 @MainActor
 final class HvfRuntimeDiagnosticStopAdmissionTests: XCTestCase {
-    private func runnerArgs(_ config: HvfEngineConfig, owned: Bool) -> [String] {
+    private func runnerArgs(_ config: HvfEngineConfig) -> [String] {
         config.runnerArguments(manifestPath: "/test/launch.json", runnerPath: "/test/hvf-runner",
-            firmwareCodePath: "/test/code.fd", probePath: "/test/probe", ownedRuntime: owned)
+            firmwareCodePath: "/test/code.fd", probePath: "/test/probe")
     }
 
     func testOnlyValidatedTwoOptionE2EAdmissionEnablesOwnedStop() throws {
@@ -35,11 +35,9 @@ final class HvfRuntimeDiagnosticStopAdmissionTests: XCTestCase {
             migrateLegacy: false, startsModelsAutomatically: false)
         let ordinaryConfig = try XCTUnwrap(ordinary.hvfRuntimeSession(for: saved)?.config)
         let e2eConfig = try XCTUnwrap(e2e.hvfRuntimeSession(for: saved)?.config)
-        XCTAssertFalse(runnerArgs(ordinaryConfig, owned: true).contains("--helper-host-diagnostic-stop"))
-        XCTAssertTrue(runnerArgs(e2eConfig, owned: true).contains("--helper-host-diagnostic-stop"))
-        XCTAssertFalse(runnerArgs(e2eConfig, owned: false).contains("--helper-host-diagnostic-stop"))
-        XCTAssertFalse(runnerArgs(try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: libraryRoot)),
-            owned: true).contains("--helper-host-diagnostic-stop"),
+        XCTAssertFalse(runnerArgs(ordinaryConfig).contains("--helper-host-diagnostic-stop"))
+        XCTAssertTrue(runnerArgs(e2eConfig).contains("--helper-host-diagnostic-stop"))
+        XCTAssertFalse(runnerArgs(try XCTUnwrap(HvfEngineConfig.libraryVM(saved, rootURL: libraryRoot))).contains("--helper-host-diagnostic-stop"),
             "a matching library path alone is not admission")
     }
 

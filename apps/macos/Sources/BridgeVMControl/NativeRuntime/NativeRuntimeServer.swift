@@ -19,11 +19,7 @@ final class NativeRuntimeServer: @unchecked Sendable {
 
     init(library: NativeRuntimeLibraryHandle, endpoint: NativeRuntimeEndpoint,
          validateOwner: @escaping @Sendable () throws -> Void,
-         controlHandler: NativeRuntimeRequestRouter.ControlHandler? = nil, startHandler: NativeRuntimeRequestRouter.StartHandler? = nil,
-         installHandler: NativeRuntimeRequestRouter.InstallHandler? = nil,
-         settingsHandler: NativeRuntimeRequestRouter.SettingsHandler? = nil, handler: @escaping Handler) throws {
-        try library.validateCurrentIdentity()
-        try endpoint.validate()
+         router: NativeRuntimeRequestRouter) throws {
         if let stale = try endpoint.socketIdentity() { try endpoint.removeSocket(ifIdentity: stale) }
         let fd = try NativeRuntimeTransport.socket()
         var bound: NativeRuntimeFileIdentity?
@@ -33,8 +29,7 @@ final class NativeRuntimeServer: @unchecked Sendable {
             bound = try endpoint.socketIdentity()
             guard let identity = bound, listen(fd, 4) == 0 else { throw NativeRuntimeError.invalidEndpoint }
             self.library = library; self.endpoint = endpoint; self.validateOwner = validateOwner
-            router = .init(library: library.identity, status: handler, control: controlHandler, start: startHandler,
-                           install: installHandler, settings: settingsHandler)
+            self.router = router
             descriptor = fd; socketIdentity = identity
         } catch {
             Darwin.close(fd)
@@ -88,7 +83,6 @@ final class NativeRuntimeServer: @unchecked Sendable {
                 }
             }
             let data = try connection.responseData()
-            try validateOwner()
             try NativeRuntimeTransport.writeFrame(data, to: connection.descriptor,
                 limit: NativeRuntimeCodec.maximumResponseBytes, deadline: connection.deadline)
         } catch { /* Failed exchanges never become successful or partial wire responses. */ }

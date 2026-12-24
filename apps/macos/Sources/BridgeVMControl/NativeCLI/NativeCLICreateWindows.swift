@@ -32,10 +32,8 @@ enum NativeCLICreateWindows {
 }
 
 extension NativeCLI {
-    static func executeCreateWindows(_ options: NativeCLIOptions) throws -> Int32 {
-        guard case .createWindows(var request) = options.command else {
-            throw NativeCLIError.invalid("Expected create-windows command.")
-        }
+    static func executeCreateWindows(_ options: NativeCLICreateWindowsOptions, _ cli: NativeCLIOptions) throws -> Int32 {
+        var request = options
         // Before the driver download and the copy, not at install time.
         // Wrong or unreadable media is invalid input (exit 2): nothing was created.
         if let problem = HvfWindowsInstallISOCheck.problem(isoPath: request.isoPath) {
@@ -48,8 +46,8 @@ extension NativeCLI {
                     ?? "Couldn’t prepare the Windows drivers. Try again.")
             }
         }
-        let result = try NativeCLICreateWindows.create(request, libraryRoot: options.libraryRoot)
-        try output(result, json: options.json, text: result.text)
+        let result = try NativeCLICreateWindows.create(request, libraryRoot: cli.libraryRoot)
+        try output(result, json: cli.json, text: result.text)
         return 0
     }
 }

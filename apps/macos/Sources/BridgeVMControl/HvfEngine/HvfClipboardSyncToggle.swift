@@ -20,13 +20,7 @@ struct HvfClipboardSyncToggle: View {
             Text("The clipboard syncs both ways. Turning sharing back on can send your Mac’s current clipboard to Windows.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .alert("Clipboard sharing", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("OK") { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
+        .settingAlert("Clipboard sharing", $message)
     }
 
     private func update(_ enabled: Bool) {

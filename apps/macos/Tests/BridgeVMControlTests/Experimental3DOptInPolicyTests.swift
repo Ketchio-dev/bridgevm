@@ -5,7 +5,6 @@ final class Experimental3DOptInPolicyTests: XCTestCase {
     func testThreeDIsOffUntilTheVMOptsIn() {
         let config = HvfEngineView.defaultConfig()
         XCTAssertFalse(config.virtioGpu3d)
-        XCTAssertFalse(config.wrapperArguments().contains("--virtio-gpu-3d"))
     }
 
     func testTheSavedThreeDChoiceStartsVenusAt1050() throws {
@@ -21,8 +20,8 @@ final class Experimental3DOptInPolicyTests: XCTestCase {
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(config))
         XCTAssertTrue(launch.virtioGpu3d)
         XCTAssertFalse(launch.virtioGpu2d, "one device at 1050: the 3D one")
-        let runner = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
-        for args in [runner, launch.wrapperArguments()] {
+        let runner = launch.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
+        for args in [runner] {
             XCTAssertTrue(args.contains("--virtio-gpu-3d"))
             XCTAssertEqual(args.firstIndex(of: "--virtio-gpu-device-id").map { args[$0 + 1] }, "1050")
             XCTAssertFalse(args.contains("--virtio-gpu"))

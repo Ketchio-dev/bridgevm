@@ -1,5 +1,10 @@
 //! A bounded duplex pipe reactor remains responsive throughout child teardown.
-use super::{codec, dto::Event, pipe_io as io, state::Shared};
+use super::{
+    codec,
+    dto::{Event, Stop},
+    pipe_io as io,
+    state::Shared,
+};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 use std::time::Instant;
@@ -18,7 +23,6 @@ pub(super) fn run(
     let mut reader = io::Reader::new();
     let mut open_input = true;
     let mut sequence = 0u64;
-    let mut count = 0;
     let mut pending: Option<(Vec<u8>, usize, Instant)> = None;
     loop {
         if state.lock().unwrap().broken {
@@ -36,11 +40,10 @@ pub(super) fn run(
                     break;
                 }
                 Ok(io::ReadResult::Frame(mut bytes)) => {
-                    count += 1;
-                    let decoded = codec::stop(&bytes, &token);
+                    let decoded = codec::decode::<Stop>(&bytes);
                     bytes.fill(0);
                     match decoded {
-                        Ok(stop) if count <= 16 => state.lock().unwrap().stop(stop, &sender),
+                        Ok(stop) => state.lock().unwrap().stop(stop, &sender),
                         _ => {
                             state.lock().unwrap().broken();
                             return;
@@ -60,13 +63,7 @@ pub(super) fn run(
         if pending.is_none() {
             match receiver.try_recv() {
                 Ok(mut event) => {
-                    sequence = match sequence.checked_add(1) {
-                        Some(value) => value,
-                        None => {
-                            state.lock().unwrap().broken();
-                            return;
-                        }
-                    };
+                    sequence += 1;
                     event.run_token.clone_from(&token);
                     event.runner_pid = std::process::id();
                     event.sequence = sequence;

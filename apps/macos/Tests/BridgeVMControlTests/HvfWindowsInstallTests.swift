@@ -207,7 +207,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         offlineReady.installPending = false
         let offlineConfig = try XCTUnwrap(HvfEngineConfig.libraryVM(offlineReady))
         XCTAssertFalse(offlineConfig.virtioNet)
-        XCTAssertFalse(offlineConfig.wrapperArguments().contains("--virtio-net"))
 
         guard case .created(let online)? = VMLibrary.createWindowsHVFInstall(
             name: "Online \(UUID().uuidString.prefix(6))",
@@ -219,7 +218,6 @@ final class HvfWindowsInstallTests: XCTestCase {
         onlineReady.installPending = false
         let onlineConfig = try XCTUnwrap(HvfEngineConfig.libraryVM(onlineReady))
         XCTAssertTrue(onlineConfig.virtioNet)
-        XCTAssertTrue(onlineConfig.wrapperArguments().contains("--virtio-net"))
     }
 
     func testLibraryVMDefaultsNetworkOnWhenUnset() throws {

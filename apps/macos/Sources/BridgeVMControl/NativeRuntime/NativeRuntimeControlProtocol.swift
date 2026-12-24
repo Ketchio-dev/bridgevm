@@ -1,5 +1,11 @@
 import Foundation
 
+enum NativeRuntimeControlCodec {
+    static let requestSchema = "bridgevm.app-runtime-control-request.v4"
+    static let responseSchema = "bridgevm.app-runtime-control.v4"
+    static let scope = "app-owned-runtime-control"
+}
+
 struct NativeRuntimeStopTarget: Codable, Equatable, Sendable {
     let appInstanceID: String
     let runToken: String
@@ -46,7 +52,6 @@ struct NativeRuntimeStopRefused: Error, Equatable, Sendable {
     static let ownerChanged = Self(reason: "The BridgeVM app restarted since this VM started; run the command again.")
     static let operationUnknown = Self(reason: "The app has no record of this stop; run the command again.")
     static let operationConflict = Self(reason: "This stop operation belongs to another run; run the command again.")
-    static let operationUnavailable = Self(reason: "The app is still accepting this stop; run the command again.")
     static let modelUnavailable = Self(reason: "The app's VM library is not open yet; open the library window and try again.")
     static let targetUnavailable = Self(reason: "This VM is not running in the app; check `bridgevm app status`.")
     static let startPending = Self(reason: "BridgeVM is still preparing to start this VM. Wait until it starts, then try again.")
