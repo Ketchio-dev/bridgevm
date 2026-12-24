@@ -170,7 +170,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// shown, so only a view on screen reports.
     private func reportDisplaySize(settled: Bool) {
         guard crop == nil, let session, let window, window.isVisible else { return }
-        if display == .second { return session.secondDisplay.viewResized(to: bounds.size, settled: settled) }
+        if display == .second { return session.secondDisplay.viewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled) }
         session.displayViewResized(to: bounds.size, scale: window.backingScaleFactor, settled: settled)
     }
 

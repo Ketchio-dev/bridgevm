@@ -109,6 +109,9 @@ final class HvfSecondDisplayTests: XCTestCase {
             session.secondDisplay.viewResized(to: CGSize(width: 1600, height: 1000), settled: true)
             XCTAssertTrue(try String(contentsOf: input, encoding: .utf8).contains("RESIZE2 1600x1000\n"))
             XCTAssertTrue(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).contains("DISPLAY2 1600 1000\n"))
+            session.config.retinaResolution = true
+            session.secondDisplay.viewResized(to: CGSize(width: 900, height: 600), scale: 2, settled: true)
+            XCTAssertTrue(try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).contains("DISPLAY2 1800 1200 200\n"))
             session.guestSecondDisplay = false
             XCTAssertFalse(session.secondDisplay.available, "an older agent, or Windows restarting")
         }

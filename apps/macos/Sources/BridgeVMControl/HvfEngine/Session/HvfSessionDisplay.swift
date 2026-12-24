@@ -16,6 +16,9 @@ extension HvfEngineSession {
     /// The Retina setting changed while the view stays: the size for the new setting goes out now.
     func displayResizeSettingChanged() {
         displayResize.settingChanged(retina: config.retinaResizeSetting)
+        #if canImport(AppKit)
+        if config.usesSecondDisplay { secondDisplay.settingChanged() }
+        #endif
         // The Mac screen didn't move, but its guest pixel grid can change. Reuse the
         // screen-change path to remap windows and refresh their guest bounds.
         if let apps = appWindows {
@@ -120,7 +123,8 @@ extension HvfEngineSession {
               let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return false }
         let units = inputDriver.router.takes(.scrollUnits)
         // Windows scrolls in its scaled pixels: at the 200 % a Retina request asks for, a notch moves twice the pixels.
-        let windowsScale = Double(displayResize.sent?.scale ?? 100) / 100
+        let sent = display == .first ? displayResize.sent : secondDisplay.resize.sent
+        let windowsScale = Double(sent?.scale ?? 100) / 100
         let held = heldModifiers(modifiers)
         guard let scroll = scrollAccumulator.add(delta, guestPixelsPerPoint: 1 / fit.scale / windowsScale,
                                                  wholeNotches: !units, held: held,

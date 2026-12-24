@@ -245,6 +245,8 @@ namespace BridgeVM {
         [DllImport("user32.dll")] static extern int QueryDisplayConfig(int flags, ref int paths, byte[] path, ref int modes, byte[] mode, IntPtr topology);
         [DllImport("user32.dll")] static extern int SetDisplayConfig(int paths, byte[] path, int modes, byte[] mode, int flags);
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+        [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(byte[] request);
+        [DllImport("user32.dll")] static extern int DisplayConfigSetDeviceInfo(byte[] request);
         static string name;
         static int found;
 
@@ -348,6 +350,39 @@ namespace BridgeVM {
             int[] at = Place();
             return "BVDISPLAY2 target=" + width + "x" + height + " result=" + result + " at=" +
                 (at == null ? "none" : at[0] + "," + at[1] + "," + at[2] + "x" + at[3]);
+        }
+        static readonly int[] Scales = { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 };
+        // A DISPLAYCONFIG_DEVICE_INFO_HEADER: type, size, then the source's adapter and id.
+        static byte[] Request(int type, int size, byte[] source) {
+            byte[] request = new byte[size];
+            Put(request, 0, type); Put(request, 4, size); source.CopyTo(request, 8);
+            return request;
+        }
+        // Windows' scale of the second display, or of the first: DISPLAYSCALE's own search (bvagent.ps1) takes the first
+        // virtio-gpu it meets, which can be either. The scale calls are the ones it makes: -3 reads the least, current
+        // and greatest step from the recommended scale, -4 sets one.
+        public static string SetScale(bool ofSecond, int percent) {
+            string second = Name(), line = (ofSecond ? "BVDPI2" : "BVDPI") + " target=" + percent;
+            int paths = 16, modes = 32;
+            byte[] path = new byte[paths * 72], all = new byte[modes * 64], source = new byte[12];
+            if (QueryDisplayConfig(2, ref paths, path, ref modes, all, IntPtr.Zero) != 0) paths = 0;
+            for (int i = 0; i < paths; i++) {
+                Array.Copy(path, i * 72, source, 0, 12);
+                byte[] named = Request(1, 84, source), adapter = Request(4, 276, source); // \\.\DISPLAYn; the device path
+                if (DisplayConfigGetDeviceInfo(named) != 0 || (Text(named, 20, 64) == second) != ofSecond) continue;
+                if (DisplayConfigGetDeviceInfo(adapter) != 0 || !Text(adapter, 20, 256).ToUpperInvariant().Contains("VEN_1AF4&DEV_1050")) continue;
+                byte[] scale = Request(-3, 32, source);
+                if (DisplayConfigGetDeviceInfo(scale) != 0) return line + " result=get_failed";
+                int least = Side(scale, 20), step = Math.Min(Array.IndexOf(Scales, percent) + least, Side(scale, 28)), result = 0;
+                if (step != Side(scale, 24)) {
+                    byte[] change = Request(-4, 24, source);
+                    Put(change, 20, step);
+                    result = DisplayConfigSetDeviceInfo(change);
+                }
+                int after = DisplayConfigGetDeviceInfo(scale) == 0 ? Side(scale, 24) - least : -1;
+                return line + " after=" + (after >= 0 && after < Scales.Length ? "" + Scales[after] : "none") + " result=" + result;
+            }
+            return line + " result=no_display";
         }
         // Until Windows lists the size, have it read the modes again, for up to 10 s.
         static string SetSize(string device, int width, int height) {

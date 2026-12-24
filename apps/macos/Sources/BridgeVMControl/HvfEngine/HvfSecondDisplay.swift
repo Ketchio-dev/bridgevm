@@ -22,7 +22,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
 
     private unowned let session: HvfEngineSession
     private(set) lazy var frameSource = HvfFramebufferFrameSource(session: session, display: .second)
-    /// The window's points; Windows keeps its own scale for this display.
+    /// The window's points, or with Retina resolution its backing pixels, as the first display's.
     private(set) var resize = HvfDisplayResizeRequest()
     private(set) var window: NSWindow?
     /// Windows has drawn on the display in this run. Once is enough: a window the user closed stays closed.
@@ -67,16 +67,23 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
         close()
     }
 
-    func viewResized(to points: CGSize, settled: Bool) {
-        resize.viewResized(to: .init(points: points, scale: 1), at: ProcessInfo.processInfo.systemUptime)
+    func viewResized(to points: CGSize, scale: CGFloat = 1, settled: Bool) {
+        resize.retina = session.config.retinaResizeSetting
+        resize.viewResized(to: .init(points: points, scale: scale), at: ProcessInfo.processInfo.systemUptime)
         if settled { resize.settle(); flushResize() }
     }
 
-    /// The device reports the size, then the agent has Windows take it.
+    /// The Retina setting changed while Windows runs.
+    func settingChanged() {
+        resize.settingChanged(retina: session.config.retinaResizeSetting)
+        flushResize()
+    }
+
+    /// The device reports the size, then the agent has Windows take it, and its scale.
     func flushResize() {
         guard available, let size = resize.take(at: ProcessInfo.processInfo.systemUptime) else { return }
         let sent = session.appendVMMControl("RESIZE2 \(size.width)x\(size.height)")
-            && session.sendCtl("DISPLAY2 \(size.width) \(size.height)")
+            && session.sendCtl("DISPLAY2 \(size.width) \(size.height)" + (size.scale.map { " \($0)" } ?? ""))
         if sent { resize.didSend(size) } else { resize.sendFailed() }
     }
 
