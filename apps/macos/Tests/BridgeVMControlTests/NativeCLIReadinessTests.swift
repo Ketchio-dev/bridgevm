@@ -76,7 +76,6 @@ final class NativeCLIReadinessTests: XCTestCase {
         XCTAssertFalse(result.launchReady)
         XCTAssertEqual(result.launchBlockers, app.launchBlockers.map(NativeCLIReadinessIssue.init))
         XCTAssertEqual(result.releaseBlockers, app.releaseBlockers.map(NativeCLIReadinessIssue.init))
-        XCTAssertEqual(result.productLimitations, app.productLimitations)
         XCTAssertTrue(result.launchBlockers.contains { $0.code == "target-disk-missing" })
         XCTAssertTrue(result.launchBlockers.contains { $0.code == "uefi-vars-missing" })
         XCTAssertTrue(result.releaseBlockers.allSatisfy { $0.scope == "release" })

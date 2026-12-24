@@ -19,7 +19,7 @@ final class HvfOwnedStartCLITests: XCTestCase {
             XCTAssertTrue(VMLibrary.save(pending, rootURL: runner.libraryRoot))
             let (refusalExit, refused) = try await fixture.command("start", pairedRust: pairedStart)
             XCTAssertEqual(refusalExit, 1)
-            XCTAssertEqual(refused["unavailableReason"] as? String, "Finish installing Windows in BridgeVM before starting this VM.")
+            XCTAssertEqual(refused["unavailableReason"] as? String, HvfWindowsInstallRequest.unfinished)
             XCTAssertEqual(runner.effects.snapshot.launches, 0)
 
             XCTAssertTrue(VMLibrary.save(runner.config, rootURL: runner.libraryRoot))

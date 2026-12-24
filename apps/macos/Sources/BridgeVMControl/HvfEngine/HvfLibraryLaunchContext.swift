@@ -66,7 +66,7 @@ extension HvfLibraryLaunchContext {
         var issues: [HvfWindowsReadinessIssue] = []
         if VMRelocationJournal.isPending(config, rootURL: rootURL) {
             issues.append(.init(code: "relocation-pending", scope: .launch,
-                summary: "This VM’s last move didn’t finish. Check both of its folders in Finder before you start it."))
+                summary: "This VM’s last move didn’t finish. Refresh the library to see its two folders and check them in Finder."))
         }
         return issues
     }

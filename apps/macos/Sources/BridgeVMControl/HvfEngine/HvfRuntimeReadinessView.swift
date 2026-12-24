@@ -14,7 +14,6 @@ struct HvfRuntimeReadinessView: View {
                           systemImage: report.launchReady ? "checkmark.circle.fill" : "xmark.octagon.fill")
                         .foregroundStyle(report.launchReady ? .green : .red)
                     ForEach(report.launchBlockers) { caption($0.summary, .red) }
-                    ForEach(report.productLimitations, id: \.self) { caption($0, .secondary) }
                 }
             } else {
                 ProgressView().controlSize(.small).accessibilityHidden(true)

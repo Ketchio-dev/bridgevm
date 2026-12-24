@@ -22,7 +22,7 @@ final class HvfBootFailureNoticeTests: XCTestCase {
         XCTAssertNil(session.bootFailureNotice.text, "a new run starts without it")
         session.append(.unknown("BVBOOT no-bootable-disk"))
         XCTAssertEqual(session.bootFailureNotice.text,
-            "Windows can’t start because this VM’s disk has nothing to start. If you imported the disk, check that it has Windows 11 for Arm on it.")
+            "Windows can’t start because this VM’s disk has nothing to start. In a new VM, import a disk that has Windows 11 for Arm, or install Windows.")
         session.bootFailureNotice.dismiss()
         XCTAssertTrue(session.bootFailureNotice.dismissed)
     }

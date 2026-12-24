@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Restart for one VM. With the guest agent Windows restarts itself, and Linux gets the power button; otherwise the user confirms a
@@ -66,6 +67,45 @@ struct HvfRestartControl<Content: View>: View {
             return "Guest Tools isn’t ready to restart Windows. " + reset
         case .windowsHasNotRestarted:
             return "Check the VM display for apps blocking the restart. " + reset
+        }
+    }
+}
+
+extension HvfEngineSession {
+    /// Restart from a menu: the dashboard's Reset confirmation as an alert, which `present` shows.
+    func restartFromMenu(tell: @escaping @MainActor (String?) -> Void,
+                         present: (NSAlert, @escaping @MainActor (NSApplication.ModalResponse) -> Void) -> Void) {
+        let outcome = requestRestart()
+        guard case let .needsResetConfirmation(prompt) = outcome else {
+            if case let .refused(message) = outcome { tell(message) }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = guestText(HvfRestartControl<EmptyView>.title(prompt))
+        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Reset").hasDestructiveAction = true
+        if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
+        present(alert) { [self] response in
+            switch response {
+            case .alertSecondButtonReturn: tell(requestReset().message)
+            case .alertThirdButtonReturn: tell(requestWindowsRestart().message)
+            default: cancelResetConfirmation()
+            }
+        }
+    }
+}
+
+/// The library's Restart item for a running VM.
+struct HvfRestartMenuItem: View {
+    @ObservedObject var session: HvfEngineSession
+
+    var body: some View {
+        if session.vmmControlAvailable, !session.runtimeStartupWorkerPending {
+            Button("Restart", systemImage: "arrow.counterclockwise") {
+                session.restartFromMenu(tell: HvfPauseControl<EmptyView>.tell) { alert, then in then(alert.runModal()) }
+            }
+            .accessibilityIdentifier("bridgevm.library.vm.restart")
         }
     }
 }

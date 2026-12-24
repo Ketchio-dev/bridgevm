@@ -141,11 +141,7 @@ extension HvfDisplayWindowState {
         case .secondDisplay:
             session.secondDisplay.show()
         case .restart:
-            switch session.requestRestart() {
-            case .requested: break
-            case let .refused(message): tell(message)
-            case let .needsResetConfirmation(prompt): confirmReset(prompt)
-            }
+            session.restartFromMenu(tell: tell, present: present)
         case .stop:
             session.requestTerminationStop()
         case .windows:
@@ -160,23 +156,6 @@ extension HvfDisplayWindowState {
             show(.allApps)
         case .refreshApps:
             startApps.refresh()
-        }
-    }
-
-    /// The dashboard's Reset confirmation (HvfRestartControl), as a sheet on the VM window.
-    private func confirmReset(_ prompt: HvfResetPrompt) {
-        let alert = NSAlert()
-        alert.messageText = session.guestText(HvfRestartControl<EmptyView>.title(prompt))
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Reset").hasDestructiveAction = true
-        if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
-        present(alert) { [self] response in
-            switch response {
-            case .alertSecondButtonReturn: tell(session.requestReset().message)
-            case .alertThirdButtonReturn: tell(session.requestWindowsRestart().message)
-            default: session.cancelResetConfirmation()
-            }
         }
     }
 
@@ -261,6 +240,13 @@ struct LibraryVirtualMachineMenuItems: View {
     let config: VMConfig
     let presentation: Binding<LibraryWindowPresentation>
 
+    /// Nil while the library shows no VM or has a sheet open.
+    init?(library: LibraryModel, presentation: Binding<LibraryWindowPresentation>) {
+        guard !library.proMode, !presentation.wrappedValue.sheetOpen,
+              let config = library.vms.first(where: { $0.slug == library.selectedID }) else { return nil }
+        self.library = library; self.config = config; self.presentation = presentation
+    }
+
     var body: some View {
         ForEach(library.selectedPaletteCommands(dismiss: {})) { command in
             Button(command.title, action: command.action)
@@ -273,7 +259,6 @@ struct LibraryVirtualMachineMenuItems: View {
 
 private struct LibraryVMMenuKey: FocusedValueKey { typealias Value = LibraryVirtualMachineMenuItems }
 extension FocusedValues {
-    /// Unset while the library shows no VM or has a sheet open.
     var libraryVMMenu: LibraryVirtualMachineMenuItems? {
         get { self[LibraryVMMenuKey.self] }
         set { self[LibraryVMMenuKey.self] = newValue }

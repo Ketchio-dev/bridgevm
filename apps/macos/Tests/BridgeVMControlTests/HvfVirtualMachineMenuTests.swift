@@ -31,6 +31,32 @@ final class HvfVirtualMachineMenuTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(apps.items.first).isEnabled)
     }
 
+    /// The library's menus had Pause and Suspend for a running VM, but not Restart. Without Guest Tools it asks
+    /// before a Reset, and Cancel sends nothing.
+    func testTheLibraryRestartsARunningVMAndCancelSendsNothing() throws {
+        guard #available(macOS 14.4, *) else { throw XCTSkip("Native SwiftUI menu hosting requires macOS 14.4") }
+        let f = try Owned(); defer { f.clean() }
+        let session = bind(f)
+        func titles() -> [String] {
+            let menu = NSHostingMenu(rootView: HvfRestartMenuItem(session: session))
+            menu.update()
+            return menu.items.map(\.title)
+        }
+        XCTAssertFalse(titles().contains("Restart"), "not running yet")
+        f.controller.receive(.message(try f.event("ready", sequence: 1)))
+        session.beginOwnedInputBoot()
+        session.connectionState = .booting
+        XCTAssertEqual(titles(), ["Restart"])
+        var asked: [String] = []
+        session.restartFromMenu(tell: { XCTFail($0 ?? "") }) { alert, then in
+            asked.append(alert.messageText)
+            then(.alertFirstButtonReturn)
+        }
+        XCTAssertEqual(asked, ["Reset this VM?"])
+        XCTAssertNil(session.resetConfirmation)
+        XCTAssertNil(session.restartRequest)
+    }
+
     /// Only the framebuffer, the notices and the paused overlay are over Windows; the Guest windows
     /// sheet hangs off the display, opened from the menu.
     func testTheDisplayHasNoButtonOverWindows() {

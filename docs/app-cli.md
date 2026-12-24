@@ -191,7 +191,7 @@ quit and reopen it so it recognizes the new command.
 `readiness` uses `bridgevm.app-readiness.v1` and checks launch inputs without
 starting a VM. Release capability limitations remain separate from these launch
 prerequisites. A ready result does not prove a guest boot or close a release gate.
-Its JSON separates `launchBlockers`, `releaseBlockers`, and `productLimitations`.
+Its JSON separates `launchBlockers` and `releaseBlockers`.
 `engineChecksPerformed: false` means those engine checks were not evaluated;
 an empty release-blocker list in that case is not evidence of release readiness.
 For installed Windows VMs, `suspendStatePresent` reports whether the app found a

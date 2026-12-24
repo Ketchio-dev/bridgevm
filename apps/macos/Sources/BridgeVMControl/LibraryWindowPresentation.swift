@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct LibraryWindowPresentation {
@@ -7,6 +8,14 @@ struct LibraryWindowPresentation {
     /// The VM whose dashboard should open its Settings sheet (Settings… in the VM actions menu).
     var settingsRequest: String?
     var newVMDraft = NewVMDraft()
+    /// Any sheet on the library window: a form, Settings or an alert.
+    private(set) var sheetOpen = false
+
+    /// The window's own sheet notifications cover every sheet, whichever view opened it.
+    mutating func sheetChanged(_ note: Notification, on window: NSWindow?) {
+        guard let window, note.object as? NSWindow === window else { return }
+        sheetOpen = note.name == NSWindow.willBeginSheetNotification
+    }
 
     enum Sheet: Identifiable {
         case palette, create

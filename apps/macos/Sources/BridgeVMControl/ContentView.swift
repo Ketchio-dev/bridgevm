@@ -14,12 +14,6 @@ struct ContentView: View {
         library.selectedID != LibraryModel.firstRunImportSelectionID && library.selectedRetainedControl == nil
     }
 
-    private var menuItems: LibraryVirtualMachineMenuItems? {
-        guard !library.proMode, presentation.sheet == nil, presentation.cloneSource == nil, presentation.deletionTarget == nil,
-              let config = library.vms.first(where: { $0.slug == library.selectedID }) else { return nil }
-        return LibraryVirtualMachineMenuItems(library: library, config: config, presentation: $presentation)
-    }
-
     var body: some View {
         GeometryReader { geometry in
             if library.proMode && allowsVMComparison {
@@ -40,7 +34,11 @@ struct ContentView: View {
         .tint(LibraryAppearance.accent)
         .background(LibraryAppearance.canvas)
         .environment(\.libraryWindowPresentation, $presentation)
-        .focusedSceneValue(\.libraryVMMenu, menuItems)
+        .focusedSceneValue(\.libraryVMMenu, LibraryVirtualMachineMenuItems(library: library, presentation: $presentation))
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification))) {
+            presentation.sheetChanged($0, on: ControlLibraryWindow.window)
+        }
         .onChange(of: requests.createRequested, initial: true) { requests.take(into: &presentation) }
         // A small window shows the dashboard, where Settings opens, even when this VM was already selected.
         .onChange(of: presentation.settingsRequest) { _, slug in if slug != nil { showingCompactList = false } }

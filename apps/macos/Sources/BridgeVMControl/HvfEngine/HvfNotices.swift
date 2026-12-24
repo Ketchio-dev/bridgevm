@@ -142,7 +142,8 @@ struct HvfDiskNoticeStrips: View {
     var body: some View {
         HvfObserving(session.bootFailureNotice) { notice in
             HvfTextStrip(id: "bridgevm.runtime.boot-failure", title: "startup problem notice",
-                         text: notice.dismissed ? nil : notice.text) { notice.dismiss() }
+                         text: notice.dismissed ? nil : notice.text,
+                         action: session.config.installerISO == nil ? (HvfStartRemedy.newVM.rawValue, ControlLibraryCommands.newVM) : nil) { notice.dismiss() }
         }
         HvfObserving(session.diskSyncNotice) { notice in
             HvfTextStrip(id: "bridgevm.storage.durability", title: "disk save notice",
@@ -162,6 +163,7 @@ struct HvfTextStrip: View {
     let title: String
     let text: String?
     var warning = false
+    var action: (title: String, perform: @MainActor () -> Void)?
     let dismiss: () -> Void
 
     var body: some View {
@@ -169,6 +171,7 @@ struct HvfTextStrip: View {
             HvfNoticeStrip(identifier: id, title: title, announcement: text, dismiss: dismiss) {
                 if warning { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true) }
                 HvfGuestText(text).fixedSize(horizontal: false, vertical: true)
+                if let action { Button(action.title, action: action.perform).fixedSize() }
             }
         }
     }
