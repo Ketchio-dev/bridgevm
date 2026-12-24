@@ -97,6 +97,8 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Fixed
 
+- Korean text copied on the Mac from a Finder name or a PDF no longer pastes
+  in Windows as separate letters (ㅎㅏㄴ).
 - One folder that Windows can't open, or that a program deletes while the
   shared folder is being read (an npm install, a build), no longer pauses the
   whole shared folder. The rest keeps syncing, and the Mac's files in that
