@@ -32,12 +32,12 @@
 //! touches no guest RAM.
 //!
 //! Every wait for the flushes in flight covers these jobs too: a reset,
-//! shutdown, admin command (queue deletion among them), restore or export
-//! waits under the lock, and the thread running the transfer publishes
-//! without it, so nothing deadlocks, and a reset returns only after any READ
-//! has written guest RAM. Completions exist only in `finished`, which those
-//! paths post or drop under the lock, so none can reach a queue deleted or
-//! re-created meanwhile.
+//! shutdown, queue deletion, write-cache change, restore or export waits
+//! under the lock, and the thread running the transfer publishes without it,
+//! so nothing deadlocks, and a reset returns only after any READ has written
+//! guest RAM. Completions exist only in `finished`, which those paths post or
+//! drop under the lock, so none can reach a queue deleted or re-created
+//! meanwhile.
 
 use std::fs::File;
 use std::io;
@@ -83,58 +83,83 @@ impl Drop for PunchJob {
 
 impl IoJob {
     /// Guest RAM is shared with the guest and with other vCPUs' transfers,
-    /// so it is never borrowed as a Rust slice: `pread`/`pwrite` copy
+    /// so it is never borrowed as a Rust slice: `preadv`/`pwritev` copy
     /// straight to and from the mapped pages, as DMA would.
     fn transfer(&self, mem: &dyn GuestMemoryMut) -> u16 {
-        let fd = self.file.as_raw_fd();
-        let write = matches!(self.kind, Kind::Write { .. });
-        let mut offset = self.offset;
+        let mut parts = Vec::with_capacity(self.segments.len());
         for &(gpa, len) in &self.segments {
             let Some(ptr) = mem.host_ptr(gpa, len) else {
                 return SC_INVALID_FIELD;
             };
-            // A full disk holds the WRITE (disk_full.rs); a READ never finds it.
-            if let Err(error) = copy_all(fd, ptr, len, offset, write) {
-                return host_failure(&error, SC_INVALID_FIELD);
-            }
-            offset += len as u64;
+            parts.push(libc::iovec {
+                iov_base: ptr.cast(),
+                iov_len: len,
+            });
         }
-        SC_SUCCESS
+        let write = matches!(self.kind, Kind::Write { .. });
+        // SAFETY: `host_ptr` resolved every part in `mem`, which `take_io`'s
+        // caller promised stays valid for reads and writes until this
+        // transfer returns.
+        match unsafe { move_all(self.file.as_raw_fd(), &mut parts, self.offset, write) } {
+            Ok(()) => SC_SUCCESS,
+            // A full disk holds the WRITE (disk_full.rs); a READ never finds it.
+            Err(error) => transfer_failure(&error, write),
+        }
     }
 }
 
-/// `pread` into, or `pwrite` from, the `len` bytes at `ptr`, across short
-/// transfers and EINTR.
-fn copy_all(fd: RawFd, ptr: *mut u8, len: usize, offset: u64, write: bool) -> io::Result<()> {
+/// `IOV_MAX`: the most parts one `preadv` or `pwritev` takes.
+const MAX_PARTS: usize = 1024;
+
+/// `preadv` into, or `pwritev` from, `parts` in order, across short transfers
+/// and EINTR. One call moves a whole command, whose 4 KiB pages are rarely
+/// next to each other in guest RAM.
+///
+/// # Safety
+///
+/// Every part is valid for reads and writes until this returns. The kernel
+/// copies to or from them without a Rust reference to them.
+unsafe fn move_all(
+    fd: RawFd,
+    mut parts: &mut [libc::iovec],
+    mut offset: u64,
+    write: bool,
+) -> io::Result<()> {
     #[cfg(test)]
     if write {
         super::disk_full::faults::check(fd, super::disk_full::faults::Op::Write)?;
     }
-    let mut done = 0;
-    while done < len {
-        let at = libc::off_t::try_from(offset + done as u64)
+    while !parts.is_empty() {
+        let at = libc::off_t::try_from(offset)
             .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-        // SAFETY: `host_ptr` resolved [ptr, ptr + len) in `mem`, which
-        // `take_io`'s caller promised stays valid for reads and writes until
-        // this transfer returns; the kernel copies to or from it without a
-        // Rust reference to it.
-        let n = unsafe {
-            let at_ptr = ptr.add(done).cast::<libc::c_void>();
+        let count = parts.len().min(MAX_PARTS) as libc::c_int;
+        // SAFETY: `count` initialised parts, each valid as the caller promised.
+        let moved = unsafe {
             if write {
-                libc::pwrite(fd, at_ptr, len - done, at)
+                libc::pwritev(fd, parts.as_ptr(), count, at)
             } else {
-                libc::pread(fd, at_ptr, len - done, at)
+                libc::preadv(fd, parts.as_ptr(), count, at)
             }
         };
-        match n {
-            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-            n if n < 0 => {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
+        if moved == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let Ok(mut moved) = usize::try_from(moved) else {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
             }
-            n => done += n as usize,
+            return Err(error);
+        };
+        offset += moved as u64;
+        while let Some(part) = parts.first_mut() {
+            if moved < part.iov_len {
+                part.iov_base = part.iov_base.wrapping_byte_add(moved);
+                part.iov_len -= moved;
+                break;
+            }
+            moved -= part.iov_len;
+            parts = &mut std::mem::take(&mut parts)[1..];
         }
     }
     Ok(())
@@ -144,7 +169,7 @@ fn copy_all(fd: RawFd, ptr: *mut u8, len: usize, offset: u64, write: bool) -> io
 /// [`NvmeController::take_io`] only. Run them after dropping the platform
 /// lock, on the vCPU's [`NvmeIoWorker`](super::NvmeIoWorker); the next drain
 /// under the lock posts their completions.
-#[must_use = "a waiting reset or admin command blocks until the jobs finish"]
+#[must_use = "a waiting reset or queue deletion blocks until the jobs finish"]
 pub struct NvmeIo {
     jobs: Vec<IoJob>,
     shared: Arc<Shared>,
@@ -382,6 +407,57 @@ impl NvmeIo {
             Kind::Read | Kind::Deallocate(_) => 0,
         };
         self.jobs.iter().map(waits).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::FileExt;
+
+    fn parts(buffer: &mut [u8], len: usize) -> Vec<libc::iovec> {
+        // Every other `len` bytes, so no two parts touch.
+        let part = |chunk: &mut [u8]| libc::iovec {
+            iov_base: chunk.as_mut_ptr().cast(),
+            iov_len: len,
+        };
+        buffer.chunks_exact_mut(2 * len).map(part).collect()
+    }
+
+    /// More parts than one call takes, and a file that ends inside a part.
+    #[test]
+    fn a_scattered_transfer_moves_every_part_in_order() {
+        const LEN: usize = 64;
+        const PARTS: usize = 2 * MAX_PARTS + 7;
+        let path = std::env::temp_dir().join(format!("bridgevm-move-all-{}", std::process::id()));
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        let source: Vec<u8> = (0..2 * LEN * PARTS).map(|i| (i % 251) as u8).collect();
+        let mut guest = source.clone();
+        // SAFETY: the parts lie in `guest`, which outlives the call.
+        unsafe { move_all(file.as_raw_fd(), &mut parts(&mut guest, LEN), 512, true) }.unwrap();
+        let expected: Vec<u8> = source
+            .chunks(2 * LEN)
+            .flat_map(|chunk| &chunk[..LEN])
+            .copied()
+            .collect();
+        let mut written = vec![0; expected.len()];
+        file.read_exact_at(&mut written, 512).unwrap();
+        assert!(written == expected);
+
+        let short = expected.len() - LEN - 5;
+        file.set_len(512 + short as u64).unwrap();
+        let mut guest = vec![0; source.len()];
+        // SAFETY: as above.
+        let read = unsafe { move_all(file.as_raw_fd(), &mut parts(&mut guest, LEN), 512, false) };
+        assert_eq!(read.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let landed = guest.chunks(2 * LEN).flat_map(|chunk| &chunk[..LEN]);
+        assert!(landed.take(short).eq(&expected[..short]));
+        std::fs::remove_file(path).unwrap();
     }
 }
 

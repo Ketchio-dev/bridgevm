@@ -12,8 +12,8 @@
 //! writes completed before it was submitted (NVMe 1.4 6.8); those are in the
 //! host page cache by then, so the later sync covers them.
 //!
-//! A controller register write, any admin command and a reset first wait for
-//! the flushes in flight, so queue deletion and reset never meet a pending
+//! A write to CC, a queue deletion, a write-cache change and a reset first wait
+//! for the flushes in flight, so queue deletion and reset never meet a pending
 //! completion; a reset drops their completions with the queues they targeted.
 //! READs, WRITEs and Deallocates run without the platform lock
 //! (unlocked_io.rs) are counted and completed here too.

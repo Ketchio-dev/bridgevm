@@ -11,10 +11,10 @@ pub(crate) struct MappedRam {
     pub(crate) len: usize,
 }
 
-/// vCPU `index`'s NVMe transfer thread, over its own view of the guest RAM at
-/// `ram`/`len` (bridgevm_hvf::nvme::NvmeIoWorker; the thread starts with the
+/// vCPU `index`'s NVMe transfer threads, each over its own view of the guest RAM at
+/// `ram`/`len` (bridgevm_hvf::nvme::NvmeIoWorker; the first starts with the
 /// first unlocked transfer). Declare it after the RAM backing: dropping it
-/// joins the thread.
+/// joins them.
 pub(crate) fn vcpu_nvme_io_worker(index: u64, ram: usize, len: usize) -> NvmeIoWorker {
     NvmeIoWorker::new(format!("nvme-io-{index}"), move || MappedRam {
         base: machine::RAM_BASE,
