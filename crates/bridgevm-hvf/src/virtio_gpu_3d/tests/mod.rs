@@ -427,7 +427,6 @@ fn pre_context_wddm_copy_region_updates_scattered_local_scanout_backing() {
     assert!(dst_pixels[8..16].iter().all(|byte| *byte == 0));
     assert!(dst_pixels[24..].iter().all(|byte| *byte == 0));
     assert_eq!(gpu.local_copy_submits, 1);
-    assert_eq!(gpu.stats(0).submits, 1);
     let backend = backend.lock().unwrap();
     assert!(backend.created_3d.is_empty());
     assert!(backend.submits.is_empty());

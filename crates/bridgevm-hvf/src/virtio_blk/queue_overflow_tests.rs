@@ -12,7 +12,7 @@ impl GuestMemoryMut for Unmapped {
 #[test]
 fn overflowing_driver_base_refuses_without_panicking() {
     let path = synthetic("driver");
-    let mut dev = VirtioMmioBlock::open_read_only_modern(&path).unwrap();
+    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
     dev.queue_ready = true;
     dev.queue_num = 1;
     dev.queue_desc = 16;

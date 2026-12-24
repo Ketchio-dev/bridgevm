@@ -4,8 +4,7 @@ import QuartzCore
 
 /// One session's guest frames for every view that shows them: the VM window's and each app window's crop of it
 /// (FBLayerView.crop). It maps display.fb, copies each new frame once into its IOSurfaces (CGImages once they
-/// cannot be made), asks the writer for frames, looks up the 3D scanout's IOSurface, and gives every subscribed
-/// view the same contents. The display tick of one view whose link runs, the `driver`, does that work; another
+/// cannot be made), asks the writer for frames, and gives every subscribed view the same contents. The display tick of one view whose link runs, the `driver`, does that work; another
 /// view's tick only sends its own pointer and updates its cursor. With every view's window covered no link runs
 /// and nothing is read, as with the one VM window.
 @MainActor
@@ -19,14 +18,15 @@ final class HvfFramebufferFrameSource {
     /// Where 2D frames are copied and shown from; nil once IOSurfaces cannot be made (then CGImages).
     var surfaces: HvfFramebufferSurfaces? = HvfFramebufferSurfaces()
     var frameRequester = HvfFramebufferFrameRequester()
-    private var iosurfacePresenter = HvfIOSurfacePresenter()
     private var lastDisplayPauseGeneration: UInt64 = 0
     /// What the views show: an IOSurface or a CGImage, and its size in guest pixels.
     private var frame: (contents: Any, size: CGSize)?
     private let views = NSHashTable<FBLayerView>.weakObjects()
+    /// The VM window's own view, not an app window's.
+    var vmView: FBLayerView? { views.allObjects.first { $0.crop == nil } }
     /// The view whose display tick reads frames.
     private(set) weak var driver: FBLayerView?
-    private typealias DisplayFiles = (evidenceDir: String, framebuffer: String, cursor: String, iosurface: URL)
+    private typealias DisplayFiles = (evidenceDir: String, framebuffer: String, cursor: String)
     private var cachedDisplayFiles: DisplayFiles?
 
     private let display: HvfGuestDisplay
@@ -63,7 +63,6 @@ final class HvfFramebufferFrameSource {
         }
         guard remaining.isEmpty else { return }
         resetMapping()
-        iosurfacePresenter.reset()
         surfaces?.reset()
         frame = nil
     }
@@ -80,9 +79,6 @@ final class HvfFramebufferFrameSource {
         let pauseGeneration = session?.displayPauseGeneration ?? 0
         if !canRequestFrame || pauseGeneration != lastDisplayPauseGeneration { resetFrameRequests() }
         lastDisplayPauseGeneration = pauseGeneration
-        if presentIOSurfaceIfAvailable(at: timestamp) {
-            return .iosurface
-        }
 
         guard ensureMapping(), var mapping = framebufferMapping else {
             freshFrameWait.reset()
@@ -196,31 +192,13 @@ final class HvfFramebufferFrameSource {
                                         width: width, height: height, stride: copy.stride))
     }
 
-    private func presentIOSurfaceIfAvailable(at now: TimeInterval) -> Bool {
-        guard let iosurfaceSidecarURL,
-              let presentation = iosurfacePresenter.presentation(
-                from: iosurfaceSidecarURL,
-                at: now
-              ) else {
-            return false
-        }
-        // Re-assign on every display tick so Core Animation composites pixels
-        // updated in place, while descriptor file I/O stays paced separately.
-        publish(presentation.surface, size: CGSize(width: presentation.width, height: presentation.height))
-        if presentation.changed { resetMapping() }
-        return true
-    }
-
-    private var iosurfaceSidecarURL: URL? { displayFiles?.iosurface }
-
     /// The display files of the session's evidence folder, made again only when that folder changes (a start or
     /// a settings save can give the same session another one), not on every display tick.
     private var displayFiles: DisplayFiles? {
         guard let evidenceDir = session?.config.evidenceDir else { return nil }
         if cachedDisplayFiles?.evidenceDir != evidenceDir {
             let framebuffer = evidenceDir + "/" + display.framebuffer
-            cachedDisplayFiles = (evidenceDir, framebuffer, evidenceDir + "/" + display.cursor,
-                                  URL(fileURLWithPath: framebuffer + ".iosurface", isDirectory: false))
+            cachedDisplayFiles = (evidenceDir, framebuffer, evidenceDir + "/" + display.cursor)
         }
         return cachedDisplayFiles
     }

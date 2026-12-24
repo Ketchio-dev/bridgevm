@@ -3,13 +3,9 @@
 #[cfg(test)]
 mod tests;
 
-mod async_present;
-#[cfg(test)]
-mod backing_copy;
 mod backing_copy_cursor;
 mod command;
 mod compositor;
-mod compositor_2d;
 mod config_space;
 mod cursor;
 mod cursor_file;
@@ -33,14 +29,9 @@ mod queue_wake;
 mod resource;
 mod scanout;
 mod scanout_3d;
-mod scanout_async;
-mod scanout_async_apply;
-mod scanout_blit;
 mod scanout_publish;
-mod scanout_readback;
 mod snapshot;
 mod trace;
-mod trace_clock;
 mod trace_fields;
 mod unlocked_copy;
 mod vblank;
@@ -53,7 +44,6 @@ use crate::virtio_queue::read_u16_at as read_u16;
 use crate::virtio_queue::write_used;
 use crate::virtio_queue::Descriptor;
 use crate::virtio_queue::{DESC_F_NEXT, DESC_F_WRITE, DESC_SIZE};
-pub(crate) use async_present::*;
 pub(crate) use backing_copy_cursor::{read_from_backing_into_from, BackingReadCursor};
 pub(crate) use compositor::*;
 pub(crate) use cursor::{CursorState, GuestCursor};

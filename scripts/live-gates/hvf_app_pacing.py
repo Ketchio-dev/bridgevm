@@ -18,7 +18,7 @@ import re
 
 VALUE = "(0|[1-9][0-9]{0,19})"
 DISPLAY_PREFIX = "app display pacing:"
-DISPLAY_FIELDS = ("ticks", "presented", "repeated", "busy", "unmapped", "iosurface", "first_frames", "skipped",
+DISPLAY_FIELDS = ("ticks", "presented", "repeated", "busy", "unmapped", "first_frames", "skipped",
                   "period_min_us", "period_max_us", "missed_vsyncs", "max_tick_gap_ms",
                   "hold_1", "hold_2", "hold_3", "hold_4", "hold_5", "hold_6", "hold_gt_6",
                   "age_le_8ms", "age_le_17ms", "age_le_33ms", "age_le_50ms", "age_le_100ms", "age_gt_100ms",
@@ -57,9 +57,9 @@ def checks(prefix: str, v: dict) -> tuple[tuple[bool, str], ...]:
     """Whether each counter agrees with the others, as the app derives them."""
     if prefix == DISPLAY_PREFIX:
         holds = [v[f"hold_{n}"] for n in range(1, 7)] + [v["hold_gt_6"]]
-        ages = [v[field] for field in DISPLAY_FIELDS[19:25]]
+        ages = [v[field] for field in DISPLAY_FIELDS[18:24]]
         runs = v["presented"] - v["first_frames"]
-        return ((v["ticks"] == sum(v[field] for field in ("presented", "repeated", "busy", "unmapped", "iosurface")),
+        return ((v["ticks"] == sum(v[field] for field in ("presented", "repeated", "busy", "unmapped")),
                  "tick outcomes do not sum to ticks"),
                 (v["first_frames"] <= v["presented"], "more first frames than new frames"),
                 (sum(holds) == runs, "holds do not count every new frame after a first frame"),

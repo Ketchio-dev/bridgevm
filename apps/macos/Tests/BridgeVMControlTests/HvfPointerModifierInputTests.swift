@@ -11,17 +11,20 @@ final class HvfPointerModifierInputTests: XCTestCase {
     /// A synthetic AppKit button or scroll event; the view reads only these fields.
     private final class PointerEvent: NSEvent {
         private let flags: NSEvent.ModifierFlags, button: Int, location: NSPoint
-        private let wheel: CGFloat, precise: Bool, momentum: Bool, clicks: Int
+        private let wheel: CGFloat, precise: Bool, momentum: Bool, clicks: Int, moved: CGVector
         init(_ flags: NSEvent.ModifierFlags = [], button: Int = 0, at location: NSPoint = NSPoint(x: 160, y: 100),
-             wheel: CGFloat = 1, precise: Bool = false, momentum: Bool = false, clicks: Int = 1) {
+             wheel: CGFloat = 1, precise: Bool = false, momentum: Bool = false, clicks: Int = 1,
+             moved: CGVector = .zero) {
             self.flags = flags; self.button = button; self.location = location; self.wheel = wheel
-            self.precise = precise; self.momentum = momentum; self.clicks = clicks
+            self.precise = precise; self.momentum = momentum; self.clicks = clicks; self.moved = moved
             super.init()
         }
         required init?(coder: NSCoder) { nil }
         override var modifierFlags: NSEvent.ModifierFlags { flags }
         override var buttonNumber: Int { button }
         override var locationInWindow: NSPoint { location }
+        override var deltaX: CGFloat { moved.dx }
+        override var deltaY: CGFloat { moved.dy }
         override var scrollingDeltaX: CGFloat { 0 }
         override var scrollingDeltaY: CGFloat { wheel }
         override var hasPreciseScrollingDeltas: Bool { precise }
@@ -254,6 +257,140 @@ final class HvfPointerModifierInputTests: XCTestCase {
         }
     }
 
+    private static let capturing = ["RELATIVE", "SCROLL_UNITS", "MODIFIERS", "MIDDLE"]
+
+    /// Records where the Mac pointer is held (true) and let go (false) instead of touching the real one.
+    private func capture(_ view: FBLayerView, _ session: HvfEngineSession, _ held: @escaping (Bool) -> Void = { _ in }) {
+        view.windowIsKey = { true }
+        view.holdMacPointer = { held($0 != nil) }
+        view.captureMouse()
+        XCTAssertTrue(session.mouseCaptured)
+    }
+
+    func testACapturedMouseSendsEveryCountAndClicksWithoutAPosition() throws {
+        try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
+            capture(view, session)
+            // The first move is in flight, the later ones wait and are summed, fractions included.
+            for step in 1...40 {
+                view.mouseMoved(with: PointerEvent(moved: CGVector(dx: 2.5, dy: -1)))
+                view.refreshFrame(at: Double(step))
+                session.poll()
+            }
+            view.mouseDown(with: PointerEvent(.shift))
+            view.mouseDragged(with: PointerEvent(moved: CGVector(dx: 7, dy: 0)))
+            view.mouseUp(with: PointerEvent())
+            view.scrollWheel(with: PointerEvent())
+            let sent = try deliver(fixture, session)
+            let moves = sent.filter { $0.hasPrefix("moveby:") }.map { $0.dropFirst(7).split(separator: ",").map { Int($0)! } }
+            XCTAssertEqual(moves.map { $0[0] }.reduce(0, +), 107, "\(sent)")
+            XCTAssertEqual(moves.map { $0[1] }.reduce(0, +), -40, "\(sent)")
+            XCTAssertEqual(Array(sent.suffix(4)), ["press:here:s", "moveby:7,0", "release:here", "scrollunits:120,0@here"])
+        }
+    }
+
+    /// W, D, Shift and Space held with a move and a click. The Mac's Korean input source gives other characters for the
+    /// same places, a repeat sends nothing, and every way out leaves nothing down.
+    func testACapturedKeyboardHoldsPhysicalKeysAndReleasesThem() throws {
+        func key(_ type: NSEvent.EventType, _ code: UInt16, _ characters: String, repeat again: Bool = false) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: again, keyCode: code))
+        }
+        for focusLoss in [false, true] {
+            try withOrderedDisplay(pointer: Self.capturing, keys: ["HOLD", "PHYSICAL"]) { view, session, fixture in
+                capture(view, session)
+                view.keyDown(with: try key(.keyDown, 0x0d, "ㅈ"))
+                view.keyDown(with: try key(.keyDown, 0x0d, "ㅈ", repeat: true))
+                view.flagsChanged(with: try modifier(0x38, flags: .shift))
+                view.mouseMoved(with: PointerEvent(moved: CGVector(dx: 9, dy: 0)))
+                view.keyDown(with: try key(.keyDown, 0x02, "D"))
+                view.mouseDown(with: PointerEvent(.shift))
+                view.keyDown(with: try key(.keyDown, 0x31, " "))
+                XCTAssertEqual(try deliver(fixture, session), ["KEYINPUT down:w", "KEYINPUT down:shift", "moveby:9,0",
+                    "KEYINPUT down:d", "press:here", "KEYINPUT down:space"])
+                negotiated = try fixture.commands().count
+                if focusLoss {
+                    view.windowResignedKey()
+                } else {
+                    view.keyUp(with: try key(.keyUp, 0x0d, "ㅈ"))
+                    view.flagsChanged(with: try modifier(0x38, flags: []))
+                    view.mouseUp(with: PointerEvent())
+                    view.keyUp(with: try key(.keyUp, 0x31, " "))
+                    view.keyUp(with: try key(.keyUp, 0x02, "ㅇ"))
+                }
+                XCTAssertEqual(Set(try deliver(fixture, session)), ["KEYINPUT up:w", "KEYINPUT up:shift", "release:here",
+                                                                    "KEYINPUT up:space", "KEYINPUT up:d"])
+                XCTAssertTrue(session.heldKeys.actions.isEmpty)
+                XCTAssertNil(try fixture.bytes(fixture.input))
+            }
+        }
+    }
+
+    /// Movement made while the queue has no room is kept, not lost.
+    func testCapturedMovementWaitsForRoom() throws {
+        try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
+            capture(view, session)
+            for _ in 0..<HvfOrderedInputQueue.maximumEvents { XCTAssertTrue(session.sendDisplayInput(.key("enter"))) }
+            view.mouseMoved(with: PointerEvent(moved: CGVector(dx: 5, dy: 0)))
+            view.refreshFrame(at: 1)
+            view.mouseMoved(with: PointerEvent(moved: CGVector(dx: 6, dy: 0)))
+            XCTAssertFalse(try deliver(fixture, session).contains { $0.hasPrefix("moveby:") })
+            negotiated = try fixture.commands().count
+            view.refreshFrame(at: 2)
+            XCTAssertEqual(try deliver(fixture, session), ["moveby:11,0"])
+        }
+    }
+
+    func testTheShortcutFocusLossPauseStopAndCloseReleaseACapturedMouse() throws {
+        let shortcut = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .command],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "m",
+            isARepeat: false, keyCode: 0x2e))
+        let ways: [(String, (FBLayerView, HvfEngineSession) -> Void)] = [
+            ("shortcut", { view, _ in XCTAssertTrue(view.performKeyEquivalent(with: shortcut)) }),
+            ("focus", { view, _ in view.windowResignedKey() }),
+            ("pause", { view, session in session.pause = .paused; view.refreshFrame(at: 1) }),
+            ("stop", { view, session in session.connectionState = .stopping; view.refreshFrame(at: 1) }),
+            ("close", { view, _ in view.window?.contentView = nil })]
+        for (name, end) in ways {
+            try withOrderedDisplay(pointer: Self.capturing) { view, session, fixture in
+                var held: [Bool] = []
+                capture(view, session) { held.append($0) }
+                view.mouseDown(with: PointerEvent())
+                view.mouseMoved(with: PointerEvent(moved: CGVector(dx: 3, dy: 0)))
+                view.refreshFrame(at: 0)
+                if name != "stop", name != "close" { _ = try deliver(fixture, session); negotiated = try fixture.commands().count }
+                end(view, session)
+                XCTAssertFalse(session.mouseCaptured, name)
+                XCTAssertEqual(held, [true, false], name)
+                if name == "shortcut" || name == "focus" { XCTAssertEqual(try deliver(fixture, session), ["release:here"], name) }
+            }
+        }
+    }
+
+    func testCaptureNeedsAnAgentThatTakesRelativeMoves() throws {
+        try withOrderedDisplay(pointer: ["SCROLL_UNITS"]) { view, session, _ in
+            view.windowIsKey = { true }
+            view.holdMacPointer = { _ in XCTFail("the Mac pointer was held") }
+            view.captureMouse()
+            XCTAssertFalse(session.mouseCaptured)
+            XCTAssertEqual(session.mouseCaptureUnavailable, "needs current Guest Tools")
+        }
+    }
+
+    /// A press Windows took is still released after movement, and nothing a captured mouse did goes to the VMM's mouse.
+    func testCapturedInputInRecovery() {
+        var held = HvfPointerHeldState()
+        held.sent(.pointer("press:here:s"))
+        held.sent(.pointer("moveby:4,5"))
+        XCTAssertEqual(held.releases, [.pointer("release:here")])
+        for command in ["moveby:4,5", "press:here", "release:here", "scrollunits:120,0@here"] {
+            XCTAssertNotNil(HvfPointerInputEncoding.eventCount(command), command)
+            XCTAssertNil(HvfEngineSession.legacyPointerLine(command), command)
+        }
+        for command in ["moveby:0,0", "moveby:32768,0", "moveby:1", "move:here", "moveby:here"] {
+            XCTAssertNil(HvfPointerInputEncoding.eventCount(command), command)
+        }
+    }
+
     func testNewHelperDoesNotReceiveThePreviousBootsRightMouseUp() throws {
         try withOrderedDisplay(pointer: []) { view, session, fixture in
             view.rightMouseDown(with: PointerEvent(button: 1))
@@ -364,12 +501,12 @@ final class HvfPointerModifierInputTests: XCTestCase {
     }
 
     private func withOrderedDisplay(
-        pointer: [String], _ body: (FBLayerView, HvfEngineSession, HvfRuntimeKeyboardDraftFixture) throws -> Void
+        pointer: [String], keys: [String] = [], _ body: (FBLayerView, HvfEngineSession, HvfRuntimeKeyboardDraftFixture) throws -> Void
     ) throws {
         let fixture = try HvfRuntimeKeyboardDraftFixture()
         defer { fixture.remove() }
         try withDisplay(fixture) { view, session in
-            try fixture.negotiateOrderedInput(session, modifierChords: true, pointer: pointer)
+            try fixture.negotiateOrderedInput(session, modifierChords: true, pointer: pointer, keys: keys)
             negotiated = try fixture.commands().count
             try body(view, session, fixture)
         }

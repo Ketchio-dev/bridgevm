@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
@@ -21,14 +20,6 @@ impl VirtioGpu {
         self.vblank_interval = interval;
         self.last_vblank = None;
         self.publish_vblank_wake();
-        let enabled = !interval.is_zero();
-        let interval_ns = interval.as_nanos();
-        self.record_trace_fields("vblank_pacing_config", |fields| {
-            let _ = write!(
-                fields,
-                ",\"enabled\":{enabled},\"interval_ns\":{interval_ns}"
-            );
-        });
     }
 
     /// Share the lock-free wake signal a host waker thread waits on to bound
@@ -91,18 +82,7 @@ impl VirtioGpu {
             }
             _ => now,
         });
-        self.vblank_paced_count = self.vblank_paced_count.saturating_add(1);
         self.publish_vblank_wake();
-
-        let count = self.vblank_paced_count;
-        let interval_ns = self.vblank_interval.as_nanos();
-        let pending = self.pending_vblank.len();
-        self.record_trace_fields("vblank_paced", |fields| {
-            let _ = write!(
-                fields,
-                ",\"vblank_paced_count\":{count},\"interval_ns\":{interval_ns},\"used_len\":{used_len},\"pending\":{pending}"
-            );
-        });
         self.recycle_parked_response_buffers(pending_response.descs, pending_response.response);
     }
 }

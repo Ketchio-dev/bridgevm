@@ -47,23 +47,22 @@ final class FirstRunImportNavigationTests: XCTestCase {
         let library = LibraryModel(rootURL: root, migrateLegacy: false)
         var window = LibraryWindowPresentation()
         let binding = Binding(get: { window }, set: { window = $0 })
-        FirstRunView(library: library).welcome(in: binding, diskPath: .constant("")).importAction()
-        XCTAssertTrue(window.showsImportDraft)
-        // What the form's Import button does before it starts the import.
-        window.showsImportDraft = false
+        FirstRunView(library: library).choose(.importDisk, file: nil, in: binding)
+        XCTAssertEqual(window.sheet, .create)
+        window.sheet = nil
         library.selectedID = importSelection
         let failure = "Owned import failure"
         let inputs = FirstRunImport.Inputs(displayName: "Owned", diskPath: root.path, memMiB: 4096, cpuCount: 2)
         let returned = await library.importExistingHvfVM(inputs, worker: { _, _, _, _ in .failed(failure) })
         XCTAssertEqual(returned, failure)
 
-        LibrarySidebar(library: library).showOverview(in: binding)
+        LibrarySidebar(library: library).showOverview()
 
         XCTAssertNil(library.selectedID)
         XCTAssertNil(library.firstRunImportError)
         XCTAssertEqual(values(FirstRunWelcomeView.self, in: FirstRunView(library: library).body).count, 1)
-        FirstRunView(library: library).welcome(in: binding, diskPath: .constant("")).importAction()
-        XCTAssertTrue(window.showsImportDraft)
+        FirstRunView(library: library).choose(.importDisk, file: nil, in: binding)
+        XCTAssertEqual(window.newVMDraft.kind, .importDisk)
         XCTAssertNil(library.firstRunImportError)
     }
 

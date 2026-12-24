@@ -2,17 +2,9 @@ import SwiftUI
 
 struct FirstRunImportStatusView: View {
     @ObservedObject var library: LibraryModel
-    /// What Import still needs (hint(displayName:diskPath:)); nil when it can run.
-    let hint: String?
-    let recoveryIssue: FirstRunImport.ValidationError?
-    var installs = false
-    let importAction: () -> Void
-
-    /// Import was greyed out with no reason. The name field shows its own error, so the disk comes first.
-    static func hint(displayName: String, diskPath: String, linux: Bool = false) -> String? {
-        if diskPath.isEmpty { return linux ? "Choose a Linux installer ISO or disk to continue." : "Choose the Windows disk to continue." }
-        return FirstRunImportNameField.hasName(displayName) ? nil : FirstRunImport.ValidationError.emptyName.description
-    }
+    /// Opens the form again as it was filled in.
+    let editAction: () -> Void
+    let newAction: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -43,11 +35,7 @@ struct FirstRunImportStatusView: View {
                 .padding(16)
                 .modifier(LibraryCardSurface())
             }
-            if !library.firstRunImportBusy, library.firstRunImport.publishedConfig == nil, let recoveryIssue {
-                Label(recoveryIssue.description, systemImage: "exclamationmark.circle")
-                    .font(.caption).foregroundStyle(.red)
-                    .accessibilityIdentifier("bridgevm.first-run.vtpm.required")
-            } else if library.firstRunImport.savedWithNotice, let saved = library.firstRunImport.publishedConfig,
+            if library.firstRunImport.savedWithNotice, let saved = library.firstRunImport.publishedConfig,
                       let notice = library.firstRunImportError {
                 VStack(alignment: .leading, spacing: 10) {
                     Label("Saved to library", systemImage: "checkmark.circle.fill")
@@ -73,7 +61,7 @@ struct FirstRunImportStatusView: View {
             HStack {
                 Spacer()
                 if library.firstRunImport.publishedConfig != nil {
-                    Button("Import Another VM") { library.returnToFirstRunInputs() }
+                    Button("Import Another VM…", action: newAction)
                         .disabled(library.firstRunImportBusy)
                     Button("Open Saved VM") {
                         Task { await library.recoverPublishedFirstRunImport() }
@@ -81,12 +69,8 @@ struct FirstRunImportStatusView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(library.firstRunImportBusy).accessibilityIdentifier("bridgevm.first-run.import.recover")
                 } else if !library.firstRunImportBusy {
-                    if let hint {
-                        Text(hint).font(.caption).accessibilityIdentifier("bridgevm.first-run.import.hint")
-                    }
-                    Button(installs ? "Create" : "Import", action: importAction)
-                        .keyboardShortcut(.defaultAction).accessibilityIdentifier("bridgevm.first-run.import.commit")
-                        .disabled(hint != nil || recoveryIssue != nil)
+                    Button("Change and Try Again…", action: editAction)
+                        .keyboardShortcut(.defaultAction).accessibilityIdentifier("bridgevm.first-run.import.edit")
                 } else if library.firstRunImport.stage?.canCancel == true {
                     Button("Cancel") { library.firstRunImport.cancelHandle?.cancel() }
                         .accessibilityIdentifier("bridgevm.first-run.import.cancel")

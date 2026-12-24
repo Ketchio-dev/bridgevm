@@ -26,10 +26,10 @@ final class LibraryDeletionPromptTests: XCTestCase {
         XCTAssertEqual(VMLibrary.deletionImpact(for: cfg, rootURL: root), .managedBundleDeleted, engine)
         XCTAssertEqual(VMLibrary.deletionTarget(for: cfg, rootURL: root)?.path, path, engine)
         let prompt = LibraryDeletionPrompt(config: cfg, rootURL: root)
-        XCTAssertEqual(prompt.title, "Delete this virtual machine?", engine)
-        XCTAssertEqual(prompt.confirmTitle, "Delete \(cfg.name) and Its Disk", engine)
+        XCTAssertEqual(prompt.title, "Delete “\(cfg.name)”?", engine)
+        XCTAssertEqual(prompt.confirmTitle, "Delete VM and Disk", engine)
         XCTAssertEqual(prompt.message,
-                       "This permanently deletes the VM settings, the virtual disk and any snapshots at \(path).", engine)
+                       "You can’t undo this. BridgeVM deletes the VM’s settings, disk and snapshots in \(path).", engine)
     }
 
     func testStaleSavedPathNamesTheEntryBundleThatDeletionRemoves() throws {
@@ -69,10 +69,10 @@ final class LibraryDeletionPromptTests: XCTestCase {
             XCTAssertEqual(VMLibrary.deletionImpact(for: cfg, rootURL: root), .registrationOnly, engine)
             XCTAssertNil(VMLibrary.deletionTarget(for: cfg, rootURL: root), engine)
             let prompt = LibraryDeletionPrompt(config: cfg, rootURL: root)
-            XCTAssertEqual(prompt.title, "Remove this virtual machine from the library?", engine)
-            XCTAssertEqual(prompt.confirmTitle, "Remove \(slug) from Library", engine)
+            XCTAssertEqual(prompt.title, "Remove “\(cfg.name)” from the library?", engine)
+            XCTAssertEqual(prompt.confirmTitle, "Remove from Library", engine)
             XCTAssertEqual(prompt.message,
-                           "This removes the VM from your library. Its files stay in \(external.path).", engine)
+                           "The VM’s files stay in \(external.path).", engine)
         }
     }
 
@@ -82,7 +82,7 @@ final class LibraryDeletionPromptTests: XCTestCase {
         let bundle = NSHomeDirectory() + "/BridgeVM External/win/bundle.vmbridge"
         let prompt = LibraryDeletionPrompt(config: config("win", engine: "hvf-engine", bundlePath: bundle), rootURL: root)
         XCTAssertEqual(prompt.message,
-                       "This removes the VM from your library. Its files stay in ~/BridgeVM External/win/bundle.vmbridge.")
+                       "The VM’s files stay in ~/BridgeVM External/win/bundle.vmbridge.")
     }
 
     /// Fast VZ deletes the entry directly, so the named target can be checked

@@ -4,13 +4,7 @@ use crate::dtb::VirtFdtConfig;
 use crate::fwcfg::GuestMemoryMut;
 use crate::fwcfg::DMA_CTL_SELECT;
 use crate::fwcfg::DMA_CTL_WRITE;
-use crate::fwcfg::KEY_CMDLINE_DATA;
-use crate::fwcfg::KEY_CMDLINE_SIZE;
 use crate::fwcfg::KEY_FILE_DIR;
-use crate::fwcfg::KEY_INITRD_DATA;
-use crate::fwcfg::KEY_INITRD_SIZE;
-use crate::fwcfg::KEY_KERNEL_DATA;
-use crate::fwcfg::KEY_KERNEL_SIZE;
 use crate::machine;
 use crate::pcie;
 use crate::ramfb::DRM_FORMAT_XRGB8888;
@@ -181,7 +175,6 @@ pub(super) fn read_pci_boot_media_sector(
     expected_prefix_len: usize,
 ) -> Vec<u8> {
     const PCI_NOTIFY_CFG_OFFSET: u64 = 0x3000;
-    const REG_QUEUE_NOTIFY: u64 = 0x050;
     const DESC_F_NEXT: u16 = 1;
     const DESC_F_WRITE: u16 = 2;
     const VIRTIO_BLK_T_IN: u32 = 0;
@@ -201,7 +194,7 @@ pub(super) fn read_pci_boot_media_sector(
     assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
 
     ready_pci_boot_media_queue(p, mem, bar, desc, avail, used);
-    write(p, mem, bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY, 4, 0);
+    write(p, mem, bar + PCI_NOTIFY_CFG_OFFSET, 4, 0);
 
     mem.read_bytes(data, expected_prefix_len).unwrap()
 }
@@ -433,39 +426,4 @@ pub(super) fn submit_admin_sqe(
         4,
         u64::from(slot + 1),
     );
-}
-
-#[test]
-fn linux_boot_blobs_register_numeric_fw_cfg_items() {
-    let mut p = platform();
-    p.set_linux_boot_blobs(
-        b"kernel-image".to_vec(),
-        Some(b"initrd-image".to_vec()),
-        b"console=ttyAMA0\0".to_vec(),
-    );
-
-    p.fw_cfg.select(KEY_KERNEL_SIZE);
-    assert_eq!(
-        p.fw_cfg.mmio_read(0, 4),
-        12,
-        "QemuKernelLoaderFsDxe reads KERNEL_SIZE with QemuFwCfgRead32"
-    );
-    p.fw_cfg.select(KEY_KERNEL_DATA);
-    assert_eq!(p.fw_cfg.read_data(12), b"kernel-image");
-
-    p.fw_cfg.select(KEY_INITRD_SIZE);
-    assert_eq!(p.fw_cfg.mmio_read(0, 4), 12);
-    p.fw_cfg.select(KEY_INITRD_DATA);
-    assert_eq!(p.fw_cfg.read_data(12), b"initrd-image");
-
-    p.fw_cfg.select(KEY_CMDLINE_SIZE);
-    assert_eq!(p.fw_cfg.mmio_read(0, 4), 16);
-    p.fw_cfg.select(KEY_CMDLINE_DATA);
-    assert_eq!(p.fw_cfg.read_data(16), b"console=ttyAMA0\0");
-
-    p.fw_cfg.select(crate::fwcfg::KEY_FILE_DIR);
-    let dir = p.fw_cfg.read_data(p.fw_cfg.file_dir_bytes().len());
-    let blob = String::from_utf8_lossy(&dir);
-    assert!(!blob.contains("kernel-image"));
-    assert!(!blob.contains("initrd-image"));
 }

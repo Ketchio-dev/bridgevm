@@ -57,7 +57,7 @@ mod media_lease {
                 return None;
             }
         };
-        let restoring = crate::suspend::resuming();
+        let restoring = config.suspended().is_some();
         let data = config.swtpm_data_socket.as_deref();
         let tpm = generation_tpm(data, config.swtpm_control_socket.as_deref(), restoring)
             .map_err(|stop| println!("{stop}"))
@@ -100,18 +100,18 @@ unsafe fn run_vm(
     tpm_backend: Option<Box<dyn Tpm2Backend>>,
     probe_exit: &mut ProbeExit,
 ) {
-    let (media, platform_cfg, ram_size) = (&config.media, config.platform_cfg, config.ram_size);
+    let ram_size = config.ram_size;
     #[cfg(feature = "venus")]
-    let use_4k_ipa = platform_cfg.devices.virtio_gpu_present
-        && platform_cfg.devices.virtio_gpu_pci_device_id
+    let use_4k_ipa = config.platform_cfg.devices.virtio_gpu_present
+        && config.platform_cfg.devices.virtio_gpu_pci_device_id
             == bridgevm_hvf::pcie::VIRTIO_GPU_DEVICE_ID
-        && env_flag("BRIDGEVM_VIRTIO_GPU_3D");
+        && config.virtio_gpu_3d;
     #[cfg(not(feature = "venus"))]
     let use_4k_ipa = false;
     let shm_page_size = create_vm(use_4k_ipa);
     let _vm_guard = HvVmGuard;
     create_gic();
-    let (mut platform, boot_dtb) = prepare_platform(media, platform_cfg, tpm_backend);
+    let (mut platform, boot_dtb) = prepare_platform(&config, tpm_backend);
 
     let ram_backing = GuestRamBacking::allocate_and_map(machine::RAM_BASE, ram_size);
     let ram = ram_backing.pointer();
@@ -125,10 +125,11 @@ unsafe fn run_vm(
         "hv_vcpu_create"
     );
     let _vcpu_guard = HvVcpuGuard { vcpu };
+    hide_sme(vcpu);
     // vCPU0 runs on this thread.
     raise_vcpu_qos();
 
-    attach_boot_media(&mut platform, media, platform_cfg, ram_size);
+    attach_boot_media(&mut platform, &config);
     let mut guest_ram = MappedRam {
         base: machine::RAM_BASE,
         ptr: ram,
@@ -139,8 +140,8 @@ unsafe fn run_vm(
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
     let supervision = BootSupervision::start(vcpu);
     reset_primary(vcpu);
-    crate::suspend::remove_unfinished();
-    let resume = if crate::suspend::resuming() {
+    crate::suspend::remove_unfinished(&config);
+    let resume = if config.suspended().is_some() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
         crate::guest_ram_backing::zero_mapped_memory(ram, ram_size);
         let ram = std::slice::from_raw_parts_mut(ram, ram_size);
@@ -160,7 +161,7 @@ unsafe fn run_vm(
     platform.set_virtio_gpu_unlocked_copy(true);
     #[cfg(feature = "venus")]
     let venus_work_wake = (matches!(shm_page_size, GpuShmPageSize::KiB4)
-        && env_flag("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER"))
+        && config.direct_renderer)
     .then(|| venus_work_wake::Worker::start(vcpu, &mut platform))
     .flatten();
     let vm = Vm {
@@ -205,9 +206,8 @@ struct Vm {
     resume: Option<crate::suspend::Resume>,
 }
 
-/// The run's reboot policy and host stop watchers (reboot_watchdog).
+/// The run's host stop watchers (reboot_watchdog).
 struct BootSupervision {
-    reboot_plan: RebootPlan,
     watchdog_generation: Arc<AtomicU64>,
     /// Cleared at the terminal stop; the host stop watchers end with it.
     running: Arc<AtomicBool>,
@@ -216,12 +216,10 @@ struct BootSupervision {
 
 impl BootSupervision {
     fn start(vcpu: HvVcpuT) -> Self {
-        let reboot_plan = RebootPlan::from_env();
         let running = Arc::new(AtomicBool::new(true));
         let diagnostic_stop_fired = start_host_diagnostic_stop_watcher(vcpu, Arc::clone(&running));
         start_host_term_watcher(vcpu, Arc::clone(&running));
         Self {
-            reboot_plan,
             watchdog_generation: Arc::default(),
             running,
             diagnostic_stop_fired,
@@ -442,7 +440,7 @@ unsafe fn run_boots(
         boot_dtb,
         mut resume,
     } = vm;
-    let (media, ram_size) = (&config.media, config.ram_size);
+    let ram_size = config.ram_size;
     let mut services = ProbeServices::start(config, &platform, vcpu);
     // Off vCPU0; joined on drop, before the guest RAM backing is unmapped.
     let ramfb_display = RamfbDisplayThread::start(&platform, ram, ram_size);
@@ -455,7 +453,8 @@ unsafe fn run_boots(
     // Polls HDA DMA every 5 ms while the guest's stream runs; same lifetime.
     let hda_service_tick = HdaServiceTick::start(&platform, ram, ram_size);
     // Saves the guest's UEFI variable changes during the run, across reboots.
-    let vars_autosave = media
+    let vars_autosave = config
+        .media
         .flash_vars
         .write_back
         .then(|| VarsAutosaveThread::start(&platform, media_lease))
@@ -509,7 +508,7 @@ unsafe fn run_boots(
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
             }
-            stop_reason = match supervision.reboot_plan {
+            stop_reason = match config.reboot_plan {
                 RebootPlan::Recreate => {
                     probe_exit.recreate = true;
                     format!(
@@ -555,7 +554,7 @@ unsafe fn run_boots(
         // The agent console stays in `generation`, joined after the report.
         persist_and_report_stop(
             &platform,
-            media,
+            config,
             &mut media_lease,
             &guest_ram,
             (vcpu, generation.exits),

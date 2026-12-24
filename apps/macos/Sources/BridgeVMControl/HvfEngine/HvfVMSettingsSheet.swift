@@ -45,8 +45,8 @@ struct HvfVMSettingsSheet: View {
             }
         }
 
-        /// A Linux VM has no guest agent, so what needs one is not offered.
-        func isShown(linux: Bool) -> Bool { !linux || ![.display, .sharing].contains(self) }
+        /// A Linux VM has no guest agent, so what needs one is not offered. Its display has only the 3D choice.
+        func isShown(linux: Bool, offers3D: Bool) -> Bool { !linux || (self == .display ? offers3D : self != .sharing) }
 
         static func matches(_ query: String, displayTerms: String = "") -> [Self] {
             let words = query.split(whereSeparator: \.isWhitespace)
@@ -107,7 +107,11 @@ struct HvfVMSettingsSheet: View {
             display += " use Mac pointer for Windows mouse cursor"
         }
         if HvfGraphics3DSetting.isShown(session) { display += " use 3D graphics experimental remove" }
-        return Destination.matches(query, displayTerms: display).filter { $0.isShown(linux: session.isLinuxGuest) }
+        return Destination.matches(query, displayTerms: display).filter(isShown)
+    }
+
+    private func isShown(_ target: Destination) -> Bool {
+        target.isShown(linux: session.isLinuxGuest, offers3D: HvfGraphics3DSetting.isShown(session))
     }
 
     private func searchField(_ proxy: ScrollViewProxy) -> some View {
@@ -143,7 +147,7 @@ struct HvfVMSettingsSheet: View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return ZStack(alignment: .leading) {
             HStack(spacing: 8) {
-                ForEach(Destination.shortcuts.filter { $0.target.isShown(linux: session.isLinuxGuest) }, id: \.target) { item in
+                ForEach(Destination.shortcuts.filter { isShown($0.target) }, id: \.target) { item in
                     Button { jump(to: item.target, proxy) } label: {
                         Label(item.target.title, systemImage: item.icon)
                     }
@@ -188,7 +192,12 @@ struct HvfVMSettingsSheet: View {
                 rollbackToggle
             }
             .id(Destination.disk)
-            if !session.isLinuxGuest { displayAndSharing }
+            if !session.isLinuxGuest {
+                displayAndSharing
+            } else if isShown(.display) {
+                Section("Display") { HvfGraphics3DSetting(session: session) }
+                    .id(Destination.display)
+            }
             Section("Network") {
                 networkToggle
                 if session.config.virtioNet {
@@ -260,7 +269,7 @@ struct HvfVMSettingsSheet: View {
     static let runningNotice = "Shut down Windows to change settings that are currently unavailable."
     var runningNoticeText: String? {
         if session.hasActiveRuntimeWork { return session.guestText(session.settingsWait(Self.runningNotice)) }
-        return session.isSuspended ? HvfSuspend.resumeFirst : nil
+        return session.isSuspended ? session.guestText(HvfSuspend.resumeFirst) : nil
     }
 
     private func validationMessage(_ text: String) -> some View {

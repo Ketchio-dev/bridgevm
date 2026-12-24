@@ -23,21 +23,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const CPU_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub(crate) fn state_path() -> Option<PathBuf> {
-    std::env::var_os("BRIDGEVM_SUSPEND_STATE")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-/// Whether this start continues a suspended VM.
-pub(crate) fn resuming() -> bool {
-    state_path().is_some_and(|path| path.exists())
-}
-
 /// Gives back the space of a save that was killed; this process owns the VM.
-pub(crate) fn remove_unfinished() {
-    if let Some(path) = state_path() {
-        let _ = std::fs::remove_file(checkpoint::staged_path(&path));
+pub(crate) fn remove_unfinished(config: &ProbeConfig) {
+    if let Some(path) = &config.suspend_state {
+        let _ = std::fs::remove_file(checkpoint::staged_path(path));
     }
 }
 
@@ -54,20 +43,22 @@ fn shape(config: &ProbeConfig) -> String {
     )
 }
 
-/// Every disk the guest writes to, and the disc it reads.
+/// Every disk the guest writes to, and the disc and installer ISO it reads.
 fn disk_stamps(media: &VirtBootMediaConfig, platform: &VirtPlatform) -> io::Result<Vec<DiskStamp>> {
     let disks = media.nvme_disk.iter().chain(&media.nvme_target);
     disks
         .map(|disk| disk.path.as_path())
         .chain(media.data_disks.iter().map(PathBuf::as_path))
         .chain(platform.disc_path())
+        .chain(media.installer_iso_path.as_deref())
         .map(DiskStamp::of)
         .collect()
 }
 
 /// Why this VM can't be suspended at all.
-fn unsupported(platform: &VirtPlatform, media: &VirtBootMediaConfig) -> Option<&'static str> {
-    if env_flag("BRIDGEVM_VIRTIO_GPU_3D") {
+fn unsupported(platform: &VirtPlatform, config: &ProbeConfig) -> Option<&'static str> {
+    let media = &config.media;
+    if config.virtio_gpu_3d {
         return Some("a VM with 3D graphics can't be suspended");
     }
     let overlay = |disk: &WritableMedia| !disk.write_back;
@@ -101,8 +92,11 @@ pub(crate) unsafe fn save(
     platform: &mut VirtPlatform,
     ram: &mut MappedRam,
 ) -> io::Result<()> {
-    if let Some(reason) = unsupported(platform, &config.media) {
+    if let Some(reason) = unsupported(platform, config) {
         return Err(io::Error::other(reason));
+    }
+    if sme_visible(vcpu) {
+        return Err(io::Error::other("the guest's CPU has SME, whose state a save leaves out"));
     }
     platform.finish_nvme_io(ram)?;
     let vcpus = std::iter::once(Some(VcpuRegisterBundle::capture(vcpu)?))
@@ -187,7 +181,7 @@ pub(crate) fn load(
     platform: &mut VirtPlatform,
     ram: &mut [u8],
 ) -> io::Result<Option<Resume>> {
-    let Some(path) = state_path().filter(|path| path.exists()) else {
+    let Some(path) = config.suspended().map(Path::to_owned) else {
         return Ok(None);
     };
     let started = Instant::now();

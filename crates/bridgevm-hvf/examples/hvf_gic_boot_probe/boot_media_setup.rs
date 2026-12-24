@@ -1,4 +1,5 @@
 use super::*;
+use crate::probe_config::ProbeConfig;
 
 /// What the app reads about the disc drive.
 pub(crate) fn report_disc(path: Option<&Path>, changed: std::io::Result<()>) {
@@ -9,16 +10,12 @@ pub(crate) fn report_disc(path: Option<&Path>, changed: std::io::Result<()>) {
     }
 }
 
-pub(crate) fn attach_boot_media(
-    platform: &mut VirtPlatform,
-    media: &VirtBootMediaConfig,
-    platform_cfg: VirtPlatformConfig,
-    ram_size: usize,
-) {
+pub(crate) fn attach_boot_media(platform: &mut VirtPlatform, config: &ProbeConfig) {
+    let (media, devices) = (&config.media, config.platform_cfg.devices);
     // Persisted with the vars at exit, like a choice made in the firmware setup.
-    let chosen = std::env::var("BRIDGEVM_GUEST_RESOLUTION").ok();
-    let ramfb_desktop = !platform_cfg.devices.virtio_gpu_present;
-    let desktop = guest_resolution(chosen.as_deref(), platform.flash_vars_mut(), ramfb_desktop);
+    let chosen = config.guest_resolution.as_deref();
+    let ramfb_desktop = !devices.virtio_gpu_present;
+    let desktop = guest_resolution(chosen, platform.flash_vars_mut(), ramfb_desktop);
     if let Some(mode) = desktop {
         agent_console::request_desktop_mode(mode);
     }
@@ -55,20 +52,18 @@ pub(crate) fn attach_boot_media(
     }
     if media.nvme_disk.is_some() || media.nvme_target.is_some() {
         // FLUSH syncs on a worker thread instead of under the platform lock.
-        let inline = std::env::var("BRIDGEVM_NVME_ASYNC_FLUSH").as_deref() == Ok("0");
-        platform.set_nvme_async_flush(!inline);
+        platform.set_nvme_async_flush(true);
         println!(
-            "NVMe flush: {}, host sync {}",
-            if inline { "inline" } else { "worker thread" },
-            bridgevm_hvf::nvme::host_sync_label(inline)
+            "NVMe flush: worker thread, host sync {}",
+            bridgevm_hvf::nvme::host_sync_label()
         );
-        let unlocked = nvme_unlocked_io(
-            std::env::var("BRIDGEVM_NVME_UNLOCKED_IO").ok().as_deref(),
-        );
-        platform.set_nvme_unlocked_io(unlocked);
+        // On per-vCPU workers that a vCPU waits at most 1 ms for: under host disk
+        // pressure this avoids the VM-freeze tail without delaying the audio
+        // service the way vCPU-run transfers do.
+        platform.set_nvme_unlocked_io(config.nvme_unlocked_io);
         println!(
             "NVMe I/O: {}",
-            if unlocked {
+            if config.nvme_unlocked_io {
                 "unlocked (reads, writes and TRIM run on per-vCPU workers without the platform lock; a vCPU waits at most 1 ms; BRIDGEVM_NVME_UNLOCKED_IO=0 opts out)"
             } else {
                 "under the platform lock (BRIDGEVM_NVME_UNLOCKED_IO=0)"
@@ -76,8 +71,8 @@ pub(crate) fn attach_boot_media(
         );
     }
     if media.nvme_target.is_none() {
-        if let Some(path) = std::env::var_os("BRIDGEVM_GUEST_TOOLS") {
-            attach_guest_tools(platform, std::path::Path::new(&path));
+        if let Some(path) = &config.guest_tools {
+            attach_guest_tools(platform, path);
         }
     }
     for path in &media.data_disks {
@@ -86,79 +81,19 @@ pub(crate) fn attach_boot_media(
             Err(error) => println!("BVDATADISK off: {}: {error}", path.display()),
         }
     }
-    let mut pci_installer_iso_attached = false;
-    let mut legacy_mmio_installer_iso_attached = false;
     if let Some(path) = media.installer_iso_path.as_ref() {
-        match media.installer_iso_transport {
-            InstallerIsoTransport::Pci if platform_cfg.devices.virtio_boot_media_present => {
-                platform
-                    .attach_pci_boot_media(path)
-                    .unwrap_or_else(|e| panic!("attach PCI installer ISO {}: {e}", path.display()));
-                pci_installer_iso_attached = true;
-                if env_flag("BRIDGEVM_DISK_BOOTS_FIRST") {
-                    platform.boot_disk_before_media();
-                }
-                println!(
-                    "Installer ISO attached on PCI boot media 00:03.0: {}",
-                    path.display()
-                );
-            }
-            InstallerIsoTransport::Pci => {
-                println!(
-                    "Installer ISO PCI boot media disabled; not attaching {}",
-                    path.display()
-                );
-            }
-            InstallerIsoTransport::Mmio if platform_cfg.devices.legacy_virtio_mmio_present => {
-                platform.attach_virtio_iso(path).unwrap_or_else(|e| {
-                    panic!("attach legacy MMIO installer ISO {}: {e}", path.display())
-                });
-                legacy_mmio_installer_iso_attached = true;
-                println!(
-                    "Installer ISO attached on legacy virtio-mmio slot {INSTALLER_ISO_SLOT}: {}",
-                    path.display()
-                );
-            }
-            InstallerIsoTransport::Mmio => {
-                println!(
-                    "Installer ISO legacy virtio-mmio disabled; not attaching {}",
-                    path.display()
-                );
-            }
-        }
-    }
-    device_shape::print_device_shape(
-        platform_cfg.devices,
-        pci_installer_iso_attached,
-        legacy_mmio_installer_iso_attached,
-        platform.nvme_disk_len(),
-    );
-    if let Some(linux) = media.linux_boot.as_ref() {
-        let kernel = linux
-            .read_kernel_bounded(ram_size)
-            .unwrap_or_else(|e| panic!("read Linux kernel {}: {e}", linux.kernel_path.display()));
-        let initrd = linux
-            .read_initrd_bounded(ram_size)
-            .unwrap_or_else(|e| panic!("read Linux initrd: {e}"));
-        println!(
-            "Linux kernel loaded: {} ({} bytes)",
-            linux.kernel_path.display(),
-            kernel.len()
-        );
-        if let Some(path) = linux.initrd_path.as_ref() {
-            println!(
-                "Linux initrd loaded: {} ({} bytes)",
-                path.display(),
-                initrd.as_ref().map_or(0, Vec::len)
-            );
+        platform
+            .attach_pci_boot_media(path)
+            .unwrap_or_else(|e| panic!("attach PCI installer ISO {}: {e}", path.display()));
+        if config.disk_boots_first {
+            platform.boot_disk_before_media();
         }
         println!(
-            "Linux cmdline loaded: {:?} ({} bytes including NUL)",
-            linux.cmdline,
-            linux.cmdline_bytes().len()
+            "Installer ISO attached on PCI boot media 00:03.0: {}",
+            path.display()
         );
-        platform.set_linux_boot_blobs(kernel, initrd, linux.cmdline_bytes());
     }
+    device_shape::print_device_shape(devices, platform.nvme_disk_len());
 }
 
 fn attach_guest_tools(platform: &mut VirtPlatform, path: &std::path::Path) -> bool {
@@ -214,15 +149,6 @@ fn guest_resolution(
             added.then_some(res::DEFAULT_RESOLUTION)
         }
     }
-}
-
-/// NVMe reads, writes and TRIM run without the platform lock, on per-vCPU
-/// workers that a vCPU waits at most 1 ms for, unless
-/// `BRIDGEVM_NVME_UNLOCKED_IO=0`.
-/// Under host disk pressure this avoids the VM-freeze tail without delaying
-/// the audio service the way vCPU-run transfers do.
-fn nvme_unlocked_io(setting: Option<&str>) -> bool {
-    setting != Some("0")
 }
 
 #[cfg(test)]

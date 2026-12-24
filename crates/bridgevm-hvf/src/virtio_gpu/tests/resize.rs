@@ -102,22 +102,42 @@ fn host_resize_preserves_active_frame_until_guest_switches_modes() {
     assert_eq!(dev.gpu.scanout_resource, Some(2));
 }
 
+/// Windows changes modes without the host too: a resolution picked in Settings,
+/// a full-screen game, the 1024x768 it starts at. The frame is that size, not a
+/// corner of the size the window asked for.
 #[test]
-fn nonmatching_scanout_does_not_commit_requested_geometry() {
+fn a_mode_the_guest_picked_itself_is_shown_at_its_own_size() {
     let mut dev = VirtioPciGpu::new(4, 3);
-    install_2d_resource(&mut dev, 1, 4, 3);
-    dev.gpu.scanout_resource = Some(1);
-    dev.gpu.scanout.fill(0xa5);
-    let original = dev.gpu.scanout.clone();
-
     assert!(dev.request_display_resolution(6, 5));
-    install_2d_resource(&mut dev, 2, 5, 4);
-    set_2d_scanout(&mut dev, 2, 5, 4);
 
-    assert_eq!(dev.display_resolution(), (6, 5));
-    let active = dev.gpu.scanout().unwrap();
-    assert_eq!((active.width, active.height, active.stride), (4, 3, 16));
-    assert_eq!(active.bytes, original);
+    for (id, (width, height)) in [(1, (3, 2)), (2, (8, 7))] {
+        install_2d_resource(&mut dev, id, width, height);
+        set_2d_scanout(&mut dev, id, width, height);
+        let active = dev.scanout().unwrap();
+        assert_eq!((active.width, active.height), (width, height));
+        assert_eq!(active.bytes.len(), scanout_len(width, height));
+    }
+    assert_eq!(
+        dev.display_resolution(),
+        (6, 5),
+        "still what the window wants"
+    );
+}
+
+/// It was refused, and the screen kept its last frame.
+#[test]
+fn a_blob_mode_larger_than_the_window_is_shown() {
+    let mut mem = TestMem::new(0x4000_0000, 0x30000);
+    let (mut dev, mock) = dev_with_mock();
+    dev.gpu = VirtioGpu::with_3d_backend(4, 3, Box::new(mock));
+    let entries = [(0x4000_8000, 8 * 7 * 4)];
+    let create = create_blob_req(7, VIRTIO_GPU_BLOB_MEM_GUEST, 8 * 7 * 4, &entries);
+    submit_control(&mut dev, &mut mem, &create, 24);
+    let bind = set_scanout_blob_req(7, 8, 7, FORMAT_B8G8R8A8_UNORM, 32, 0);
+    let response = submit_control(&mut dev, &mut mem, &bind, 24);
+    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    let active = dev.scanout().unwrap();
+    assert_eq!((active.width, active.height), (8, 7));
 }
 
 // Active/requested geometry snapshot compatibility.

@@ -6,7 +6,7 @@ import Foundation
 /// kept as a number.
 enum A9ImportEndState {
     static let stage = "bridgevm.first-run.import.stage", error = "bridgevm.first-run.import.error"
-    static let commit = "bridgevm.first-run.import.commit", recover = "bridgevm.first-run.import.recover"
+    static let commit = "bridgevm.create.commit", recover = "bridgevm.first-run.import.recover"
     static let identifiers: Set<String> = [stage, error, commit, recover]
 
     static func capture(_ ui: T17UIControlling, request: A9ImportRequest, fileManager: FileManager) -> String {

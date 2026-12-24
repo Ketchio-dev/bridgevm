@@ -97,19 +97,17 @@ struct HvfEngineConfig: Equatable {
             runnerPath,
             "--launch-spec", manifestPath,
             "--helper", probePath,
-            "--helper-firmware", firmwareCodePath,
-            "--helper-evidence-dir", evidenceDir
+            "--helper-firmware", firmwareCodePath
         ]
         args.append(contentsOf: linuxGuest ? ["--helper-linux-guest"] : ["--helper-agent-control", ctlFilePath])
+        args.append(contentsOf: ["--helper-evidence-dir", evidenceDir])
         if linuxGuest, let installerISO { args.append(contentsOf: ["--helper-installer-iso", installerISO]) }
         if let tools = HvfGuestTools.attachment(self) {
             args.append(contentsOf: ["--helper-guest-tools", tools])
         }
         for disk in dataDisks { args.append(contentsOf: ["--helper-data-disk", disk]) }
         if let libraryContext {
-            if !linuxGuest {
-                args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
-            }
+            args.append(contentsOf: ["--helper-suspend-state", HvfSuspend.stateURL(bundlePath: libraryContext.config.bundlePath).path])
             if rollback {
                 args.append(contentsOf: ["--helper-rollback-dir", HvfRollback.directory(bundlePath: libraryContext.config.bundlePath).path])
             }
@@ -167,7 +165,7 @@ struct HvfEngineConfig: Equatable {
         guard virtioGpu3d, !HvfGraphics3DStack.available(repoRoot: repoRoot) else { return self }
         var config = self
         config.virtioGpu3d = false
-        if let saved = libraryContext?.config { config.virtioGpu2d = saved.virtioDisplayDriverInstalled == true }
+        if let saved = libraryContext?.config { config.virtioGpu2d = saved.isLinux || saved.virtioDisplayDriverInstalled == true }
         return config
     }
 }

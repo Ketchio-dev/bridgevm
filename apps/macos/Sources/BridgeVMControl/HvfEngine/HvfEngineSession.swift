@@ -175,6 +175,8 @@ final class HvfEngineSession: ObservableObject {
     var heldKeys = HvfHeldKeys() // Mac keys held down on the guest (HvfEngineSessionHeldKeys.swift)
     var guestCaretQuery: HvfGuestCaretQuery? // where the guest's text caret is, asked once per composition
     let inputDriver = HvfSessionInputDriver()
+    @Published var mouseCaptured = false // HvfMouseCapture
+    var mouseLook = CGVector.zero // captured movement not yet sent to the guest
     var scrollAccumulator = HvfScrollAccumulator() // the scroll fraction not yet sent to the guest
     let appPacing = HvfAppPacingRecords() // the session's app-side display and input records
     var attachedToExistingProcess = false { didSet { attachedLivenessGeneration &+= 1 } }
@@ -437,7 +439,7 @@ final class HvfEngineSession: ObservableObject {
         !guiStartCleanupOnly && inputDriver.router.binding == inputBinding && writeLiveInput(line, admit: admit)
     }
 
-    private func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
+    func writeLiveInput(_ line: String, admit: (() throws -> Void)? = nil) -> Bool {
         do {
             try liveInputFile.appendLine(line, in: config.evidenceDir, admit: admit)
             liveInputWriteFailureReported = false

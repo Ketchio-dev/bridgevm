@@ -74,9 +74,8 @@ fn a_vm_suspended_by_an_earlier_version_still_loads() {
     saved.save(&state, &ram).unwrap();
     ram[4096] = 0;
 
-    std::env::set_var("BRIDGEVM_SUSPEND_STATE", &state);
+    config.suspend_state = Some(state);
     let loaded = load(&config, &mut platform, &mut ram);
-    std::env::remove_var("BRIDGEVM_SUSPEND_STATE");
     std::fs::remove_dir_all(&root).unwrap();
     assert!(loaded.unwrap().is_some());
     assert_eq!(ram[4096], 7);

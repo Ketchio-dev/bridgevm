@@ -13,6 +13,7 @@ struct HvfGraphics3DSetting: View {
     @State private var result: (text: String, ok: Bool)?
 
     static let explanation = "Experimental. Windows uses an open-source GPU driver, and some apps may draw incorrectly. Changes apply the next time you start this VM. After installing the 3D driver, choose Remove 3D Driver to go back to the standard display driver; turning this off alone leaves Windows with a basic display."
+    static let linuxExplanation = "Experimental. Vulkan apps in Linux use your Mac’s GPU, if Linux has Mesa’s Vulkan drivers. OpenGL apps and the desktop may draw incorrectly. With this on, you can’t suspend the VM or take a snapshot while it runs. Changes apply the next time you start this VM."
     static let installHelp = "Windows downloads the open-source, Microsoft-signed GPU driver from GitHub (\(HvfDisplayDriverInstall.Driver.viogpu3d.size)), checks that it’s the expected file, and installs it."
     static let removeHelp = "Windows removes the 3D driver and goes back to the standard display driver."
 
@@ -27,26 +28,30 @@ struct HvfGraphics3DSetting: View {
                 Toggle("Use 3D graphics (experimental)", isOn: Binding(get: { session.config.virtioGpu3d }, set: update))
                     .accessibilityIdentifier("bridgevm.runtime.experimental-3d")
                     .disabled(!session.canChange(.machine))
-                Text(Self.explanation).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Install 3D Driver", action: install)
-                        .accessibilityIdentifier("bridgevm.runtime.3d-driver.install")
-                        .help(Self.installHelp)
-                    Button("Remove 3D Driver", action: remove)
-                        .accessibilityIdentifier("bridgevm.runtime.3d-driver.remove")
-                        .help(Self.removeHelp)
-                }
-                .disabled(working != nil || !HvfDisplayDriverInstall.agentReady(session))
-                Text(Self.installHelp).font(.caption).foregroundStyle(.secondary)
-                if let working {
-                    Text(working).font(.caption).foregroundStyle(.secondary)
-                } else if let result {
-                    Text(result.text).font(.caption).foregroundColor(result.ok ? .green : .orange).textSelection(.enabled)
-                } else if let reason = HvfDisplayDriverInstall.unavailableReason(session) {
-                    Text(reason).font(.caption).foregroundStyle(.secondary)
-                }
+                Text(session.isLinuxGuest ? Self.linuxExplanation : Self.explanation).font(.caption).foregroundStyle(.secondary)
+                if !session.isLinuxGuest { driver }
             }
             .settingAlert("3D graphics", $message)
+        }
+    }
+
+    @ViewBuilder private var driver: some View {
+        HStack {
+            Button("Install 3D Driver", action: install)
+                .accessibilityIdentifier("bridgevm.runtime.3d-driver.install")
+                .help(Self.installHelp)
+            Button("Remove 3D Driver", action: remove)
+                .accessibilityIdentifier("bridgevm.runtime.3d-driver.remove")
+                .help(Self.removeHelp)
+        }
+        .disabled(working != nil || !HvfDisplayDriverInstall.agentReady(session))
+        Text(Self.installHelp).font(.caption).foregroundStyle(.secondary)
+        if let working {
+            Text(working).font(.caption).foregroundStyle(.secondary)
+        } else if let result {
+            Text(result.text).font(.caption).foregroundColor(result.ok ? .green : .orange).textSelection(.enabled)
+        } else if let reason = HvfDisplayDriverInstall.unavailableReason(session) {
+            Text(reason).font(.caption).foregroundStyle(.secondary)
         }
     }
 

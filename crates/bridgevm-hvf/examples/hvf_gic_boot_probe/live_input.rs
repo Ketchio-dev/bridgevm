@@ -61,8 +61,9 @@ enum LiveInputCommand {
     Snapshot(String),
     /// A disc image for the drive, or none to take the disc out.
     Disc(Option<PathBuf>),
-    /// One press of the ACPI power button; needs no guest agent.
-    PowerButton,
+    /// One press of the ACPI power button; needs no guest agent. With `true`
+    /// the power-off it leads to restarts the VM (`restarts`).
+    PowerButton(bool),
     /// A hard reset of the VM, the way a guest PSCI SYSTEM_RESET ends a boot;
     /// needs no guest agent. The run loop takes it (`take_host_reset`).
     Reset,
@@ -95,7 +96,7 @@ impl std::fmt::Debug for LiveInputCommand {
             Self::ResizeSecond(width, height) => f.debug_tuple("ResizeSecond").field(width).field(height).finish(),
             Self::Snapshot(label) => f.debug_tuple("Snapshot").field(label).finish(),
             Self::Disc(path) => f.debug_tuple("Disc").field(path).finish(),
-            Self::PowerButton => f.write_str("PowerButton"),
+            Self::PowerButton(restart) => f.debug_tuple("PowerButton").field(restart).finish(),
             Self::Reset => f.write_str("Reset"),
             Self::Pause(paused) => f.debug_tuple("Pause").field(paused).finish(),
             Self::Suspend => f.write_str("Suspend"),
@@ -117,7 +118,7 @@ impl LiveInputCommand {
     }
 
     fn is_power_button(&self) -> bool {
-        matches!(self, Self::PowerButton)
+        matches!(self, Self::PowerButton(_))
     }
 
     fn is_reset(&self) -> bool {
@@ -176,7 +177,8 @@ impl LiveInputCommand {
             Self::Disc(Some(path.into()))
         } else {
             match line {
-                "POWERBUTTON" => Self::PowerButton,
+                "POWERBUTTON" => Self::PowerButton(false),
+                "POWERBUTTON restart" => Self::PowerButton(true),
                 "RESET" => Self::Reset,
                 "PAUSE" => Self::Pause(true),
                 "RESUME" => Self::Pause(false),
@@ -220,6 +222,8 @@ pub struct LiveInputController {
     order: report_order::ReportOrder,
     /// A SUSPEND was read; whether the input before it is done with.
     suspend: Option<bool>,
+    /// When the last power button press asked for a restart.
+    restart_pressed: Option<Instant>,
 }
 
 impl LiveInputController {
@@ -236,6 +240,7 @@ impl LiveInputController {
             host_scanned_to: 0,
             order: Default::default(),
             suspend: None,
+            restart_pressed: None,
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
@@ -376,7 +381,7 @@ mod tests {
         input.push_line("POWERBUTTON");
         input.push_line("POWERBUTTON now");
         assert_eq!(input.pending.len(), 1);
-        assert!(matches!(input.pending[0], LiveInputCommand::PowerButton));
+        assert!(matches!(input.pending[0], LiveInputCommand::PowerButton(false)));
 
         let mut platform = bridgevm_hvf::platform_virt::VirtPlatform::new(Default::default());
         let mut mem = bridgevm_hvf::platform_virt::FlatGuestRam::new(0x4000_0000, 0);
@@ -468,6 +473,25 @@ mod tests {
         assert!(!input.take_host_reset());
         assert_eq!(input.pending.len(), 1);
         assert!(matches!(input.pending[0], LiveInputCommand::Pointer(_)));
+    }
+
+    #[test]
+    fn a_power_off_restarts_only_soon_after_a_press_that_asked_for_it() {
+        let mut platform = bridgevm_hvf::platform_virt::VirtPlatform::new(Default::default());
+        let mut mem = bridgevm_hvf::platform_virt::FlatGuestRam::new(0x4000_0000, 0);
+        let now = Instant::now();
+        let mut input = controller();
+        let mut press = |line: &str| {
+            input.push_line(line);
+            input.apply_pending(&mut platform, &mut mem, now);
+            input.restart_pressed
+        };
+        assert_eq!(press("POWERBUTTON"), None);
+        assert_eq!(press("POWERBUTTON restart"), Some(now));
+        assert_eq!(press("POWERBUTTON"), None, "Shut Down after Restart");
+        press("POWERBUTTON restart");
+        assert!(input.restarts(now + std::time::Duration::from_secs(100)));
+        assert!(!input.restarts(now + std::time::Duration::from_secs(200)), "the user kept Linux running");
     }
 
     /// PAUSE and RESUME are exact lines; the last one read wins, and queued

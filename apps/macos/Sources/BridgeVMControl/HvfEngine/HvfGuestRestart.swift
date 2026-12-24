@@ -2,13 +2,16 @@ import Foundation
 
 /// What a Restart sent.
 enum HvfRestartRequest: Equatable, Sendable {
-    /// The guest agent ran `shutdown.exe /r /t 0`; Windows asks each app to close first.
+    /// The guest agent ran `shutdown.exe /r /t 0`; Windows asks each app to close first. Linux got the power button.
     case windowsAsked
     /// `RESET` went to the VMM: the boot ends at once, as after a power cut.
     case reset
 
-    var message: String {
+    func message(linux: Bool) -> String {
         switch self {
+        case .windowsAsked where linux:
+            return "BridgeVM pressed the power button in Linux and will start it again after it shuts down. "
+                + "Answer any prompt in the VM window."
         case .windowsAsked:
             return "BridgeVM asked Windows to restart. Check the VM display for apps blocking the restart."
         case .reset:
@@ -57,6 +60,8 @@ enum HvfRestartOutcome: Equatable, Sendable {
 extension HvfEngineSession {
     /// Windows asks each app to close, as the Start menu's restart does; no `/f`.
     static let guestRestartCommand = "shutdown.exe /r /t 0"
+    /// Linux has no agent to ask: the power button, and the VMM starts the VM again once Linux has shut down.
+    static let linuxRestartLine = "POWERBUTTON restart"
     /// The VMM ends the boot as a guest PSCI SYSTEM_RESET does (live_input.rs).
     static let resetLine = "RESET"
     /// The VMM's reply to a `RESET` line it took; the reset record follows.
@@ -72,12 +77,14 @@ extension HvfEngineSession {
         guard vmmControlAvailable else { return .refused(Self.restartUnavailable) }
         if let pending = restartRequest, pending.kind == .reset { return .requested(.reset) }
         let prompt: HvfResetPrompt
-        if !serviceStarted {
+        if !serviceStarted, !isLinuxGuest {
             prompt = .agentUnavailable
         } else if restartRequest != nil {
             prompt = .windowsHasNotRestarted
         } else if askWindows() {
             return .requested(.windowsAsked)
+        } else if isLinuxGuest {
+            return .refused(Self.linuxNotAsked)
         } else {
             prompt = .agentUnavailable
         }
@@ -89,7 +96,8 @@ extension HvfEngineSession {
     func requestWindowsRestart() -> HvfRestartOutcome {
         guard takeConfirmation() != nil else { return .refused(Self.bootChanged) }
         guard vmmControlAvailable else { return .refused(Self.restartUnavailable) }
-        return askWindows() ? .requested(.windowsAsked) : .refused(Self.agentUnavailable)
+        return askWindows() ? .requested(.windowsAsked)
+            : .refused(isLinuxGuest ? Self.linuxNotAsked : Self.agentUnavailable)
     }
 
     /// The user confirmed the Reset offered for this boot: the VM restarts at once, and Windows loses
@@ -144,9 +152,9 @@ extension HvfEngineSession {
     }
 
     private func askWindows() -> Bool {
-        guard serviceStarted else { return false }
+        guard serviceStarted || isLinuxGuest else { return false }
         resumeBeforeStop() // a paused Windows cannot restart
-        guard sendCtl(Self.guestRestartCommand) else { return false }
+        guard isLinuxGuest ? writeLiveInput(Self.linuxRestartLine) : sendCtl(Self.guestRestartCommand) else { return false }
         restartRequest = HvfPendingRestart(kind: .windowsAsked, boot: guestBoot, sentAt: ownedStartNow())
         restartNotice = nil
         append(.unknown("guest restart requested"))
@@ -162,5 +170,6 @@ extension HvfEngineSession {
 
     private static let restartUnavailable = "Start the VM before requesting a restart."
     private static let agentUnavailable = "Couldn’t ask Windows to restart because Guest Tools isn’t responding."
-    private static let bootChanged = "Windows already restarted. The request was canceled."
+    private static let linuxNotAsked = "Couldn’t send the restart request. Try again in a moment."
+    private static let bootChanged = "The VM already restarted. The request was canceled."
 }

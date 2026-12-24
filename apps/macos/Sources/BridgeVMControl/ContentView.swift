@@ -9,7 +9,6 @@ struct ContentView: View {
     @ObservedObject private var requests = LibraryWindowRequests.shared
     @State private var libraryQuery = ""
     @State private var showingCompactList = false
-    @State private var importDraft = FirstRunFormDraft()
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     private var allowsVMComparison: Bool {
         library.selectedID != LibraryModel.firstRunImportSelectionID && library.selectedRetainedControl == nil
@@ -29,12 +28,8 @@ struct ContentView: View {
                     }
             }
         }
-        .environment(\.firstRunFormDraft, $importDraft)
         .onChange(of: library.selectedID) { _, selection in
             if selection != nil { showingCompactList = false }
-            if let selection, selection != LibraryModel.firstRunImportSelectionID {
-                importDraft = FirstRunFormDraft()
-            }
         }
         .tint(LibraryAppearance.accent)
         .background(LibraryAppearance.canvas)
@@ -46,10 +41,10 @@ struct ContentView: View {
             switch sheet {
             case .palette:
                 CommandPaletteView(library: library, showDashboard: { showingCompactList = false }) {
-                    presentation.sheet = .create(installer: nil)
+                    presentation.newVM()
                 }
-            case .create(let installer):
-                CreateVMSheet(library: library, isoPath: installer?.path ?? "")
+            case .create:
+                CreateVMSheet(library: library, draft: $presentation.newVMDraft)
             }
         }
         .sheet(item: $presentation.cloneSource) { cfg in
@@ -139,13 +134,13 @@ struct LibraryDeletionPrompt: Equatable {
 
     init(config: VMConfig, rootURL: URL) {
         if let target = VMLibrary.deletionTarget(for: config, rootURL: rootURL) {
-            title = "Delete this virtual machine?"
-            confirmTitle = "Delete \(config.name) and Its Disk"
-            message = "This permanently deletes the VM settings, the virtual disk and any snapshots at \(Self.shown(target.path))."
+            title = "Delete “\(config.name)”?"
+            confirmTitle = "Delete VM and Disk"
+            message = "You can’t undo this. BridgeVM deletes the VM’s settings, disk and snapshots in \(Self.shown(target.path))."
         } else {
-            title = "Remove this virtual machine from the library?"
-            confirmTitle = "Remove \(config.name) from Library"
-            message = "This removes the VM from your library. Its files stay in \(Self.shown(config.bundlePath))."
+            title = "Remove “\(config.name)” from the library?"
+            confirmTitle = "Remove from Library"
+            message = "The VM’s files stay in \(Self.shown(config.bundlePath))."
         }
     }
 

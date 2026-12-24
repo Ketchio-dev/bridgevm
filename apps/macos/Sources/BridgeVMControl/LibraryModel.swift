@@ -286,7 +286,8 @@ extension LibraryModel {
         let source = cloneSourceRefusal(for: cfg, action: action)
         let pending = action == .deletion ? pendingDeletionReferenceRefusal(for: cfg) : nil
         // A copy, or a disk whose dates a move changed, no longer fits the saved state.
-        let suspended = action != .deletion && HvfSuspend.isSuspended(bundlePath: cfg.bundlePath) ? HvfSuspend.resumeFirst : nil
+        let suspended = action != .deletion && HvfSuspend.isSuspended(bundlePath: cfg.bundlePath)
+            ? HvfLinuxGuest.text(HvfSuspend.resumeFirst, linux: cfg.isLinux) : nil
         guard let refusal = libraryActionRefusal(for: cfg) ?? suspended ?? source ?? pending else { return true }
         switch action {
         case .deletion: deletionError = refusal
