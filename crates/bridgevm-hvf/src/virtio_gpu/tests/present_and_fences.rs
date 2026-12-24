@@ -176,7 +176,50 @@ fn a_backend_without_an_async_path_falls_back_to_the_inline_present() {
 }
 
 #[test]
+fn repeated_set_scanout_keeps_in_flight_damage_before_a_disjoint_flush() {
+    let (mut dev, backend, mut mem) = deferred_scanout_dev();
+    backend.lock().unwrap().async_present = true;
+    backend.lock().unwrap().async_present_stall = true;
+    dev.set_3d_scanout_async_present(true);
+    let first = Rect {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let second = Rect { x: 2, ..first };
+
+    let response = submit_control(&mut dev, &mut mem, &flush_req(31, first), 24);
+    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    dev.gpu.queue_scanout_deadline(); // Fresh flush.
+    dev.gpu.queue_scanout_deadline(); // Worker owns the first update.
+    assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
+
+    // Same resource, same source rectangle. The second flush doesn't cover the first.
+    let repeat = set_scanout_req(31, 1280, 800);
+    let response = submit_control(&mut dev, &mut mem, &repeat, 24);
+    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    let response = submit_control(&mut dev, &mut mem, &flush_req(31, second), 24);
+    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    dev.gpu.queue_scanout_deadline();
+    backend.lock().unwrap().async_present_stall = false;
+    dev.gpu.queue_scanout_deadline(); // Collect first, dispatch second.
+    dev.gpu.queue_scanout_deadline(); // Collect second. No more guest commands.
+
+    let frame = dev.scanout().unwrap();
+    assert_eq!(&frame.bytes[8..12], &[8, 9, 10, 11]);
+    assert_eq!(&frame.bytes[..4], &[0, 1, 2, 3]);
+}
+
+#[test]
 fn async_present_survives_a_scanout_change_without_applying_a_stale_frame() {
+    // Disable the scanout.
+    assert_present_discarded(&set_scanout_req(0, 1280, 800));
+    // The source rectangle changes even though the resource and display size don't.
+    assert_present_discarded(&set_scanout_req(31, 1024, 768));
+}
+
+fn assert_present_discarded(change: &[u8]) {
     let (mut dev, backend, mut mem) = deferred_scanout_dev();
     backend.lock().unwrap().async_present = true;
     backend.lock().unwrap().async_present_stall = true;
@@ -187,12 +230,8 @@ fn async_present_survives_a_scanout_change_without_applying_a_stale_frame() {
     dev.gpu.service_deferred_3d_scanout();
     assert_eq!(backend.lock().unwrap().async_present_starts.len(), 1);
 
-    // Unbind the scanout while the present is still in flight.
-    let mut unbind = ctrl_req(VIRTIO_GPU_CMD_SET_SCANOUT);
-    for field in [0u32, 0, 1280, 800, 0, 0] {
-        unbind.extend_from_slice(&field.to_le_bytes());
-    }
-    submit_control(&mut dev, &mut mem, &unbind, 24);
+    let response = submit_control(&mut dev, &mut mem, change, 24);
+    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
 
     // Let the stalled present finish and be collected; it must be discarded
     // rather than composited onto the now-different scanout.

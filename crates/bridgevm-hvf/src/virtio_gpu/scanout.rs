@@ -143,10 +143,8 @@ impl VirtioGpu {
             response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
             return;
         }
-        // The scanout binding is changing, so any present computed against the
-        // previous one must not be applied to the new one.
-        self.bump_present_epoch();
         if resource_id == 0 {
+            self.bump_present_epoch();
             self.scanout_resource = None;
             self.unbind_blob_scanout();
         } else {
@@ -171,7 +169,19 @@ impl VirtioGpu {
                 return;
             }
             self.unbind_blob_scanout();
+            let geometry = (self.width, self.height);
             self.adopt_requested_display_resolution(rect.width, rect.height);
+            // Reasserting the same CPU scanout must not cancel in-flight damage:
+            // the next flush may cover a completely different part of the frame.
+            // Leave the IOSurface mailbox's replacement policy unchanged.
+            if self.scanout_iosurface
+                || self.scanout_resource != Some(resource_id)
+                || self.last_set_scanout_rect != Some(rect)
+                || geometry != (self.width, self.height)
+            {
+                self.bump_present_epoch();
+            }
+            self.last_set_scanout_rect = Some(rect);
             self.scanout_resource = Some(resource_id);
         }
         response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
