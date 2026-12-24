@@ -15,6 +15,14 @@ fn legacy(format: u32, source: &[u8]) -> Vec<u8> {
 fn scanout(format: u32, source: &[u8]) -> Vec<u8> {
     let mut target = vec![0xa5; source.len()];
     convert_row_to_xrgb(source, &mut target, format);
+    assert!(row_shows(source, &target, format));
+    for at in [0, target.len() / 2, target.len().wrapping_sub(1)] {
+        if at < target.len() {
+            target[at] ^= 1;
+            assert!(!row_shows(source, &target, format), "byte {at}");
+            target[at] ^= 1;
+        }
+    }
     target
 }
 
