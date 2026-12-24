@@ -175,35 +175,15 @@ pub(crate) fn msix_bar_access(
     offset: u64,
     op: VirtioPciOp,
 ) -> VirtioPciResult {
-    let within = |base: u32, len: u64| {
-        let rel = offset.checked_sub(u64::from(base))?;
-        (rel < len).then_some(rel)
-    };
-    if let Some(table_offset) = within(table_base, msix.table_byte_len()) {
-        return match op {
-            VirtioPciOp::Read { size } => {
-                VirtioPciResult::ReadValue(msix.table_read(table_offset, size))
-            }
-            VirtioPciOp::Write { size, value } => {
-                msix.table_write(table_offset, size, value);
-                VirtioPciResult::WriteAck
-            }
-        };
-    }
-    if let Some(pba_offset) = within(pba_base, msix.pba_byte_len()) {
-        return match op {
-            VirtioPciOp::Read { size } => {
-                VirtioPciResult::ReadValue(msix.pba_read(pba_offset, size))
-            }
-            VirtioPciOp::Write { size, value } => {
-                msix.pba_write(pba_offset, size, value);
-                VirtioPciResult::WriteAck
-            }
-        };
-    }
     match op {
-        VirtioPciOp::Read { .. } => VirtioPciResult::ReadValue(0),
-        VirtioPciOp::Write { .. } => VirtioPciResult::WriteAck,
+        VirtioPciOp::Read { size } => VirtioPciResult::ReadValue(
+            msix.bar_read(table_base, pba_base, offset, size)
+                .unwrap_or(0),
+        ),
+        VirtioPciOp::Write { size, value } => {
+            msix.bar_write(table_base, pba_base, offset, size, value);
+            VirtioPciResult::WriteAck
+        }
     }
 }
 

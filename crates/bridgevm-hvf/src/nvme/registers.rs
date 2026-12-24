@@ -1,6 +1,7 @@
 //! BAR0 register map and guest MMIO read/write decode, including CC enable/reset.
 
 use super::*;
+use crate::pcie::{NVME_MSIX_PBA_OFFSET, NVME_MSIX_TABLE_OFFSET};
 
 // ---- small helpers --------------------------------------------------------
 
@@ -115,11 +116,11 @@ impl NvmeController {
     // little-endian access; we return the low `size` bytes of the register.
     /// Handle a guest MMIO read of `size` bytes (1/2/4/8) at `offset` in BAR0.
     pub fn mmio_read(&self, offset: u64, size: u8) -> u64 {
-        if let Some(table_offset) = self.msix_table_offset(offset) {
-            return self.msix.table_read(table_offset, size);
-        }
-        if let Some(pba_offset) = self.msix_pba_offset(offset) {
-            return self.msix.pba_read(pba_offset, size);
+        let msix = self
+            .msix
+            .bar_read(NVME_MSIX_TABLE_OFFSET, NVME_MSIX_PBA_OFFSET, offset, size);
+        if let Some(value) = msix {
+            return value;
         }
         // 64-bit registers can be read as two 32-bit halves; resolve the
         // containing register and slice out the requested window.
@@ -144,12 +145,13 @@ impl NvmeController {
     /// writes only record the new tail/head; the queue engine runs in
     /// [`NvmeController::process`], called by the run loop after the MMIO write.
     pub fn mmio_write(&mut self, offset: u64, size: u8, value: u64) {
-        if let Some(table_offset) = self.msix_table_offset(offset) {
-            self.msix.table_write(table_offset, size, value);
-            return;
-        }
-        if let Some(pba_offset) = self.msix_pba_offset(offset) {
-            self.msix.pba_write(pba_offset, size, value);
+        if self.msix.bar_write(
+            NVME_MSIX_TABLE_OFFSET,
+            NVME_MSIX_PBA_OFFSET,
+            offset,
+            size,
+            value,
+        ) {
             return;
         }
         let v32 = value as u32;

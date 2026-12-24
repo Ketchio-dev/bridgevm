@@ -1,8 +1,8 @@
 //! The packet path: TX drain to the backend, RX delivery with the virtio-net header, doorbells.
 
-use super::queue_pending::pending_entries;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use crate::virtio_queue::pending_entries;
 
 const DRIVER_OK: u32 = 4;
 

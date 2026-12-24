@@ -27,7 +27,7 @@ fn failed_used_element_write_does_not_publish_the_index() {
             failure,
             writes: Vec::new(),
         };
-        super::super::address::write_used(&mut mem, 0x1000, 1, 7, 4);
+        super::super::write_used(&mut mem, 0x1000, 1, 7, 4);
         assert!(
             !mem.writes.contains(&0x1002),
             "failed element must not publish used index"
@@ -41,7 +41,7 @@ fn successful_used_element_is_published_before_its_index() {
         failure: usize::MAX,
         writes: Vec::new(),
     };
-    super::super::address::write_used(&mut mem, 0x1000, 1, 7, 4);
+    super::super::write_used(&mut mem, 0x1000, 1, 7, 4);
     assert_eq!(mem.writes, [0x1004, 0x1008, 0x1002]);
 }
 
@@ -124,7 +124,7 @@ fn a_used_index_is_never_visible_before_its_element() {
                     std::thread::yield_now();
                     continue;
                 }
-                super::super::address::write_used(&mut ram, USED, SIZE, next, u32::from(next));
+                super::super::write_used(&mut ram, USED, SIZE, next, u32::from(next));
                 next = next.wrapping_add(1);
             }
         })

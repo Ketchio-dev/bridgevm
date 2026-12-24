@@ -3,45 +3,9 @@
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VirtioMmioBlockResult {
-    ReadValue(u64),
-    WriteAck,
-}
+pub type VirtioMmioBlockResult = VirtioPciResult;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum VirtioPciBlockOp {
-    Read { size: u8 },
-    Write { size: u8, value: u64 },
-}
-
-pub(crate) fn set_low(current: u64, value: u64) -> u64 {
-    (current & !0xffff_ffff) | (value & 0xffff_ffff)
-}
-
-pub(crate) fn set_high(current: u64, value: u64) -> u64 {
-    (current & 0xffff_ffff) | ((value & 0xffff_ffff) << 32)
-}
-
-pub(crate) fn mask_to_size(value: u64, size: u8) -> u64 {
-    match size {
-        1 => value & 0xff,
-        2 => value & 0xffff,
-        4 => value & 0xffff_ffff,
-        _ => value,
-    }
-}
-
-pub(crate) fn read_le_from_bytes(bytes: &[u8], offset: u64, size: u8) -> Option<u64> {
-    let offset = usize::try_from(offset).ok()?;
-    let size = usize::from(size);
-    if offset.checked_add(size)? > bytes.len() || size > 8 {
-        return None;
-    }
-    let mut buf = [0u8; 8];
-    buf[..size].copy_from_slice(&bytes[offset..offset + size]);
-    Some(u64::from_le_bytes(buf))
-}
+pub type VirtioPciBlockOp = VirtioPciOp;
 
 impl VirtioMmioBlock {
     pub fn access(

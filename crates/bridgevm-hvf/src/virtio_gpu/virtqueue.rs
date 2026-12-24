@@ -1,11 +1,11 @@
 //! Virtqueue transport: queue state, descriptor walking, gather/scatter, used ring, scratch pooling.
 
-use super::queue_pending::pending_entries;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::virtio_gpu_3d::CompletedFence;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_SUBMIT_3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_FLAG_FENCE;
+use crate::virtio_queue::pending_entries;
 use std::fmt::Write as _;
 use std::time::Instant;
 
