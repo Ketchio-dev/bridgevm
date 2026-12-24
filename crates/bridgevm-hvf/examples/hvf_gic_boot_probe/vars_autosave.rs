@@ -12,9 +12,8 @@
 //!   saves once the count has stayed the same for a second, and never while
 //!   the count still matches the last save, so a burst of flash writes costs
 //!   one save and an idle guest none.
-//! - The stop's own save: `RuntimeLease::persist` for the vars slot, with the
-//!   policy and the selected (managed-pair) path the runtime owner captured
-//!   before the VM was created. It replaces the file through a staged copy
+//! - The stop's own save: `RuntimeLease::persist_vars`, to the selected
+//!   (managed-pair) path the runtime owner took before the VM was created. It replaces the file through a staged copy
 //!   synced with `F_FULLFSYNC` and a rename, so the file always holds the old
 //!   or the new complete bank. The owner's lease keeps snapshot creation and
 //!   restore out for the whole run, so the selected path cannot change.
@@ -35,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use bridgevm_hvf::snapshot_pair::managed::runtime::{RuntimeLease, RuntimeMediaSlot};
+use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 
 use crate::{lock_platform, HoldSite, VirtPlatform};
 
@@ -81,7 +80,7 @@ impl VarsAutosave {
         };
         let saved = copy.and_then(|copy| {
             let mut owner = owner.lock().unwrap_or_else(PoisonError::into_inner);
-            owner.persist(RuntimeMediaSlot::Vars, copy.bytes())
+            owner.persist_vars(copy.bytes())
         });
         match saved {
             Ok(_) => {

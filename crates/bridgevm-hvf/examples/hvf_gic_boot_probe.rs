@@ -46,9 +46,7 @@ use std::{process::ExitCode, ptr::null_mut};
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::machine;
-use bridgevm_hvf::media::{
-    read_file_into, MediaWrite, MediaWriteKind, VirtBootMediaConfig, WritableMedia,
-};
+use bridgevm_hvf::media::{read_file_into, VirtBootMediaConfig, WritableMedia};
 use bridgevm_hvf::mmio_data_abort::DataAbort;
 use bridgevm_hvf::msix::MsixMessage;
 use bridgevm_hvf::net_nat::NatStats;

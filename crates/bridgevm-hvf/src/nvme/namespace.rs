@@ -1,7 +1,7 @@
 //! Namespace identity (NSID/NGUID/EUI64/UUID) and per-namespace backend routing, sizing, and media surface.
 
 use super::*;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 /// The primary namespace's identifier (NSID 1).
@@ -157,17 +157,7 @@ impl NvmeController {
     pub fn disk_image(&self) -> &[u8] {
         self.disk
             .memory_image()
-            .expect("NVMe disk image is host-file backed; export it instead")
-    }
-
-    /// Snapshot view for callers that need to distinguish memory-backed media
-    /// from large host-file-backed media.
-    pub fn disk_image_if_memory(&self) -> Option<&[u8]> {
-        self.disk.memory_image()
-    }
-
-    pub fn second_namespace_disk_image_if_memory(&self) -> Option<&[u8]> {
-        self.disk2.as_ref().and_then(DiskBackend::memory_image)
+            .expect("NVMe disk image is host-file backed")
     }
 
     /// Make host-file-backed write-through media durable (VM exit), after
@@ -197,16 +187,5 @@ impl NvmeController {
     /// Number of `LBA_SIZE`-byte logical blocks in the backing disk.
     pub fn block_count(&self) -> u64 {
         self.disk.byte_len() / LBA_SIZE as u64
-    }
-
-    pub fn export_disk_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        self.disk.export_into(out)
-    }
-
-    pub fn export_second_namespace_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        self.disk2
-            .as_mut()
-            .ok_or_else(second_namespace_missing)?
-            .export_into(out)
     }
 }

@@ -7,7 +7,7 @@ use crate::nvme::DiskFull;
 use crate::nvme::NvmeIo;
 use crate::virtio_blk::VirtioMmioBlock;
 use crate::virtio_blk::VirtioPciBlock;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -103,15 +103,6 @@ impl VirtPlatform {
     /// far. Live probes use this to persist an explicitly writable image.
     pub fn nvme_disk(&self) -> &[u8] {
         self.nvme.disk_image()
-    }
-
-    /// In-memory snapshot of the first NVMe disk, if the media is memory-backed.
-    pub fn nvme_disk_if_memory(&self) -> Option<&[u8]> {
-        self.nvme.disk_image_if_memory()
-    }
-
-    pub fn nvme_second_namespace_disk_if_memory(&self) -> Option<&[u8]> {
-        self.nvme.second_namespace_disk_image_if_memory()
     }
 
     /// Flush write-through NVMe media.
@@ -325,13 +316,5 @@ impl VirtPlatform {
                 MmioOutcome::WriteAck
             }
         }
-    }
-
-    pub fn export_nvme_disk_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        self.nvme.export_disk_into(out)
-    }
-
-    pub fn export_nvme_second_namespace_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
-        self.nvme.export_second_namespace_into(out)
     }
 }
