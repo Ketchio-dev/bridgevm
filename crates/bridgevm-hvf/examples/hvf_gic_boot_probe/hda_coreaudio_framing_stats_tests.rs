@@ -292,6 +292,43 @@ fn a_guest_stop_after_vm_pause_restarts_output_to_flush_the_short_sound() {
 }
 
 #[test]
+fn an_empty_ring_stop_keeps_a_split_frame_until_run_resumes_or_srst_pads_it() {
+    for reset in [false, true] {
+        let shared = Shared::new(16, 8);
+        let mut producer = PcmProducer::default();
+        let callback = || {
+            let mut buffer = [0; 8];
+            fill_and_record(&mut buffer, &shared);
+            buffer
+        };
+        // Drain a primed stream, leaving only the next frame's left channel private.
+        producer.write(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], &shared, 16);
+        assert_eq!(callback(), [1, 2, 3, 4, 5, 6, 7, 8]);
+        producer.stream_stopped(&shared);
+        assert!(shared.ring.is_empty());
+
+        let expected = if reset {
+            producer.stream_reset(&shared);
+            assert_eq!(callback(), [9, 10, 0, 0, 0, 0, 0, 0]); // SRST drains the padded tail.
+            producer.write(&[11, 12, 13, 14], &shared, 16);
+            [11, 12, 13, 14]
+        } else {
+            // RUN resumes before any callback sees the stop.
+            producer.write(&[11, 12], &shared, 16);
+            [9, 10, 11, 12]
+        };
+        assert_eq!(callback(), [0; 8], "one frame waits for prefill");
+        assert_eq!(shared.ring.len(), 4);
+        producer.stream_stopped(&shared);
+        let drained = callback();
+        assert_eq!(drained[..4], expected);
+        assert_eq!(drained[4..], [0; 4]);
+        assert!(shared.ring.is_empty());
+        assert_eq!(stats(&shared), [3, 0, 0, 0, 0]);
+    }
+}
+
+#[test]
 fn a_late_reset_wakes_output_only_after_publishing_the_partial_frame() {
     let shared = Shared::new(RING_CAPACITY_BYTES, PREFILL_BYTES);
     let mut producer = PcmProducer::default();

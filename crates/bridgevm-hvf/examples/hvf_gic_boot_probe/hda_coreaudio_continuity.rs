@@ -287,8 +287,9 @@ pub(super) fn fill_and_record(destination: &mut [u8], shared: &Shared) {
                 .record_callback(CallbackFill::Contended { capacity_bytes });
         }
     };
-    // The producer saw an empty ring at the stop, so any published PCM
-    // belongs to the next span. Only the consumer changes playback state.
+    // The ring was empty at the stop. PCM published since can be resumed
+    // frames or a terminal fragment padded by a later reset. Close the old
+    // span before draining either, leaving playback state to the consumer.
     if shared.continuity.stopped_empty.swap(false, Relaxed) {
         shared.prefill.reset();
         shared.continuity.end_span();
