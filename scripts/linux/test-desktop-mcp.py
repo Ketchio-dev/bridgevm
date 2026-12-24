@@ -209,6 +209,7 @@ class DesktopMCP(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(tool.annotations.destructive_hint)
             self.assertEqual(tool.input_schema["properties"]["text"]["maxLength"], 32)
             self.assertIn("US keyboard layout", tool.description)
+            self.assertIn("until all the text appears before clicking or scrolling", tool.description)
             refused = await self.call(client, TEXT, error=True, **args)  # Launcher did not opt in.
             self.assertIs(refused["queued"], False)
             self.console.allow_input = True

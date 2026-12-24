@@ -72,7 +72,8 @@ def tools(allow):
         available[TEXT] = tool(TEXT, f"Queue 1 to {MAX_TEXT} printable ASCII characters as guest key taps, in order. Linux must "
                                      "use a US keyboard layout with Caps Lock off, or other characters appear. No newline: check the "
                                      "text in a screenshot, then use bridgevm_linux_key enter. charactersQueued is not proof of "
-                                     "delivery. Takes about two seconds at full length; wait before clicking. Never replay an "
+                                     "delivery. Takes about two seconds at full length, and clicks and scrolls do not wait for it: "
+                                     "take screenshots until all the text appears before clicking or scrolling. Never replay an "
                                      "uncertain request. Never send secrets.",
                                {"sessionId": session, "text": {"type": "string", "pattern": "^[ -~]+$",
                                                                "minLength": 1, "maxLength": MAX_TEXT}}, ["sessionId", "text"])
