@@ -96,6 +96,14 @@ struct HvfDisplayResizeRequest {
         if dueAt != nil { dueAt = -.infinity }
     }
 
+    /// A closed view no longer sizes the next boot. Cancel its pending debounce without
+    /// resizing a running desktop or forgetting the scale it was last sent.
+    mutating func viewClosed() {
+        guard view != nil else { return }
+        view = nil
+        dueAt = nil
+    }
+
     /// The display device starts at its default size, so the latest size is due again now.
     mutating func deviceRestarted() {
         sent = nil

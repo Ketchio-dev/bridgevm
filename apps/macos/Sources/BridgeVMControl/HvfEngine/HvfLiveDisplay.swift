@@ -194,6 +194,8 @@ final class HvfDisplayWindowController: NSWindowController, NSWindowDelegate {
         HvfVirtualMachineMenuTarget.shared.resigned(state)
         if HvfDisplayWindowController.controllers[sessionIdentifier] === self {
             HvfDisplayWindowController.controllers[sessionIdentifier] = nil
+            // SwiftUI can dismantle the old surface after the next start or even after a reopen.
+            if state.session.appWindows == nil { state.session.displayResize.viewClosed() }
         }
     }
 }
