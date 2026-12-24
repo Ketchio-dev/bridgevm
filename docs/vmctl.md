@@ -422,8 +422,8 @@ stalls, the drag ends where it is and Guest Tools tries up to three times to
 release the button. `insertedEvents: 14` confirms insertion only. Dropping
 something can move or delete files. If the error says Windows may still hold
 the button, check Windows first. `pointer MY_VM release:XxY` lifts it, but drops
-whatever is being dragged at that point, so choose a safe one. The CLI never
-repeats a drag.
+whatever is being dragged at that point, so choose a safe one. It takes 0..32767
+coordinates, not pixels. The CLI never repeats a drag.
 
 `text` sends Unicode through the guest agent without using the clipboard.
 Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8
