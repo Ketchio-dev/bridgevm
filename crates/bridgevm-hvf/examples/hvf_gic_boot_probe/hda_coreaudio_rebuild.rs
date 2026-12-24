@@ -14,11 +14,16 @@
 //!   one of its three buffers;
 //! - the queue stopped running while it should play. A paused queue still
 //!   reports running, and a device may report its start late, so only a queue
-//!   started at least `START_GRACE` earlier is asked.
+//!   started at least `START_GRACE` earlier is asked;
+//! - its callbacks stopped for `STALL` although it reports running, as the
+//!   microphone checks (hda_microphone.rs). A queue without a callback since its
+//!   start is left alone, so a silent device is not reopened in a loop.
 
 use std::time::{Duration, Instant};
 
 pub(super) const START_GRACE: Duration = Duration::from_millis(500);
+/// A playing queue calls back every 10 ms.
+const STALL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Rebuild {
@@ -74,6 +79,7 @@ impl Watch {
         &self,
         signals: Signals,
         now: Instant,
+        last_callback: Option<Instant>,
         is_running: impl FnOnce() -> bool,
     ) -> Option<Rebuild> {
         if signals.default_output_changed {
@@ -85,10 +91,11 @@ impl Watch {
         if signals.enqueue_failed {
             return Some(Rebuild::EnqueueFailed);
         }
-        let settled = self
-            .started_at
-            .is_some_and(|at| now.saturating_duration_since(at) >= START_GRACE);
-        (settled && !is_running()).then_some(Rebuild::StoppedRunning)
+        let started = self.started_at?;
+        let stalled = last_callback
+            .is_some_and(|at| at > started && now.saturating_duration_since(at) >= STALL);
+        let settled = now.saturating_duration_since(started) >= START_GRACE;
+        (stalled || settled && !is_running()).then_some(Rebuild::StoppedRunning)
     }
 }
 

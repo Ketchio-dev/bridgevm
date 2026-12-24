@@ -41,7 +41,7 @@ use bridgevm_hvf::platform_virt::VirtPlatform;
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{fence, AtomicBool, AtomicU64};
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MS: u64 = 1_000_000;
 /// Upper bounds of the interval buckets; a longer interval is in the last.
@@ -149,6 +149,11 @@ impl CallbackTiming {
     pub(in crate::hda_coreaudio) fn note_restart(&self) {
         self.restarted.store(true, Release);
         self.paused.store(false, Release);
+    }
+
+    pub(super) fn last_callback(&self) -> Option<Instant> {
+        let at = self.last_ns.load(Relaxed);
+        (at != NO_CALLBACK).then(|| self.base + Duration::from_nanos(at))
     }
 
     pub(super) fn end_playback(&self) {

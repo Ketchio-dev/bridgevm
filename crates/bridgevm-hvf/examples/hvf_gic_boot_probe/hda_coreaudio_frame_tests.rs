@@ -3,33 +3,23 @@ use super::super::hda_coreaudio_continuity::fill_and_record;
 use super::super::hda_coreaudio_prefill::PREFILL_BYTES;
 use super::super::hda_coreaudio_producer::PcmProducer;
 use super::super::hda_coreaudio_stats::Shared;
-use super::super::AUDIO_QUEUE_BUFFER_BYTES;
 use super::*;
 use std::sync::atomic::Ordering::Relaxed;
 
 #[test]
 fn callback_retains_partial_stereo_frame_until_next_dma_fragment() {
-    let shared = Shared::new(16 * AUDIO_QUEUE_BUFFER_BYTES as usize, PREFILL_BYTES);
+    let shared = Shared::new(32, 0);
     let mut producer = PcmProducer::default();
-    producer.write(&vec![0x5a; PREFILL_BYTES], &shared, 16 * PREFILL_BYTES);
-    for _ in 0..PREFILL_BYTES / AUDIO_QUEUE_BUFFER_BYTES as usize {
-        let mut warmup = vec![0; AUDIO_QUEUE_BUFFER_BYTES as usize];
-        fill_and_record(&mut warmup, &shared);
-        assert!(warmup.iter().all(|&byte| byte == 0x5a));
-    }
-    producer.write(&[1, 2, 3, 4, 5, 6], &shared, 16 * PREFILL_BYTES);
+    producer.write(&[1, 2, 3, 4, 5, 6], &shared, 32);
     let mut first = [0; 8];
     fill_and_record(&mut first, &shared);
     assert_eq!(first, [1, 2, 3, 4, 0, 0, 0, 0]);
     assert!(shared.ring.is_empty());
-    producer.write(&[7, 8, 9, 10, 11, 12], &shared, 16 * PREFILL_BYTES);
+    producer.write(&[7, 8, 9, 10, 11, 12], &shared, 32);
     let mut second = [0; 8];
     fill_and_record(&mut second, &shared);
     assert_eq!(second, [5, 6, 7, 8, 9, 10, 11, 12]);
-    assert_eq!(
-        shared.frames_rendered.load(Relaxed),
-        (PREFILL_BYTES / 4 + 3) as u64
-    );
+    assert_eq!(shared.frames_rendered.load(Relaxed), 3);
 }
 
 #[test]

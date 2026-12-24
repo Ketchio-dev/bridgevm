@@ -305,22 +305,7 @@ fn a_key_down_sent_by_another_vcpu_after_a_stall_is_released_on_time() {
     assert!(longest < STALLED_RETRY + Duration::from_millis(1), "{longest:?}");
 }
 
-/// Whether the kernel has a time constraint set for the calling thread.
-fn on_realtime_thread() -> bool {
-    let mut policy = [0u32; libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT as usize];
-    let (mut count, mut default) = (libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT, 0);
-    // SAFETY: reads the calling thread's policy into locals of the size given.
-    let status = unsafe {
-        libc::thread_policy_get(
-            libc::pthread_mach_thread_np(libc::pthread_self()),
-            libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
-            policy.as_mut_ptr().cast(),
-            &mut count,
-            &mut default,
-        )
-    };
-    status == 0 && default == 0
-}
+use super::followup_timer::on_realtime_thread;
 
 /// The one test that waits for the real timer. It only says that wakes come,
 /// and not early; how late they are depends on the test host.
