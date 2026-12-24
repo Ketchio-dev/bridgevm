@@ -794,6 +794,7 @@ def linux_copy(guest, verb, source, target):
 
 def linux_put(guest, options, name):
     code, stage = linux_shell(guest, "umask 077; mktemp -d /var/tmp/bridgevm-put.XXXXXXXXXX")
+    stage = stage.strip()
     if code or not re.fullmatch(r"/var/tmp/bridgevm-put\.\w{10}", stage, re.ASCII):
         raise ControlError("Linux could not make a temporary folder in /var/tmp. Check its free space.")
     remove = f"rm -rf {stage}"
