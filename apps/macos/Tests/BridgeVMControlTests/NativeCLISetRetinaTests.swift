@@ -106,6 +106,38 @@ final class NativeCLISetRetinaTests: XCTestCase {
         XCTAssertNil(HvfHostSettingLiveSave.saveIfStopped(session))
     }
 
+    func testPending3DEnableKeepsTheSavedRetinaChoiceUntilRetry() throws {
+        HvfOpenFilesAtLaunch.resetForTests(); HvfOpenFilesAtLaunch.libraryDidStart()
+        defer { HvfOpenFilesAtLaunch.resetForTests() }
+        for enabled in [false, true] {
+            let f = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+            defer { f.clean() }
+            let vm = try installedVM(f), model = f.library(probe: probe)
+            let session = try XCTUnwrap(model.hvfRuntimeDetailSession(for: vm))
+            if enabled { XCTAssertNil(session.applyRetinaResolutionToggle(true).message) }
+            let saved = model.latestConfiguration(for: vm), before = try Data(contentsOf: f.registration(vm))
+            session.connectionState = .connected(host: "fixture")
+            HvfDisplayDriverFlag.record3D(true, session)
+            probe.running = true; session.markStopped(); probe.running = false
+            XCTAssertEqual(HvfDisplayDriverFlag.pending[vm.slug]?.use3D, true)
+            let handle = try NativeRuntimeLibraryHandle.open(rootURL: f.root, create: false)
+            for choice in [enabled, !enabled] {
+                let request = NativeRuntimeSettingsRequest(schema: .retina, requestID: UUID().uuidString,
+                    library: handle.identity, appInstanceID: UUID().uuidString, vmID: vm.slug,
+                    savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: saved), cpuCount: nil, memoryMiB: nil,
+                    networkEnabled: nil, durableDiskWritesEnabled: nil, startWithBridgeVM: nil, guestResolution: nil,
+                    commandKeyMode: nil, retinaEnabled: choice, hardwareCursorEnabled: nil)
+                let result = try model.setPreference(request, context: .init(deadline: NativeRuntimeTransport.now + 2),
+                                                     validateOwner: handle.validateCurrentIdentity)
+                XCTAssertEqual(result, choice == enabled ? .unchanged : .pendingSetting)
+            }
+            XCTAssertEqual(try Data(contentsOf: f.registration(vm)), before)
+            XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session))
+            XCTAssertTrue(session.config.virtioGpu3d)
+            XCTAssertEqual(model.latestConfiguration(for: vm).retinaResolution, saved.retinaResolution)
+        }
+    }
+
     func testOwnerPreservesOmissionAndSavesExplicitOffOnlyAfterOn() async throws {
         let f = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
         HvfOpenFilesAtLaunch.resetForTests(); HvfOpenFilesAtLaunch.libraryDidStart()
