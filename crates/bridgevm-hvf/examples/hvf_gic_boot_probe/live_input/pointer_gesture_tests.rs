@@ -115,6 +115,11 @@ fn double_click_outlasts_debounce_and_stays_a_double_click() {
             "{changes:?}"
         );
     }
+    // A 40 ms gap lost the second click on a real GNOME guest.
+    assert!(
+        changes[2].0 - changes[1].0 >= Duration::from_millis(100),
+        "{changes:?}"
+    );
     // GTK and GNOME default to 400 ms.
     assert!(
         changes[2].0 - changes[0].0 < Duration::from_millis(200),

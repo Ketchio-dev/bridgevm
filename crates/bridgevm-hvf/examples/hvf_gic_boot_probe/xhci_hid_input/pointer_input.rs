@@ -15,7 +15,9 @@ const POINTER_INPUT_MAX_ACTIONS: usize = 16;
 // Live Linux gestures hold a state by repeating its report, one per 4 ms pacing
 // interval; Linux ignores the repeats. Every hold must outlast libinput's 25 ms
 // button debounce, and a drag's ends must give the apps time to answer.
-const DOUBLE_CLICK_HOLD_REPORTS: usize = 10;
+const DOUBLE_CLICK_HOLD_REPORTS: usize = 15;
+// GNOME dropped the second click after a 40 ms gap whenever its compositor was late.
+const DOUBLE_CLICK_GAP_REPORTS: usize = 30;
 const DRAG_HOLD_REPORTS: usize = 25;
 const DRAG_STEPS: i32 = 8;
 const DRAG_STEP_REPORTS: usize = 5;
@@ -518,9 +520,9 @@ fn double_click(position: PointerPosition) -> Vec<PointerInputAction> {
     };
     let release = PointerInputAction::Release(position);
     let mut actions = Vec::new();
-    for edge in [press, release, press] {
-        actions.extend([edge; DOUBLE_CLICK_HOLD_REPORTS]);
-    }
+    actions.extend([press; DOUBLE_CLICK_HOLD_REPORTS]);
+    actions.extend([release; DOUBLE_CLICK_GAP_REPORTS]);
+    actions.extend([press; DOUBLE_CLICK_HOLD_REPORTS]);
     actions.push(release);
     actions
 }
