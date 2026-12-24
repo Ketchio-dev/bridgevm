@@ -12,7 +12,7 @@ for the whole run.log, read after the helper exited: a window can drop the count
 
 from __future__ import annotations
 
-from hvf_host_tail import HOST_TAIL, MAX_AUDIO_TAIL_BYTES, MAX_AUDIO_TAIL_LINES, continuity_placed
+from hvf_host_tail import HOST_TAIL, MAX_TAIL_BYTES, MAX_TAIL_LINES
 from hvf_stop_line import SYSTEM_OFF
 from t17_terminal_report_tail import BANNER, COUNT_NEW, FOOTER, SERIAL
 
@@ -21,10 +21,9 @@ LOG_LIMIT = 10**8
 
 def _tail_end(raw: bytes) -> int | None:
     end = len(raw)
-    for _ in range(MAX_AUDIO_TAIL_LINES + 1):
+    for _ in range(MAX_TAIL_LINES + 1):
         if raw.endswith(FOOTER, 0, end):
-            records = raw[end:].decode("ascii", "replace").split("\n")[:-1]
-            return end - len(FOOTER) if len(raw) - end <= MAX_AUDIO_TAIL_BYTES and continuity_placed(records) else None
+            return end - len(FOOTER) if len(raw) - end <= MAX_TAIL_BYTES else None
         if not raw.endswith(b"\n", 0, end):
             return None
         start = raw.rfind(b"\n", 0, end - 1) + 1
