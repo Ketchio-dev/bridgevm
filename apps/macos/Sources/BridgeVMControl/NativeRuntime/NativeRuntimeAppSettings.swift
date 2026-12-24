@@ -137,6 +137,8 @@ extension LibraryModel {
         if request.schema == .retina {
             guard session.config.offersRetinaResolution else { return .unsupportedTarget }
             guard session.config.retinaResolution == saved.retinaResolution else { return .configurationChanged }
+            // Retrying a failed 3D enable will hide Retina. Keep its saved choice until then.
+            if !unchanged, HvfDisplayDriverFlag.pending[saved.slug]?.use3D == true { return .pendingSetting }
         }
         let media = HvfMediaLeaseSession.finalMediaPaths(saved)
         guard [media.disk, media.vars].allSatisfy({ path in

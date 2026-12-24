@@ -77,6 +77,55 @@ final class HvfExperimental3DSettingTests: XCTestCase {
         }
     }
 
+    /// A 3D driver change that could not be confirmed at the stop is retried later; the user's own choice
+    /// in Settings since then wins, and the 2D driver flag waiting beside it is still saved.
+    func testTheSettingsChoiceReplacesAPending3DDriverChange() throws {
+        let unsynced: HvfEngineSession.RegistrationPublish = { _ = VMRegistrationWriter.commit($0, to: $1)
+            return .publishedButUnsynced(CocoaError(.fileWriteUnknown)) }
+        let refused: HvfEngineSession.RegistrationPublish = { _, _ in .notPublished(CocoaError(.fileWriteOutOfSpace)) }
+        for use3D in [true, false] {
+            for driver in [false, true] {
+                for stopSave in [unsynced, refused] {
+                    for choiceSave in [publish, unsynced] {
+                        let fixture = try HvfRuntimeSessionStoreFixture(), probe = HvfClipboardSyncProbe()
+                        defer { fixture.clean() }
+                        var saved = fixture.config(); saved.experimental3DAllowed = !use3D; fixture.save(saved)
+                        let library = fixture.library(probe: probe)
+                        let session = try XCTUnwrap(library.hvfRuntimeDetailSession(for: saved))
+                        session.connectionState = .connected(host: "guest")
+                        if driver { HvfDisplayDriverFlag.record(session) }
+                        HvfDisplayDriverFlag.record3D(use3D, session)
+                        let waiting = HvfDisplayDriverFlag.Pending(displayDriver: driver, use3D: use3D)
+                        XCTAssertNotNil(session.applyExperimental3DToggle(!use3D, publish: publish).message, "running")
+                        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], waiting)
+                        session.connectionState = .stopped
+                        XCTAssertNotNil(HvfDisplayDriverFlag.saveIfStopped(session, publish: stopSave))
+                        if !session.config.virtioGpu3d == use3D {
+                            // Nothing reached vm.json, so the switch still shows the old value: turn it over, then back.
+                            XCTAssertNotNil(session.applyExperimental3DToggle(use3D, publish: refused).message)
+                            XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], waiting, "a failed save drops nothing")
+                            XCTAssertNotNil(session.displayDriverFlagMessage)
+                            XCTAssertNil(session.applyExperimental3DToggle(use3D, publish: publish).message)
+                        }
+                        XCTAssertNotNil(session.applyExperimental3DToggle(!use3D, publish: refused).message)
+                        XCTAssertEqual(session.config.virtioGpu3d, use3D)
+                        XCTAssertEqual(session.applyExperimental3DToggle(!use3D, publish: choiceSave).isOn, !use3D)
+                        XCTAssertEqual(HvfDisplayDriverFlag.pending[saved.slug], driver ? .init(displayDriver: true) : nil)
+                        XCTAssertEqual(session.displayDriverFlagMessage != nil, driver)
+
+                        XCTAssertNil(HvfDisplayDriverFlag.saveIfStopped(session, publish: publish))
+                        let latest = library.latestConfiguration(for: saved)
+                        XCTAssertEqual(latest.experimental3DAllowed, !use3D, "the retry must not undo the Settings choice")
+                        XCTAssertEqual(session.config.virtioGpu3d, !use3D)
+                        XCTAssertEqual(latest.virtioDisplayDriverInstalled == true, driver)
+                        XCTAssertNil(HvfDisplayDriverFlag.pending[saved.slug])
+                        XCTAssertNil(session.displayDriverFlagMessage)
+                    }
+                }
+            }
+        }
+    }
+
     /// Without the bundle's render server, DXMT, MoltenVK or ICD file the VM starts with its standard
     /// display (the 2D device when its driver is installed), never a 3D device that cannot draw.
     func testA3DStartFallsBackToTheStandardDisplayWithoutTheStack() throws {

@@ -93,7 +93,12 @@ extension HvfEngineSession {
             config.virtioGpu3d = enabled
             return (enabled, nil)
         }
+        let previous = config.libraryContext?.config.experimental3DAllowed
         let message = saveLibraryPreference("3D graphics", publish: publish) { $0.experimental3DAllowed = enabled }
+        // A write that couldn't be confirmed is in vm.json too; a refused one changed nothing.
+        if message == nil || config.libraryContext?.config.experimental3DAllowed != previous {
+            HvfDisplayDriverFlag.drop3D(self)
+        }
         return (config.virtioGpu3d, message)
     }
 
