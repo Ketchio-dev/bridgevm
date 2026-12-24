@@ -351,7 +351,7 @@ class SessionTests(Run):
                                 (dict(paused=True, suspending=True), "suspended"), (dict(paused=True), "Resume"),
                                 (dict(connectionState="stopping"), "Check its status"),
                                 (dict(lastOwnedExit=dict(process=process)), "Check its status"),
-                                (dict(ownership="attached-observation"), "Start it with: vmctl.py start work"),
+                                (dict(ownership="attached-observation"), "Start it, or shut it down"),
                                 (dict(configurationMatch="different"), "settings changed")]:
             self.statuses = 0
             self.on_status = lambda count: setattr(self, "session", original if count == 1 else dict(original, **change))
@@ -477,7 +477,7 @@ class AppTests(Run):
 
     def test_launch_requires_an_exact_listed_id_and_an_explicit_receipt(self):
         for supplied, reply, status, requested in [
-                ("Notepad", None, 1, False), (self.ID.lower(), None, 1, False), (self.ID, (0, "BVSTARTAPP ok\r\n"), 0, True),
+                ("Paint", None, 1, False), (self.ID.lower(), None, 1, False), ("notepad", (0, "BVSTARTAPP ok"), 0, True), (self.ID, (0, "BVSTARTAPP ok\r\n"), 0, True),
                 (self.ID, (255, "private"), 255, False), (self.ID, (1, "BVSTARTAPP refused"), 1, False),
                 (self.ID, (9, "BVSTARTAPP ok"), 9, None), (self.ID, (0, "private"), 1, None), (self.ID, (), 1, None)]:
             self.ctl.write_text("")

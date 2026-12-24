@@ -199,11 +199,10 @@ impl QemuGuestAgent {
             return;
         };
         let result = match &mut job.work {
-            Work::Copy(copy) => copy.reply(reply).map(|done| {
-                if done {
+            Work::Copy(copy) => copy.reply(reply).inspect(|done| {
+                if *done {
                     println!("BVQGA done {} bytes={}", job.id, copy.bytes);
                 }
-                done
             }),
             Work::Exec { pid: Some(_), .. } => reply
                 .map(|status| exec_ended(&job.id, &status))

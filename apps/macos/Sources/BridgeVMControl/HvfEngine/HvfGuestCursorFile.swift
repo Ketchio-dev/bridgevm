@@ -29,8 +29,6 @@ enum HvfGuestCursorFile {
     static let flagVisible: UInt32 = 1
     static let flagShapeThisBoot: UInt32 = 2
 
-    static func path(evidenceDir: String) -> String { evidenceDir + "/" + name }
-
     /// The header's state, or nil for a file this reader must not trust: never sized by its contents
     /// beyond 64x64 and the mapping's length.
     static func state(_ pointer: UnsafeRawPointer, length: Int) -> HvfGuestCursorState? {

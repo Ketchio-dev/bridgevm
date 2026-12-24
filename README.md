@@ -220,8 +220,9 @@ which is experimental.
 
 For an AI client, [connect the local MCP server](docs/agent-control.md). It is
 read-only until you allow more; input can run commands, so use a disposable VM
-and keep confirmations on. It also works with experimental Linux VMs, by
-screenshot, keyboard and mouse.
+and keep confirmations on. A client can open
+a Windows app, press its buttons by name and read the result without a screenshot.
+Experimental Linux VMs work by screenshot, keyboard and mouse.
 
 ## Develop the VMM
 

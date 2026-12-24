@@ -10,7 +10,7 @@ impl VirtioPciGpu {
         self.gpu.sync_scanout_lag();
         let gpu = &self.gpu;
         let mut out = crate::checkpoint::StateWriter::new();
-        out.write_u32(2);
+        out.write_u32(3);
         write_geometry(&mut out, gpu);
         out.write_u32(gpu.pci.device_features_sel);
         out.write_u32(gpu.pci.driver_features_sel);
@@ -60,6 +60,7 @@ impl VirtioPciGpu {
         }
         out.write_blob(&gpu.scanout);
         out.write_blob(&self.msix.snapshot_state());
+        gpu.cursor.save(&mut out);
         out.into_inner()
     }
 
@@ -67,7 +68,7 @@ impl VirtioPciGpu {
         let mut input = crate::checkpoint::StateReader::new(data);
         let version = input.read_u32();
         assert!(
-            version == 1 || version == 2,
+            (1..=3).contains(&version),
             "unsupported virtio-gpu snapshot version"
         );
 
@@ -170,6 +171,9 @@ impl VirtioPciGpu {
         self.gpu.publish_scanout_fb_unconditionally();
 
         self.msix.restore_state(&input.read_blob());
+        if version >= 3 {
+            self.gpu.cursor.restore(&mut input);
+        }
         input.finish();
     }
 }
