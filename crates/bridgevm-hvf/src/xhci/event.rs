@@ -2,8 +2,8 @@ use crate::fwcfg::GuestMemoryMut;
 
 use super::{
     trace::xhci_trace,
-    trb::{trb_type, COMPLETION_CODE_SUCCESS, TRB_CYCLE, TRB_SIZE, TRB_TYPE_TRANSFER_EVENT},
-    XhciController, USB_CMD_RS, USB_STS_HCH,
+    trb::{COMPLETION_CODE_SUCCESS, TRB_CYCLE, TRB_SIZE},
+    XhciController, USB_CMD_CRS, USB_CMD_RS, USB_STS_HCH, USB_STS_SRE,
 };
 
 pub(super) const USB_STS_EINT: u32 = 1 << 3;
@@ -79,11 +79,20 @@ impl XhciController {
         } else {
             0
         };
-        if self.usb_command & USB_CMD_RS == 0 {
-            USB_STS_HCH | event_interrupt
+        let halted = if self.usb_command & USB_CMD_RS == 0 {
+            USB_STS_HCH
         } else {
-            event_interrupt
-        }
+            0
+        };
+        // The event ring position is not saved for a guest that sleeps, so its
+        // restore reports an error, as QEMU's does: the driver then resets the
+        // controller instead of waiting for events that land elsewhere.
+        let restore_error = if self.usb_command & USB_CMD_CRS != 0 {
+            USB_STS_SRE
+        } else {
+            0
+        };
+        halted | restore_error | event_interrupt
     }
 
     pub(super) fn set_interrupter_pending(&mut self, index: usize) {
@@ -165,9 +174,7 @@ impl XhciController {
     pub(super) fn write_erdp_low(&mut self, index: usize, value: u32) {
         let next_erdp =
             (self.interrupters[index].erdp & !0xffff_ffff) | u64::from(value & !ERDP_EHB);
-        self.record_erdp_update(next_erdp);
         if value & ERDP_EHB != 0 {
-            self.event_lifecycle_stats.erdp_ehb_consumed += 1;
             self.interrupters[index].event_handler_busy = false;
             self.clear_interrupter_pending(index);
             xhci_trace!("ERDP EHB consumed erdp{index}={next_erdp:#x}");
@@ -177,7 +184,6 @@ impl XhciController {
 
     pub(super) fn write_erdp_high(&mut self, index: usize, value: u32) {
         let next_erdp = (self.interrupters[index].erdp & 0xffff_ffff) | (u64::from(value) << 32);
-        self.record_erdp_update(next_erdp);
         self.interrupters[index].erdp = next_erdp;
     }
 
@@ -212,12 +218,10 @@ impl XhciController {
         } else {
             PRIMARY_INTERRUPTER
         };
-        self.event_lifecycle_stats.event_post_attempts += 1;
         let interrupter = self.interrupters[index];
         let mut erst = [0u8; 16];
         if interrupter.erstsz == 0 || !mem.read_into(interrupter.erstba, &mut erst) {
             xhci_trace!("event not posted, no segment table: {interrupter:x?}");
-            self.event_lifecycle_stats.event_post_failures += 1;
             return false;
         }
         let erst = u128::from_le_bytes(erst);
@@ -230,7 +234,6 @@ impl XhciController {
             xhci_trace!(
                 "event not posted, segment {segment_base:#x}+{segment_trbs}: {interrupter:x?}"
             );
-            self.event_lifecycle_stats.event_post_failures += 1;
             return false;
         };
         let control = control_without_cycle
@@ -253,7 +256,6 @@ impl XhciController {
         };
         if !stored {
             xhci_trace!("event not posted, write to {event_gpa:#x} failed");
-            self.event_lifecycle_stats.event_post_failures += 1;
             return false;
         }
         let interrupter = &mut self.interrupters[index];
@@ -267,27 +269,6 @@ impl XhciController {
         xhci_trace!(
             "event interrupter={index} gpa={event_gpa:#x} parameter={parameter:#x} status={status:#010x} control={control:#010x}"
         );
-        let stats = &mut self.event_lifecycle_stats;
-        stats.event_post_successes += 1;
-        match trb_type(control) {
-            TRB_TYPE_TRANSFER_EVENT => stats.transfer_event_posts += 1,
-            TRB_TYPE_COMMAND_COMPLETION_EVENT => stats.command_completion_event_posts += 1,
-            _ => stats.port_status_change_event_posts += 1,
-        }
-        stats.last_event_interrupter = index;
-        stats.last_event_gpa = event_gpa;
-        stats.last_event_parameter = parameter;
-        stats.last_event_status = status;
-        stats.last_event_control = control;
         true
-    }
-
-    pub fn event_lifecycle_stats(&self) -> super::XhciEventLifecycleStats {
-        self.event_lifecycle_stats
-    }
-
-    fn record_erdp_update(&mut self, erdp: u64) {
-        self.event_lifecycle_stats.erdp_updates += 1;
-        self.event_lifecycle_stats.last_erdp = erdp;
     }
 }

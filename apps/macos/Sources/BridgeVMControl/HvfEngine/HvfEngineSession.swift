@@ -124,6 +124,8 @@ final class HvfEngineSession: ObservableObject {
     var lastHeartbeatDate: Date?
     var openSettingsSheets = Set<ObjectIdentifier>()
     var serviceStarted = false
+    /// qemu-guest-agent answers in a Linux VM. Windows' agent has `serviceStarted`; its commands mean nothing here.
+    var linuxAgentReady = false
     /// Control lines for settings changed while Windows runs (port forwards), by verb. Each Windows
     /// restart starts a new VM process with the settings of the start (hvf-runner), so they go again
     /// at each service start until the VM stops.

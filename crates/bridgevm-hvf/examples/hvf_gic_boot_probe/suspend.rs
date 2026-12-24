@@ -15,13 +15,19 @@
 use crate::probe_config::ProbeConfig;
 use crate::*;
 use bridgevm_hvf::checkpoint::{self, DiskStamp, SavedVm, SavedVmFile, VcpuRegisterBundle};
-use bridgevm_hvf::snapshot_pair::managed::runtime::{RuntimeLease, RuntimeMediaSlot};
+use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 const CPU_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether the saved VM has no console device.
+pub(crate) fn saved_without_console(path: &Path) -> bool {
+    SavedVmFile::open(path)
+        .is_ok_and(|file| file.state.shape.contains("virtio_console_present: false"))
+}
 
 /// Gives back the space of a save that was killed; this process owns the VM.
 pub(crate) fn remove_unfinished(config: &ProbeConfig) {
@@ -107,7 +113,7 @@ pub(crate) unsafe fn save(
     owner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .persist(RuntimeMediaSlot::Vars, platform.flash_vars_image())?;
+        .persist_vars(platform.flash_vars_image())?;
     // Last: the TPM process keeps running, so nothing may fail after this
     // but the file write, and a guest that runs on keeps using it.
     platform.save_tpm_volatile()?;

@@ -16,8 +16,11 @@ Python 3.9+, a current installed app and its guest agent. No Python packages,
 Accessibility permission, screen recording permission, SSH server in Windows
 or system clipboard access are needed.
 
-An experimental Linux VM has no Guest Tools. Only `screenshot`, `frame-size`, `key`,
-`text`, `pointer` and `resize` work there, on the VM's own screen, keyboard and mouse.
+An experimental Linux VM has no Guest Tools. `screenshot`, `frame-size`, `key`,
+`text`, `pointer` and `resize` work there on the VM's own screen, keyboard and mouse.
+`wait-guest`, `exec`, `put-file` and `get-file` need the distribution's `qemu-guest-agent` package; `exec` then
+runs a `/bin/sh` script as root. On Fedora, SELinux limits what the agent's scripts may
+read and write, so a script can fail where the same line works in a terminal.
 Text is limited to printable ASCII, Tab and new lines, and needs the US layout in Linux.
 The result says the input was sent, not what Linux did with it.
 
@@ -357,6 +360,11 @@ copies one file, not a folder, to a new Mac path and keeps the macOS quarantine
 mark. File contents don't go into the run log. Use a longer `--timeout` for
 large files. If `put-file` times out, the file may still arrive: check the
 desktop before copying again.
+
+In a Linux VM both need `qemu-guest-agent`. `put-file` saves to the desktop, or else the
+home folder, of the user signed in at the screen, as that user. If nobody is, or Linux
+doesn't allow it, the file goes to `/var/tmp/bridgevm`, where every Linux user can read
+it. `file.folder` and `file.name` give the full path. `get-file` reads as root.
 
 ## Guest commands and input
 

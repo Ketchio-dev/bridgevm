@@ -7,8 +7,8 @@
 **Windows 11 Arm on Apple silicon, in a native Mac app.**
 
 BridgeVM runs Windows alongside macOS using its own
-[Hypervisor.framework VMM](crates/bridgevm-hvf/), without QEMU. It is the
-app's only engine.
+[Hypervisor.framework VMM](crates/bridgevm-hvf/), without QEMU. The current
+source also runs ARM64 Linux, as an experiment.
 
 **Current access: [General Preview v0.1.2](https://github.com/Ketchio-dev/bridgevm/releases/tag/v0.1.2) · Engineering Preview · 3D-off.**
 The terminal installer and DMG both install v0.1.2, which uses an English
@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 **[Install guide](docs/install.md)** ·
 **[Build from source](docs/install.md#build-the-current-source)** ·
 **[Set up Windows](docs/install.md#what-you-need-after-installing)** ·
-**[Current status](STATUS.md)** · **[CLI and MCP](#automate-a-windows-test-vm)** · **[Contribute](CONTRIBUTING.md)**
+**[Current status](STATUS.md)** · **[CLI and MCP](#automate-a-test-vm)** · **[Contribute](CONTRIBUTING.md)**
 
 <p align="center">
   <a href="docs/media/windows-hvf-import-20261126.webp">
@@ -34,15 +34,33 @@ curl -fsSL https://raw.githubusercontent.com/Ketchio-dev/bridgevm/main/install.s
 
 ## What you can try
 
-| Area | Current scope |
+The download, v0.1.2, runs Windows 11 Arm:
+
+| Area | In v0.1.2 |
 | --- | --- |
-| Windows desktop | Windows 11 Arm on BridgeVM's native HVF engine; create a VM from an ISO or import an installed disk. |
-| VM library | Once the library holds two or more VMs, choose **Compare VMs** in the toolbar (or in the command palette, ⌘K) to sort saved VMs by name, engine, CPU count or memory. Select a row and choose **Show VM** to open its dashboard. |
-| Display and input | A native Mac window, keyboard and mouse, local text composition, and configurable Command-key mapping. Window-following resolution needs the guest display driver and a VM restart (shut down, then start). Experimental, off by default: a [second display](docs/install.md#second-display) in a window of its own. |
-| Mac integration | Clipboard text in both directions, a shared folder, networking and audio output. Also available, not yet release-verified: clipboard images up to 128 MiB and files copied in Finder, [dragging files out of Windows](docs/install.md#shared-folder-and-dropped-files) to Finder, [dropping files on the VM window](docs/install.md#shared-folder-and-dropped-files) to send them to the folder or app under the drop (otherwise, check the Windows desktop), **Print to Mac** (on by default), [**Open Windows links on Mac**](docs/install.md#open-windows-links-on-mac), [**Open Windows files on Mac**](docs/install.md#open-windows-files-on-mac), port forwards on the Mac's 127.0.0.1, and an opt-in microphone. Known defects: motion in the display window is not yet smooth (with the stock display driver Windows redraws at most 64 times a second, and a browser animation reached the window at about 37 frames per second on one Mac); Windows audio stuttered audibly, and no listening check has confirmed the stutter is gone. |
-| Capture Mouse (experimental) | For games that turn with the mouse: in the VM window choose **View › Capture Mouse** (⌃⌘M). The Mac pointer is hidden and Windows gets the mouse’s movement; ⌃⌘M or another window in front gives it back. Needs current Guest Tools; not available for Linux. Keys are held as on a real keyboard, by their place, so W, A, S and D work with any Mac input source. Not yet tried in Windows. |
-| App Windows (experimental) | While Windows runs with Guest Tools connected, choose **Virtual Machine › Enter App Windows** (⌃⌘C) in the VM window to show each open Windows app window as its own Mac window, without the Windows desktop. Move and resize the windows by Windows' own title bars and borders, or with **Window › Center**, **Fill** or **Move & Resize**; ⌘M minimizes a window and **File › Close** closes it in Windows too; all of them share one Mac display, or two with the VM's **Second display** setting (without it, take a window to another display and BridgeVM offers to move them all there); switch between them with ⌘\` or the **Window** menu; Start, Search, Quick Settings, the clipboard history and the emoji panel open above them, and the VM window's notices (low disk space, Guest Tools not responding) show in a small panel at the bottom of the screen. Click the BridgeVM icon in the Dock to open the Windows Start menu; its Dock menu lists your Windows apps. The Windows taskbar is hidden and set to auto-hide while App Windows is on, and both are set back when you leave it; choose **Virtual Machine › Show Windows Taskbar** to show it at the bottom of the screen with its tray icons and their menus. Not yet release-verified: tried on one Mac with a non-Retina display, at 100% and 125% Windows scaling. |
-| VM lifecycle | Start, shut down and restart. **Shut Down** waits for Windows to close its apps. **Force Stop…** asks for confirmation because unsaved work may be lost. Persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md) are available. Also available, not yet release-verified: [snapshots of a running Windows](docs/install.md#snapshots), **Pause** and **Resume**, **Duplicate…**, **Expand Disk…**, [discarding changes at shutdown](docs/install.md#discard-changes-at-shutdown), extra [data disks](docs/install.md#data-disks), [disc images](docs/install.md#disc-images) and **Move to Another Folder…**. A paused VM stays in memory; **Suspend** saves it to disk instead, and the next start [continues it](docs/install.md#suspend) (not with 3D graphics). |
+| Windows desktop | Create a VM from an ISO or import an installed disk, on BridgeVM's own HVF engine. With two or more VMs, **Compare VMs** lists their CPUs and memory. |
+| Display and input | A native Mac window, keyboard and mouse, local text composition, and configurable Command-key mapping. The display follows the window size once the guest display driver is installed and the VM has been shut down and started. |
+| Mac integration | Clipboard text in both directions, a shared folder, networking and audio output. Not yet release-verified: clipboard images and files, dropping files on the VM window, **Print to Mac**, **Open Windows links on Mac**, port forwards and an opt-in microphone. |
+| VM lifecycle | Start, shut down, restart and **Force Stop**, persistent storage, TPM/Secure Boot workflows and [powered-off snapshots](docs/windows-arm/snapshot-scope-v1.md). Not yet release-verified: **Pause**, **Duplicate…**, **Expand Disk…** and **Move to Another Folder…**. |
+
+Known defects: motion in the display window is not yet smooth (with the stock
+display driver Windows redraws at most 64 times a second, and a browser animation
+reached the window at about 37 frames per second on one Mac). Windows audio
+stuttered audibly, and no listening check has confirmed the stutter is gone.
+
+The rest of this page and the guides describe the current source, which you can
+[build yourself](docs/install.md#build-the-current-source). It adds the following,
+none of it release-verified:
+
+| New in the current source | What it does |
+| --- | --- |
+| [Linux VMs](docs/install.md#install-or-import-linux-experimental) (experimental) | Install ARM64 Linux from its ISO or import a disk. Display, sound, networking, suspend and snapshots work without anything from BridgeVM in Linux; clipboard, shared folders and file drops don't work yet. |
+| [App Windows](docs/install.md#app-windows) (experimental) | Each Windows app window as its own Mac window, without the Windows desktop. |
+| [Second display](docs/install.md#second-display) (experimental) | A second Windows monitor in a window of its own. Off by default. Not with 3D graphics. |
+| [Capture Mouse](docs/install.md#capture-mouse) (experimental) | For Windows games that turn with the mouse. Not yet tried in a game. |
+| [Suspend](docs/install.md#suspend) and [live snapshots](docs/install.md#snapshots) | Save a running VM with its open apps to disk and continue later. Not with 3D graphics. |
+| Disks and files | [Data disks](docs/install.md#data-disks), [disc images](docs/install.md#disc-images), [discarding changes at shutdown](docs/install.md#discard-changes-at-shutdown), [Parallels disk import](docs/install.md#parallels-disks), [dragging files out of Windows](docs/install.md#shared-folder-and-dropped-files) and [**Open Windows files on Mac**](docs/install.md#open-windows-files-on-mac). |
+| [Control by an AI client](docs/agent-control.md) | A local MCP server lets Claude Code, Codex or another client start a VM, look at its screen and use its apps. Windows apps can be used by the names of their controls; Linux by screenshot, keyboard and mouse only. |
 
 These are preview capabilities. ISO installation and installed-disk import on
 a clean Mac remain the open release criterion. The
@@ -61,9 +79,9 @@ and pinned native dependencies; follow the complete
 [build and packaging guide](docs/install.md#build-the-current-source), because `cargo build` and `swift build` alone do not prepare a
 Windows-installation app.
 
-On first launch, or with **New VM** later, choose one of three setup paths. You
-can also drop an installer ISO or a disk from Finder onto the matching card on
-the first screen to open its form.
+On first launch, or with **New VM** later, choose one of three setup paths, or
+drop an installer ISO or a disk from Finder on its card or file field. In
+v0.1.2 there are two, **Install Windows** and **Import an existing disk**.
 
 | Starting point | What you provide |
 | --- | --- |
@@ -141,9 +159,10 @@ ordering, audio/display continuity, and lifecycle recovery. Experimental
 are being developed with a separate Windows driver. They are not a supported
 General Preview feature; a virtual Hz setting does not establish rendered FPS
 or a physical display's refresh rate. GPU/3D acceleration remains a
-[Graphics Lab research path](docs/distribution-channels.md).
-In development builds, 3D status shows what BridgeVM offers Windows, not
-whether a Windows app rendered a frame on the GPU.
+[Graphics Lab research path](docs/distribution-channels.md): only development
+builds that bundle the 3D stack offer it, for Windows and for Vulkan apps in Linux.
+Their 3D status shows what BridgeVM offers Windows, not whether a Windows app
+rendered a frame on the GPU.
 That experimental path still has
 [known title, tab and menu glyph defects](docs/windows-arm/evidence/windows-glyph-text-integer-attributes-20260814.md).
 
@@ -179,7 +198,7 @@ State reviewed 2026-12-07 at commit `70d424f3b0c0a6a72ff4fa5b8c0e508db3bb6fe2`. 
 
 </details>
 
-## Automate a Windows test VM
+## Automate a test VM
 
 Use a [current source build](docs/install.md#build-the-current-source) and its
 matching checkout for these developer tools. Open the built app, then run
@@ -199,20 +218,16 @@ runs PowerShell and captures the guest’s published 2D screen. With updated
 Guest Tools it can also [read a window’s controls and press one by name](docs/vmctl.md#windows-apps),
 which is experimental.
 
-For an AI client, [connect the local MCP server](docs/agent-control.md) over
-stdio. Point it to the same CLI with `--bridgevm`, set `--vm dev-vm` and start
-without extra permissions. Ask **“Is Windows
-running, and are Guest Tools ready?”** Then enable only the actions you need.
-For example, a client can open Calculator, inspect its window and click buttons
-using a cropped screenshot without a PowerShell tool. Input can still run
-commands, so use a disposable VM and keep confirmations on.
+For an AI client, [connect the local MCP server](docs/agent-control.md). It is
+read-only until you allow more; input can run commands, so use a disposable VM
+and keep confirmations on. It also works with experimental Linux VMs, by
+screenshot, keyboard and mouse.
 
 ## Develop the VMM
 
-The app can also [install or import ARM64 Linux](docs/install.md#install-or-import-linux-experimental)
-as an experimental VM. For a disposable Linux desktop, see the
-[Linux launcher and Mac viewer](scripts/linux/README.md). This developer path
-uses a clone of an installed raw disk, discards changes, and runs outside the app.
+For a disposable Linux desktop outside the app, see the
+[Linux launcher and Mac viewer](scripts/linux/README.md). It
+uses a clone of an installed raw disk and discards changes.
 
 Start with [CONTRIBUTING.md](CONTRIBUTING.md) for toolchains and focused checks,
 [AGENTS.md](AGENTS.md) for working rules, and the
@@ -250,12 +265,12 @@ macOS guests to the app.
 
 ## Engine
 
-The app has one engine, Windows HVF: Hypervisor.framework plus BridgeVM's own
-device model. The earlier Apple VZ (Linux) and QEMU compatibility engines were
+The app has one engine: Hypervisor.framework plus BridgeVM's own device model,
+for Windows and experimental Linux VMs. The earlier Apple VZ (Linux) and QEMU compatibility engines were
 removed; a VM saved with one of them stays in the library, marked as no longer
 supported, with its files untouched, and can be deleted from there.
 
-Windows HVF uses a QEMU `virt`-compatible guest contract with
+It uses a QEMU `virt`-compatible guest contract with
 [documented deviations](docs/machine-contract/qemu-virt-deviations.json).
 Supported disk formats and conversion steps are in the install guide's
 [disk import section](docs/install.md#import-an-installed-windows-disk).

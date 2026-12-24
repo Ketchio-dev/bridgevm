@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 #[derive(Debug)]
 pub struct VirtioConsole {
+    pub(crate) port_name: &'static [u8],
     pub(crate) pci: VirtioPciState<QueueCounters, QUEUE_COUNT>,
     pub(crate) emerg_wr: u32,
     pub(crate) ports: [PortState; PORT_COUNT],
@@ -113,6 +114,7 @@ impl Default for VirtioConsoleStats {
 impl VirtioConsole {
     pub fn new() -> Self {
         Self {
+            port_name: AGENT_PORT_NAME,
             pci: VirtioPciState::new(),
             emerg_wr: 0,
             ports: [PortState::new(), PortState::new()],

@@ -23,6 +23,9 @@ const CONTEXT_POINTER_MASK: u64 = !0x3f;
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct HidEndpoint {
     pub(super) state: u32,
+    /// The next TRB of its ring and the cycle bit that makes it ours; 0 for no ring.
+    pub(super) dequeue: u64,
+    pub(super) dcs: bool,
     // Only a Normal TRB actually reached by the transfer engine is pending.
     // Retain its identity across NAKs; do not infer execution from guest memory.
     pub(super) pending: Option<(u64, u32)>,
@@ -35,6 +38,11 @@ impl XhciController {
             DCI5 => Some(1),
             _ => None,
         }
+    }
+
+    /// The keyboard endpoint, or for `DCI5` the pointer's.
+    pub(super) fn hid(&mut self, ep: u32) -> &mut HidEndpoint {
+        &mut self.hid_endpoints[usize::from(ep == DCI5)]
     }
 
     /// DCI3 (keyboard) and DCI5 (pointer).
@@ -71,8 +79,10 @@ impl XhciController {
     pub(super) fn write_output_dequeue(&self, mem: &mut dyn GuestMemoryMut, ep: u32) {
         let (dequeue, dcs) = match ep {
             EP0 => (self.slot1_ep0_dequeue, self.slot1_ep0_dcs),
-            DCI3 => (self.slot1_dci3_dequeue, self.slot1_dci3_dcs),
-            _ => (self.slot1_dci5_dequeue, self.slot1_dci5_dcs),
+            _ => {
+                let endpoint = self.hid_endpoints[usize::from(ep == DCI5)];
+                (endpoint.dequeue, endpoint.dcs)
+            }
         };
         if let Some(gpa) = self.output_context(mem, ep) {
             let raw = dequeue | u64::from(dcs);
@@ -89,15 +99,9 @@ impl XhciController {
 
     /// Starts HID endpoint `ep`'s ring at a raw dequeue pointer (bit 0 is the cycle state).
     pub(super) fn set_hid_ring(&mut self, ep: u32, raw_dequeue: u64) {
-        let dequeue = raw_dequeue & !0xf;
-        let dcs = raw_dequeue & 1 != 0;
-        if ep == DCI3 {
-            self.slot1_dci3_dequeue = dequeue;
-            self.slot1_dci3_dcs = dcs;
-        } else {
-            self.slot1_dci5_dequeue = dequeue;
-            self.slot1_dci5_dcs = dcs;
-        }
+        let endpoint = self.hid(ep);
+        endpoint.dequeue = raw_dequeue & !0xf;
+        endpoint.dcs = raw_dequeue & 1 != 0;
     }
 
     /// Starts HID endpoint `ep` from the guest's input context when that adds it.
@@ -121,9 +125,9 @@ impl XhciController {
         };
         let raw_dequeue = u64::from_le_bytes(context[8..16].try_into().unwrap());
         xhci_trace!("EP{ep} added raw_dequeue={raw_dequeue:#x}");
-        self.hid_endpoints[usize::from(ep == DCI5)] = HidEndpoint {
+        *self.hid(ep) = HidEndpoint {
             state: EP_STATE_RUNNING,
-            pending: None,
+            ..Default::default()
         };
         self.set_hid_ring(ep, raw_dequeue);
         context[0] = (context[0] & !7) | EP_STATE_RUNNING as u8;
@@ -133,18 +137,8 @@ impl XhciController {
         true
     }
 
-    pub(super) fn invalidate_slot1_dci3_endpoint_state(&mut self) {
-        self.hid_endpoints[0] = HidEndpoint::default();
-        self.set_hid_ring(DCI3, 0);
-    }
-
-    pub(super) fn invalidate_slot1_dci5_endpoint_state(&mut self) {
-        self.hid_endpoints[1] = HidEndpoint::default();
-        self.set_hid_ring(DCI5, 0);
-    }
-
     pub(super) fn restart_hid(&mut self, mem: &mut dyn GuestMemoryMut, ep: u32) {
-        let endpoint = &mut self.hid_endpoints[usize::from(ep == DCI5)];
+        let endpoint = self.hid(ep);
         if endpoint.state == EP_STATE_STOPPED {
             endpoint.state = EP_STATE_RUNNING;
             self.write_output_ep_state(mem, ep, EP_STATE_RUNNING);
@@ -152,8 +146,7 @@ impl XhciController {
     }
 
     pub(super) fn stop_hid(&mut self, mem: &mut dyn GuestMemoryMut, ep: u32) -> bool {
-        let i = usize::from(ep == DCI5);
-        if let Some((gpa, status)) = self.hid_endpoints[i].pending {
+        if let Some((gpa, status)) = self.hid(ep).pending {
             // No bytes were transferred by a NAKed IN. Stopped (26) reports
             // the interrupted TRB and full residual, even for an Event Data TD.
             if !self.post_event_to_interrupter(
@@ -165,9 +158,9 @@ impl XhciController {
             ) {
                 return false;
             }
-            self.hid_endpoints[i].pending = None;
+            self.hid(ep).pending = None;
         }
-        self.hid_endpoints[i].state = EP_STATE_STOPPED;
+        self.hid(ep).state = EP_STATE_STOPPED;
         self.write_output_dequeue(mem, ep);
         self.write_output_ep_state(mem, ep, EP_STATE_STOPPED);
         true

@@ -4,8 +4,8 @@
 Guest bytes reach run.log as agent command output before the final report and
 as the counted serial tail inside it (final_report.rs), so a line equal to the
 stop text says nothing about who wrote it. Each case puts the record where a
-guest can and runs every acceptance consumer; the framing contract ties the
-banner, count, tail and footer to what final_report.rs prints.
+guest can and runs every acceptance consumer. The probe's final_report_tests.rs
+gives the report it really prints to the packaged reader.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PROBE = ROOT / "crates/bridgevm-hvf/examples/hvf_gic_boot_probe"
 SWIFT = ROOT / "apps/macos/Sources/BridgeVMProductE2E"
 LIVE_GATES = ROOT / "scripts/live-gates"
 sys.path.insert(0, str(LIVE_GATES))
@@ -87,24 +86,6 @@ def last_record(raw: bytes) -> int:
 
 
 class TerminalStopContract(unittest.TestCase):
-    def test_framing_is_what_final_report_prints(self):
-        source = (PROBE / "final_report.rs").read_text(encoding="utf-8")
-        lines = [line.strip() for line in source.splitlines()]
-        banner = lines.index(f'println!("{BANNER}");')
-        self.assertEqual(lines[banner + 1], 'println!("stop: {stop_reason}");')
-        count = lines.index('println!("serial raw bytes: {} output bytes: {}", serial.len(), rendered.len());')
-        # M counts the serial as printed, each line after `| ` (guest_text.rs guest_lines).
-        self.assertEqual(lines[count - 1],
-                         "let rendered = crate::guest_text::guest_lines(&String::from_utf8_lossy(&serial));")
-        self.assertEqual(lines[count + 1:count + 4],
-                         ['println!("--- serial (tail) ---\\n{rendered}\\n--- end ---");', "}", ""])
-        self.assertEqual((source.count(BANNER), source.count("--- serial (tail) ---")), (1, 1))
-        runtime = (PROBE / "probe_runtime.rs").read_text(encoding="utf-8")
-        self.assertEqual(runtime.count("persist_and_report_stop("), 1)
-        self.assertRegex(runtime, r"persist_and_report_stop\([^;]*\);\s*break 'reboot;")
-        self.assertEqual((report_tail.BANNER, report_tail.SERIAL, report_tail.FOOTER),
-                         (f"\n{BANNER}\n".encode(), b"\n--- serial (tail) ---\n", b"\n--- end ---\n"))
-
     def test_consumers_share_one_final_report_binding(self):
         self.assertIsNotNone(importlib.util.find_spec("hvf_terminal_report"), "hvf_terminal_report.py is missing")
         binding = importlib.import_module("hvf_terminal_report")

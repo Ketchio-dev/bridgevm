@@ -105,6 +105,8 @@ struct Linux {
     /// The one queued input transfer of each endpoint.
     hid_queued: [Option<u64>; 2],
     reports: [Vec<Vec<u8>>; 2],
+    /// Stop Endpoint commands are queued: transfers may come back Stopped.
+    stopping: bool,
 }
 
 impl Linux {
@@ -123,6 +125,7 @@ impl Linux {
             hid: HID_RINGS.map(|base| Ring::new(&mut mem, base)),
             hid_queued: [None; 2],
             reports: [Vec::new(), Vec::new()],
+            stopping: false,
             mem,
         }
     }
@@ -202,6 +205,7 @@ impl Linux {
                     transfer.done = true;
                 }
             }
+            (32, 3 | 5) if self.stopping => assert_eq!(code, 26, "not Stopped"),
             (32, endpoint) => {
                 let index = usize::from(endpoint == HID_ENDPOINTS[1]);
                 assert_eq!(
@@ -428,4 +432,45 @@ fn linux_enumerates_the_hid_device_and_reads_every_key_and_pointer_report() {
         moves.push(vec![0, x0, x1, y0, y1, 0]);
     }
     assert_eq!(linux.reports, [keys, moves]);
+}
+
+/// xhci_bus_suspend and xhci_suspend, then xhci_resume. The desktop's idle suspend does this.
+#[test]
+fn linux_suspends_and_gets_its_keyboard_back() {
+    let mut linux = Linux::new();
+    linux.start_controller();
+    linux.enumerate();
+
+    // xhci_stop_device queues a Stop Endpoint for each endpoint, rings once and waits for the last.
+    let mut last = 0;
+    for endpoint in [5, 3, 1] {
+        let stop = trb(15) | (1 << 24) | (endpoint << 16);
+        last = linux.commands.push(&mut linux.mem, 0, 0, stop);
+    }
+    linux.hid_queued = [None; 2]; // killed; a Stopped event for one is expected
+    linux.stopping = true;
+    linux.write(DOORBELLS, 0);
+    linux.run_interrupts();
+    assert_eq!(linux.command_done.take(), Some((last, SUCCESS, 1)));
+
+    const SAVE_STATE: u32 = 1 << 8;
+    const RESTORE_STATE: u32 = 1 << 9;
+    const RESTORE_ERROR: u32 = 1 << 10;
+    let command = linux.read(USBCMD) & !USB_CMD_RS;
+    linux.write(USBCMD, command);
+    linux.write(USBCMD, command | SAVE_STATE);
+    assert_eq!(linux.read(USBCMD), command, "the bit starts an action");
+    // Its event ring position is not restored, so Linux must start the controller afresh.
+    linux.write64(0x1030, EVENT_RING_TABLE);
+    linux.write(USBCMD, command | RESTORE_STATE);
+    assert_eq!(linux.read(USBCMD), command);
+    assert_eq!(linux.read(USBSTS) & RESTORE_ERROR, RESTORE_ERROR);
+    linux.write(USBCMD, USB_CMD_HCRST);
+    assert_eq!(linux.read(USBSTS) & RESTORE_ERROR, 0);
+
+    let mut linux = Linux::new();
+    linux.start_controller();
+    linux.enumerate();
+    // finish_port_resume drops a device that does not answer this.
+    assert_eq!(linux.request(0x80, 0, 0, 0, 2), [0, 0]);
 }

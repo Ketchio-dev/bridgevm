@@ -45,6 +45,40 @@ impl ServiceSlot {
     }
 }
 
+/// What the thread runs: BridgeVM's own agent for Windows, or qemu-guest-agent
+/// for Linux.
+pub trait HostService: Send + 'static {
+    /// Take the guest's bytes; how many.
+    fn take_inbound(&mut self, rx: &mut Vec<u8>) -> usize;
+    fn advance(&mut self, now: Instant, send: &mut dyn FnMut(&[u8]));
+    fn note_vm_pause(&mut self, paused: Duration);
+    fn note_dns_changes(&mut self, _changes: u64) {}
+    fn guest_powered_off(&mut self) {}
+}
+
+impl HostService for AgentConsoleHarness {
+    fn take_inbound(&mut self, rx: &mut Vec<u8>) -> usize {
+        AgentConsoleHarness::take_inbound(self, rx)
+    }
+    fn advance(&mut self, now: Instant, send: &mut dyn FnMut(&[u8])) {
+        AgentConsoleHarness::advance(self, now, send);
+    }
+    fn note_vm_pause(&mut self, paused: Duration) {
+        AgentConsoleHarness::note_vm_pause(self, paused);
+    }
+    fn note_dns_changes(&mut self, changes: u64) {
+        self.dns_flush.seen = changes;
+    }
+    fn guest_powered_off(&mut self) {
+        if let Some(share) = self.share.as_mut() {
+            // A still-running piecewise publisher has not finished the share state.
+            if share.big.is_none() {
+                if let Some(file) = share.sync_file.as_mut() { file.finish_clean(&mut share.engine); }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     /// Guest bytes drained from the device (`drain`), for the service.
@@ -72,7 +106,7 @@ impl ServiceThread {
     /// Move `harness` onto its own thread, which drains `platform`'s device and
     /// is found through `slot` until dropped; `wake` asks vCPU0 to exchange soon.
     pub(super) fn spawn(
-        harness: AgentConsoleHarness,
+        harness: impl HostService,
         platform: Arc<Mutex<VirtPlatform>>,
         slot: &Arc<ServiceSlot>,
         wake: impl Fn() + Send + 'static,
@@ -81,7 +115,7 @@ impl ServiceThread {
     }
 
     fn start(
-        harness: AgentConsoleHarness,
+        harness: impl HostService,
         device: impl AgentDevice,
         slot: &Arc<ServiceSlot>,
         wake: impl Fn() + Send + 'static,
@@ -179,7 +213,7 @@ impl Drop for ServiceThread {
 }
 
 fn serve(
-    mut harness: AgentConsoleHarness,
+    mut harness: impl HostService,
     shared: &Shared,
     device: &dyn AgentDevice,
     wake: &dyn Fn(),
@@ -192,12 +226,7 @@ fn serve(
         std::thread::park_timeout(tick);
         if shared.stop.load(Ordering::Acquire) {
             if shared.guest_powered_off.load(Ordering::Acquire) {
-                if let Some(share) = harness.share.as_mut() {
-                    // A still-running piecewise publisher has not finished the share state.
-                    if share.big.is_none() {
-                        if let Some(file) = share.sync_file.as_mut() { file.finish_clean(&mut share.engine); }
-                    }
-                }
+                harness.guest_powered_off();
             }
             return;
         }
@@ -208,7 +237,7 @@ fn serve(
             wake();
         }
         let taken = harness.take_inbound(&mut lock(&shared.rx));
-        harness.dns_flush.seen = shared.dns_server_changes.load(Ordering::Relaxed);
+        harness.note_dns_changes(shared.dns_server_changes.load(Ordering::Relaxed));
         let paused_ms = shared.paused_ms.swap(0, Ordering::Relaxed);
         if paused_ms > 0 {
             harness.note_vm_pause(Duration::from_millis(paused_ms));

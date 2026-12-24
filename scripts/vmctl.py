@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -41,7 +42,7 @@ UNCERTAIN = {
     "pointer": "Windows may still hold the left button down. Check Windows before sending anything else; a click there "
                "releases it. The drag was not replayed.",
     "set-field": "The text was sent once, but the app hasn't confirmed it. Check the field. It was not repeated.",
-    "put-file": "Copy not confirmed. The file may still arrive; check the Windows desktop before copying it again.",
+    "put-file": "Copy not confirmed. The file may still arrive; check the desktop in the VM before copying it again.",
 }
 
 
@@ -95,6 +96,15 @@ def guest_ready(session):
     return session.get("connectionState") == "connected" and session.get("guestServiceStarted") is not False
 
 
+NO_LINUX_AGENT = ("If this repeats, install the qemu-guest-agent package in Linux and restart Linux. "
+                  "A VM suspended by an older BridgeVM gets the agent's port at its next restart.")
+
+
+def linux_agent_ready(session):
+    guest_ready(session)  # Says when the VM is paused or being suspended.
+    return session.get("guestServiceStarted") is True
+
+
 def saved_record(options, timeout):
     record, = query(options, "inspect", timeout)["records"]
     return record
@@ -102,8 +112,7 @@ def saved_record(options, timeout):
 
 def wait_guest(options):
     deadline = time.monotonic() + options.timeout
-    if saved_record(options, options.timeout).get("guestOS") == "linux":
-        raise ControlError("A Linux VM has no Guest Tools to wait for. Take a screenshot to see whether Linux is ready.")
+    linux = saved_record(options, options.timeout).get("guestOS") == "linux"
     identity = None
     while (remaining := deadline - time.monotonic()) > 0:
         current, session = owned_session(options, remaining)
@@ -112,11 +121,16 @@ def wait_guest(options):
             raise ControlError(RUN_CHANGED)
         if session.get("connectionState") not in ("booting", "connected"):
             raise ControlError("The VM is no longer booting or running. Check its status in BridgeVM.")
-        if guest_ready(session):
+        if linux:
+            if linux_agent_ready(session):
+                return report(options, 0, output="qemu-guest-agent answers in Linux.")
+        elif guest_ready(session):
             if "guestServiceStarted" not in session:
                 raise ControlError("This app doesn't report Guest Tools service startup. Update BridgeVM to use wait-guest.")
             return report(options, 0, output="Guest Tools command service started.")
         time.sleep(min(0.5, remaining))
+    if linux:
+        raise ControlError("qemu-guest-agent hasn't answered yet. Linux may still be starting: it is safe to wait again. " + NO_LINUX_AGENT)
     raise ControlError("Guest Tools hasn't started yet. Windows may still be starting: it is safe to wait again. "
                        "If this repeats, check Windows in BridgeVM.")
 
@@ -136,7 +150,7 @@ class Guest:
         self.linux = record.get("guestOS") == "linux"
         if self.linux and options.command not in LINUX_COMMANDS:
             raise ControlError(f"{options.command} needs Guest Tools, which Linux VMs don't have. "
-                               "Use screenshot, key, text, pointer or resize.")
+                               "Use exec, put-file, get-file, screenshot, key, text, pointer or resize.")
         self.bundle = Path(record["bundlePath"])
         self.evidence = self.bundle / "logs/hvf"
         self.check()
@@ -244,6 +258,8 @@ class Guest:
             if refusal and line.rstrip(b"\r") == refusal[0].encode():
                 self.acted = False
                 raise ControlError(refusal[1])
+            if self.linux and line.startswith(f"BVQGA failed {label[6:]}: ".encode()):
+                raise ControlError("Linux: " + line.decode("utf-8", "replace").partition(": ")[2].strip() + ". It was not retried.")
         code, output, size = int(line[len(header):]), [], 0
         while (line := self.next_line()).rstrip(b"\r") != end:
             size += len(line)
@@ -287,7 +303,9 @@ def exec_script(guest, options):
     # Universal newline translation would also change multiline literals.
     script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
     if not script.strip():
-        raise ControlError("Supply PowerShell on stdin or with --file.")
+        raise ControlError("Supply a script on stdin or with --file.")
+    if guest.linux:
+        return linux_exec(guest, options, script)
     # A unique comment correlates the reply without running code before the user's script.
     payload = f"# vmctl {uuid.uuid4()}\n{script}".encode("utf-16-le")
     command = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(payload).decode()
@@ -557,6 +575,8 @@ def put_file(guest, options):
         raise ControlError("Use a file name without a folder for --name.")
     if not options.file.is_file():
         raise ControlError("Choose an existing file on this Mac. Put a folder in a ZIP first.")
+    if guest.linux:
+        return linux_put(guest, options, name)
     # Removing the staged copy on any exit also stops a copy that is still waiting for its turn.
     with tempfile.TemporaryDirectory(prefix="bridgevm-put-") as temp:
         folder = os.path.realpath(temp)
@@ -577,28 +597,32 @@ def put_file(guest, options):
                   file=dict(folder="Desktop", name=final, bytes=int(fields["bytes"])))
 
 
+def windows_get(guest, options, folder):
+    request = str(uuid.uuid4())
+    try:
+        state, words = transfer(guest, "DRAGOUT", request,
+                                f"BVDRAGOUT {request} {b64(str(folder))} {b64(options.path)}")
+    except BaseException:
+        guest.cancel(f"BVDRAGOUT cancel {request}")
+        raise
+    if state != "done":
+        reason = " ".join(words)
+        raise ControlError(
+            r"Windows has no file at that path, or Guest Tools needs an update. Use a full path such as "
+            r"C:\Users\Public\Documents\result.txt, not a folder." if state == "none" else
+            "The file is too large to copy this way. Use the shared folder." if reason.startswith("too-large") else
+            "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
+            "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."
+            if reason.startswith("changed") else "The file could not be copied. Check Windows, then try again.")
+    return folder / (folder / "items").read_text().splitlines()[0][2:]
+
+
 def get_file(guest, options):
     if os.path.lexists(options.output):
         raise FileExistsError(f"{options.output} already exists. Choose a new path.")
     with tempfile.TemporaryDirectory(prefix="bridgevm-get-") as temp:
         folder = Path(os.path.realpath(temp)) / "file"
-        request = str(uuid.uuid4())
-        try:
-            state, words = transfer(guest, "DRAGOUT", request,
-                                    f"BVDRAGOUT {request} {b64(str(folder))} {b64(options.path)}")
-        except BaseException:
-            guest.cancel(f"BVDRAGOUT cancel {request}")
-            raise
-        if state != "done":
-            reason = " ".join(words)
-            return report(options, 1, error=(
-                r"Windows has no file at that path, or Guest Tools needs an update. Use a full path such as "
-                r"C:\Users\Public\Documents\result.txt, not a folder." if state == "none" else
-                "The file is too large to copy this way. Use the shared folder." if reason.startswith("too-large") else
-                "This Mac doesn't have enough free space for the file." if reason.startswith("low-space") else
-                "The file changed while it was being copied. Wait until Windows has finished writing it, then try again."
-                if reason.startswith("changed") else "The file could not be copied. Check Windows, then try again."))
-        staged = folder / (folder / "items").read_text().splitlines()[0][2:]
+        staged = (linux_get if guest.linux else windows_get)(guest, options, folder)
         size = staged.stat().st_size
         options.output.open("xb").close()  # Claim the name; cp then keeps the quarantine mark.
         try:
@@ -696,8 +720,101 @@ def insert(guest, verb, value, **how):
 
 
 # Linux VMs take the VMM's own keyboard, mouse and screen. BridgeVM knows when a device took the input, not what Linux did.
-LINUX_COMMANDS = ("key", "text", "pointer", "resize", "frame-size", "screenshot")
+LINUX_COMMANDS = ("exec", "put-file", "get-file", "key", "text", "pointer", "resize", "frame-size", "screenshot")
 LINUX_SENT = "Sent to the VM's keyboard or mouse. Linux doesn't confirm input: take a screenshot to check it."
+
+
+def linux_shell(guest, script, **how):
+    """Run a script once with /bin/sh through qemu-guest-agent (the probe's qemu_guest_agent.rs)."""
+    if "\0" in script or len(script.encode()) > 60000:
+        raise ControlError("A shell script can have up to 60,000 bytes and no NUL characters.")
+    if not linux_agent_ready(guest.check()):
+        raise ControlError("qemu-guest-agent isn't answering in Linux. Nothing was sent. " + NO_LINUX_AGENT)
+    request = uuid.uuid4()
+    return guest.run(f"BVQGA exec {request} {max(1, int(guest.remaining()))} {b64(script)}", label=f"BVQGA {request}", **how)
+
+
+def linux_exec(guest, options, script):
+    code, output = linux_shell(guest, script)
+    return report(options, code, output=output)
+
+
+# Run as root with $stage (a private folder holding `file`) and $name set. The copy is written as the user at the screen,
+# so root never writes in a folder that user controls. Prints the file's path in base64.
+LINUX_PUBLISH = r'''
+umask 022
+save='cd "$1" 2>/dev/null || exit 1
+case $2 in ?*.*) stem=${2%.*} end=.${2##*.} ;; *) stem=$2 end= ;; esac
+new=$2 n=1
+until [ ! -e "./$new" ] && [ ! -L "./$new" ] && (set -C; : > "./$new") 2>/dev/null; do
+  [ -e "./$new" ] || [ -L "./$new" ] || exit 1
+  n=$((n + 1)); [ $n -lt 1000 ] || exit 1
+  new="$stem ($n)$end"
+done
+cat > "./$new" || { rm -f "./$new"; exit 1; }
+printf %s "${1%/}/$new" | base64 | tr -d "\n"'
+user=
+for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+  show() { loginctl show-session "$id" -p "$1" 2>/dev/null | cut -d= -f2-; }
+  [ "$(show Active) $(show Remote) $(show Class)" = "yes no user" ] || continue
+  user=$(show Name)
+  case $(show Type) in wayland|x11|mir) break ;; esac
+done
+[ -n "$user" ] || user=$(who 2>/dev/null | awk '$2 ~ /^(tty|:)/ {print $1; exit}')
+home=$(getent passwd "$user" 2>/dev/null | cut -d: -f6)
+if [ -n "$user" ] && [ -d "$home" ]; then
+  as_user() { runuser -u "$user" -- env HOME="$home" "$@"; }
+  desktop=$(as_user xdg-user-dir DESKTOP 2>/dev/null)
+  [ -d "$desktop" ] || desktop=$home/Desktop
+  for folder in "$desktop" "$home"; do
+    as_user sh -c "$save" sh "$folder" "$name" < "$stage/file" 2>/dev/null && exit
+  done
+fi
+folder=/var/tmp/bridgevm
+mkdir "$folder" 2>/dev/null
+# Any user can make this folder first: only root's own is used.
+[ ! -L "$folder" ] && [ -O "$folder" ] && sh -c "$save" sh "$folder" "$name" < "$stage/file"
+'''
+
+
+def linux_copy(guest, verb, source, target):
+    """One file through the probe's agent connection. Its contents never reach the log. Returns its size."""
+    request = str(uuid.uuid4())
+    guest.send(f"BVQGA {verb} {request} {max(1, int(guest.remaining()))} {b64(str(source))} {b64(str(target))}")
+    while True:
+        line = guest.next_line().decode("utf-8", "replace").strip()
+        if line.startswith(f"BVQGA done {request} bytes="):
+            return int(line.rpartition("=")[2])
+        if line.startswith(f"BVQGA failed {request}: "):
+            raise ControlError(f"Linux: {line.partition(': ')[2]}. It was not retried.")
+
+
+def linux_put(guest, options, name):
+    code, stage = linux_shell(guest, "umask 077; mktemp -d /var/tmp/bridgevm-put.XXXXXXXXXX")
+    if code or not re.fullmatch(r"/var/tmp/bridgevm-put\.\w{10}", stage, re.ASCII):
+        raise ControlError("Linux could not make a temporary folder in /var/tmp. Check its free space.")
+    remove = f"rm -rf {stage}"
+    try:
+        size = linux_copy(guest, "put", options.file.resolve(), stage + "/file")
+        code, output = linux_shell(guest, f"stage={stage} name={shlex.quote(name)}\ntrap '{remove}' EXIT\n{LINUX_PUBLISH}", action=True)
+    except BaseException:
+        guest.cancel(f"BVQGA exec {uuid.uuid4()} 60 {b64(remove)}")
+        raise
+    if code:
+        return report(options, 1, error="Linux did not save the file. Check its free space, then try again.")
+    folder, _, final = base64.b64decode(output).decode().rpartition("/")
+    return report(options, 0, output=f"Copied to {folder}/{final} in Linux.", file=dict(folder=folder, name=final, bytes=size))
+
+
+def linux_get(guest, options, folder):
+    if not options.path.startswith("/"):
+        raise ControlError("Use a full Linux path, such as /home/me/result.txt.")
+    folder.mkdir()
+    staged = folder / "file"
+    linux_copy(guest, "get", options.path, staged)
+    mark = f"0083;{int(time.time()):x};BridgeVM;{str(uuid.uuid4()).upper()}"
+    subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", mark, staged], check=True, capture_output=True)
+    return staged
 
 
 def linux_send(guest, *lines):
@@ -906,11 +1023,11 @@ def parser():
     waiting = windows_command.add_mutually_exclusive_group()
     waiting.add_argument("--wait-title", metavar="TEXT", help="Wait for a window whose title contains TEXT, in any case")
     waiting.add_argument("--wait-closed", metavar="HWND:PID", help="Wait until this window is no longer listed")
-    put = guest_command("put-file", help="Copy one Mac file to the Windows desktop, never replacing a file there")
+    put = guest_command("put-file", help="Copy one Mac file to the user's desktop in the VM, never replacing a file there")
     put.add_argument("file", type=Path, help="File on this Mac")
-    put.add_argument("--name", help="Name to use in Windows (default: the Mac file's name)")
-    get = guest_command("get-file", help="Copy one Windows file to this Mac")
-    get.add_argument("path", help=r"Full Windows path, e.g. C:\Users\Public\Documents\result.txt")
+    put.add_argument("--name", help="Name to use in the VM (default: the Mac file's name)")
+    get = guest_command("get-file", help="Copy one file from the VM to this Mac")
+    get.add_argument("path", help=r"Full path in the VM, e.g. C:\Users\Public\Documents\result.txt or /home/me/result.txt")
     get.add_argument("output", type=Path, help="New file on this Mac (never overwritten)")
     guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
         "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")

@@ -345,16 +345,16 @@ print(Path(__file__).with_name("reply").read_text())
         (folder / "notes.txt").write_text("from the Mac")
         (self.fixture.library.parent / "secret.txt").write_text("secret")
         (folder / "link.txt").symlink_to(self.fixture.library.parent / "secret.txt")
-        put, get = dict(vm=self.vm, name="notes.txt"), dict(vm=self.vm, windowsPath=vmctl_fixture.GUEST_FILE)
+        put, get = dict(vm=self.vm, name="notes.txt"), dict(vm=self.vm, guestPath=vmctl_fixture.GUEST_FILE)
         async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "get-file") as client:
             await self.call(client, "put_file", error=True, **put)
-            for path in (r"C:\out", r"C:\out\.zshrc", r"C:\out\..", r"C:\out\a/b", "result.txt"):
-                await self.call(client, "get_file", vm=self.vm, windowsPath=path, error=True)
+            for path in (r"C:\out", r"C:\out\.zshrc", r"C:\out\..", r"C:\out\a/b", "result.txt", "/home/me/", "/home/me/.ssh"):
+                await self.call(client, "get_file", vm=self.vm, guestPath=path, error=True)
             data = await self.call(client, "get_file", **get)
             self.assertEqual(data["file"], dict(name="result.txt", bytes=12))
             self.assertNotIn(str(folder), json.dumps(data))
             self.assertEqual((folder / "result.txt").read_text(), "from Windows")
-            again = await self.call(client, "get_file", error=True, **get)
+            again = await self.call(client, "get_file", error=True, vm=self.vm, windowsPath=vmctl_fixture.GUEST_FILE)
             self.assertIn("already exists", again["error"])
         async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "put-file") as client:
             await self.call(client, "get_file", error=True, **get)
@@ -363,6 +363,11 @@ print(Path(__file__).with_name("reply").read_text())
             data = await self.call(client, "put_file", **put)
             self.assertEqual(data["file"], dict(folder="Desktop", name="notes.txt", bytes=12))
         self.assertEqual(self.fixture.received, {"notes.txt": b"from the Mac"})
+        (self.fixture.library / self.vm / "linux").touch()
+        (folder / "result.txt").unlink()
+        async with self.client("--vm", self.vm, "--files", str(folder), "--allow", "get-file") as client:
+            await self.call(client, "get_file", vm=self.vm, guestPath=vmctl_fixture.LINUX_FILE)
+        self.assertEqual((folder / "result.txt").read_text(), "from Linux")
         refused = await asyncio.to_thread(subprocess.run, [sys.executable, SERVER, "--vm", "x", "--allow", "put-file"],
                                           capture_output=True, timeout=10)
         self.assertIn(b"--files", refused.stderr)

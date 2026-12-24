@@ -6,7 +6,7 @@ All notable changes to BridgeVM are documented in this file.
 
 ### Added
 
-- `vmctl.py` and the MCP server can copy a file to the Windows desktop
+- `vmctl.py` and the MCP server can copy a file to the desktop in Windows or Linux
   (`put-file`) and copy one back (`get-file`). In MCP each direction is a
   separate `--allow` group, limited to one Mac folder you name with `--files`.
   They can also wait for a window to appear or close. Not yet release-verified.
@@ -126,6 +126,11 @@ All notable changes to BridgeVM are documented in this file.
 - A slow disk write or TRIM no longer holds back later reads from the same
   virtual CPU, and Windows' disk health queries no longer stop the VM until
   running disk work ends.
+- UDP packets larger than about 1,470 bytes sent by the VM now leave the Mac.
+  They were dropped, which could keep a VPN that signs in with a certificate
+  from connecting.
+- Linux can go to sleep and wake up with its keyboard and mouse working. Not
+  yet release-verified.
 - Linux can use the installer ISO's drive; its driver refused the drive before.
   Not yet release-verified.
 - Reading an inserted disc image from a slow drive no longer holds up Windows

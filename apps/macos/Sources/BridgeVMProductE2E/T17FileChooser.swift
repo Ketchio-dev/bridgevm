@@ -65,15 +65,10 @@ struct T17FileChooserAX: T17FileChooserDriving {
     /// that the selected path reached the product.
     struct Result {
         let identifier: String
-        let roles: Set<String>?
+        let roles: Set<String> = [kAXTextFieldRole]
 
         init(button: String) {
-            let labels = ["bridgevm.create.windows.iso", "bridgevm.create.windows.guest-payload", "bridgevm.create.windows.guest-manifest"]
-            let stem = button.hasSuffix(".choose") ? String(button.dropLast(".choose".count)) : button
-            if labels.contains(button) { identifier = button + ".selection"; roles = nil } else {
-                identifier = stem.hasPrefix("bridgevm.first-run.") ? stem + ".path" : stem
-                roles = [kAXTextFieldRole]
-            }
+            identifier = button.hasSuffix(".choose") ? String(button.dropLast(".choose".count)) + ".path" : button
         }
     }
 

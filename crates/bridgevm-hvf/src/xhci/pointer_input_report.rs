@@ -3,7 +3,6 @@ use std::collections::VecDeque;
 use super::XhciController;
 
 pub(super) const HID_ABSOLUTE_POINTER_REPORT_LEN: u32 = 6;
-pub const XHCI_HID_ABSOLUTE_POINTER_REPORT_BYTES: u32 = HID_ABSOLUTE_POINTER_REPORT_LEN;
 const POINTER_AXIS_MAX: u16 = 0x7fff;
 /// A gesture repeats a report to hold it for that many pacing intervals.
 pub(super) const MAX_POINTER_INPUT_ACTIONS: usize = 128;
@@ -75,9 +74,6 @@ pub struct XhciPointerInputReportStats {
     pub emitted_button_reports: u64,
     pub emitted_release_reports: u64,
     pub emitted_wheel_reports: u64,
-    pub empty_sequence_rejections: u64,
-    pub too_many_action_rejections: u64,
-    pub busy_rejections: u64,
 }
 
 impl XhciPointerInputReportStats {
@@ -210,17 +206,10 @@ impl XhciController {
         &mut self,
         actions: &[PointerInputAction],
     ) -> Result<(), XhciPointerInputQueueError> {
-        match self.pointer_input_report_queue.queue_actions(actions) {
-            Ok(queued_reports) => {
-                self.pointer_input_report_stats.queued_actions += actions.len() as u64;
-                self.pointer_input_report_stats.queued_reports += queued_reports as u64;
-                Ok(())
-            }
-            Err(error) => {
-                self.record_pointer_input_queue_rejection(error);
-                Err(error)
-            }
-        }
+        let queued_reports = self.pointer_input_report_queue.queue_actions(actions)?;
+        self.pointer_input_report_stats.queued_actions += actions.len() as u64;
+        self.pointer_input_report_stats.queued_reports += queued_reports as u64;
+        Ok(())
     }
 
     pub fn pointer_input_report_stats(&self) -> XhciPointerInputReportStats {
@@ -242,17 +231,6 @@ impl XhciController {
         *counter = counter.saturating_add(1);
         self.pointer_input_report_queue
             .record_emitted_position(report);
-    }
-
-    fn record_pointer_input_queue_rejection(&mut self, error: XhciPointerInputQueueError) {
-        let stats = &mut self.pointer_input_report_stats;
-        match error {
-            XhciPointerInputQueueError::EmptySequence => stats.empty_sequence_rejections += 1,
-            XhciPointerInputQueueError::TooManyActions { .. } => {
-                stats.too_many_action_rejections += 1;
-            }
-            XhciPointerInputQueueError::Busy => stats.busy_rejections += 1,
-        }
     }
 }
 

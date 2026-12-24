@@ -4,29 +4,13 @@ use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::xhci::PointerInputAction;
 use crate::xhci::SetupInputAction;
-use crate::xhci::XhciEventLifecycleStats;
-use crate::xhci::XhciHidSemanticStats;
 use crate::xhci::XhciPointerInputQueueError;
 use crate::xhci::XhciPointerInputReportStats;
 use crate::xhci::XhciSetupInputQueueError;
 use crate::xhci::XhciSetupInputReportStats;
 use std::time::Duration;
 use std::time::Instant;
-pub(crate) const HID_BOOT_KEYBOARD_USAGE_SPACE: u8 = 0x2c;
 pub(crate) const MAX_XHCI_SETUP_INPUT_DRAIN_ATTEMPTS: usize = 16;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct XhciHidBootKeyReportStats {
-    pub queued_space_reports: u64,
-    pub unsupported_usage_rejections: u64,
-    pub busy_rejections: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum XhciHidBootKeyQueueError {
-    UnsupportedUsage { usage: u8 },
-    Busy,
-}
 
 /// Report-pacing decision. A zero interval or a not-yet-emitted endpoint always
 /// permits the next report; otherwise the caller must wait until `interval` has
@@ -69,60 +53,14 @@ impl VirtPlatform {
         self.xhci_pointer_report_interval = interval;
     }
 
-    pub fn queue_xhci_hid_boot_key_usage(
-        &mut self,
-        usage: u8,
-    ) -> Result<(), XhciHidBootKeyQueueError> {
-        if !self.devices.xhci_present {
-            self.xhci_hid_boot_key_report_stats.busy_rejections = self
-                .xhci_hid_boot_key_report_stats
-                .busy_rejections
-                .saturating_add(1);
-            return Err(XhciHidBootKeyQueueError::Busy);
-        }
-        if usage != HID_BOOT_KEYBOARD_USAGE_SPACE {
-            self.xhci_hid_boot_key_report_stats
-                .unsupported_usage_rejections = self
-                .xhci_hid_boot_key_report_stats
-                .unsupported_usage_rejections
-                .saturating_add(1);
-            return Err(XhciHidBootKeyQueueError::UnsupportedUsage { usage });
-        }
-        self.queue_xhci_setup_input_actions(&[SetupInputAction::Space])
-            .map_err(|error| match error {
-                XhciSetupInputQueueError::Busy => XhciHidBootKeyQueueError::Busy,
-                XhciSetupInputQueueError::EmptySequence
-                | XhciSetupInputQueueError::TooManyActions { .. } => XhciHidBootKeyQueueError::Busy,
-            })?;
-        self.xhci_hid_boot_key_report_stats.queued_space_reports = self
-            .xhci_hid_boot_key_report_stats
-            .queued_space_reports
-            .saturating_add(1);
-        Ok(())
-    }
-
     pub fn queue_xhci_setup_input_actions(
         &mut self,
         actions: &[SetupInputAction],
     ) -> Result<(), XhciSetupInputQueueError> {
         if !self.devices.xhci_present {
-            self.xhci_hid_boot_key_report_stats.busy_rejections = self
-                .xhci_hid_boot_key_report_stats
-                .busy_rejections
-                .saturating_add(1);
             return Err(XhciSetupInputQueueError::Busy);
         }
-        match self.xhci.queue_setup_input_actions(actions) {
-            Ok(()) => Ok(()),
-            Err(XhciSetupInputQueueError::Busy) => {
-                self.xhci_hid_boot_key_report_stats.busy_rejections = self
-                    .xhci_hid_boot_key_report_stats
-                    .busy_rejections
-                    .saturating_add(1);
-                Err(XhciSetupInputQueueError::Busy)
-            }
-            Err(error) => Err(error),
-        }
+        self.xhci.queue_setup_input_actions(actions)
     }
 
     pub fn queue_xhci_setup_input_actions_with_mem(
@@ -210,10 +148,6 @@ impl VirtPlatform {
         )
     }
 
-    pub fn xhci_hid_boot_key_report_stats(&self) -> XhciHidBootKeyReportStats {
-        self.xhci_hid_boot_key_report_stats
-    }
-
     /// The actual DCI3 backlog. Controller reset discards reports without
     /// clearing the cumulative diagnostic counters.
     pub fn pending_keyboard_reports(&self) -> usize {
@@ -287,14 +221,6 @@ impl VirtPlatform {
 
     pub fn xhci_pointer_input_report_stats(&self) -> XhciPointerInputReportStats {
         self.xhci.pointer_input_report_stats()
-    }
-
-    pub fn xhci_event_lifecycle_stats(&self) -> XhciEventLifecycleStats {
-        self.xhci.event_lifecycle_stats()
-    }
-
-    pub fn xhci_hid_semantic_stats(&self) -> XhciHidSemanticStats {
-        self.xhci.hid_semantic_stats()
     }
 
     /// Exact host-time wake for the next queued DCI5 report. The guest TD may

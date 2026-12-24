@@ -1,10 +1,8 @@
 use super::*;
-use crate::probe_exit_code;
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::platform_virt::VirtPlatformConfig;
 use bridgevm_hvf::tpm_tis::{Tpm2Backend, TpmBackendError};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -60,8 +58,6 @@ fn tpm_reset_failure_stops_the_run_without_panicking_or_poisoning_the_platform()
         format!("TPM backend reset failed during PSCI SYSTEM_RESET: {CMD_INIT_REJECTED}")
     );
     assert_eq!(resets.load(Ordering::SeqCst), 1);
-    // The reboot arm marks the run failed.
-    assert_eq!(probe_exit_code(true, false), ExitCode::FAILURE);
 }
 
 #[test]

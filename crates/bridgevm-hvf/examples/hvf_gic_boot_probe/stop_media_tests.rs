@@ -23,7 +23,7 @@ impl Scratch {
 
     fn media(&self, name: &str) -> WritableMedia {
         let path = self.0.join(name);
-        fs::write(&path, b"initial").unwrap();
+        fs::write(&path, [0; 512]).unwrap();
         WritableMedia::new(path).with_write_back(true)
     }
 }
@@ -34,6 +34,17 @@ impl Drop for Scratch {
     }
 }
 
+/// The media a run was started with, owned, and the platform it left.
+fn stopped_vm(media: &mut VirtBootMediaConfig) -> (RuntimeLease, VirtPlatform) {
+    let owner = acquire(media).unwrap();
+    let mut platform = VirtPlatform::new(VirtFdtConfig::default());
+    platform.load_flash_vars(b"vars changed by the guest");
+    if let Some(disk) = &media.nvme_disk {
+        platform.attach_nvme_raw_file(&disk.path, true).unwrap();
+    }
+    (owner, platform)
+}
+
 #[test]
 fn stop_records_are_the_completed_writes_in_order() {
     let scratch = Scratch::new();
@@ -41,116 +52,59 @@ fn stop_records_are_the_completed_writes_in_order() {
     media.flash_vars = scratch.media("vars");
     media.nvme_disk = Some(scratch.media("primary"));
     media.nvme_target = Some(scratch.media("target"));
-    let mut owner = acquire(&mut media).unwrap();
-    let mut platform = VirtPlatform::new(VirtFdtConfig::default());
-    platform.load_flash_vars(b"saved-vars");
-    platform.load_nvme_disk(vec![0x31; 512]);
-    platform.attach_nvme_second_namespace(512);
+    let (mut owner, mut platform) = stopped_vm(&mut media);
+    let target = &media.nvme_target.as_ref().unwrap().path;
+    platform.attach_nvme_second_namespace_raw_file(target, true).unwrap();
 
     let records = persist_stop_media(&mut platform, &media, &mut owner);
 
-    let path = |slot: Option<&WritableMedia>| slot.unwrap().path.display().to_string();
-    let vars_len = platform.flash_vars_image().len();
-    assert_eq!(
-        records,
-        [
-            format!(
-                "host media: UEFI vars written back: {} ({vars_len} bytes)",
-                path(Some(&media.flash_vars))
-            ),
-            format!(
-                "host media: NVMe disk written back: {} (512 bytes)",
-                path(media.nvme_disk.as_ref())
-            ),
-            format!(
-                "host media: NVMe target namespace (NSID 2) written back: {} (512 bytes)",
-                path(media.nvme_target.as_ref())
-            ),
-        ]
-    );
-}
-
-#[test]
-fn a_failed_vars_write_still_writes_the_disk_back_before_it_panics() {
-    use std::os::unix::fs::PermissionsExt;
-    let scratch = Scratch::new();
-    let vars_folder = scratch.0.join("vars-folder");
-    fs::create_dir(&vars_folder).unwrap();
-    let mut media = VirtBootMediaConfig::qemu_defaults();
-    media.flash_vars = scratch.media("vars-folder/vars");
-    media.nvme_disk = Some(scratch.media("primary"));
-    let mut owner = acquire(&mut media).unwrap();
-    let mut platform = VirtPlatform::new(VirtFdtConfig::default());
-    platform.load_flash_vars(b"vars changed by the guest");
-    platform.load_nvme_disk(vec![0x6b; 512]);
-    // The vars replacement's temporary file cannot be created there.
-    let mode = |m| fs::Permissions::from_mode(m);
-    fs::set_permissions(&vars_folder, mode(0o555)).unwrap();
-
-    let stop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        persist_stop_media(&mut platform, &media, &mut owner)
-    }));
-    fs::set_permissions(&vars_folder, mode(0o755)).unwrap();
-
-    let message = stop.unwrap_err();
-    let message = message.downcast_ref::<String>().unwrap();
-    assert!(message.starts_with("persist UEFI vars: "), "{message}");
-    let disk = fs::read(&media.nvme_disk.as_ref().unwrap().path).unwrap();
-    assert_eq!(disk, vec![0x6b; 512]);
-}
-
-#[test]
-fn failed_first_namespace_still_flushes_healthy_second_namespace() {
-    let scratch = Scratch::new();
-    let mut media = VirtBootMediaConfig::qemu_defaults();
-    media.flash_vars = scratch.media("vars");
-    media.nvme_disk = Some(scratch.media("primary"));
-    media.nvme_target = Some(scratch.media("target"));
-    let mut owner = acquire(&mut media).unwrap();
-    let mut platform = VirtPlatform::new(VirtFdtConfig::default());
-    platform.load_nvme_disk(vec![0x31; 512]);
-    platform.attach_nvme_second_namespace(512);
-    // Replacing a directory as a disk fails, independently of permissions.
+    let vars = platform.flash_vars_image();
+    assert_eq!(fs::read(&media.flash_vars.path).unwrap(), vars);
     let primary = &media.nvme_disk.as_ref().unwrap().path;
-    fs::remove_file(primary).unwrap();
-    fs::create_dir(primary).unwrap();
-    let stop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        persist_stop_media(&mut platform, &media, &mut owner)
-    }));
-    assert!(stop.is_err(), "stop must still report persistence failure");
-    assert_eq!(fs::read(&media.nvme_target.as_ref().unwrap().path).unwrap(), vec![0; 512]);
+    let expected = [
+        ("UEFI vars", &media.flash_vars.path, vars.len()),
+        ("NVMe disk", primary, 512),
+        ("NVMe target namespace (NSID 2)", target, 512),
+    ];
+    let expected = expected.map(|(subject, path, bytes)| {
+        format!("host media: {subject} written back: {} ({bytes} bytes)", path.display())
+    });
+    assert_eq!(records, expected);
 }
 
+/// The vars folder takes no new file and the target was never attached; the
+/// healthy disk between them is still flushed, and the app hears of it once.
 #[test]
-fn failed_stop_reports_final_save_once_even_when_both_disks_fail() {
+fn a_failed_save_still_flushes_the_other_disks_and_is_reported_once() {
+    use std::os::unix::fs::PermissionsExt;
     const CHILD: &str = "BRIDGEVM_TEST_FINAL_SAVE_RECORD";
     if std::env::var_os(CHILD).is_some() {
         let scratch = Scratch::new();
+        let folder = scratch.0.join("vars-folder");
+        fs::create_dir(&folder).unwrap();
         let mut media = VirtBootMediaConfig::qemu_defaults();
-        media.flash_vars = scratch.media("vars");
+        media.flash_vars = scratch.media("vars-folder/vars");
         media.nvme_disk = Some(scratch.media("primary"));
         media.nvme_target = Some(scratch.media("target"));
-        let mut owner = acquire(&mut media).unwrap();
-        let mut platform = VirtPlatform::new(VirtFdtConfig::default());
-        platform.load_nvme_disk(vec![0x31; 512]);
-        platform.attach_nvme_second_namespace(512);
-        for disk in [&media.nvme_disk, &media.nvme_target] {
-            let path = &disk.as_ref().unwrap().path;
-            fs::remove_file(path).unwrap();
-            fs::create_dir(path).unwrap();
-        }
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (mut owner, mut platform) = stopped_vm(&mut media);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        let stop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             persist_stop_media(&mut platform, &media, &mut owner)
-        })).is_err());
+        }));
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(stop.is_err());
         return;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "stop_media::tests::failed_stop_reports_final_save_once_even_when_both_disks_fail", "--nocapture"])
+        .args(["--exact", "stop_media::tests::a_failed_save_still_flushes_the_other_disks_and_is_reported_once", "--nocapture"])
         .env(CHILD, "1").output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    let log = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(String::from_utf8_lossy(&output.stdout).matches("BVSTORAGE final-save-failed").count(), 1, "{log}");
-    assert!(log.contains("all disks were attempted"), "{log}");
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(out.matches("written back: ").count(), 1, "{out}");
+    assert!(out.contains("NVMe disk written back: "), "{out}");
+    assert_eq!(out.matches("BVSTORAGE final-save-failed").count(), 1, "{out}");
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("save UEFI vars ") && error.contains("save NVMe target"), "{error}");
 }
 
 #[test]
@@ -173,10 +127,7 @@ fn sigterm_ends_the_run_through_stop_persistence() {
     let mut media = VirtBootMediaConfig::qemu_defaults();
     media.flash_vars = scratch.media("vars");
     media.nvme_disk = Some(scratch.media("primary"));
-    let mut owner = acquire(&mut media).unwrap();
-    let mut platform = VirtPlatform::new(VirtFdtConfig::default());
-    platform.load_flash_vars(b"vars changed by the guest");
-    platform.load_nvme_disk(vec![0x5a; 512]);
+    let (mut owner, mut platform) = stopped_vm(&mut media);
 
     let records = persist_stop_media(&mut platform, &media, &mut owner);
 
@@ -188,23 +139,10 @@ fn sigterm_ends_the_run_through_stop_persistence() {
 
 #[test]
 fn a_record_keeps_its_host_path_on_one_ascii_line() {
-    let write = |kind, path: &str, bytes| MediaWrite {
-        kind,
-        path: PathBuf::from(path),
-        bytes,
-    };
     let odd = "/tmp/a\nstop: PSCI 0x84000008 (system off)/\u{d55c}.raw";
-
     assert_eq!(
-        report_media_writes("NVMe disk", &[write(MediaWriteKind::WriteBack, odd, 4096)]),
-        ["host media: NVMe disk written back: \
-             /tmp/a\\x0astop: PSCI 0x84000008 (system off)/\\xed\\x95\\x9c.raw (4096 bytes)"]
-    );
-    assert_eq!(
-        report_media_writes(
-            "NVMe disk",
-            &[write(MediaWriteKind::Snapshot, "/tmp/out.raw", 1)]
-        ),
-        ["host media: NVMe disk snapshot written: /tmp/out.raw (1 bytes)"]
+        record("NVMe disk", Path::new(odd), 4096),
+        "host media: NVMe disk written back: \
+             /tmp/a\\x0astop: PSCI 0x84000008 (system off)/\\xed\\x95\\x9c.raw (4096 bytes)"
     );
 }

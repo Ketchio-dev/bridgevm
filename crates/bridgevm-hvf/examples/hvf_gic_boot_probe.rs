@@ -46,9 +46,7 @@ use std::{process::ExitCode, ptr::null_mut};
 use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::machine;
-use bridgevm_hvf::media::{
-    read_file_into, MediaWrite, MediaWriteKind, VirtBootMediaConfig, WritableMedia,
-};
+use bridgevm_hvf::media::{read_file_into, VirtBootMediaConfig, WritableMedia};
 use bridgevm_hvf::mmio_data_abort::DataAbort;
 use bridgevm_hvf::msix::MsixMessage;
 use bridgevm_hvf::net_nat::NatStats;
@@ -162,18 +160,6 @@ mod open_file_limit;
 mod platform_lock_holds;
 use platform_lock_holds::lock_platform;
 use platform_lock_holds::HoldSite;
-
-fn probe_exit_code(failed: bool, recreate: bool) -> ExitCode {
-    if failed {
-        ExitCode::FAILURE
-    } else if recreate {
-        // The supervisor contract: 42 = the guest requested SYSTEM_RESET
-        // and this process ended cleanly for recreation, storage synced.
-        ExitCode::from(RESET_EXIT_CODE)
-    } else {
-        ExitCode::SUCCESS
-    }
-}
 
 fn main() -> ExitCode {
     open_file_limit::raise();

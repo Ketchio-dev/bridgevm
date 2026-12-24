@@ -9,9 +9,10 @@ final class HVFCreationRefusedCleanupTests: XCTestCase {
             for importing in [true, false] {
                 let fixture = try HVFCreationPublicationFixture(separateStorage: separateStorage)
                 defer { fixture.remove() }
-                let refuse: (VMConfig, URL) -> VMRegistrationCommitOutcome = { config, _ in
+                let refuse: (VMConfig, URL) -> VMRegistrationCommitOutcome = { config, root in
                     fixture.capturedConfig = config
-                    return .notPublished(CocoaError(.fileWriteUnknown))
+                    // The real save makes the library's folder before the write that fails.
+                    return VMLibrary.createOutcome(config, rootURL: root) { _, _ in .notPublished(CocoaError(.fileWriteUnknown)) }
                 }
                 if importing {
                     var inputs = source.inputs("Refused Import")
@@ -24,6 +25,7 @@ final class HVFCreationRefusedCleanupTests: XCTestCase {
                         storageDir: fixture.storage, libraryRoot: fixture.library, publish: refuse))
                 }
                 try fixture.assertRolledBack()
+                XCTAssertEqual(VMLibrary.scan(rootURL: fixture.library).issues.map(\.message), [], "no leftover to explain")
                 try source.assertSources()
             }
         }

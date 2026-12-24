@@ -10,6 +10,7 @@ mod descriptor_access;
 mod driver_ready;
 mod driver_ready_fixture;
 mod helpers;
+mod qemu_guest_agent_port;
 mod queue_pending;
 mod ready_queue;
 mod tx_descriptor_access;

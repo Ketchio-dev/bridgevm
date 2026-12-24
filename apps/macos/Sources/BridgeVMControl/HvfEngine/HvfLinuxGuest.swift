@@ -1,7 +1,9 @@
+import BridgeVMRuntimeIO
 import SwiftUI
 
-/// An experimental ARM64 Linux VM on the same engine, session and display as a Windows VM. There is no
-/// guest agent in it: no clipboard, shared folders, file drops or app windows, and no TPM.
+/// An experimental ARM64 Linux VM on the same engine, session and display as a Windows VM. BridgeVM's guest
+/// agent is not in it: no clipboard, shared folders, file drops or app windows, and no TPM. If Linux runs
+/// qemu-guest-agent, that sets the clock after a suspend and runs vmctl.py's commands.
 enum HvfLinuxGuest {
     static let bootMode = "linux-hvf"
     static let label = "Linux · Experimental"
@@ -56,6 +58,22 @@ extension VMConfig {
 
 extension HvfEngineSession {
     var isLinuxGuest: Bool { config.linuxGuest }
+
+    /// A `BVQGA` line from run.log (the probe's qemu_guest_agent.rs).
+    func linuxAgentReported(_ line: String) {
+        switch line {
+        case "BVQGA ready": linuxAgentReady = true
+        case "BVQGA lost": linuxAgentReady = false
+        case "BVQGA clock set" where pauseNotice == HvfLinuxGuest.clockNotice: pauseNotice = nil
+        default: break
+        }
+    }
+
+    /// Shut Down again, when the power button did not do it: Linux's agent shuts it down without asking anyone.
+    func askLinuxAgentToShutDown() -> Bool {
+        linuxAgentReady && (try? HvfControlFileAppend.appendLine("BVQGA shutdown", to: config.ctlFilePath)) != nil
+    }
+
     func guestText(_ sentence: String) -> String { HvfLinuxGuest.text(sentence, linux: isLinuxGuest) }
 }
 

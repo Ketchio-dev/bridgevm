@@ -94,6 +94,8 @@ extension HvfEngineSession {
             if !FileManager.default.fileExists(atPath: agentSeenMarker.path) { guestToolsMessage = HvfGuestTools.attached }
         case let .unknown(line) where line.hasPrefix(Self.resetAcknowledgement):
             resetAcknowledged()
+        case let .unknown(line) where line.hasPrefix("BVQGA "):
+            linuxAgentReported(line)
         case let .unknown(line) where line.hasPrefix("BVPAUSE "):
             pauseReported(line)
         case let .unknown(line) where line.hasPrefix("BVSUSPEND "):

@@ -18,8 +18,8 @@ struct PaletteSearchField: NSViewRepresentable {
         field.focusRingType = .none
         field.font = .preferredFont(forTextStyle: .title3)
         field.placeholderString = "Search commands or VMs"
-        field.setAccessibilityLabel("Search commands or VMs")
-        field.setAccessibilityIdentifier("bridgevm.palette.search")
+        field.cell?.setAccessibilityLabel("Search commands or VMs")
+        field.cell?.setAccessibilityIdentifier("bridgevm.palette.search") // the cell is the accessibility element
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.delegate = context.coordinator
         return field

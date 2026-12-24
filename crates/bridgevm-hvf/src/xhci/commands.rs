@@ -4,12 +4,14 @@ use super::{
     event::TRB_TYPE_COMMAND_COMPLETION_EVENT,
     hid_endpoint::{DCI3, DCI5, EP0, EP_STATE_DISABLED, EP_STATE_HALTED, EP_STATE_STOPPED},
     trb::{
-        read_trb, trb_type, Trb, COMPLETION_CODE_SUCCESS, MAX_LINK_TRBS_PER_DOORBELL,
-        TRB_LINK_TOGGLE_CYCLE, TRB_SIZE, TRB_TYPE_LINK, TRB_TYPE_SHIFT,
+        read_trb, trb_type, Trb, COMPLETION_CODE_SUCCESS, TRB_LINK_TOGGLE_CYCLE, TRB_SIZE,
+        TRB_TYPE_LINK, TRB_TYPE_SHIFT,
     },
     XhciController,
 };
 
+/// Ends a guest ring that links to itself; Linux's holds 256.
+const MAX_COMMAND_TRBS_PER_DOORBELL: usize = 256;
 const DOORBELL0: u64 = 0x2000;
 /// Slot 1, the only device: the keyboard and pointer.
 const SLOT1_DOORBELL: u64 = DOORBELL0 + 4;
@@ -23,6 +25,7 @@ const TRB_TYPE_STOP_ENDPOINT: u32 = 15;
 const TRB_TYPE_SET_TR_DEQUEUE_POINTER: u32 = 16;
 const TRB_TYPE_RESET_DEVICE: u32 = 17;
 const TRB_TYPE_NO_OP_COMMAND: u32 = 23;
+const COMPLETION_CODE_TRB_ERROR: u32 = 5;
 const COMPLETION_CODE_SLOT_NOT_ENABLED: u32 = 11;
 const COMPLETION_CODE_ENDPOINT_NOT_ENABLED: u32 = 12;
 const COMPLETION_CODE_CONTEXT_STATE: u32 = 19;
@@ -51,7 +54,8 @@ impl XhciController {
             }
             DCI5 => {
                 self.restart_hid(mem, DCI5);
-                self.process_dci5_interrupt_in_transfer_after_doorbell(mem)
+                // Reports leave only through VirtPlatform's pacing path.
+                self.process_hid_input(mem, DCI5, true)
             }
             _ => false,
         }
@@ -67,25 +71,32 @@ impl XhciController {
         self.sync_command_ring_from_crcr();
     }
 
+    /// Runs every queued command: to suspend, Linux queues one per endpoint
+    /// behind a single doorbell and waits for the last.
     pub(super) fn process_command_doorbell(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
-        for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
+        let mut posted = false;
+        for _ in 0..MAX_COMMAND_TRBS_PER_DOORBELL {
             if self.command_dequeue == 0 {
-                return false;
+                break;
             }
             let Some(command) = read_trb(mem, self.command_dequeue)
                 .filter(|command| command.has_cycle(self.command_cycle))
             else {
-                return false;
+                break;
             };
             if trb_type(command.control) != TRB_TYPE_LINK {
-                return self.execute_command(mem, command);
+                if !self.execute_command(mem, command) {
+                    break;
+                }
+                posted = true;
+                continue;
             }
             self.command_dequeue = command.link_target();
             if command.control & TRB_LINK_TOGGLE_CYCLE != 0 {
                 self.command_cycle = !self.command_cycle;
             }
         }
-        false
+        posted
     }
 
     /// Runs the command. Returns whether its Command
@@ -133,7 +144,9 @@ impl XhciController {
             TRB_TYPE_NO_OP_COMMAND => {
                 self.complete_command(mem, command_trb, 0, COMPLETION_CODE_SUCCESS)
             }
-            _ => false,
+            // Reserved: cleared memory, not a command.
+            0 => false,
+            _ => self.complete_command(mem, command_trb, slot_id, COMPLETION_CODE_TRB_ERROR),
         }
     }
 
@@ -172,7 +185,7 @@ impl XhciController {
         posted
     }
 
-    /// Reset Endpoint moves a halted HID endpoint to Stopped; returns the
+    /// Reset Endpoint moves a halted endpoint to Stopped; returns the
     /// completion code.
     fn reset_endpoint(
         &mut self,
@@ -182,6 +195,13 @@ impl XhciController {
     ) -> u32 {
         if slot_id != SLOT_ID {
             return COMPLETION_CODE_SLOT_NOT_ENABLED;
+        }
+        if endpoint_id == EP0 {
+            if self.output_ep_state(mem, EP0) != Some(EP_STATE_HALTED) {
+                return COMPLETION_CODE_CONTEXT_STATE;
+            }
+            self.write_slot1_ep0_output_stopped(mem);
+            return COMPLETION_CODE_SUCCESS;
         }
         let Some(i) = Self::hid_index(endpoint_id) else {
             return COMPLETION_CODE_ENDPOINT_NOT_ENABLED;
@@ -278,8 +298,7 @@ impl XhciController {
         let posted = self.complete_command(mem, command_trb, slot_id, COMPLETION_CODE_SUCCESS);
         if posted && slot_id == SLOT_ID {
             self.usb_configuration = 0;
-            self.invalidate_slot1_dci3_endpoint_state();
-            self.invalidate_slot1_dci5_endpoint_state();
+            self.hid_endpoints = Default::default();
         }
         posted
     }

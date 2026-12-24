@@ -14,7 +14,6 @@ mod disc;
 mod disk;
 mod disk_full;
 mod durability;
-mod export_stream;
 mod helpers;
 mod io_transfer;
 mod prp;
@@ -110,13 +109,6 @@ fn guest_writes_reach_a_writable_file_and_otherwise_stay_in_this_run() {
 
         let mut written = original.clone();
         written[5 * LBA_SIZE..6 * LBA_SIZE].fill(0x84);
-        let mut exported = Vec::new();
-        if nsid == NSID {
-            ctrl.export_disk_into(&mut exported).unwrap();
-        } else {
-            ctrl.export_second_namespace_into(&mut exported).unwrap();
-        }
-        assert_eq!(exported, written);
         // A writable file has the bytes at completion, before any flush.
         let expected = if write_back { written } else { original };
         assert_eq!(fs::read(&source).unwrap(), expected);
