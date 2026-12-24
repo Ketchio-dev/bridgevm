@@ -457,8 +457,10 @@ and asks Windows to use it, following the same channel as the app window.
 It can resynchronize the display after a guest restart while the VM window
 was closed. The app also reapplies an explicit saved startup resolution after
 guest restart when no display window has been laid out. Once a window opens,
-its size and Retina scale take precedence. Resizing needs the guest driver;
-an unavailable mode returns failure instead of pretending the resize worked.
+its size and Retina scale take precedence. Live resizing needs the guest display
+driver. If BridgeVM rejects the size, check the driver and requested dimensions,
+or shut down Windows and use `set-resolution` for the next start. A timeout is
+not a refusal: check the display before making another request.
 
 Optional short command, from the source checkout:
 
