@@ -119,17 +119,19 @@ final class ViewerInput {
     }
 
     enum Button: String { case left = "press", right = "right-press", middle = "middle-press" }
-    enum Pointer { case move, press(Button), drag(Button), release(Button), scroll(CGFloat, beginsGesture: Bool = false) }
+    enum Pointer { case move, press(Button), drag, release(Button), scroll(CGFloat, beginsGesture: Bool = false) }
 
     func pointer(_ action: Pointer, at point: CGPoint, view: CGSize, image: CGSize,
                  flags: NSEvent.ModifierFlags) {
         // Command-click belongs to the Mac. An interrupted guest drag still needs its release,
         // even if the modifier transition was delivered to another responder.
         if flags.contains(.command) { releaseAll(); return }
-        // A press replaces the whole HID button bitmap. Ignore a second button and its drag/up.
+        // A press replaces the HID button bitmap. Ignore a second press and its release,
+        // but keep following the pointer whichever button AppKit names on a drag.
         switch action {
         case .press: guard heldButton == nil else { return }
-        case .drag(let button), .release(let button): guard heldButton == button else { return }
+        case .drag: guard heldButton != nil else { return }
+        case .release(let button): guard heldButton == button else { return }
         default: break
         }
         // A swipe can start in the letterbox. Momentum has no gesture phase and keeps its fraction.
@@ -270,8 +272,8 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
                       image: imageSize, flags: event.modifierFlags)
     }
     override func mouseMoved(with event: NSEvent) { pointer(event, .move) }
-    override func mouseDragged(with event: NSEvent) { pointer(event, .drag(.left)) }
-    override func rightMouseDragged(with event: NSEvent) { pointer(event, .drag(.right)) }
+    override func mouseDragged(with event: NSEvent) { pointer(event, .drag) }
+    override func rightMouseDragged(with event: NSEvent) { pointer(event, .drag) }
     override func mouseDown(with event: NSEvent) { pointer(event, .press(.left)) }
     override func rightMouseDown(with event: NSEvent) { pointer(event, .press(.right)) }
     override func mouseUp(with event: NSEvent) { pointer(event, .release(.left)) }
@@ -282,7 +284,7 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
     }
     override func otherMouseDragged(with event: NSEvent) {
         guard event.buttonNumber == 2 else { return super.otherMouseDragged(with: event) }
-        pointer(event, .drag(.middle))
+        pointer(event, .drag)
     }
     override func otherMouseUp(with event: NSEvent) {
         guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }

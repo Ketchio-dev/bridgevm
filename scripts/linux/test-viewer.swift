@@ -108,7 +108,7 @@ struct ViewerTests {
         pointer(.press(.right), 100, 100)
         pointer(.press(.middle), 50, 125)
         pointer(.release(.middle), 50, 125)
-        pointer(.drag(.right), 150, 100)
+        pointer(.drag, 150, 100)
         pointer(.release(.right), 210, 20) // drag beyond the bottom right
         precondition(lines == ["POINTER move:0x0", "POINTER scroll:-1@16384x16384",
                                "POINTER right-press:16384x16384", "POINTER move:24575x16384", "POINTER release:32767x32767"])
@@ -191,7 +191,7 @@ struct ViewerTests {
         let afterMiddle = try String(contentsOf: ctl, encoding: .utf8)
         let press = "POINTER middle-press:8192x8192\n"
         let release = "POINTER release:8192x8192\n"
-        let drag = press + "POINTER move:16384x16384\nPOINTER release:32767x32767\n"
+        let drag = press + "POINTER move:8192x8192\nPOINTER move:16384x16384\nPOINTER release:32767x32767\n"
         precondition(afterMiddle == afterScroll + drag + press + release + press + release, "middle: \(afterMiddle)")
 
         // A sidecar can arrive and change without a framebuffer publish. Keep its inode
