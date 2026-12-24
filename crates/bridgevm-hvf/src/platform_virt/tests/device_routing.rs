@@ -550,3 +550,23 @@ fn flash_vars_snapshot_reflects_guest_programming() {
     write(&mut p, &mut mem, machine::FLASH_VARS.base, 4, 0x1234_5678);
     assert_eq!(&p.flash_vars_image()[0..4], &[0x78, 0x56, 0x34, 0x12]);
 }
+
+/// Two completions posted under one hold: one interrupt tells of both.
+#[test]
+fn completions_posted_together_raise_one_nvme_interrupt() {
+    let asq = machine::RAM_BASE + 0x1000;
+    let mut p = platform();
+    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x8000);
+    program_nvme_bar0(&mut p, &mut mem);
+    enable_nvme_msix_vector0(&mut p, &mut mem, 0x0801_0000, 35);
+    enable_nvme_controller(&mut p, &mut mem, asq, asq + 0x1000);
+    p.take_pending_msix();
+    for slot in 0..2 {
+        let sqe = encode_nvme_sqe(0x06, slot as u16, 0, asq + 0x2000, 0x01, 0, 0);
+        assert!(mem.write_bytes(asq + slot * crate::nvme::SQ_ENTRY_SIZE, &sqe));
+    }
+    let doorbell = machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE;
+    write(&mut p, &mut mem, doorbell, 4, 2);
+    assert_eq!(p.nvme_command_trace().len(), 2);
+    assert_eq!(p.take_pending_msix().len(), 1);
+}
