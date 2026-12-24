@@ -150,12 +150,7 @@ impl VirtPlatform {
         let mut fw_cfg = FwCfg::new();
         // Minimal real control entries the firmware/OS consult.
         if config.devices.virtio_boot_media_present {
-            let order = if config.devices.disk_boots_first {
-                DISK_FIRST_BOOTORDER
-            } else {
-                VIRTIO_BLK_PCI_BOOTORDER
-            };
-            fw_cfg.add_file("bootorder", order.to_vec());
+            fw_cfg.add_file("bootorder", VIRTIO_BLK_PCI_BOOTORDER.to_vec());
         }
         // `etc/system-states` advertises which ACPI S-states are enabled; the
         // firmware may write it back, so it is writable. 6 bytes: S3, S4, ... .
