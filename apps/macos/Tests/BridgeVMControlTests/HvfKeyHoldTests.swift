@@ -246,11 +246,10 @@ final class HvfKeyHoldTests: XCTestCase {
         }
         let id = UUID()
         for hold in [false, true] {
-            var receipt = HvfInputCapabilityReceipt(id: id)
-            for line in ["BVAGENT CMD INPUTCAPS \(id.uuidString) exit=0", "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536",
-                         "BVINPUT_CHORDS \(id.uuidString) MODIFIER_CHORDS"] + (hold ? ["BVINPUT_KEYS \(id.uuidString) HOLD"] : []) {
-                XCTAssertNil(receipt.consume(line))
-            }
+            var receipt = HvfInputCapabilitiesRequest(id: id)
+            XCTAssertEqual(receipt.consume(lines: ["BVAGENT CMD INPUTCAPS \(id.uuidString) exit=0", "BVINPUT_CAPS \(id.uuidString) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536",
+                         "BVINPUT_CHORDS \(id.uuidString) MODIFIER_CHORDS"] + (hold ? ["BVINPUT_KEYS \(id.uuidString) HOLD"] : [])
+                + ["BVAGENT END INPUTCAPS \(id.uuidString)"]), .supported)
             XCTAssertEqual(receipt.supports(.key("down:ctrl+s")), hold)
             XCTAssertEqual(receipt.supports(.key("up:left")), hold)
             XCTAssertTrue(receipt.supports(.key("ctrl+s")))

@@ -14,21 +14,21 @@ final class HvfScrollUnitsRoutingTests: XCTestCase {
             router.beginOwnedBoot(binding: binding)
             var command = ""
             _ = router.poll(binding: binding, serviceReady: true, lines: [], now: now) { command = $0; return true }
-            XCTAssertFalse(router.scrollUnits, "still negotiating")
+            XCTAssertFalse(router.takes(.scrollUnits), "still negotiating")
             let id = command.split(separator: " ").last.map(String.init) ?? "missing"
             let lines = ["BVAGENT CMD \(command) exit=0", "BVINPUT_CAPS \(id) 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"]
                 + (marker ? ["BVINPUT_POINTER \(id) SCROLL_UNITS"] : []) + ["BVAGENT END \(command)"]
             _ = router.poll(binding: binding, serviceReady: true, lines: lines, now: now) { _ in false }
             _ = router.poll(binding: binding, serviceReady: true, lines: [], now: now) { _ in false }
             XCTAssertEqual(router.state, .ready)
-            XCTAssertEqual(router.scrollUnits, marker)
+            XCTAssertEqual(router.takes(.scrollUnits), marker)
             XCTAssertEqual(router.route(.pointer("scrollunits:-12,5@0x0"), binding: binding, now: now), marker ? .queued : .refused)
             XCTAssertEqual(router.route(.pointer("scroll:-1@0x0"), binding: binding, now: now), .queued, "notches still work")
             XCTAssertFalse(router.failed)
         }
         var attached = HvfSessionInputRouter()
         attached.attachUnknown(binding: binding)
-        XCTAssertFalse(attached.scrollUnits, "the VMM's HID wheel takes notches only")
+        XCTAssertFalse(attached.takes(.scrollUnits), "the VMM's HID wheel takes notches only")
     }
 
     @MainActor
@@ -94,7 +94,7 @@ final class HvfScrollUnitsRoutingTests: XCTestCase {
             + marker + "BVAGENT END \(command)\n").utf8))
         try handle.close()
         session.poll(); session.poll()
-        XCTAssertEqual(session.inputDriver.router.scrollUnits, scrollUnits)
+        XCTAssertEqual(session.inputDriver.router.takes(.scrollUnits), scrollUnits)
         // The pointer request the agent was sent last, decoded.
         try body(session) {
             let last = try String(contentsOf: control, encoding: .utf8).split(separator: "\n").last.map(String.init) ?? ""

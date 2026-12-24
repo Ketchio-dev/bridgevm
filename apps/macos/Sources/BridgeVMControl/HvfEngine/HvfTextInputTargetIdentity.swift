@@ -8,10 +8,7 @@ struct HvfTextInputTargetIdentity: Equatable {
 
 extension HvfSessionInputDriver {
     func invalidatesTextInputTarget(previous: HvfNegotiatedInputStream.State, lines: [String]) -> Bool {
-        (previous == .ready && router.state != .ready) || lines.contains(where: {
-            HvfGuestResetRecord.matches($0) || $0.hasPrefix("BVAGENT READY") ||
-                $0.hasPrefix("BVAGENT re-READY") || $0.hasPrefix("BVAGENT SERVICE start")
-        })
+        (previous == .ready && router.state != .ready) || lines.contains(where: HvfSessionInputFailure.endsAgentInstance)
     }
 
     func reportPollUpdate(_ update: HvfAcknowledgedInputStream.Update?, previous: HvfNegotiatedInputStream.State? = nil) {

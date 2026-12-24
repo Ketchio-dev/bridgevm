@@ -144,7 +144,7 @@ final class HvfSessionInputRouterTests: XCTestCase {
         XCTAssertTrue(router.fallback)
         XCTAssertEqual(router.count, 0)
         XCTAssertEqual(router.state, .ready, "the agent's negotiated encodings stay")
-        XCTAssertFalse(router.scrollUnits || router.pointerModifiers || router.middleButton)
+        XCTAssertFalse(router.takes(.scrollUnits) || router.takes(.pointerModifiers) || router.takes(.middleButton))
         XCTAssertTrue(router.modifierChords)
         for (line, at) in [("POINTER press:1x2", 0.1), ("KEY text-hex:6162", 0.1), ("POINTER move:5x6", 0.1),
                            ("POINTER release:5x6", 0.1)] { wrote(&router, line, at: at) }

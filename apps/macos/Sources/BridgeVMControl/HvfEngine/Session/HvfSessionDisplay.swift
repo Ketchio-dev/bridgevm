@@ -118,7 +118,7 @@ extension HvfEngineSession {
                            crop: CGRect? = nil, modifiers: String = "") -> Bool {
         guard !pause.holdsInput, let fit = HvfDisplayFit(viewSize: viewSize, imageSize: imageSize, crop: crop),
               let point = mappedPointer(location, viewSize: viewSize, imageSize: imageSize, crop: crop) else { return false }
-        let units = inputDriver.router.scrollUnits
+        let units = inputDriver.router.takes(.scrollUnits)
         // Windows scrolls in its scaled pixels: at the 200 % a Retina request asks for, a notch moves twice the pixels.
         let windowsScale = Double(displayResize.sent?.scale ?? 100) / 100
         let held = heldModifiers(modifiers)
@@ -153,7 +153,7 @@ extension HvfEngineSession {
     /// The `:<modifiers>` field for an agent that takes held modifiers on a pointer action, else nothing. Each
     /// request presses and releases them itself, so a drag's press and release carry their own.
     private func heldModifiers(_ modifiers: String) -> String {
-        modifiers.isEmpty || !inputDriver.router.pointerModifiers ? "" : ":" + modifiers
+        modifiers.isEmpty || !inputDriver.router.takes(.pointerModifiers) ? "" : ":" + modifiers
     }
 
     private func mappedPointer(_ location: CGPoint, viewSize: CGSize, imageSize: CGSize, crop: CGRect?) -> (x: UInt16, y: UInt16)? {
