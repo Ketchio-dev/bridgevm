@@ -30,7 +30,6 @@ struct NativeRuntimeSettingsRequest: Codable, Equatable, Sendable {
     let networkEnabled, durableDiskWritesEnabled, startWithBridgeVM: Bool?
     /// Only an explicit "auto" clears the saved override. A missing operand is never a choice.
     let guestResolution: String?
-    static let resolutionChoices = ["auto"] + HvfGuestResolutionPicker.resolutions
 }
 
 struct NativeRuntimeSettingsResponse: Codable, Sendable {

@@ -1,6 +1,8 @@
 import Foundation
 
 extension NativeRuntimeSettingsRequest {
+    static let resolutionChoices = ["auto"] + HvfGuestResolutionPicker.resolutions
+
     static var cpuLimit: Int {
         min(HvfEngineConfig.supportedCPURange.upperBound, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
     }
