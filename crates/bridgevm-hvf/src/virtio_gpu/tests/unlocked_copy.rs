@@ -229,6 +229,92 @@ fn frame(seed: u8) -> Vec<u8> {
 }
 
 #[test]
+fn offset_2d_scanout_translates_pixels_and_published_damage() {
+    use super::super::fb_sink_header::DAMAGE_RECT_OFFSET;
+
+    // The 8x4 display shows a window into an 11x6 resource.
+    let (rw, rh) = (W + 3, H + 2);
+    for unlocked in [false, true] {
+        for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8X8_UNORM] {
+            let mut guest = Guest::new(format, unlocked);
+            for cmd in [
+                request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &[2, format, rw, rh]),
+                attach_req(2, BACKING, rw * rh * 4),
+                request(VIRTIO_GPU_CMD_SET_SCANOUT, &[2, 1, W, H, 0, 2]),
+            ] {
+                assert_eq!(guest.command(&cmd), VIRTIO_GPU_RESP_OK_NODATA);
+            }
+            let whole = rect(0, 0, rw, rh);
+            let mut expected = vec![0; scanout_len(W, H)];
+            for (seed, flush, visible) in [
+                (1, whole, rect(0, 0, W, H)),
+                (2, rect(0, 0, 5, 3), rect(0, 0, 3, 2)),
+                (3, rect(8, 3, u32::MAX, u32::MAX), rect(6, 2, 2, 2)),
+            ] {
+                let pixels: Vec<_> = (0..rh)
+                    .flat_map(|y| (0..rw).flat_map(move |x| [x as u8, y as u8, seed, 0xff]))
+                    .collect();
+                guest.draw(&pixels);
+                assert_eq!(
+                    guest.command(&transfer_req(2, whole, 0)),
+                    VIRTIO_GPU_RESP_OK_NODATA
+                );
+                assert_eq!(
+                    guest.command(&flush_req(2, flush)),
+                    VIRTIO_GPU_RESP_OK_NODATA
+                );
+                for y in visible.y..visible.y + visible.height {
+                    for x in visible.x..visible.x + visible.width {
+                        let src = (((y + 1) * rw + x + 2) * 4) as usize;
+                        let dst = ((y * W + x) * 4) as usize;
+                        expected[dst..dst + 4]
+                            .copy_from_slice(&to_xrgb8888(&pixels[src..src + 4], format));
+                    }
+                }
+                let file = guest.display_file();
+                assert_eq!(guest.dev.scanout().unwrap().bytes, expected);
+                assert_eq!(&file[64..], expected);
+                let damage = [visible.x, visible.y, visible.width, visible.height]
+                    .map(|v| (v as u16).to_le_bytes())
+                    .concat();
+                assert_eq!(&file[DAMAGE_RECT_OFFSET..64], damage);
+            }
+            assert_eq!(guest.copies, if unlocked { 6 } else { 0 });
+            // Outside the bound view: neither pixels nor the file sequence change.
+            let before = guest.display_file();
+            let disjoint = flush_req(2, rect(0, 1, 2, 2));
+            assert_eq!(guest.command(&disjoint), VIRTIO_GPU_RESP_OK_NODATA);
+            assert_eq!(guest.display_file(), before);
+            assert_eq!(guest.dev.scanout().unwrap().bytes, expected);
+        }
+    }
+}
+
+#[test]
+fn offset_2d_scanout_honors_a_smaller_view_until_rebound() {
+    let mut guest = Guest::new(FORMAT_B8G8R8A8_UNORM, true);
+    let mut pixels = frame(7);
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel[3] = 0;
+    }
+    guest.draw(&pixels);
+    // Both strides stay W pixels; the selected view is only 2x1.
+    let view = request(VIRTIO_GPU_CMD_SET_SCANOUT, &[3, 2, 2, 1, 0, 1]);
+    assert_eq!(guest.command(&view), VIRTIO_GPU_RESP_OK_NODATA);
+    guest.present(rect(0, 0, W, H));
+    let mut expected = vec![0; pixels.len()];
+    let start = ((2 * W + 3) * 4) as usize;
+    expected[..8].copy_from_slice(&pixels[start..start + 8]);
+    assert_eq!(guest.dev.scanout().unwrap().bytes, expected);
+
+    let full = set_scanout_req(1, W, H);
+    assert_eq!(guest.command(&full), VIRTIO_GPU_RESP_OK_NODATA);
+    let flush = flush_req(1, rect(0, 0, W, H));
+    assert_eq!(guest.command(&flush), VIRTIO_GPU_RESP_OK_NODATA);
+    assert_eq!(&guest.display_file()[64..], pixels);
+}
+
+#[test]
 fn display_fb_is_byte_identical_to_the_inline_copy() {
     for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8X8_UNORM] {
         let mut inline = Guest::new(format, false);

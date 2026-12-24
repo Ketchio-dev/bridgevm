@@ -7,44 +7,49 @@ pub(crate) fn composite_resource_to_scanout(
     scanout_width: u32,
     scanout_height: u32,
     resource: &GpuResource,
+    view: Option<Rect>,
     rect: Rect,
-) {
-    let x_end = rect
+) -> Option<Rect> {
+    // Both SET_SCANOUT and RESOURCE_FLUSH are in resource coordinates. Clip
+    // before subtracting the view origin, including when the display is smaller.
+    let view = view.unwrap_or(Rect {
+        x: 0,
+        y: 0,
+        width: scanout_width,
+        height: scanout_height,
+    });
+    let x = rect.x.max(view.x);
+    let y = rect.y.max(view.y);
+    let right = rect
         .x
         .saturating_add(rect.width)
-        .min(scanout_width)
+        .min(view.x.saturating_add(view.width.min(scanout_width)))
         .min(resource.width);
-    let y_end = rect
+    let bottom = rect
         .y
         .saturating_add(rect.height)
-        .min(scanout_height)
+        .min(view.y.saturating_add(view.height.min(scanout_height)))
         .min(resource.height);
-    if x_end <= rect.x || y_end <= rect.y {
-        return;
+    if right <= x || bottom <= y {
+        return None;
     }
-    if matches!(
-        resource.format,
-        FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM
-    ) {
-        let row_bytes = ((x_end - rect.x) as usize) * 4;
-        for y in rect.y..y_end {
-            let src = ((y as usize) * (resource.width as usize) + (rect.x as usize)) * 4;
-            let dst = ((y as usize) * (scanout_width as usize) + (rect.x as usize)) * 4;
-            compositor_bgr::convert_bgr_row_to_xrgb(
-                &resource.host_pixels[src..src + row_bytes],
-                &mut scanout[dst..dst + row_bytes],
-            );
-        }
-        return;
+    let damage = Rect {
+        x: x - view.x,
+        y: y - view.y,
+        width: right - x,
+        height: bottom - y,
+    };
+    let row_bytes = damage.width as usize * 4;
+    for row in 0..damage.height {
+        let src = ((y + row) as usize * resource.width as usize + x as usize) * 4;
+        let dst = ((damage.y + row) as usize * scanout_width as usize + damage.x as usize) * 4;
+        convert_row_to_xrgb(
+            &resource.host_pixels[src..src + row_bytes],
+            &mut scanout[dst..dst + row_bytes],
+            resource.format,
+        );
     }
-    for y in rect.y..y_end {
-        for x in rect.x..x_end {
-            let src = ((y as usize) * (resource.width as usize) + (x as usize)) * 4;
-            let dst = ((y as usize) * (scanout_width as usize) + (x as usize)) * 4;
-            let pixel = &resource.host_pixels[src..src + 4];
-            scanout[dst..dst + 4].copy_from_slice(&to_xrgb8888(pixel, resource.format));
-        }
-    }
+    Some(damage)
 }
 
 #[cfg(test)]
