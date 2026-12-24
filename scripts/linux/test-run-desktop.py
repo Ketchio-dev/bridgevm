@@ -251,6 +251,27 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         (self.root / "done").touch()
         self.assertEqual(child.wait(timeout=5), 0)
 
+    def test_screenshot_discards_pixels_if_probe_exits_during_capture(self):
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_stdio import Console
+            from vmctl_frame import capture
+            display = self.root / "display.fb"
+            console = Console(files, display, self.root / "input.ctl")
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+            child = files.enter_context(subprocess.Popen(
+                [sys.executable, "-B", "-c", "import sys; sys.stdin.read(); sys.exit(23)"], stdin=subprocess.PIPE))
+            shot = b'{"command":"screenshot"}'
+            self.assertTrue(console.reply(child, shot)["ok"])
+
+            def exit_during_capture(*args, **kwargs):
+                image = capture(*args, **kwargs)
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=5), 23)
+                return image
+
+            with patch("desktop_stdio.capture", exit_during_capture):
+                self.assertEqual(console.reply(child, shot), {"ok": False, "error": "exited"})
+
     def test_stdio_progress_keeps_a_large_screenshot_connected(self):
         child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))
         child.stdin.write(b'{"command":"screenshot"}\n')
