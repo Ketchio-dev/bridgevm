@@ -50,7 +50,8 @@ final class NativeCLISetNetworkTests: XCTestCase {
         let mixed = NativeRuntimeSettingsRequest(schema: .network, requestID: UUID().uuidString,
             library: library.identity, appInstanceID: instance, vmID: id,
             savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: saved),
-            cpuCount: 1, memoryMiB: 2048, networkEnabled: false, durableDiskWritesEnabled: nil, startWithBridgeVM: nil, guestResolution: nil, commandKeyMode: nil, retinaEnabled: nil)
+            cpuCount: 1, memoryMiB: 2048, networkEnabled: false, durableDiskWritesEnabled: nil, startWithBridgeVM: nil, guestResolution: nil, commandKeyMode: nil,
+            retinaEnabled: nil, hardwareCursorEnabled: nil)
         XCTAssertThrowsError(try model.setPreference(mixed, context: .init(deadline: NativeRuntimeTransport.now + 1),
                                                      validateOwner: owner.validateCurrentOwnership)) { error in
             XCTAssertEqual(error as? NativeRuntimeError, .invalidMessage)

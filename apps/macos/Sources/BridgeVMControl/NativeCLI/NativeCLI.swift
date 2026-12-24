@@ -86,6 +86,10 @@ extension NativeCLI {
             let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, retinaEnabled: enabled)
             try output(result, json: options.json, text: result.text)
             return result.exitStatus
+        case let .setHardwareCursor(id, enabled):
+            let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, hardwareCursorEnabled: enabled)
+            try output(result, json: options.json, text: result.text)
+            return result.exitStatus
         case let .setResolution(id, mode):
             let result = NativeCLISetPreference.run(rootURL: options.libraryRoot, id: id, guestResolution: mode)
             try output(result, json: options.json, text: result.text)

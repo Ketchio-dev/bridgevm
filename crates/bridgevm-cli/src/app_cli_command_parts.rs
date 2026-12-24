@@ -30,6 +30,11 @@ impl AppCommand {
                 args.extend(["--retina".into(), retina.into()]);
                 return args;
             }
+            Self::SetHardwareCursor { id, hardware_cursor } => {
+                let mut args = super::create_arguments::native_id_arguments("set-hardware-cursor", Some(id));
+                args.extend(["--hardware-cursor".into(), hardware_cursor.into()]);
+                return args;
+            }
             Self::SetCommandKey { id, command_key } => {
                 let mut args = super::create_arguments::native_id_arguments("set-command-key", Some(id));
                 args.extend(["--command-key".into(), command_key.into()]);

@@ -49,7 +49,8 @@ final class NativeCLISetResolutionTests: XCTestCase {
             let request = NativeRuntimeSettingsRequest(schema: schema, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: UUID().uuidString, vmID: saved.slug, savedDigest: digest,
                 cpuCount: nil, memoryMiB: nil, networkEnabled: nil, durableDiskWritesEnabled: nil,
-                startWithBridgeVM: autoStart, guestResolution: mode, commandKeyMode: nil, retinaEnabled: nil)
+                startWithBridgeVM: autoStart, guestResolution: mode, commandKeyMode: nil,
+                retinaEnabled: nil, hardwareCursorEnabled: nil)
             return try model.setPreference(request, context: .init(deadline: deadline), validateOwner: library.validateCurrentIdentity)
         }
         XCTAssertEqual(try send("auto"), .modelUnavailable)

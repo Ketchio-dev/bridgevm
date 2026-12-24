@@ -53,7 +53,8 @@ final class NativeCLISetRetinaTests: XCTestCase {
                 library: handle.identity, appInstanceID: UUID().uuidString, vmID: vm.slug,
                 savedDigest: try NativeRuntimeConfigurationIdentity.digest(config: vm), cpuCount: nil, memoryMiB: nil,
                 networkEnabled: nil, durableDiskWritesEnabled: nil, startWithBridgeVM: nil, guestResolution: nil,
-                commandKeyMode: key, retinaEnabled: enabled)
+                commandKeyMode: key,
+                retinaEnabled: enabled, hardwareCursorEnabled: nil)
             return try model.setPreference(request, context: .init(deadline: deadline), validateOwner: handle.validateCurrentIdentity)
         }
         XCTAssertEqual(try send(saved, false), .modelUnavailable)
