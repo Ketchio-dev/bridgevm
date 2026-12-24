@@ -9,7 +9,6 @@ mod driver_ready_status;
 mod helpers;
 mod malformed_descriptor_access;
 mod queue_pending;
-mod read_into;
 mod ready_queue;
 
 #[test]
@@ -348,70 +347,6 @@ fn tx_notify_strips_virtio_net_header_posts_used_and_raises_msix() {
 }
 
 #[test]
-fn tx_notify_reuses_descriptor_and_packet_scratch_across_frames() {
-    let mut dev = VirtioPciNet::new_loopback();
-    let mut mem = TestMem::new(0x4000_0000, 0x20000);
-    let desc = 0x4000_1000;
-    let avail = 0x4000_2000;
-    let used = 0x4000_3000;
-    let hdr = 0x4000_4000;
-    let payload = 0x4000_5000;
-    let frame1 = b"\x02\x00\x00\x00\x00\x01\x52\x54\x00\x42\x56\x01\x08\x00first";
-    let frame2 = b"\x02\x00\x00\x00\x00\x01\x52\x54\x00\x42\x56\x01\x08\x00again";
-
-    setup_ready_queue(&mut dev, &mut mem, 1, desc, avail, used, 1);
-    mem.write(hdr, &[0; VIRTIO_NET_HDR_LEN]);
-    mem.write(payload, frame1);
-    write_desc(
-        &mut mem,
-        desc,
-        0,
-        hdr,
-        VIRTIO_NET_HDR_LEN as u32,
-        DESC_F_NEXT,
-        1,
-    );
-    write_desc(&mut mem, desc, 1, payload, frame1.len() as u32, 0, 0);
-    mem.write(avail + 2, &1u16.to_le_bytes());
-    mem.write(avail + 4, &0u16.to_le_bytes());
-
-    pci_write(&mut dev, PCI_NOTIFY_CFG_OFFSET + 4, 4, 0, &mut mem);
-
-    let desc_cap = dev.net.descriptor_scratch.capacity();
-    let desc_ptr = dev.net.descriptor_scratch.as_ptr();
-    let packet_cap = dev.net.tx_packet_scratch.capacity();
-    let packet_ptr = dev.net.tx_packet_scratch.as_ptr();
-    assert!(desc_cap >= 2);
-    assert!(packet_cap >= VIRTIO_NET_HDR_LEN + frame1.len());
-
-    mem.write(hdr, &[0; VIRTIO_NET_HDR_LEN]);
-    mem.write(payload, frame2);
-    write_desc(
-        &mut mem,
-        desc,
-        2,
-        hdr,
-        VIRTIO_NET_HDR_LEN as u32,
-        DESC_F_NEXT,
-        3,
-    );
-    write_desc(&mut mem, desc, 3, payload, frame2.len() as u32, 0, 0);
-    mem.write(avail + 2, &2u16.to_le_bytes());
-    mem.write(avail + 6, &2u16.to_le_bytes());
-
-    pci_write(&mut dev, PCI_NOTIFY_CFG_OFFSET + 4, 4, 0, &mut mem);
-
-    assert_eq!(
-        dev.backend().transmitted_frames(),
-        &[frame1.to_vec(), frame2.to_vec()]
-    );
-    assert_eq!(dev.net.descriptor_scratch.capacity(), desc_cap);
-    assert_eq!(dev.net.descriptor_scratch.as_ptr(), desc_ptr);
-    assert_eq!(dev.net.tx_packet_scratch.capacity(), packet_cap);
-    assert_eq!(dev.net.tx_packet_scratch.as_ptr(), packet_ptr);
-}
-
-#[test]
 fn tx_chain_rejects_oversized_guest_length_before_growing_scratch() {
     let mut mem = TestMem::new(0x4000_0000, 0x1000);
     let desc_table = 0x4000_0100;
@@ -511,92 +446,6 @@ fn rx_pending_msix_survives_until_vector_is_programmed() {
         }]
     );
     assert!(!dev.stats().queues[0].pending_msix);
-}
-
-#[test]
-fn rx_pump_reuses_descriptor_scratch_across_frames_without_packet_copy() {
-    let mut dev = VirtioPciNet::new_loopback();
-    let mut mem = TestMem::new(0x4000_0000, 0x20000);
-    let desc = 0x4000_1000;
-    let avail = 0x4000_2000;
-    let used = 0x4000_3000;
-    let buf1 = 0x4000_4000;
-    let buf2 = 0x4000_5000;
-    let frame1 = b"\x52\x54\x00\x42\x56\x01\x02\x00\x00\x00\x00\x01\x08\x00one";
-    let frame2 = b"\x52\x54\x00\x42\x56\x01\x02\x00\x00\x00\x00\x01\x08\x00two";
-
-    setup_ready_queue(&mut dev, &mut mem, 0, desc, avail, used, 0);
-    write_desc(&mut mem, desc, 0, buf1, 128, DESC_F_WRITE, 0);
-    mem.write(avail + 2, &1u16.to_le_bytes());
-    mem.write(avail + 4, &0u16.to_le_bytes());
-    dev.backend_mut().push_receive(frame1.to_vec());
-
-    assert!(dev.pump_receive(&mut mem));
-
-    let desc_cap = dev.net.descriptor_scratch.capacity();
-    let desc_ptr = dev.net.descriptor_scratch.as_ptr();
-    assert!(desc_cap >= 1);
-
-    write_desc(&mut mem, desc, 1, buf2, 128, DESC_F_WRITE, 0);
-    mem.write(avail + 2, &2u16.to_le_bytes());
-    mem.write(avail + 6, &1u16.to_le_bytes());
-    dev.backend_mut().push_receive(frame2.to_vec());
-
-    assert!(dev.pump_receive(&mut mem));
-
-    assert_eq!(
-        &mem.read(buf1 + VIRTIO_NET_HDR_LEN as u64, frame1.len()),
-        frame1
-    );
-    assert_eq!(
-        &mem.read(buf2 + VIRTIO_NET_HDR_LEN as u64, frame2.len()),
-        frame2
-    );
-    assert_eq!(dev.net.descriptor_scratch.capacity(), desc_cap);
-    assert_eq!(dev.net.descriptor_scratch.as_ptr(), desc_ptr);
-}
-
-#[test]
-fn rx_pump_reuses_backend_receive_scratch_across_frames() {
-    let mut dev = VirtioPciNet::new_loopback();
-    let mut mem = TestMem::new(0x4000_0000, 0x20000);
-    let desc = 0x4000_1000;
-    let avail = 0x4000_2000;
-    let used = 0x4000_3000;
-    let buf1 = 0x4000_4000;
-    let buf2 = 0x4000_5000;
-    let frame1 = [0x33u8; 96];
-    let frame2 = [0x44u8; 64];
-
-    setup_ready_queue(&mut dev, &mut mem, 0, desc, avail, used, 0);
-    write_desc(&mut mem, desc, 0, buf1, 160, DESC_F_WRITE, 0);
-    mem.write(avail + 2, &1u16.to_le_bytes());
-    mem.write(avail + 4, &0u16.to_le_bytes());
-    dev.backend_mut().push_receive(frame1);
-
-    assert!(dev.pump_receive(&mut mem));
-    let rx_cap = dev.net.rx_frame_scratch.capacity();
-    let rx_ptr = dev.net.rx_frame_scratch.as_ptr();
-    assert!(rx_cap >= frame1.len());
-    assert!(dev.net.rx_frame_scratch.is_empty());
-
-    write_desc(&mut mem, desc, 1, buf2, 160, DESC_F_WRITE, 0);
-    mem.write(avail + 2, &2u16.to_le_bytes());
-    mem.write(avail + 6, &1u16.to_le_bytes());
-    dev.backend_mut().push_receive(frame2);
-
-    assert!(dev.pump_receive(&mut mem));
-    assert_eq!(dev.net.rx_frame_scratch.capacity(), rx_cap);
-    assert_eq!(dev.net.rx_frame_scratch.as_ptr(), rx_ptr);
-    assert!(dev.net.rx_frame_scratch.is_empty());
-    assert_eq!(
-        &mem.read(buf1 + VIRTIO_NET_HDR_LEN as u64, frame1.len()),
-        &frame1
-    );
-    assert_eq!(
-        &mem.read(buf2 + VIRTIO_NET_HDR_LEN as u64, frame2.len()),
-        &frame2
-    );
 }
 
 /// A frame larger than the guest's receive buffer can never be delivered. It was kept and retried

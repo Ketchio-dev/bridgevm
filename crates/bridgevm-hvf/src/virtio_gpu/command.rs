@@ -1,20 +1,6 @@
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::virtio_gpu_3d;
-use crate::virtio_gpu_3d::CtrlHdr3d;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_CREATE;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_DESTROY;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_GET_CAPSET;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_GET_CAPSET_INFO;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_RESOURCE_CREATE_3D;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_SUBMIT_3D;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D;
-use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D;
 
 impl VirtioGpu {
     pub(crate) fn handle_cursor_request_into(&mut self, request: &[u8], out: &mut Vec<u8>) {
@@ -38,64 +24,43 @@ impl VirtioGpu {
             response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, None);
             return;
         };
-        match hdr.typ {
-            VIRTIO_GPU_CMD_GET_DISPLAY_INFO => self.response_display_info_into(Some(hdr), out),
-            VIRTIO_GPU_CMD_GET_EDID => self.response_edid_into(Some(hdr), out),
-            VIRTIO_GPU_CMD_RESOURCE_CREATE_2D => {
-                self.resource_create_2d_into(request, Some(hdr), out)
+        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, Some(hdr));
+        let result = match hdr.typ {
+            VIRTIO_GPU_CMD_GET_DISPLAY_INFO => {
+                self.response_display_info_into(hdr, out);
+                Ok(())
             }
-            VIRTIO_GPU_CMD_RESOURCE_UNREF => self.resource_unref_into(request, Some(hdr), out),
-            VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING => {
-                self.attach_backing_into(mem, request, Some(hdr), out)
+            VIRTIO_GPU_CMD_GET_EDID => {
+                self.response_edid_into(hdr, out);
+                Ok(())
             }
-            VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING => {
-                self.detach_backing_into(request, Some(hdr), out)
-            }
-            VIRTIO_GPU_CMD_SET_SCANOUT => self.set_scanout_into(request, Some(hdr), out),
-            VIRTIO_GPU_CMD_SET_SCANOUT_BLOB => self.set_scanout_blob_into(request, Some(hdr), out),
-            VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D => {
-                self.transfer_to_host_2d_into(mem, request, Some(hdr), out)
-            }
-            VIRTIO_GPU_CMD_RESOURCE_FLUSH => self.resource_flush_into(mem, request, Some(hdr), out),
-            VIRTIO_GPU_CMD_GET_CAPSET_INFO
-            | VIRTIO_GPU_CMD_GET_CAPSET
-            | VIRTIO_GPU_CMD_RESOURCE_CREATE_BLOB
-            | VIRTIO_GPU_CMD_CTX_CREATE
-            | VIRTIO_GPU_CMD_CTX_DESTROY
-            | VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE
-            | VIRTIO_GPU_CMD_CTX_DETACH_RESOURCE
-            | VIRTIO_GPU_CMD_RESOURCE_CREATE_3D
-            | VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D
-            | VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D
-            | VIRTIO_GPU_CMD_SUBMIT_3D
-            | VIRTIO_GPU_CMD_RESOURCE_MAP_BLOB
-            | VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB => {
-                let hdr3d = CtrlHdr3d::parse(request).unwrap();
-                self.record_3d_command(hdr3d.typ);
-                if hdr3d.typ == VIRTIO_GPU_CMD_CTX_DESTROY {
+            VIRTIO_GPU_CMD_RESOURCE_CREATE_2D => self.resource_create_2d(request),
+            VIRTIO_GPU_CMD_RESOURCE_UNREF => self.resource_unref(request),
+            VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING => self.attach_backing(mem, request),
+            VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING => self.detach_backing(request),
+            VIRTIO_GPU_CMD_SET_SCANOUT => self.set_scanout(request),
+            VIRTIO_GPU_CMD_SET_SCANOUT_BLOB => self.set_scanout_blob(request),
+            VIRTIO_GPU_CMD_TRANSFER_TO_HOST_2D => self.transfer_to_host_2d(mem, request),
+            VIRTIO_GPU_CMD_RESOURCE_FLUSH => self.resource_flush(mem, request),
+            _ => {
+                self.record_3d_command(hdr.typ);
+                if hdr.typ == VIRTIO_GPU_CMD_CTX_DESTROY {
                     let ctx_resources: Vec<u32> = self
                         .blob_scanout
                         .iter()
                         .map(|scanout| scanout.resource_id)
                         .chain(self.scanout_mappings.keys().copied())
-                        .filter(|&id| self.three_d.ctx_has_resource(hdr3d.ctx_id, id))
+                        .filter(|&id| self.three_d.ctx_has_resource(hdr.ctx_id, id))
                         .collect();
                     for resource_id in ctx_resources {
                         self.release_scanout_blob(resource_id);
                     }
                 }
-                if !self
-                    .three_d
-                    .handle_with_mem_into(Some(mem), request, hdr3d, out)
-                {
-                    virtio_gpu_3d::response_hdr_into(
-                        out,
-                        virtio_gpu_3d::VIRTIO_GPU_RESP_ERR_UNSPEC,
-                        Some(hdr3d),
-                    );
-                }
+                self.three_d.execute(Some(mem), request, hdr, out)
             }
-            _ => response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, Some(hdr)),
+        };
+        if let Err(error) = result {
+            response_hdr_into(out, error, Some(hdr));
         }
     }
 }

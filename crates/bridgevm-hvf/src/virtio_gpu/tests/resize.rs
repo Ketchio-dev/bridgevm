@@ -73,9 +73,7 @@ fn set_2d_scanout(dev: &mut VirtioPciGpu, resource_id: u32, width: u32, height: 
     );
     request.extend_from_slice(&0u32.to_le_bytes());
     request.extend_from_slice(&resource_id.to_le_bytes());
-    let mut response = Vec::new();
-    dev.gpu.set_scanout_into(&request, None, &mut response);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    assert_eq!(dev.gpu.set_scanout(&request), Ok(()));
 }
 
 // 2D scanout resize transitions.

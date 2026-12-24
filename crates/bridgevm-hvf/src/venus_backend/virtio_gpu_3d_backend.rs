@@ -12,25 +12,13 @@ use crate::virtio_gpu_3d::{
     ScanoutSource, Submit3dResult, Transfer3dArgs, VirtioGpu3dBackend,
 };
 
-pub(crate) fn venus_start_trace_ffi_reject(what: &str, capset_id: u32, version: u32, reason: &str) {
-    if crate::virtio_gpu_trace::venus_start_trace_enabled() {
-        println!(
-            "venus-start: ffi {what} capset_id={capset_id} version={version} REJECT: {reason}"
-        );
-    }
-}
-
 impl VirtioGpu3dBackend for VenusBackend {
     fn capset_count(&self) -> u32 {
         self.capsets.len() as u32
     }
 
     fn capset_info(&mut self, capset_index: u32) -> Option<CapsetInfo> {
-        let info = self.capsets.get(capset_index as usize).copied();
-        if crate::virtio_gpu_trace::venus_start_trace_enabled() {
-            println!("venus-start: capset_info index={capset_index} -> {info:?}");
-        }
-        info
+        self.capsets.get(capset_index as usize).copied()
     }
 
     fn capset(&mut self, capset_id: u32, version: u32) -> Option<Vec<u8>> {
@@ -47,16 +35,9 @@ impl VirtioGpu3dBackend for VenusBackend {
             ..
         }) = self.advertised_capset(capset_id)
         else {
-            venus_start_trace_ffi_reject("capset_into", capset_id, version, "not advertised");
             return false;
         };
         if version > max_version {
-            venus_start_trace_ffi_reject(
-                "capset_into",
-                capset_id,
-                version,
-                "version > max_version",
-            );
             return false;
         }
         let start = out.len();
@@ -522,28 +503,6 @@ impl VirtioGpu3dBackend for VenusBackend {
 
     fn poll_fences(&mut self) {
         host_gl::rebind_last_context();
-        // Passive stall accounting: observe the gap since the previous poll
-        // before doing any renderer work, so a long gap is attributed to the
-        // interval that actually elapsed. Never routed through trace_sample(),
-        // which would drop late records.
-        let now = std::time::Instant::now();
-        let since_last = self
-            .last_poll_at
-            .map(|last| now.saturating_duration_since(last));
-        self.last_poll_at = Some(now);
-        let outstanding = self.outstanding_fences.values().sum::<usize>();
-        if let Some(record) = self.poll_stall.observe_poll(
-            since_last,
-            DEFAULT_STALL_THRESHOLD,
-            self.contexts.len(),
-            outstanding,
-        ) {
-            eprintln!("{}", record.format(self.protocol.label()));
-        }
-        // Feed the timer-sampled watchdog too: it reports the case the
-        // passive detector structurally cannot -- polling stopping outright.
-        self.poll_watchdog
-            .observe_poll(self.contexts.len(), outstanding);
         // Retires VirGL (vrend) fences and advances their queries, so it is
         // not gated on outstanding fences. Venus and Neptune fences retire on
         // the renderer's sync threads (VIRGL_RENDERER_ASYNC_FENCE_CB).

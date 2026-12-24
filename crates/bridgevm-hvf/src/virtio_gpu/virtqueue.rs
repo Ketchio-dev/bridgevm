@@ -185,7 +185,7 @@ impl VirtioGpu {
         {
             let fence = CompletedFence {
                 ctx_id: hdr.ctx_id,
-                ring_idx: hdr.ring_idx(),
+                ring_idx: hdr.ring_idx,
                 fence_id: hdr.fence_id,
             };
             if self.three_d.create_fence(fence) {

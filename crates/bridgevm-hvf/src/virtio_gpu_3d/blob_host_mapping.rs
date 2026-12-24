@@ -1,193 +1,78 @@
 //! Host-visible blob mapping into the shm window: map/unmap, interval allocation, rejection accounting.
 
 use super::*;
-use crate::virtio_gpu_trace::venus_start_trace_enabled;
-
-pub(crate) fn aligned_u64(value: u64, align: u64) -> bool {
-    value % align == 0
-}
-
-pub(crate) fn aligned_usize(value: usize, align: usize) -> bool {
-    value % align == 0
-}
 
 impl VirtioGpu3d {
-    pub(crate) fn resource_map_blob_into(
+    pub(crate) fn resource_map_blob(
         &mut self,
         request: &[u8],
         hdr: CtrlHdr3d,
         out: &mut Vec<u8>,
-    ) {
-        if request.len() < RESOURCE_MAP_BLOB_LEN {
-            venus_start_trace_map_blob_reject(
-                0,
-                u64::MAX,
-                0,
-                self.shm_window_size,
-                "short request",
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let resource_id = read_le_u32(request, 24).unwrap_or(0);
-        let shm_offset = read_le_u64(request, 32).unwrap_or(u64::MAX);
-        let Some(resource) = self.blob_resources.get(&resource_id) else {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                0,
-                self.shm_window_size,
-                "unknown blob resource",
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        };
-        if resource.mapped.is_some() || resource.blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                resource.size,
-                self.shm_window_size,
-                if resource.mapped.is_some() {
-                    "already mapped"
-                } else {
-                    "blob_mem not HOST3D"
-                },
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let size = resource.size;
+    ) -> Result<(), u32> {
+        let [resource_id, _padding] = read_words(request, 24)?;
+        let shm_offset = read_le_u64(request, 32).ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
+        let size = self
+            .blob_resources
+            .get(&resource_id)
+            .filter(|blob| blob.mapped.is_none() && blob.blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D)
+            .map(|blob| blob.size)
+            .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
         let page_size = self
             .shm_port
             .as_ref()
             .map_or(GpuShmPageSize::default(), |port| port.page_size())
             .bytes();
-        // Validate against the page-rounded footprint the mapping will occupy.
-        // The guest chose `size`; one within a page of u64::MAX has none.
-        let Some(rounded_size) = size.checked_next_multiple_of(page_size as u64) else {
-            let window = self.shm_window_size;
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                window,
-                "size overflows",
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        };
-        if !aligned_u64(shm_offset, page_size as u64)
-            || shm_offset
-                .checked_add(rounded_size)
-                .is_none_or(|end| end > self.shm_window_size)
-            || self.interval_overlaps(shm_offset, rounded_size)
+        // The page-rounded footprint the mapping will occupy. The guest chose
+        // `size`; one within a page of u64::MAX has none. Both supported HVF
+        // granules divide a macOS host page, so rounding to the selected granule
+        // stays within the host page containing the end of the blob.
+        let map_size = size
+            .checked_next_multiple_of(page_size as u64)
+            .filter(|&map_size| {
+                shm_offset % page_size as u64 == 0
+                    && shm_offset
+                        .checked_add(map_size)
+                        .is_some_and(|end| end <= self.shm_window_size)
+                    && !self.interval_overlaps(shm_offset, map_size)
+            })
+            .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
+        let backend = self
+            .backend
+            .as_mut()
+            .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
+        let mapped = backend
+            .map_blob(resource_id)
+            .ok_or(VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY)?;
+        let mappable = !mapped.host_ptr.is_null()
+            && mapped.host_ptr as usize % page_size == 0
+            && mapped.size as u64 >= size;
+        if !mappable
+            || !self.shm_port.as_mut().is_some_and(|port| {
+                port.map(mapped.host_ptr, map_size as usize, shm_offset)
+                    .is_ok()
+            })
         {
-            let reason = if !aligned_u64(shm_offset, page_size as u64) {
-                "shm_offset is not mapping-page aligned"
-            } else if shm_offset
-                .checked_add(rounded_size)
-                .is_none_or(|end| end > self.shm_window_size)
-            {
-                "exceeds shm window"
-            } else {
-                "overlaps mapped interval"
-            };
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                self.shm_window_size,
-                reason,
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let Some(backend) = self.backend.as_mut() else {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                self.shm_window_size,
-                "no 3D backend",
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        };
-        let Some(mapped) = backend.map_blob(resource_id) else {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                self.shm_window_size,
-                "backend map_blob failed",
-            );
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, Some(hdr));
-            return;
-        };
-        // The host mapping backs whole host pages. Both supported HVF
-        // granules divide a macOS host page, so rounding to the selected
-        // granule stays within the host page containing the end of the blob.
-        let map_size = rounded_size as usize;
-        if mapped.host_ptr.is_null()
-            || !aligned_usize(mapped.host_ptr as usize, page_size)
-            || (mapped.size as u64) < size
-        {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                self.shm_window_size,
-                if mapped.host_ptr.is_null() {
-                    "backend host_ptr null"
-                } else if !aligned_usize(mapped.host_ptr as usize, page_size) {
-                    "backend host_ptr unaligned"
-                } else {
-                    "backend mapping smaller than blob"
-                },
-            );
             backend.unmap_blob(resource_id);
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, Some(hdr));
-            return;
-        }
-        let Some(port) = self.shm_port.as_mut() else {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                self.shm_window_size,
-                "no shm map port",
-            );
-            backend.unmap_blob(resource_id);
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, Some(hdr));
-            return;
-        };
-        if port.map(mapped.host_ptr, map_size, shm_offset).is_err() {
-            venus_start_trace_map_blob_reject(
-                resource_id,
-                shm_offset,
-                size,
-                self.shm_window_size,
-                "shm port map failed",
-            );
-            backend.unmap_blob(resource_id);
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, Some(hdr));
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY);
         }
         if let Some(resource) = self.blob_resources.get_mut(&resource_id) {
-            resource.mapped = Some((shm_offset, map_size));
+            resource.mapped = Some((shm_offset, map_size as usize));
         }
         self.mapped_intervals
-            .insert(shm_offset, (map_size as u64, resource_id));
-        if venus_start_trace_enabled() {
-            println!(
-                "venus-start: map_blob OK resource={resource_id} shm_offset={shm_offset:#x} size={size} map_size={map_size} map_info={:#x}",
-                mapped.map_info & VIRTIO_GPU_MAP_CACHE_MASK
-            );
-        }
+            .insert(shm_offset, (map_size, resource_id));
         response_hdr_into(out, VIRTIO_GPU_RESP_OK_MAP_INFO, Some(hdr));
         out.extend_from_slice(&(mapped.map_info & VIRTIO_GPU_MAP_CACHE_MASK).to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
+        Ok(())
+    }
+
+    pub(crate) fn resource_unmap_blob(&mut self, request: &[u8]) -> Result<(), u32> {
+        let [resource_id, _padding] = read_words(request, 24)?;
+        if !self.blob_resources.contains_key(&resource_id) {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
+        }
+        self.unmap_blob_resource(resource_id);
+        Ok(())
     }
 
     pub(crate) fn unmap_blob_resource(&mut self, resource_id: u32) {
@@ -208,14 +93,10 @@ impl VirtioGpu3d {
     }
 
     pub(crate) fn unmap_all_blobs(&mut self) {
-        self.blob_unmap_ids_scratch.clear();
-        self.blob_unmap_ids_scratch
-            .extend(self.blob_resources.keys().copied());
-        let mut ids = std::mem::take(&mut self.blob_unmap_ids_scratch);
-        for resource_id in ids.drain(..) {
+        let ids: Vec<u32> = self.blob_resources.keys().copied().collect();
+        for resource_id in ids {
             self.unmap_blob_resource(resource_id);
         }
-        self.blob_unmap_ids_scratch = ids;
     }
 
     pub(crate) fn interval_overlaps(&self, start: u64, size: u64) -> bool {

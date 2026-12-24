@@ -2,7 +2,6 @@ use super::display::*;
 use super::*;
 use crate::msix::MsixMessage;
 use crate::pcie::VIRTIO_GPU_MSIX_VECTOR_COUNT;
-use crate::virtio_gpu_3d::CompletedFence;
 use crate::virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_HOST3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_GET_CAPSET_INFO;
 use helpers::*;
@@ -301,122 +300,6 @@ fn trace_never_samples_away_nonempty_submits() {
 }
 
 #[test]
-fn trace_command_reuses_field_scratch_across_records() {
-    let path = trace_test_path("command-field-scratch");
-    let (mut dev, _backend) = dev_with_mock();
-    dev.gpu.trace = crate::virtio_gpu_trace::VirtioGpuTraceRecorder::test_file(&path);
-    let mut mem = TestMem::new(0x4000_0000, 0x10000);
-    let req = {
-        let mut req = ctrl_req(VIRTIO_GPU_CMD_GET_CAPSET_INFO);
-        req.extend_from_slice(&0u32.to_le_bytes());
-        req.extend_from_slice(&0u32.to_le_bytes());
-        req
-    };
-
-    let _ = submit_control(&mut dev, &mut mem, &req, 40);
-    let cap = dev.gpu.trace_fields_scratch.capacity();
-    let ptr = dev.gpu.trace_fields_scratch.as_ptr();
-    assert!(cap > 0);
-    assert!(dev.gpu.trace_fields_scratch.is_empty());
-
-    let _ = submit_control(&mut dev, &mut mem, &req, 40);
-
-    assert_eq!(dev.gpu.trace_fields_scratch.capacity(), cap);
-    assert_eq!(dev.gpu.trace_fields_scratch.as_ptr(), ptr);
-    assert!(dev.gpu.trace_fields_scratch.is_empty());
-    drop(dev);
-    let contents = std::fs::read_to_string(&path).unwrap();
-    let _ = std::fs::remove_file(path);
-    assert!(contents.matches("\"event\":\"command\"").count() >= 2);
-}
-
-#[test]
-fn trace_non_command_events_reuse_field_scratch() {
-    let path = trace_test_path("non-command-field-scratch");
-    let mut dev = VirtioPciGpu::new(1600, 900);
-    dev.gpu.trace = crate::virtio_gpu_trace::VirtioGpuTraceRecorder::disabled();
-    dev.gpu.trace_fields_scratch = String::new();
-
-    dev.gpu.write_status(1);
-    dev.gpu.write_driver_features(0xffff);
-    dev.gpu.trace_queue_notify(42);
-    assert_eq!(dev.gpu.trace_fields_scratch.capacity(), 0);
-
-    dev.gpu.trace = crate::virtio_gpu_trace::VirtioGpuTraceRecorder::test_file(&path);
-    dev.gpu.write_status(1);
-    dev.gpu.write_driver_features(0xffff);
-    dev.gpu.trace_common_read(REG_STATUS, 4, 1);
-    dev.gpu.trace_queue_notify(42);
-    dev.gpu.trace_fence_create(
-        CompletedFence {
-            ctx_id: 1,
-            ring_idx: 2,
-            fence_id: 3,
-        },
-        true,
-        "accepted",
-    );
-    dev.gpu.trace_fence_complete(CompletedFence {
-        ctx_id: 1,
-        ring_idx: 2,
-        fence_id: 3,
-    });
-    dev.gpu.trace_fence_delivery(
-        CompletedFence {
-            ctx_id: 1,
-            ring_idx: 2,
-            fence_id: 3,
-        },
-        24,
-    );
-    let cap = dev.gpu.trace_fields_scratch.capacity();
-    let ptr = dev.gpu.trace_fields_scratch.as_ptr();
-    assert!(cap > 0);
-    assert!(dev.gpu.trace_fields_scratch.is_empty());
-
-    dev.gpu.write_status(1);
-    dev.gpu.write_driver_features(0xffff);
-    dev.gpu.trace_common_read(REG_STATUS, 4, 1);
-    dev.gpu.trace_queue_notify(42);
-    dev.gpu.trace_fence_create(
-        CompletedFence {
-            ctx_id: 1,
-            ring_idx: 2,
-            fence_id: 3,
-        },
-        true,
-        "accepted",
-    );
-    dev.gpu.trace_fence_complete(CompletedFence {
-        ctx_id: 1,
-        ring_idx: 2,
-        fence_id: 3,
-    });
-    dev.gpu.trace_fence_delivery(
-        CompletedFence {
-            ctx_id: 1,
-            ring_idx: 2,
-            fence_id: 3,
-        },
-        24,
-    );
-
-    assert_eq!(dev.gpu.trace_fields_scratch.capacity(), cap);
-    assert_eq!(dev.gpu.trace_fields_scratch.as_ptr(), ptr);
-    assert!(dev.gpu.trace_fields_scratch.is_empty());
-    drop(dev);
-    let contents = std::fs::read_to_string(&path).unwrap();
-    let _ = std::fs::remove_file(path);
-    assert!(contents.contains("\"event\":\"device_status\""));
-    assert!(contents.contains("\"event\":\"driver_features\""));
-    assert!(contents.contains("\"event\":\"common_read\""));
-    assert!(contents.contains("\"event\":\"queue_notify\""));
-    assert!(contents.contains("\"event\":\"fence_create\""));
-    assert!(contents.contains("\"event\":\"fence_complete\""));
-    assert!(contents.contains("\"event\":\"fence_deliver\""));
-}
-
-#[test]
 fn get_display_info_reports_configured_scanout() {
     let mut dev = VirtioPciGpu::new(1600, 900);
     let mut mem = TestMem::new(0x4000_0000, 0x20000);
@@ -668,162 +551,46 @@ fn gather_readable_rejects_oversized_guest_length_before_growing_scratch() {
 }
 
 #[test]
-fn control_queue_reuses_descriptor_request_and_response_scratch_for_immediate_commands() {
-    let mut dev = VirtioPciGpu::new(4, 3);
-    let mut mem = TestMem::new(0x4000_0000, 0x20000);
-    let request = ctrl_req(VIRTIO_GPU_CMD_GET_DISPLAY_INFO);
-
-    let first = submit_control(&mut dev, &mut mem, &request, 408);
-    assert_eq!(
-        read_le_u32(&first, 0),
-        Some(VIRTIO_GPU_RESP_OK_DISPLAY_INFO)
-    );
-    let first_desc_capacity = dev.gpu.descriptor_scratch.capacity();
-    let first_request_capacity = dev.gpu.request_scratch.capacity();
-    let first_response_capacity = dev.gpu.response_scratch.capacity();
-    let first_response_ptr = dev.gpu.response_scratch.as_ptr();
-    assert!(dev.gpu.descriptor_scratch.is_empty());
-    assert!(dev.gpu.request_scratch.is_empty());
-    assert!(dev.gpu.response_scratch.is_empty());
-    assert!(first_desc_capacity >= 2);
-    assert!(first_request_capacity >= request.len());
-    assert!(first_response_capacity >= first.len());
-
-    let second = submit_control(&mut dev, &mut mem, &request, 408);
-    assert_eq!(
-        read_le_u32(&second, 0),
-        Some(VIRTIO_GPU_RESP_OK_DISPLAY_INFO)
-    );
-    assert_eq!(dev.gpu.descriptor_scratch.capacity(), first_desc_capacity);
-    assert_eq!(dev.gpu.request_scratch.capacity(), first_request_capacity);
-    assert_eq!(dev.gpu.response_scratch.capacity(), first_response_capacity);
-    assert_eq!(dev.gpu.response_scratch.as_ptr(), first_response_ptr);
-    assert!(dev.gpu.descriptor_scratch.is_empty());
-    assert!(dev.gpu.request_scratch.is_empty());
-    assert!(dev.gpu.response_scratch.is_empty());
-}
-
-#[test]
-fn attach_backing_reuses_resource_backing_and_preserves_on_malformed_request() {
+fn a_malformed_attach_keeps_the_backing_and_a_new_one_replaces_it() {
     let mut gpu = VirtioGpu::new(4, 3);
     let mem = TestMem::new(0x4000_0000, 0x20000);
-    let mut response = Vec::new();
     let mut create = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D);
-    create.extend_from_slice(&1u32.to_le_bytes());
-    create.extend_from_slice(&FORMAT_B8G8R8A8_UNORM.to_le_bytes());
-    create.extend_from_slice(&4u32.to_le_bytes());
-    create.extend_from_slice(&3u32.to_le_bytes());
-    let hdr = CtrlHdr::parse(&create).unwrap();
-    gpu.resource_create_2d_into(&create, Some(hdr), &mut response);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
+    for value in [1, FORMAT_B8G8R8A8_UNORM, 4, 3] {
+        create.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(gpu.resource_create_2d(&create), Ok(()));
 
-    let mut attach = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
-    attach.extend_from_slice(&1u32.to_le_bytes());
-    attach.extend_from_slice(&2u32.to_le_bytes());
-    attach.extend_from_slice(&0x4000_8000u64.to_le_bytes());
-    attach.extend_from_slice(&4u32.to_le_bytes());
-    attach.extend_from_slice(&0u32.to_le_bytes());
-    attach.extend_from_slice(&0x4000_9000u64.to_le_bytes());
-    attach.extend_from_slice(&8u32.to_le_bytes());
-    attach.extend_from_slice(&0u32.to_le_bytes());
-    let hdr = CtrlHdr::parse(&attach).unwrap();
-    gpu.attach_backing_into(&mem, &attach, Some(hdr), &mut response);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-    let resource = gpu.resources.get(&1).unwrap();
+    let attach = |entries: &[(u64, u32)]| {
+        let mut attach = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
+        attach.extend_from_slice(&1u32.to_le_bytes());
+        attach.extend_from_slice(&2u32.to_le_bytes());
+        for (addr, len) in entries {
+            attach.extend_from_slice(&addr.to_le_bytes());
+            attach.extend_from_slice(&u64::from(*len).to_le_bytes());
+        }
+        attach
+    };
+    let backing = |gpu: &VirtioGpu| {
+        let resource = &gpu.resources[&1];
+        let entries = resource.backing.iter();
+        let entries: Vec<_> = entries.map(|entry| (entry.addr, entry.len)).collect();
+        (entries, resource.backing_len)
+    };
+    let first = [(0x4000_8000, 4), (0x4000_9000, 8)];
+    assert_eq!(gpu.attach_backing(&mem, &attach(&first)), Ok(()));
+    assert_eq!(backing(&gpu), (first.to_vec(), 12));
+    // Two entries announced, one sent.
     assert_eq!(
-        resource.backing,
-        vec![
-            BackingEntry {
-                addr: 0x4000_8000,
-                len: 4
-            },
-            BackingEntry {
-                addr: 0x4000_9000,
-                len: 8
-            },
-        ]
+        gpu.attach_backing(&mem, &attach(&[(0x4000_a000, 4)])),
+        Err(VIRTIO_GPU_RESP_ERR_UNSPEC)
     );
-    assert_eq!(resource.backing_len, 12);
-    assert_eq!(
-        resource.backing_len,
-        resource
-            .backing
-            .iter()
-            .map(|entry| u64::from(entry.len))
-            .sum::<u64>()
-    );
-    let backing_ptr = resource.backing.as_ptr();
-    let backing_capacity = resource.backing.capacity();
-
-    let mut malformed = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
-    malformed.extend_from_slice(&1u32.to_le_bytes());
-    malformed.extend_from_slice(&2u32.to_le_bytes());
-    malformed.extend_from_slice(&0x4000_a000u64.to_le_bytes());
-    malformed.extend_from_slice(&4u32.to_le_bytes());
-    malformed.extend_from_slice(&0u32.to_le_bytes());
-    let hdr = CtrlHdr::parse(&malformed).unwrap();
-    gpu.attach_backing_into(&mem, &malformed, Some(hdr), &mut response);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_ERR_UNSPEC));
-    let resource = gpu.resources.get(&1).unwrap();
-    assert_eq!(resource.backing_len, 12);
-    assert_eq!(resource.backing.as_ptr(), backing_ptr);
-    assert_eq!(resource.backing.capacity(), backing_capacity);
-    assert_eq!(
-        resource.backing,
-        vec![
-            BackingEntry {
-                addr: 0x4000_8000,
-                len: 4
-            },
-            BackingEntry {
-                addr: 0x4000_9000,
-                len: 8
-            },
-        ]
-    );
-
-    let mut reattach = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING);
-    reattach.extend_from_slice(&1u32.to_le_bytes());
-    reattach.extend_from_slice(&2u32.to_le_bytes());
-    reattach.extend_from_slice(&0x4000_b000u64.to_le_bytes());
-    reattach.extend_from_slice(&16u32.to_le_bytes());
-    reattach.extend_from_slice(&0u32.to_le_bytes());
-    reattach.extend_from_slice(&0x4000_c000u64.to_le_bytes());
-    reattach.extend_from_slice(&32u32.to_le_bytes());
-    reattach.extend_from_slice(&0u32.to_le_bytes());
-    let hdr = CtrlHdr::parse(&reattach).unwrap();
-    gpu.attach_backing_into(&mem, &reattach, Some(hdr), &mut response);
-    assert_eq!(read_le_u32(&response, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
-    let resource = gpu.resources.get(&1).unwrap();
-    assert_eq!(resource.backing.as_ptr(), backing_ptr);
-    assert_eq!(resource.backing.capacity(), backing_capacity);
-    assert_eq!(
-        resource.backing,
-        vec![
-            BackingEntry {
-                addr: 0x4000_b000,
-                len: 16
-            },
-            BackingEntry {
-                addr: 0x4000_c000,
-                len: 32
-            },
-        ]
-    );
-    assert_eq!(resource.backing_len, 48);
-    assert_eq!(
-        resource.backing_len,
-        resource
-            .backing
-            .iter()
-            .map(|entry| u64::from(entry.len))
-            .sum::<u64>()
-    );
+    assert_eq!(backing(&gpu), (first.to_vec(), 12));
+    let second = [(0x4000_b000, 16), (0x4000_c000, 32)];
+    assert_eq!(gpu.attach_backing(&mem, &attach(&second)), Ok(()));
+    assert_eq!(backing(&gpu), (second.to_vec(), 48));
 
     let mut detach = ctrl_req(VIRTIO_GPU_CMD_RESOURCE_DETACH_BACKING);
     detach.extend_from_slice(&1u32.to_le_bytes());
-    gpu.detach_backing_into(&detach, None, &mut response);
-    let resource = &gpu.resources[&1];
-    assert!(resource.backing.is_empty());
-    assert_eq!(resource.backing_len, 0);
+    assert_eq!(gpu.detach_backing(&detach), Ok(()));
+    assert_eq!(backing(&gpu), (Vec::new(), 0));
 }

@@ -218,9 +218,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
     fn after_common_write(&mut self, _mem: &mut dyn GuestMemoryMut) {}
     fn before_status_write(&mut self, _value: u64) {}
     fn after_driver_features_write(&mut self, _value: u64) {}
-    /// `queue` is `None` for the config vector.
-    fn after_msix_vector_write(&self, _queue: Option<u32>, _raw: u16) {}
-    fn after_queue_enable_write(&self, _enable: u64) {}
     /// Raised before the queue vectors on every MSI-X raise.
     fn raise_config_msix(
         &mut self,
@@ -232,7 +229,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
     }
     /// A pending vector the MSI-X table delivered.
     fn msix_delivered(&mut self, _vector: u16) {}
-    fn trace_queue_msix(&self, _what: &str, _queue_index: usize, _vector: u16) {}
 
     /// Access to the common, ISR, device-config and notify windows.
     fn pci_access(
@@ -515,7 +511,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
         if common_access_touches(COMMON_CONFIG_MSIX_VECTOR, 2, offset, size) {
             let vector = merge(pci.config_msix_vector.into(), COMMON_CONFIG_MSIX_VECTOR, 2) as u16;
             self.pci_mut().config_msix_vector = self.accept_msix_vector(vector);
-            self.after_msix_vector_write(None, vector);
             return true;
         }
         if common_access_touches(COMMON_DEVICE_STATUS, 1, offset, size) {
@@ -540,7 +535,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
             let vector = merge(u64::from(queue.msix_vector), COMMON_QUEUE_MSIX_VECTOR, 2) as u16;
             let accepted = self.accept_msix_vector(vector);
             self.pci_mut().queues[queue_sel as usize].msix_vector = accepted;
-            self.after_msix_vector_write(Some(queue_sel), vector);
             return true;
         }
         if common_access_touches(COMMON_QUEUE_ENABLE, 2, offset, size) {
@@ -549,7 +543,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
             if !queue.ready {
                 queue.last_avail_idx = 0;
             }
-            self.after_queue_enable_write(enable);
             return true;
         }
         if common_access_touches(COMMON_QUEUE_DESC, 8, offset, size) {
@@ -590,7 +583,6 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
             let queue_index = pending.trailing_zeros() as usize;
             let vector = self.pci().queues[queue_index].msix_vector;
             if vector == VIRTIO_MSI_NO_VECTOR {
-                self.trace_queue_msix("no-vector (ISR path)", queue_index, vector);
                 pending &= !(1u8 << queue_index);
                 continue;
             }
@@ -598,10 +590,8 @@ pub(crate) trait VirtioPciDevice<C: Copy + Default, const N: usize> {
                 let pci = self.pci_mut();
                 pci.queues[queue_index].pending_msix = false;
                 pci.pending_msix_queue_bits &= !(1u8 << queue_index);
-                self.trace_queue_msix("raised", queue_index, vector);
                 out.push(message);
             } else {
-                self.trace_queue_msix("held (disabled/masked)", queue_index, vector);
             }
             pending &= !(1u8 << queue_index);
         }

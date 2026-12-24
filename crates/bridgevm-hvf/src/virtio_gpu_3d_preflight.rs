@@ -261,8 +261,7 @@ pub fn probe_virtio_gpu_3d_host_preflight() -> VirtioGpu3dHostPreflight {
 
 fn handle(gpu: &mut VirtioGpu3d, request: &[u8]) -> Vec<u8> {
     let hdr = CtrlHdr3d::parse(request).expect("synthetic request header");
-    gpu.handle(request, hdr)
-        .expect("synthetic virtio-gpu 3D request")
+    gpu.handle(None, request, hdr)
 }
 
 fn push_blocker(blockers: &mut Vec<String>, ok: bool, blocker: &str) {

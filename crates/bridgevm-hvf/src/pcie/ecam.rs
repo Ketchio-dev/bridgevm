@@ -141,11 +141,7 @@ impl PcieEcam {
         };
         let dword_reg = addr.reg & !0x3;
         let dword = func.read_dword(dword_reg);
-        let value = extract(dword, addr.reg, size);
-        if addr.bdf() == VIRTIO_GPU_BDF {
-            venus_start_trace_cfg("cfg_read", addr.reg, size, value);
-        }
-        value
+        extract(dword, addr.reg, size)
     }
 
     /// Write `size` (1, 2 or 4) bytes of config space at `ecam_offset`. Writes to
@@ -155,9 +151,6 @@ impl PcieEcam {
     pub fn cfg_write(&mut self, ecam_offset: u64, size: u8, value: u64) {
         self.mmio_mru.set(None);
         let addr = CfgAddr::from_ecam_offset(ecam_offset);
-        if addr.bdf() == VIRTIO_GPU_BDF {
-            venus_start_trace_cfg("cfg_write", addr.reg, size, value);
-        }
         let Some(func) = self.function_at_mut(addr.bdf()) else {
             return;
         };

@@ -216,13 +216,12 @@ impl VirtioGpu {
         response: &[u8],
         handle_ns: u64,
     ) {
-        venus_start_trace_command(request, hdr, response);
         if !self.trace.enabled() {
             return;
         }
         let response_type = read_le_u32(response, 0).unwrap_or(0);
         let submit_diagnostic = (hdr.typ == VIRTIO_GPU_CMD_SUBMIT_3D)
-            .then(|| self.three_d.take_submit_diagnostic())
+            .then(|| self.three_d.last_submit_diagnostic.take())
             .flatten();
         if hdr.typ == VIRTIO_GPU_CMD_SUBMIT_3D && response_type == VIRTIO_GPU_RESP_OK_NODATA {
             // Sample only EMPTY submissions: the Windows KMD's 60 Hz vsync
@@ -272,7 +271,7 @@ impl VirtioGpu {
                 hdr.flags & VIRTIO_GPU_FLAG_FENCE != 0,
                 hdr.fence_id,
                 hdr.ctx_id,
-                hdr.ring_idx(),
+                hdr.ring_idx,
                 request.len(),
                 response_type
             );
@@ -302,7 +301,7 @@ impl VirtioGpu {
                     response_header.flags & VIRTIO_GPU_FLAG_FENCE != 0,
                     response_header.fence_id,
                     response_header.ctx_id,
-                    response_header.ring_idx()
+                    response_header.ring_idx
                 );
             } else {
                 fields.push_str(",\"response_header_valid\":false");

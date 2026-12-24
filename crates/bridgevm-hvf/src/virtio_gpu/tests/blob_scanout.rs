@@ -254,63 +254,6 @@ fn set_scanout_blob_guest_flush_presents_pixels_with_stride_and_offset() {
 }
 
 #[test]
-fn set_scanout_blob_guest_flush_reuses_row_scratch() {
-    let (mut dev, _) = dev_with_mock();
-    let mut mem = TestMem::new(0x4000_0000, 0x30000);
-    let backing = 0x4000_8000;
-    let backing_bytes = [
-        0x10, 0x20, 0x30, 0xff, 0x40, 0x50, 0x60, 0xee, 0x70, 0x80, 0x90, 0xdd, 0xa0, 0xb0, 0xc0,
-        0xcc,
-    ];
-    mem.write(backing, &backing_bytes);
-
-    let create = create_blob_req(17, VIRTIO_GPU_BLOB_MEM_GUEST, 16, &[(backing, 16)]);
-    assert_eq!(
-        read_le_u32(&submit_control(&mut dev, &mut mem, &create, 24), 0),
-        Some(VIRTIO_GPU_RESP_OK_NODATA)
-    );
-
-    let set_scanout = set_scanout_blob_req(17, 2, 2, FORMAT_B8G8R8A8_UNORM, 8, 0);
-    assert_eq!(
-        read_le_u32(&submit_control(&mut dev, &mut mem, &set_scanout, 24), 0),
-        Some(VIRTIO_GPU_RESP_OK_NODATA)
-    );
-    let flush = flush_req(
-        17,
-        Rect {
-            x: 0,
-            y: 0,
-            width: 2,
-            height: 2,
-        },
-    );
-
-    assert_eq!(
-        read_le_u32(&submit_control(&mut dev, &mut mem, &flush, 24), 0),
-        Some(VIRTIO_GPU_RESP_OK_NODATA)
-    );
-    assert!(dev.gpu.blob_row_scratch.is_empty());
-    assert!(dev.gpu.blob_row_scratch.capacity() >= 8);
-    let row_scratch = (
-        dev.gpu.blob_row_scratch.as_ptr(),
-        dev.gpu.blob_row_scratch.capacity(),
-    );
-
-    assert_eq!(
-        read_le_u32(&submit_control(&mut dev, &mut mem, &flush, 24), 0),
-        Some(VIRTIO_GPU_RESP_OK_NODATA)
-    );
-    assert!(dev.gpu.blob_row_scratch.is_empty());
-    assert_eq!(
-        (
-            dev.gpu.blob_row_scratch.as_ptr(),
-            dev.gpu.blob_row_scratch.capacity()
-        ),
-        row_scratch
-    );
-}
-
-#[test]
 fn set_scanout_blob_guest_split_backing_row_falls_back_to_pixel_reads() {
     let (mut dev, _) = dev_with_mock();
     let mut mem = TestMem::new(0x4000_0000, 0x30000);

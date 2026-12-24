@@ -185,8 +185,6 @@ fn serve_venus_worker(
                 forward_fences(backend.drain_completed_fences(), fence_tx, fence_done);
             }
             VenusWorkerWake::Message(VenusWorkerMessage::Shutdown) => {
-                // Shutdown quiet is not a stall.
-                backend.poll_watchdog.disarm();
                 backend.reset();
                 return;
             }
@@ -247,9 +245,6 @@ mod threaded_worker_tests {
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
             resource_ids_scratch: Vec::new(),
-            poll_stall: PollStallDetector::new(),
-            last_poll_at: None,
-            poll_watchdog: Arc::new(PollWatchdog::new()),
         }
     }
 
@@ -745,11 +740,6 @@ pub struct VenusBackend {
     // reusable scratch vector.
     pub(crate) resource_iovecs: BTreeMap<u32, Vec<iovec>>,
     pub(crate) resource_ids_scratch: Vec<u32>,
-    pub(crate) poll_stall: PollStallDetector,
-    pub(crate) last_poll_at: Option<std::time::Instant>,
-    /// Timer-sampled companion to `poll_stall`, which can only judge a gap
-    /// when the *next* poll arrives and so cannot see polling stopping.
-    pub(crate) poll_watchdog: Arc<PollWatchdog>,
 }
 
 impl Clone for VenusBackend {
@@ -765,9 +755,6 @@ impl Clone for VenusBackend {
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
             resource_ids_scratch: Vec::new(),
-            poll_stall: PollStallDetector::new(),
-            last_poll_at: None,
-            poll_watchdog: Arc::new(PollWatchdog::new()),
         }
     }
 }
@@ -790,9 +777,6 @@ impl VenusBackend {
         if let Some(status) = windows_renderer_status(linux_venus(), dxmt_requested, &capsets)? {
             eprintln!("{status}");
         }
-        if crate::virtio_gpu_trace::venus_start_trace_enabled() {
-            println!("venus-start: advertised capsets {capsets:?}");
-        }
         Ok(Self {
             protocol,
             shared,
@@ -804,9 +788,6 @@ impl VenusBackend {
             resources: BTreeSet::new(),
             resource_iovecs: BTreeMap::new(),
             resource_ids_scratch: Vec::new(),
-            poll_stall: PollStallDetector::new(),
-            last_poll_at: None,
-            poll_watchdog: armed_poll_watchdog(protocol.label()),
         })
     }
 

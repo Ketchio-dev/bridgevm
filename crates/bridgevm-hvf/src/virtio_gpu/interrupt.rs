@@ -40,10 +40,8 @@ impl VirtioGpu {
         }
         if let Some(message) = msix.raise(vector, function_enabled, function_masked) {
             self.pending_config_change = false;
-            venus_start_trace_msix("config raised", vector, function_enabled, function_masked);
             out.push(message);
         } else {
-            venus_start_trace_msix("config held", vector, function_enabled, function_masked);
         }
     }
 }

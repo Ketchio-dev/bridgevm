@@ -3,7 +3,7 @@
 use super::backing_copy_cursor::{read_from_backing_into_from, BackingReadCursor};
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::virtio_gpu_3d::BlobMemEntry;
+use crate::virtio_gpu_3d::read_mem_entries;
 use crate::virtio_gpu_3d::VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY;
 
 /// The cumulative 2D pixel and retained backing-storage limit. Requests that
@@ -21,11 +21,7 @@ pub(crate) struct GpuResource {
     pub(crate) backing_len: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BackingEntry {
-    pub(crate) addr: u64,
-    pub(crate) len: u32,
-}
+pub(crate) use crate::virtio_gpu_3d::BlobMemEntry as BackingEntry;
 
 pub(crate) fn copy_backing_to_resource(
     mem: &dyn GuestMemoryMut,
@@ -96,22 +92,15 @@ pub(crate) fn copy_backing_to_resource(
 }
 
 impl VirtioGpu {
-    pub(crate) fn resource_create_2d_into(
-        &mut self,
-        request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    pub(crate) fn resource_create_2d(&mut self, request: &[u8]) -> Result<(), u32> {
         let Some(resource_id) = read_le_u32(request, 24) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
         let format = read_le_u32(request, 28).unwrap_or(0);
         let width = read_le_u32(request, 32).unwrap_or(0);
         let height = read_le_u32(request, 36).unwrap_or(0);
         if resource_id == 0 || width == 0 || height == 0 || !format_supported(format) {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
         let Some(len) = u64::from(width)
             .checked_mul(u64::from(height))
@@ -119,8 +108,7 @@ impl VirtioGpu {
             .and_then(|bytes| usize::try_from(bytes).ok())
             .filter(|len| self.hostmem_after_create(resource_id, *len) < MAX_2D_HOSTMEM)
         else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY);
         };
         self.resources.insert(
             resource_id,
@@ -134,7 +122,7 @@ impl VirtioGpu {
             },
         );
         self.three_d.register_2d_resource(resource_id);
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
     fn hostmem_after_create(&self, resource_id: u32, len: usize) -> usize {
@@ -150,12 +138,7 @@ impl VirtioGpu {
         in_use.saturating_add(len)
     }
 
-    pub(crate) fn resource_unref_into(
-        &mut self,
-        request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    pub(crate) fn resource_unref(&mut self, request: &[u8]) -> Result<(), u32> {
         if let Some(resource_id) = read_le_u32(request, 24) {
             self.release_scanout_blob(resource_id);
             self.resources.remove(&resource_id);
@@ -164,29 +147,20 @@ impl VirtioGpu {
                 self.scanout_resource = None;
             }
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
-    pub(crate) fn attach_backing_into(
+    pub(crate) fn attach_backing(
         &mut self,
         mem: &dyn GuestMemoryMut,
         request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    ) -> Result<(), u32> {
         let Some(resource_id) = read_le_u32(request, 24) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
-        let nr_entries = read_le_u32(request, 28).unwrap_or(0);
-        let Some(entries_len) = (nr_entries as usize).checked_mul(16) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+        let Some(nr_entries) = read_le_u32(request, 28) else {
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
-        if request.len().saturating_sub(32) < entries_len {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
-        }
         if let Some(resource) = self.resources.get(&resource_id) {
             let retained = resource.backing.capacity().max(nr_entries as usize)
                 * std::mem::size_of::<BackingEntry>();
@@ -194,49 +168,21 @@ impl VirtioGpu {
                 .hostmem_after_create(resource_id, resource.host_pixels.len())
                 .saturating_add(retained);
             if total >= MAX_2D_HOSTMEM {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY, hdr);
-                return;
+                return Err(VIRTIO_GPU_RESP_ERR_OUT_OF_MEMORY);
             }
         }
-        let mut backing = Vec::with_capacity(nr_entries as usize);
-        let mut offset = 32usize;
-        let mut backing_len = 0u64;
-        for _ in 0..nr_entries {
-            let addr = read_le_u64(request, offset).unwrap();
-            let len = read_le_u32(request, offset + 8).unwrap();
-            backing.push(BlobMemEntry { addr, len });
-            backing_len += u64::from(len);
-            offset += 16;
-        }
+        let backing =
+            read_mem_entries(&request[32..], nr_entries).ok_or(VIRTIO_GPU_RESP_ERR_UNSPEC)?;
         if let Some(resource) = self.resources.get_mut(&resource_id) {
-            resource.backing.clear();
-            resource.backing_len = backing_len;
-            // Reserve exactly when growing: spare capacity is retained host memory.
-            resource.backing.reserve_exact(nr_entries as usize);
-            resource
-                .backing
-                .extend(backing.iter().map(|entry| BackingEntry {
-                    addr: entry.addr,
-                    len: entry.len,
-                }));
-        } else if self.three_d.is_3d_resource(resource_id) {
-            if !self.three_d.attach_3d_backing(mem, resource_id, &backing) {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-                return;
-            }
-        } else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            resource.backing_len = backing.iter().map(|entry| u64::from(entry.len)).sum();
+            resource.backing = backing;
+        } else if !self.three_d.attach_3d_backing(mem, resource_id, &backing) {
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
-    pub(crate) fn detach_backing_into(
-        &mut self,
-        request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    pub(crate) fn detach_backing(&mut self, request: &[u8]) -> Result<(), u32> {
         if let Some(resource_id) = read_le_u32(request, 24) {
             if let Some(resource) = self.resources.get_mut(&resource_id) {
                 resource.backing.clear();
@@ -244,20 +190,17 @@ impl VirtioGpu {
             } else if self.three_d.is_3d_resource(resource_id)
                 && !self.three_d.detach_3d_backing(resource_id)
             {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-                return;
+                return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
             }
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
-    pub(crate) fn transfer_to_host_2d_into(
+    pub(crate) fn transfer_to_host_2d(
         &mut self,
         mem: &dyn GuestMemoryMut,
         request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    ) -> Result<(), u32> {
         let rect = read_rect(request, 24).unwrap_or(Rect {
             x: 0,
             y: 0,
@@ -267,14 +210,12 @@ impl VirtioGpu {
         let offset = read_le_u64(request, 40).unwrap_or(0);
         let resource_id = read_le_u32(request, 48).unwrap_or(0);
         if self.queue_transfer(resource_id, rect, offset) {
-            response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-            return;
+            return Ok(());
         }
         let Some(resource) = self.resources.get_mut(&resource_id) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
         copy_backing_to_resource(mem, resource, rect, offset);
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 }
