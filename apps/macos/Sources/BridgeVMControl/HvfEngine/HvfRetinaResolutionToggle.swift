@@ -28,14 +28,13 @@ struct HvfRetinaResolutionToggle: View {
     }
 
     static func caption(_ setting: Bool?) -> String {
-        switch setting {
-        case nil:
-            "Windows keeps its own scaling. Retina is experimental and can use more CPU. Once enabled, turning it off requests 100% scaling on resize."
-        case true:
-            "Experimental: requests native pixels and 200% scaling on a Retina display. Very large windows use 100%. This can increase CPU usage."
-        case false:
-            "BridgeVM requests 100% scaling when the window resizes, overriding custom Windows scaling. Retina is experimental and can use more CPU."
+        guard let setting else {
+            return "Windows keeps its own scaling. Retina is experimental and can use more CPU. Once enabled, turning it off requests 100% scaling on resize."
         }
+        if setting {
+            return "Experimental: requests native pixels and 200% scaling on a Retina display. Very large windows use 100%. This can increase CPU usage."
+        }
+        return "BridgeVM requests 100% scaling when the window resizes, overriding custom Windows scaling. Retina is experimental and can use more CPU."
     }
 
     static func helpText(persists: Bool) -> String {

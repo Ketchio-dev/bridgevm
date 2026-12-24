@@ -229,11 +229,8 @@ struct LibraryDashboardDetail: View {
             return "\(config.displayWidth) × \(config.displayHeight)"
         }
         if HvfEngineConfig.virtioGpu2d(for: config) {
-            switch config.retinaResolution {
-            case true: return "Retina · Fit to window"
-            case false: return "100% scaling · Fit to window"
-            case nil: return "Fit to window"
-            }
+            guard let retina = config.retinaResolution else { return "Fit to window" }
+            return retina ? "Retina · Fit to window" : "100% scaling · Fit to window"
         }
         if let mode = HvfGuestResolutionPicker.firmwareMode(config.guestResolution) {
             return mode.replacingOccurrences(of: "x", with: " × ") + " at startup"
