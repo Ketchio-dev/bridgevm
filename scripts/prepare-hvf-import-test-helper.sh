@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Native selection is part of product import tests, including the Swift shim.
 set -euo pipefail
+if [[ -n ${BRIDGEVM_TEST_SNAPSHOT_HELPER:-} ]]; then
+    printf '%s\n' "$BRIDGEVM_TEST_SNAPSHOT_HELPER"
+    exit
+fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 host=$(rustc ${BRIDGEVM_CHECK_TOOLCHAIN:+"$BRIDGEVM_CHECK_TOOLCHAIN"} -vV | sed -n 's/^host: //p')
