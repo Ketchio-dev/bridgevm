@@ -151,6 +151,16 @@ class NativeCommandTests(unittest.TestCase):
         literal = vmctl.parser().parse_args(["text", "--json", "work", "--", "--stdin"])
         self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
 
+    def test_startup_resolution_requires_one_explicit_picker_mode_or_auto(self):
+        args = ["set-resolution", "개발-vm", "--resolution", "auto", "--json"]
+        with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
+            self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
+            for bad in (args[:2], args[:3] + ["3034x1862"], args + ["--resolution=1920x1080"]):
+                with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    vmctl.main(bad)
+                self.assertEqual(raised.exception.code, 2)
+            run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
+
     def test_toggle_selection_is_explicit_and_never_replayed(self):
         for name in ("network", "durable-disk-writes", "auto-start"):
             args = ["set-" + name, "개발-vm", "--" + name, "off", "--json"]
