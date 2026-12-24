@@ -332,8 +332,6 @@ fn a_guest_memory_primary_is_flushed_on_the_queue_thread() {
     dev.service_queue(&mut mem);
     let mut copy = dev.take_copy().expect("a copy for the queue thread");
     assert!(!path.exists(), "published under the lock");
-    // A vCPU's exit services the display while the scanout is out.
-    dev.service_deferred_3d_scanout();
     backing_copy_cursor::take_entry_visits();
     copy.run(&mem);
     // Not a search from the first of 75 pages for each of 240 rows.
@@ -344,9 +342,6 @@ fn a_guest_memory_primary_is_flushed_on_the_queue_thread() {
     dev.finish_copy(copy, &mut mem);
     assert_eq!(used_idx(&mem), used + 1);
     assert_eq!(dev.scanout().unwrap().bytes[..4], [1, 2, 3, 0]);
-    let stats = dev.stats();
-    assert_eq!(stats.scanout_readbacks, 1);
-    assert_eq!(stats.scanout_readback_bytes, LEN as u64);
 
     // A tiny blt and its flush stay in the pass.
     mem.write(page(0), &[4, 5, 6, 0xff]);

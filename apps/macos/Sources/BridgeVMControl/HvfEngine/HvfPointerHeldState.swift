@@ -37,7 +37,7 @@ struct HvfPointerHeldState {
         case "forwardpress": buttons |= 16
         default: break
         }
-        guard buttons != 0, fields[0] != "wheel" else { return }
+        guard buttons != 0, fields[0] != "wheel", fields[0] != "moveby" else { return }
         location = fields[1].split(separator: "@").last.map(String.init) // a scroll's position follows its `@`
     }
 

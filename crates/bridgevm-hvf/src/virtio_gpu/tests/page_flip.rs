@@ -11,12 +11,6 @@ fn send(dev: &mut VirtioPciGpu, mem: &mut TestMem, req: &[u8]) {
     assert_eq!(read_le_u32(&reply, 0), Some(VIRTIO_GPU_RESP_OK_NODATA));
 }
 
-fn service(dev: &mut VirtioPciGpu) {
-    dev.gpu.queue_scanout_deadline(); // Fresh flush.
-    dev.gpu.queue_scanout_deadline(); // Dispatch.
-    dev.gpu.queue_scanout_deadline(); // Collect if ready.
-}
-
 fn check_skipped_flip(in_flight: bool) {
     const BASE: u32 = 30;
     const A: u32 = 31;
@@ -24,9 +18,6 @@ fn check_skipped_flip(in_flight: bool) {
     let backend = Arc::new(Mutex::new(MockBackend::new_venus()));
     let mut dev = VirtioPciGpu::with_3d_backend(16, 16, Box::new(backend.clone()));
     let mut mem = TestMem::new(0x4000_0000, 0x30000);
-    dev.set_3d_scanout_deferred(true);
-    dev.set_3d_scanout_async_present(true);
-    backend.lock().unwrap().async_present = true;
 
     // Coherent host images: A changes two pixels, B changes only the second.
     for (id, first, second) in [(BASE, 0x10, 0x11), (A, 0xa0, 0xa1), (B, 0xa0, 0xb1)] {
@@ -51,26 +42,25 @@ fn check_skipped_flip(in_flight: bool) {
     };
     send(&mut dev, &mut mem, &set_scanout_req(BASE, 16, 16));
     send(&mut dev, &mut mem, &flush(BASE, 0, 16, 16));
-    service(&mut dev);
+    dev.gpu.service_scanout_readback();
     assert_eq!((dev.gpu.scanout[0], dev.gpu.scanout[4]), (0x10, 0x11));
     let scratch = dev.gpu.scanout_readback_scratch.as_ptr();
 
     send(&mut dev, &mut mem, &set_scanout_req(A, 16, 16));
     send(&mut dev, &mut mem, &flush(A, 0, 2, 1));
     if in_flight {
-        backend.lock().unwrap().async_present_stall = true;
-        service(&mut dev);
+        backend.lock().unwrap().stall_scanout_reads = true;
+        dev.gpu.service_scanout_readback();
     }
     send(&mut dev, &mut mem, &set_scanout_req(B, 16, 16));
     if in_flight {
         // A can retire between B's SET_SCANOUT and RESOURCE_FLUSH.
-        backend.lock().unwrap().async_present_stall = false;
-        dev.gpu.queue_scanout_deadline();
-        assert_eq!(dev.gpu.async_present.cancelled(), 1);
+        backend.lock().unwrap().finish_scanout_reads();
+        dev.gpu.service_scanout_readback();
         assert_eq!(dev.gpu.scanout[4], 0x11, "never publish stale A");
     }
     send(&mut dev, &mut mem, &flush(B, 1, 1, 1));
-    service(&mut dev);
+    dev.gpu.service_scanout_readback();
     let frame = dev.scanout().unwrap();
     assert_eq!((frame.bytes[0], frame.bytes[4]), (0xa0, 0xb1));
     assert_eq!(frame.bytes.as_ptr(), scratch, "B promoted by swap");
@@ -81,7 +71,7 @@ fn check_skipped_flip(in_flight: bool) {
     for (id, value) in [(A, 0xa1), (B, 0xb1)] {
         send(&mut dev, &mut mem, &set_scanout_req(id, 16, 16));
         send(&mut dev, &mut mem, &flush(id, 1, 1, 1));
-        service(&mut dev);
+        dev.gpu.service_scanout_readback();
         assert_eq!(dev.gpu.scanout[4], value);
         assert_eq!(dev.gpu.scanout.as_ptr(), scratch);
     }

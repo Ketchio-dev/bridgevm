@@ -226,16 +226,24 @@ Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of
   login has none.
 
 The VM has a display, keyboard, mouse, sound output, NAT networking with port
-forwards, pause, and snapshots while it is shut down. Linux needs its virtio GPU,
+forwards, pause, suspend and snapshots. Linux needs its virtio GPU,
 virtio network, NVMe, USB and Intel HDA (`snd-hda-intel`) drivers; some cloud
-images leave the sound driver out. **Shut Down** presses the virtual power button,
-so a desktop may ask first. **Restart** in BridgeVM resets the VM: restart from
-inside Linux to keep your work.
+images leave the sound driver out. **Shut Down** and **Restart** press the virtual
+power button, so a desktop may ask first; for a restart BridgeVM starts the VM
+again once Linux has shut down.
+
+After a suspend, or a snapshot of the running VM, the clock in Linux may be behind:
+`sudo hwclock --hctosys` in Linux, or a restart, sets it. Keep an attached installer ISO
+where it is while the VM is suspended.
+
+**Settings › Display › Use 3D graphics (experimental)** gives Vulkan apps in Linux
+your Mac's GPU, from the next start. Linux needs Mesa's Vulkan drivers
+(`mesa-vulkan-drivers`) and no driver from BridgeVM. OpenGL apps and the desktop may
+draw incorrectly, and Suspend and snapshots of the running VM need it off.
 
 Linux has no Guest Tools, so there is no clipboard sharing, shared folder, file
-drop, disc image, microphone, suspend, snapshot of a running VM or 3D graphics,
-and there is no TPM. Text is typed as US keyboard keys, so keep the US layout in
-Linux.
+drop, disc image or microphone, and there is no TPM. Text is typed
+as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images
 

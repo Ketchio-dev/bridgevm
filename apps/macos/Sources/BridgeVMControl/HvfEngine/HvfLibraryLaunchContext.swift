@@ -38,7 +38,7 @@ extension HvfEngineConfig {
             shareHostDir: linux ? nil : config.sharedFolderHostPath,
             shareGuestDir: linux ? nil : config.sharedFolderGuestPath,
             virtioNet: config.networkEnabled ?? true,
-            virtioGpu3d: !linux && config.experimental3DAllowed ?? false,
+            virtioGpu3d: config.experimental3DAllowed ?? false,
             virtioGpu2d: Self.virtioGpu2d(for: config),
             nvmeBufferedIO: false,
             durableDiskWrites: config.durableDiskWritesEnabled ?? false,

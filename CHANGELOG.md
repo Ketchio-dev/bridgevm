@@ -12,8 +12,11 @@ All notable changes to BridgeVM are documented in this file.
   They can also wait for a window to appear or close. Not yet release-verified.
 - `vmctl.py controls` and its MCP tool list all kinds of controls with their values,
   not just buttons, and no longer need a separately built helper in Windows.
-  `press-control` presses one of them by name. Needs the Guest Tools of this
+  `press-control` presses one of them by name and `set-field` fills one in; both can
+  return the resulting windows and controls in the same call. Needs the Guest Tools of this
   version. Not yet release-verified.
+- `vmctl.py` and the MCP server work with Linux VMs in the library: screenshots, keys,
+  text, mouse and resize. What needs Guest Tools says so. Not yet release-verified.
 - **Open Windows files on Mac**, off by default in the VM's settings, adds
   **Open on Mac** to the menu Windows shows for a file (under **Show more
   options** in Windows 11). Documents, pictures, sound and video open in the
@@ -117,6 +120,14 @@ All notable changes to BridgeVM are documented in this file.
 - A slow disk write or TRIM no longer holds back later reads from the same
   virtual CPU, and Windows' disk health queries no longer stop the VM until
   running disk work ends.
+- Linux can use the installer ISO's drive; its driver refused the drive before.
+  Not yet release-verified.
+- Reading an inserted disc image from a slow drive no longer holds up Windows
+  and its sound.
+- After a restart, a Windows program that reused a network port the previous
+  session had open to the same server could time out. It now connects.
+- Saving the UEFI variables writes much less, and removes the 64 MB file an
+  interrupted save left in the VM.
 - A Windows edit or deletion could overwrite a Mac edit of the same size
   and timestamp in the shared folder. For files up to 8 MiB with a known
   synced hash, BridgeVM now checks the Mac contents first and keeps a

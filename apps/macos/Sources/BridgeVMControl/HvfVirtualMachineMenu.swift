@@ -160,8 +160,8 @@ extension HvfDisplayWindowState {
     /// The dashboard's Reset confirmation (HvfRestartControl), as a sheet on the VM window.
     private func confirmReset(_ prompt: HvfResetPrompt) {
         let alert = NSAlert()
-        alert.messageText = HvfRestartControl<EmptyView>.title(prompt)
-        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt, linux: session.isLinuxGuest)
+        alert.messageText = session.guestText(HvfRestartControl<EmptyView>.title(prompt))
+        alert.informativeText = HvfRestartControl<EmptyView>.message(prompt)
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Reset").hasDestructiveAction = true
         if prompt == .windowsHasNotRestarted { alert.addButton(withTitle: "Request Restart Again") }
@@ -298,7 +298,7 @@ struct HvfVirtualMachineMenuItems: View {
         if !state.linux { Button("Open Snipping Tool") { perform(.screenCapture) }.disabled(!state.sendsKeys) }
         Divider()
         Button(HvfPauseControl<EmptyView>.title(paused: state.paused)) { perform(.pause) }.disabled(!state.pauses)
-        if !state.linux { Button("Suspend") { perform(.suspend) }.disabled(!state.suspends) }
+        Button("Suspend") { perform(.suspend) }.disabled(!state.suspends)
         Button("Restart") { perform(.restart) }.disabled(!state.restarts)
         Button("Shut Down") { perform(.stop) }.disabled(!state.stops)
         if !state.linux { windowsItems }

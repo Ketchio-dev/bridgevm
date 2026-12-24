@@ -247,13 +247,13 @@ impl RuntimeLease {
         bytes: &[u8],
         publish: &mut impl FnMut(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.write_owned_with(path, |out| out.write_all(bytes), publish)
+        self.write_owned_with(path, |out| write_without_tail(out, bytes), publish)
     }
 
     fn write_owned_with<T>(
         &mut self,
         path: &Path,
-        write: impl FnOnce(&mut dyn Write) -> io::Result<T>,
+        write: impl FnOnce(&mut File) -> io::Result<T>,
         publish: &mut impl FnMut(&Path, &Path) -> io::Result<()>,
     ) -> io::Result<T> {
         let parent = path
@@ -325,6 +325,39 @@ impl RuntimeLease {
     }
 }
 
+/// Write `bytes` to the new, empty `file`, leaving its zero tail as a hole: a
+/// vars image is 64 MiB, under 1 MiB of it in use, and is saved whole each time.
+fn write_without_tail(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    let used = bytes.iter().rposition(|&byte| byte != 0);
+    file.write_all(&bytes[..used.map_or(0, |last| last + 1)])?;
+    file.set_len(bytes.len() as u64)
+}
+
+/// Remove the staging files in `directory` of processes that no longer run: a
+/// crash, a Force Stop or a power loss during a save leaves one behind.
+fn remove_abandoned_staging(directory: &Path) {
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some((pid, sequence)) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(".bridgevm-write-"))
+            .and_then(|name| name.strip_suffix(".tmp"))
+            .and_then(|name| name.split_once('-'))
+        else {
+            continue;
+        };
+        let (Ok(pid @ 1..), Ok(_)) = (pid.parse::<libc::pid_t>(), sequence.parse::<u64>()) else {
+            continue;
+        };
+        // SAFETY: signal 0 only asks whether the process exists.
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Exclusively created staging; cleanup only removes its own surviving inode.
 struct StagedFile {
     path: PathBuf,
@@ -335,6 +368,7 @@ impl StagedFile {
     fn create(destination: &Path) -> io::Result<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let parent = destination.parent().unwrap();
+        remove_abandoned_staging(parent);
         for _ in 0..128 {
             let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!(

@@ -26,6 +26,7 @@ struct BridgeVMControlApp: App {
         .commands {
             ControlLibraryCommands()
             HvfVirtualMachineCommands()
+            HvfMouseCaptureCommands()
         }
         #endif
     }

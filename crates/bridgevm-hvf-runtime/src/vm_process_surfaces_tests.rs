@@ -61,6 +61,8 @@ fn a_linux_guest_runs_past_its_first_serial_lines_on_one_display() {
     let mut surfaces = surfaces();
     assert_eq!(values(&surfaces, "BRIDGEVM_RAMFB"), ["1"]);
     assert!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD").is_empty());
+    assert!(values(&surfaces, "BRIDGEVM_HIDE_SME").is_empty());
+    assert!(values(&surfaces, "BRIDGEVM_RTC_UTC").is_empty());
     surfaces.linux_guest = true;
     surfaces.virtio_gpu_2d = true;
     assert_eq!(
@@ -68,6 +70,8 @@ fn a_linux_guest_runs_past_its_first_serial_lines_on_one_display() {
         ["0"]
     );
     assert_eq!(values(&surfaces, "BRIDGEVM_LINUX_KEYBOARD"), ["1"]);
+    assert_eq!(values(&surfaces, "BRIDGEVM_HIDE_SME"), ["1"]);
+    assert_eq!(values(&surfaces, "BRIDGEVM_RTC_UTC"), ["1"]);
     assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU"), ["1"]);
     assert!(values(&surfaces, "BRIDGEVM_RAMFB").is_empty());
 }
@@ -199,13 +203,29 @@ fn three_d_wins_when_both_gpu_surfaces_are_set() {
     surfaces.virtio_gpu_3d = Some(GpuSurface {
         device_id: Some("1050".to_string()),
         stack: VenusStack::prefix("/prefix".as_ref()),
-        trace_jsonl: None,
     });
     let three_d = env(&surfaces);
     surfaces.virtio_gpu_2d = true;
     assert_eq!(env(&surfaces), three_d);
     assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU"), ["1"]);
     assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU_3D"), ["1"]);
+}
+
+#[test]
+fn a_linux_guest_gets_venus_without_the_direct3d_parts() {
+    let mut surfaces = surfaces();
+    surfaces.virtio_gpu_3d = Some(GpuSurface {
+        device_id: Some("1050".to_string()),
+        stack: VenusStack::prefix("/prefix".as_ref()),
+        trace_jsonl: None,
+    });
+    assert!(values(&surfaces, "BRIDGEVM_LINUX_VENUS").is_empty());
+    assert_eq!(values(&surfaces, "NPT_BACKEND"), ["dxmt"]);
+    surfaces.linux_guest = true;
+    assert_eq!(values(&surfaces, "BRIDGEVM_LINUX_VENUS"), ["1"]);
+    assert_eq!(values(&surfaces, "BRIDGEVM_VIRTIO_GPU_3D"), ["1"]);
+    assert!(values(&surfaces, "NPT_BACKEND").is_empty());
+    assert!(values(&surfaces, "NPT_D3D11_LIBRARY_PATH").is_empty());
 }
 
 #[test]
@@ -218,7 +238,6 @@ fn the_mac_screens_refresh_rate_reaches_the_vmm_for_either_gpu_device() {
     surfaces.virtio_gpu_3d = Some(GpuSurface {
         device_id: None,
         stack: VenusStack::prefix("/prefix".as_ref()),
-        trace_jsonl: None,
     });
     assert_eq!(values(&surfaces, "BRIDGEVM_DISPLAY_REFRESH_HZ"), ["144"]);
 }

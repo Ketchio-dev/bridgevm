@@ -12,6 +12,14 @@ fn input_receipt_labels_never_repeat_payloads() {
 }
 
 #[test]
+fn text_set_in_a_control_is_not_logged() {
+    let target = format!("PING BVCONTROLS2 {ID} set 1 2 edit TmFtZQ== -");
+    assert_eq!(label(&format!("{target} cHJpdmF0ZQ==")), target);
+    let press = format!("PING BVCONTROLS2 {ID} press 1 2 button TmFtZQ== -");
+    assert_eq!(label(&press), press);
+}
+
+#[test]
 fn input_receipt_labels_are_idempotent() {
     let command = format!("TEXTINPUT {ID} cHJpdmF0ZQ==");
     assert_eq!(label(label(&command)), label(&command));

@@ -10,11 +10,10 @@
 //!
 //! Optional NVMe media:
 //!   BRIDGEVM_NVME_DISK=/path/to/raw.img target/debug/examples/hvf_gic_boot_probe
-//!   BRIDGEVM_NVME_DISK_OUT=/path/to/out.img ...      # snapshot after run
 //!   BRIDGEVM_NVME_DISK_WRITABLE=1 ...                # write back to input path
 //!
-//! Optional installer ISO media (PCI boot media by default):
-//!   BRIDGEVM_INSTALLER_ISO=/path/to/windows.iso BRIDGEVM_INSTALLER_ISO_TRANSPORT=mmio ... # transport= legacy virtio-mmio slot 31 fallback
+//! Optional installer ISO media, on PCI:
+//!   BRIDGEVM_INSTALLER_ISO=/path/to/windows.iso ...
 //!   BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS='win+r,text:notepad,enter' BRIDGEVM_XHCI_SETUP_INPUT2_ACTIONS='text:g021keys' BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER='BdsDxe: starting Boot0003' ... # queue guarded setup input actions
 //!   BRIDGEVM_RAMFB_SAMPLE_MS=1000,5000,15000 ...       # symmetric elapsed RAMFB checkpoints for no-input/setup-input probes
 //!   BRIDGEVM_VIRTIO_CONSOLE=1 BRIDGEVM_VIRTIO_CONSOLE_TEST=1 BRIDGEVM_VIRTIO_CONSOLE_CMDS='whoami|ver' BRIDGEVM_VIRTIO_CONSOLE_TEST_TIMEOUT_MS=180000 ... # drive bvagent.ps1 over virtio-console
@@ -22,14 +21,12 @@
 //!   BRIDGEVM_HDA=1 BRIDGEVM_HDA_CAPTURE_TEST_WAV=/path/to/s16le-48k-stereo.wav ... # guest microphone plays the WAV in a loop
 //!   BRIDGEVM_HDA=1 BRIDGEVM_HDA_MICROPHONE=1 ...      # guest microphone records the Mac's default input (test WAV wins)
 //!
-//! Optional fw_cfg Linux direct boot:
-//!   BRIDGEVM_LINUX_KERNEL=/path/to/Image BRIDGEVM_LINUX_CMDLINE='console=ttyAMA0' ... # BRIDGEVM_LINUX_INITRD optional
+//! Optional run settings:
 //!   BRIDGEVM_BOOT_PROBE_STOP_ON_LINUX=0 ...           # keep running after early Linux logs
 //!   BRIDGEVM_RAM_MIB=4096 ...                         # Windows-scale RAM experiments
 //!
 //! Optional writable UEFI vars:
 //!   BRIDGEVM_AARCH64_UEFI_VARS=/path/to/vars.fd ...
-//!   BRIDGEVM_AARCH64_UEFI_VARS_OUT=/path/to/vars-out.fd ...
 //!   BRIDGEVM_AARCH64_UEFI_VARS_WRITABLE=1 ...        # write back to vars path
 //!   BRIDGEVM_SWTPM_DATA_SOCKET=/path/to/swtpm.sock ... # opt-in TPM2 TIS backend; supervisor owns swtpm lifecycle
 //!
@@ -50,8 +47,7 @@ use bridgevm_hvf::dtb::VirtFdtConfig;
 use bridgevm_hvf::fwcfg::GuestMemoryMut;
 use bridgevm_hvf::machine;
 use bridgevm_hvf::media::{
-    read_file_into, InstallerIsoTransport, MediaWrite, MediaWriteKind, VirtBootMediaConfig,
-    WritableMedia,
+    read_file_into, MediaWrite, MediaWriteKind, VirtBootMediaConfig, WritableMedia,
 };
 use bridgevm_hvf::mmio_data_abort::DataAbort;
 use bridgevm_hvf::msix::MsixMessage;
@@ -62,7 +58,6 @@ use bridgevm_hvf::platform_virt::{
 use bridgevm_hvf::ramfb::RamfbConfig;
 use bridgevm_hvf::stage1::{self, Stage1Context};
 use bridgevm_hvf::tpm_tis::{SwtpmUnixBackend, Tpm2Backend};
-use bridgevm_hvf::virtio_blk::INSTALLER_ISO_SLOT;
 use bridgevm_hvf::virtio_gpu_3d::{GpuShmMapPort, GpuShmPageSize};
 
 // Every module lives in the hvf_gic_boot_probe/ directory beside this
@@ -181,12 +176,6 @@ fn probe_exit_code(failed: bool, recreate: bool) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    if env_flag("BRIDGEVM_PROBE_PRINT_CAPABILITIES") {
-        println!("BridgeVM HVF probe build capabilities");
-        println!("virtio_gpu_3d_compiled={}", cfg!(feature = "venus"));
-        ExitCode::SUCCESS
-    } else {
-        open_file_limit::raise();
-        probe_runtime::run()
-    }
+    open_file_limit::raise();
+    probe_runtime::run()
 }

@@ -2,6 +2,7 @@
 
 use super::clip_paste::LEGACY_PASTE_MARKER;
 use super::*;
+use crate::{env_flag, env_u64};
 use crate::guest_text::{escape_guest_text, guest_lines};
 use bridgevm_hvf::virtio_console::AGENT_PORT_CLOSED;
 #[cfg(test)]
@@ -59,8 +60,7 @@ impl AgentConsoleHarness {
         let service = env_flag(SERVICE_ENV);
         // Clipboard auto-sync only makes sense inside the resident service loop.
         let clipsync = service && env_flag(CLIPSYNC_ENV);
-        let clip_ms = env_u64(CLIPSYNC_MS_ENV, DEFAULT_CLIPSYNC_MS).max(CLIPSYNC_MS_FLOOR);
-        let pasteboard = clipsync.then(|| HostPasteboard::spawn(host_pasteboard_poll_ms(clip_ms)));
+        let pasteboard = clipsync.then(|| HostPasteboard::spawn(HOST_PASTEBOARD_POLL_MS));
         if clipsync && std::env::var_os(host_pasteboard::TEST_PASTEBOARD_ENV).is_some() {
             println!("BVAGENT CLIPSYNC test pasteboard (not the user's clipboard)");
         }
@@ -90,9 +90,8 @@ impl AgentConsoleHarness {
             out_accum: None,
             service,
             clipsync,
-            clip_interval: Duration::from_millis(clip_ms),
-            clip_max_bytes: (env_u64(CLIPSYNC_MAX_KB_ENV, DEFAULT_CLIPSYNC_MAX_KB).max(1) * 1024)
-                as usize,
+            clip_interval: Duration::from_millis(DEFAULT_CLIPSYNC_MS),
+            clip_max_bytes: super::clip_guest_admission::GUEST_CLIP_MAX_BYTES,
             queue: VecDeque::new(),
             in_flight: None,
             confirming_clip_paste: false,
@@ -526,25 +525,5 @@ impl GetAccum {
         } else {
             0
         }
-    }
-}
-
-/// The pasteboard thread's cadence: a Mac copy reaches the guest, and a guest
-/// copy the Mac, within about this much plus a service tick. Never slower than
-/// the guest poll, which tests shorten.
-pub(super) fn host_pasteboard_poll_ms(clip_ms: u64) -> u64 {
-    clip_ms.min(HOST_PASTEBOARD_POLL_MS)
-}
-
-#[cfg(test)]
-mod pasteboard_poll_tests {
-    use super::*;
-
-    #[test]
-    fn the_mac_pasteboard_is_checked_ten_times_per_guest_poll() {
-        // At the guest's 1 s cadence a Mac copy pasted in Windows within a
-        // second would still be the old clipboard.
-        assert_eq!(host_pasteboard_poll_ms(DEFAULT_CLIPSYNC_MS), 100);
-        assert_eq!(host_pasteboard_poll_ms(CLIPSYNC_MS_FLOOR), CLIPSYNC_MS_FLOOR);
     }
 }

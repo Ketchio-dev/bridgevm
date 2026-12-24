@@ -11,6 +11,8 @@ enum HvfInputCapability: String {
     case printScreen = "BVINPUT_KEYS PRINTSCREEN"
     /// A held key's halves, `down:<key>` and `up:<key>` (HvfModifierChord.down); an older agent taps every key.
     case keyHold = "BVINPUT_KEYS HOLD"
+    /// `down:w` and `up:w`: a character key held by itself, for a captured mouse's games (HvfMouseCapture).
+    case physicalKeys = "BVINPUT_KEYS PHYSICAL"
     /// `scrollunits:<v>,<h>@<x>x<y>` (HvfPointerScrollEncoding); an older agent takes `scroll:` notches only.
     case scrollUnits = "BVINPUT_POINTER SCROLL_UNITS"
     /// A pointer action's held-modifier field (`press:<x>x<y>:cs`, HvfPointerInputEncoding).
@@ -19,6 +21,8 @@ enum HvfInputCapability: String {
     case middleButton = "BVINPUT_POINTER MIDDLE"
     /// `backpress`, `backrelease`, `forwardpress` and `forwardrelease`: a mouse's back and forward buttons.
     case xButtons = "BVINPUT_POINTER XBUTTONS"
+    /// `moveby:<dx>,<dy>`, and `here` for a button's or scroll's position (HvfMouseCapture).
+    case relativePointer = "BVINPUT_POINTER RELATIVE"
     /// `CARET <id>` answers where the guest's text caret is (HvfGuestCaret.swift).
     case caret = "BVINPUT_TEXT CARET"
     /// A text request may use the queued editor-dispatch extension.
@@ -49,10 +53,12 @@ struct HvfInputCapabilitiesRequest {
             return (takes(.scrollUnits) || fields[0] != "scrollunits") && (takes(.pointerModifiers) || fields.count < 3)
                 && (takes(.middleButton) || !fields[0].hasPrefix("middle"))
                 && (takes(.xButtons) || !(fields[0].hasPrefix("back") || fields[0].hasPrefix("forward")))
+                && (takes(.relativePointer) || !(fields[0] == "moveby" || fields.count > 1 && fields[1].hasSuffix("here")))
         }
         guard case let .key(command) = event else { return true }
         let key = HvfModifierChord.heldAction(command) ?? command
         guard takes(.keyHold) || key == command else { return false }
+        if HvfModifierChord.isCharacter(key) { return key != command && takes(.physicalKeys) }
         // An agent without the marker refuses Print Screen, so it never gets it; in a chord the generic marker too.
         if key.split(separator: "+").last.map(String.init) == HvfModifierChord.printScreen {
             return takes(.printScreen) && (takes(.modifierChords) || key == HvfModifierChord.printScreen)

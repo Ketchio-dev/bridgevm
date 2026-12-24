@@ -25,14 +25,14 @@ fn renderer_accepted_venus_payload_arms_the_wake_until_reset() {
     submit.extend_from_slice(&0u32.to_le_bytes());
     submit.extend_from_slice(&[0x13, 0, 0, 0]);
     let hdr = CtrlHdr3d::parse(&submit).unwrap();
-    backend.lock().unwrap().submit_result = Some(Submit3dResult::rejected(-1));
+    backend.lock().unwrap().submit_error = Some(-1);
     assert_eq!(
         read_le_u32(&gpu.handle(None, &submit, hdr), 0),
         Some(VIRTIO_GPU_RESP_ERR_UNSPEC)
     );
     assert!(wake.remaining(start).is_none());
 
-    backend.lock().unwrap().submit_result = None;
+    backend.lock().unwrap().submit_error = None;
     assert_eq!(
         read_le_u32(&gpu.handle(None, &submit, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)

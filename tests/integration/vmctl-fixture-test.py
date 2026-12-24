@@ -79,6 +79,38 @@ class FixtureTest(unittest.TestCase):
         self.assertRegex(f.commands[0], r"^PING BVCONTROLS2 [0-9a-f-]{36} list 123 456$")
         self.assertRegex(f.commands[1], r"^PING BVCONTROLS2 [0-9a-f-]{36} press 123 456 button [A-Za-z0-9+/]+=* bnVtN0J1dHRvbg==$")
 
+    def test_a_field_is_set_once_and_the_result_can_include_the_screen_state(self):
+        data = json.loads(self.cli("set-field", "123:456", "edit", "이름", "--stdin", "--state", "--json", stdin="첫 줄\n둘"))
+        self.assertIs(data["requested"], True)
+        self.assertEqual([row["hwnd"] for row in data["windows"]], ["123"])
+        self.assertEqual((len(data["controls"]), data["complete"]), (3, True))
+        sent, listed, read = self.fixture.commands
+        self.assertRegex(sent, r"^PING BVCONTROLS2 [0-9a-f-]{36} set 123 456 edit ")
+        self.assertEqual(base64.b64decode(sent.split()[-1]).decode(), "첫 줄\n둘")
+        self.assertIn("hasn't confirmed", self.cli("set-field", "123:456", "edit", "이름", "", success=False))
+        self.assertEqual(len(self.fixture.commands), 4)
+
+    def test_linux_uses_the_vms_own_devices_and_names_what_needs_guest_tools(self):
+        f = self.fixture
+        (f.library / f.vm / "linux").touch()
+        self.cli("key", "ctrl+alt+t")
+        self.cli("text", "ls -la\n" + "x" * 40)
+        self.cli("pointer", "rightclick:120x80")
+        self.cli("pointer", "middleclick:1x0", "--pixels", "2x1")
+        self.cli("pointer", "scroll:-3@120x80")
+        self.assertEqual(f.live, ["KEY ctrl+alt+t", "KEY text-hex:" + b"ls -la".hex(), "KEY enter",
+                                  "KEY text-hex:" + "78" * 32, "KEY text-hex:" + "78" * 8, "POINTER right-click:120x80",
+                                  "POINTER middle-press:24576x16384", "POINTER release:24576x16384", "POINTER scroll:-3@120x80"])
+        sent = len(f.live)
+        self.assertIn("US keyboard", self.cli("text", "한", success=False))
+        self.assertIn("key name", self.cli("key", "enter\nRESET", success=False))
+        self.assertIn("size changed", self.cli("pointer", "click:0x0", "--pixels", "4x4", success=False))
+        self.assertIn("needs Guest Tools", self.cli("windows", success=False))
+        self.assertIn("no Guest Tools", self.cli("wait-guest", success=False))
+        self.assertEqual(len(f.live), sent)
+        self.assertIn("rejected", self.cli("key", "nokey", success=False))
+        self.assertEqual(f.commands, [])
+
     def test_changed_capture_is_bound_to_the_region_and_run(self):
         f = self.fixture
         logs = f.library / f.vm / "logs/hvf"

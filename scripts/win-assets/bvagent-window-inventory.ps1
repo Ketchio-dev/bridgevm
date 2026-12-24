@@ -79,16 +79,17 @@ function Invoke-BvWindowFocus([string]$Request) {
     $inventory = Get-BvWindowInventoryType
     return $inventory::FocusListed($target, $wpid)
 }
-# >>> controls (CONTROLS <uuid> list|press ...)
+# >>> controls (CONTROLS <uuid> list|press|set ...)
 $script:BvControlsProgram = @'
-// The named controls of one window, read or pressed through UI Automation. Its own program: Guest Tools run
+// The named controls of one window, read, pressed or filled in through UI Automation. Its own program: Guest Tools run
 // elevated, and an app that hangs can hold any UI Automation call forever. They start this with Explorer's
 // ordinary token (BvDragOut.Run) and end it when its time is up. args[0] is a file with the request,
 //   list <hwnd> <pid>
 //   press <hwnd> <pid> <type> <b64(name)|-> <b64(automation id)|->
+//   set <hwnd> <pid> <type> <b64(name)|-> <b64(automation id)|-> <b64(text)|->
 // which its answer replaces, in ASCII lines: ERR <why>, or for a list, each control as it is found
 //   <type> <enabled 1|0> <x> <y> <width> <height> <b64(name)|-> <b64(automation id)|-> <-|password|+b64(value)>
-// then END complete|partial; for a press, SENT <pattern> just before it and DONE after it. SENT alone: it may have happened.
+// then END complete|partial; for a press or set, SENT <pattern> just before it and DONE after it. SENT alone: it may have happened.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -102,7 +103,7 @@ using System.Threading;
 static class Controls {
     const int MaxRows = 250, MaxVisits = 3000, MaxMillis = 3000, MaxDepth = 100, MaxName = 256, MaxValue = 1024, PressMillis = 1500;
     const int Bounds = 30001, ControlType = 30003, Name = 30005, Enabled = 30010, AutomationId = 30011, Password = 30019,
-        Offscreen = 30022, Value = 30045, RangeValue = 30047, Expanded = 30070, Selected = 30079, Toggled = 30086;
+        Offscreen = 30022, Value = 30045, ReadOnly = 30046, RangeValue = 30047, Expanded = 30070, Selected = 30079, Toggled = 30086;
     // From UIA_ButtonControlTypeId (50000) on; null for layout, which is walked but not listed.
     static readonly string[] Types = { "button", null, "checkbox", "combobox", "edit", "link", null, "listitem", null, null,
         null, "menuitem", "progress", "radio", null, "slider", "spinner", null, null, "tab", "text", null, null, null,
@@ -123,7 +124,7 @@ static class Controls {
     static CacheRequest Cache;
     static int visits;
     static bool partial;
-    static StreamWriter list; // Null for a press.
+    static StreamWriter list; // Null for a press or set.
 
     static string Text(object value, int max) {
         string text = value as string ?? "";
@@ -245,7 +246,7 @@ static class Controls {
         list.Flush();
     }
 
-    static void Press(StreamWriter output, string type, string name, string id) {
+    static Element Find(string type, string name, string id) {
         if (partial) throw new Refused("too-many");
         List<Row> found = Rows.FindAll(delegate(Row row) {
             return row.Type == type && Encode(row.Name) == name && (id == "-" || Encode(row.Id) == id);
@@ -256,6 +257,10 @@ static class Controls {
         // A button can have become another one since the walk (Play, Pause).
         if (Encode(Text(Current(element, Name), MaxName)) != name) throw new Refused("changed");
         if (!true.Equals(Current(element, Enabled))) throw new Refused("disabled");
+        return element;
+    }
+
+    static void Press(StreamWriter output, Element element) {
         object invoke, toggle, select, expand;
         element.GetCurrentPattern(10000, out invoke);
         element.GetCurrentPattern(10015, out toggle);
@@ -265,18 +270,32 @@ static class Controls {
         string pattern = invoke != null ? "invoke" : toggle != null ? "toggle" : select != null ? "select" :
             expand == null ? null : open ? "collapse" : "expand";
         if (pattern == null) throw new Refused("unpressable");
+        Act(output, pattern, delegate() {
+            if (invoke != null) ((InvokePattern)invoke).Invoke();
+            else if (toggle != null) ((TogglePattern)toggle).Toggle();
+            else if (select != null) ((SelectionItemPattern)select).Select();
+            else if (open) ((ExpandCollapsePattern)expand).Collapse();
+            else ((ExpandCollapsePattern)expand).Expand();
+        });
+    }
+
+    static void Set(StreamWriter output, Element element, string type, string text) {
+        if (type != "edit" && type != "document" && type != "combobox") throw new Refused("unsettable");
+        // Only a field known not to be a password field.
+        if (!false.Equals(Current(element, Password))) throw new Refused("password");
+        object value;
+        element.GetCurrentPattern(10002, out value);
+        if (value == null || !false.Equals(Current(element, ReadOnly))) throw new Refused("unsettable");
+        Act(output, "value", delegate() { ((ValuePattern)value).SetValue(text); });
+    }
+
+    static void Act(StreamWriter output, string pattern, ThreadStart action) {
         output.WriteLine("SENT " + pattern);
         output.Flush();
         // An app can answer only after the dialog this opened is closed: don't hold Guest Tools that long.
         Exception failed = null;
         Thread press = new Thread(delegate() {
-            try {
-                if (invoke != null) ((InvokePattern)invoke).Invoke();
-                else if (toggle != null) ((TogglePattern)toggle).Toggle();
-                else if (select != null) ((SelectionItemPattern)select).Select();
-                else if (open) ((ExpandCollapsePattern)expand).Collapse();
-                else ((ExpandCollapsePattern)expand).Expand();
-            } catch (Exception error) { failed = error; }
+            try { action(); } catch (Exception error) { failed = error; }
         });
         press.IsBackground = true;
         press.Start();
@@ -304,7 +323,9 @@ static class Controls {
                 automation.ElementFromHandle(hwnd, out root);
                 if (request[0] == "list") list = output;
                 Children(root, "", 0);
-                if (list == null) Press(output, request[3], request[4], request[5]);
+                if (request[0] == "press") Press(output, Find(request[3], request[4], request[5]));
+                else if (request[0] == "set") Set(output, Find(request[3], request[4], request[5]), request[3],
+                    request[6] == "-" ? "" : Encoding.UTF8.GetString(Convert.FromBase64String(request[6])));
                 else output.WriteLine(partial ? "END partial" : "END complete");
             } catch (Refused why) { output.WriteLine("ERR " + why.Message); }
             catch (Exception error) { output.WriteLine("ERR failed-" + Marshal.GetHRForException(error).ToString("x8")); }
@@ -356,6 +377,10 @@ interface Walker {
 interface InvokePattern {
     void Invoke();
 }
+[ComImport, Guid("a94cd8b1-0844-4cd6-9d2d-640537ab39e9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ValuePattern {
+    void SetValue([MarshalAs(UnmanagedType.BStr)] string text);
+}
 [ComImport, Guid("94cf8058-9b8d-4ab9-8bfd-4cd0a33c8c70"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface TogglePattern {
     void Toggle();
@@ -384,7 +409,7 @@ interface TextRange {
 function Invoke-BvControls([string]$Request) {
     $file = $null
     try {
-        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ((?:list|press) [1-9][0-9]{0,18} [1-9][0-9]{0,9}(?: [a-z]{1,16} [A-Za-z0-9+/=-]{1,1400} [A-Za-z0-9+/=-]{1,1400})?)\z') { throw 'request' }
+        if ($Request -cnotmatch '\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12} ((?:list|press|set) [1-9][0-9]{0,18} [1-9][0-9]{0,9}(?: [a-z]{1,16}(?: [A-Za-z0-9+/=-]{1,1400}){2}(?: [A-Za-z0-9+/=-]{1,16400})?)?)\z') { throw 'request' }
         $body = [Text.Encoding]::ASCII.GetBytes($Matches[1])
         Initialize-BvLauncher
         $program = Get-BvProgram 'bvcontrols' $script:BvControlsProgram @()

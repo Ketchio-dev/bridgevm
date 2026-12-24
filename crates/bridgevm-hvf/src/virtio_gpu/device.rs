@@ -3,7 +3,6 @@
 use super::*;
 use crate::virtio_gpu_3d::CompletedFence;
 use crate::virtio_gpu_3d::GpuShmMapPort;
-use crate::virtio_gpu_3d::ScanoutPresentPending;
 use crate::virtio_gpu_3d::VirtioGpu3d;
 use crate::virtio_gpu_3d::VirtioGpu3dBackend;
 use crate::virtio_gpu_trace::VirtioGpuTraceRecorder;
@@ -38,14 +37,6 @@ pub struct VirtioGpuStats {
     pub scanout_3d_flushes: u64,
     pub resource_create_3d_count: u64,
     pub vblank_paced_count: u64,
-    pub scanout_readback_attempts: u64,
-    pub scanout_readbacks: u64,
-    pub scanout_readback_throttled: u64,
-    pub scanout_readback_bytes: u64,
-    pub scanout_readback_nanoseconds: u64,
-    pub deferred_scanout_flushes: u64,
-    pub deferred_scanout_serviced: u64,
-    pub scanout_blits: u64,
     /// Cursor-queue commands, and times the guest's sprite went from shown to hidden.
     pub cursor_updates: u64,
     pub cursor_moves: u64,
@@ -72,14 +63,6 @@ impl VirtioGpu {
             scanout_3d_flushes: self.scanout_3d_flush_count,
             resource_create_3d_count: self.resource_create_3d_count,
             vblank_paced_count: self.vblank_paced_count,
-            scanout_readback_attempts: self.scanout_readback_attempt_count,
-            scanout_readbacks: self.scanout_readback_count,
-            scanout_readback_throttled: self.scanout_readback_throttled_count,
-            scanout_readback_bytes: self.scanout_readback_bytes,
-            scanout_readback_nanoseconds: self.scanout_readback_nanoseconds,
-            deferred_scanout_flushes: self.deferred_scanout_flush_count,
-            deferred_scanout_serviced: self.deferred_scanout_serviced_count,
-            scanout_blits: self.scanout_blit_count,
             cursor_updates: self.cursor.updates,
             cursor_moves: self.cursor.moves,
             cursor_hides: self.cursor.hides,
@@ -144,7 +127,6 @@ pub struct VirtioGpu {
     pub(crate) request_scratch: Vec<u8>,
     pub(crate) response_scratch: Vec<u8>,
     pub(crate) parked_response_scratch: Vec<Vec<u8>>,
-    pub(crate) blob_row_scratch: Vec<u8>,
     pub(crate) scanout_readback_scratch: Vec<u8>,
     pub(crate) trace_fields_scratch: String,
     pub(crate) trace: VirtioGpuTraceRecorder,
@@ -163,32 +145,10 @@ pub struct VirtioGpu {
     pub(crate) scanout_3d_flush_count: u64,
     /// Cumulative creates: active count hides swapchain create/destroy thrash.
     pub(crate) resource_create_3d_count: u64,
-    pub(crate) scanout_readback_attempt_count: u64,
-    pub(crate) scanout_readback_count: u64,
-    pub(crate) scanout_readback_throttled_count: u64,
-    pub(crate) scanout_readback_bytes: u64,
-    pub(crate) scanout_readback_nanoseconds: u64,
-    pub(crate) scanout_3d_deferred: bool,
-    /// Depth-1 latest-wins present mailbox. Enabled by opt-in; when off, the
-    /// present stays inline on the device thread exactly as before.
-    pub(crate) scanout_async_present: bool,
-    pub(crate) async_present: AsyncPresentMailbox,
-    pub(crate) async_present_pending: Option<(ScanoutPresentPending, PresentRequest, Rect)>,
+    pub(crate) scanout_readback: Option<ScanoutReadback>,
     /// Damage to recover from the next current CPU readback, not a new request.
     pub(crate) missed_3d_damage: Option<Rect>,
     pub(crate) pending_3d_scanout: Option<(u32, Rect)>,
-    pub(crate) pending_3d_scanout_fresh: bool,
-    pub(crate) pending_3d_scanout_blitted: bool,
-    pub(crate) deferred_scanout_flush_count: u64,
-    pub(crate) deferred_scanout_serviced_count: u64,
-    pub(crate) scanout_iosurface: bool,
-    pub(crate) scanout_iosurface_verify: bool,
-    pub(crate) scanout_iosurface_id: Option<u32>,
-    pub(crate) scanout_iosurface_dumped: bool,
-    /// `<BRIDGEVM_DISPLAY_EXPORT_FB>.iosurface`: the scanout IOSurface the app shows while it exists.
-    pub(crate) published_iosurface: Option<std::path::PathBuf>,
-    pub(crate) scanout_blit_count: u64,
-    pub(crate) scanout_blit_nanoseconds: u64,
     /// Frame copies without the platform lock (unlocked_copy.rs); off until a
     /// live VMM enables it.
     pub(crate) unlocked_copy: bool,
@@ -259,7 +219,6 @@ impl VirtioGpu {
             request_scratch: Vec::new(),
             response_scratch: Vec::new(),
             parked_response_scratch: Vec::new(),
-            blob_row_scratch: Vec::new(),
             scanout_readback_scratch: Vec::new(),
             trace_fields_scratch: String::new(),
             trace: VirtioGpuTraceRecorder::from_env(),
@@ -277,33 +236,9 @@ impl VirtioGpu {
             last_3d_scanout_readback: None,
             scanout_3d_flush_count: 0,
             resource_create_3d_count: 0,
-            scanout_readback_attempt_count: 0,
-            scanout_readback_count: 0,
-            scanout_readback_throttled_count: 0,
-            scanout_3d_deferred: false,
-            scanout_async_present: false,
-            async_present: AsyncPresentMailbox::new(),
-            async_present_pending: None,
+            scanout_readback: None,
             missed_3d_damage: None,
             pending_3d_scanout: None,
-            pending_3d_scanout_fresh: false,
-            pending_3d_scanout_blitted: false,
-            deferred_scanout_flush_count: 0,
-            deferred_scanout_serviced_count: 0,
-            scanout_iosurface: false,
-            scanout_iosurface_verify: false,
-            scanout_iosurface_id: None,
-            scanout_iosurface_dumped: false,
-            published_iosurface: std::env::var_os("BRIDGEVM_DISPLAY_EXPORT_FB")
-                .filter(|path| !path.is_empty())
-                .map(|mut path| {
-                    path.push(".iosurface");
-                    path.into()
-                }),
-            scanout_blit_count: 0,
-            scanout_blit_nanoseconds: 0,
-            scanout_readback_bytes: 0,
-            scanout_readback_nanoseconds: 0,
             unlocked_copy: false,
             copy: CopyState::Idle,
             copy_epoch: Arc::default(),
@@ -329,7 +264,6 @@ impl VirtioGpu {
             .map(|path| GuestCursor::at_path(&path.with_extension("cursor")))
             .unwrap_or_default();
         self.fb_sink = path.map(FbSink::at_path);
-        self.published_iosurface = None;
     }
 
     pub fn set_shm_map_port(&mut self, port: Box<dyn GpuShmMapPort>, window_size: u64) {
@@ -350,9 +284,8 @@ impl VirtioGpu {
     }
 
     pub fn reset_runtime_state(&mut self) {
-        // The renderer worker owns the readback buffer until it answers, so an
-        // in-flight present must be collected before the device is torn down.
-        self.finish_async_present();
+        // A read still running owns its pixels; nobody waits for them now.
+        self.scanout_readback = None;
         // A copy running meanwhile (unlocked_copy.rs) belongs to the old
         // device. A blob copy may be reading its mapping, which the renderer's
         // reset below frees: this waits for that read.
@@ -380,7 +313,6 @@ impl VirtioGpu {
         self.scanout.resize(scanout_len(width, height), 0);
         self.invalidate_fb_damage_base();
         self.three_d.reset();
-        self.forget_published_iosurface();
         self.pending_fenced.clear();
         self.pending_vblank.clear();
         self.completed_fences_scratch.clear();
@@ -389,7 +321,6 @@ impl VirtioGpu {
         self.request_scratch.clear();
         self.response_scratch.clear();
         self.parked_response_scratch.clear();
-        self.blob_row_scratch.clear();
         self.scanout_readback_scratch.clear();
         self.trace_fields_scratch.clear();
         self.last_vblank = None;
@@ -398,10 +329,5 @@ impl VirtioGpu {
         self.last_3d_scanout_readback = None;
         self.scanout_3d_flush_count = 0;
         self.resource_create_3d_count = 0;
-        self.scanout_readback_attempt_count = 0;
-        self.scanout_readback_count = 0;
-        self.scanout_readback_throttled_count = 0;
-        self.scanout_readback_bytes = 0;
-        self.scanout_readback_nanoseconds = 0;
     }
 }
