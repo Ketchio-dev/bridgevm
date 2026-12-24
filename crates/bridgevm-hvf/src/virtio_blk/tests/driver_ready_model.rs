@@ -176,3 +176,16 @@ fn a_suspended_modern_queue_completes_after_the_restore() {
     notify(&mut restored, &mut mem);
     complete(&restored, &mem, used);
 }
+
+#[test]
+fn a_vm_an_earlier_version_suspended_still_restores() {
+    let (dev, _, media, _) = fixture("version-1-restore", false);
+    let mut saved = crate::checkpoint::StateWriter::new();
+    saved.write_u32(1);
+    saved.write_blob(&dev.block.snapshot_state());
+    saved.write_blob(&dev.msix.snapshot_state());
+    let mut restored = VirtioPciBlock::open_read_only(&media.0).unwrap();
+    restored.pci.status = 0x0f;
+    restored.restore_state(&saved.into_inner());
+    assert_eq!(restored.pci.status, 0, "no virtio 1.x driver was running");
+}

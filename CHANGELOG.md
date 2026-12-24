@@ -117,6 +117,14 @@ All notable changes to BridgeVM are documented in this file.
 - A slow disk write or TRIM no longer holds back later reads from the same
   virtual CPU, and Windows' disk health queries no longer stop the VM until
   running disk work ends.
+- Linux can use the installer ISO's drive; its driver refused the drive before.
+  Not yet release-verified.
+- Reading an inserted disc image from a slow drive no longer holds up Windows
+  and its sound.
+- After a restart, a Windows program that reused a network port the previous
+  session had open to the same server could time out. It now connects.
+- Saving the UEFI variables writes much less, and removes the 64 MB file an
+  interrupted save left in the VM.
 - A Windows edit or deletion could overwrite a Mac edit of the same size
   and timestamp in the shared folder. For files up to 8 MiB with a known
   synced hash, BridgeVM now checks the Mac contents first and keeps a
