@@ -44,16 +44,3 @@ final class HvfAgentUpdateNotice: ObservableObject {
         if text != nil { text = nil }
     }
 }
-
-struct HvfAgentUpdateNoticeView: View {
-    @ObservedObject var notice: HvfAgentUpdateNotice
-
-    var body: some View {
-        if let text = notice.text {
-            Label(text, systemImage: "arrow.triangle.2.circlepath")
-                .font(.callout).foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("bridgevm.runtime.agent-update.notice")
-        }
-    }
-}
