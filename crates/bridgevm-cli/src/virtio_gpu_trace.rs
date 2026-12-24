@@ -22,18 +22,6 @@ struct Report {
     durations_by_name: BTreeMap<String, Vec<u64>>,
     submit_failures: BTreeMap<String, u64>,
     errors: Vec<String>,
-    readbacks: u64,
-    readback_bytes: u64,
-    readback_ns: u64,
-    readback_max_ns: u64,
-    transfer_ns: u64,
-    composite_ns: u64,
-    deferred: u64,
-    throttled: u64,
-    blits: u64,
-    blit_ns: u64,
-    verify_matched: u64,
-    verify_mismatched: u64,
 }
 
 pub(crate) fn run(args: &HvfVirtioGpuTraceReportArgs) -> Result<()> {
@@ -124,23 +112,6 @@ impl Report {
             }
             "fence_complete" => self.see("Fence complete observed", true),
             "fence_deliver" => self.see("Fence deliver observed", true),
-            "scanout_readback" => {
-                let duration = number(event, "duration_ns");
-                self.readbacks += 1;
-                self.readback_bytes += number(event, "bytes");
-                self.readback_ns += duration;
-                self.readback_max_ns = self.readback_max_ns.max(duration);
-                self.transfer_ns += number(event, "transfer_ns");
-                self.composite_ns += number(event, "composite_ns");
-                self.deferred += u64::from(number(event, "deferred") == 1);
-            }
-            "scanout_readback_throttled" => self.throttled += 1,
-            "scanout_blit" => {
-                self.blits += 1;
-                self.blit_ns += number(event, "duration_ns");
-            }
-            "scanout_iosurface_verify" if flag(event, "matched") => self.verify_matched += 1,
-            "scanout_iosurface_verify" => self.verify_mismatched += 1,
             _ => {}
         }
     }
@@ -193,26 +164,13 @@ impl Report {
             _ => {}
         }
         if response.starts_with("ERR_") {
-            let label = |key: &str| match &event[key] {
-                Value::Null => "unknown".to_string(),
-                value => value.to_string(),
-            };
             let sequence = event["seq"].as_u64().map_or("?".into(), |n| n.to_string());
             self.errors
                 .push(format!("line {line}, seq {sequence}: {name} -> {response}"));
             if name == "SUBMIT_3D" {
-                let command = if event["renderer_command_id"].is_null() {
-                    "submit_first_command_id"
-                } else {
-                    "renderer_command_id"
-                };
                 let failure = format!(
-                    "response={response} renderer_status={} command={} resource={} found={} backed={}",
-                    label("renderer_status"),
-                    label(command),
-                    label("renderer_resource_id"),
-                    label("renderer_resource_found"),
-                    label("renderer_resource_backed"),
+                    "response={response} command={}",
+                    event["submit_first_command_id"]
                 );
                 *self.submit_failures.entry(failure).or_default() += 1;
             }
@@ -390,49 +348,6 @@ impl Report {
         ] {
             row(fact, seen(fact));
         }
-        let average_us = |ns, count| format!("{:.3}", ratio(ns, count) / 1_000.0);
-        row("Scanout readbacks", self.readbacks.to_string());
-        row("Scanout throttled flushes", self.throttled.to_string());
-        row("Scanout readback bytes", self.readback_bytes.to_string());
-        row("Scanout readback duration ns", self.readback_ns.to_string());
-        row(
-            "Scanout readback average us",
-            average_us(self.readback_ns, self.readbacks),
-        );
-        row(
-            "Scanout readback max us",
-            average_us(self.readback_max_ns, 1),
-        );
-        row(
-            "Scanout readback transfer avg us",
-            average_us(self.transfer_ns, self.readbacks),
-        );
-        row(
-            "Scanout readback composite avg us",
-            average_us(self.composite_ns, self.readbacks),
-        );
-        row(
-            "Scanout readbacks deferred-serviced",
-            self.deferred.to_string(),
-        );
-        row("Scanout IOSurface blits", self.blits.to_string());
-        row(
-            "Scanout IOSurface blit avg us",
-            average_us(self.blit_ns, self.blits),
-        );
-        row(
-            "Scanout IOSurface verify",
-            format!(
-                "{} matched / {} mismatched",
-                self.verify_matched, self.verify_mismatched
-            ),
-        );
-        row(
-            "Scanout readback effective GB/s",
-            format!("{:.3}", ratio(self.readback_bytes, self.readback_ns)),
-        );
-        let throttled = ratio(self.throttled, self.readbacks + self.throttled) * 100.0;
-        row("Scanout throttle ratio", format!("{throttled:.2}%"));
         row("Error responses", counted(self.errors.clone(), 5));
         row(
             "P3 Windows 3D trace gate",
@@ -444,14 +359,6 @@ impl Report {
             rows.push(format!("Blockers:\n- {}", blockers.join("\n- ")));
         }
         rows.join("\n") + "\n"
-    }
-}
-
-fn ratio(value: u64, count: u64) -> f64 {
-    if count == 0 {
-        0.0
-    } else {
-        value as f64 / count as f64
     }
 }
 
@@ -474,33 +381,4 @@ fn percentiles(durations: &[u64]) -> String {
             format!("{:.3}", ns as f64 / 1_000.0)
         })
         .join(" / ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scanout_readbacks_are_totalled() {
-        let trace = r#"{"event":"scanout_readback","bytes":4096000,"duration_ns":800000}
-{"event":"scanout_readback_throttled"}
-{"event":"scanout_readback","bytes":4096000,"duration_ns":1200000}
-"#;
-        let args = HvfVirtioGpuTraceReportArgs {
-            trace: "trace.jsonl".into(),
-            protocol: VirtioGpuTraceProtocolChoice::Auto,
-            require_p3_gate: false,
-        };
-        let text = Report::read(trace.as_bytes()).unwrap().text(&args, &[]);
-        for row in [
-            "Scanout readbacks: 2",
-            "Scanout throttled flushes: 1",
-            "Scanout readback average us: 1000.000",
-            "Scanout readback max us: 1200.000",
-            "Scanout readback effective GB/s: 4.096",
-            "Scanout throttle ratio: 33.33%",
-        ] {
-            assert!(text.lines().any(|line| line == row), "{row}\n{text}");
-        }
-    }
 }
