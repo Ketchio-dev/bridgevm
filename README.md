@@ -238,6 +238,7 @@ clean-machine product journeys need the corresponding
 
 For experimental macOS guest research on Apple silicon, run
 [`scripts/macos/guest-host.sh`](scripts/macos/guest-host.sh) to check the host.
+Use `--json` alone for framework limits and API availability, not guest compatibility.
 With `--ipsw /absolute/path/to/Restore.ipsw` it builds a temporary ad-hoc signed
 helper to ask Virtualization.framework about a trusted local restore image's
 hardware and memory requirements. This does not install or boot macOS, or add

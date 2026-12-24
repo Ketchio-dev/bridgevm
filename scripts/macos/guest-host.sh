@@ -2,7 +2,7 @@
 # Developer probe only. Never sign the app or keep the entitled executable.
 set -euo pipefail
 source_file="$(dirname "$0")/guest-host.swift"
-if [[ $# != 2 || ${1:-} != --ipsw ]]; then
+if [[ $# != 2 || ${1:-} != --ipsw || ${2:-} == -* ]]; then
     exec xcrun swift -j 1 "$source_file" "$@"
 fi
 
