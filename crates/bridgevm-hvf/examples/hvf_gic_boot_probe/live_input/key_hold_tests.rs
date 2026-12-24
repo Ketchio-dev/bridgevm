@@ -115,15 +115,15 @@ fn a_held_key_stays_in_the_report_until_its_up_line() {
 }
 
 #[test]
-fn linux_iso_keys_and_right_alt_reach_the_boot_keyboard() {
+fn linux_physical_keys_reach_the_boot_keyboard() {
     // Exercise both launcher modes without changing the environment of parallel tests.
     const FLAG: &str = "BRIDGEVM_LINUX_KEYBOARD";
     if !crate::env_flag(FLAG) {
-        for name in ["isobackslash", "isograve", "rightalt"] {
+        for name in ["isobackslash", "isograve", "rightalt", "keypadenter"] {
             assert!(key_actions::parse_command(&format!("down:{name}")).is_err());
         }
         let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "live_input::key_hold_tests::linux_iso_keys_and_right_alt_reach_the_boot_keyboard"])
+            .args(["--exact", "live_input::key_hold_tests::linux_physical_keys_reach_the_boot_keyboard"])
             .env(FLAG, "1").output().unwrap();
         assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"), "{child:?}");
         return;
@@ -142,6 +142,47 @@ fn linux_iso_keys_and_right_alt_reach_the_boot_keyboard() {
     ].into_iter().enumerate() {
         assert_eq!(read_bytes(&mem, buffer(i as u64), 8), [modifier, 0, usage, 0, 0, 0, 0, 0]);
     }
+
+    // One burst, with Return and keypad Enter held together. Only the first
+    // transfer is ready; the second press blocks both releases.
+    let (mut platform, mut mem) = keyboard(0);
+    let arm = |mem: &mut FlatGuestRam, index| {
+        let trb = DCI3_RING + TRB_SIZE * index;
+        write_dci3_normal_trb(mem, trb, buffer(index));
+        // Linux Normal TRB with IOC, ISP and cycle set.
+        assert!(mem.write_bytes(trb + 12, &0x425u32.to_le_bytes()));
+        assert!(mem.write_bytes(buffer(index), &ARMED));
+    };
+    arm(&mut mem, 0);
+    let mut input = controller();
+    let start = Instant::now();
+    let interval = Duration::from_millis(crate::XHCI_REPORT_INTERVAL_DEFAULT_MS);
+    platform.set_xhci_report_interval(interval);
+    for line in ["KEY down:enter", "KEY down:keypadenter", "KEY up:enter", "KEY up:keypadenter"] {
+        input.push_line(line);
+    }
+    input.apply_pending(&mut platform, &mut mem, start);
+    input.apply_pending(&mut platform, &mut mem, start + POLL_INTERVAL);
+    input.apply_pending(&mut platform, &mut mem, start + POLL_INTERVAL * 2);
+    assert_eq!(input.followup(&platform), Some((0, 2, 1)));
+    assert_eq!(read_bytes(&mem, buffer(0), 8), [0, 0, 0x28, 0, 0, 0, 0, 0]);
+
+    // Automation samples the backlog before the next pre-run drain. Once the
+    // TD is ready, followup must see progress, not the old stalled backlog.
+    for index in 1..4 {
+        arm(&mut mem, index);
+    }
+    let now = start + POLL_INTERVAL * 3;
+    input.apply_pending(&mut platform, &mut mem, now);
+    assert_eq!(input.followup(&platform), Some((0, 2, 0)));
+    assert_eq!(read_bytes(&mem, buffer(1), 8), [0, 0, 0x28, 0x58, 0, 0, 0, 0]);
+    ring_dci3_doorbell(&mut platform, &mut mem);
+    assert_eq!(read_bytes(&mem, buffer(2), 8), ARMED, "keep pacing");
+    input.apply_pending(&mut platform, &mut mem, now + interval);
+    assert_eq!(read_bytes(&mem, buffer(2), 8), [0, 0, 0x58, 0, 0, 0, 0, 0]);
+    input.apply_pending(&mut platform, &mut mem, now + interval * 2);
+    assert_eq!(read_bytes(&mem, buffer(3), 8), [0; 8]);
+    assert_eq!(input.followup(&platform), None);
 }
 
 #[test]
