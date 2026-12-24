@@ -250,7 +250,7 @@ class FrameSizeTests(unittest.TestCase):
         self.path = Path(directory.name) / "logs/hvf/display.fb"
         self.path.parent.mkdir(parents=True)
         self.path.write_bytes(frame())
-        self.session = dict(ownership="owned", configurationMatch="same", connectionState="booting",
+        self.session = dict(ownership="owned", configurationMatch="same", connectionState="booting", standardAutomationPaths=True,
                             guestServiceStarted=False, ownedProcess=dict(token="run", processID=os.getpid()))
         self.inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory.name}]}
 
@@ -300,7 +300,11 @@ class FrameSizeTests(unittest.TestCase):
 
     def test_only_owned_hvf_opens_the_framebuffer(self):
         with patch.object(vmctl, "regular", side_effect=AssertionError):
-            self.session.update(ownership="attached-observation")
+            del self.session["standardAutomationPaths"]
+            self.query()
+            self.session.update(standardAutomationPaths=False)
+            self.query()
+            self.session.update(standardAutomationPaths=True, ownership="attached-observation")
             self.query()
             self.session.update(ownership="owned", pendingStart=True)
             self.query()

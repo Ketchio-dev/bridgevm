@@ -304,6 +304,10 @@ print(json.dumps(report))
             self.assertEqual(set(tool.input_schema["properties"]), {"vm"})
             await self.call(client, "frame_size", vm="other-vm", error=True)
             await self.call(client, "frame_size", vm=self.vm, waitForChangeSince="a" * 32, error=True)
+            state = self.fixture.library / self.vm / "state"
+            original = json.loads(state.read_text())
+            await self.call(client, "frame_size", vm=self.vm, error=True)  # Older owner doesn't confirm paths.
+            state.write_text(json.dumps(dict(original, standardAutomationPaths=True)))
             response = await client.call_tool("bridgevm_frame_size", {"vm": self.vm})
             self.assertEqual(len(response.content), 1)
             self.assertEqual(json.loads(response.content[0].text), expected)

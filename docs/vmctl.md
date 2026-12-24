@@ -158,7 +158,8 @@ and exit rules](app-cli.md); they are not wrapped.
 ## Check frame size without a screenshot
 
 Run `python3 scripts/vmctl.py frame-size MY_VM --json` to read the published
-2D framebuffer header for the current app-owned run. For example,
+2D framebuffer header for an app-owned run. Use a current BridgeVM app: the
+owner must confirm `standardAutomationPaths: true`. For example,
 `metadata` can be `{"scope":"last-published-2d-frame","width":1440,"height":900}`.
 This reads no pixels, creates no image and sends no command to Windows.
 

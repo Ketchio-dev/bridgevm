@@ -34,10 +34,8 @@ NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", 
 
 def private_diagnostics(options):
     # Keep native diagnostics private even in plain text mode for these commands.
-    if getattr(options, "command", None) == "frame-size":
-        return True
     return getattr(options, "json", False) or getattr(options, "command", None) in (
-        "apps", "launch-app", "windows", "focus-window", "controls", "input-capabilities", "caret")
+        "frame-size", "apps", "launch-app", "windows", "focus-window", "controls", "input-capabilities", "caret")
 
 
 class ControlError(Exception):
@@ -186,6 +184,8 @@ class Guest:
         # A queued command could run much later on Resume. Keep accepting already completed replies.
         host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
         if self.options.command == "frame-size":
+            if session.get("standardAutomationPaths") is not True:
+                raise ControlError("Use an updated BridgeVM app with the saved paths to check the frame size.")
             # Like a host-only screenshot, a published size doesn't require Guest Tools or Resume.
             if (session.get("pendingStart") or session.get("connectionState") == "stopped"
                     or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
