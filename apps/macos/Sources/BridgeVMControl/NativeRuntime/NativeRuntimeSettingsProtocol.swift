@@ -8,6 +8,7 @@ struct NativeRuntimeSettingsRequest: Codable, Equatable, Sendable {
         case network = "bridgevm.app-set-network-request.v1"
         case durableDiskWrites = "bridgevm.app-set-durable-disk-writes-request.v1"
         case autoStart = "bridgevm.app-set-auto-start-request.v1"
+        case resolution = "bridgevm.app-set-resolution-request.v1"
 
         var responseSchema: String {
             switch self {
@@ -15,6 +16,7 @@ struct NativeRuntimeSettingsRequest: Codable, Equatable, Sendable {
             case .network: return "bridgevm.app-set-network-response.v1"
             case .durableDiskWrites: return "bridgevm.app-set-durable-disk-writes-response.v1"
             case .autoStart: return "bridgevm.app-set-auto-start-response.v1"
+            case .resolution: return "bridgevm.app-set-resolution-response.v1"
             }
         }
     }
@@ -26,6 +28,9 @@ struct NativeRuntimeSettingsRequest: Codable, Equatable, Sendable {
     let savedDigest: String
     let cpuCount, memoryMiB: Int?
     let networkEnabled, durableDiskWritesEnabled, startWithBridgeVM: Bool?
+    /// Only an explicit "auto" clears the saved override. A missing operand is never a choice.
+    let guestResolution: String?
+    static let resolutionChoices = ["auto"] + HvfGuestResolutionPicker.resolutions
 }
 
 struct NativeRuntimeSettingsResponse: Codable, Sendable {

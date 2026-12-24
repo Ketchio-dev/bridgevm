@@ -32,7 +32,7 @@ impl Args for AppArgs {
             .mut_subcommands(|verb| verb.arg(library.clone()))
             .arg(library)
             .arg(json)
-            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes, set-auto-start and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
+            .after_help("Works on the VMs in your BridgeVM library. Needs BridgeVM.app (or BridgeVMControl.app) installed; start, pause, resume, suspend, stop, status, set-resources, set-network, set-durable-disk-writes, set-auto-start, set-resolution and install also need it open, and no window opens for them. create-windows takes one absolute ISO path and copies the ISO into the new VM; snapshot-export takes one absolute output folder. Passwords and recovery keys are never accepted. install uses the ISO and drivers saved with the VM. start returns once the VM has started; Windows may still be starting up. status reports what BridgeVM sees, not whether Windows is healthy. stop waits until the VM has shut down.")
     }
 
     fn augment_args_for_update(cmd: Command) -> Command {
@@ -231,6 +231,16 @@ pub(crate) enum AppCommand {
         id: String,
         #[arg(long, value_parser = ["on", "off"])]
         auto_start: String,
+    },
+    /// Save the startup resolution for a shut-down Windows VM. Requires BridgeVM open.
+    ///
+    /// Use auto to leave the decision to firmware, not to reset it. The Windows display
+    /// driver can resize the desktop to fit the window after startup.
+    SetResolution {
+        id: String,
+        #[arg(long, value_name = "MODE", value_parser = ["auto", "1024x768", "1280x800", "1440x900", "1680x1050",
+                                                       "1920x1080", "1920x1200", "2560x1440", "2560x1600"])]
+        resolution: String,
     },
     /// Save CPU count and memory together for a shut-down Windows VM. Requires the app open.
     SetResources {
