@@ -202,7 +202,8 @@ pub(crate) fn load(
         let missing = inserted.is_err();
         crate::boot_media_setup::report_disc(Some(disc), inserted);
         if missing {
-            return Err(io::Error::other("the disc image in the drive is missing"));
+            let disc = disc.display();
+            return Err(io::Error::other(format!("a file the VM uses is missing: {disc}")));
         }
     }
     if file.state.disks != disk_stamps(&config.media, platform)? {
@@ -245,6 +246,17 @@ impl SecondaryResume {
         let ok = set.is_ok();
         self.ready.send(set).is_ok() && ok
     }
+}
+
+/// The last step before the guest's first instruction, after everything else
+/// that can fail: the suspend file goes for good, so not even a crash right
+/// after it can resume the guest twice. On an error the next start tries again.
+fn commit(path: &Path, platform: &mut VirtPlatform) -> io::Result<()> {
+    platform.drop_saved_tpm_volatile()?;
+    checkpoint::discard(path).inspect_err(|_| {
+        // Nothing ran on the TPM yet: put back what the line above removed.
+        let _ = platform.save_tpm_volatile();
+    })
 }
 
 impl Resume {
@@ -290,8 +302,7 @@ impl Resume {
         for (index, reports, _) in &waiting {
             report(*index, reports)?;
         }
-        checkpoint::discard(&self.path)?;
-        lock_platform(platform, HoldSite::Automation).drop_saved_tpm_volatile()?;
+        commit(&self.path, &mut lock_platform(platform, HoldSite::Automation))?;
         // Every vCPU takes the offset at the gate, before its first run.
         crate::pause_gate::GATE.continue_from(self.state.guest_count, crate::host_time_ticks());
         crate::pause_gate::GATE.release_secondaries();
