@@ -1,3 +1,6 @@
+import AppKit
+import SwiftUI
+
 extension HvfEngineSession {
     var runtimePendingWorkText: String? {
         if hasPendingRuntimeMutation { return "VM operation in progress…" }
@@ -33,8 +36,8 @@ extension HvfEngineSession {
         switch controller.ledger.complete?.failureCode {
         case "mediaAdmissionFailed":
             return "Windows couldn’t start because another process is still using this VM’s disk. Wait a minute, then start it again."
-        case "helperFailed", "resetFailed", "startupFailed":
-            return "Windows stopped unexpectedly. You can start it again."
+        case "helperFailed": return "Windows stopped unexpectedly. You can start it again."
+        case "startupFailed": return HvfRuntimeStartOutcome.didNotStart
         default: return nil
         }
     }
@@ -53,70 +56,93 @@ extension HvfEngineSession {
 }
 
 extension HvfRuntimeStartOutcome {
-    /// The one sentence the app (and the CLI) shows for a start that did not launch.
+    static let didNotStart = "BridgeVM couldn’t start Windows. Start it again. If that doesn’t help, restart your Mac."
+
+    /// The one sentence the app and the CLI show for a start that did not launch: what happened, then what to do.
+    /// The system's own error stays in the run's event log (HvfGUIStartCompletion), except an unexpected one.
     var failureText: String? {
         switch self {
+        case .ownedLaunchAccepted, .observedAttachment: return nil
         case let .refused(reason): return reason
         case let .failed(stage, detail):
             switch stage {
-            case .keyAccessLocked:
-                return "Unlock your login keychain and try starting Windows again."
-            case .keyAccessDenied:
-                return "BridgeVM needs permission to use this VM’s security key. Start Windows again, enter your Mac password and choose Always Allow."
-            case .keyStateMissing:
-                return "To recover the missing key for this VM’s security data, restore your login keychain from a backup."
-            case .keyStateInvalid:
-                return "BridgeVM couldn’t read this VM’s security data, so restore the VM settings and login keychain from a backup."
-            case .keyGeneration:
-                return "BridgeVM couldn’t create a security key for Windows, so restart your Mac and try again."
+            case .readiness: return detail
             case .preparation:
-                return "BridgeVM couldn’t prepare the VM files, so check access to the VM folder and the available disk space."
-            case .helper:
-                return "Reinstall BridgeVM to restore a missing or damaged app component."
-            case let .readiness(codes):
-                // Prefer the first user-adjustable blocker, preserving readiness order.
-                for code in codes {
-                    switch code {
-                    case "target-disk-missing":
-                        return "To recover the missing Windows disk, reconnect its drive or restore the disk file to its original location."
-                    case "target-disk-access":
-                        return "BridgeVM can’t access the Windows disk, so check its read and write permissions in Finder."
-                    case "target-disk-empty":
-                        return "The Windows disk file is empty, so restore the original disk from a backup to the same location."
-                    case "uefi-vars-missing":
-                        return "Look for the missing Windows boot settings file in the VM folder or restore it from a backup."
-                    case "uefi-vars-access":
-                        return "BridgeVM can’t access the Windows boot settings, so check the file’s read and write permissions in Finder."
-                    case "uefi-vars-size":
-                        return "The Windows boot settings file has the wrong size, so restore the 64 MiB file from a backup."
-                    case "ram-range":
-                        return "Set the VM’s memory between 1 GB and 64 GB in Settings, then start Windows again."
-                    case "cpu-range":
-                        return "Choose 1 to 64 CPUs in VM settings, then start Windows again."
-                    case "share-invalid":
-                        return "Choose the shared folder again in VM settings, then start Windows again."
-                    case "share-incomplete":
-                        return "To complete the shared folder setup, choose the folder again in VM settings."
-                    default: continue
-                    }
-                }
-                switch codes.first {
-                case "signed-runner-missing", "swtpm-missing", "swtpm-signature":
-                    return "Reinstall BridgeVM to restore a missing or damaged app component."
-                case "watchdog-range", "evidence-not-directory", "control-path-collision", "vtpm-path-collision", "vtpm-key-id", "vtpm-state-not-directory":
-                    return "BridgeVM couldn’t start Windows with these settings, so check the VM settings or restore them from a backup."
-                default:
-                    // An unfinished move or install cleanup: Refresh Library reads the library again.
-                    return "BridgeVM couldn’t start Windows yet. Press Command-K in the library window and choose Refresh Library, then try again."
-                }
-            // The keychain's status code stays in the run's event log (HvfGUIStartCompletion).
+                return "BridgeVM couldn’t write to this VM’s folder. Check that its drive has free space and that you can change the folder, then start Windows again."
+            case .keyAccessLocked:
+                return "Your login keychain is locked, so BridgeVM can’t read this VM’s TPM key. Unlock it in Keychain Access, then start Windows again."
+            case .keyAccessDenied:
+                return "BridgeVM needs permission to use this VM’s TPM key. Start Windows again, enter your Mac password and choose Always Allow."
+            case .keyUnusable:
+                return "This VM’s TPM key is missing from your login keychain or damaged. In Advanced Controls, restore it from the VM’s TPM recovery package, or reset the TPM if you have no package."
             case .keyAccess:
-                return "BridgeVM couldn’t use this VM’s security key in your login keychain, so check that the keychain is unlocked and start Windows again."
-            // Unexpected: the system's own error follows, for the app and the CLI alike.
+                return "BridgeVM couldn’t get this VM’s TPM key from your login keychain. Check in Keychain Access that the keychain is unlocked, then start Windows again."
             case .processLaunch:
-                return "BridgeVM couldn’t start the VM process, so quit and reopen BridgeVM and try again.\n\(detail)"
+                return "BridgeVM couldn’t start the VM process. Quit and reopen BridgeVM, then try again.\n\(detail)"
             }
-        case .ownedLaunchAccepted, .observedAttachment: return nil
+        }
+    }
+}
+
+/// What the app can open for the user when a start failed; the sentence names it too, for the CLI.
+enum HvfStartRemedy: String {
+    case settings = "Open Settings…", finder = "Show in Finder", library = "Refresh Library"
+    case keychain = "Open Keychain Access", advanced = "Open Advanced Controls", newVM = "New VM…"
+
+    init?(_ stage: HvfRuntimeStartFailureStage) {
+        switch stage {
+        case .preparation: self = .finder
+        case .keyAccess, .keyAccessLocked: self = .keychain
+        case .keyUnusable: self = .advanced
+        case .keyAccessDenied, .processLaunch: return nil
+        case let .readiness(codes):
+            switch codes.first {
+            case "ram-range", "cpu-range", "share-invalid": self = .settings
+            case "target-disk-empty": self = .newVM
+            case "relocation-pending": self = .library
+            case "start-paths": self = .advanced
+            case let code? where code.hasPrefix("target-disk") || code.hasPrefix("uefi-vars"): self = .finder
+            default: return nil
+            }
+        }
+    }
+}
+
+extension HvfEngineSession {
+    var startRemedy: HvfStartRemedy? {
+        if case let .failed(stage, _)? = guiStartOperation?.outcome { return HvfStartRemedy(stage) }
+        // Refused with nothing suspended: the disk copy for Discard changes at shutdown (HvfRollback).
+        return startRefusal != nil && !isSuspended ? .settings : nil
+    }
+}
+
+struct HvfStartRemedyButton: View {
+    @ObservedObject var session: HvfEngineSession
+    let library: LibraryModel
+    let config: VMConfig
+    let openSettings: () -> Void
+    /// Nil in the VM window: Advanced Controls is in the library.
+    let openAdvanced: (() -> Void)?
+
+    var body: some View {
+        if let remedy = session.startRemedy {
+            Button(remedy == .advanced && openAdvanced == nil ? "Open Library" : remedy.rawValue) { open(remedy) }
+                .accessibilityIdentifier("bridgevm.runtime.start-remedy")
+        }
+    }
+
+    private func open(_ remedy: HvfStartRemedy) {
+        switch remedy {
+        case .settings: openSettings()
+        case .finder: library.revealBundleInFinder(config) { NSWorkspace.shared.activateFileViewerSelecting($0) }
+        case .library: library.reload(); ControlLibraryWindow.show()
+        case .keychain:
+            if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.keychainaccess") {
+                NSWorkspace.shared.open(app)
+            }
+        case .advanced:
+            if let openAdvanced { openAdvanced() } else { ControlLibraryWindow.show(config, in: library) }
+        case .newVM: ControlLibraryCommands.newVM()
         }
     }
 }

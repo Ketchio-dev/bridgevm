@@ -214,7 +214,6 @@ struct HvfWindowsReadinessIssue: Identifiable, Equatable {
 
 struct HvfWindowsReadinessReport: Equatable {
     let issues: [HvfWindowsReadinessIssue]
-    let productLimitations: [String]
 
     var launchReady: Bool { !issues.contains { $0.scope == .launch } }
     var launchBlockers: [HvfWindowsReadinessIssue] { issues.filter { $0.scope == .launch } }
@@ -222,9 +221,9 @@ struct HvfWindowsReadinessReport: Equatable {
 }
 
 extension HvfEngineConfig {
-    /// Fail-closed launch checks plus deliberately separate product-release
-    /// blockers, which only `bridgevm app readiness` reports. A development VM
-    /// may launch without claiming that the custom Windows HVF path is production ready.
+    /// Launch checks, plus deliberately separate product-release blockers, which only `bridgevm app readiness`
+    /// reports. Each summary is the sentence the app and the CLI show: what is wrong, then what to do. The first
+    /// one is shown for a start, so what the user can fix comes before a reinstall.
     func readiness(
         repoRoot: URL,
         fileManager: FileManager = .default
@@ -233,71 +232,66 @@ extension HvfEngineConfig {
         func launch(_ code: String, _ summary: String) {
             issues.append(.init(code: code, scope: .launch, summary: summary))
         }
-        func release(_ code: String, _ summary: String) {
-            issues.append(.init(code: code, scope: .release, summary: summary))
+        func isFile(_ path: String) -> Bool {
+            var isDirectory: ObjCBool = false
+            return fileManager.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
         }
+        func writable(_ path: String) -> Bool {
+            fileManager.isReadableFile(atPath: path) && fileManager.isWritableFile(atPath: path)
+        }
+        func bytes(_ path: String) -> UInt64 {
+            (try? fileManager.attributesOfItem(atPath: path)[.size] as? NSNumber)?.uint64Value ?? 0
+        }
+        let allow = "In Finder, select it, choose File › Get Info and give yourself Read & Write access."
 
-        var isDirectory: ObjCBool = false
-        if !fileManager.fileExists(atPath: targetDiskPath, isDirectory: &isDirectory)
-            || isDirectory.boolValue {
-            launch("target-disk-missing", "BridgeVM can’t find the Windows disk.")
+        if !isFile(targetDiskPath) {
+            launch("target-disk-missing", "BridgeVM can’t find this VM’s disk file. Reconnect the drive it’s on, or put “\((targetDiskPath as NSString).lastPathComponent)” back where it was, then start the VM again.")
         } else {
-            if !fileManager.isReadableFile(atPath: targetDiskPath)
-                || !fileManager.isWritableFile(atPath: targetDiskPath) {
-                launch("target-disk-access", "BridgeVM needs read and write access to the Windows disk.")
+            if !writable(targetDiskPath) {
+                launch("target-disk-access", "BridgeVM isn’t allowed to read and change this VM’s disk file. \(allow)")
             }
-            let diskBytes = (try? fileManager.attributesOfItem(atPath: targetDiskPath)[.size] as? NSNumber)?.uint64Value ?? 0
-            if diskBytes == 0 {
-                launch("target-disk-empty", "The Windows disk is empty.")
+            if bytes(targetDiskPath) == 0 {
+                launch("target-disk-empty", "This VM’s disk file is empty. Replace it with a backup copy, or create a new VM.")
             }
         }
-
-        isDirectory = false
-        if !fileManager.fileExists(atPath: uefiVarsPath, isDirectory: &isDirectory) || isDirectory.boolValue {
-            launch("uefi-vars-missing", "BridgeVM can’t find the Windows boot settings file.")
+        if !isFile(uefiVarsPath) {
+            launch("uefi-vars-missing", "This VM’s startup settings file, “\((uefiVarsPath as NSString).lastPathComponent)”, is missing. Put a backup copy back in the VM’s metadata folder.")
         } else {
-            if !fileManager.isReadableFile(atPath: uefiVarsPath)
-                || !fileManager.isWritableFile(atPath: uefiVarsPath) {
-                launch("uefi-vars-access", "BridgeVM needs read and write access to the Windows boot settings file.")
+            if !writable(uefiVarsPath) {
+                launch("uefi-vars-access", "BridgeVM isn’t allowed to read and change this VM’s startup settings file. \(allow)")
             }
-            let varsBytes = (try? fileManager.attributesOfItem(atPath: uefiVarsPath)[.size] as? NSNumber)?.uint64Value ?? 0
-            if varsBytes != 64 * 1024 * 1024 {
-                launch("uefi-vars-size", "The Windows boot settings file must be exactly 64 MiB.")
+            if bytes(uefiVarsPath) != VMLibrary.windowsHVFVarsBytes {
+                launch("uefi-vars-size", "This VM’s startup settings file, “\((uefiVarsPath as NSString).lastPathComponent)”, is damaged. Replace it with a backup copy.")
             }
         }
-
-        // The code (in `bridgevm app readiness --json` and the start log) names which component.
-        let reinstall = "A BridgeVM component is missing or damaged. Reinstall BridgeVM."
-        let runner = repoRoot.appendingPathComponent("target/release/examples/hvf_gic_boot_probe")
-        if !fileManager.isExecutableFile(atPath: runner.path) {
-            launch("signed-runner-missing", reinstall)
-        }
-
         if !(1024...65_536).contains(ramMiB) {
-            launch("ram-range", "Set memory between 1 GB and 64 GB.")
+            launch("ram-range", "This VM’s memory is set to \(ramMiB) MB. In Settings, choose 1 GB to 64 GB.")
         }
         if !Self.supportedCPURange.contains(smpCpus) {
-            launch("cpu-range", "Choose 1 to 64 CPUs in VM settings. It’s set to \(smpCpus) now.")
+            launch("cpu-range", "This VM is set to \(smpCpus) CPUs. In Settings, choose 1 to 64 CPUs.")
         }
-        if let watchdogMs, watchdogMs <= 0 {
-            launch("watchdog-range", "Set the diagnostic watchdog to a positive duration.")
+        // A missing or unreachable folder (an unplugged drive, a deleted folder) starts the VM with
+        // the share: the runtime shares the folder once it appears, and the app says so
+        // (missingShareFolder). Not a relative one: the runtime resolves it from another directory
+        // than this check does, so the folder it would wait for is not this one.
+        if shareHostDir != nil || shareGuestDir != nil,
+           shareHostDir?.hasPrefix("/") != true || shareGuestDir?.isEmpty != false {
+            launch("share-invalid", "This VM’s shared folder isn’t set up completely. In Settings, choose the folder again or turn off Share a folder.")
         }
-
-        isDirectory = false
-        if fileManager.fileExists(atPath: evidenceDir, isDirectory: &isDirectory), !isDirectory.boolValue {
-            launch("evidence-not-directory", "Choose a directory for diagnostic evidence. The current path points to a file.")
+        // Advanced Controls takes any path for these.
+        if isFile(evidenceDir) || [targetDiskPath, uefiVarsPath].contains(ctlFilePath)
+            || vtpmStateDir.map({ [targetDiskPath, uefiVarsPath, evidenceDir, ctlFilePath].contains($0) }) == true {
+            launch("start-paths", "Two of this start’s paths are the same, or the evidence folder is a file. Choose other paths in Advanced Controls.")
         }
-        if ctlFilePath == targetDiskPath || ctlFilePath == uefiVarsPath {
-            launch("control-path-collision", "Use a separate guest control file from the Windows disk and UEFI variables.")
+        // The code (in `bridgevm app readiness --json` and the start log) names which component.
+        let reinstall = "A part of BridgeVM is missing or damaged. Reinstall BridgeVM; your VMs stay."
+        let release = repoRoot.appendingPathComponent("target/release")
+        if !["hvf-runner", "examples/hvf_gic_boot_probe"].allSatisfy({
+            fileManager.isExecutableFile(atPath: release.appendingPathComponent($0).path)
+        }) {
+            launch("signed-runner-missing", reinstall)
         }
-        if let vtpmStateDir {
-            if vtpmStateDir == targetDiskPath || vtpmStateDir == uefiVarsPath
-                || vtpmStateDir == evidenceDir || vtpmStateDir == ctlFilePath {
-                launch("vtpm-path-collision", "Choose a separate vTPM state directory from the disk, UEFI variables, diagnostic evidence and guest control file.")
-            }
-            if vtpmKeyID?.isEmpty != false {
-                launch("vtpm-key-id", "BridgeVM couldn’t identify this VM’s TPM. Restore the VM settings from a backup.")
-            }
+        if vtpmStateDir != nil {
             if !VTPMStateSecurity.executableAvailable(swtpmBin, fileManager: fileManager) {
                 launch("swtpm-missing", reinstall)
             } else if let rejection = HelperCodeSignature.validate(
@@ -313,41 +307,14 @@ extension HvfEngineConfig {
                 NSLog("TPM component signature check failed: %@", rejection.message)
                 launch("swtpm-signature", reinstall)
             }
-            isDirectory = false
-            if fileManager.fileExists(atPath: vtpmStateDir, isDirectory: &isDirectory),
-               !isDirectory.boolValue {
-                launch("vtpm-state-not-directory", "Choose a directory for vTPM state. The current path points to a file.")
-            }
-        }
-        switch (shareHostDir, shareGuestDir) {
-        case (nil, nil): break
-        case let (.some(host), .some(guest)):
-            // A missing or unreachable folder (an unplugged drive, a deleted folder) starts the VM with
-            // the share: the runtime shares the folder once it appears, and the app says so
-            // (missingShareFolder). Not a relative one: the runtime resolves it from another directory
-            // than this check does, so the folder it would wait for is not this one.
-            if guest.isEmpty || !host.hasPrefix("/") {
-                launch("share-invalid", "Choose the shared folder again in Settings.")
-            }
-        default:
-            launch("share-incomplete", "Choose both the Mac folder and the Windows folder for the shared folder.")
         }
 
         issues.append(contentsOf: Self.permanentReleaseBlockers)
         if virtioGpu3d {
-            release("gpu-live-receipt", "The final signed ARM64 viogpu3d driver still needs a trace from an actual title with a single driver generation bound and device status OK.")
+            issues.append(.init(code: "gpu-live-receipt", scope: .release, summary: "The final signed ARM64 viogpu3d driver still needs a trace from an actual title with a single driver generation bound and device status OK."))
         }
-        return HvfWindowsReadinessReport(
-            issues: issues,
-            productLimitations: Self.productLimitations
-        )
+        return HvfWindowsReadinessReport(issues: issues)
     }
-
-    /// v1 deliberately exposes stop/start instead of presenting the probe's
-    /// single-vCPU checkpoint experiment as a durable suspend contract.
-    private static let productLimitations = [
-        "BridgeVM can pause Windows but can’t save it to resume later. Shut down Windows when you’re finished."
-    ]
 
     private static let permanentReleaseBlockers: [HvfWindowsReadinessIssue] = [
         .init(code: "secure-boot-live-receipt", scope: .release,

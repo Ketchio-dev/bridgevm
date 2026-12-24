@@ -50,7 +50,7 @@ def native(root, args):
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
                     runtimeState="unobserved", engineChecksPerformed=True, launchReady=True, suspendStatePresent=False, launchBlockers=[],
-                    releaseBlockers=[], productLimitations=[], recoveryObservations=[])
+                    releaseBlockers=[], recoveryObservations=[])
 
     state = folder / vm / "state"
     run = json.loads(state.read_text())

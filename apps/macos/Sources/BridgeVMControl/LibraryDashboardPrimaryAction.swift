@@ -10,7 +10,7 @@ enum LibraryDashboardPrimaryAction {
         perform(observedRunning: model.running,
             session: library.hvfRuntimeDetailSession(for: saved),
             requestStart: { session in
-                guard let launch else { return .refused("Couldn’t read the saved VM configuration.") }
+                guard let launch else { return .refused(LibraryModel.unreadableSettings) }
                 return session.requestGUIStart(configuration: launch)
             },
             attach: { $0.attachIfStopped() },
@@ -47,7 +47,7 @@ extension LibraryDashboardPrimaryAction {
                         open: ((HvfEngineSession) -> Void)? = nil,
                         present: (HvfEngineSession) -> Void,
                         report: (String) -> Void) {
-        guard let session else { report("Couldn’t open this VM. Press Command-K in the library window and choose Refresh Library, then try again."); return }
+        guard let session else { report(LibraryModel.unreadableSettings); return }
         func openDisplay() { if let open { open(session) } else { present(session) } }
         if session.hasActiveRuntimeWork && !session.runnerDiedWithoutCleanup { openDisplay(); return }
         if !observedRunning {

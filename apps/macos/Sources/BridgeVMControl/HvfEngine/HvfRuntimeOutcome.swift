@@ -10,7 +10,7 @@ struct HvfOwnedRuntimeIdentity: Equatable, Sendable {
 
 enum HvfRuntimeStartFailureStage: Equatable {
     case readiness([String])
-    case preparation, helper, keyAccess, keyAccessLocked, keyAccessDenied, keyStateMissing, keyStateInvalid, keyGeneration, processLaunch
+    case preparation, keyAccess, keyAccessLocked, keyAccessDenied, keyUnusable, processLaunch
 }
 
 enum HvfRuntimeStartOutcome: Equatable {

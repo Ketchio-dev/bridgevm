@@ -18,12 +18,12 @@ final class HvfBootFailureNotice: ObservableObject {
         }
         if linux {
             return line.contains("loader=other-cpu")
-                ? "Linux can’t start because this disk has Linux for Intel or AMD PCs. Import an ARM64 (aarch64) disk instead."
-                : "Linux can’t start because this VM’s disk has nothing to start. Import a disk with ARM64 (aarch64) Linux that starts with UEFI."
+                ? "Linux can’t start because this disk has Linux for Intel or AMD PCs. Create a VM with ARM64 (aarch64) Linux instead."
+                : "Linux can’t start because this VM’s disk has nothing to start. In a new VM, import a disk with ARM64 (aarch64) Linux that starts with UEFI, or install Linux from its ISO."
         }
         return line.contains("loader=other-cpu")
             ? "Windows can’t start because this disk has Windows for Intel or AMD PCs. Create a VM with Windows 11 for Arm instead."
-            : "Windows can’t start because this VM’s disk has nothing to start. If you imported the disk, check that it has Windows 11 for Arm on it."
+            : "Windows can’t start because this VM’s disk has nothing to start. In a new VM, import a disk that has Windows 11 for Arm, or install Windows."
     }
 
     func consume(_ event: BvAgentEvent, linux: Bool = false, installer: Bool = false) {
