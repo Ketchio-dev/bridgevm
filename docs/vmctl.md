@@ -334,8 +334,8 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 `key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
 `shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
 `keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
-(back and forward), `caret`, `queuedTextDispatch` and `drag`. False means not
-reported. Unknown extensions are ignored. This does not test focus, a
+(back and forward), `doubleClick`, `caret`, `queuedTextDispatch` and `drag`. False
+means not reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
 
 `python3 scripts/vmctl.py caret MY_VM --json` asks for the text caret on the
@@ -389,6 +389,12 @@ the app and VM process and looks for guest restart markers since capture.
 These checks cannot guarantee that displayed content is still current.
 Inspect the result rather than automatically repeating a click.
 
+To check double-click support without sending input, look for
+`inputCapabilities.flags.doubleClick: true` in `input-capabilities --json`.
+Guest Tools built the four mouse events in order without inserting them.
+Version 3 alone doesn't establish support. Older builds can handle a double-click
+without reporting the flag. This check doesn't verify display or window guards.
+
 For a left double-click, use `pointer MY_VM doubleclick:16000x16000` or
 replace `click` with `doubleclick` in the pixel example. Updated Guest Tools
 insert four events (down, up, down, up) at the same point in one `SendInput`
@@ -409,13 +415,15 @@ This selects text or moves a slider or window. `--pixels` and `--expect-run` are
 required. The CLI first asks Guest Tools for `inputCapabilities.flags.drag`; without
 it, no drag is sent. The display check applies as for a click, and `--expect-window`
 checks the window under the **first** pixel only. The last pixel can be elsewhere.
-Guest Tools presses, moves in 12 steps and releases, usually within half a second.
+Guest Tools presses, moves in 12 steps and releases; the pauses alone take about a
+third of a second.
 No step starts more than 1.5 seconds after the press. If a move fails or Windows
 stalls, the drag ends where it is and Guest Tools tries up to three times to
 release the button. `insertedEvents: 14` confirms insertion only. Dropping
 something can move or delete files. If the error says Windows may still hold
-the button, check Windows first; `pointer MY_VM release:0x0` lifts it but also
-moves the pointer. The CLI never repeats a drag.
+the button, check Windows first. `pointer MY_VM release:XxY` lifts it, but drops
+whatever is being dragged at that point, so choose a safe one. The CLI never
+repeats a drag.
 
 `text` sends Unicode through the guest agent without using the clipboard.
 Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8

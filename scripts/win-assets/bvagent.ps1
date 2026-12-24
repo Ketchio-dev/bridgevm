@@ -314,6 +314,12 @@ function Get-InputCapabilities([string]$Request) {
                 [BridgeVM.BvUnicodeInput]::BuildPointer($_) | ForEach-Object { '{0}/{1}' -f $_.Data.Mouse.Flags, $_.Data.Mouse.MouseData } }) -join ','
             if ($xbuttons -ceq '32897/1,33025/1,32897/2,33025/2') { $keySupport += "`nBVINPUT_POINTER $Request XBUTTONS" }
         } catch { }
+        # A resident older pointer module can support v3 without a double-click batch.
+        try {
+            $doubleClick = [BridgeVM.BvUnicodeInput]::BuildPointer('doubleclick:0x0')
+            $events = ($doubleClick | ForEach-Object { '{0}:{1}' -f $_.Type, $_.Data.Mouse.Flags }) -join ','
+            if ($events -ceq '0:32771,0:32773,0:32771,0:32773') { $keySupport += "`nBVINPUT_POINTER $Request DOUBLECLICK" }
+        } catch { }
         # The text caret query (CARET, Get-BvCaret), once its helper compiled.
         try { if (Initialize-BvCaret) { $keySupport += "`nBVINPUT_TEXT $Request CARET" } } catch { }
         # Queued committed-text dispatch is optional; older hosts ignore the marker.
