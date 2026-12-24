@@ -177,10 +177,11 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   `bridgevm_linux_click`: `{"sessionId":"ID","frameId":"FRAME","x":72,"y":60}`.
   Count pixels from zero at the top left of the returned image, including for
   crops, before any client scaling. The raw socket request adds `"command":"click"`.
-  A new screenshot (even from another client), key or power request replaces or
-  clears the old target. A click, scroll or resize attempt with the current ID
-  consumes it, unless the launcher rejected the action as disabled. A changed publication
-  sequence or size also requires a new screenshot; moving desktops may be too
+  A new screenshot (even from another client), an enabled key request or a
+  power request replaces or clears the old target. Once the launcher validates
+  a click, scroll or resize against the current ID, it consumes that ID even if
+  the coordinates or mode are invalid. Disabled actions do not consume it.
+  A changed sequence or size requires a new screenshot; moving desktops may be too
   busy. These checks are not atomic with delivery. The frame may be stale, and
   input can reach firmware, another control or a dialog. Confirm the target and
   check the result visually: `queued: true` means only a control-file write.
@@ -192,7 +193,7 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   Only `up` (+1) and `down` (−1) are accepted. Same-account socket clients add
   `"command":"scroll"`. Use unscaled pixels from the top left of the latest
   screenshot or crop. As for click, a changed publication or size invalidates
-  the target. Each attempt consumes the shared frame ID. `queued: true` confirms
+  the target. The same single-use rules apply. `queued: true` confirms
   only a write. A wheel event can change a control instead of scrolling a page.
   Check a fresh screenshot before acting again. Never replay an uncertain request.
 - For display changes, start with `--control-socket --allow-resize` and give MCP
@@ -202,8 +203,7 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   clients can do this directly by adding `"command":"resize"`. The only modes are
   `1280x800`, `1440x900`, `1600x900` and `1920x1080`. Resize shares the single-use
   target with click and scroll. It requires unchanged source dimensions, not unchanged pixels:
-  a repaint at the same size is fine. A new screenshot, key or power request
-  invalidates the earlier target across all clients.
+  a repaint at the same size is fine. The same single-use rules apply across clients.
   `queued: true` confirms only a write, **not** a mode switch. The launcher does not
   wait for Linux. Take a new screenshot and check `metadata.sourceWidth`,
   `metadata.sourceHeight` and the actual content before acting. The image may be
