@@ -184,6 +184,12 @@ impl LiveInputController {
         self.power_button_from = Some(now + std::time::Duration::from_secs(30));
     }
 
+    /// Linux's agent answers: systemd-logind starts at about the same time.
+    pub fn linux_answers(&mut self, now: Instant) {
+        let soon = now + std::time::Duration::from_secs(5);
+        self.power_button_from = self.power_button_from.map(|from| from.min(soon));
+    }
+
     /// When a held press is due.
     pub fn power_button_due(&self) -> Option<Instant> {
         self.power_button.and(self.power_button_from)

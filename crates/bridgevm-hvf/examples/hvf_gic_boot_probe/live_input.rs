@@ -519,6 +519,13 @@ mod tests {
         assert_eq!(at(&mut input, (due - boot).as_secs()), [(41, true)]);
         assert!(input.restart_pressed.is_none(), "Shut Down came last");
         assert_eq!((at(&mut input, 60), input.power_button_due()), (vec![], None));
+        input.linux_starts(boot);
+        input.push_line("POWERBUTTON");
+        assert_eq!(at(&mut input, 8), []);
+        input.linux_answers(boot + std::time::Duration::from_secs(9));
+        input.linux_answers(boot + std::time::Duration::from_secs(10));
+        assert_eq!(at(&mut input, 13), []);
+        assert!(!at(&mut input, 14).is_empty(), "sooner once the agent answers");
         input.push_line("POWERBUTTON");
         assert!(!at(&mut input, 61).is_empty(), "at once from then on");
     }
