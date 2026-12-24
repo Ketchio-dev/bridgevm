@@ -129,9 +129,6 @@ impl NvmeController {
             disk2: None,
             data_disks: Vec::new(),
             disc: DiscDrive::default(),
-            // Capacity for SET FEATURES (NUMBER OF QUEUES) to negotiate against.
-            // The model only ever drives one I/O queue, but advertises a small
-            // pool so a guest requesting several is granted a sane non-zero count.
             max_io_queues: MAX_IO_QUEUE_PAIRS,
             last_feature_result: 0,
             volatile_write_cache_enabled: true,

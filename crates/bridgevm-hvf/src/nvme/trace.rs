@@ -4,13 +4,6 @@ use super::*;
 /// Number of recent commands retained for live bring-up diagnostics.
 pub const COMMAND_TRACE_CAPACITY: usize = 256;
 
-/// Completion routing metadata captured with a processed NVMe command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NvmeCompletionTrace {
-    pub cqid: u16,
-    pub vector: u16,
-}
-
 /// A recent NVMe submission entry processed by the controller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvmeCommandTrace {
@@ -32,7 +25,7 @@ pub struct NvmeCommandTrace {
     pub cdw15: u32,
     pub status: u16,
     pub completion_posted: bool,
-    pub completion: Option<NvmeCompletionTrace>,
+    pub completion: Option<NvmeCompletionEvent>,
 }
 
 impl NvmeCommandTrace {
@@ -62,10 +55,7 @@ impl NvmeCommandTrace {
             cdw15: cmd.cdw15,
             status,
             completion_posted,
-            completion: completion.map(|c| NvmeCompletionTrace {
-                cqid: c.cqid,
-                vector: c.vector,
-            }),
+            completion,
         }
     }
 }

@@ -52,7 +52,7 @@ fn msix_table_and_pba_live_in_bar0_without_overlapping_doorbells() {
 
     ctrl.mmio_write(table + 12, 4, 0);
     assert_eq!(
-        ctrl.drain_pending_msix(true, false),
+        ctrl.msix.drain_pending(true, false),
         vec![MsixMessage {
             vector: 0,
             address: 0x0808_0000,
@@ -180,7 +180,7 @@ fn process_reports_admin_completion_vector_zero() {
     assert!(trace[0].completion_posted);
     assert_eq!(
         trace[0].completion,
-        Some(NvmeCompletionTrace { cqid: 0, vector: 0 })
+        Some(NvmeCompletionEvent { cqid: 0, vector: 0 })
     );
 }
 
@@ -271,7 +271,7 @@ fn nvme_reset_preserving_media_clears_controller_state() {
     assert_eq!(ctrl.async_event_requests.len(), 0);
     assert!(ctrl.recent_command_trace().is_empty());
     assert_eq!(
-        ctrl.drain_pending_msix(true, false),
+        ctrl.msix.drain_pending(true, false),
         Vec::<MsixMessage>::new()
     );
     assert!(ctrl.volatile_write_cache_enabled);

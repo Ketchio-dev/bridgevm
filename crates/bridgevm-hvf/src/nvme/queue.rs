@@ -21,9 +21,7 @@ pub const CQ_ENTRY_SIZE: u64 = 16;
 /// (`CAP.MQES` is 0-based, so the wire value is `MAX_QUEUE_ENTRIES - 1`).
 pub const MAX_QUEUE_ENTRIES: u16 = 1024;
 
-/// I/O queue-pair capacity advertised to SET FEATURES (NUMBER OF QUEUES). The
-/// model only drives one, but exposes a small pool so a multi-queue guest gets
-/// a sane non-zero allocation back.
+/// I/O queue pairs granted to SET FEATURES (NUMBER OF QUEUES).
 pub const MAX_IO_QUEUE_PAIRS: u16 = 8;
 
 // ---- CREATE I/O COMPLETION QUEUE fields (NVMe 1.4 §5.3) -------------------
