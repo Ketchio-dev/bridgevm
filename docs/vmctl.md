@@ -27,6 +27,9 @@ python3 scripts/vmctl.py snapshot-list MY_VM --json  # Inventory, not a restore 
 # Optional: with the app open and Windows shut down (not suspended), save both settings.
 python3 scripts/vmctl.py set-resources MY_VM --cpus 4 --memory-mib 6144 --json
 
+# Optional: save a startup display mode (not a live resize). Use auto to clear the override.
+python3 scripts/vmctl.py set-resolution MY_VM --resolution 1920x1080 --json
+
 # Optional: don't automatically start or resume this VM when BridgeVM opens.
 python3 scripts/vmctl.py set-auto-start MY_VM --auto-start off --json
 

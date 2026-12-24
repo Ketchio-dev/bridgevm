@@ -50,7 +50,9 @@ struct NativeCLISettings: Encodable {
         "Saved settings for \(NativeCLITextValue.escaped(vmID)) (not live):\n" +
         "  CPUs: \(cpuCount.map(String.init) ?? "not set")\n" +
         "  Memory (MiB): \(memoryMiB.map(String.init) ?? "not set")\n" +
-        "  Display: \(displayWidth)x\(displayHeight)\n" +
+        (backendKind == BackendKind.hvfEngine.rawValue
+            ? "  Startup resolution: \(guestResolution ?? "firmware setting")\n"
+            : "  Display: \(displayWidth)x\(displayHeight)\n") +
         "  Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")\n" +
         "Use --json for all reported settings.\n"
     }

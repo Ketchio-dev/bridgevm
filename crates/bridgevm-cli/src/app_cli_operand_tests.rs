@@ -168,6 +168,39 @@ fn auto_start_is_an_explicit_preference_not_a_start_request() {
 }
 
 #[test]
+fn resolution_forwards_only_an_explicit_startup_choice() {
+    let verb = ["bridgevm", "app", "set-resolution"];
+    for mode in [
+        "auto",
+        "1024x768",
+        "1280x800",
+        "1440x900",
+        "1680x1050",
+        "1920x1080",
+        "1920x1200",
+        "2560x1440",
+        "2560x1600",
+    ] {
+        let options = ["개발-vm", "--resolution", mode, "--json"];
+        let expected = [&["--cli", "set-resolution"][..], &options].concat();
+        let args = [&verb[..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &["--resolution", "auto", "--", "--help"]].concat());
+    let create = [&CREATE[..], &["vm", "--resolution", "auto"]].concat();
+    assert_eq!(forwarded(&create).unwrap_err().exit_code(), 2);
+    for flags in [
+        vec![],
+        vec!["--resolution", "1600x900"],
+        vec!["--resolution", "auto", "--resolution=1280x800"],
+        vec!["--resolution", "auto", "--auto-start", "off"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn resources_require_both_values_for_one_exact_id() {
     let verb = ["bridgevm", "app", "set-resources"];
     let values = ["--cpus", "3", "--memory-mib", "4096"];

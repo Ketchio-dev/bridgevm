@@ -22,10 +22,12 @@ from vmctl_windows import WindowError, focus_window, guest_restarted, windows
 
 
 NO_VM = ("doctor", "list")
+STARTUP_RESOLUTIONS = ("auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200",
+                       "2560x1440", "2560x1600")
 TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
            "set-auto-start": "--auto-start"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                           "start", "pause", "resume", "suspend", "stop", "set-resources", *TOGGLES)
+                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution", *TOGGLES)
 
 
 def private_diagnostics(options):
@@ -731,6 +733,9 @@ def parser():
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
         if name in TOGGLES:
             command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)
+        if name == "set-resolution":
+            command.add_argument("--resolution", required=True, action=SingleOption, choices=STARTUP_RESOLUTIONS,
+                                 help="Save a startup mode, or clear the override with auto. Does not resize a live VM.")
         if name == "set-resources":
             command.add_argument("--cpus", required=True, type=int, action=SingleOption)
             command.add_argument("--memory-mib", required=True, type=int, action=SingleOption)
@@ -819,6 +824,8 @@ def main(argv=None):
             operands = [] if options.command in NO_VM else [options.vm]
             if options.command in TOGGLES:
                 operands += [TOGGLES[options.command], options.toggle]
+            if options.command == "set-resolution":
+                operands += ["--resolution", options.resolution]
             if options.command == "set-resources":
                 operands += ["--cpus", str(options.cpus), "--memory-mib", str(options.memory_mib)]
             if options.json:

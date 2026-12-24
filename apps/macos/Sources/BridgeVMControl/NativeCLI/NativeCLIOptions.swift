@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), setNetwork(String, enabled: Bool), setDurableDiskWrites(String, enabled: Bool), setAutoStart(String, enabled: Bool), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), setNetwork(String, enabled: Bool), setDurableDiskWrites(String, enabled: Bool), setAutoStart(String, enabled: Bool), setResolution(String, mode: String), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -16,6 +16,7 @@ struct NativeCLIOptions: Equatable {
         var help = false
         var resources: [String: Int] = [:]
         var toggle: (flag: String, enabled: Bool)?
+        var resolution: String?
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
@@ -30,6 +31,13 @@ struct NativeCLIOptions: Equatable {
                     throw NativeCLIError.invalid("--library requires an absolute path without '..'.")
                 }
                 library = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            case "--resolution":
+                let choices = NativeRuntimeSettingsRequest.resolutionChoices
+                guard resolution == nil, index + 1 < arguments.count, choices.contains(arguments[index + 1]) else {
+                    throw NativeCLIError.invalid("Choose one --resolution value: \(choices.joined(separator: ", ")).")
+                }
+                index += 1
+                resolution = arguments[index]
             case "--cpus", "--memory-mib":
                 guard resources[argument] == nil, index + 1 < arguments.count, let value = Int(arguments[index + 1]) else {
                     throw NativeCLIError.invalid("\(argument) requires one integer and may appear only once.")
@@ -60,8 +68,16 @@ struct NativeCLIOptions: Equatable {
         case "set-auto-start": ("--auto-start", Command.setAutoStart)
         default: nil
         }
-        if help, setting != nil || positionals.first == "set-resources" {
+        if help, setting != nil || positionals.first == "set-resources" || positionals.first == "set-resolution" {
             return Self(command: .list, libraryRoot: library ?? defaultLibrary, json: json, showHelp: true)
+        }
+        if positionals.first == "set-resolution" || resolution != nil {
+            guard positionals.count == 2, positionals[0] == "set-resolution", NativeLibraryReader.isCanonicalID(positionals[1]),
+                  resources.isEmpty, toggle == nil, let resolution else {
+                throw NativeCLIError.invalid("Expected set-resolution ID --resolution MODE.")
+            }
+            return Self(command: .setResolution(positionals[1], mode: resolution),
+                        libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
         }
         if let (flag, command) = setting {
             guard positionals.count == 2, NativeLibraryReader.isCanonicalID(positionals[1]),

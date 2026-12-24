@@ -281,6 +281,8 @@ print(json.dumps(report))
                 self.assertNotIn("bridgevm_focus_window", [t.name for t in (await client.list_tools()).tools])
         async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "focus",
                                "--allow", "screen", "--allow", "input") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_focus_window"].annotations.destructive_hint)
             await self.call(client, "focus_window", error=True, **dict(target, hwnd="123\n"))
             self.assertEqual(self.fixture.commands, [])
             await self.call(client, "focus_window", error=True, **dict(target, pid=457))
@@ -462,6 +464,40 @@ print(json.dumps(report))
             self.assertIn("restarted", result["error"])
             await self.call(client, "pointer_pixel", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
+
+    async def test_startup_resolution_is_separate_from_live_resize_and_checks_the_mode(self):
+        async with self.client("--vm", self.vm, "--allow", "input", "--allow", "resources") as client:
+            self.assertNotIn("bridgevm_set_resolution", [t.name for t in (await client.list_tools()).tools])
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, option, mode, library, root, output = sys.argv
+assert (app, cmd, option, library, output) == ('app', 'set-resolution', '--resolution', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(dict(schema='bridgevm.app-set-resolution.v1', scope='saved-configuration', vmID=vm,
+                      guestResolution='auto' if mode == '1920x1080' else mode, complete=True, changed=True,
+                      savedDigest='private', displayWidth=1440)))
+''')
+        async with self.client("--vm", self.vm, "--allow", "resolution") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_set_resolution"].annotations.destructive_hint)
+            self.assertNotIn("bridgevm_resize", tools)
+            self.assertNotIn("bridgevm_set_resources", tools)
+            for bad in (None, "", "AUTO", "1280x720", "3034x1862", True):
+                await self.call(client, "set_resolution", vm=self.vm, guestResolution=bad, error=True)
+            await self.call(client, "set_resolution", vm=self.vm, error=True)
+            await self.call(client, "set_resolution", vm="other", guestResolution="auto", error=True)
+            self.assertEqual(self.fixture.calls, [])
+            for mode in ("2560x1600", "auto"):
+                saved = await self.call(client, "set_resolution", vm=self.vm, guestResolution=mode)
+                self.assertEqual(saved["guestResolution"], mode)
+                self.assertIs(saved["changed"], True)
+                self.assertNotIn("displayWidth", saved)
+                self.assertNotIn("savedDigest", saved)
+            await self.call(client, "set_resolution", vm=self.vm, guestResolution="1920x1080", error=True)
+            self.assertEqual([call[4] for call in self.fixture.calls], ["2560x1600", "auto", "1920x1080"])
 
     async def test_auto_start_is_not_granted_by_lifecycle_or_other_settings(self):
         async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "network",

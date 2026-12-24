@@ -1,6 +1,8 @@
 import Foundation
 
 extension NativeRuntimeSettingsRequest {
+    static let resolutionChoices = ["auto"] + HvfGuestResolutionPicker.resolutions
+
     static var cpuLimit: Int {
         min(HvfEngineConfig.supportedCPURange.upperBound, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
     }
@@ -26,8 +28,8 @@ extension LibraryModel {
         let unchanged: Bool
         let apply: (HvfEngineSession, HvfEngineSession.RegistrationPublish) -> Bool
         switch (request.schema, request.cpuCount, request.memoryMiB, request.networkEnabled,
-                request.durableDiskWritesEnabled, request.startWithBridgeVM) {
-        case let (.resources, cpus?, memory?, nil, nil, nil):
+                request.durableDiskWritesEnabled, request.startWithBridgeVM, request.guestResolution) {
+        case let (.resources, cpus?, memory?, nil, nil, nil, nil):
             guard NativeRuntimeSettingsRequest.supported(cpuCount: cpus, memoryMiB: memory, keeping: saved)
             else { return .hostResourceLimit }
             unchanged = saved.hvfCPUs == cpus && saved.hvfRAMMiB == memory
@@ -35,19 +37,30 @@ extension LibraryModel {
                 let result = session.applyResources(memMiB: memory, cpus: cpus, publish: publish)
                 return result.message == nil && result.memMiB == memory && result.cpus == cpus
             }
-        case let (.network, nil, nil, enabled?, nil, nil):
+        case let (.network, nil, nil, enabled?, nil, nil, nil):
             unchanged = (saved.networkEnabled ?? true) == enabled
             apply = { session, publish in
                 let result = session.applyNetworkToggle(enabled, publish: publish)
                 return result.message == nil && result.isOn == enabled && session.config.virtioNet == enabled
             }
-        case let (.durableDiskWrites, nil, nil, nil, enabled?, nil):
+        case let (.durableDiskWrites, nil, nil, nil, enabled?, nil, nil):
             unchanged = (saved.durableDiskWritesEnabled ?? false) == enabled
             apply = { session, publish in
                 let result = session.applyDurableDiskWritesToggle(enabled, publish: publish)
                 return result.message == nil && result.isOn == enabled && session.config.durableDiskWrites == enabled
             }
-        case let (.autoStart, nil, nil, nil, nil, enabled?):
+        case let (.resolution, nil, nil, nil, nil, nil, mode?):
+            guard NativeRuntimeSettingsRequest.resolutionChoices.contains(mode) else { throw NativeRuntimeError.invalidMessage }
+            guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
+            let value = mode == "auto" ? nil : mode
+            // Compare the raw override: an unrecognized saved value is omitted by settings,
+            // but still passed to the runner until the user explicitly clears it.
+            unchanged = saved.guestResolution == value
+            apply = { session, publish in
+                let result = session.applyGuestResolution(value, publish: publish)
+                return result.message == nil && result.value == value && session.config.guestResolution == value
+            }
+        case let (.autoStart, nil, nil, nil, nil, enabled?, nil):
             // The model is published before this launch's automatic starts run. Don't let
             // a CLI save join that pass, even while another VM waits for a prompt.
             guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }

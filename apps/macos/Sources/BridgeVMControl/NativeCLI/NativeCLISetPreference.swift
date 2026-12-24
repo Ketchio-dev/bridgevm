@@ -7,6 +7,7 @@ struct NativeCLISetPreference: Encodable {
     /// Requested values; only complete confirms them. Omitted changed means the reply was inconclusive.
     let cpuCount, memoryMiB: Int?
     let networkEnabled, durableDiskWritesEnabled, startWithBridgeVM: Bool?
+    let guestResolution: String?
     let complete: Bool
     let changed: Bool?
     let unavailableReason: String?
@@ -31,9 +32,14 @@ struct NativeCLISetPreference: Encodable {
         run(rootURL: rootURL, id: id, operation: .autoStart, startWithBridgeVM: startWithBridgeVM)
     }
 
+    static func run(rootURL: URL, id: String, guestResolution: String) -> Self {
+        run(rootURL: rootURL, id: id, operation: .resolution, guestResolution: guestResolution)
+    }
+
     private static func run(rootURL: URL, id: String, operation: NativeRuntimeSettingsRequest.Operation,
                             cpuCount: Int? = nil, memoryMiB: Int? = nil, networkEnabled: Bool? = nil,
-                            durableDiskWritesEnabled: Bool? = nil, startWithBridgeVM: Bool? = nil) -> Self {
+                            durableDiskWritesEnabled: Bool? = nil, startWithBridgeVM: Bool? = nil,
+                            guestResolution: String? = nil) -> Self {
         func result(_ reason: String? = nil, changed: Bool? = false) -> Self {
             let showChoices = operation == .resources && reason == "hostResourceLimit"
             let schema = switch operation {
@@ -41,11 +47,13 @@ struct NativeCLISetPreference: Encodable {
             case .network: "bridgevm.app-set-network.v1"
             case .durableDiskWrites: "bridgevm.app-set-durable-disk-writes.v1"
             case .autoStart: "bridgevm.app-set-auto-start.v1"
+            case .resolution: "bridgevm.app-set-resolution.v1"
             }
             return Self(schema: schema,
                         vmID: id.precomposedStringWithCanonicalMapping, cpuCount: cpuCount, memoryMiB: memoryMiB,
                         networkEnabled: networkEnabled, durableDiskWritesEnabled: durableDiskWritesEnabled,
-                        startWithBridgeVM: startWithBridgeVM, complete: reason == nil, changed: changed, unavailableReason: reason,
+                        startWithBridgeVM: startWithBridgeVM, guestResolution: guestResolution,
+                        complete: reason == nil, changed: changed, unavailableReason: reason,
                         maximumCPUCount: showChoices ? NativeRuntimeSettingsRequest.cpuLimit : nil,
                         memoryChoicesMiB: showChoices ? CreateVMMemoryOptions.current.choicesMiB : nil)
         }
@@ -60,7 +68,8 @@ struct NativeCLISetPreference: Encodable {
             request = .init(schema: operation, requestID: UUID().uuidString,
                 library: library.identity, appInstanceID: status.appInstanceID, vmID: id, savedDigest: digest,
                 cpuCount: cpuCount, memoryMiB: memoryMiB, networkEnabled: networkEnabled,
-                durableDiskWritesEnabled: durableDiskWritesEnabled, startWithBridgeVM: startWithBridgeVM)
+                durableDiskWritesEnabled: durableDiskWritesEnabled, startWithBridgeVM: startWithBridgeVM,
+                guestResolution: guestResolution)
         } catch {
             return result((error as? NativeRuntimeError)?.rawValue ?? "transportFailure")
         }
@@ -95,6 +104,7 @@ struct NativeCLISetPreference: Encodable {
             let value: String
             if let networkEnabled { value = "networking \(networkEnabled ? "on" : "off")" }
             else if let durableDiskWritesEnabled { value = "durable disk writes \(durableDiskWritesEnabled ? "on" : "off")" }
+            else if let guestResolution { value = "startup resolution \(guestResolution)" }
             else if let cpuCount, let memoryMiB { value = "\(cpuCount) CPUs, \(memoryMiB) MiB" }
             else { return "" }
             return "\(NativeCLITextValue.escaped(vmID)): \(value) for the next start (\(changed == true ? "saved" : "unchanged")).\n"

@@ -124,6 +124,17 @@ and the same `complete` and `changed` meanings as above. If the reply is lost,
 check `settings`; a missing network preference defaults to on.
 
 With Windows shut down (not suspended) and BridgeVM open, run
+`bridgevm app set-resolution dev-vm --resolution 1920x1080 --json` to save a
+startup resolution. Choose `1024x768`, `1280x800`, `1440x900`, `1680x1050`,
+`1920x1080`, `1920x1200`, `2560x1440`, `2560x1600` or `auto`. The last choice
+clears the override; it doesn't reset a firmware preference or force a default.
+The `bridgevm.app-set-resolution.v1` report echoes the requested `guestResolution`,
+including `auto`. Only `complete: true` confirms the save. If unsure, read
+`settings`: clearing the override omits `guestResolution`. The registration's
+`displayWidth` and `displayHeight` stay unchanged. The window can determine
+the actual resolution; this command doesn't set DPI or resize a running VM.
+
+With Windows shut down (not suspended) and BridgeVM open, run
 `bridgevm app set-auto-start dev-vm --auto-start off --json` to turn off
 **Start this VM when BridgeVM opens**. Use `on` to enable it. The command
 doesn't start Windows now. A future app launch can start the VM or resume it

@@ -24,6 +24,8 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from vmctl import STARTUP_RESOLUTIONS
+
 
 VMCTL = Path(__file__).with_name("vmctl.py")
 DEFAULT_CLI = "/Applications/BridgeVM.app/Contents/Resources/target/release/bridgevm"
@@ -41,7 +43,9 @@ READ = {
 TOGGLES = {"set-network": ("--network", "networkEnabled"),
            "set-durable-disk-writes": ("--durable-disk-writes", "durableDiskWritesEnabled"),
            "set-auto-start": ("--auto-start", "startWithBridgeVM")}
+SAVES = (*TOGGLES, "set-resources", "set-resolution")
 GROUPS = {
+    "resolution": {"set-resolution": "Save a Windows startup mode or clear the override with auto. Shut down Windows and keep BridgeVM open. Window size may take precedence. Not a live resize or firmware reset."},
     "auto-start": {"set-auto-start": "Save whether this VM starts automatically when BridgeVM opens. This can resume a later suspension. Shut down Windows and keep BridgeVM open. Does not start the VM now."},
     "durability": {"set-durable-disk-writes": "Save whether Windows waits for storage on every disk flush next boot. False restores ordered flushes; host power loss can lose about the last second of writes. Shut down Windows and keep BridgeVM open."},
     "network": {"set-network": "Disable the guest network adapter or enable shared NAT for the next start. Shut down Windows and keep BridgeVM open. This changes network access, not shared folders."},
@@ -104,6 +108,7 @@ def tools(options):
                    "ticks": {"type": "integer", "minimum": -128, "maximum": 127, "not": {"const": 0}}},
         "resize": {"width": dimension, "height": dimension},
         **{name: {field: {"type": "boolean"}} for name, (_, field) in TOGGLES.items()},
+        "set-resolution": {"guestResolution": {"type": "string", "enum": list(STARTUP_RESOLUTIONS)}},
         "set-resources": {"cpuCount": {"type": "integer", "minimum": 1, "maximum": 64},
                           "memoryMiB": {"type": "integer", "minimum": 1, "maximum": 65536}},
         "key": {"key": {"type": "string", "pattern": "^[a-z0-9+]+$", "maxLength": 32}},
@@ -138,7 +143,7 @@ def tools(options):
         result[name] = types.Tool(name=name, description=description,
             inputSchema={"type": "object", "properties": fields, "required": required, "additionalProperties": False},
             annotations=types.ToolAnnotations(readOnlyHint=readonly, idempotentHint=readonly,
-                destructiveHint=command in (*TOGGLES, "set-resources", "stop", "key", "text", "pointer", "pointer-pixel", "scroll", "exec", "launch-app", "focus-window"), openWorldHint=not readonly))
+                destructiveHint=command in (*SAVES, "stop", "key", "text", "pointer", "pointer-pixel", "scroll", "exec", "launch-app", "focus-window"), openWorldHint=not readonly))
     return result
 
 
@@ -158,7 +163,7 @@ def native_matches(command, vm, report, success):
             return False
     elif command != "doctor" and report.get("id" if command == "readiness" else "vmID") != vm:
         return False
-    if kind in ("set-resources", *TOGGLES):
+    if kind in SAVES:
         changed = report.get("changed")
         return (report.get("scope") == "saved-configuration" and report.get("complete") is success
                 and (type(changed) is bool if success else changed is False or changed is None))
@@ -219,6 +224,8 @@ def summary(command, report, allowed):
             data[key] = [select(issue, "code scope summary") for issue in report[key]]
         return data
     data = select(report, "vmID scope runtimeState complete started requested operation disposition")
+    if command == "set-resolution":
+        data.update(select(report, "guestResolution changed"))
     if command == "set-resources":
         data.update(select(report, "cpuCount memoryMiB changed"))
         if report.get("unavailableReason") == "hostResourceLimit" and report.get("changed") is False:
@@ -299,6 +306,8 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
             if command in TOGGLES:
                 flag, field = TOGGLES[command]
                 cli.extend([flag, "on" if args[field] else "off"])
+            if command == "set-resolution":
+                cli.extend(["--resolution", args["guestResolution"]])
             if command == "set-resources":
                 cli.extend(["--cpus", str(args["cpuCount"]), "--memory-mib", str(args["memoryMiB"])])
             timeout = {"stop": 225, "snapshot-create": 1800}.get(command, 90)
@@ -309,7 +318,8 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
             report = json.loads(stdout)
             if not native_matches(command, vm, report, code == 0):
                 return failure("Inconsistent native reply. Check BridgeVM before retrying.")
-            if command in TOGGLES and report.get(field) is not args[field]:
+            if ((command in TOGGLES and report.get(field) is not args[field]) or
+                    (command == "set-resolution" and report.get("guestResolution") != args["guestResolution"])):
                 return failure("Unexpected setting reply. Read bridgevm_settings; the request was not repeated.")
             if command == "set-resources" and any(type(report.get(k)) is not int or report[k] != args[k]
                                                   for k in ("cpuCount", "memoryMiB")):
@@ -321,8 +331,7 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
                                  "doctor": "Check the paired BridgeVM app installation.",
                                  "list": "Inventory is incomplete. Check the library in BridgeVM.",
                                  "status": "Check that BridgeVM has this library open.",
-                                 **{key: "Read bridgevm_settings and check the VM in BridgeVM before trying again." for key in TOGGLES},
-                                 "set-resources": "Read bridgevm_settings and check the VM in BridgeVM before trying again.",
+                                 **{key: "Read bridgevm_settings and check the VM in BridgeVM before trying again." for key in SAVES},
                                  "snapshot-list": "Check the VM registration and access to its snapshot folder.",
                                  "snapshot-create": "Check that the VM is shut down and inspect its snapshot list."}.get(command,
                                  "Check status and the BridgeVM app before trying again.")
@@ -430,7 +439,7 @@ async def invoke(options, command, args, frames=None, changes=None, latest=None)
     except TimeoutError:
         if command == "launch-app":
             return result(dict(ok=False, requested=None, error="The app may still open. Check bridgevm_windows or Windows before retrying."))
-        if command in ("set-resources", *TOGGLES):
+        if command in SAVES:
             return failure("Save timed out. Read bridgevm_settings before trying again.")
         if command == "snapshot-create":
             return failure("Snapshot timed out. Check the snapshot list in BridgeVM before retrying.")
