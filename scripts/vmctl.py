@@ -22,7 +22,8 @@ from vmctl_windows import WindowError, guest_restarted, windows
 
 
 NO_VM = ("doctor", "list")
-TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes"}
+TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
+           "set-auto-start": "--auto-start"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
                            "start", "pause", "resume", "suspend", "stop", "set-resources", *TOGGLES)
 

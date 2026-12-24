@@ -15,6 +15,11 @@ impl AppCommand {
                 args.extend(["--durable-disk-writes".into(), durable_disk_writes.into()]);
                 return args;
             }
+            Self::SetAutoStart { id, auto_start } => {
+                let mut args = super::create_arguments::native_id_arguments("set-auto-start", Some(id));
+                args.extend(["--auto-start".into(), auto_start.into()]);
+                return args;
+            }
             Self::SetResources { id, cpus, memory_mib } => {
                 let mut args = super::create_arguments::native_id_arguments("set-resources", Some(id));
                 args.extend(["--cpus".into(), cpus.to_string().into(), "--memory-mib".into(), memory_mib.to_string().into()]);

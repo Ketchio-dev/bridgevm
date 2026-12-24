@@ -79,6 +79,7 @@ PowerShell, keyboard input or shutdown.
 
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
+| `auto-start` | `bridgevm_set_auto_start` (`startWithBridgeVM`: boolean). Save whether this VM starts when BridgeVM opens. The VM must be shut down and BridgeVM open. |
 | `durability` | `bridgevm_set_durable_disk_writes` (`durableDiskWritesEnabled`: boolean). Choose whether each flush waits for Mac storage on the next boot. Shut down Windows and keep BridgeVM open. |
 | `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
@@ -134,6 +135,14 @@ Before each click, use the latest crop to find
 the button, then verify each result in a new crop. Stop if anything is
 ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
 including anything covering that rectangle, not a private view of an app.
+
+Giving a client `--allow auto-start` lets it enable **future automatic starts**
+without another request, even if the client lacks `lifecycle`. If you later
+suspend Windows, opening BridgeVM can resume it. Hold Option while opening
+BridgeVM to skip automatic startup once. To turn the setting off, call
+`bridgevm_set_auto_start` with `{"vm":"dev-vm","startWithBridgeVM":false}`.
+This does not stop or start the VM now. If the save is uncertain, read
+`bridgevm_settings`; a missing preference defaults to off.
 
 With `--vm dev-vm --allow durability`, request `bridgevm_set_durable_disk_writes`
 with `{"vm":"dev-vm","durableDiskWritesEnabled":true}` to wait for storage on

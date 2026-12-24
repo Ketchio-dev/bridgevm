@@ -140,6 +140,34 @@ fn durable_disk_writes_forwards_only_one_explicit_choice() {
 }
 
 #[test]
+fn auto_start_is_an_explicit_preference_not_a_start_request() {
+    let verb = ["bridgevm", "app", "set-auto-start"];
+    for choice in ["on", "off"] {
+        let options = [
+            "개발-vm",
+            "--auto-start",
+            choice,
+            "--library",
+            "/VMs",
+            "--json",
+        ];
+        let args = [&verb[..], &options].concat();
+        let expected = [&["--cli", "set-auto-start"][..], &options].concat();
+        assert_eq!(forwarded(&args).unwrap(), expected);
+    }
+    assert_rejected(&[&verb[..], &["--auto-start", "on", "--", "--help"]].concat());
+    for flags in [
+        vec![],
+        vec!["--auto-start", "true"],
+        vec!["--auto-start", "off", "--auto-start=on"],
+        vec!["--auto-start", "on", "--network", "off"],
+    ] {
+        let args = [&verb[..], &["vm"], &flags].concat();
+        assert_eq!(forwarded(&args).unwrap_err().exit_code(), 2);
+    }
+}
+
+#[test]
 fn resources_require_both_values_for_one_exact_id() {
     let verb = ["bridgevm", "app", "set-resources"];
     let values = ["--cpus", "3", "--memory-mib", "4096"];

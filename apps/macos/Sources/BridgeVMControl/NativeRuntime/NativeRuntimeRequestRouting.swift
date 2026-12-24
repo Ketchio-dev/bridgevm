@@ -7,6 +7,7 @@ extension NativeRuntimeRequestRouter {
     func reply(to bytes: Data, context: NativeRuntimeRequestContext) async throws -> Data {
         try context.validateAdmission()
         let limit = NativeRuntimeCodec.maximumRequestBytes
+        typealias Setting = NativeRuntimeSettingsRequest.Operation
         switch try NativeRuntimeCodec.decode(Schema.self, from: bytes, limit: limit).schema {
         case NativeRuntimeCodec.requestSchema:
             let request = try NativeRuntimeCodec.decode(NativeRuntimeRequest.self, from: bytes, limit: limit)
@@ -21,8 +22,7 @@ extension NativeRuntimeRequestRouter {
             guard request.library == library else { throw NativeRuntimeError.libraryChanged }
             guard let control else { throw NativeRuntimeError.invalidMessage }
             return try NativeRuntimeCodec.encode(try await control(request, context))
-        case NativeRuntimeSettingsRequest.Operation.resources.rawValue, NativeRuntimeSettingsRequest.Operation.network.rawValue,
-             NativeRuntimeSettingsRequest.Operation.durableDiskWrites.rawValue:
+        case Setting.resources.rawValue, Setting.network.rawValue, Setting.durableDiskWrites.rawValue, Setting.autoStart.rawValue:
             let request = try NativeRuntimeCodec.decode(NativeRuntimeSettingsRequest.self, from: bytes, limit: limit)
             guard request.library == library else { throw NativeRuntimeError.libraryChanged }
             guard let settings, NativeRuntimeCodec.validUUID(request.requestID),
