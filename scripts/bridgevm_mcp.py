@@ -41,6 +41,7 @@ READ = {
                   "Omitted means unknown."),
     "status": ("Observe retained sessions, ownership and Guest Tools. paused includes in-memory pause and saving to disk "
                "(suspending: true). Check bridgevm_readiness for saved memory, even with no session. "
+               "standardAutomationPaths=false means file-based automation cannot target this run. "
                "virtioGPUDevicePresent reports the offered PCI device, not a working display driver. "
                "lastOwnedExit describes the runner, not a Windows shutdown. "
                "audioOutputStartup reports startup only, not whether sound is audible. "
@@ -216,6 +217,10 @@ def session_summary(session):
     data = select(session, "ownership configurationMatch connectionState guestServiceStarted paused "
                            "pendingStart suspending graphicsMode d3d11ForwardingAdvertised")
     last = session.get("lastOwnedExit")
+    standard = session.get("standardAutomationPaths")
+    if (type(standard) is bool and data.get("ownership") == "owned" and not data.get("pendingStart")
+            and data.get("connectionState") in ("booting", "connected", "stopping", "timedOut") and last is None):
+        data["standardAutomationPaths"] = standard
     if (data.get("ownership") == "owned" and data.get("connectionState") in ("booting", "connected")
             and last is None and session.get("pendingStart", False) is False):
         if type(session.get("virtioGPUDevicePresent")) is bool:

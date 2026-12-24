@@ -284,6 +284,40 @@ print(json.dumps(report))
             self.assertFalse(windows[0]["minimized"])
         self.assertEqual(sum(c.startswith("STARTAPP ") for c in self.fixture.commands), 1)
 
+    async def test_standard_automation_paths_are_only_a_retained_runner_observation(self):
+        active = dict(ownership="owned", connectionState="connected", standardAutomationPaths=False,
+                      ownedProcess=dict(token="private", processID=4242), evidenceDir="private")
+        sessions = [dict(active, connectionState=state) for state in ("booting", "connected", "stopping", "timedOut")]
+        sessions.extend(dict(active, **fields) for fields in (
+            dict(standardAutomationPaths="private"), dict(ownership="attached-observation"),
+            dict(connectionState="stopped"), dict(pendingStart=True), dict(lastOwnedExit=dict(process=active["ownedProcess"])),
+        ))
+        self.fixture.bridgevm.with_name("report").write_text(json.dumps(self.status_report(sessions)))
+        async with self.client() as client:
+            rows = (await self.call(client, "status", vm=self.vm))["sessions"]
+        self.assertNotIn("private", json.dumps(rows))
+        self.assertEqual([r.get("standardAutomationPaths") for r in rows], [False] * 4 + [None] * 5)
+
+    async def test_custom_launch_paths_block_stale_captures_and_input_but_not_status(self):
+        folder = self.fixture.library / self.vm
+        state = folder / "state"
+        original = json.loads(state.read_text())
+        async with self.client("--vm", self.vm, "--allow", "screen", "--allow", "input") as client:
+            # A previous run's valid-looking display.fb still exists at the standard path.
+            state.write_text(json.dumps(dict(original, standardAutomationPaths=False)))
+            await self.call(client, "screenshot", vm=self.vm, error=True)
+            await self.call(client, "key", vm=self.vm, key="enter", error=True)
+            self.assertEqual((folder / "metadata/hvf.ctl").read_bytes(), b"")
+            await self.call(client, "wait_guest", vm=self.vm)
+            row, = (await self.call(client, "status", vm=self.vm))["sessions"]
+            self.assertIs(row["standardAutomationPaths"], False)
+            self.assertEqual(row["configurationMatch"], "same")
+            state.write_text(json.dumps(dict(original, standardAutomationPaths=True)))
+            await self.call(client, "screenshot", vm=self.vm)
+            state.write_text(json.dumps(original))  # Legacy owner: status unknown, existing commands unchanged.
+            self.assertNotIn("standardAutomationPaths", (await self.call(client, "status", vm=self.vm))["sessions"][0])
+            await self.call(client, "screenshot", vm=self.vm)
+
     async def test_focus_without_input_preserves_read_only_captures(self):
         async with self.client("--vm", self.vm, "--allow", "windows", "--allow", "focus", "--allow", "screen") as client:
             focused = await self.call(client, "focus_window", vm=self.vm, hwnd="123", pid=456)

@@ -14,6 +14,9 @@ extension NativeRuntimeCodec {
             try validate(exit.process)
             guard ["exit", "uncaughtSignal", "unknown"].contains(exit.reason) else { throw NativeRuntimeError.invalidMessage }
         }
+        if session.standardAutomationPaths != nil && !session.canReportAutomationPaths {
+            throw NativeRuntimeError.invalidMessage
+        }
         try validateGraphicsMode(session)
         if !session.canReportHelperStartup && (session.audioOutputStartup != nil || session.virtioGPUDevicePresent != nil) {
             throw NativeRuntimeError.invalidMessage

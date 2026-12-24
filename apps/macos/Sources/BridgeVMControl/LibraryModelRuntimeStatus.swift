@@ -26,6 +26,18 @@ extension LibraryModel {
                 }
             }
             if session.hasPendingRuntimeStart { status.pendingStart = true }
+            // Advanced Controls can override these for the whole run, including between helpers.
+            // Compare the frozen launch, not today's editor values or a new read of vm.json.
+            if status.canReportAutomationPaths, !session.hasRetainedAttachment, let source = record.sourceConfig,
+               let controller = session.ownedController, controller.identity == session.ownedProcessIdentity,
+               controller.process === session.process, controller.runnerExit == nil, controller.process.isRunning,
+               controller.process.processIdentifier == controller.identity.processID {
+                let paths = HvfWindowsBackend(source, libraryRoot: rootURL), launch = controller.config
+                let evidence = paths.evidenceDir
+                status.standardAutomationPaths = (launch.evidenceDir == evidence || launch.evidenceDir == evidence + "/")
+                    && launch.ctlFilePath == paths.ctlFilePath && launch.targetDiskPath == paths.targetDiskPath
+                    && launch.uefiVarsPath == paths.uefiVarsPath
+            }
             if status.canReportHelperStartup, !session.hasRetainedAttachment,
                let controller = session.ownedController, controller.identity == session.ownedProcessIdentity,
                controller.process === session.process,
