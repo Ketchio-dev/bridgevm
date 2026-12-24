@@ -175,6 +175,9 @@ class Guest:
 
     def current(self, *, after_reply=False):
         identity, session = owned_session(self.options, timeout=self.remaining())
+        # Advanced Controls can change the live files without changing the saved registration.
+        if session.get("standardAutomationPaths") is False:
+            raise ControlError("This run uses custom paths. Use the VM window or start with the saved paths for automation.")
         if self.options.command == "controls":
             if (session.get("pendingStart") or not guest_ready(session, require_service=True)
                     or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):

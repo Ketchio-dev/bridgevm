@@ -449,7 +449,11 @@ path from a short command. Replies over 8 MiB are refused; write large results
 to the shared folder instead.
 
 Guest operations require one live app-owned own-HVF run whose saved
-configuration still matches. The tool checks the run identity before writing
+configuration still matches. If Advanced Controls uses different disk, firmware,
+evidence or control paths, a current app reports `standardAutomationPaths: false`.
+Commands that use those files refuse the run rather than reading a previous frame
+or writing to the wrong channel. Older apps omit this check: use the saved paths.
+The tool checks the run identity before writing
 and after receiving a reply, and reads only new command-specific output.
 When the app reports a paused VM, the tool does not queue new guest commands,
 input or display changes. Choose **Resume** in BridgeVM first. You can still
