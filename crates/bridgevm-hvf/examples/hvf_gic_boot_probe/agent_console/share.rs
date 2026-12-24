@@ -1,6 +1,7 @@
 //! Host-share scanning, validation, and request construction.
 
 use super::*;
+use crate::env_u64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ShareFileReadError {

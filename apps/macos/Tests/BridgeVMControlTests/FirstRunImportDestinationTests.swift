@@ -46,6 +46,31 @@ final class FirstRunImportDestinationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: existing.varsURL), Data([5, 6, 7, 8]))
     }
 
+    /// The disk can live on another drive; the library keeps the registration, and a folder already there is left alone.
+    func testChosenLocationHoldsTheFilesAndTheLibraryNamesTheVM() throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let storage = fixture.root.appendingPathComponent("other drive")
+        let occupied = storage.appendingPathComponent("work/mine")
+        try FileManager.default.createDirectory(at: occupied, withIntermediateDirectories: true)
+        let inputs = FirstRunImport.Inputs(displayName: "Work", diskPath: fixture.disk.path, memMiB: 4096, cpuCount: 2,
+                                          storageDir: storage, networkEnabled: false)
+        func run() -> FirstRunImportResult {
+            FirstRunImportWorker.run(inputs, libraryRoot: fixture.library, snapshotHelper: HvfMediaImportTestSupport.helper)
+        }
+        guard case .committed(let config) = run() else { return XCTFail("Expected the import to be saved") }
+        XCTAssertEqual(config.bundlePath, storage.appendingPathComponent("work-2/bundle").path)
+        XCTAssertEqual(config.networkEnabled, false)
+        XCTAssertEqual(VMLibrary.list(rootURL: fixture.library).map(\.slug), ["work-2"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: occupied.path))
+
+        let refused = FirstRunImport.Inputs(displayName: "work-2", diskPath: fixture.disk.path, memMiB: 4096, cpuCount: 2,
+                                            storageDir: storage)
+        guard case .failed(let message) = FirstRunImportWorker.run(refused, libraryRoot: fixture.library,
+            snapshotHelper: HvfMediaImportTestSupport.helper) else { return XCTFail("a saved name is in use") }
+        XCTAssertEqual(message, FirstRunImportDestination.NameInUse.sentence)
+    }
+
     /// An import cut off by Force Quit or a crash leaves <slug>/ with no vm.json. The next import
     /// of that name takes the next free ID, keeps the leftover's files, and the library names it.
     func testFolderLeftByUnfinishedImportTakesNextFreeIDAndIsExplained() throws {

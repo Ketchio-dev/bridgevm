@@ -17,7 +17,7 @@ pub(crate) struct LaunchSpecArgs {
     /// here (this is how a guest reset is requested through the typed path).
     #[arg(long, value_name = "PATH", requires = "helper")]
     pub(crate) helper_agent_control: Option<PathBuf>,
-    /// Helper evidence directory for the app-facing ramfb, display, input, and GPU surfaces.
+    /// Helper evidence directory for the app-facing ramfb, display and input surfaces.
     #[arg(long, value_name = "DIR", requires = "helper")]
     pub(crate) helper_evidence_dir: Option<PathBuf>,
     #[arg(long, requires_all = ["helper", "helper_evidence_dir"])]

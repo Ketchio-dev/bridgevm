@@ -31,7 +31,7 @@ enum FirstRunImportWorker {
         } catch is HvfHelperProcess.Cancelled {
             return .cancelled
         } catch is FirstRunImportDestination.NameInUse {
-            return .failed("That name is already in your library. Enter a different name and import again.")
+            return .failed(FirstRunImportDestination.NameInUse.sentence)
         } catch {
             return .failed(WindowsFileFailureFeedback.reportImport("import", error))
         }

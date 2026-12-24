@@ -67,12 +67,10 @@ pub struct QemuGuestAgent {
 }
 
 impl QemuGuestAgent {
-    pub fn from_env() -> Option<Self> {
-        let path = std::env::var(CTL_ENV).ok().filter(|path| !path.is_empty());
-        env_flag("BRIDGEVM_QEMU_GUEST_AGENT")
-            .then_some(path)
-            .flatten()
-            .map(|path| Self::new(path, crate::suspend::resuming()))
+    /// `resumed`: this boot continues a suspended VM.
+    pub fn from_env(resumed: bool) -> Option<Self> {
+        let path = std::env::var(CTL_ENV).ok().filter(|path| !path.is_empty())?;
+        Some(Self::new(path, resumed))
     }
 
     fn new(ctl_path: String, resumed: bool) -> Self {

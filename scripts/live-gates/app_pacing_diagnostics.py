@@ -53,7 +53,7 @@ def summary(found: dict[str, dict]) -> list[str]:
         f"display: {d['ticks']} ticks, {period}; {d['missed_vsyncs']} vsyncs missed, longest tick gap "
         f"{d['max_tick_gap_ms']} ms",
         f"display frames: new {d['presented']} ({share(d['presented'], d['ticks'])} of ticks), repeated {d['repeated']}, "
-        f"busy {d['busy']}, unmapped {d['unmapped']}, iosurface {d['iosurface']}; first {d['first_frames']}, "
+        f"busy {d['busy']}, unmapped {d['unmapped']}; first {d['first_frames']}, "
         f"never assigned {d['skipped']}",
         "display holds in vsyncs: " + spread(("1", "2", "3", "4", "5", "6", ">6"), holds),
         "display content age at its target vsync: " + spread(("<=8ms", "<=17ms", "<=33ms", "<=50ms", "<=100ms", ">100ms"), ages)

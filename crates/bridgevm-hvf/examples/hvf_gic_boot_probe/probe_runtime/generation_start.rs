@@ -32,10 +32,10 @@ impl BootGeneration {
             (watchdog_generation, boot_generation),
         );
         let watchdog_fired = Arc::new(AtomicBool::new(false));
-        if config.watchdog_enabled {
+        if let Some(watchdog_ms) = config.watchdog_ms {
             spawn_boot_watchdog(
                 vcpu,
-                config.watchdog_ms,
+                watchdog_ms,
                 Arc::clone(watchdog_generation),
                 boot_generation,
                 Arc::clone(&watchdog_fired),
@@ -88,12 +88,12 @@ impl BootAutomation {
             services.agent_service_wake.ensure_started(vcpu, interval);
         }
         let wake = &mut services.agent_service_wake;
-        let agent_console = if probe.config.platform_cfg.devices.virtio_console_present {
-            QemuGuestAgent::from_env().map(|agent| wake.spawn_service(vcpu, agent, probe.platform))
+        let agent_console = if probe.config.qemu_guest_agent {
+            QemuGuestAgent::from_env(probe.config.suspended().is_some())
+                .map(|agent| wake.spawn_service(vcpu, agent, probe.platform))
         } else {
-            None
-        }
-        .or_else(|| agent_harness.map(|harness| wake.spawn_service(vcpu, harness, probe.platform)));
+            agent_harness.map(|harness| wake.spawn_service(vcpu, harness, probe.platform))
+        };
         services.input_control_wake.ensure_started(vcpu);
         // A finished NVMe flush completes at the next pre-run drain: run one now.
         // (vCPU0's live handle; the call only asks it to leave hv_vcpu_run.)

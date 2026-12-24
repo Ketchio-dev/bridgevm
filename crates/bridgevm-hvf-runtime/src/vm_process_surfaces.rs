@@ -96,7 +96,6 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
     }
     if surfaces.virtio_net {
         env.push(("BRIDGEVM_VIRTIO_NET", "1".to_string()));
-        env.push(("BRIDGEVM_VIRTIO_NET_BACKEND", "nat".to_string()));
         if !surfaces.net_forwards.is_empty() {
             let pairs = surfaces
                 .net_forwards
@@ -154,9 +153,6 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
                 format!("0x{device_id}"),
             )),
             None => env.push(("BRIDGEVM_VIRTIO_GPU_3D_BIND_ID", "1".to_string())),
-        }
-        if let Some(trace) = &gpu.trace_jsonl {
-            env.push(("BRIDGEVM_VIRTIO_GPU_TRACE_JSONL", path(trace)));
         }
     } else if surfaces.virtio_gpu_2d {
         // The device alone, at its default 1AF4:1050 identity: no 3D backend,

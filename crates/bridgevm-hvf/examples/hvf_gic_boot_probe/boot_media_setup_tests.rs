@@ -49,11 +49,3 @@ fn a_missing_tools_image_does_not_prevent_the_ordinary_boot() {
     assert!(matches!(outcome, Ok(false)), "tools failure must not unwind the boot");
     assert!(platform.nvme_second_namespace_disk_len().is_none());
 }
-
-#[test]
-fn nvme_reads_and_writes_run_without_the_platform_lock_unless_opted_out() {
-    assert!(nvme_unlocked_io(None), "on by default");
-    assert!(nvme_unlocked_io(Some("1")));
-    assert!(nvme_unlocked_io(Some("")));
-    assert!(!nvme_unlocked_io(Some("0")), "=0 opts out");
-}

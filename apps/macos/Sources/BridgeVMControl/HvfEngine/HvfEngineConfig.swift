@@ -35,6 +35,8 @@ struct HvfEngineConfig: Equatable {
     var durableDiskWrites: Bool = false
     /// Windows runs on a copy of its disk that goes when it shuts down (HvfRollback.swift).
     var rollback: Bool = false
+    /// A second Windows display in a window of its own (HvfSecondDisplay.swift).
+    var secondDisplay: Bool = false
     /// The user's microphone setting. It reaches the VM only with macOS's permission
     /// (HvfMicrophoneSetting.swift); otherwise the guest has no microphone.
     var microphoneEnabled: Bool = false
@@ -69,6 +71,8 @@ struct HvfEngineConfig: Equatable {
 
     /// Retina resolution needs the 2D virtio display: the signed display driver with 3D off.
     var offersRetinaResolution: Bool { virtioGpu2d && !virtioGpu3d && !linuxGuest }
+    /// Only the 2D display driver runs a second display.
+    var usesSecondDisplay: Bool { secondDisplay && offersRetinaResolution }
     var requestsRetinaResolution: Bool { retinaResolution == true && offersRetinaResolution }
     /// HvfDisplayResizeRequest's `retina`: nil for a VM that never set it, otherwise whether it draws at Retina.
     var retinaResizeSetting: Bool? { retinaResolution == nil ? nil : requestsRetinaResolution }
@@ -117,6 +121,7 @@ struct HvfEngineConfig: Equatable {
             args.append(contentsOf: ["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"])
         } else if virtioGpu2d {
             args.append("--virtio-gpu")
+            if usesSecondDisplay { args.append("--helper-second-display") }
         }
         if nvmeBufferedIO { args.append("--nvme-buffered-io") }
         if durableDiskWrites { args.append("--nvme-durable-flush") }

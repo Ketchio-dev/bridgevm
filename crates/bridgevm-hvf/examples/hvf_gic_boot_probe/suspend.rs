@@ -23,32 +23,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const CPU_TIMEOUT: Duration = Duration::from_secs(10);
 
-pub(crate) fn state_path() -> Option<PathBuf> {
-    std::env::var_os("BRIDGEVM_SUSPEND_STATE")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-/// Whether this start continues a suspended VM.
-pub(crate) fn resuming() -> bool {
-    state_path().is_some_and(|path| path.exists())
-}
-
-/// Whether the VM to continue was saved without a console device: it has to
-/// come back without one, until its next boot.
-pub(crate) fn resumes_without_console() -> bool {
-    state_path().is_some_and(|path| saved_without_console(&path))
-}
-
-fn saved_without_console(path: &Path) -> bool {
+/// Whether the saved VM has no console device.
+pub(crate) fn saved_without_console(path: &Path) -> bool {
     SavedVmFile::open(path)
         .is_ok_and(|file| file.state.shape.contains("virtio_console_present: false"))
 }
 
 /// Gives back the space of a save that was killed; this process owns the VM.
-pub(crate) fn remove_unfinished() {
-    if let Some(path) = state_path() {
-        let _ = std::fs::remove_file(checkpoint::staged_path(&path));
+pub(crate) fn remove_unfinished(config: &ProbeConfig) {
+    if let Some(path) = &config.suspend_state {
+        let _ = std::fs::remove_file(checkpoint::staged_path(path));
     }
 }
 
@@ -78,8 +62,9 @@ fn disk_stamps(media: &VirtBootMediaConfig, platform: &VirtPlatform) -> io::Resu
 }
 
 /// Why this VM can't be suspended at all.
-fn unsupported(platform: &VirtPlatform, media: &VirtBootMediaConfig) -> Option<&'static str> {
-    if env_flag("BRIDGEVM_VIRTIO_GPU_3D") {
+fn unsupported(platform: &VirtPlatform, config: &ProbeConfig) -> Option<&'static str> {
+    let media = &config.media;
+    if config.virtio_gpu_3d {
         return Some("a VM with 3D graphics can't be suspended");
     }
     let overlay = |disk: &WritableMedia| !disk.write_back;
@@ -113,7 +98,7 @@ pub(crate) unsafe fn save(
     platform: &mut VirtPlatform,
     ram: &mut MappedRam,
 ) -> io::Result<()> {
-    if let Some(reason) = unsupported(platform, &config.media) {
+    if let Some(reason) = unsupported(platform, config) {
         return Err(io::Error::other(reason));
     }
     if sme_visible(vcpu) {
@@ -202,7 +187,7 @@ pub(crate) fn load(
     platform: &mut VirtPlatform,
     ram: &mut [u8],
 ) -> io::Result<Option<Resume>> {
-    let Some(path) = state_path().filter(|path| path.exists()) else {
+    let Some(path) = config.suspended().map(Path::to_owned) else {
         return Ok(None);
     };
     let started = Instant::now();

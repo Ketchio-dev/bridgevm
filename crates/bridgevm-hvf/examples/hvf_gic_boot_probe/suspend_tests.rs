@@ -72,12 +72,21 @@ fn a_vm_suspended_by_an_earlier_version_still_loads() {
         devices: platform.snapshot_state(),
     };
     saved.save(&state, &ram).unwrap();
-    assert!(saved_without_console(&state), "a Linux VM from before its agent port");
+    // A Linux VM saved before it had its agent's port continues without it.
+    let linux = |suspended: Option<&Path>| {
+        let vm = ProbeConfig::parse(&|name| match name {
+            "BRIDGEVM_VIRTIO_CONSOLE" | "BRIDGEVM_QEMU_GUEST_AGENT" => Some("1".into()),
+            "BRIDGEVM_SUSPEND_STATE" => suspended.map(Into::into),
+            _ => None,
+        });
+        (vm.platform_cfg.devices.virtio_console_present, vm.qemu_guest_agent)
+    };
+    assert_eq!(linux(Some(&state)), (false, false));
+    assert_eq!(linux(None), (true, true));
     ram[4096] = 0;
 
-    std::env::set_var("BRIDGEVM_SUSPEND_STATE", &state);
+    config.suspend_state = Some(state);
     let loaded = load(&config, &mut platform, &mut ram);
-    std::env::remove_var("BRIDGEVM_SUSPEND_STATE");
     std::fs::remove_dir_all(&root).unwrap();
     assert!(loaded.unwrap().is_some());
     assert_eq!(ram[4096], 7);

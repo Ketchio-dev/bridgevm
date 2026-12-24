@@ -25,7 +25,7 @@ final class A9ImportFormEntryTests: XCTestCase {
         XCTAssertEqual(ui.calls, ["press:bridgevm.first-run.import", "choose:bridgevm.first-run.disk.choose",
             "expand:bridgevm.first-run.original-vm-files"]
             + ["vars", "vtpm", "vtpm-package", "vtpm-code"].map { "choose:bridgevm.first-run.\($0).choose" }
-            + ["press:bridgevm.first-run.import.commit"])
+            + ["press:bridgevm.create.commit"])
     }
 
     /// A group already open, as for a kept draft, is not toggled closed.
@@ -34,7 +34,7 @@ final class A9ImportFormEntryTests: XCTestCase {
         let ui = FirstRunImportFormUI(); ui.optionalOpen = true
         try A9ImportFormEntry.enter(fixture.request, ui: ui)
         XCTAssertFalse(ui.calls.contains { $0.hasPrefix("expand:") })
-        XCTAssertEqual(ui.calls.last, "press:bridgevm.first-run.import.commit")
+        XCTAssertEqual(ui.calls.last, "press:bridgevm.create.commit")
     }
 }
 
@@ -48,12 +48,12 @@ private final class FirstRunImportFormUI: T17UIControlling {
     var optionalOpen = false
     var calls: [String] = [], committedNames: [String] = []
     private func missing(_ id: String) -> T17Blocker { T17Blocker(code: "ui-element-missing", detail: id) }
-    private func field(_ id: String) throws { guard open, id == "bridgevm.first-run.name" else { throw missing(id) } }
+    private func field(_ id: String) throws { guard open, id == "bridgevm.create.name" else { throw missing(id) } }
     func press(_ identifier: String, timeout: TimeInterval) throws {
         calls.append("press:\(identifier)")
         switch identifier {
         case "bridgevm.first-run.import": open = true
-        case "bridgevm.first-run.import.commit" where open: committedNames.append(binding)
+        case "bridgevm.create.commit" where open: committedNames.append(binding)
         default: throw missing(identifier)
         }
     }

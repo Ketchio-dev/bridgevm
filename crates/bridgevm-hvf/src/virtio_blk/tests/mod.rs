@@ -42,7 +42,6 @@ fn bounds_regression_status_zero_clears_negotiation() {
 }
 
 mod driver_ready_model;
-mod modern_requests;
 mod pci_requests;
 
 #[derive(Debug)]
@@ -326,12 +325,10 @@ fn pci_read_only_block_media_reports_capacity_and_ro_features() {
     let mut mem = TestMem::new(0x4000_0000, 0x1000);
 
     assert_eq!(
-        dev.access(
-            PCI_COMMON_CFG_OFFSET + REG_DEVICE_FEATURES,
-            MmioOp::Read { size: 4 },
-            &mut mem
-        ),
-        MmioOutcome::ReadValue(u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE))
+        dev.access(COMMON_DEVICE_FEATURE, MmioOp::Read { size: 4 }, &mut mem),
+        MmioOutcome::ReadValue(u64::from(
+            VIRTIO_BLK_F_SEG_MAX | VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE
+        ))
     );
     assert_eq!(
         dev.access(PCI_DEVICE_CFG_OFFSET, MmioOp::Read { size: 8 }, &mut mem),
@@ -552,7 +549,7 @@ fn pci_legacy_pio_queue_pfn_notify_processes_edk2_read_request() {
 fn process_queue_caps_malformed_avail_delta_at_queue_size() {
     let path = temp_path("avail-bound");
     fs::write(&path, vec![0u8; SECTOR_SIZE as usize]).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only_modern(&path).unwrap();
+    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
     let mut mem = TestMem::new(0x4000_0000, 0x10000);
     let desc = 0x4000_1000;
     let avail = 0x4000_2000;

@@ -436,5 +436,11 @@ function Get-BvWindowInventoryLines {
     $ErrorActionPreference = 'Stop'
     $inventory = Get-BvWindowInventoryType
     $rows = @($inventory::Enumerate())
-    ConvertTo-BvWindowInventoryLines -Rows $rows
+    $lines = @(ConvertTo-BvWindowInventoryLines -Rows $rows)
+    # d2=<x>,<y>,<w>,<h> on the first row: where the second display is on the desktop, once the app has sized it (DISPLAY2).
+    if ($script:BvDisplay2Sized -and $lines.Count -gt 0) {
+        $place = [BridgeVM.SecondDisplay]::Place()
+        if ($null -ne $place) { $lines[0] += ' d2=' + ($place[0..3] -join ',') }
+    }
+    return $lines
 }

@@ -177,7 +177,6 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
             virtio_gpu_3d: Some(GpuSurface {
                 device_id: None,
                 stack: VenusStack::bundled(Path::new("/BridgeVM.app/Contents")),
-                trace_jsonl: None,
             }),
             virtio_gpu_2d: false,
             nvme_buffered_io: true,
@@ -231,7 +230,6 @@ fn the_app_surfaces_reproduce_the_wrapper_device_shape() {
     );
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_MS"), "2000");
     assert_eq!(get("BRIDGEVM_VIRTIO_CONSOLE_SHARE_MAX_KB"), "65536");
-    assert_eq!(get("BRIDGEVM_VIRTIO_NET_BACKEND"), "nat");
     assert_eq!(get("BRIDGEVM_HDA_COREAUDIO"), "1");
     assert_eq!(get("BRIDGEVM_NVME_BUFFERED_IO"), "1");
     // The threaded renderer the driver was proven on; the probe's async
@@ -343,14 +341,13 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
     let (disk, vars) = scratch("venus");
     let manifest = manifest_for(&disk, &vars);
     let contents = Path::new("/Applications/BridgeVM.app/Contents");
-    let surfaces = |trace_jsonl: Option<std::path::PathBuf>| DeviceSurfaces {
+    let surfaces = DeviceSurfaces {
         evidence_dir: "/ev".into(),
         display_export_ms: 100,
         input_control: None,
         virtio_gpu_3d: Some(GpuSurface {
             device_id: Some("1050".to_string()),
             stack: VenusStack::bundled(contents),
-            trace_jsonl,
         }),
         virtio_gpu_2d: false,
         nvme_buffered_io: true,
@@ -381,7 +378,7 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
         surfaces: Some(surfaces),
         swtpm_sockets: None,
     };
-    let env = helper_env(&manifest, &launch(surfaces(None)));
+    let env = helper_env(&manifest, &launch(surfaces));
     let get = |k: &str| {
         env.iter()
             .find(|(name, _)| *name == k)
@@ -417,12 +414,8 @@ fn experimental_3d_is_venus_at_1050_with_the_bundled_stack_and_no_trace() {
     assert!(
         !env.iter()
             .any(|(k, _)| *k == "BRIDGEVM_VIRTIO_GPU_TRACE_JSONL"),
-        "no command trace unless asked for"
+        "the product records no command trace"
     );
-    let traced = helper_env(&manifest, &launch(surfaces(Some("/ev/gpu.jsonl".into()))));
-    assert!(traced
-        .iter()
-        .any(|(k, v)| *k == "BRIDGEVM_VIRTIO_GPU_TRACE_JSONL" && v == "/ev/gpu.jsonl"));
     let _ = std::fs::remove_file(&disk);
     let _ = std::fs::remove_file(&vars);
 }

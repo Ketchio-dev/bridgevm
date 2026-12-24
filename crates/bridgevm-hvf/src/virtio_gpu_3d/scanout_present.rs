@@ -1,4 +1,4 @@
-//! Scanout presentation: blob map, CPU readback, IOSurface blit and its diagnostics.
+//! Scanout pixels: blob mappings and renderer reads.
 
 use super::*;
 
@@ -13,78 +13,18 @@ impl VirtioGpu3d {
         }
     }
 
-    pub fn blit_3d_scanout_iosurface(
-        &mut self,
-        resource_id: u32,
-        width: u32,
-        height: u32,
-    ) -> Option<u32> {
-        let info = self.scanout_3d_info(resource_id)?;
-        if width > info.width || height > info.height {
-            return None;
-        }
-        self.backend
-            .as_mut()
-            .and_then(|backend| backend.scanout_blit_iosurface(resource_id, width, height))
-    }
-
-    pub fn present_3d_scanout(
+    /// Start reading `source` of the 3D resource into `pixels`.
+    pub fn start_scanout_read(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
-        readback: Option<&mut [u8]>,
-    ) -> ScanoutPresentResult {
-        let Some(info) = self.scanout_3d_info(resource_id) else {
-            return ScanoutPresentResult::default();
-        };
-        if !source.fits(info.width, info.height) {
-            return ScanoutPresentResult::default();
-        }
-        self.backend
-            .as_mut()
-            .map_or_else(ScanoutPresentResult::default, |backend| {
-                backend.scanout_present(resource_id, source, blit_iosurface, readback)
-            })
-    }
-
-    /// Start a present the renderer executes off the caller's thread.
-    /// `None` means the backend has no asynchronous path.
-    pub fn scanout_present_start(
-        &mut self,
-        resource_id: u32,
-        source: ScanoutSource,
-        blit_iosurface: bool,
-        readback: Option<Vec<u8>>,
-    ) -> Option<ScanoutPresentPending> {
+        pixels: Vec<u8>,
+    ) -> Option<ScanoutRead> {
         let info = self.scanout_3d_info(resource_id)?;
         if !source.fits(info.width, info.height) {
             return None;
         }
-        self.backend.as_mut().and_then(|backend| {
-            backend.scanout_present_start(resource_id, source, blit_iosurface, readback)
-        })
-    }
-
-    pub fn scanout_present_poll(
-        &mut self,
-        pending: &mut ScanoutPresentPending,
-        block: bool,
-    ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        self.backend
-            .as_mut()
-            .and_then(|backend| backend.scanout_present_poll(pending, block))
-    }
-
-    pub fn scanout_iosurface_checksum(&mut self) -> Option<u64> {
-        self.backend
-            .as_mut()
-            .and_then(|backend| backend.scanout_iosurface_checksum())
-    }
-
-    pub fn scanout_iosurface_dump(&mut self, path: &std::path::Path) -> bool {
-        self.backend
-            .as_mut()
-            .is_some_and(|backend| backend.scanout_iosurface_dump(path))
+        let backend = self.backend.as_mut()?;
+        Some(backend.scanout_read_start(resource_id, source, pixels))
     }
 }

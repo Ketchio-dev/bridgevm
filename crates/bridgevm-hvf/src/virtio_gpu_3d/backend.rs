@@ -1,45 +1,7 @@
 //! The host-renderer abstraction and the plain value types that cross it.
-use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
+use super::{ScanoutRead, ScanoutSource};
 
-// Renderer capability, fence, and submission result value types.
-
-// Bounded renderer submission results carried to JSONL diagnostics.
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Submit3dDiagnostic {
-    pub renderer_status: i32,
-    pub command_offset_dwords: Option<u32>,
-    pub command_id: Option<u32>,
-    pub command_header: Option<u32>,
-    pub resource_id: Option<u32>,
-    pub resource_found: Option<bool>,
-    pub resource_backed: Option<bool>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Submit3dResult {
-    pub accepted: bool,
-    pub diagnostic: Option<Submit3dDiagnostic>,
-}
-
-impl Submit3dResult {
-    pub fn accepted() -> Self {
-        Self {
-            accepted: true,
-            diagnostic: None,
-        }
-    }
-
-    pub fn rejected(renderer_status: i32) -> Self {
-        Self {
-            accepted: false,
-            diagnostic: Some(Submit3dDiagnostic {
-                renderer_status,
-                ..Submit3dDiagnostic::default()
-            }),
-        }
-    }
-}
+// Renderer capability and fence value types.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapsetInfo {
@@ -115,103 +77,28 @@ pub trait VirtioGpu3dBackend: Send {
     fn transfer_3d(&mut self, _args: Transfer3dArgs, _to_host: bool) -> bool {
         false
     }
-    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult;
+    /// `Err` holds the renderer's status.
+    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32>;
     fn create_blob(&mut self, args: CreateBlobArgs<'_>) -> bool;
     fn map_blob(&mut self, resource_id: u32) -> Option<MappedBlob>;
     fn unmap_blob(&mut self, resource_id: u32);
     fn scanout_map(&mut self, resource_id: u32) -> Option<ScanoutMappedBlob>;
     fn scanout_unmap(&mut self, resource_id: u32);
-    fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
-        self.scanout_read_box(resource_id, ScanoutSource::origin(width, height), out)
-    }
-    /// Unsupported boxes fail the read, never substitute pixels from the origin.
-    fn scanout_read_box(
-        &mut self,
-        _resource_id: u32,
-        _source: ScanoutSource,
-        _out: &mut [u8],
-    ) -> bool {
+    /// Read `source` of the scanout into `out`, packed. An unsupported box
+    /// fails, it never answers with pixels from the origin.
+    fn scanout_read(&mut self, _resource_id: u32, _source: ScanoutSource, _out: &mut [u8]) -> bool {
         false
     }
-    /// GPU-blit the scanout resource into a host-shareable IOSurface and
-    /// return the surface's global ID. Default: unsupported.
-    fn scanout_blit_iosurface(
-        &mut self,
-        _resource_id: u32,
-        _width: u32,
-        _height: u32,
-    ) -> Option<u32> {
-        None
-    }
-    /// Present one scanout generation. Backends with a confined renderer
-    /// thread can override this to keep the IOSurface blit and optional CPU
-    /// readback in one worker dispatch instead of paying two round trips.
-    fn scanout_present(
+    /// Start [`Self::scanout_read`] into `pixels`. A backend with a renderer
+    /// thread hands it over and wakes the display when it is done.
+    fn scanout_read_start(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
-        readback: Option<&mut [u8]>,
-    ) -> ScanoutPresentResult {
-        let blit_started = std::time::Instant::now();
-        let surface_id = blit_iosurface
-            .then(|| self.scanout_blit_iosurface(resource_id, source.width, source.height))
-            .flatten();
-        let blit_duration_ns = if blit_iosurface {
-            blit_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
-        } else {
-            0
-        };
-        let readback_started = std::time::Instant::now();
-        let readback_ok = readback.map(|out| self.scanout_read_box(resource_id, source, out));
-        let readback_duration_ns = if readback_ok.is_some() {
-            readback_started
-                .elapsed()
-                .as_nanos()
-                .min(u128::from(u64::MAX)) as u64
-        } else {
-            0
-        };
-        ScanoutPresentResult {
-            surface_id,
-            readback_ok,
-            blit_duration_ns,
-            readback_duration_ns,
-        }
-    }
-    /// Start a present without waiting for it, taking ownership of the
-    /// readback buffer. Returns `None` when the backend cannot present
-    /// asynchronously, and the caller must stay on the synchronous path.
-    ///
-    /// The buffer is moved rather than borrowed: the synchronous path can lend
-    /// a borrowed buffer because it blocks until the renderer is done, and
-    /// that is precisely the guarantee an asynchronous present gives up.
-    fn scanout_present_start(
-        &mut self,
-        _resource_id: u32,
-        _source: ScanoutSource,
-        _blit_iosurface: bool,
-        _readback: Option<Vec<u8>>,
-    ) -> Option<ScanoutPresentPending> {
-        None
-    }
-    /// Collect a started present if it has finished. `block` waits for it,
-    /// which is required before destroying the resource or the device: the
-    /// worker owns renderer state and buffers until it completes.
-    fn scanout_present_poll(
-        &mut self,
-        _pending: &mut ScanoutPresentPending,
-        _block: bool,
-    ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        None
-    }
-    /// Checksum the IOSurface contents (validation only — stalls the GPU).
-    fn scanout_iosurface_checksum(&mut self) -> Option<u64> {
-        None
-    }
-    /// Dump the raw IOSurface pixels to a file (diagnostics only).
-    fn scanout_iosurface_dump(&mut self, _path: &std::path::Path) -> bool {
-        false
+        mut pixels: Vec<u8>,
+    ) -> ScanoutRead {
+        let ok = self.scanout_read(resource_id, source, &mut pixels);
+        ScanoutRead::done(ok, pixels)
     }
     fn destroy_resource(&mut self, resource_id: u32);
     fn create_fence(&mut self, ctx_id: u32, ring_idx: u8, fence_id: u64) -> bool;

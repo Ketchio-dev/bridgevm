@@ -1,0 +1,139 @@
+import SwiftUI
+
+/// The New VM form: one draft for its three choices, with the only checks on it. The window keeps it
+/// (LibraryWindowPresentation), so an import that fails later opens again as it was filled in.
+struct NewVMDraft {
+    enum Kind: CaseIterable { case installWindows, importDisk, linux }
+
+    /// A name the user typed stays.
+    var kind = Kind.installWindows {
+        didSet {
+            let names = ["Windows 11", "Linux"]
+            if names.contains(name) { name = names[kind == .linux ? 1 : 0] }
+        }
+    }
+    var name = "Windows 11"
+    var isoPath = ""
+    var drivers = CreateVMDriverSelection()
+    /// The disk to import; for Linux also an installer ISO, which gets a new, empty disk.
+    var diskPath = "" { didSet { isInstallerISO = VMLibrary.isInstallerISO(diskPath) } }
+    private(set) var isInstallerISO = false
+    var varsPath = ""
+    var vtpmPath = ""
+    var vtpmPackagePath = ""
+    var vtpmCodePath = ""
+    /// The user opened the collapsed UEFI variables and TPM group (NewVMImportFields).
+    var originalVMFilesOpened = false
+    var storageDir: URL?
+    var memMiB = CreateVMMemoryOptions.current.recommendedMiB
+    var cpuCount = VMResourceLimits.defaultCPU
+    var diskGiB = 64
+    var network = true
+
+    static func new(_ kind: Kind, file: URL?) -> Self {
+        var draft = Self()
+        draft.kind = kind
+        if let file { if kind == .installWindows { draft.isoPath = file.path } else { draft.diskPath = file.path } }
+        return draft
+    }
+
+    /// Open on request or for a UEFI or TPM path, and kept open while one is set, so the form never
+    /// hides a file it imports. Recovery files kept without a TPM folder are not imported.
+    var showsOriginalVMFiles: Bool {
+        get { originalVMFilesOpened || !varsPath.isEmpty || !vtpmPath.isEmpty }
+        set { originalVMFilesOpened = newValue || !varsPath.isEmpty || !vtpmPath.isEmpty }
+    }
+
+    /// Choices that write a new disk the user can size.
+    var createsDisk: Bool { kind == .installWindows || kind == .linux && isInstallerISO }
+
+    /// What the form still needs, in the order it asks; nil when Create can run or the drivers are on their way.
+    var hint: String? {
+        switch kind {
+        case .installWindows where isoPath.isEmpty: return "Choose a Windows 11 Arm ISO to continue."
+        case .installWindows where !drivers.ready: return drivers.missingInputHint
+        case .importDisk where diskPath.isEmpty: return "Choose the Windows disk to continue."
+        case .linux where diskPath.isEmpty: return "Choose a Linux installer ISO or disk to continue."
+        default: break
+        }
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Enter a name to create this VM." }
+        if kind == .importDisk, FirstRunImportVTPMValidation.trimmed(vtpmPath) != nil,
+           case .failure(let missing) = FirstRunImportVTPMValidation.recoveryFiles(package: vtpmPackagePath, code: vtpmCodePath) {
+            return missing.description
+        }
+        return nil
+    }
+
+    var ready: Bool {
+        hint == nil && VMLibrary.normalizedVMName(name) != nil && (kind != .installWindows || drivers.ready)
+    }
+
+    /// Nil for a Windows installation, which has its own ISO check.
+    var importInputs: FirstRunImport.Inputs? {
+        guard kind != .installWindows else { return nil }
+        let windows = kind == .importDisk
+        let tpm = windows ? FirstRunImportVTPMValidation.trimmed(vtpmPath) : nil
+        return FirstRunImport.Inputs(displayName: name, diskPath: diskPath, varsPath: windows ? varsPath : "",
+            vtpmStateDir: tpm, vtpmRecoveryPackagePath: tpm == nil ? nil : vtpmPackagePath,
+            vtpmRecoveryCodePath: tpm == nil ? nil : vtpmCodePath, memMiB: memMiB, cpuCount: cpuCount,
+            linux: !windows, diskGiB: diskGiB, storageDir: storageDir, networkEnabled: network)
+    }
+}
+
+extension NewVMDraft.Kind {
+    var title: String {
+        switch self {
+        case .installWindows: return "Install Windows"
+        case .importDisk: return "Import a Disk"
+        case .linux: return "Linux (Experimental)"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .installWindows: return "opticaldisc"
+        case .importDisk: return "externaldrive"
+        case .linux: return "terminal"
+        }
+    }
+    var summary: String {
+        switch self {
+        case .installWindows: return "Set up a new Windows 11 Arm VM."
+        case .importDisk: return "Use a disk that already has Windows 11 Arm."
+        case .linux: return "Install ARM64 Linux, or use a disk that already has it."
+        }
+    }
+    var formats: String {
+        switch self {
+        case .installWindows: return "Windows 11 Arm ISO"
+        case .importDisk: return "RAW, QCOW2, VHDX, fixed-size VHD or Parallels"
+        case .linux: return "ARM64 ISO, RAW or QCOW2"
+        }
+    }
+    var identifier: String {
+        switch self {
+        case .installWindows: return "install"
+        case .importDisk: return "import"
+        case .linux: return "linux"
+        }
+    }
+
+    /// The one file dropped on this choice, if it takes that kind of file.
+    @MainActor
+    func droppedFile(_ urls: [URL]) -> URL? {
+        guard let url = FileSelection.singleLocalURL(urls) else { return nil }
+        if HvfParallelsDisk.isNamed(by: url.path) { return self == .importDisk ? url : nil }
+        guard VMLibrary.isReadableRegularFile(url.path) else { return nil }
+        if self == .linux { return url }
+        // RAW disks need no filename extension; an installer image is known by its name or its ISO 9660 descriptor.
+        let iso = url.pathExtension.lowercased() == "iso" || VMLibrary.isInstallerISO(url.path)
+        return iso == (self == .installWindows) ? url : nil
+    }
+
+    var rejection: String {
+        switch self {
+        case .installWindows: return "Drop one Windows installer ISO here."
+        case .importDisk: return "Drop one disk with Windows installed here. For a Windows ISO, use Install Windows."
+        case .linux: return "Drop one ARM64 Linux ISO or disk here."
+        }
+    }
+}

@@ -2,13 +2,14 @@
 //! stopped. scripts/live-gates/hvf_terminal_report.py and the app bind to the
 //! banner, the stop line right after it and the counted serial tail.
 
+use crate::probe_config::ProbeConfig;
 use crate::*;
 use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 
 /// vCPU0's thread, after every vCPU and device thread stopped.
 pub(crate) fn persist_and_report_stop(
     platform: &Mutex<VirtPlatform>,
-    media: &VirtBootMediaConfig,
+    config: &ProbeConfig,
     media_lease: &mut RuntimeLease,
     guest_ram: &MappedRam,
     (vcpu, exits): (HvVcpuT, u64),
@@ -18,9 +19,9 @@ pub(crate) fn persist_and_report_stop(
     let mut guard = platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let platform = &mut *guard;
     let serial = platform.uart_output().to_vec();
-    let host_media = persist_stop_media(platform, media, media_lease);
-    if let Ok(path) = std::env::var("BRIDGEVM_BOOT_PROBE_SERIAL_OUT") {
-        write_named_bytes(&path, &serial, "serial log written");
+    let host_media = persist_stop_media(platform, &config.media, media_lease);
+    if let Some(path) = &config.serial_out {
+        write_named_bytes(path, &serial, "serial log written");
     }
 
     print_vcpu_registers(0, vcpu, exits);

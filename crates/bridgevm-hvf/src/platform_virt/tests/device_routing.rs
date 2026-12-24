@@ -86,7 +86,6 @@ fn virtio_iso_completion_queues_legacy_spi_level_changes() {
 fn pcie_boot_media_reads_from_attached_iso_and_posts_interrupt() {
     const PCI_ISR_CFG_OFFSET: u64 = 0x1000;
     const PCI_NOTIFY_CFG_OFFSET: u64 = 0x3000;
-    const REG_QUEUE_NOTIFY: u64 = 0x050;
     const DESC_F_NEXT: u16 = 1;
     const DESC_F_WRITE: u16 = 2;
     const VIRTIO_BLK_T_IN: u32 = 0;
@@ -119,13 +118,7 @@ fn pcie_boot_media_reads_from_attached_iso_and_posts_interrupt() {
     assert!(mem.write_bytes(avail + 4, &0u16.to_le_bytes()));
 
     ready_pci_boot_media_queue(&mut p, &mut mem, bar, desc, avail, used);
-    write(
-        &mut p,
-        &mut mem,
-        bar + PCI_NOTIFY_CFG_OFFSET + REG_QUEUE_NOTIFY,
-        4,
-        0,
-    );
+    write(&mut p, &mut mem, bar + PCI_NOTIFY_CFG_OFFSET, 4, 0);
 
     assert_eq!(mem.read_bytes(data, 8).unwrap(), b"WINSETUP");
     assert_eq!(mem.read_bytes(status, 1).unwrap(), [VIRTIO_BLK_S_OK]);
@@ -562,4 +555,35 @@ fn completions_posted_together_raise_one_nvme_interrupt() {
     let doorbell = machine::PCIE_MMIO_32.base + crate::nvme::REG_DOORBELL_BASE;
     write(&mut p, &mut mem, doorbell, 4, 2);
     assert_eq!(p.take_pending_msix().len(), 1);
+}
+
+/// Linux gives the installer disk an MSI-X vector and waits for nothing else.
+#[test]
+fn a_boot_media_read_raises_the_queues_msix_vector() {
+    let path = temp_path("pci-boot-media-msix");
+    fs::write(&path, [7u8; 1024]).unwrap();
+    let mut p = platform();
+    p.attach_pci_boot_media(&path).unwrap();
+    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x20000);
+    let (bar, table) = (
+        machine::PCIE_MMIO_32.base + 0x8000,
+        machine::PCIE_MMIO_32.base + 0x1_8000,
+    );
+    program_virtio_blk_bar(&mut p, &mut mem, 4, bar);
+    program_virtio_blk_bar(&mut p, &mut mem, 1, table);
+    for (offset, value) in [(16, 0x0801_0000), (24, 35), (28, 0)] {
+        write(&mut p, &mut mem, table + offset, 4, value);
+    }
+    let control = cfg_gpa(
+        VIRTIO_BLK_BDF,
+        u16::from(crate::pcie::VIRTIO_BLK_MSIX_CAP_OFFSET) + 2,
+    );
+    write(&mut p, &mut mem, control, 2, 0x8000);
+    write(&mut p, &mut mem, bar + 0x1a, 2, 1); // queue_msix_vector
+    let data = read_pci_boot_media_sector(&mut p, &mut mem, bar, 1, 8);
+    assert_eq!(data, [7; 8]);
+    let vectors: Vec<_> = p.take_pending_msix().iter().map(|m| m.vector).collect();
+    assert_eq!(vectors, [1]);
+    assert!(p.take_pending_spi_levels().is_empty(), "no INTx beside it");
+    fs::remove_file(path).ok();
 }

@@ -48,11 +48,7 @@ pub(crate) enum PowerSource {
 }
 
 impl PowerSource {
-    pub(crate) fn from_env() -> Self {
-        Self::from_value(std::env::var(FAKE_ENV).ok().as_deref())
-    }
-
-    fn from_value(value: Option<&str>) -> Self {
+    pub(crate) fn from_value(value: Option<&str>) -> Self {
         let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
             return Self::Mac;
         };

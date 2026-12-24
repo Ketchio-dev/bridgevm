@@ -31,7 +31,7 @@ impl VirtioGpu {
             return false;
         }
         // Report the requested mode immediately, but keep presenting the active
-        // framebuffer until the guest binds a scanout at that exact geometry.
+        // framebuffer until the guest binds the scanout of its new mode.
         // Clearing or reallocating here exposes a black, partially padded frame
         // while the guest is still rendering the previous mode.
         self.requested_width = width;
