@@ -758,6 +758,21 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         XCTAssertEqual(drags(), [.dragged(CGPoint(x: 1800, y: 570))])
     }
 
+    /// A window minimized before App Windows opened has no picture yet: its Dock tile showed a corner of the desktop.
+    func testAWindowFirstListedMinimizedHasNoDesktopPictureInTheDock() throws {
+        _ = NSApplication.shared
+        let guest = HvfAppWindow(id: "42", guestFrame: CGRect(x: -32000, y: -32000, width: 160, height: 28),
+                                 title: "Mail", minimized: true)
+        let mac = HvfAppMacNSWindow(session: nil, window: guest, frame: guest.guestFrame, crop: guest.guestFrame,
+                                    parent: nil) { _ in }
+        defer { mac.close() }
+        let window = try XCTUnwrap(NSApp.windows.last { $0.title == "Mail" && $0.delegate === mac })
+        XCTAssertNotNil(window.miniwindowImage)
+        let shown = CGRect(x: 0, y: 0, width: 640, height: 480)
+        mac.update(HvfAppWindow(id: "42", guestFrame: shown, title: "Mail"), frame: shown, crop: shown)
+        XCTAssertNil(window.miniwindowImage, "its own picture once it shows")
+    }
+
     /// Typed text joins the unsent typed text before it (HvfOrderedInputQueue.Event.absorbing), but never across a
     /// window verb held behind it: Notepad's "abc" is going in and "d" waits, the user picks Calculator (WINFOCUS 43
     /// held) and types "12" there. Joined, "d12" went into Notepad and WINFOCUS after it (the #1423 interrogation's

@@ -150,6 +150,9 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
         window.collectionBehavior = [.managed, cycle, .fullScreenNone]
         window.delegate = self
         (window as? HvfAppBorderlessWindow)?.onDragged = { [weak self] in self?.act(.dragged($0)) }
+        // Minimized before App Windows opened: there is no picture of it, and its view showed the desktop's corner in
+        // the Dock.
+        if guest.minimized { window.miniwindowImage = NSApp.applicationIconImage }
         if let view {
             window.contentView = view
             window.initialFirstResponder = view
@@ -211,6 +214,7 @@ final class HvfAppMacNSWindow: NSObject, HvfAppMacWindow, NSWindowDelegate {
             return // Windows' parked placeholder is no frame to show
         }
         if window.isMiniaturized { follow { window.deminiaturize(nil) } }
+        window.miniwindowImage = nil // its own picture from now on
         view?.crop = crop
         view?.visibleFrame = guest.guestFrame
         windowsFrame = frame
