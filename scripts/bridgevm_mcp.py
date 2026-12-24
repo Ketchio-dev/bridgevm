@@ -38,7 +38,10 @@ READ = {
     "install-status": "Check a pending Windows installation without starting or cancelling it.",
     "wait-guest": "Wait for Guest Tools service startup on the same running VM. Does not send a guest command.",
 }
+TOGGLES = {"set-network": ("--network", "networkEnabled"),
+           "set-durable-disk-writes": ("--durable-disk-writes", "durableDiskWritesEnabled")}
 GROUPS = {
+    "durability": {"set-durable-disk-writes": "Save whether Windows waits for storage on every disk flush next boot. False restores ordered flushes; host power loss can lose about the last second of writes. Shut down Windows and keep BridgeVM open."},
     "network": {"set-network": "Disable the guest network adapter or enable shared NAT for the next start. Shut down Windows and keep BridgeVM open. This changes network access, not shared folders."},
     "resources": {"set-resources": "Save both CPU count and memory for the next start. Shut down Windows first and keep BridgeVM open. Check bridgevm_settings after an uncertain result."},
     "lifecycle": {
@@ -86,7 +89,7 @@ def tools(options):
         "scroll": {"x": coordinate, "y": coordinate,
                    "ticks": {"type": "integer", "minimum": -128, "maximum": 127, "not": {"const": 0}}},
         "resize": {"width": dimension, "height": dimension},
-        "set-network": {"networkEnabled": {"type": "boolean"}},
+        **{name: {field: {"type": "boolean"}} for name, (_, field) in TOGGLES.items()},
         "set-resources": {"cpuCount": {"type": "integer", "minimum": 1, "maximum": 64},
                           "memoryMiB": {"type": "integer", "minimum": 1, "maximum": 65536}},
         "key": {"key": {"type": "string", "pattern": "^[a-z0-9+]+$", "maxLength": 32}},
@@ -114,7 +117,7 @@ def tools(options):
         result[name] = types.Tool(name=name, description=description,
             inputSchema={"type": "object", "properties": fields, "required": required, "additionalProperties": False},
             annotations=types.ToolAnnotations(readOnlyHint=readonly, idempotentHint=readonly,
-                destructiveHint=command in ("set-network", "set-resources", "stop", "key", "text", "pointer", "pointer-pixel", "scroll", "exec", "launch-app"), openWorldHint=not readonly))
+                destructiveHint=command in (*TOGGLES, "set-resources", "stop", "key", "text", "pointer", "pointer-pixel", "scroll", "exec", "launch-app"), openWorldHint=not readonly))
     return result
 
 
@@ -134,7 +137,7 @@ def native_matches(command, vm, report, success):
             return False
     elif command != "doctor" and report.get("id" if command == "readiness" else "vmID") != vm:
         return False
-    if kind in ("set-resources", "set-network"):
+    if kind in ("set-resources", *TOGGLES):
         changed = report.get("changed")
         return (report.get("scope") == "saved-configuration" and report.get("complete") is success
                 and (type(changed) is bool if success else changed is False or changed is None))
@@ -180,8 +183,8 @@ def summary(command, report, allowed):
             maximum, choices = report.get("maximumCPUCount"), report.get("memoryChoicesMiB")
             if type(maximum) is int and isinstance(choices, list) and all(type(n) is int for n in choices):
                 data.update(maximumCPUCount=maximum, memoryChoicesMiB=choices)
-    if command == "set-network":
-        data.update(select(report, "networkEnabled changed"))
+    if command in TOGGLES:
+        data.update(select(report, TOGGLES[command][1] + " changed"))
     if command == "status":
         data["savedConfiguration"] = report["savedConfiguration"]["state"]
         data["sessions"] = [select(s, "ownership configurationMatch connectionState guestServiceStarted paused "
@@ -252,8 +255,9 @@ async def invoke(options, command, args, frames=None):
     code = None
     try:
         if command not in GUEST:
-            if command == "set-network":
-                cli.extend(["--network", "on" if args["networkEnabled"] else "off"])
+            if command in TOGGLES:
+                flag, field = TOGGLES[command]
+                cli.extend([flag, "on" if args[field] else "off"])
             if command == "set-resources":
                 cli.extend(["--cpus", str(args["cpuCount"]), "--memory-mib", str(args["memoryMiB"])])
             timeout = {"stop": 225, "snapshot-create": 1800}.get(command, 90)
@@ -264,8 +268,8 @@ async def invoke(options, command, args, frames=None):
             report = json.loads(stdout)
             if not native_matches(command, vm, report, code == 0):
                 return failure("Inconsistent native reply. Check BridgeVM before retrying.")
-            if command == "set-network" and report.get("networkEnabled") is not args["networkEnabled"]:
-                return failure("Unexpected network reply. Read bridgevm_settings; the request was not repeated.")
+            if command in TOGGLES and report.get(field) is not args[field]:
+                return failure("Unexpected setting reply. Read bridgevm_settings; the request was not repeated.")
             if command == "set-resources" and any(type(report.get(k)) is not int or report[k] != args[k]
                                                   for k in ("cpuCount", "memoryMiB")):
                 return failure("Unexpected resource reply. Read bridgevm_settings; the request was not repeated.")
@@ -276,7 +280,7 @@ async def invoke(options, command, args, frames=None):
                                  "doctor": "Check the paired BridgeVM app installation.",
                                  "list": "Inventory is incomplete. Check the library in BridgeVM.",
                                  "status": "Check that BridgeVM has this library open.",
-                                 "set-network": "Read bridgevm_settings and check the VM in BridgeVM before trying again.",
+                                 **{key: "Read bridgevm_settings and check the VM in BridgeVM before trying again." for key in TOGGLES},
                                  "set-resources": "Read bridgevm_settings and check the VM in BridgeVM before trying again.",
                                  "snapshot-list": "Check the VM registration and access to its snapshot folder.",
                                  "snapshot-create": "Check that the VM is shut down and inspect its snapshot list."}.get(command,
@@ -360,7 +364,7 @@ async def invoke(options, command, args, frames=None):
     except TimeoutError:
         if command == "launch-app":
             return result(dict(ok=False, requested=None, error="The app may still open. Check bridgevm_windows or Windows before retrying."))
-        if command in ("set-resources", "set-network"):
+        if command in ("set-resources", *TOGGLES):
             return failure("Save timed out. Read bridgevm_settings before trying again.")
         if command == "snapshot-create":
             return failure("Snapshot timed out. Check the snapshot list in BridgeVM before retrying.")

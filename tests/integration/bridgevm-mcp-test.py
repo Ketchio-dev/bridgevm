@@ -241,6 +241,35 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             await self.call(client, "pointer_pixel", error=True, **click)
             self.assertEqual(len(self.fixture.commands), 1)
 
+    async def test_durability_requires_explicit_permission_and_exact_receipt(self):
+        args = dict(vm=self.vm, durableDiskWritesEnabled=True)
+        async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "network") as client:
+            await self.call(client, "set_durable_disk_writes", error=True, **args)
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+from pathlib import Path
+import json, sys
+_, app, cmd, vm, option, state, library, root, output = sys.argv
+assert (app, cmd, option, library, output) == ('app', 'set-durable-disk-writes', '--durable-disk-writes', '--library', '--json')
+assert root == str(Path(__file__).parent / 'library') and state in ('on', 'off')
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(json.dumps(dict(schema='bridgevm.app-set-durable-disk-writes.v1', scope='saved-configuration', vmID=vm,
+                      durableDiskWritesEnabled=True, complete=True, changed=False, savedDigest='private')))
+''')
+        async with self.client("--vm", self.vm, "--allow", "durability") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_set_durable_disk_writes"].annotations.destructive_hint)
+            self.assertNotIn("bridgevm_set_network", tools)
+            for value in ("on", 1, None):
+                await self.call(client, "set_durable_disk_writes", vm=self.vm, durableDiskWritesEnabled=value, error=True)
+            self.assertEqual(self.fixture.calls, [])
+            saved = await self.call(client, "set_durable_disk_writes", **args)
+            self.assertIs(saved["durableDiskWritesEnabled"], True)
+            self.assertIs(saved["changed"], False)
+            self.assertNotIn("savedDigest", saved)
+            await self.call(client, "set_durable_disk_writes", vm=self.vm, durableDiskWritesEnabled=False, error=True)
+            self.assertEqual([call[4] for call in self.fixture.calls], ["on", "off"])
+
     async def test_network_requires_its_own_permission_and_matching_boolean(self):
         async with self.client("--vm", self.vm, "--allow", "resources", "--allow", "lifecycle") as client:
             await self.call(client, "set_network", vm=self.vm, networkEnabled=True, error=True)

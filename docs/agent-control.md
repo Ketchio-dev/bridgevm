@@ -79,6 +79,7 @@ PowerShell, keyboard input or shutdown.
 
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
+| `durability` | `bridgevm_set_durable_disk_writes` (`durableDiskWritesEnabled`: boolean). Choose whether each flush waits for Mac storage on the next boot. Shut down Windows and keep BridgeVM open. |
 | `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
 | `lifecycle` | `bridgevm_start`, `bridgevm_pause`, `bridgevm_resume`, `bridgevm_suspend`. Resume an in-memory pause. While status reports `suspending: true`, wait for the run to end. Check readiness for saved memory, then use Start to continue it. |
@@ -131,6 +132,13 @@ Before each click, use the latest crop to find
 the button, then verify each result in a new crop. Stop if anything is
 ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
 including anything covering that rectangle, not a private view of an app.
+
+With `--vm dev-vm --allow durability`, request `bridgevm_set_durable_disk_writes`
+with `{"vm":"dev-vm","durableDiskWritesEnabled":true}` to wait for storage on
+every guest flush. This can slow down Windows. This permission also allows
+restoring the default ordered flushes (`false`): host power loss can then lose
+about the last second of writes. Only `complete: true` confirms the saved choice.
+After an uncertain result, read `bridgevm_settings`; omission defaults to off.
 
 With `--vm dev-vm --allow network`, request `bridgevm_set_network` with
 `{"vm":"dev-vm","networkEnabled":false}`. Only `complete: true` confirms the saved
