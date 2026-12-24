@@ -76,6 +76,15 @@ impl BootGeneration {
         automation
             .live_display_exporter
             .export_due(locked_platform, std::time::Instant::now());
+        if let Some(due) = live_input.power_button_due() {
+            let now = std::time::Instant::now();
+            if crate::agent_console::LINUX_ANSWERED.load(std::sync::atomic::Ordering::Relaxed) {
+                live_input.linux_answers(now);
+            }
+            // Look for that answer every second.
+            let next = due.min(now + std::time::Duration::from_secs(1));
+            probe.services.input_control_wake.wake_by(next);
+        }
         // On every tick: scripted input above also queues keys.
         let followup = live_input.followup(locked_platform);
         let (serial, scans) = (

@@ -9,7 +9,7 @@ pub(crate) fn write_named_bytes(path: &str, bytes: &[u8], label: &str) {
 
 pub(crate) fn print_net_nat_stats(stats: NatStats) {
     println!(
-        "virtio-net NAT stats: guest_frames={} arp_requests={} dhcp_discover={} dhcp_request={} dns_queries={} icmp_echo={} tcp_segments={} udp_datagrams={} other={} pending_replies={} lease={}.{}.{}.{} tcp_flows={} udp_flows={} rst_hostread={} rst_connect={} tcp_noflow_drops={}",
+        "virtio-net NAT stats: guest_frames={} arp_requests={} dhcp_discover={} dhcp_request={} dns_queries={} icmp_echo={} tcp_segments={} udp_datagrams={} other={} pending_replies={} lease={}.{}.{}.{} tcp_flows={} udp_flows={} rst_hostread={} rst_connect={} rst_noflow={}",
         stats.guest_frames,
         stats.arp_requests,
         stats.dhcp_discover,
@@ -28,7 +28,7 @@ pub(crate) fn print_net_nat_stats(stats: NatStats) {
         stats.udp_flow_count,
         stats.rst_hostread,
         stats.rst_connect,
-        stats.tcp_noflow_drops,
+        stats.rst_noflow,
     );
     println!(
         "virtio-net NAT drops/again: malformed={} oversize={} ipv4_fragments={} unsupported_ipv6={} no_guest_mac={} udp_recv_again={} tcp_connect_again={} tcp_read_again={} tcp_write_again={} socket_errors={}",

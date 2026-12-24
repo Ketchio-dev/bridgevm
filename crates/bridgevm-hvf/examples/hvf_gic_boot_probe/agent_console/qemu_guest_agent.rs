@@ -35,6 +35,9 @@ const MAX_REPLY_BYTES: usize = 48 * 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_WAITING: usize = 16;
 
+/// The agent has answered in this run: a held power button press need not wait longer.
+pub static LINUX_ANSWERED: AtomicBool = AtomicBool::new(false);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
     SetTime,
@@ -164,16 +167,13 @@ impl QemuGuestAgent {
                 self.syncing = None;
                 if !std::mem::replace(&mut self.ready, true) {
                     println!("BVQGA ready");
+                    LINUX_ANSWERED.store(true, Ordering::Relaxed);
                 }
                 // Replies keep the order of the requests: this one's is lost.
                 if let Some((Call::Job, _)) = self.in_flight.take() {
                     self.fail_job("the agent stopped answering; the request may have run");
                 }
             }
-            return;
-        }
-        // The agent's answer to the 0xff before a sync, not to a request.
-        if reply["error"]["desc"].as_str().is_some_and(|desc| desc.starts_with("JSON parse error")) {
             return;
         }
         let Some((call, _)) = self.in_flight.take() else {
@@ -199,8 +199,8 @@ impl QemuGuestAgent {
             return;
         };
         let result = match &mut job.work {
-            Work::Copy(copy) => copy.reply(reply).inspect(|&done| {
-                if done {
+            Work::Copy(copy) => copy.reply(reply).inspect(|done| {
+                if *done {
                     println!("BVQGA done {} bytes={}", job.id, copy.bytes);
                 }
             }),

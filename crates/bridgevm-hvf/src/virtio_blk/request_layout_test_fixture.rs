@@ -9,14 +9,14 @@ pub(super) const SECTOR: u64 = 0x3000;
 pub(super) const DATA: u64 = 0x4000;
 pub(super) const STATUS: u64 = 0x5000;
 
-pub(super) fn setup() -> (VirtioMmioBlock, TestMem) {
+pub(super) fn setup() -> (VirtioBlock, TestMem) {
     static NEXT_FIXTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let sequence = NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = temp_path(&format!("logical-layout-{sequence}"));
     let mut media = vec![0x31; 512];
     media.extend_from_slice(&[0x72; 512]);
     std::fs::write(&path, media).unwrap();
-    let mut dev = VirtioMmioBlock::open_read_only(&path).unwrap();
+    let mut dev = VirtioBlock::open_read_only(&path).unwrap();
     std::fs::remove_file(path).unwrap();
     dev.queue_num = 8;
     dev.queue_desc = TABLE;
@@ -29,7 +29,7 @@ pub(super) fn setup() -> (VirtioMmioBlock, TestMem) {
     (dev, mem)
 }
 
-pub(super) fn run(dev: &mut VirtioMmioBlock, mem: &mut TestMem, spans: &[(u64, u32, bool)]) -> u32 {
+pub(super) fn run(dev: &mut VirtioBlock, mem: &mut TestMem, spans: &[(u64, u32, bool)]) -> u32 {
     for (i, &(addr, len, writable)) in spans.iter().enumerate() {
         write_desc(
             mem,

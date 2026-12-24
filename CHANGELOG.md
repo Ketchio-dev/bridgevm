@@ -15,6 +15,11 @@ All notable changes to BridgeVM are documented in this file.
   `press-control` presses one of them by name and `set-field` fills one in; both can
   return the resulting windows and controls in the same call. Needs the Guest Tools of this
   version. Not yet release-verified.
+- Files and folders dropped on a Linux VM's window are copied into Linux when it runs
+  `qemu-guest-agent`. Not yet release-verified.
+- The MCP server has 19 tools instead of 44, with shorter descriptions, one usual loop
+  and errors that say the next step. Tool names, arguments, results and some `--allow`
+  groups changed: see `docs/agent-control.md` and run the setup command again.
 - `vmctl.py` and the MCP server work with Linux VMs in the library: screenshots, keys,
   text, mouse and resize. What needs Guest Tools says so. Not yet release-verified.
 - **Second display** (experimental, off by default), in the VM's Settings under

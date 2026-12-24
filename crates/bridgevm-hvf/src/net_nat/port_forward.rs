@@ -226,7 +226,6 @@ impl HostSocketOutboundIpv4Handler {
         &mut self,
         guest_mac: MacAddr,
         reply_queue: &mut VecDeque<Vec<u8>>,
-        stats: &mut NatStats,
     ) {
         for index in 0..self.forwards.len() {
             let forward = &mut self.forwards[index];
@@ -241,7 +240,7 @@ impl HostSocketOutboundIpv4Handler {
             loop {
                 match self.forwards[index].listener.accept() {
                     Ok((stream, _)) => {
-                        self.open_forwarded(stream, guest_port, guest_mac, reply_queue, stats)
+                        self.open_forwarded(stream, guest_port, guest_mac, reply_queue)
                     }
                     Err(error) => {
                         let forward = &mut self.forwards[index];
@@ -261,7 +260,6 @@ impl HostSocketOutboundIpv4Handler {
         guest_port: u16,
         guest_mac: MacAddr,
         reply_queue: &mut VecDeque<Vec<u8>>,
-        stats: &mut NatStats,
     ) {
         if stream.set_nonblocking(true).is_err() {
             return;
@@ -285,7 +283,6 @@ impl HostSocketOutboundIpv4Handler {
         flow.watched = watch_socket(&self.wake, fd, false);
         flow.syn_sent(now);
         flow.queue_syn(&key, guest_mac, reply_queue);
-        stats.tcp_segments_out += 1;
         self.tcp_flows.insert(key, flow);
         self.evict_idle_flows();
     }

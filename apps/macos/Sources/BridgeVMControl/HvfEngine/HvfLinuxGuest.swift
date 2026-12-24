@@ -2,13 +2,12 @@ import BridgeVMRuntimeIO
 import SwiftUI
 
 /// An experimental ARM64 Linux VM on the same engine, session and display as a Windows VM. BridgeVM's guest
-/// agent is not in it: no clipboard, shared folders, file drops or app windows, and no TPM. If Linux runs
-/// qemu-guest-agent, that sets the clock after a suspend and runs vmctl.py's commands.
+/// agent is not in it: no clipboard, shared folders or app windows, and no TPM. If Linux runs
+/// qemu-guest-agent, that sets the clock after a suspend, takes dropped files and runs vmctl.py's commands.
 enum HvfLinuxGuest {
     static let bootMode = "linux-hvf"
     static let label = "Linux · Experimental"
     static let clockNotice = "Linux’s clock may be behind after a suspend. If it doesn’t correct itself, restart Linux."
-    static let noFileDrops = "BridgeVM can’t copy files into a Linux VM yet. Use the network instead, for example scp."
 
     /// The app's sentences name Windows. The ones a Linux VM shares name Linux.
     static func text(_ sentence: String, linux: Bool) -> String {

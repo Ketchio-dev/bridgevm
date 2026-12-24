@@ -3,11 +3,10 @@
 mod tests;
 
 pub(crate) mod block_requests;
+mod device_config;
 mod device_state;
 pub(crate) mod legacy_transport;
 mod media_backend;
-mod mmio_regs;
-mod notify;
 mod pci_transport;
 mod protocol;
 pub(crate) mod snapshot;
@@ -20,6 +19,6 @@ use crate::virtio_queue::{descriptor_chain_into, Descriptor, DESC_F_WRITE, DESC_
 pub use device_state::*;
 pub(crate) use media_backend::*;
 pub use pci_transport::*;
-pub use protocol::*;
+pub(crate) use protocol::*;
 #[cfg(test)]
 pub(crate) use virtqueue::*;

@@ -162,6 +162,12 @@ impl Files {
         let arguments = &request["arguments"];
         let handle = arguments["handle"].as_i64().unwrap_or(-1);
         let value = match request["execute"].as_str().unwrap() {
+            "guest-exec" => {
+                assert_eq!((&arguments["path"], &arguments["arg"][0]), (&json!("/usr/bin/test"), &json!("-f")));
+                let regular = self.files.contains_key(arguments["arg"][1].as_str().unwrap());
+                json!({"pid": i64::from(!regular)})
+            }
+            "guest-exec-status" => json!({"exited": true, "exitcode": arguments["pid"]}),
             "guest-file-open" => {
                 let path = arguments["path"].as_str().unwrap().to_string();
                 match arguments["mode"].as_str().unwrap() {
@@ -243,6 +249,11 @@ fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
     rig.ask("get", "again", &["/x/two", &path("part")]);
     linux.serve(&mut rig);
     assert_eq!(std::fs::metadata(path("part")).unwrap().len(), 300_001);
+    // A folder or a device: it is never opened.
+    let opens = rig.count("guest-file-open");
+    rig.ask("get", "device", &["/dev/zero", &path("device")]);
+    linux.serve(&mut rig);
+    assert!(rig.count("guest-file-open") == opens && !folder.join("device").exists());
     // Not absolute, a folder, a symbolic link: Linux is not asked.
     std::os::unix::fs::symlink(path("part"), path("link")).unwrap();
     let asked = rig.sent.len();
@@ -254,7 +265,11 @@ fn a_file_goes_to_linux_and_back_and_replaces_nothing() {
 
     // The time limit ends a get halfway: no part stays, and Linux's file is closed.
     rig.ask("get", "late", &["/x/two", &path("late")]);
-    let open = rig.step(TICK, b"").unwrap();
+    let mut open = rig.step(TICK, b"").unwrap();
+    while open["execute"] != "guest-file-open" {
+        let answer = linux.answer(&open);
+        open = rig.step(TICK, &answer).unwrap();
+    }
     let answer = linux.answer(&open);
     let read = rig.step(TICK, &answer).unwrap();
     assert!(folder.join("late").exists());

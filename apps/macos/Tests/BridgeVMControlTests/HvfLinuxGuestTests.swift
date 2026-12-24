@@ -129,13 +129,76 @@ final class HvfLinuxGuestTests: XCTestCase {
         session.ownedStartNow = { 1_000_000 }
         session.refreshAgentSilence()
         XCTAssertNil(session.agentSilenceNotice.shown)
-        XCTAssertNil(session.copyDroppedFiles([URL(fileURLWithPath: "/etc/hosts")]))
+        XCTAssertNil(session.copyDroppedFiles([URL(fileURLWithPath: "/etc/hosts")]), "no agent answers")
+        XCTAssertEqual(session.fileDrops.notice?.text, HvfLinuxFileDrop.noAgent)
 
         XCTAssertEqual(session.stopOwned(expectedToken: f.controller.identity.token), .requested)
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nPOWERBUTTON\n")
         XCTAssertEqual(session.stopWait?.message(linux: true),
-            "BridgeVM pressed the power button in Linux. Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
+            "BridgeVM presses the power button in Linux. While Linux is starting, that can take half a minute. "
+            + "Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
+    }
+
+    /// The lines the VMM gets, with its file copy done here and the script run by dash with stand-ins for Linux's tools.
+    func testDroppedFilesReachTheUsersDesktopWithoutReplacingAnything() async throws {
+        let f = try Owned(inputFile: true); defer { f.clean() }
+        let session = try linuxSession(f)
+        defer { session.closeLiveInput() }
+        session.linuxAgentReady = true
+        let files = FileManager.default
+        let size = ByteCountFormatter.string(fromByteCount: 7, countStyle: .file)
+        let root = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("drop")
+        let (mac, home, tools) = (root.appendingPathComponent("mac"), root.appendingPathComponent("home"), root.appendingPathComponent("tools"))
+        let desktop = home.appendingPathComponent("Desktop")
+        for folder in [mac.appendingPathComponent("My.folder/inner"), desktop.appendingPathComponent("My.folder"), tools] {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data("new".utf8).write(to: mac.appendingPathComponent("a $x's 한글.txt"))
+        try Data("deep".utf8).write(to: mac.appendingPathComponent("My.folder/inner/b"))
+        try Data("old".utf8).write(to: desktop.appendingPathComponent("a $x's 한글.txt"))
+        for (name, body) in ["loginctl": "[ $1 = list-sessions ] && echo 1 || case $4 in Class) echo c=user ;; Remote) echo c=no ;; *) echo c=yes ;; esac",
+                             "getent": "echo me:x:1:1::\(home.path):/bin/sh", "runuser": "shift 3; exec \"$@\"",
+                             "xdg-user-dir": "echo \"$HOME/Desktop\""] {
+            let tool = tools.appendingPathComponent(name)
+            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: tool)
+            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        }
+
+        await session.copyDroppedFiles([mac.appendingPathComponent("a $x's 한글.txt"), mac.appendingPathComponent("My.folder")])?.value
+        XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
+        let lines = try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
+        XCTAssertEqual(lines.map { $0[1] }, ["exec", "put", "exec"])
+        func text(_ field: String) throws -> String {
+            String(decoding: try XCTUnwrap(Data(base64Encoded: field)), as: UTF8.self).replacingOccurrences(of: "/var/tmp", with: root.path)
+        }
+        func dash(_ script: String) throws -> Int32 {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/dash")
+            process.arguments = ["-c", script]
+            process.environment = ["PATH": "\(tools.path):/usr/bin:/bin"]
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        XCTAssertEqual(try dash(text(lines[0][4])), 0)
+        let tar = try XCTUnwrap(Data(base64Encoded: lines[1][4])).withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        let staged = try text(lines[1][5])
+        try files.copyItem(atPath: tar, toPath: staged)
+        XCTAssertEqual(try dash(text(lines[2][4])), 0)
+
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: desktop.path).sorted(),
+                       ["My.folder", "My.folder (2)", "a $x's 한글 (2).txt", "a $x's 한글.txt"])
+        XCTAssertEqual(try String(contentsOf: desktop.appendingPathComponent("a $x's 한글.txt"), encoding: .utf8), "old")
+        XCTAssertEqual(try String(contentsOf: desktop.appendingPathComponent("a $x's 한글 (2).txt"), encoding: .utf8), "new")
+        XCTAssertEqual(try String(contentsOf: desktop.appendingPathComponent("My.folder (2)/inner/b"), encoding: .utf8), "deep")
+        XCTAssertFalse(files.fileExists(atPath: (staged as NSString).deletingLastPathComponent))
+        XCTAssertEqual(try dash(text(lines[2][4])), 2, "nothing arrived")
+
+        session.handle(.unknown("BVAGENT CMD BVQGA \(lines[0][2]) exit=0"))
+        XCTAssertEqual(session.fileDrops.notice?.text, "Copying to Linux · 2 files, \(size)…")
+        session.handle(.unknown("BVAGENT CMD BVQGA \(lines[2][2]) exit=0"))
+        XCTAssertEqual(session.fileDrops.notice, .init(text: "Copied to the Linux desktop (2 files, \(size)).", failed: false))
     }
 
     func testRestartPressesThePowerButtonAndOffersAResetOnlyAfterwards() throws {

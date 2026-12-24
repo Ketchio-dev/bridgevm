@@ -9,7 +9,7 @@ pub(crate) fn align_up(value: u64, align: u64) -> u64 {
     value.div_ceil(align).saturating_mul(align)
 }
 
-impl VirtioMmioBlock {
+impl VirtioBlock {
     pub(crate) fn legacy_pci_io_read(&mut self, offset: u64, size: u8) -> u64 {
         let value = match offset {
             0x00 => u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE),
@@ -61,7 +61,6 @@ impl VirtioMmioBlock {
             0x0e => self.queue_sel = value as u32,
             0x10 => {
                 if value == 0 {
-                    self.stats.notify_count = self.stats.notify_count.saturating_add(1);
                     self.process_queue(mem);
                 }
             }

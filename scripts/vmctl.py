@@ -79,7 +79,7 @@ def owned_session(options, timeout):
                     if s["ownership"] == "owned" and s.get("configurationMatch") == "same"), None)
     if session is None:
         raise ControlError(f"{options.vm} isn't running in BridgeVM, or runs with settings changed since "
-                           f"it started. Start it with: vmctl.py start {options.vm}")
+                           "it started. Start it, or shut it down and start it again.")
     process = session["ownedProcess"]
     # An exited runner may still be marked owned during teardown.
     if session.get("pendingStart") or (session.get("lastOwnedExit") or {}).get("process") == process:
@@ -225,7 +225,7 @@ class Guest:
         """Write one command, once. Never call this again for the same action."""
         session = self.check()
         if not guest_ready(session) and not (self.linux and session.get("connectionState") == "booting"):
-            raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
+            raise ControlError("Guest Tools isn't ready. Use wait-guest, then try again.")
         with regular(control or self.bundle / "metadata/hvf.ctl", os.O_WRONLY | os.O_APPEND) as ctl:
             if control:
                 # The app seeks before writing, and the VMM can truncate the file under this lock.
@@ -310,7 +310,7 @@ def exec_script(guest, options):
     payload = f"# vmctl {uuid.uuid4()}\n{script}".encode("utf-16-le")
     command = "powershell.exe -NoProfile -NonInteractive -EncodedCommand " + base64.b64encode(payload).decode()
     if len(command) > 8157:  # cmd.exe /c wrapper leaves this much of Windows' 8191-character limit
-        raise ControlError("PowerShell source exceeds the guest cmd.exe limit; place a larger script in the shared folder and invoke its guest path.")
+        raise ControlError("The script is too long for Windows' cmd.exe limit (about 2,990 characters). Split it, or copy it with put-file and run it from there.")
     code, output = guest.run(command)
     return report(options, code, output=plain_output(output))
 
@@ -348,10 +348,13 @@ def launch_app(guest, options):
     code, apps = start_apps(guest)
     if code:
         return report(options, code, error=apps)
-    if not any(app["id"] == options.app_id for app in apps):
-        raise ControlError("Choose an exact app ID from the current Windows app list.")
+    wanted = options.app.casefold()
+    found = [a for a in apps if a["id"] == options.app] or [a for a in apps if a["name"].casefold() == wanted]
+    if len(found) != 1:
+        near = found or [a for a in apps if any(word in a["name"].casefold() for word in wanted.split())]
+        return report(options, 1, apps=near or apps, error="No single Start menu app has that name. Choose one from apps.")
     # The relay keeps the UUID in the receipt but strips it on the wire. Never retry untagged.
-    code, output = guest.run(f"STARTAPP {b64(options.app_id)} {uuid.uuid4()}", action=True)
+    code, output = guest.run(f"STARTAPP {b64(found[0]["id"])} {uuid.uuid4()}", action=True)
     if code == 0 and output.strip() == "BVSTARTAPP ok":
         return report(options, 0, output="Windows app launch requested.", requested=True)
     if code == 255:
@@ -418,8 +421,8 @@ def window_lines(rows):
     return lines
 
 
-def screen_state(guest, options, rows=None):
-    """With --state: the windows and the front one's controls. The action before it stands even if this fails."""
+def screen_state(guest, options, rows=None, target=None):
+    """With --state: the windows and the controls of the target or front one. The action before it stands even if this fails."""
     if not options.state:
         return {}
     state = {}
@@ -428,7 +431,7 @@ def screen_state(guest, options, rows=None):
             time.sleep(0.3)  # Many apps open a dialog just after they answer.
             rows = windows(guest)
         state["windows"] = rows
-        front = [f"{row['hwnd']}:{row['pid']}" for row in rows if row["foreground"] and not row["taskbar"]]
+        front = [target] if target else [f"{row['hwnd']}:{row['pid']}" for row in rows if row["foreground"] and not row["taskbar"]]
         if len(front) != 1:
             raise ControlError("No app window is in front, so no controls were read.")
         state["controls"], state["complete"] = read_controls(guest, front[0])
@@ -459,7 +462,7 @@ def list_windows(guest, options):
                 "The window is still open. Check for a dialog that needs an answer." if title is None else
                 "No window with that title appeared. Check the listed windows for a dialog or a different title."))
         time.sleep(0.5)
-    state = {"windows": rows} | screen_state(guest, options, rows)
+    state = {"windows": rows} | screen_state(guest, options, rows, options.window)
     lines = state_lines(state)
     return report(options, 0, output=lines[0] if options.json else "\n".join(lines), **state)
 
@@ -791,6 +794,7 @@ def linux_copy(guest, verb, source, target):
 
 def linux_put(guest, options, name):
     code, stage = linux_shell(guest, "umask 077; mktemp -d /var/tmp/bridgevm-put.XXXXXXXXXX")
+    stage = stage.strip()
     if code or not re.fullmatch(r"/var/tmp/bridgevm-put\.\w{10}", stage, re.ASCII):
         raise ControlError("Linux could not make a temporary folder in /var/tmp. Check its free space.")
     remove = f"rm -rf {stage}"
@@ -1020,6 +1024,7 @@ def parser():
     state = "Also list the windows and the front window's controls, read afterwards"
     windows_command = guest_command("windows", help="List guest windows and their bounds in Windows pixels")
     windows_command.add_argument("--state", action="store_true", help="Also list the front window's controls")
+    windows_command.add_argument("--window", metavar="HWND:PID", help="With --state, list this window's controls instead")
     waiting = windows_command.add_mutually_exclusive_group()
     waiting.add_argument("--wait-title", metavar="TEXT", help="Wait for a window whose title contains TEXT, in any case")
     waiting.add_argument("--wait-closed", metavar="HWND:PID", help="Wait until this window is no longer listed")
@@ -1046,7 +1051,7 @@ def parser():
     source.add_argument("--stdin", action="store_true", help="Read the new text as UTF-8 through EOF")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
-        "app_id", metavar="APP_ID", help="Exact ID returned by apps")
+        "app", metavar="NAME_OR_ID", help="Its name in the Start menu, or its exact ID from apps")
     guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
     guest_command("input-capabilities", help="Show reported Guest Tools input support without sending input")
     guest_command("caret", help="Query the Windows user desktop's text caret rectangle without reading text")

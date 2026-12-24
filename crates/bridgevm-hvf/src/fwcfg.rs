@@ -39,18 +39,6 @@ pub const KEY_FILE_FIRST: u16 = 0x0020;
 pub const KEY_BOOT_MENU: u16 = 0x000e;
 /// `etc/boot-menu-wait`: the firmware front-page wait in milliseconds (u16).
 pub const BOOT_MENU_WAIT_FILE: &str = "etc/boot-menu-wait";
-/// `FW_CFG_KERNEL_SIZE` — direct-boot kernel payload size.
-pub const KEY_KERNEL_SIZE: u16 = 0x0008;
-/// `FW_CFG_INITRD_SIZE` — direct-boot initrd payload size.
-pub const KEY_INITRD_SIZE: u16 = 0x000b;
-/// `FW_CFG_KERNEL_DATA` — direct-boot kernel payload bytes.
-pub const KEY_KERNEL_DATA: u16 = 0x0011;
-/// `FW_CFG_INITRD_DATA` — direct-boot initrd payload bytes.
-pub const KEY_INITRD_DATA: u16 = 0x0012;
-/// `FW_CFG_CMDLINE_SIZE` — direct-boot command-line size.
-pub const KEY_CMDLINE_SIZE: u16 = 0x0014;
-/// `FW_CFG_CMDLINE_DATA` — direct-boot command-line bytes.
-pub const KEY_CMDLINE_DATA: u16 = 0x0015;
 
 // `FW_CFG_ID` feature bits.
 const ID_TRADITIONAL: u32 = 0x01;

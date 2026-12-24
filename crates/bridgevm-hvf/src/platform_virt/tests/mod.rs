@@ -13,7 +13,6 @@ use crate::tpm_ppi::build_fw_cfg_tpm_config;
 use crate::tpm_ppi::TpmPpiStats;
 use crate::tpm_ppi::TPM_PPI_FW_CFG_FILE;
 use crate::tpm_tis::TpmTisStats;
-use crate::virtio_blk::INSTALLER_ISO_SLOT;
 use helpers::*;
 
 mod device_routing;
@@ -271,7 +270,7 @@ fn platform_device_disable_omits_xhci_from_pci_and_mmio_surfaces() {
 }
 
 #[test]
-fn platform_device_disable_omits_virtio_iso_from_dtb_pci_and_mmio_surfaces() {
+fn platform_device_disable_omits_boot_media_from_dtb_pci_and_mmio_surfaces() {
     let mut p = platform_with_devices(VirtPlatformDeviceConfig {
         virtio_boot_media_present: false,
         legacy_virtio_mmio_present: false,
@@ -279,7 +278,7 @@ fn platform_device_disable_omits_virtio_iso_from_dtb_pci_and_mmio_surfaces() {
     });
     let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
     let pci_bar = machine::PCIE_MMIO_32.base + 0x8_0000;
-    let legacy_slot = machine::virtio_mmio_slot(INSTALLER_ISO_SLOT);
+    let legacy_slot = machine::virtio_mmio_slot(machine::VIRTIO_MMIO_COUNT - 1);
     let dtb_body = String::from_utf8_lossy(p.dtb());
 
     assert!(!dtb_body.contains("virtio_mmio@"));
@@ -294,29 +293,13 @@ fn platform_device_disable_omits_virtio_iso_from_dtb_pci_and_mmio_surfaces() {
         p.on_mmio(legacy_slot.base, MmioOp::Read { size: 4 }, &mut mem),
         MmioOutcome::Unmapped
     );
-    assert!(p.virtio_iso.is_none());
     assert!(p.pci_boot_media.is_none());
 }
 
 #[test]
-fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
-    const ASQ: u64 = machine::RAM_BASE + 0x1000;
-    const ACQ: u64 = machine::RAM_BASE + 0x2000;
-    const DATA: u64 = machine::RAM_BASE + 0x3000;
-
+fn nvme_bar_is_reachable_only_with_command_memory_enabled() {
     let mut p = platform();
-    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0x8000);
-
-    // Given: the NVMe endpoint is advertised but untouched.
-    let initial = p.nvme_pcie_liveness();
-    assert!(initial.nvme_advertised);
-    assert!(!initial.nvme_ecam_touched);
-    assert!(!initial.nvme_bar0_assigned);
-    assert!(!initial.nvme_command_memory_enabled);
-    assert!(!initial.nvme_command_bus_master_enabled);
-    assert!(!initial.nvme_mmio_reached);
-    assert!(!initial.nvme_cc_enabled);
-    assert!(!initial.nvme_admin_doorbell_rung);
+    let mut mem = FlatGuestRam::new(machine::RAM_BASE, 0);
 
     // When: firmware assigns NVMe BAR0 but leaves command memory disabled.
     write(
@@ -327,13 +310,6 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
         machine::PCIE_MMIO_32.base,
     );
 
-    // Then: BAR assignment is visible without claiming MMIO reachability.
-    let bar_only = p.nvme_pcie_liveness();
-    assert!(bar_only.nvme_ecam_touched);
-    assert!(bar_only.nvme_bar0_assigned);
-    assert!(!bar_only.nvme_command_memory_enabled);
-    assert!(!bar_only.nvme_command_bus_master_enabled);
-    assert!(!bar_only.nvme_mmio_reached);
     assert_eq!(p.pcie_mmio_target(machine::PCIE_MMIO_32.base), None);
 
     // When: only NVMe command memory is enabled.
@@ -345,10 +321,6 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
         u64::from(crate::pcie::CMD_MEMORY_SPACE),
     );
 
-    // Then: MMIO decode is enabled while bus-master is still reported apart.
-    let memory_only = p.nvme_pcie_liveness();
-    assert!(memory_only.nvme_command_memory_enabled);
-    assert!(!memory_only.nvme_command_bus_master_enabled);
     assert_eq!(
         p.pcie_mmio_target(machine::PCIE_MMIO_32.base),
         Some(PcieMmioTarget {
@@ -366,28 +338,6 @@ fn pcie_nvme_liveness_separates_bar_command_mmio_cc_and_admin_doorbell() {
         ),
         u64::from(crate::nvme::NVME_VERSION_1_4_0)
     );
-    let mmio_read = p.nvme_pcie_liveness();
-    assert!(mmio_read.nvme_mmio_reached);
-    assert!(!mmio_read.nvme_cc_enabled);
-    assert!(!mmio_read.nvme_admin_doorbell_rung);
-
-    // When: bus-master is added and the admin queue is used.
-    write(
-        &mut p,
-        &mut mem,
-        cfg_gpa(crate::pcie::NVME_BDF, crate::pcie::REG_COMMAND_STATUS),
-        2,
-        u64::from(crate::pcie::CMD_MEMORY_SPACE | crate::pcie::CMD_BUS_MASTER),
-    );
-    enable_nvme_controller(&mut p, &mut mem, ASQ, ACQ);
-    let identify_controller = encode_nvme_sqe(0x06, 11, 0, DATA, 0x01, 0, 0);
-    submit_admin_sqe(&mut p, &mut mem, ASQ, 0, &identify_controller);
-
-    // Then: liveness distinguishes bus-master, CC enable, and doorbell.
-    let live = p.nvme_pcie_liveness();
-    assert!(live.nvme_command_bus_master_enabled);
-    assert!(live.nvme_cc_enabled);
-    assert!(live.nvme_admin_doorbell_rung);
 }
 
 #[test]

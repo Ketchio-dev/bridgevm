@@ -36,9 +36,7 @@ use crate::tpm_ppi::TPM_PPI_FW_CFG_FILE;
 use crate::tpm_tis::Tpm2Backend;
 use crate::tpm_tis::TpmBackendError;
 use crate::tpm_tis::TpmTis;
-use crate::virtio_blk::VirtioMmioBlock;
 use crate::virtio_blk::VirtioPciBlock;
-use crate::virtio_blk::INSTALLER_ISO_SLOT;
 use crate::virtio_console::VirtioPciConsole;
 use crate::virtio_gpu::VirtioPciGpu;
 use crate::virtio_net::VirtioPciNet;
@@ -68,7 +66,6 @@ pub struct VirtPlatform {
     pub(crate) nvme: NvmeController,
     pub(crate) xhci: XhciController,
     pub(crate) hda: Option<HdaController>,
-    pub(crate) virtio_iso: Option<VirtioMmioBlock>,
     pub(crate) pci_boot_media: Option<VirtioPciBlock>,
     pub(crate) virtio_net: Option<VirtioPciNet<PlatformNetBackend>>,
     pub(crate) virtio_gpu: Option<VirtioPciGpu>,
@@ -84,10 +81,6 @@ pub struct VirtPlatform {
     pub(crate) pending_msix: Vec<MsixMessage>,
     pub(crate) pending_spi_levels: Vec<(u32, bool)>,
     pub(crate) nvme_completion_scratch: Vec<NvmeCompletionEvent>,
-    pub(crate) nvme_ecam_touched: bool,
-    pub(crate) nvme_mmio_reached: bool,
-    pub(crate) nvme_cc_enabled: bool,
-    pub(crate) nvme_admin_doorbell_rung: bool,
     pub(crate) dtb: Vec<u8>,
     // Minimum host-time spacing between consecutive HID interrupt-IN report
     // emissions. Windows drops keystrokes when many reports land microseconds
@@ -115,12 +108,6 @@ impl VirtPlatform {
     /// table-loader blobs.
     pub fn new(cfg: VirtFdtConfig) -> Self {
         Self::new_with_config(VirtPlatformConfig::new(cfg))
-    }
-
-    /// Build the platform with the optional `ramfb` fw_cfg file registered.
-    /// The default constructor leaves this compatibility surface absent.
-    pub fn new_with_ramfb(cfg: VirtFdtConfig) -> Self {
-        Self::new_with_config(VirtPlatformConfig::with_ramfb(cfg))
     }
 
     pub fn new_with_config(config: VirtPlatformConfig) -> Self {
@@ -183,16 +170,11 @@ impl VirtPlatform {
         // No firmware countdown before the boot option: ArmVirtQemu waits
         // its platform default (the 5 s "Start boot option" bar) unless the
         // boot menu is on with `etc/boot-menu-wait`, QEMU's
-        // `-boot menu=on,splash-time=N`. BRIDGEVM_BOOT_MENU_WAIT_MS restores a
-        // wait (rounded up to seconds) for reaching the firmware menu with Esc.
-        let wait_ms = std::env::var("BRIDGEVM_BOOT_MENU_WAIT_MS")
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .unwrap_or(0);
+        // `-boot menu=on,splash-time=N`.
         fw_cfg.add_item(crate::fwcfg::KEY_BOOT_MENU, 1u16.to_le_bytes().to_vec());
         fw_cfg.add_file(
             crate::fwcfg::BOOT_MENU_WAIT_FILE,
-            wait_ms.to_le_bytes().to_vec(),
+            0u16.to_le_bytes().to_vec(),
         );
         let smbios = build_smbios(config.fdt.cpu_count, config.fdt.ram_size);
         fw_cfg.add_file(SMBIOS_ANCHOR_FILE, smbios.anchor);
@@ -209,7 +191,6 @@ impl VirtPlatform {
             nvme,
             xhci: XhciController::new(),
             hda: config.devices.hda_present.then(HdaController::new),
-            virtio_iso: None,
             pci_boot_media: None,
             virtio_net: config.devices.virtio_net_present.then(|| {
                 VirtioPciNet::new(PlatformNetBackend::new(config.devices.virtio_net_backend))
@@ -236,10 +217,6 @@ impl VirtPlatform {
             pending_msix: Vec::new(),
             pending_spi_levels: Vec::new(),
             nvme_completion_scratch: Vec::new(),
-            nvme_ecam_touched: false,
-            nvme_mmio_reached: false,
-            nvme_cc_enabled: false,
-            nvme_admin_doorbell_rung: false,
             dtb,
             xhci_report_interval: Duration::ZERO,
             xhci_text_report_interval: Duration::ZERO,
@@ -265,10 +242,6 @@ impl VirtPlatform {
     /// device is touched; the caller must stop the run instead of booting.
     pub fn reset(&mut self) -> Result<(), TpmBackendError> {
         self.tpm_tis.as_mut().map_or(Ok(()), TpmTis::reset)?;
-        let virtio_iso_irq_was_high = self
-            .virtio_iso
-            .as_ref()
-            .is_some_and(VirtioMmioBlock::interrupt_line_level);
         let pci_boot_media_irq_was_high = self
             .pci_boot_media
             .as_ref()
@@ -287,9 +260,6 @@ impl VirtPlatform {
         }
         self.ramfb = Ramfb::new();
         self.flash_vars.reset_runtime_state();
-        if let Some(dev) = self.virtio_iso.as_mut() {
-            dev.reset_runtime_state();
-        }
         if let Some(dev) = self.pci_boot_media.as_mut() {
             dev.reset_runtime_state();
         }
@@ -310,21 +280,11 @@ impl VirtPlatform {
         }
         self.pending_msix.clear();
         self.pending_spi_levels.clear();
-        if virtio_iso_irq_was_high {
-            self.pending_spi_levels.push((
-                machine::spi_to_intid(machine::virtio_mmio_spi(INSTALLER_ISO_SLOT as u32)),
-                false,
-            ));
-        }
         if pci_boot_media_irq_was_high {
             self.pending_spi_levels
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), false));
         }
         self.acpi_ged.reset(&mut self.pending_spi_levels);
-        self.nvme_ecam_touched = false;
-        self.nvme_mmio_reached = false;
-        self.nvme_cc_enabled = false;
-        self.nvme_admin_doorbell_rung = false;
         // The interrupt-IN endpoints are re-armed from scratch after reset;
         // start report pacing fresh (the configured interval is preserved).
         self.xhci_dci3_last_emission = None;

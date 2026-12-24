@@ -324,7 +324,9 @@ fn a_guest_syn_to_the_gateway_opens_no_host_connection() {
     ));
     nat.poll_host_sockets();
     assert!(nat.outbound_ipv4.tcp_flows.is_empty());
-    assert_eq!(nat.stats().tcp_noflow_drops, 1);
+    let frame = nat.poll_receive().expect("refused at once");
+    let (_, _, tcp) = parse_ipv4_tcp(&frame);
+    assert_eq!((tcp.flags, tcp.ack), (TCP_FLAG_RST | TCP_FLAG_ACK, 2));
 }
 
 /// The app clears its "Windows isn't accepting" notice at each live change (forwardsChanged), and the
