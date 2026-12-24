@@ -41,3 +41,19 @@ struct LibraryDetailView: View {
         }
     }
 }
+
+struct RetainedControlDetailView: View {
+    @ObservedObject var library: LibraryModel
+    let record: LibraryRetainedControlRecord
+
+    var body: some View {
+        record.descriptor.detail { library.dismissRetainedControl(record.id) }
+    }
+}
+
+struct LibraryEmptyState: View {
+    var body: some View {
+        ContentUnavailableView("Select a virtual machine", systemImage: "desktopcomputer",
+            description: Text("Choose a VM from the list to see its status and settings."))
+    }
+}

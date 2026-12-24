@@ -57,3 +57,58 @@ struct HvfRuntimeStatusCard: View {
         }
     }
 }
+
+struct HvfRuntimeStatusStopControl: View {
+    @ObservedObject var session: HvfEngineSession
+    @State private var message: String?
+
+    var body: some View {
+        HvfForceStopControl(session: session, identifier: "bridgevm.windows.runtime") {
+            Button {
+                HvfRuntimeStopAction.perform(session: session,
+                    requestStop: { $0.stopOwned(expectedToken: $1.token) },
+                    report: { message = $0 }, refresh: {})
+            } label: { Label("Shut Down", systemImage: "stop.fill") }
+            .disabled(!presentation.isEnabled).controlSize(.large)
+            .help(presentation.guidance).accessibilityHint(presentation.guidance)
+            .accessibilityIdentifier("bridgevm.windows.runtime.stop")
+            if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var presentation: HvfRuntimeStopPresentation {
+        .make(runtimeActive: session.connectionState != .stopped || session.mayHaveOwnedWork,
+              lifecycleBusy: session.runtimeStartupWorkerPending || session.connectionState == .stopping,
+              ownsRuntime: session.ownedProcessIdentity != nil)
+    }
+}
+
+struct HvfRuntimeStatusMessages: View {
+    @ObservedObject var session: HvfEngineSession
+    let refusal: String?
+
+    private var failureText: String? { refusal ?? session.runtimeFailureText }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(failureText ?? "No startup error")
+                .font(.callout).foregroundColor(failureText == nil ? Color.secondary : Color.red).textSelection(.enabled)
+                .accessibilityIdentifier(HvfRuntimeAccessibilityState.failureIdentifier(failureText))
+            HvfBootFailureNoticeView(notice: session.bootFailureNotice)
+            HvfSharedMemoryNoticeView(session: session)
+            HvfKeepAwakeNoticeView(power: session.sleepPrevention, runtime: session.sleepPreventionID)
+            HvfAgentSilenceNoticeView(notice: session.agentSilenceNotice)
+            HvfGuestToolsAction(session: session)
+            HvfShareRootNoticeView(notice: session.shareRootNotice)
+            HvfDiskSyncNoticeView(notice: session.diskSyncNotice)
+            HvfLowSpaceNoticeView(notice: session.lowSpaceNotice)
+            HvfMicrophoneNoticeView(session: session)
+            HvfAgentUpdateNoticeView(notice: session.agentUpdateNotice)
+            HvfClipboardImageNoticeView(notice: session.clipboardImageNotice)
+            HvfPortForwardNoticeView(notice: session.portForwardNotice)
+            HvfAudioNoticeView(notice: session.audioNotice)
+            HvfGuestLinkNoticeView(notice: session.guestLinkNotice)
+            HvfGuestPrintNoticeView(notice: session.printNotice)
+        }
+    }
+}
