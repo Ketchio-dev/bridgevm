@@ -135,7 +135,8 @@ final class HvfLinuxGuestTests: XCTestCase {
         let input = URL(fileURLWithPath: f.base.config.evidenceDir).appendingPathComponent("input.ctl")
         XCTAssertEqual(try String(contentsOf: input, encoding: .utf8), "KEY down:ctrl+l\nKEY up:ctrl+l\nPOWERBUTTON\n")
         XCTAssertEqual(session.stopWait?.message(linux: true),
-            "BridgeVM pressed the power button in Linux. Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
+            "BridgeVM presses the power button in Linux. While Linux is starting, that can take half a minute. "
+            + "Answer any prompt in the VM window, or use Force Stop to stop the VM now.")
     }
 
     func testRestartPressesThePowerButtonAndOffersAResetOnlyAfterwards() throws {

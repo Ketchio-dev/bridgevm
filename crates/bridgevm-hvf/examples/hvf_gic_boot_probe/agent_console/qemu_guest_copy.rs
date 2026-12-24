@@ -15,6 +15,9 @@ const MAX_BYTES: u64 = 4 << 30;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
+    /// Get only: `test -f`, as the agent opens folders and devices too.
+    Test,
+    Tested(i64),
     /// Put only: a path that opens for reading exists already.
     Check,
     Open,
@@ -52,7 +55,7 @@ impl GuestCopy {
     }
 
     pub(super) fn get(linux: String, mac: PathBuf) -> Self {
-        Self::new(false, linux, mac, None, Step::Open)
+        Self::new(false, linux, mac, None, Step::Test)
     }
 
     fn new(put: bool, linux: String, mac_path: PathBuf, mac: Option<File>, step: Step) -> Self {
@@ -80,6 +83,9 @@ impl GuestCopy {
             self.step = Step::Close;
         }
         Ok(match self.step {
+            Step::Test => json!({"execute": "guest-exec",
+                "arguments": {"path": "/usr/bin/test", "arg": ["-f", self.linux]}}),
+            Step::Tested(pid) => json!({"execute": "guest-exec-status", "arguments": {"pid": pid}}),
             Step::Check => open("r"),
             Step::Open => open(if self.put { "ab" } else { "rb" }),
             Step::Seek => json!({"execute": "guest-file-seek",
@@ -98,6 +104,10 @@ impl GuestCopy {
             (_, reply) => reply?,
         };
         match self.step {
+            Step::Test => self.step = Step::Tested(value["pid"].as_i64().ok_or("the agent sent no process ID")?),
+            Step::Tested(_) if value["exited"] != true => {}
+            Step::Tested(_) if value["exitcode"] == 0 => self.step = Step::Open,
+            Step::Tested(_) => return Err("there is no regular file at this path".into()),
             Step::Check | Step::Open => {
                 self.handle = Some(value.as_i64().ok_or("the agent sent no file handle")?);
                 if self.step == Step::Check {
