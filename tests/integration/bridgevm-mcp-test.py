@@ -81,6 +81,108 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refused.returncode, 2)
         self.assertIn(b"--vm", refused.stderr)
 
+    def refusing_app(self):
+        """Every command exits 1 with the report saved by the caller, as the native CLI does for a refusal."""
+        self.fixture.bridgevm.write_text(f"#!{sys.executable}\n" + r'''
+import json, sys
+from pathlib import Path
+with Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+print(Path(__file__).with_name('reply').read_text())
+sys.exit(1)
+''')
+        return self.fixture.bridgevm.with_name("reply")
+
+    async def test_refused_lifecycle_actions_pass_on_the_app_sentence_but_no_host_detail(self):
+        reply = self.refusing_app()
+        folder = str(self.fixture.library / self.vm)
+        generic = "Check status and the BridgeVM app before trying again."
+        gone = "This VM is not running in the app; check `bridgevm app status`."
+        observed = "The app only observes this VM and cannot stop it; shut it down from the app's VM window."
+        preparing = "BridgeVM is still preparing to start this VM. Wait until it starts, then try again."
+        closing = "The previous Windows session is still closing its files. Try starting it again in a moment."
+        unknown = f"No VM has the ID “{self.vm}” in this library. Run `bridgevm app list` to find its ID."
+        launch = "BridgeVM couldn’t start the VM process, so quit and reopen BridgeVM and try again."
+        no_3d = "Windows can’t be suspended with 3D graphics on. It is still running."
+        only = "Only a running VM started by this app can be paused, resumed or suspended."
+        cases = (  # command, native reason, error, unavailableReason
+            ("start", closing, closing, None),
+            ("start", unknown, unknown, None),
+            # The only native sentence that carries a raw system error, on its second line.
+            ("start", f"{launch}\nThe file “private.log” couldn’t be opened: {folder}", launch, None),
+            ("start", f"Could not open {folder}", generic, None),
+            ("start", r"Could not open C:\private file", generic, None),
+            ("start", "ownerUnavailable", generic, "ownerUnavailable"),
+            ("stop", observed, observed, None),
+            ("stop", gone, gone, "notRunning"),
+            ("stop", "deadlineExceeded", generic, "deadlineExceeded"),
+            ("pause", preparing, preparing, "startPending"),
+            ("resume", only, only, "notOwned"),
+            ("suspend", no_3d, no_3d, None),
+            ("suspend", None, generic, None),
+        )
+        async with self.client("--vm", self.vm, "--allow", "lifecycle", "--allow", "stop") as client:
+            for command, reason, error, code in cases:
+                with self.subTest(command=command, reason=reason):
+                    kind, field = {"start": ("start.v2", "started"), "stop": ("stop.v2", "complete")}.get(
+                        command, ("pause.v1", "requested"))
+                    report = {"schema": f"bridgevm.app-{kind}", "vmID": self.vm, "libraryPath": folder, field: False,
+                              "operation": command, "operationID": "private-operation", "unavailableReason": reason}
+                    reply.write_text(json.dumps(report))
+                    data = await self.call(client, command, vm=self.vm, error=True)
+                    self.assertEqual(data["error"], error)
+                    self.assertEqual(data.get("unavailableReason"), code)
+                    self.assertNotIn("private", json.dumps(data))
+                    self.assertNotIn(str(self.fixture.library), json.dumps(data))
+        self.assertEqual(len(self.fixture.calls), len(cases))
+
+    async def test_refused_settings_name_the_state_that_settings_cannot_show(self):
+        reply = self.refusing_app()
+        busy = "Shut down Windows, close Settings and wait for other VM operations to finish."
+        suspended = ("Windows is suspended. Start it and shut it down, or choose Discard Suspended State in the VM’s menu, "
+                     "then try again.")
+        pending = "A change from the last run hasn’t been saved. Check this VM’s settings in BridgeVM."
+        generic = "Read bridgevm_settings and check the VM in BridgeVM before trying again."
+        cases = (
+            ("network", dict(networkEnabled=True), "busy", busy),
+            ("network", dict(networkEnabled=True), "suspended", suspended),
+            ("retina", dict(retinaEnabled=True), "pendingSetting", pending),
+            ("auto-start", dict(startWithBridgeVM=True), "busy", busy),
+            ("auto-start", dict(startWithBridgeVM=True), "suspended",
+             "Windows is suspended. Change automatic startup in BridgeVM Settings, or hold Option when opening BridgeVM to skip it once."),
+            ("auto-start", dict(startWithBridgeVM=True), "pendingSetting",
+             "An automatic startup change hasn’t been saved. Check this VM’s settings in BridgeVM."),
+            ("network", dict(networkEnabled=True), "unconfirmed", generic),
+            ("network", dict(networkEnabled=True), "Private words", generic),
+        )
+        async with self.client("--vm", self.vm, "--allow", "network", "--allow", "retina", "--allow", "auto-start") as client:
+            for group, args, reason, error in cases:
+                with self.subTest(group=group, reason=reason):
+                    reply.write_text(json.dumps(dict(args, schema=f"bridgevm.app-set-{group}.v1", scope="saved-configuration",
+                                                     vmID=self.vm, complete=False, changed=False, unavailableReason=reason)))
+                    data = await self.call(client, "set_" + group.replace("-", "_"), vm=self.vm, error=True, **args)
+                    self.assertEqual(data["error"], error)
+                    self.assertEqual(data.get("unavailableReason"), None if " " in reason else reason)
+
+    async def test_disabled_groups_are_named_as_the_users_choice(self):
+        async with self.client() as client:
+            text = client.instructions
+            for expected in ("lifecycle", "input", "exec", "--allow GROUP", "--vm ID", "Only the user", "restart"):
+                self.assertIn(expected, text)
+            for name in ("start", "pointer_pixel", "focus_window", "controls"):
+                refused = await self.call(client, name, vm=self.vm, error=True)
+                self.assertIn("disabled", refused["error"])
+                self.assertIn("Only the user", refused["error"])
+                self.assertNotIn("Unknown", refused["error"])
+            unknown = await self.call(client, "format_disk", vm=self.vm, error=True)
+            self.assertIn("Unknown tool", unknown["error"])
+            self.assertNotIn("--allow", unknown["error"])
+        async with self.client("--vm", self.vm, "--allow", "lifecycle") as client:
+            disabled = client.instructions.partition("disabled: ")[2].partition(".")[0].split(", ")
+            self.assertIn("stop", disabled)
+            self.assertNotIn("lifecycle", disabled)
+        self.assertEqual(self.fixture.calls, [])
+
     async def test_status_reports_only_known_audio_startup_on_active_owned_sessions(self):
         private = str(self.fixture.library / "private.log")
         process = dict(token="private-token", processID=4242)
