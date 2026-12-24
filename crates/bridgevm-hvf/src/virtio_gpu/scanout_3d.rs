@@ -1,5 +1,6 @@
 //! 3D scanout presentation: GL readback pacing, IOSurface blit and verify, deferred flush.
 
+use super::fb_sink_write::clip_to_frame;
 use super::scanout_readback::{fnv1a64, full_frame_readback};
 use super::*;
 use std::fmt::Write as _;
@@ -51,6 +52,17 @@ impl VirtioGpu {
         self.last_3d_scanout_readback.is_none_or(|last| {
             now.saturating_duration_since(last) >= self.scanout_readback_interval
         })
+    }
+
+    pub(super) fn has_unpublished_3d_frame(&self, view: Rect) -> bool {
+        let Some(bound) = self.scanout_resource else {
+            return false;
+        };
+        let visible =
+            |id, damage| id == bound && clip_to_frame(damage, view.width, view.height).width != 0;
+        self.skipped_3d_frame
+            || matches!(self.pending_3d_scanout, Some((id, r)) if visible(id, r))
+            || matches!(self.async_present_pending, Some((_, req, r)) if visible(req.resource_id, r))
     }
 
     pub(crate) fn defer_3d_scanout(&mut self, resource_id: u32, rect: Rect) {
@@ -121,6 +133,18 @@ impl VirtioGpu {
         {
             return;
         }
+        // Readback already covers the frame. Only the first successful display
+        // after a skipped flip needs the entire view; later flushes stay partial.
+        let rect = match self.last_set_scanout_rect {
+            Some(view) if self.skipped_3d_frame && !self.scanout_iosurface => {
+                if clip_to_frame(rect, view.width, view.height).width == 0 {
+                    self.pending_3d_scanout = None;
+                    return;
+                }
+                view
+            }
+            _ => rect,
+        };
         if self.service_async_present(resource_id, rect) {
             self.pending_3d_scanout = None;
             return;
@@ -280,6 +304,7 @@ impl VirtioGpu {
             std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
         }
         if readback_ok {
+            self.skipped_3d_frame = false;
             self.last_3d_scanout_readback = Some(Instant::now());
             self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
             let bytes = u64::from(readback_width)
