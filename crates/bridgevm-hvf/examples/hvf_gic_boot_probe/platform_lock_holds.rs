@@ -131,9 +131,7 @@ impl Holder {
             HoldSite::Mmio(ipa) => mmio_holder(ipa, platform),
             HoldSite::GpuQueue => Self::Gpu,
             HoldSite::Automation => Self::Automation,
-            HoldSite::Display
-            | HoldSite::AgentService
-            | HoldSite::VarsAutosave => Self::Host,
+            HoldSite::Display | HoldSite::AgentService | HoldSite::VarsAutosave => Self::Host,
         }
     }
 }

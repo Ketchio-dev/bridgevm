@@ -10,6 +10,9 @@ fn a_canceled_exit_stops_the_run_only_for_a_flag_that_names_itself() {
     ] {
         let [watchdog, diagnostic, term] = flags.map(AtomicBool::new);
         let diagnostic = Arc::new(diagnostic);
-        assert_eq!(cancel_stop_reason(&watchdog, Some(&diagnostic), &term), reason);
+        assert_eq!(
+            cancel_stop_reason(&watchdog, Some(&diagnostic), &term),
+            reason
+        );
     }
 }

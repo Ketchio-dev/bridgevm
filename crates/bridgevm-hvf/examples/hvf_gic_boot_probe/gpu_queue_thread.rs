@@ -46,8 +46,8 @@ use bridgevm_hvf::msix::MsixMessage;
 use bridgevm_hvf::virtio_gpu::{GpuCopy, VirtioGpuQueueWake};
 
 use crate::{
-    hv_vcpus_exit, lock_platform, raise_vcpu_qos, send_msix, HoldSite, HvReturn,
-    HvVcpuT, MappedRam, VirtPlatform,
+    hv_vcpus_exit, lock_platform, raise_vcpu_qos, send_msix, HoldSite, HvReturn, HvVcpuT,
+    MappedRam, VirtPlatform,
 };
 
 /// The platform and GIC side of a pass, injectable for tests.
@@ -97,8 +97,7 @@ impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
         if !self.needs_scanout {
             return None;
         }
-        lock_platform(&self.platform, HoldSite::GpuQueue)
-            .service_virtio_gpu_queue_scanout()
+        lock_platform(&self.platform, HoldSite::GpuQueue).service_virtio_gpu_queue_scanout()
     }
 
     fn send(&mut self, message: MsixMessage) -> HvReturn {

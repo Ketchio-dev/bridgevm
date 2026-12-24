@@ -124,7 +124,12 @@ impl Producer<'_> {
         true
     }
 
-    pub(super) fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], source: usize, capacity: usize) -> bool {
+    pub(super) fn publish_tail(
+        &mut self,
+        padded: &[u8; FRAME_BYTES],
+        source: usize,
+        capacity: usize,
+    ) -> bool {
         let Some(publication) = self.prepare_parts(padded, &[], capacity) else {
             return false;
         };
