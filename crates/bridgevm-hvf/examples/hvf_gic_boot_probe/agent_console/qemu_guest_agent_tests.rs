@@ -101,6 +101,24 @@ fn a_lost_reply_never_runs_a_script_twice() {
     assert_eq!(rig.count("guest-exec"), 1);
 }
 
+/// qemu-ga answers the 0xff before a sync with an error of its own. After it
+/// restarted under a script, that error is not the script's: it may have run.
+#[test]
+fn the_error_for_the_sync_byte_does_not_answer_a_lost_script() {
+    let mut rig = Rig::new("stray", false);
+    rig.connect();
+    rig.exec("a", "touch /x");
+    assert_eq!(rig.step(TICK, b"").unwrap()["execute"], "guest-exec");
+    let sync = rig.step(TICK, &[AGENT_PORT_CLOSED]).unwrap();
+    assert_eq!(sync["execute"], "guest-sync-delimited");
+    let error = b"{\"error\": {\"class\": \"GenericError\", \"desc\": \"JSON parse error, stray '\xc3\xbf'\"}}\n";
+    assert_eq!(rig.step(TICK, error), None);
+    assert!(rig.agent.in_flight.is_some(), "only the sync's answer says that the reply is lost");
+    let reply = rig.sync_reply();
+    rig.step(TICK, &reply);
+    assert!(rig.agent.job.is_none());
+}
+
 #[test]
 fn a_closed_port_drops_half_a_reply_and_a_stale_sync_is_not_an_answer() {
     let mut rig = Rig::new("closed", false);

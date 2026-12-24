@@ -172,6 +172,10 @@ impl QemuGuestAgent {
             }
             return;
         }
+        // The agent's answer to the 0xff before a sync, not to a request.
+        if reply["error"]["desc"].as_str().is_some_and(|desc| desc.starts_with("JSON parse error")) {
+            return;
+        }
         let Some((call, _)) = self.in_flight.take() else {
             return;
         };
