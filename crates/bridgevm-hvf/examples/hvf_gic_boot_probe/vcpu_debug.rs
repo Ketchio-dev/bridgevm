@@ -68,7 +68,9 @@ pub(crate) fn print_vcpu_registers(index: u64, vcpu: HvVcpuT, exits: u64) {
     );
 }
 
-pub(crate) fn reset_vcpu_for_boot(vcpu: HvVcpuT) {
+/// The state a CPU starts in, at its reset or CPU_ON: at `entry` with `x0`.
+/// Call on the vCPU's own thread, outside `hv_vcpu_run`.
+pub(crate) fn reset_vcpu(vcpu: HvVcpuT, mpidr: u64, entry: u64, x0: u64) {
     // SAFETY: Category 8 - FFI boundary. `vcpu` is the live HVF vCPU handle
     // reset on the run-loop thread while it is not inside `hv_vcpu_run`; all
     // register identifiers are HVF constants, and every output pointer below
@@ -97,21 +99,13 @@ pub(crate) fn reset_vcpu_for_boot(vcpu: HvVcpuT) {
         ] {
             hv_vcpu_set_sys_reg(vcpu, reg, 0);
         }
-        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MPIDR_EL1, 0x8000_0000);
-        let mut dfr0_before = 0u64;
-        let dfr0_read_status =
-            hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, &mut dfr0_before);
-        let dfr0_after = (dfr0_before & !(0xf << 8)) | (0x1 << 8);
-        let dfr0_set_status = hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, dfr0_after);
-        println!(
-            "ID_AA64DFR0_EL1 PMUVer: before={dfr0_before:#x} read={dfr0_read_status:#x} after={dfr0_after:#x} set={dfr0_set_status:#x}"
-        );
-        let mut rdbase = 0u64;
-        let rdr = hv_gic_get_redistributor_base(vcpu, &mut rdbase);
-        println!("hv_gic_get_redistributor_base(vcpu0) = {rdr:#x} -> {rdbase:#x}");
-        hv_vcpu_set_reg(vcpu, HV_REG_PC, 0x0);
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MPIDR_EL1, mpidr);
+        // PMUVer 1: a PMUv3, whose registers exception_trace.rs answers.
+        let dfr0 = read_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1) & !(0xf << 8) | (0x1 << 8);
+        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_ID_AA64DFR0_EL1, dfr0);
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, entry);
         hv_vcpu_set_reg(vcpu, HV_REG_CPSR, boot_cpsr());
-        hv_vcpu_set_reg(vcpu, HV_REG_X0, machine::RAM_BASE);
+        hv_vcpu_set_reg(vcpu, HV_REG_X0, x0);
         hv_vcpu_set_vtimer_mask(vcpu, false);
     }
 }

@@ -70,7 +70,7 @@ final class ControlAppPower: ObservableObject {
         return "Your running VMs use \((totalMiB + 512) / 1024) GB of memory together, more than this Mac can spare, "
             + "so the VMs and your Mac may slow down. Shut one down, or give the VMs less memory in Settings."
     }
-    /// Each running VM and Windows install shows it (HvfKeepAwakeNoticeView) while the Mac can't be
+    /// Each running VM and Windows install shows it (HvfKeepAwakeNotice) while the Mac can't be
     /// kept awake; it goes away once it can, the setting is off or that task ends.
     func keepAwakeNotice(for runtime: UUID) -> String? {
         guard keepAwakeFailed.contains(runtime) else { return nil }

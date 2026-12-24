@@ -60,8 +60,8 @@ fn tpm_reset_failure_stops_the_run_without_panicking_or_poisoning_the_platform()
         format!("TPM backend reset failed during PSCI SYSTEM_RESET: {CMD_INIT_REJECTED}")
     );
     assert_eq!(resets.load(Ordering::SeqCst), 1);
-    // The reboot arm turns the reason into fatal_reset_error.
-    assert_eq!(probe_exit_code(false, true, false), ExitCode::FAILURE);
+    // The reboot arm marks the run failed.
+    assert_eq!(probe_exit_code(true, false), ExitCode::FAILURE);
 }
 
 #[test]

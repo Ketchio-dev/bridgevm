@@ -1,5 +1,6 @@
 use super::super::*;
 use super::helpers::*;
+use crate::fwcfg::GuestMemoryMut;
 
 #[test]
 fn scattered_transfers_are_byte_identical_direct_and_buffered() {
@@ -30,12 +31,13 @@ fn a_transfer_past_the_end_and_an_unknown_command_fail() {
     let status = completion_status(&read_completion(&mem, ACQ_BASE, 0));
     assert_eq!(status, SC_INVALID_OPCODE);
     create_io_queue_pair(&mut ctrl, &mut mem, 1, CREATE_IO_CQ_PC_BIT);
+    let past_end = SC_LBA_OUT_OF_RANGE | SC_DNR;
     for (slot, (opcode, lba, last, status)) in [
         (NVM_OP_READ, 7, 0, SC_SUCCESS),
-        (NVM_OP_READ, 7, 1, SC_INVALID_FIELD),
-        (NVM_OP_WRITE, 7, 1, SC_INVALID_FIELD),
-        (NVM_OP_READ, 1 << 40, 0, SC_INVALID_FIELD),
-        (NVM_OP_READ, u64::MAX, 0, SC_INVALID_FIELD),
+        (NVM_OP_READ, 7, 1, past_end),
+        (NVM_OP_WRITE, 7, 1, past_end),
+        (NVM_OP_READ, 1 << 40, 0, past_end),
+        (NVM_OP_READ, u64::MAX, 0, past_end),
     ]
     .into_iter()
     .enumerate()
@@ -62,4 +64,36 @@ fn a_read_merges_the_overlay_wherever_its_chunks_start() {
         assert_eq!(read, expected[range]);
     }
     std::fs::remove_file(source).ok();
+}
+
+/// The Mac cannot read the image there (here: the file got shorter): the guest
+/// sees a failed medium, not a malformed command, on both data paths.
+#[test]
+fn a_host_read_error_reaches_the_guest_as_an_unrecovered_read() {
+    for unlocked in [false, true] {
+        let (mut ctrl, mut mem, path) =
+            super::unlocked_io::unlocked_controller(&format!("read-error-{unlocked}"));
+        ctrl.set_unlocked_io(unlocked);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(LBA_SIZE as u64)
+            .unwrap();
+        let sqe = encode_sqe(NVM_OP_READ, 0x44, NSID, DATA_BASE, 8, 0, 0);
+        assert!(mem.write_bytes(IO_SQ_BASE, &sqe));
+        ctrl.mmio_write(REG_DOORBELL_BASE + 8, 4, 1);
+        ctrl.process(&mut mem);
+        // SAFETY: run here, in this FakeMem, while it lives.
+        if let Some(io) = unsafe { ctrl.take_io() } {
+            io.run(&mem);
+        }
+        ctrl.process(&mut mem);
+        assert_eq!(
+            completion_status(&read_completion(&mem, IO_CQ_BASE, 0)),
+            SC_UNRECOVERED_READ,
+            "unlocked={unlocked}"
+        );
+        std::fs::remove_file(path).ok();
+    }
 }

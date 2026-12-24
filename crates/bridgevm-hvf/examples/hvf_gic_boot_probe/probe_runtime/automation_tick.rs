@@ -3,20 +3,17 @@
 //! (agent_console/service_thread.rs).
 
 use super::{BootGeneration, Probe};
-use crate::agent_console::ServiceThread;
 use crate::*;
 
 impl BootGeneration {
     /// One automation pass on vCPU0: host input and the agent console's
-    /// bytes under one hold; then BOOT_TIMER, a requested checkpoint,
-    /// scripted input, framebuffer checkpoints and the display export under
+    /// bytes under one hold; then scripted input, framebuffer checkpoints and the display export under
     /// another. Returns the stop the pass decided, if any.
     pub(super) unsafe fn automation_tick(
         &mut self,
         probe: &mut Probe<'_>,
         input_wake: bool,
     ) -> Option<String> {
-        let (exits, last_pc) = (self.exits, self.last_pc);
         let automation = &mut self.automation;
         let live_input = &mut probe.services.live_input;
         automation.gate.note_checked();
@@ -54,17 +51,8 @@ impl BootGeneration {
         if panicked {
             return Some("serial reached Linux kernel panic".into());
         }
-        // Boot telemetry on host time (boot_clocks).
-        let times = crate::boot_clocks::tick_times(&crate::boot_clocks::Live);
         let mut platform_guard = lock_platform(probe.platform, HoldSite::Automation);
         let locked_platform = &mut *platform_guard;
-        if automation
-            .agent_console
-            .as_ref()
-            .is_some_and(ServiceThread::desktop_ready)
-        {
-            automation.boot_timer.observe_agent_ready(times.telemetry, exits);
-        }
         let mut captures = Vec::new();
         for script in &mut automation.scripted_input {
             let now = std::time::Instant::now();
@@ -84,9 +72,6 @@ impl BootGeneration {
             captures,
             locked_platform,
             &mut automation.ramfb_sample_loop,
-            &mut automation.boot_timer,
-            exits,
-            last_pc,
         );
         automation
             .live_display_exporter
@@ -103,7 +88,6 @@ impl BootGeneration {
         };
         checkpoints.emit_after(
             platform_guard,
-            &mut automation.boot_timer,
             &*probe.guest_ram,
             ramfb_dump::print_checkpoint,
         );

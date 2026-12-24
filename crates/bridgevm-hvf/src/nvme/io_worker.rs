@@ -1,4 +1,4 @@
-//! One vCPU's NVMe transfer thread. Under host disk load a raw-file `pread`
+//! One vCPU's NVMe transfer threads. Under host disk load a raw-file `pread`
 //! or `pwrite` takes up to about 1 s, and while the doorbell vCPU ran it
 //! itself (unlocked_io.rs) that vCPU would be out of the guest, so an interrupt
 //! routed to it (such as the HDA MSI) would wait for the transfer and the
@@ -11,13 +11,21 @@
 //! results to the flush worker's `finished` list and calls `FLUSH_DONE_HOOK`,
 //! whose vCPU drain posts them under the lock, as for an async FLUSH. Either
 //! way they stay counted in flight, with their CQ slots held, until a drain
-//! takes them, so every reset, shutdown and admin-command wait covers them.
+//! takes them, so every reset, shutdown and queue-deletion wait covers them.
 //!
-//! The thread owns a view of guest RAM. The VMM declares each worker after
-//! the RAM backing, so dropping it, which joins the thread once it has run the
-//! batches it was given, comes before the RAM is unmapped.
+//! One thread runs them all while each is done before the next comes. When a
+//! slow one still runs, the next goes to another thread, up to [`THREADS`]: a
+//! stalled write or a long TRIM does not hold back the reads after it. NVMe
+//! orders no commands in flight together; the one order needed here, a WRITE
+//! after an earlier punch under it, the WRITE waits for itself
+//! (punch_order.rs). It waits only for commands fetched before it, and so do
+//! the batches queued behind it, so the threads never wait in a circle.
+//!
+//! Each thread owns a view of guest RAM. The VMM declares each worker after
+//! the RAM backing, so dropping it, which joins the threads once they have run
+//! the batches they were given, comes before the RAM is unmapped.
 
-use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, SendError, Sender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -35,6 +43,9 @@ pub const NVME_IO_WAIT: Duration = Duration::from_millis(1);
 /// for its next batch: a 4 KiB transfer from the host page cache plus a thread
 /// wakeup, so a quick transfer pays no wakeup on either side.
 const SPIN: Duration = Duration::from_micros(100);
+
+/// The most transfer threads one vCPU starts.
+const THREADS: usize = 4;
 
 const PENDING: u8 = 0;
 const DONE: u8 = 1;
@@ -98,84 +109,104 @@ struct Batch {
     handoff: Arc<Handoff>,
 }
 
-type Memory = Box<dyn FnOnce() -> Box<dyn GuestMemoryMut> + Send>;
+type Memory = Arc<dyn Fn() -> Box<dyn GuestMemoryMut> + Send + Sync>;
 
-/// One vCPU's transfer thread, started with its first batch.
+/// One transfer thread and the batches it has not finished.
+struct Lane {
+    inbox: Sender<Batch>,
+    unfinished: Arc<AtomicUsize>,
+    thread: JoinHandle<()>,
+}
+
+/// One vCPU's transfer threads, the first started with its first batch.
 pub struct NvmeIoWorker {
     name: String,
-    memory: Option<Memory>,
-    inbox: Option<Sender<Batch>>,
-    thread: Option<JoinHandle<()>>,
+    memory: Memory,
+    lanes: Vec<Lane>,
+    /// [`THREADS`], or fewer once one could not start.
+    max_lanes: usize,
 }
 
 impl NvmeIoWorker {
-    /// `memory` runs on the worker thread and returns its view of the guest
+    /// `memory` runs on each worker thread and returns its view of the guest
     /// RAM the vCPU sees, which must stay mapped until the worker is dropped.
     pub fn new<M: GuestMemoryMut + 'static>(
         name: impl Into<String>,
-        memory: impl FnOnce() -> M + Send + 'static,
+        memory: impl Fn() -> M + Send + Sync + 'static,
     ) -> Self {
         Self {
             name: name.into(),
-            memory: Some(Box::new(move || Box::new(memory()))),
-            inbox: None,
-            thread: None,
+            memory: Arc::new(move || Box::new(memory())),
+            lanes: Vec::new(),
+            max_lanes: THREADS,
         }
     }
 
     /// Run `io`'s transfers on the worker and wait up to `wait` for them.
     /// True: they finished, and the caller's drain under the lock posts them
     /// now. False: the caller goes back to the guest; the worker publishes
-    /// them later and calls `FLUSH_DONE_HOOK`. Without a worker thread (it
-    /// could not start) they run here, in `mem`.
+    /// them later and calls `FLUSH_DONE_HOOK`. Without a worker thread (none
+    /// could start) they run here, in `mem`.
     pub fn run(&mut self, io: NvmeIo, mem: &dyn GuestMemoryMut, wait: Duration) -> bool {
         let start = Instant::now();
-        if self.inbox.is_none() {
-            self.start();
-        }
         let handoff = Arc::new(Handoff::default());
         let batch = Batch {
             io,
             handoff: Arc::clone(&handoff),
         };
-        let sent = match self.inbox.as_ref() {
-            Some(inbox) => inbox.send(batch),
+        let sent = match self.lane() {
+            Some(lane) => {
+                lane.unfinished.fetch_add(1, SeqCst);
+                lane.inbox.send(batch)
+            }
             None => Err(SendError(batch)),
         };
         if let Err(SendError(batch)) = sent {
-            self.inbox = None;
             batch.io.run(mem);
             return true;
         }
         handoff.wait(start + SPIN.min(wait), start + wait)
     }
 
+    /// The first idle thread, else a new one, else the least loaded.
+    fn lane(&mut self) -> Option<&Lane> {
+        let load = |lane: &Lane| lane.unfinished.load(SeqCst);
+        if self.lanes.len() < self.max_lanes && self.lanes.iter().all(|lane| load(lane) > 0) {
+            self.start();
+        }
+        self.lanes.iter().min_by_key(|lane| load(lane))
+    }
+
     fn start(&mut self) {
-        let Some(memory) = self.memory.take() else {
-            return;
-        };
         let (inbox, batches) = channel();
+        let unfinished = Arc::new(AtomicUsize::new(0));
+        let (memory, left) = (Arc::clone(&self.memory), Arc::clone(&unfinished));
         let spawned = std::thread::Builder::new()
             .name(self.name.clone())
-            .spawn(move || serve(&*memory(), &batches));
+            .spawn(move || serve(&*memory(), &batches, &left));
         match spawned {
-            Ok(thread) => {
-                self.inbox = Some(inbox);
-                self.thread = Some(thread);
-            }
+            Ok(thread) => self.lanes.push(Lane {
+                inbox,
+                unfinished,
+                thread,
+            }),
             Err(error) => {
+                self.max_lanes = self.lanes.len();
                 eprintln!(
-                    "nvme: {} not started, transfers run on the vCPU: {error}",
-                    self.name
+                    "nvme: {} thread {} not started: {error}",
+                    self.name,
+                    self.lanes.len() + 1
                 );
             }
         }
     }
 }
 
-fn serve(mem: &dyn GuestMemoryMut, batches: &Receiver<Batch>) {
+fn serve(mem: &dyn GuestMemoryMut, batches: &Receiver<Batch>, unfinished: &AtomicUsize) {
     while let Some(Batch { io, handoff }) = next(batches) {
         io.run(mem);
+        // Before the vCPU hears of it, so its next batch finds this thread idle.
+        unfinished.fetch_sub(1, SeqCst);
         if handoff.finish() {
             if let Some(hook) = FLUSH_DONE_HOOK.get() {
                 hook();
@@ -199,10 +230,10 @@ fn next(batches: &Receiver<Batch>) -> Option<Batch> {
 }
 
 impl Drop for NvmeIoWorker {
-    /// The thread runs the batches it was given, then ends.
+    /// The threads run the batches they were given, then end.
     fn drop(&mut self) {
-        drop(self.inbox.take());
-        if let Some(thread) = self.thread.take() {
+        for Lane { inbox, thread, .. } in self.lanes.drain(..) {
+            drop(inbox);
             let _ = thread.join();
         }
     }

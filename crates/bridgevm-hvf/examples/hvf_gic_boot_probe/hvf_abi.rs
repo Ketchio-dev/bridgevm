@@ -53,7 +53,6 @@ extern "C" {
     pub(crate) fn hv_vcpu_get_vtimer_offset(vcpu: HvVcpuT, vtimer_offset: *mut u64) -> HvReturn;
     pub(crate) fn hv_vcpu_set_vtimer_offset(vcpu: HvVcpuT, vtimer_offset: u64) -> HvReturn;
     pub(crate) fn hv_vcpu_get_vtimer_mask(vcpu: HvVcpuT, vtimer_is_masked: *mut bool) -> HvReturn;
-    pub(crate) fn hv_gic_get_redistributor_base(vcpu: HvVcpuT, base: *mut u64) -> HvReturn;
     // Apple in-kernel GICv3 (macOS 15+).
     pub(crate) fn hv_gic_config_create() -> HvGicConfig;
     pub(crate) fn hv_gic_config_set_distributor_base(config: HvGicConfig, base: u64) -> HvReturn;

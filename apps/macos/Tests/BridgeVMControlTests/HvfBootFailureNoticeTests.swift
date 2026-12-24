@@ -13,8 +13,7 @@ final class HvfBootFailureNoticeTests: XCTestCase {
             shareGuestDir: nil, virtioNet: false, virtioGpu3d: false, nvmeBufferedIO: false,
             ctlFilePath: "unused/agent.ctl")
         let session = HvfEngineSession(config: engine, repoRoot: root) { _ in false }
-        for event in BvAgentEvent.parse(lines: ["BOOT_TIMER milestone name=windows-boot-manager source=serial",
-                                               "BVBOOT no-bootable-disk loader=other-cpu\r"]) {
+        for event in BvAgentEvent.parse(lines: ["BVBOOT no-bootable-disk loader=other-cpu\r"]) {
             session.append(event)
         }
         XCTAssertEqual(session.bootFailureNotice.text,

@@ -1,7 +1,6 @@
 //! Split-ring descriptors frame logical buffers, not individual request fields.
 
 use super::super::{Descriptor, DESC_F_WRITE};
-use super::VIRTIO_BLK_T_OUT;
 use crate::fwcfg::GuestMemoryMut;
 
 pub(super) struct RequestLayout {
@@ -42,14 +41,6 @@ impl RequestLayout {
             status_addr: status_addr?,
             first_writable,
         })
-    }
-
-    pub(super) fn payload_len(&self, req_type: u32) -> u64 {
-        if req_type == VIRTIO_BLK_T_OUT {
-            self.readable_len.saturating_sub(16)
-        } else {
-            self.data_len
-        }
     }
 
     pub(super) fn header(

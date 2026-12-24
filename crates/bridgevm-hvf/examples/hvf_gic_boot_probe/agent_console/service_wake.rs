@@ -12,7 +12,7 @@ use super::*;
 /// poll a ring a full device stopped taking; the service wakes it for those
 /// (`spawn_service`). Guest replies, its host work and its tick are its own
 /// (service_thread.rs), so it needs no ticker. The
-/// ticker serves BOOT_TIMER, the PPM display export and a KD bridge
+/// ticker serves the PPM display export and a KD bridge
 /// (generation_start.rs). One `fired` flag lets the exit dispatcher tell
 /// all these benign wakes apart from the watchdog's EXIT_CANCELED.
 pub struct ServiceWake {

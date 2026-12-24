@@ -6,31 +6,6 @@
 
 use crate::*;
 
-/// Where a drain ran, for the message of a delivery that failed.
-#[derive(Clone, Copy)]
-pub(crate) struct DrainContext {
-    location: &'static str,
-    exit: u64,
-    pc: u64,
-}
-
-impl DrainContext {
-    pub(crate) const fn pre_run(exit: u64, pc: u64) -> Self {
-        Self {
-            location: "pre-run",
-            exit,
-            pc,
-        }
-    }
-    pub(crate) const fn data_abort(exit: u64, pc: u64) -> Self {
-        Self {
-            location: "data-abort",
-            exit,
-            pc,
-        }
-    }
-}
-
 /// The GIC refused an interrupt: the stop reason.
 pub(crate) type DeliveryError = String;
 
@@ -47,16 +22,14 @@ impl InterruptDrain {
         &mut self,
         platform: &mut VirtPlatform,
         mem: &mut dyn GuestMemoryMut,
-        context: DrainContext,
     ) -> Result<(), DeliveryError> {
-        self.prepare_after_mmio(platform, mem, context, MmioPostDrain::NONE)
+        self.prepare_after_mmio(platform, mem, MmioPostDrain::NONE)
     }
 
     pub(crate) fn prepare_after_mmio(
         &mut self,
         platform: &mut VirtPlatform,
         mem: &mut dyn GuestMemoryMut,
-        context: DrainContext,
         post_drain: MmioPostDrain,
     ) -> Result<(), DeliveryError> {
         // The platform holds no clock of its own; HID report pacing needs one.
@@ -72,15 +45,15 @@ impl InterruptDrain {
         platform.poll_hda(mem);
         self.spi.clear();
         platform.drain_pending_spi_levels_into(&mut self.spi);
-        deliver_spis(&self.spi, context, set_spi)?;
+        deliver_spis(&self.spi, set_spi)?;
         debug_assert!(self.msix.is_empty());
         platform.drain_pending_msix_into(&mut self.msix);
         Ok(())
     }
 
     /// Without the platform lock: send the MSI-X `prepare` took.
-    pub(crate) fn finish(&mut self, context: DrainContext) -> Result<(), DeliveryError> {
-        let sent = deliver_msix(&self.msix, context, send_msix);
+    pub(crate) fn finish(&mut self) -> Result<(), DeliveryError> {
+        let sent = deliver_msix(&self.msix, send_msix);
         self.msix.clear();
         sent
     }
@@ -88,15 +61,13 @@ impl InterruptDrain {
 
 fn deliver_spis(
     levels: &[(u32, bool)],
-    context: DrainContext,
     mut set: impl FnMut(u32, bool) -> HvReturn,
 ) -> Result<(), DeliveryError> {
     for &(intid, level) in levels {
         let status = set(intid, level);
         if status != 0 {
-            let DrainContext { location, exit, pc } = context;
             return Err(format!(
-                "SPI delivery failed: intid={intid} level={level} status={status:#x} location={location} exit={exit} pc={pc:#x}"
+                "SPI delivery failed: intid={intid} level={level} status={status:#x}"
             ));
         }
     }
@@ -105,15 +76,13 @@ fn deliver_spis(
 
 fn deliver_msix(
     messages: &[MsixMessage],
-    context: DrainContext,
     mut send: impl FnMut(MsixMessage) -> HvReturn,
 ) -> Result<(), DeliveryError> {
     for &message in messages {
         let status = send(message);
         if status != 0 {
-            let DrainContext { location, exit, pc } = context;
             return Err(format!(
-                "MSI-X delivery failed: vector={} address={:#x} data={:#x} status={status:#x} location={location} exit={exit} pc={pc:#x}",
+                "MSI-X delivery failed: vector={} address={:#x} data={:#x} status={status:#x}",
                 message.vector, message.address, message.data
             ));
         }
@@ -161,7 +130,7 @@ mod tests {
     fn a_refused_spi_stops_the_batch_and_names_itself() {
         let levels = [(43, true), (44, true), (43, false)];
         let mut calls = Vec::new();
-        let error = deliver_spis(&levels, DrainContext::pre_run(7, 0x1234), |intid, level| {
+        let error = deliver_spis(&levels, |intid, level| {
             calls.push((intid, level));
             if intid == 44 { FAILED } else { 0 }
         })
@@ -169,7 +138,7 @@ mod tests {
         assert_eq!(calls, levels[..2]);
         assert_eq!(
             error,
-            "SPI delivery failed: intid=44 level=true status=0xfae94001 location=pre-run exit=7 pc=0x1234"
+            "SPI delivery failed: intid=44 level=true status=0xfae94001"
         );
     }
 
@@ -182,7 +151,7 @@ mod tests {
         };
         let messages = [message(0), message(1), message(2)];
         let mut calls = Vec::new();
-        let error = deliver_msix(&messages, DrainContext::data_abort(7, 0x1234), |message| {
+        let error = deliver_msix(&messages, |message| {
             calls.push(message);
             if message.vector == 1 { FAILED } else { 0 }
         })
@@ -190,7 +159,7 @@ mod tests {
         assert_eq!(calls, messages[..2]);
         assert_eq!(
             error,
-            "MSI-X delivery failed: vector=1 address=0x8080040 data=0x81 status=0xfae94001 location=data-abort exit=7 pc=0x1234"
+            "MSI-X delivery failed: vector=1 address=0x8080040 data=0x81 status=0xfae94001"
         );
     }
 }

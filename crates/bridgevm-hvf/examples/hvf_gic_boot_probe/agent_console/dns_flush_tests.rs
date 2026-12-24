@@ -15,7 +15,7 @@ fn flushes(h: &AgentConsoleHarness) -> usize {
     h.queue
         .iter()
         .chain(in_flight)
-        .filter(|req| is_dns_flush(req))
+        .filter(|req| matches!(req, ServiceReq::Ctl(c) if c == DNS_FLUSH_COMMAND))
         .count()
 }
 

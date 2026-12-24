@@ -228,8 +228,6 @@ jobs:
         run: bash scripts/run-app-tests.sh --scratch-path apps/macos/.build/tsan --sanitize=thread
       - name: Native-to-Swift input receipt contract (no live VM)
         run: bash scripts/check-input-receipt-transcript.sh
-      - run: swift build --package-path apps/macos -c release
-      - run: bash scripts/check-release-overrides.sh
 
   swift-optimized:
     # The app's XCTests built optimized, as the release app is. v0.1.1 shipped
@@ -308,6 +306,22 @@ jobs:
       - name: Window inventory restart ordering
         if: ${{ !cancelled() }}
         run: bash scripts/check-window-inventory-restart.sh
+
+  swift-release:
+    # Apart from the suites, which are the longest job; last, so it takes the runner the shorter ones free.
+    name: macOS app release build (${{ matrix.os }})
+    needs: [changes, test]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-15"]' || '["macos-15", "macos-26"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: swift build --package-path apps/macos -c release
+      - run: bash scripts/check-release-overrides.sh
 
   windows-contracts:
     # The guest runs Windows PowerShell 5.1, so these do too.

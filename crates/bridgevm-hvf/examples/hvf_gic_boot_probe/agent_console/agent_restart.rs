@@ -2,10 +2,10 @@
 
 use super::*;
 
-fn reapplied_after_restart(req: &ServiceReq) -> bool {
-    super::dns_flush::is_dns_flush(req)
-        || matches!(req, ServiceReq::Ctl(c) if super::desktop_switch::is_desktop_switch_command(c)
-            || super::desktop_scale::is_desktop_scale_command(c))
+fn reapplied_after_restart(command: &str) -> bool {
+    command == super::dns_flush::DNS_FLUSH_COMMAND
+        || super::desktop_switch::is_desktop_switch_command(command)
+        || super::desktop_scale::is_desktop_scale_command(command)
 }
 
 impl AgentConsoleHarness {
@@ -43,12 +43,9 @@ impl AgentConsoleHarness {
             Some((ServiceReq::TimeSync, _)) => self.requeue_time_resync(),
             // A desktop mode, a scale or a DNS flush is safe to apply twice,
             // and a lost one leaves the guest wrong until the next change.
-            Some((req @ ServiceReq::Ctl(_), _)) if reapplied_after_restart(&req) => {
-                let same = |queued: &ServiceReq| {
-                    matches!((queued, &req), (ServiceReq::Ctl(a), ServiceReq::Ctl(b)) if a == b)
-                };
-                if !self.queue.iter().any(same) {
-                    self.queue.push_front(req);
+            Some((ServiceReq::Ctl(command), _)) if reapplied_after_restart(&command) => {
+                if !self.ctl_queued(&command) {
+                    self.queue.push_front(ServiceReq::Ctl(command));
                 }
             }
             Some((ServiceReq::AgentUpdate(step), _)) => self.agent_update_interrupted(step, now),

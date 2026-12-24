@@ -1,7 +1,6 @@
 //! Checkpoint save and restore for the MMIO core and the PCI wrapper.
 
 use super::*;
-use trace::RecentVirtioBlockRequests;
 
 impl VirtioPciBlock {
     pub fn snapshot_state(&self) -> Vec<u8> {
@@ -49,7 +48,7 @@ impl VirtioMmioBlock {
         out.write_u32(self.interrupt_status);
         out.write_u16(self.last_avail_idx);
         out.write_u16(0);
-        out.write_u64(self.request_sequence);
+        out.write_u64(0); // once a request count; saved VMs have the field
         out.into_inner()
     }
 
@@ -84,9 +83,8 @@ impl VirtioMmioBlock {
         self.interrupt_status = input.read_u32();
         self.last_avail_idx = input.read_u16();
         assert_eq!(input.read_u16(), 0, "invalid virtio-block snapshot");
-        self.request_sequence = input.read_u64();
+        input.read_u64();
 
-        self.request_trace = RecentVirtioBlockRequests::default();
         self.descriptor_scratch.clear();
         self.read_scratch.clear();
         input.finish();

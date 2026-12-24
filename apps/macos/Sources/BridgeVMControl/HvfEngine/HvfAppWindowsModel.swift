@@ -20,6 +20,11 @@ enum HvfAppWindows {
     static let emptyPausedNotice = "Windows is paused, and no Windows app is open. Resume it, or press "
         + "Control-Command-C to show the Windows desktop."
 
+    /// A window taken to another Mac display comes back: the Windows desktop is as large as one display.
+    static let oneDisplayNotice = "\(displayName) shows Windows on one Mac display at a time, so this window can’t move "
+        + "to the other display alone."
+    static let moveAllTitle = "Move All Windows There"
+
     /// The guest verb for what the user did to a Mac window. A miniaturize or restore the Mac window made to follow
     /// the guest (its last listed state already says so) sends nothing.
     static func verb(for action: HvfAppWindowAction, on window: HvfAppWindow) -> String? {
@@ -29,7 +34,7 @@ enum HvfAppWindows {
         case .close: return "WINCLOSE \(window.id)"
         case .miniaturize: return window.minimized ? nil : "WINMIN \(window.id)"
         case .deminiaturize: return window.minimized ? "WINRESTORE \(window.id)" : nil
-        case .moved: return nil // HvfAppWindowsController.act: it takes the desktop
+        case .moved, .dragged: return nil // HvfAppWindowsController.act: it takes the desktop
         }
     }
 
@@ -79,6 +84,8 @@ enum HvfAppWindowAction: Equatable {
     /// The Mac moved or resized the window (Window › Center, a window manager) and the move settled: its frame, in
     /// screen points.
     case moved(CGRect)
+    /// A drag moved the window in Windows and ended here, in screen points: maybe on another Mac display.
+    case dragged(CGPoint)
 }
 
 /// One guest app window as App Windows shows it.

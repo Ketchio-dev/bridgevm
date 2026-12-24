@@ -361,7 +361,7 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 `key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
 `shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
 `keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
-(back and forward), `doubleClick`, `caret`, `queuedTextDispatch` and `drag`. False
+(back and forward), `doubleClick`, `relativePointer`, `caret`, `queuedTextDispatch` and `drag`. False
 means not reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
 
@@ -395,6 +395,12 @@ python3 scripts/vmctl.py resume MY_VM
 python3 scripts/vmctl.py status MY_VM
 python3 scripts/vmctl.py stop MY_VM --json
 ```
+
+For a game that reads mouse movement, `pointer MY_VM moveby:40,-10` moves by mouse
+counts, right and down positive, up to 32767 each. Use `here` in place of the
+position to click or scroll without moving: `press:here`, `release:here`,
+`scrollunits:120,0@here`. Both need the `relativePointer` flag. Some games
+ignore injected input.
 
 By default, pointer coordinates span the Windows primary display from 0 to
 32767 on each axis. With a single primary display, use `--pixels WIDTHxHEIGHT`
