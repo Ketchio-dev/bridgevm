@@ -204,15 +204,14 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
                 write.assert_called_once_with(console.control.fileno(), b"KEY enter\n")
             self.assertTrue(console.reply(child, b'{"command":"status"}')["running"])
 
-    def test_stdio_tap_limit_does_not_consume_the_power_button(self):
+    def test_stdio_taps_survive_a_full_queue_worth_of_prior_inputs(self):
         child = self.with_frame(args=("--allow-input",))
         tap = b'{"command":"key","key":"left"}'
-        for _ in range(64):
+        for _ in range(65):
             self.assertTrue(self.reply(child, tap)["queued"])
-        self.assertEqual(self.reply(child, tap)["error"], "input-limit")
         self.assertTrue(self.reply(child, b'{"command":"request-power-button"}')["requested"])
         run, = self.root.glob("linux.*")
-        self.assertEqual((run / "input.ctl").read_bytes(), b"KEY left\n" * 64 + b"POWERBUTTON\n")
+        self.assertEqual((run / "input.ctl").read_bytes(), b"KEY left\n" * 65 + b"POWERBUTTON\n")
         (self.root / "done").touch()
         self.assertEqual(child.wait(timeout=5), 0)
 

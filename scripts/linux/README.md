@@ -89,8 +89,9 @@ PIDs, shell commands or extra fields:
 **Optional keyboard taps:** Start with `--stdio --allow-input` to accept one
 additional request form, for example `{"command":"key","key":"enter"}`.
 Use exactly one of `enter`, `esc`, `space`, `tab`, `left`, `right`, `up`, `down`.
-Each request queues one tap, not a hold, repeat, chord or text string. The
-limit is 64 taps per launch (`input-limit`); the power button is separate.
+Each request queues one tap, not a hold, repeat, chord or text string.
+A queued key may arrive much later if Linux isn't reading input yet.
+Don't send a sequence of presses without checking the result of each one.
 
 `{"ok":true,"queued":true}` means only that the launcher appended the tap
 to the probe's control file. It does not confirm guest delivery, focus or an

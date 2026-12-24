@@ -18,7 +18,6 @@ MAX_PNG = 8 * 1024 * 1024
 # Prebuild only named taps. Never format a control line from request data.
 KEY_TAPS = {name: f"KEY {name}\n".encode("ascii")
             for name in ("enter", "esc", "space", "tab", "left", "right", "up", "down")}
-MAX_TAPS = 64  # At most one probe pending queue per session, even if the guest isn't reading.
 POWER_BUTTON = b"POWERBUTTON\n"
 
 
@@ -79,7 +78,7 @@ class Console:
 
         self.display = files.enter_context(open(display, "rb", buffering=0, opener=create))
         self.control = files.enter_context(open(control, "ab", buffering=0, opener=create))
-        self.taps_left = MAX_TAPS if allow_input else None
+        self.allow_input = allow_input
         self.write_uncertain = False
         self.power_attempted = False
         self.connected = True
@@ -128,8 +127,6 @@ class Console:
                 self.write_uncertain = True
                 if press == POWER_BUTTON:
                     self.power_attempted = True
-                else:
-                    self.taps_left -= 1
                 if os.write(fd, press) != len(press):
                     return {"ok": False, "error": "unconfirmed"}
             finally:
@@ -150,10 +147,8 @@ class Console:
             if self.power_attempted:
                 return {"ok": False, "error": "already-requested"}
             return self._queue(child, POWER_BUTTON)
-        if (self.taps_left is not None and isinstance(request, dict) and request.keys() == {"command", "key"}
+        if (self.allow_input and isinstance(request, dict) and request.keys() == {"command", "key"}
                 and request["command"] == "key" and isinstance(request["key"], str) and request["key"] in KEY_TAPS):
-            if not self.taps_left:
-                return {"ok": False, "error": "input-limit"}
             return self._queue(child, KEY_TAPS[request["key"]])
         if (isinstance(request, dict) and request.get("command") == "screenshot"
                 and request.keys() <= {"command", "crop"}):
