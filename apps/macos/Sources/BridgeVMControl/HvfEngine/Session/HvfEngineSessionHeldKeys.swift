@@ -61,7 +61,7 @@ extension HvfEngineSession {
     }
 
     /// A target change (Pause, Stop, the display going away): the keys input.ctl holds go up there now; those the
-    /// ordered route pressed go up through the cleanup that cancelling its target starts (HvfPointerCleanup).
+    /// ordered route pressed go up through the cleanup that cancelling its target starts (HvfNegotiatedInputStream).
     func releaseHeldKeysForTargetChange() {
         heldKeys = HvfHeldKeys()
         for action in inputDriver.router.legacyHeldKeys { appendLiveInput("KEY " + HvfModifierChord.up + action) }

@@ -3,7 +3,7 @@ use crate::fwcfg::GuestMemoryMut;
 use super::{
     trace::xhci_trace,
     trb::{COMPLETION_CODE_SUCCESS, TRB_CYCLE, TRB_SIZE},
-    XhciController, USB_CMD_RS, USB_STS_HCH,
+    XhciController, USB_CMD_CRS, USB_CMD_RS, USB_STS_HCH, USB_STS_SRE,
 };
 
 pub(super) const USB_STS_EINT: u32 = 1 << 3;
@@ -79,11 +79,20 @@ impl XhciController {
         } else {
             0
         };
-        if self.usb_command & USB_CMD_RS == 0 {
-            USB_STS_HCH | event_interrupt
+        let halted = if self.usb_command & USB_CMD_RS == 0 {
+            USB_STS_HCH
         } else {
-            event_interrupt
-        }
+            0
+        };
+        // The event ring position is not saved for a guest that sleeps, so its
+        // restore reports an error, as QEMU's does: the driver then resets the
+        // controller instead of waiting for events that land elsewhere.
+        let restore_error = if self.usb_command & USB_CMD_CRS != 0 {
+            USB_STS_SRE
+        } else {
+            0
+        };
+        halted | restore_error | event_interrupt
     }
 
     pub(super) fn set_interrupter_pending(&mut self, index: usize) {

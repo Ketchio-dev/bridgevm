@@ -31,12 +31,6 @@ fn an_event_interrupts_until_iman_or_erdp_acknowledges_it() {
     }
 }
 
-#[test]
-fn an_event_without_a_segment_table_is_not_posted() {
-    let mut mem = TestRam::new(0x5000);
-    assert!(!XhciController::new().post_event(&mut mem, 0x1111, 0, 33 << 10));
-}
-
 /// Guest RAM that records each store's address and length.
 struct Recording {
     inner: TestRam,

@@ -49,7 +49,7 @@ final class HvfHardwareCursorSettingTests: XCTestCase {
         let (library, _, session) = try session(fixture, probe)  // the library saves and rebinds
         XCTAssertTrue(session.config.virtioGpu2d)
         let control = URL(fileURLWithPath: session.config.ctlFilePath)
-        let cursor = URL(fileURLWithPath: HvfGuestCursorFile.path(evidenceDir: session.config.evidenceDir))
+        let cursor = URL(fileURLWithPath: session.config.evidenceDir + "/" + HvfGuestCursorFile.name)
         for directory in [control, cursor] {
             try FileManager.default.createDirectory(at: directory.deletingLastPathComponent(), withIntermediateDirectories: true)
         }

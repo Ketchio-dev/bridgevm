@@ -222,6 +222,9 @@ pub struct LiveInputController {
     order: report_order::ReportOrder,
     /// A SUSPEND was read; whether the input before it is done with.
     suspend: Option<bool>,
+    /// A press waiting for `power_button_from`, and whether it is for a restart.
+    power_button: Option<bool>,
+    power_button_from: Option<Instant>,
     /// When the last power button press asked for a restart.
     restart_pressed: Option<Instant>,
 }
@@ -240,6 +243,8 @@ impl LiveInputController {
             host_scanned_to: 0,
             order: Default::default(),
             suspend: None,
+            power_button: None,
+            power_button_from: None,
             restart_pressed: None,
             pending: VecDeque::new(),
             accepted_pointer_moves: 0,
@@ -492,6 +497,30 @@ mod tests {
         press("POWERBUTTON restart");
         assert!(input.restarts(now + std::time::Duration::from_secs(100)));
         assert!(!input.restarts(now + std::time::Duration::from_secs(200)), "the user kept Linux running");
+    }
+
+    #[test]
+    fn a_press_during_linuxs_start_arrives_once_when_linux_listens() {
+        let mut platform = bridgevm_hvf::platform_virt::VirtPlatform::new(Default::default());
+        let mut mem = bridgevm_hvf::platform_virt::FlatGuestRam::new(0x4000_0000, 0);
+        let boot = Instant::now();
+        let mut input = controller();
+        input.linux_starts(boot);
+        let mut at = |input: &mut LiveInputController, seconds| {
+            let now = boot + std::time::Duration::from_secs(seconds);
+            input.apply_pending(&mut platform, &mut mem, now);
+            platform.take_pending_spi_levels()
+        };
+        input.push_line("POWERBUTTON restart");
+        assert_eq!(at(&mut input, 5), []);
+        input.push_line("POWERBUTTON");
+        assert_eq!(at(&mut input, 6), []);
+        let due = input.power_button_due().unwrap();
+        assert_eq!(at(&mut input, (due - boot).as_secs()), [(41, true)]);
+        assert!(input.restart_pressed.is_none(), "Shut Down came last");
+        assert_eq!((at(&mut input, 60), input.power_button_due()), (vec![], None));
+        input.push_line("POWERBUTTON");
+        assert!(!at(&mut input, 61).is_empty(), "at once from then on");
     }
 
     /// PAUSE and RESUME are exact lines; the last one read wins, and queued

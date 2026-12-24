@@ -33,10 +33,6 @@ impl XhciController {
             hid_endpoints: Default::default(),
             slot1_ep0_dequeue: 0,
             slot1_ep0_dcs: false,
-            slot1_dci3_dequeue: 0,
-            slot1_dci3_dcs: false,
-            slot1_dci5_dequeue: 0,
-            slot1_dci5_dcs: false,
             boot_keyboard_report_queue: setup_input_report::BootKeyboardReportQueue::default(),
             hold_keyboard_reports: false,
             setup_input_report_stats: XhciSetupInputReportStats::default(),
@@ -57,8 +53,7 @@ impl XhciController {
         self.port_status_change_pending = false;
         self.slot1_ep0_dequeue = 0;
         self.slot1_ep0_dcs = false;
-        self.invalidate_slot1_dci3_endpoint_state();
-        self.invalidate_slot1_dci5_endpoint_state();
+        self.hid_endpoints = Default::default();
         self.boot_keyboard_report_queue.clear();
         self.pointer_input_report_queue.clear();
         self.setup_input_report_stats.controller_reset_generation += 1;

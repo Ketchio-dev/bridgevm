@@ -1,6 +1,6 @@
 //! Host-driven vCPU0 wakes: a periodic ticker, and the agent service's wakes.
 
-use super::service_thread::{ServiceSlot, ServiceThread};
+use super::service_thread::{HostService, ServiceSlot, ServiceThread};
 use super::*;
 
 /// vCPU0's wakes for host-driven work. The probe's main loop blocks inside
@@ -55,7 +55,7 @@ impl ServiceWake {
     pub fn spawn_service(
         &mut self,
         vcpu: HvVcpuT,
-        harness: AgentConsoleHarness,
+        harness: impl HostService,
         platform: &Arc<std::sync::Mutex<VirtPlatform>>,
     ) -> ServiceThread {
         if !std::mem::replace(&mut self.agent_started, true) {

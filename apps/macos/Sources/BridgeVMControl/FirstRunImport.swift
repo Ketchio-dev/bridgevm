@@ -1,13 +1,9 @@
 import Foundation
 
-/// D2 first-run import: register an existing HVF Windows VM bundle (an installed
-/// disk + optional 64 MiB UEFI vars + optional vTPM state dir) into the library so a
-/// cold GUI start can boot it. Import-only: no ISO install, no from-scratch VM
-/// creation — those stay separate flows. Validation is fail-closed at the
-/// system boundary (user-picked paths), mirroring VTPMStateSecurity's stance.
+/// New VM's disk import: an installed Windows or Linux disk, or an empty one for a Linux installer ISO, becomes a VM
+/// in the library. The files are the user's own choices, so they are all checked here, before any copy.
 enum FirstRunImport {
-    /// The three inputs a user selects. Only the disk is required; a
-    /// vTPM state dir is optional (a fresh TPM is initialized when absent).
+    /// Only the disk is required; without a vTPM state folder the VM gets a fresh TPM.
     struct Inputs: Equatable, Sendable {
         var displayName: String
         var diskPath: String
@@ -54,8 +50,6 @@ enum FirstRunImport {
             }
         }
     }
-
-    static let requiredVarsBytes: UInt64 = 64 * 1024 * 1024
 
     /// Validate user inputs with the Create sheet's name and file checks, plus the
     /// first-run resource and vTPM checks.
@@ -186,5 +180,60 @@ extension FirstRunImport {
         config.networkEnabled = inputs.networkEnabled
         completed = true
         return FirstRunImportPreparation(config: config, destination: destination, importedVTPMKey: keyCustody)
+    }
+}
+
+enum FirstRunImportWorker {
+    /// Runs entirely on the worker. Published or conflicting registrations
+    /// preserve prepared files; undisputed prepublication failures roll back.
+    static func run(
+        _ inputs: FirstRunImport.Inputs, libraryRoot: URL,
+        snapshotHelper: URL = HvfMediaImportHelper.bundled,
+        progress: @escaping @Sendable (FirstRunImportStage) -> Void = { _ in },
+        publish: (VMConfig, URL) -> VMRegistrationCommitOutcome = { VMLibrary.createOutcome($0, rootURL: $1) }
+    ) -> FirstRunImportResult {
+        progress(.validating)
+        if let error = FirstRunImport.validate(inputs) { return .failed(error.description) }
+        do {
+            try FirstRunImportVTPMRecovery.check(inputs)
+        } catch {
+            // These sentences name the problem; the import sentence below is about disks and space.
+            NSLog("%@", WindowsFileFailureFeedback.diagnostic("import-vtpm-check", error))
+            return .failed(error.localizedDescription)
+        }
+        do {
+            progress(HvfImportedDiskFormat.detect(path: inputs.diskPath).map { .converting($0, percent: 0) } ?? .copying)
+            let prepared = try FirstRunImport.prepare(inputs, slug: VMLibrary.registrationSlug(for: inputs.displayName),
+                libraryRoot: libraryRoot, snapshotHelper: snapshotHelper,
+                converting: { progress(.converting($0, percent: $1)) })
+            progress(.saving)
+            return VMLibrary.windowsShareRegistrationLock.withLock {
+                prepared.assignNewShare(in: libraryRoot)
+                return finishPublication(publish(prepared.config, libraryRoot), prepared: prepared)
+            }
+        } catch is HvfHelperProcess.Cancelled {
+            return .cancelled
+        } catch is FirstRunImportDestination.NameInUse {
+            return .failed(FirstRunImportDestination.NameInUse.sentence)
+        } catch {
+            return .failed(WindowsFileFailureFeedback.reportImport("import", error))
+        }
+    }
+}
+
+extension FirstRunImportWorker {
+    static func finishPublication(_ outcome: VMRegistrationCommitOutcome,
+        prepared: FirstRunImportPreparation) -> FirstRunImportResult {
+        if outcome.preservesPreparedDestination { prepared.preserve() }
+        switch outcome {
+        case .committed:
+            return .committed(prepared.config)
+        case .notPublished(let error):
+            let message = (error as? VMRegistrationCollision)?.localizedDescription ?? WindowsFileFailureFeedback.publication
+            return .failed(WindowsFileFailureFeedback.report("import-publication", error, sentence: message))
+        case .publishedButUnsynced(let error):
+            return .publishedButUnsynced(prepared.config,
+                WindowsFileFailureFeedback.report("import-publication-sync", error, sentence: WindowsFileFailureFeedback.unsynced))
+        }
     }
 }

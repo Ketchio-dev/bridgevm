@@ -122,9 +122,11 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         // Keep existing host shortcuts and guest physical chords. Text, Option dead keys and
         // navigation during preedit must first be offered to the input method, unless the guest
         // takes generic chords: then Option is Alt for every key but one typing ASCII (above), a dead
-        // key whose accent is ASCII (⌥N is ~ on a German Mac) and right Option as AltGr.
+        // key whose accent is ASCII (⌥N is ~ on a German Mac), right Option as AltGr, and ⌥↩ during preedit,
+        // which opens the Korean input method's Hanja list (doCommand sends it on if nothing used it).
         let optionIsAlt = guestModifierChords && !HvfHostKeyCommand.isAltGr(event)
             && !HvfHostKeyCommand.optionDeadKeyTypesASCII(event)
+            && !(hasMarkedText() && [0x24, 0x4c].contains(event.keyCode)) // kVK_Return, kVK_ANSI_KeypadEnter
         let chordFlags: NSEvent.ModifierFlags = optionIsAlt ? [.command, .control, .option] : [.command, .control]
         if !flags.intersection(chordFlags).isEmpty {
             commitTextComposition()
@@ -192,8 +194,11 @@ class HvfFramebufferTextInput: NSView, @preconcurrency NSTextInputClient {
         if interpretingEvent == nil { forgetCaret() }
         refreshPreedit()
         // AppKit can hand back a function key Windows has no key for (U+F700-U+F7FF: Num Lock as Clear,
-        // F14 and up) as text: it was typed as a junk character. U+F8FF, the Apple logo, stays text.
-        let typed = String(String.UnicodeScalarView(committed.unicodeScalars.filter { !(0xf700...0xf7ff).contains($0.value) }))
+        // F14 and up) as text: it was typed as a junk character. So were 한/영, 한자, 英数 and かな, which are U+0010.
+        // U+F8FF, the Apple logo, stays text.
+        let typed = String(String.UnicodeScalarView(committed.unicodeScalars.filter {
+            !(0xf700...0xf7ff).contains($0.value) && ($0.value >= 0x20 || "\t\n\r".unicodeScalars.contains($0))
+        }))
         if !typed.isEmpty, !sendGuestText(typed) { interpretationRefused = true; textInputRefused() }
     }
 

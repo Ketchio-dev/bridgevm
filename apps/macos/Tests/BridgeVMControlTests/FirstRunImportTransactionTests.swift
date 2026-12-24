@@ -14,7 +14,7 @@ struct FirstRunImportTransactionFixture: Sendable {
         try Data([1, 2, 3, 4]).write(to: disk)
         try Data([5, 6, 7, 8]).write(to: vars)
         let handle = try FileHandle(forWritingTo: vars)
-        try handle.truncate(atOffset: FirstRunImport.requiredVarsBytes)
+        try handle.truncate(atOffset: VMLibrary.windowsHVFVarsBytes)
         try handle.close()
     }
 
@@ -37,7 +37,7 @@ struct FirstRunImportTransactionFixture: Sendable {
     func assertSources(file: StaticString = #filePath, line: UInt = #line) throws {
         XCTAssertEqual(try Data(contentsOf: disk), Data([1, 2, 3, 4]), file: file, line: line)
         var expected = Data([5, 6, 7, 8])
-        expected.count = Int(FirstRunImport.requiredVarsBytes)
+        expected.count = Int(VMLibrary.windowsHVFVarsBytes)
         XCTAssertEqual(try Data(contentsOf: vars), expected, file: file, line: line)
     }
 
@@ -142,6 +142,17 @@ final class FirstRunImportTransactionTests: XCTestCase {
         try Data(repeating: 7, count: 4096).write(to: fixture.disk)
         XCTAssertFalse(HvfImportSpace.tooLittle(disk: fixture.disk, into: fixture.root, available: none),
                        "a RAW disk on its own drive is cloned and needs no room")
+    }
+
+    /// An exFAT drive keeps no holes, so a sparse RAW disk takes its whole size there: the check let the
+    /// copy start and fill the drive. /dev stands in for such a drive; nothing is written to it.
+    func testADriveWithoutHolesNeedsRoomForTheWholeDisk() throws {
+        let fixture = try FirstRunImportTransactionFixture()
+        defer { fixture.remove() }
+        try HvfLinuxGuest.writeEmptyDisk(to: fixture.disk, gib: 64)
+        let free: (URL) -> Int64? = { _ in 32 << 30 }
+        XCTAssertTrue(HvfImportSpace.tooLittle(disk: fixture.disk, into: URL(fileURLWithPath: "/dev"), available: free))
+        XCTAssertFalse(HvfImportSpace.tooLittle(disk: fixture.disk, into: fixture.root, available: free))
     }
 
     func testCommittedImportPersistsIndependentPairAndConfig() throws {

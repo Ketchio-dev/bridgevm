@@ -58,7 +58,7 @@ def window_bounds(guest, target):
         if (f"{w['hwnd']}:{w['pid']}" == target and w["x"] >= 0 and w["y"] >= 0
                 and not (w["minimized"] or w["popup"] or w["taskbar"])):
             return w["x"], w["y"], w["width"], w["height"]
-    raise ControlError("Check the foreground window, its process and its position in Windows.")
+    raise ControlError("This window isn't the one in front, or part of it is off screen. Bring it to the front, or take a full screenshot.")
 
 
 def window_target(target):

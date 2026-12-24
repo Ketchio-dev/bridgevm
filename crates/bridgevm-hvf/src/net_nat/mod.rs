@@ -11,6 +11,7 @@ mod raw_socket;
 mod reply_queue;
 mod tcp_reset;
 mod tcp_send;
+mod udp_fragments;
 
 pub use backend::*;
 pub(crate) use dns_upstream::*;
@@ -30,6 +31,7 @@ pub(crate) use reply_queue::{
 };
 pub(crate) use tcp_reset::*;
 pub(crate) use tcp_send::*;
+pub(crate) use udp_fragments::UdpFragments;
 
 #[cfg(test)]
 mod tests;

@@ -46,7 +46,7 @@ def summary(found: dict[str, dict]) -> list[str]:
               f"({1e6 / d['period_max_us']:.1f}-{1e6 / d['period_min_us']:.1f} Hz)" if d["period_min_us"] else
               "no frame period")
     holds = [d[f"hold_{n}"] for n in range(1, 7)] + [d["hold_gt_6"]]
-    ages = [d[field] for field in APP.DISPLAY_FIELDS[19:25]]
+    ages = [d[field] for field in APP.DISPLAY_FIELDS[18:24]]
     depths = [i[field] for field in APP.INPUT_FIELDS[7:12]]
     rtts = [i[field] for field in APP.INPUT_FIELDS[13:19]]
     lines = [

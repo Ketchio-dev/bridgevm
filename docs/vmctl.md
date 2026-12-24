@@ -16,8 +16,11 @@ Python 3.9+, a current installed app and its guest agent. No Python packages,
 Accessibility permission, screen recording permission, SSH server in Windows
 or system clipboard access are needed.
 
-An experimental Linux VM has no Guest Tools. Only `screenshot`, `frame-size`, `key`,
-`text`, `pointer` and `resize` work there, on the VM's own screen, keyboard and mouse.
+An experimental Linux VM has no Guest Tools. `screenshot`, `frame-size`, `key`,
+`text`, `pointer` and `resize` work there on the VM's own screen, keyboard and mouse.
+`wait-guest`, `exec`, `put-file` and `get-file` need the distribution's `qemu-guest-agent` package; `exec` then
+runs a `/bin/sh` script as root. On Fedora, SELinux limits what the agent's scripts may
+read and write, so a script can fail where the same line works in a terminal.
 Text is limited to printable ASCII, Tab and new lines, and needs the US layout in Linux.
 The result says the input was sent, not what Linux did with it.
 
@@ -212,8 +215,8 @@ that list, not a display name, executable path or command line:
 
 ```sh
 python3 scripts/vmctl.py apps MY_VM --json
-# Only if this ID appeared in the list:
-python3 scripts/vmctl.py launch-app MY_VM 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' --json
+# Its Start menu name, or its exact ID from the list:
+python3 scripts/vmctl.py launch-app MY_VM Calculator --json
 ```
 
 `apps` prints tab-separated IDs and names after a count. With `--json`,
@@ -223,8 +226,9 @@ Start menu returns `[]`. Guest Tools limits the list to 2,000 apps and
 single argument, using `launch-app --json MY_VM -- APP_ID` if it begins
 with a dash.
 
-`launch-app` asks for a fresh list on the same VM run and checks the ID
-case-sensitively before requesting a launch through the Windows shell.
+`launch-app` asks for a fresh list on the same VM run and finds the app by its exact
+ID, or by its name in any case. If no single app has that name, nothing is launched and
+`apps` lists similar ones. Then it requests the launch through the Windows shell.
 The two requests share the reply deadline. A successful result includes
 `requested: true`: Guest Tools accepted the request, **not** proof that the
 app opened or became active. `requested: false` means no request was sent or
@@ -294,7 +298,7 @@ password and read-only fields. The text isn't written to the run log, but `contr
 
 With `--state`, `press-control` and `set-field` also return `windows` and the front
 window's `controls`, read just afterwards; `windows --state` adds those controls to the
-list. A dialog that opened is the front window. If they can't be read, `stateError` says
+list, or with `--window HWND:PID` the controls of that window. A dialog that opened is the front window. If they can't be read, `stateError` says
 why and the action's own result still stands.
 
 These commands need updated Guest Tools, which run the query in a small separate program as the
@@ -357,6 +361,11 @@ copies one file, not a folder, to a new Mac path and keeps the macOS quarantine
 mark. File contents don't go into the run log. Use a longer `--timeout` for
 large files. If `put-file` times out, the file may still arrive: check the
 desktop before copying again.
+
+In a Linux VM both need `qemu-guest-agent`. `put-file` saves to the desktop, or else the
+home folder, of the user signed in at the screen, as that user. If nobody is, or Linux
+doesn't allow it, the file goes to `/var/tmp/bridgevm`, where every Linux user can read
+it. `file.folder` and `file.name` give the full path. `get-file` reads as root.
 
 ## Guest commands and input
 

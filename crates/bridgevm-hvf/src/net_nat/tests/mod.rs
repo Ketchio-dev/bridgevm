@@ -28,6 +28,7 @@ mod tcp_refusal_fixture;
 mod tcp_reset_reasons;
 mod tcp_socket_flags;
 mod tcp_upload;
+mod udp_fragments;
 
 #[test]
 fn the_resolver_is_the_first_ipv4_nameserver_then_the_first_ipv6_one() {

@@ -28,8 +28,16 @@ impl LiveInputController {
                 self.pending.remove(index),
                 Some(LiveInputCommand::PowerButton(true))
             );
-            self.restart_pressed = restart.then_some(now);
-            press_power_button(platform);
+            self.power_button = Some(restart);
+            if self.power_button_due().is_some_and(|from| now < from) {
+                println!("BVPOWER button held until Linux has started");
+            }
+        }
+        if self.power_button_due().is_none_or(|from| now >= from) {
+            if let Some(restart) = self.power_button.take() {
+                self.restart_pressed = restart.then_some(now);
+                press_power_button(platform);
+            }
         }
         self.read_suspend();
         // A reset ends this boot and a pause stops it: the run loop takes
@@ -166,6 +174,19 @@ impl LiveInputController {
             Err(_) => return, // busy, or judged once it is in front
         }
         self.pending.remove(index);
+    }
+
+    /// Linux boots from `now`. Its kernel takes a press from the first second on,
+    /// but nothing acts on it until systemd-logind listens, about 10 s after the
+    /// start in Fedora 45, and the kernel keeps no key for it. Slower systems
+    /// need longer.
+    pub fn linux_starts(&mut self, now: Instant) {
+        self.power_button_from = Some(now + std::time::Duration::from_secs(30));
+    }
+
+    /// When a held press is due.
+    pub fn power_button_due(&self) -> Option<Instant> {
+        self.power_button.and(self.power_button_from)
     }
 
     /// Whether a guest power-off at `now` is the restart the app asked for. A

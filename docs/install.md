@@ -108,11 +108,17 @@ block on current macOS, so the Settings route is the real one.
 
 ## What you need after installing
 
+These steps describe the current source. In `v0.1.2` the first screen has two
+choices, **Install Windows** and **Import an existing disk**, and Linux, App
+Windows, Capture Mouse, Suspend, snapshots of a running VM, data disks, disc
+images, discarding changes, Parallels import, dragging files out of Windows and
+**Open Windows files on Mac** are missing.
+
 ### Install Windows from an ISO
 
-1. Choose **Install Windows**, then **Choose ISO…** and select your Windows 11
-   Arm ISO. If you do not have one yet, **Download from Microsoft** next to
-   **Windows 11 Arm ISO** opens Microsoft’s Windows 11 Arm64 download page.
+1. Choose **Install Windows**, then drop your Windows 11 Arm ISO on **Windows 11
+   Arm ISO** or click **Choose or Drop File…**. If you do not have one yet,
+   **Download from Microsoft** opens Microsoft’s Windows 11 Arm64 download page.
 2. Keep the name “Windows 11” in **Name (required)** or type another. Choose
    **Download Drivers**, or open **Use drivers you already have** and select
    your own driver folder and its manifest.
@@ -232,17 +238,24 @@ images leave the sound driver out. **Shut Down** and **Restart** press the virtu
 power button, so a desktop may ask first; for a restart BridgeVM starts the VM
 again once Linux has shut down.
 
-After a suspend, or a snapshot of the running VM, the clock in Linux may be behind:
-`sudo hwclock --hctosys` in Linux, or a restart, sets it. Keep an attached installer ISO
-where it is while the VM is suspended.
+After a suspend, or a snapshot of the running VM, the clock in Linux may be behind.
+With the `qemu-guest-agent` package in Linux, BridgeVM sets it; without it, run
+`sudo hwclock --hctosys` or restart Linux. Keep an attached installer ISO where it is
+while the VM is suspended.
 
+In a [development build with the 3D stack](#build-and-package-the-app),
 **Settings › Display › Use 3D graphics (experimental)** gives Vulkan apps in Linux
 your Mac's GPU, from the next start. Linux needs Mesa's Vulkan drivers
 (`mesa-vulkan-drivers`) and no driver from BridgeVM. OpenGL apps and the desktop may
 draw incorrectly, and Suspend and snapshots of the running VM need it off.
 
-Linux has no Guest Tools, so there is no clipboard sharing, shared folder, file
-drop, disc image or microphone, and there is no TPM. Text is typed
+With `qemu-guest-agent` you can also drop files and folders, up to 4 GB at a time, on
+the VM window. They go to the desktop or home folder of the user signed in at the
+screen, or to `/var/tmp/bridgevm` if Linux doesn't allow that (its SELinux rules may
+not), where other users of that Linux can read them. Nothing there is replaced.
+
+Linux has no Guest Tools, so there is no clipboard sharing, shared folder, disc
+image or microphone, and there is no TPM. Text is typed
 as US keyboard keys, so keep the US layout in Linux.
 
 ### Disc images
@@ -364,6 +377,36 @@ With the display driver installed, BridgeVM also offers **Retina
 resolution** under **Settings** → **Display**. It is experimental and off by
 default: on a Retina display, Windows uses the window's native pixels with 200%
 scaling, which uses more CPU.
+
+### App Windows
+
+This is experimental: it was tried on one Mac with a non-Retina display, at 100%
+and 125% Windows scaling. While Windows runs with Guest Tools connected, choose
+**Virtual Machine › Enter App Windows** (⌃⌘C) to show each open Windows app window
+as its own Mac window, without the Windows desktop.
+
+- Move and resize the windows by Windows' own title bars and borders, or with
+  **Window › Center**, **Fill** or **Move & Resize**. ⌘M minimizes a window, and
+  **File › Close** closes it in Windows too. ⌘\` and the **Window** menu switch
+  between them.
+- All of them share one Mac display, or two with [Second display](#second-display)
+  on. Without it, take a window to another display and BridgeVM offers to move
+  them all there.
+- Click the BridgeVM icon in the Dock for the Windows Start menu; its Dock menu
+  lists your Windows apps.
+- The Windows taskbar is hidden until you leave App Windows. **Virtual Machine ›
+  Show Windows Taskbar** shows it at the bottom of the screen, with its tray icons.
+- The VM window's notices, such as low disk space, show in a small panel at the
+  bottom of the screen.
+
+### Capture Mouse
+
+This is experimental, and not yet tried in a game. For games that turn with the
+mouse, choose **View › Capture Mouse** (⌃⌘M) in the VM window. The Mac pointer is
+hidden and Windows gets the mouse's movement. ⌃⌘M, or another window in front,
+gives it back. Keys are held by their place on the keyboard, so W, A, S and D work
+with any Mac input source. It needs current Guest Tools and isn't available for
+Linux.
 
 ### Second display
 

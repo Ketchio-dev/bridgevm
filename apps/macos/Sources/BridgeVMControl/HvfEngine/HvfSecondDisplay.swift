@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 
 /// The guest's displays. The second is a virtio-gpu of its own (`--helper-second-display`), drawn to display2.fb.
-enum HvfGuestDisplay {
+enum HvfGuestDisplay: CaseIterable {
     case first, second
     var framebuffer: String { self == .first ? "display.fb" : "display2.fb" }
     var cursor: String { self == .first ? HvfGuestCursorFile.name : "display2.cursor" }

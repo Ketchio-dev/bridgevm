@@ -72,7 +72,7 @@ impl VirtioConsole {
                     port.ready = true;
                 }
                 if control.id == AGENT_PORT_ID {
-                    self.enqueue_control(Self::agent_port_name_message());
+                    self.enqueue_control(PendingControlMessage::port_name(self.port_name));
                     self.ports[1].host_open = true;
                     // A fresh PORT_READY means the port (re)entered D0; vioser
                     // clears HostConnected on every D0 exit, so treat this as a
@@ -128,16 +128,8 @@ impl VirtioConsole {
         // VIOSerialPortCreateName is idempotent (`if (!NameString.Buffer)`), so a
         // redundant PORT_NAME after the name is set is a harmless no-op. Bounded
         // to the PING heartbeat with one pair in flight, so no control-queue flood.
-        self.enqueue_control(Self::agent_port_name_message());
+        self.enqueue_control(PendingControlMessage::port_name(self.port_name));
         self.enqueue_control(Control::new(AGENT_PORT_ID, VIRTIO_CONSOLE_PORT_OPEN, 1));
-    }
-
-    /// The PORT_NAME control message for the agent port: an 8-byte control
-    /// header followed by the port name bytes (no trailing NUL — vioser's
-    /// VIOSerialPortCreateName derives the length from the used-ring length and
-    /// appends its own NUL, per virtio 1.2 5.3).
-    pub(crate) fn agent_port_name_message() -> PendingControlMessage {
-        PendingControlMessage::agent_port_name()
     }
 
     pub(crate) fn host_open_reassert_pending(&self) -> bool {

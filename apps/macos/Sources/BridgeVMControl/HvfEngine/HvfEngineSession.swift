@@ -124,6 +124,8 @@ final class HvfEngineSession: ObservableObject {
     var lastHeartbeatDate: Date?
     var openSettingsSheets = Set<ObjectIdentifier>()
     var serviceStarted = false
+    /// qemu-guest-agent answers in a Linux VM. Windows' agent has `serviceStarted`; its commands mean nothing here.
+    var linuxAgentReady = false
     /// Control lines for settings changed while Windows runs (port forwards), by verb. Each Windows
     /// restart starts a new VM process with the settings of the start (hvf-runner), so they go again
     /// at each service start until the VM stops.
@@ -177,6 +179,7 @@ final class HvfEngineSession: ObservableObject {
     let inputDriver = HvfSessionInputDriver()
     @Published var mouseCaptured = false // HvfMouseCapture
     var mouseLook = CGVector.zero // captured movement not yet sent to the guest
+    var reportedKeyboard: String? // what Guest Tools said of Windows' keyboard since this session began
     var scrollAccumulator = HvfScrollAccumulator() // the scroll fraction not yet sent to the guest
     let appPacing = HvfAppPacingRecords() // the session's app-side display and input records
     var attachedToExistingProcess = false { didSet { attachedLivenessGeneration &+= 1 } }
@@ -297,6 +300,7 @@ final class HvfEngineSession: ObservableObject {
         for event in runLog.events(in: lines) { handle(event) }
         if runLog.takeService(boot: guestBoot) { agentServiceStarted() }
         appWindows?.consume(lines)
+        rememberGuestKeyboard(lines: lines)
         // Guest Tools from a boot in the attachment backlog is not the one running now.
         if let waiting = appWindowsPending, runLog.caughtUp, HvfAppWindowsController.canEnter(self) {
             appWindowsPending = nil

@@ -259,6 +259,7 @@ impl HostSocketOutboundIpv4Handler {
                 };
                 let socket = match UdpSocket::bind(SocketAddr::new(local, 0)).and_then(|socket| {
                     socket.set_nonblocking(true)?;
+                    allow_large_datagrams(socket.as_raw_fd());
                     socket.connect(socket_dst)?;
                     Ok(socket)
                 }) {
