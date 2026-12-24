@@ -320,9 +320,8 @@ impl RowConversion {
             Self::Same => {}
             Self::SwapRedBlue => row.chunks_exact_mut(4).for_each(|p| p.swap(0, 2)),
             Self::TenBit => row.chunks_exact_mut(4).for_each(|p| {
-                let v = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
-                let level = |shift: u32| (((v >> shift & 1023) * 255 + 511) / 1023) as u8;
-                p.copy_from_slice(&[level(20), level(10), level(0), 255]);
+                let [b, g, r] = ten_bit_to_bgr(p);
+                p.copy_from_slice(&[b, g, r, 255]);
             }),
             Self::HalfFloat => {
                 let levels = &*HALF_FLOAT_TO_SRGB;
@@ -338,6 +337,12 @@ impl RowConversion {
             }
         }
     }
+}
+
+/// Eight bits per channel of an R10G10B10A2 pixel, red in its low bits.
+pub(crate) fn ten_bit_to_bgr(pixel: &[u8]) -> [u8; 3] {
+    let v = u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]);
+    [20, 10, 0].map(|shift| (((v >> shift & 1023) * 255 + 511) / 1023) as u8)
 }
 
 /// The 8-bit sRGB level of every half float; negative and NaN are black.
