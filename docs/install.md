@@ -157,14 +157,15 @@ restored file against its original SHA-256 before preparing Windows.
 
 ### Import an installed Windows disk
 
-1. Choose **Import an existing disk**. Keep the prefilled name “Windows 11”
-   under **Name in library** or enter a different name.
+1. Choose **Import a Disk** on the first screen or in **New VM**. Keep the
+   prefilled name “Windows 11” or enter a different name.
 2. Beside **Windows disk**, click **Choose or Drop File…** and select the
    installed Windows 11 Arm disk. If you have its matching UEFI variables file,
    open **Keep BitLocker and boot settings from the original VM** and select it
-   under **UEFI variables file (optional)**. While **Import** is greyed out, the
+   under **UEFI variables file (optional)**. While **Create** is greyed out, the
    line beside it says what is still missing.
-3. Choose **Import**. Select the saved VM in the library and choose **Start** to
+3. To keep the VM on another drive, open **Advanced settings** and choose a
+   **Location**. Choose **Create**. Select the saved VM in the library and choose **Start** to
    boot it.
 4. After the first start, choose **Install Guest Tools** when BridgeVM offers
    it. Shut down Windows and start it again, then run **install.cmd** from the
@@ -197,7 +198,7 @@ original VM app, or use `qemu-img` with a new output filename. If you don’t ha
 qemu-img convert -O raw "Windows.qcow2" "Windows.raw"
 ```
 
-Choose `Windows.raw` in the import wizard.
+Choose `Windows.raw` in the import form.
 
 #### Parallels disks
 
@@ -212,7 +213,7 @@ installation from Parallels has been started in BridgeVM yet.
 
 ### Install or import Linux (experimental)
 
-Choose **Import an existing disk**, then **Linux (experimental)**, and one of:
+Choose **Linux (Experimental)** on the first screen or in **New VM**, and one of:
 
 - An installer ISO for ARM64 (aarch64) Linux. BridgeVM creates an empty disk of
   the size you choose and starts the installer. The VM starts from its disk as

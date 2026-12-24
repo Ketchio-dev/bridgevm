@@ -1,0 +1,46 @@
+import SwiftUI
+
+/// The files of New VM's Import a Disk and Linux choices.
+struct NewVMImportFields: View {
+    @Binding var draft: NewVMDraft
+
+    var body: some View {
+        if draft.kind == .linux {
+            LibraryFileField(title: "Linux installer ISO or disk",
+                detail: "Choose an installer ISO for ARM64 (aarch64) Linux, or a RAW or QCOW2 disk with it installed that starts with UEFI. For an installed disk, you need its user name and password.",
+                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath)
+            Text((draft.isInstallerISO ? "Keep the ISO where it is until Linux is installed. " : "")
+                 + "Clipboard, shared folders, 3D and suspend don’t work in Linux yet.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        } else {
+            LibraryFileField(title: "Windows disk",
+                detail: "Choose a RAW, QCOW2, VHDX or fixed-size VHD disk with Windows 11 Arm installed. For a Parallels VM, drop its .pvm or .hdd here. BridgeVM makes a RAW copy and keeps the original intact.",
+                accessibilityIdentifier: "bridgevm.first-run.disk", path: $draft.diskPath, acceptsParallelsDisk: true)
+            Text(HvfWindowsImportNotice.bitLockerHelp)
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // SwiftUI leaves collapsed rows out of the accessibility tree; automation opens the
+            // group through its labelled button first (A9ImportFormEntry).
+            DisclosureGroup(isExpanded: $draft.showsOriginalVMFiles) {
+                VStack(alignment: .leading, spacing: 16) {
+                    LibraryFileField(title: "UEFI variables file (optional)",
+                        detail: HvfWindowsImportNotice.varsHelp, accessibilityIdentifier: "bridgevm.first-run.vars", path: $draft.varsPath)
+                    LibraryFileField(title: "TPM data folder (optional)",
+                        detail: "To keep the original BridgeVM TPM, choose its data folder, then its recovery package and code file; otherwise, have your BitLocker recovery key ready.",
+                        accessibilityIdentifier: "bridgevm.first-run.vtpm", path: $draft.vtpmPath, chooseDirectory: true)
+                    if FirstRunImportVTPMValidation.trimmed(draft.vtpmPath) != nil {
+                        LibraryFileField(title: "TPM recovery package (required)", detail: "Choose the recovery package you exported from BridgeVM.",
+                            accessibilityIdentifier: "bridgevm.first-run.vtpm-package", path: $draft.vtpmPackagePath)
+                        LibraryFileField(title: "TPM recovery code file (required)", detail: "Choose the private code file created with the package.",
+                            accessibilityIdentifier: "bridgevm.first-run.vtpm-code", path: $draft.vtpmCodePath)
+                    }
+                }
+                .padding(.top, 10)
+            } label: {
+                Button("Keep BitLocker and boot settings from the original VM") { draft.showsOriginalVMFiles.toggle() }
+                    .buttonStyle(.plain)
+                    .font(.callout.weight(.semibold))
+                    .accessibilityIdentifier("bridgevm.first-run.original-vm-files")
+            }
+        }
+    }
+}

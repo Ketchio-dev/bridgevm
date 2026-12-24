@@ -9,7 +9,6 @@ struct ContentView: View {
     @ObservedObject private var requests = LibraryWindowRequests.shared
     @State private var libraryQuery = ""
     @State private var showingCompactList = false
-    @State private var importDraft = FirstRunFormDraft()
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     private var allowsVMComparison: Bool {
         library.selectedID != LibraryModel.firstRunImportSelectionID && library.selectedRetainedControl == nil
@@ -29,12 +28,8 @@ struct ContentView: View {
                     }
             }
         }
-        .environment(\.firstRunFormDraft, $importDraft)
         .onChange(of: library.selectedID) { _, selection in
             if selection != nil { showingCompactList = false }
-            if let selection, selection != LibraryModel.firstRunImportSelectionID {
-                importDraft = FirstRunFormDraft()
-            }
         }
         .tint(LibraryAppearance.accent)
         .background(LibraryAppearance.canvas)
@@ -46,10 +41,10 @@ struct ContentView: View {
             switch sheet {
             case .palette:
                 CommandPaletteView(library: library, showDashboard: { showingCompactList = false }) {
-                    presentation.sheet = .create(installer: nil)
+                    presentation.newVM()
                 }
-            case .create(let installer):
-                CreateVMSheet(library: library, isoPath: installer?.path ?? "")
+            case .create:
+                CreateVMSheet(library: library, draft: $presentation.newVMDraft)
             }
         }
         .sheet(item: $presentation.cloneSource) { cfg in

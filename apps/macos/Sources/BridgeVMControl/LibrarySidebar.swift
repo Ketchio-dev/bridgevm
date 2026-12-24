@@ -9,7 +9,7 @@ struct LibrarySidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             LibraryBrand()
-            Button { showOverview(in: presentation) } label: {
+            Button { showOverview() } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "desktopcomputer").font(.title3)
                     Text("Virtual machines").font(.body.weight(.medium))
@@ -36,7 +36,7 @@ struct LibrarySidebar: View {
         }
         .toolbar {
             ToolbarItem {
-                Button { presentation?.wrappedValue.sheet = .create(installer: nil) } label: { Label("New VM", systemImage: "plus") }
+                Button { presentation?.wrappedValue.newVM() } label: { Label("New VM", systemImage: "plus") }
                     .accessibilityIdentifier("bridgevm.library.toolbar.create")
             }
         }
@@ -45,11 +45,7 @@ struct LibrarySidebar: View {
     /// VoiceOver reads the button's bare count badge with its unit.
     static func vmCountText(_ count: Int) -> String { count == 1 ? "1 VM" : "\(count) VMs" }
 
-    func showOverview(in presentation: Binding<LibraryWindowPresentation>?) {
-        if let presentation, presentation.wrappedValue.showsImportDraft {
-            presentation.wrappedValue.showsImportDraft = false
-            return
-        }
+    func showOverview() {
         library.proMode = false
         // A failed import is finished: going back shows Get Started without the old error.
         if library.vms.isEmpty, library.selectedID == LibraryModel.firstRunImportSelectionID,

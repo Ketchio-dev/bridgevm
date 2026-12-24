@@ -121,37 +121,4 @@ final class CompactLibraryNavigationTests: XCTestCase {
             XCTAssertFalse(searchIsVisible(), "\(query) should open the selected dashboard even when selection did not change")
         }
     }
-
-    func testResizeKeepsUnsubmittedImportFields() async throws {
-        let fixture = try LibraryDashboardNavigationFixture()
-        defer { fixture.clean() }
-        fixture.library.selectedID = LibraryModel.firstRunImportSelectionID
-        let host = NSHostingController(rootView: ContentView(library: fixture.library))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: true)
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 640, height: 720))
-        defer { window.contentViewController = nil }
-        func nameField(_ view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.isEditable, field.placeholderString == "VM name" {
-                return field
-            }
-            return view.subviews.lazy.compactMap(nameField).first
-        }
-        host.view.layoutSubtreeIfNeeded()
-        let field = try XCTUnwrap(nameField(host.view))
-        XCTAssertTrue(window.makeFirstResponder(field))
-        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        editor.selectAll(nil)
-        editor.insertText("Unsubmitted import", replacementRange: NSRange(location: NSNotFound, length: 0))
-        window.makeFirstResponder(nil)
-        for width in [1024, 640] {
-            window.setContentSize(NSSize(width: width, height: 720))
-            await Task.yield()
-            host.view.layoutSubtreeIfNeeded()
-            XCTAssertEqual(host.view.bounds.width, CGFloat(width), accuracy: 1)
-            XCTAssertEqual(nameField(host.view)?.stringValue, "Unsubmitted import")
-        }
-        XCTAssertFalse(window.isVisible)
-    }
 }

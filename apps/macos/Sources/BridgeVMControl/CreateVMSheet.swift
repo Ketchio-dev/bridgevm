@@ -1,266 +1,236 @@
 import SwiftUI
-#if canImport(AppKit)
-import AppKit
-import UniformTypeIdentifiers
-#endif
 
+/// New VM: install Windows, import a disk, or Linux. An installation is prepared here; an import closes the
+/// sheet and goes on in the library (FirstRunView), since copying or converting a disk can take minutes.
 struct CreateVMSheet: View {
     @ObservedObject var library: LibraryModel
-    @Environment(\.dismiss) var dismiss
-    @State var mode: Mode = .windowsHVFInstall
-    @State var name = "Windows 11"
-    @State var isoPath: String = ""
-    @State var drivers = CreateVMDriverSelection()
-    @State var hvfTargetPath: String = ""
-    @State var hvfVarsPath: String = ""
-    @State var diskGiB = 64
-    @State var hvfNetwork = true
-    @State var storageDir: URL? = nil
-    @State var resIndex = 1
+    @Binding var draft: NewVMDraft
+    @Environment(\.dismiss) private var dismiss
     @State private var showAdvanced = false
     /// Cancelled when the sheet closes, which stops the download.
     @State private var driverFetch: Task<Void, Never>?
-    @State var ramMiB = CreateVMMemoryOptions.current.recommendedMiB
-    @State var cpuCount = VMResourceLimits.defaultCPU
-    var working: Bool { library.preparingNewVM }
     @State var error = ""
     @State var creationFailureCode = ""
     @State var creationState = CreateVMCreationState()
-    /// The disk container being converted, and its percent.
-    @State var conversion: (format: HvfImportedDiskFormat, percent: Int)?
-    /// Set while a disk import runs: the footer's Cancel stops it.
-    @State var importCancel: HvfHelperProcess.CancelHandle?
-    let resolutions = [(1280, 800), (1440, 900), (1920, 1080), (2560, 1440)]
-    enum Mode: Equatable { case windowsHVF, windowsHVFInstall }
+    private var working: Bool { library.preparingNewVM }
     private var maxCPU: Int { max(1, library.hostCPU - 1) }
-    /// Modes that allocate a brand-new blank disk the user can size.
-    private var createsFreshDisk: Bool { mode == .windowsHVFInstall }
-
-    private let diskOptions = [64, 96, 128, 256, 512]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Create a Windows VM").font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(20)
+            Text("New Virtual Machine").font(.title2.bold()).accessibilityAddTraits(.isHeader).padding(20)
             Divider()
             ScrollView { fields.padding(20).disabled(working || !creationState.permitsCreation) }
             Divider()
-            CreateVMResourceSummary(cpuCount: cpuCount, ramMiB: ramMiB,
-                                    diskGiB: createsFreshDisk ? diskGiB : nil)
-                .padding(.horizontal, 20).padding(.top, 12)
+            resourceSummary.padding(.horizontal, 20).padding(.top, 12)
             VMPreparationQuitStatus(library: library).padding(.horizontal, 20)
-            creationFooter
+            CreateVMCreationFooter(working: working, error: error, failureCode: creationFailureCode,
+                canCreate: canCreate, hint: footerHint, cancel: { dismiss() }, create: create,
+                recoveryAvailable: !creationState.permitsCreation, recover: recoverCreatedVM)
         }
-        .frame(width: 480, height: 640)
+        .frame(width: 540, height: 640)
         .interactiveDismissDisabled(working)
-        .onChange(of: mode) { clearMediaError() }
-        .onChange(of: hvfVarsPath) { clearMediaError() }
-        .onChange(of: hvfTargetPath) { clearMediaError() }
-        .onChange(of: isoPath) { clearMediaError() }
-        .onDisappear { driverFetch?.cancel() }
+        .onChange(of: [draft.kind.identifier, draft.name, draft.isoPath, draft.diskPath, draft.varsPath, draft.vtpmPath,
+                       draft.vtpmPackagePath, draft.vtpmCodePath]) { clearInputError() }
+        .onDisappear {
+            driverFetch?.cancel()
+            if draft.drivers.fetchInFlight { draft.drivers = CreateVMDriverSelection() }
+        }
     }
 
     private var fields: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 8) {
-                CreateVMMethodChoiceTile(title: "Install from ISO", selected: mode == .windowsHVFInstall) {
-                    mode = .windowsHVFInstall
-                }
-                .accessibilityIdentifier("bridgevm.create.windows.install")
-                CreateVMMethodChoiceTile(title: "Import an installed disk", selected: mode == .windowsHVF) {
-                    mode = .windowsHVF
-                }
-            }
-
+            HStack(spacing: 8) { ForEach(NewVMDraft.Kind.allCases, id: \.self, content: tile) }
             HStack {
                 Text("Name (required)").fixedSize()
-                TextField("e.g. Windows 11", text: $name)
+                TextField("e.g. Windows 11", text: $draft.name)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Virtual machine name (required)")
                     .accessibilityIdentifier("bridgevm.create.name")
             }
-            if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, VMLibrary.normalizedVMName(name) == nil {
-                Text(VMLibrary.vmNameRule)
-                    .font(.caption)
-                    .foregroundColor(.red)
+            if !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, VMLibrary.normalizedVMName(draft.name) == nil {
+                Text(VMLibrary.vmNameRule).font(.caption).foregroundColor(.red)
             }
-
-            if mode == .windowsHVF {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Windows 11 Arm disk").font(.headline)
-                    CreateVMFileRow(title: "Choose Disk…", path: hvfTargetPath, id: "disk", action: pickHVFTarget)
-                    Text("Choose a RAW, QCOW2, VHDX or fixed-size VHD disk, or an .hds file inside a Parallels .hdd. BridgeVM makes a RAW copy and keeps the original intact.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Boot settings (optional)").font(.headline)
-                    CreateVMFileRow(title: "Choose UEFI Variables…", path: hvfVarsPath, id: "vars", action: pickHVFVars) {
-                        hvfVarsPath = ""
-                    }
-                    Text("For BitLocker or custom boot entries, choose the matching UEFI variables file. Otherwise, leave it empty to use default boot settings.")
-                        .font(.callout).foregroundStyle(.secondary)
-                    Text(HvfWindowsImportNotice.bitLockerHelp).font(.callout).foregroundStyle(.secondary)
-                }
-                Text("The imported VM uses the standard display with 3D acceleration off.")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                CreateWindowsInstallFields(isoPath: isoPath, drivers: $drivers, pickISO: pickISO,
-                    pickGuestPayload: pickGuestPayload, pickGuestPayloadManifest: pickGuestPayloadManifest,
+            if draft.kind == .installWindows {
+                CreateWindowsInstallFields(isoPath: draft.isoPath, drivers: $draft.drivers,
+                    pickISO: { FileSelection.choose(directories: false, extensions: ["iso", "img", "dmg"]) { draft.isoPath = $0.path } },
+                    pickGuestPayload: { FileSelection.choose(directories: true) { draft.drivers.choosePayload($0.path) } },
+                    pickGuestPayloadManifest: {
+                        FileSelection.choose(directories: false, extensions: ["tsv"]) { draft.drivers.chooseManifest($0.path) }
+                    },
                     fetchDrivers: fetchGuestDrivers)
+            } else {
+                NewVMImportFields(draft: $draft)
             }
-
-            DisclosureGroup("Advanced settings", isExpanded: $showAdvanced) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("Location").frame(width: 64, alignment: .leading)
-                        Button("Choose Folder…") { pickStorage() }
-                        Text(storageDir?.path ?? "VM library (default)")
-                            .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
-                        if storageDir != nil {
-                            Button { storageDir = nil } label: { Image(systemName: "xmark.circle.fill") }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Reset storage location to the VM library")
-                        }
-                    }
-
-                    CreateVMResolutionRow(usesGuestScreen: true,
-                                          selection: $resIndex, resolutions: resolutions)
-
-                    HStack {
-                        Text("Memory").frame(width: 64, alignment: .leading)
-                        Picker("Memory", selection: $ramMiB) {
-                            ForEach(CreateVMMemoryOptions.current.choicesMiB, id: \.self) { Text("\($0 / 1024) GB").tag($0) }
-                        }.labelsHidden().frame(width: 150)
-                        Spacer()
-                    }
-                    HStack {
-                        Text("CPU").frame(width: 64, alignment: .leading)
-                        Stepper(VMResourceLimits.cpuText(cpuCount), value: $cpuCount, in: 1...maxCPU)
-                            .frame(width: 150)
-                        Spacer()
-                    }
-                    if createsFreshDisk {
-                        HStack {
-                            Text("Disk").frame(width: 64, alignment: .leading)
-                            Picker("Disk", selection: $diskGiB) {
-                                ForEach(diskOptions, id: \.self) { Text("\($0) GiB").tag($0) }
-                            }.labelsHidden().frame(width: 150)
-                            Spacer()
-                        }
-                    }
-                    Toggle("Shared network (NAT)", isOn: $hvfNetwork).font(.callout)
-                    Text("This Mac has \(String(format: "%.0f", library.hostMemGiB)) GB of memory and \(VMResourceLimits.cpuText(library.hostCPU)).")
-                        .font(.caption).foregroundColor(.secondary)
-                }
-                .padding(.top, 8)
-            }
-            .font(.callout)
+            DisclosureGroup("Advanced settings", isExpanded: $showAdvanced) { advanced.padding(.top, 8) }
+                .font(.callout)
         }
     }
 
-    private func pickISO() {
-        FileSelection.choose(directories: false, extensions: ["iso", "img", "dmg"]) { isoPath = $0.path }
+    private func tile(_ kind: NewVMDraft.Kind) -> some View {
+        let selected = draft.kind == kind
+        return Button { draft.kind = kind } label: {
+            VStack(spacing: 6) {
+                Image(systemName: kind.symbol).font(.title3).foregroundStyle(selected ? Color.accentColor : .secondary)
+                Text(kind.title).font(.callout.weight(selected ? .semibold : .regular))
+            }
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .background(selected ? Color.accentColor.opacity(0.18) : Color.gray.opacity(0.08))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentColor : .clear, lineWidth: 1.5))
+            .cornerRadius(8)
+        }
+        .buttonStyle(.plain)
+        .help(kind.summary)
+        .accessibilityLabel(kind.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("bridgevm.create.windows." + kind.identifier)
     }
 
-    private func pickStorage() {
-        FileSelection.choose(directories: true) { storageDir = $0 }
+    private var advanced: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            row("Location") {
+                Button("Choose Folder…") { FileSelection.choose(directories: true) { draft.storageDir = $0 } }
+                Text(draft.storageDir?.path ?? "VM library (default)")
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                if draft.storageDir != nil {
+                    Button { draft.storageDir = nil } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reset storage location to the VM library")
+                }
+            }
+            row("Memory") {
+                Picker("Memory", selection: $draft.memMiB) {
+                    ForEach(CreateVMMemoryOptions.current.choicesMiB, id: \.self) { Text("\($0 / 1024) GB").tag($0) }
+                }.labelsHidden().frame(width: 150)
+            }
+            row("CPU") {
+                Stepper(VMResourceLimits.cpuText(draft.cpuCount), value: $draft.cpuCount, in: 1...maxCPU).frame(width: 150)
+            }
+            if draft.createsDisk {
+                row("Disk") {
+                    Picker("Disk", selection: $draft.diskGiB) {
+                        // Windows 11 needs 64 GB.
+                        ForEach((draft.kind == .linux ? [16, 32] : []) + [64, 96, 128, 256, 512, 1024, 2048], id: \.self) {
+                            Text("\($0) GiB").tag($0)
+                        }
+                    }.labelsHidden().frame(width: 150)
+                }
+            }
+            Toggle("Shared network (NAT)", isOn: $draft.network).font(.callout)
+            Text("This Mac has \(String(format: "%.0f", library.hostMemGiB)) GB of memory and \(VMResourceLimits.cpuText(library.hostCPU)).")
+                .font(.caption).foregroundColor(.secondary)
+        }
     }
 
-    private func pickGuestPayload() {
-        FileSelection.choose(directories: true) { drivers.choosePayload($0.path) }
+    private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Text(title).frame(width: 64, alignment: .leading)
+            content()
+            Spacer()
+        }
     }
 
-    private func pickGuestPayloadManifest() {
-        FileSelection.choose(directories: false, extensions: ["tsv"]) { drivers.chooseManifest($0.path) }
+    private var resourceSummary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("VM resources").font(.caption.weight(.medium))
+            Text("\(VMResourceLimits.cpuText(draft.cpuCount)) · \(VMResourceLimits.memoryText(mib: draft.memMiB)) memory"
+                 + (draft.createsDisk ? " · \(draft.diskGiB) GiB disk" : ""))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("bridgevm.create.resource-summary")
     }
 
     /// Only on the user's click: the sheet opens with every source selection empty.
     private func fetchGuestDrivers() {
-        guard drivers.beginFetch() else { return }
+        guard draft.drivers.beginFetch() else { return }
         driverFetch = Task.detached {
             let result = Result { try HvfWindowsDriverPayloadFetch.prepare { percent in
-                Task { @MainActor in drivers.showDownload(percent) }
+                Task { @MainActor in draft.drivers.showDownload(percent) }
             } }
-            await MainActor.run { drivers.finishFetch(result) }
+            let closed = Task.isCancelled
+            await MainActor.run { if !closed { draft.drivers.finishFetch(result) } }
         }
     }
+}
 
-    private func pickHVFTarget() {
-        FileSelection.choose(directories: false, extensions: ["raw", "img", "qcow2", "vhd", "vhdx", "hds"]) { hvfTargetPath = $0.path }
-    }
+extension CreateVMSheet {
+    private var importWaits: Bool { draft.kind != .installWindows && library.firstRunImportBusy }
 
-    private func pickHVFVars() {
-        FileSelection.choose(directories: false, extensions: ["fd", "vars"]) { hvfVarsPath = $0.path }
-    }
-
-    private var mediaReady: Bool {
-        switch mode {
-        case .windowsHVF:
-            return !hvfTargetPath.isEmpty
-        case .windowsHVFInstall:
-            return !isoPath.isEmpty && drivers.ready
-        }
-    }
-
-    /// What Create still needs, in the order the sheet asks for it. Create was greyed out with no reason
-    /// until drivers were chosen.
+    /// Create was greyed out with no reason until drivers were chosen.
     var footerHint: String? {
         guard !working, creationState.permitsCreation, error.isEmpty else { return nil }
-        switch mode {
-        case .windowsHVF where hvfTargetPath.isEmpty:
-            return "Choose the Windows disk to continue."
-        case .windowsHVFInstall where isoPath.isEmpty:
-            return "Choose a Windows 11 Arm ISO to continue."
-        case .windowsHVFInstall where !drivers.ready:
-            return drivers.missingInputHint
-        default:
-            return name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? CreateVMCreationFooter.nameHint : nil
+        return importWaits ? "Wait for the current import to finish." : draft.hint
+    }
+
+    var canCreate: Bool { !working && creationState.permitsCreation && !importWaits && draft.ready }
+
+    func create() {
+        guard canCreate, let name = VMLibrary.normalizedVMName(draft.name) else { return }
+        creationFailureCode = ""
+        error = ""
+        if let inputs = draft.importInputs { startImport(inputs) } else { prepareInstallation(name) }
+    }
+
+    /// Problems with the files show here; the worker checks again before it copies.
+    private func startImport(_ inputs: FirstRunImport.Inputs) {
+        let slug = VMLibrary.registrationSlug(for: inputs.displayName)
+        if let problem = library.vms.contains(where: { $0.slug == slug })
+            ? FirstRunImportDestination.NameInUse.sentence : FirstRunImport.validate(inputs)?.description {
+            creationFailureCode = "hvf-import-invalid"
+            error = problem
+            return
+        }
+        library.returnToFirstRunInputs() // an earlier import whose result is still on screen
+        library.proMode = false
+        library.selectedID = LibraryModel.firstRunImportSelectionID
+        Task { await library.importExistingHvfVM(inputs) }
+        dismiss()
+    }
+
+    private func prepareInstallation(_ name: String) {
+        library.preparingNewVM = true
+        let draft = draft
+        let e2eUnattendedPath = library.e2eUnattendedPath
+        let libraryRoot = library.rootURL
+        Task.detached {
+            let outcome: HVFCreationOutcome?
+            if let problem = HvfWindowsInstallISOCheck.problem(isoPath: draft.isoPath) {
+                outcome = .refused(problem)
+            } else {
+                outcome = VMLibrary.createWindowsHVFInstall(
+                    name: name, isoPath: draft.isoPath, diskGiB: draft.diskGiB,
+                    injectViogpu3d: false, driverPackageDir: nil,
+                    guestPayloadDirectory: draft.drivers.payloadPath,
+                    guestPayloadManifest: draft.drivers.manifestPath,
+                    e2eUnattendedPath: e2eUnattendedPath,
+                    storageDir: draft.storageDir, width: 1440, height: 900,
+                    memMiB: draft.memMiB, cpuCount: draft.cpuCount, networkEnabled: draft.network,
+                    libraryRoot: libraryRoot)
+            }
+            await MainActor.run { completeCreation(outcome) }
         }
     }
 
-    var canCreate: Bool {
-        !working && creationState.permitsCreation && mediaReady && VMLibrary.normalizedVMName(name) != nil
-    }
-
-    private func clearMediaError() {
-        guard creationState.permitsCreation, creationFailureCode == "hvf-import-invalid" else { return }
-        error = ""
-        creationFailureCode = ""
-    }
-}
-
-extension CreateVMSheet {
-    var creationFooter: some View {
-        CreateVMCreationFooter(working: working, error: error, failureCode: creationFailureCode,
-            canCreate: canCreate, hint: footerHint,
-            cancel: { dismiss() }, create: create,
-            recoveryAvailable: !creationState.permitsCreation, recover: recoverCreatedVM,
-            workingLabel: conversion.map { $0.format.conversionLabel(percent: $0.percent) } ?? "",
-            stop: importCancel.map { handle in { handle.cancel() } })
-    }
-}
-
-extension CreateVMSheet {
-    func recoverCreatedVM() {
-        guard !working, !creationState.permitsCreation else { return }
-        let loaded = creationState.recover(adopt: library.add)
-        if loaded { dismiss() }
-        else { error = creationState.recoveryFailureMessage }
-    }
-}
-
-extension CreateVMSheet {
-    func completeCreation(_ outcome: HVFCreationOutcome?) {
-        conversion = nil
-        var result = creationState.complete(outcome, adopt: library.add)
-        // Cancel is the user's own choice: back to the fields with no error, and a waiting quit goes ahead.
-        let cancelled = importCancel?.isCancelled == true && !result.dismiss && creationState.permitsCreation
-        if cancelled { result = (false, "", "") }
-        importCancel = nil
+    private func completeCreation(_ outcome: HVFCreationOutcome?) {
+        let result = creationState.complete(outcome, adopt: library.add)
         creationFailureCode = result.code
         error = result.message
         if result.dismiss { dismiss() }
         library.preparingNewVM = false
-        library.finishVMPreparation(succeeded: result.dismiss || cancelled)
+        library.finishVMPreparation(succeeded: result.dismiss)
+    }
+
+    private func recoverCreatedVM() {
+        guard !working, !creationState.permitsCreation else { return }
+        if creationState.recover(adopt: library.add) { dismiss() }
+        else { error = creationState.recoveryFailureMessage }
+    }
+
+    private func clearInputError() {
+        guard creationState.permitsCreation, creationFailureCode == "hvf-import-invalid" else { return }
+        error = ""
+        creationFailureCode = ""
     }
 }

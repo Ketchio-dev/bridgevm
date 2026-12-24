@@ -66,14 +66,14 @@ final class HvfParallelsImportTests: XCTestCase {
         var path = ""
         let binding = Binding(get: { path }, set: { path = $0 })
         for dropped in [vm, disk] {
-            XCTAssertEqual(FirstRunMediaChoice.disk.droppedFile([dropped]), dropped)
-            XCTAssertNil(FirstRunMediaChoice.installer.droppedFile([dropped]))
+            XCTAssertEqual(NewVMDraft.Kind.importDisk.droppedFile([dropped]), dropped)
+            XCTAssertNil(NewVMDraft.Kind.installWindows.droppedFile([dropped]))
             XCTAssertTrue(LibraryFileField.selectDrop([dropped], directory: false, parallelsDisk: true, path: binding))
             XCTAssertEqual(path, dropped.path)
             XCTAssertFalse(LibraryFileField.selectDrop([dropped], directory: false, path: binding), "other file fields")
         }
         XCTAssertFalse(LibraryFileField.selectDrop([fixture.root], directory: false, parallelsDisk: true, path: binding))
-        XCTAssertNil(FirstRunMediaChoice.disk.droppedFile([fixture.root]))
+        XCTAssertNil(NewVMDraft.Kind.importDisk.droppedFile([fixture.root]))
         XCTAssertNotNil(VMLibrary.windowsHVFImportError(targetDiskPath: fixture.root.path, varsPath: ""))
     }
 
@@ -83,7 +83,7 @@ final class HvfParallelsImportTests: XCTestCase {
         let vm = fixture.root.appendingPathComponent("Windows 11.pvm", isDirectory: true)
         let (first, _) = try makeDisk("harddisk1.hdd", in: vm)
         _ = try makeDisk("harddisk2.hdd", in: vm)
-        XCTAssertEqual(FirstRunMediaChoice.disk.droppedFile([vm]), vm, "the form then says what to choose")
+        XCTAssertEqual(NewVMDraft.Kind.importDisk.droppedFile([vm]), vm, "the form then says what to choose")
         XCTAssertEqual(VMLibrary.windowsHVFImportError(targetDiskPath: vm.path, varsPath: ""), HvfParallelsDisk.severalDisks)
         XCTAssertNil(VMLibrary.windowsHVFImportError(targetDiskPath: first.path, varsPath: ""))
     }

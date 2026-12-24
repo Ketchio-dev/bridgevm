@@ -11,10 +11,10 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
 
     func testOptionalRowsStartCollapsedAndOpenForAChosenPath() async throws {
         // Name and disk; then UEFI variables and TPM folder; then the two TPM recovery files.
-        for (draft, fields) in [(FirstRunFormDraft(), ["VM name", "File path"]),
-            (FirstRunFormDraft(originalVMFilesOpened: true), ["VM name", "File path", "File path", "Folder path"]),
-            (FirstRunFormDraft(varsPath: "/owned/vars.fd"), ["VM name", "File path", "File path", "Folder path"]),
-            (FirstRunFormDraft(vtpmPath: "/owned/tpm"), ["VM name", "File path", "File path", "Folder path", "File path", "File path"])] {
+        for (draft, fields) in [(NewVMDraft(kind: .importDisk), ["e.g. Windows 11", "File path"]),
+            (NewVMDraft(kind: .importDisk, originalVMFilesOpened: true), ["e.g. Windows 11", "File path", "File path", "Folder path"]),
+            (NewVMDraft(kind: .importDisk, varsPath: "/owned/vars.fd"), ["e.g. Windows 11", "File path", "File path", "Folder path"]),
+            (NewVMDraft(kind: .importDisk, vtpmPath: "/owned/tpm"), ["e.g. Windows 11", "File path", "File path", "Folder path", "File path", "File path"])] {
             try await page(draft) { host in
                 XCTAssertEqual(UI.fields(host).map { $0.placeholderString ?? "" }, fields, "\(draft)")
             }
@@ -24,7 +24,7 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
     /// A chosen UEFI or TPM path keeps the group open, so no file the import uses is hidden, and
     /// clearing that field does not close the group under the pointer.
     func testGroupHoldingAChosenFileStaysOpen() {
-        var draft = FirstRunFormDraft(varsPath: "/owned/vars.fd")
+        var draft = NewVMDraft(kind: .importDisk, varsPath: "/owned/vars.fd")
         draft.showsOriginalVMFiles.toggle()
         XCTAssertTrue(draft.showsOriginalVMFiles)
         draft.varsPath = ""
@@ -33,13 +33,13 @@ final class FirstRunImportOptionalFilesTests: XCTestCase {
         XCTAssertFalse(draft.showsOriginalVMFiles, "an empty group closes")
     }
 
-    private func page(_ draft: FirstRunFormDraft, size: NSSize = NSSize(width: 900, height: 850),
+    private func page(_ draft: NewVMDraft, size: NSSize = NSSize(width: 900, height: 850),
                       _ body: (NSView) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = LibraryModel(rootURL: root, migrateLegacy: false, startsModelsAutomatically: false)
-        let host = NSHostingView(rootView: UI.WindowDraft(library: library, draft: draft))
+        let host = NSHostingView(rootView: UI.Form(library: library, draft: draft))
         host.appearance = NSAppearance(named: .aqua)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [], backing: .buffered, defer: true)
         window.contentView = host

@@ -38,13 +38,13 @@ final class CreateVMDriverSelectionTests: XCTestCase {
         selection.chooseManifest("previous.tsv")
         XCTAssertTrue(selection.beginFetch())
 
-        let install = CreateVMSheet(library: library, mode: .windowsHVFInstall, name: "Fixture",
-                                    isoPath: "fixture.iso", drivers: selection)
+        let install = CreateVMSheet(library: library, draft: .constant(
+            NewVMDraft(name: "Fixture", isoPath: "fixture.iso", drivers: selection)))
         XCTAssertFalse(install.canCreate)
         install.create()
         XCTAssertFalse(library.preparingNewVM)
-        let imported = CreateVMSheet(library: library, mode: .windowsHVF, name: "Fixture",
-                                     drivers: selection, hvfTargetPath: "fixture.raw")
+        let imported = CreateVMSheet(library: library, draft: .constant(
+            NewVMDraft(kind: .importDisk, name: "Fixture", drivers: selection, diskPath: "fixture.raw")))
         XCTAssertTrue(imported.canCreate)
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
