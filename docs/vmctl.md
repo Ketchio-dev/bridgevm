@@ -111,7 +111,7 @@ health check. Each later command checks the current run independently.
 ## Machine-readable guest results
 
 Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `controls`, `exec`,
-`input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize` or `screenshot`.
+`input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
 
@@ -154,6 +154,19 @@ PowerShell script prints `not ready` and exits 7:
 Usage errors still print usage to stderr and exit 2. Native commands such
 as `list`, `status`, `start` and `stop` keep their own [native JSON schemas
 and exit rules](app-cli.md); they are not wrapped.
+
+## Check frame size without a screenshot
+
+Run `python3 scripts/vmctl.py frame-size MY_VM --json` to read the published
+2D framebuffer header for an app-owned run. Use a current BridgeVM app: the
+owner must confirm `standardAutomationPaths: true`. For example,
+`metadata` can be `{"scope":"last-published-2d-frame","width":1440,"height":900}`.
+This reads no pixels, creates no image and sends no command to Windows.
+
+The size can differ from the saved startup resolution. A frame can be stale
+or show firmware, especially during startup or a display change. Do not infer
+Windows DPI, the number of displays or current 3D output. If no stable frame
+is available, check `status` and wait for the display to publish one.
 
 ## Wait for changed pixels
 
@@ -437,7 +450,11 @@ path from a short command. Replies over 8 MiB are refused; write large results
 to the shared folder instead.
 
 Guest operations require one live app-owned own-HVF run whose saved
-configuration still matches. The tool checks the run identity before writing
+configuration still matches. If Advanced Controls uses different disk, firmware,
+evidence or control paths, a current app reports `standardAutomationPaths: false`.
+Commands that use those files refuse the run rather than reading a previous frame
+or writing to the wrong channel. Older apps omit this check: use the saved paths.
+The tool checks the run identity before writing
 and after receiving a reply, and reads only new command-specific output.
 When the app reports a paused VM, the tool does not queue new guest commands,
 input or display changes. Choose **Resume** in BridgeVM first. You can still
