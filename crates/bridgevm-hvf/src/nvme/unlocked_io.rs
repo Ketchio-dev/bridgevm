@@ -32,12 +32,12 @@
 //! touches no guest RAM.
 //!
 //! Every wait for the flushes in flight covers these jobs too: a reset,
-//! shutdown, admin command (queue deletion among them), restore or export
-//! waits under the lock, and the thread running the transfer publishes
-//! without it, so nothing deadlocks, and a reset returns only after any READ
-//! has written guest RAM. Completions exist only in `finished`, which those
-//! paths post or drop under the lock, so none can reach a queue deleted or
-//! re-created meanwhile.
+//! shutdown, queue deletion, write-cache change, restore or export waits
+//! under the lock, and the thread running the transfer publishes without it,
+//! so nothing deadlocks, and a reset returns only after any READ has written
+//! guest RAM. Completions exist only in `finished`, which those paths post or
+//! drop under the lock, so none can reach a queue deleted or re-created
+//! meanwhile.
 
 use std::fs::File;
 use std::io;
@@ -144,7 +144,7 @@ fn copy_all(fd: RawFd, ptr: *mut u8, len: usize, offset: u64, write: bool) -> io
 /// [`NvmeController::take_io`] only. Run them after dropping the platform
 /// lock, on the vCPU's [`NvmeIoWorker`](super::NvmeIoWorker); the next drain
 /// under the lock posts their completions.
-#[must_use = "a waiting reset or admin command blocks until the jobs finish"]
+#[must_use = "a waiting reset or queue deletion blocks until the jobs finish"]
 pub struct NvmeIo {
     jobs: Vec<IoJob>,
     shared: Arc<Shared>,

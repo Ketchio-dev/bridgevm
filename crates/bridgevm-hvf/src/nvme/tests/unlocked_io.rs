@@ -377,6 +377,25 @@ fn a_reset_waits_for_a_held_read_and_a_recreated_queue_gets_no_stale_completion(
     let _ = fs::remove_file(path);
 }
 
+/// Windows asks for the health log while the disk is busy; waiting for the
+/// transfers would hold the platform lock for as long as the slowest.
+#[test]
+fn a_log_page_does_not_wait_for_a_held_read() {
+    let (mut ctrl, mut mem, path) = unlocked_controller("unlocked-io-log-page");
+    ring(&mut ctrl, &mut mem, 0, &read(0x35, 3, DATA_BASE));
+    let (in_flight, _) = while_held(&mut ctrl, &mut mem, |ctrl, mem| {
+        let cdw10 = (127 << 16) | u32::from(LOG_PAGE_SMART_HEALTH);
+        let log = encode_sqe(ADMIN_OP_GET_LOG_PAGE, 0x36, 0, DATA2_BASE, cdw10, 0, 0);
+        submit_admin(ctrl, mem, 2, &log);
+        assert_eq!(cqe(mem, ACQ_BASE, 2), (0x36, SC_SUCCESS));
+        ctrl.flush_reserved_slots(1)
+    });
+    assert_eq!(in_flight, 1, "the log page completed before the READ");
+    ctrl.complete_flushes(&mut mem, &mut Vec::new(), true);
+    assert_eq!(cqe(&mem, IO_CQ_BASE, 0), (0x35, SC_SUCCESS));
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn a_queue_deletion_waits_and_posts_the_held_read_first() {
     let (mut ctrl, mut mem, path) = unlocked_controller("unlocked-io-delete-sq");
@@ -491,7 +510,7 @@ fn a_transfer_dropped_unrun_fails_without_touching_guest_ram() {
     let (mut ctrl, mut mem, path) = unlocked_controller("unlocked-io-dropped");
     ring(&mut ctrl, &mut mem, 0, &read(0x91, 3, DATA_BASE));
     drop(ctrl.queued_io().expect("a queued transfer"));
-    // The wait a reset or admin command makes returns at once.
+    // The wait a reset or queue deletion makes returns at once.
     let mut events = Vec::new();
     ctrl.complete_flushes(&mut mem, &mut events, true);
     assert_eq!(cqe(&mem, IO_CQ_BASE, 0), (0x91, SC_INTERNAL_DEVICE_ERROR));

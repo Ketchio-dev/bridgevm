@@ -11,7 +11,7 @@
 //! results to the flush worker's `finished` list and calls `FLUSH_DONE_HOOK`,
 //! whose vCPU drain posts them under the lock, as for an async FLUSH. Either
 //! way they stay counted in flight, with their CQ slots held, until a drain
-//! takes them, so every reset, shutdown and admin-command wait covers them.
+//! takes them, so every reset, shutdown and queue-deletion wait covers them.
 //!
 //! The thread owns a view of guest RAM. The VMM declares each worker after
 //! the RAM backing, so dropping it, which joins the thread once it has run the
