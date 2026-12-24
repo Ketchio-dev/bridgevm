@@ -218,6 +218,7 @@ struct HvfVMSettingsSheet: View {
             HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
             if session.config.offersRetinaResolution && !session.config.virtioGpu3d { retinaToggle }
             if session.config.libraryContext?.config.virtioDisplayDriverInstalled == true { macPointerToggle }
+            if session.config.offersRetinaResolution { secondDisplayToggle }
             HvfDisplayDriverInstallButton(session: session) { _ in HvfDisplayDriverFlag.record(session) }
             HvfGraphics3DSetting(session: session)
         }

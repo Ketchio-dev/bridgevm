@@ -282,6 +282,8 @@ namespace BridgeVM {
             byte[] mode = Mode(null, -1);
             return new int[] { paths, Side(mode, 172), Side(mode, 176) };
         }
+        // Attached to the desktop or not.
+        public static bool Present() { return Name() != null; }
         public static int[] Place() {
             string device = Name();
             byte[] mode = device == null ? null : Mode(device, -1);
@@ -332,7 +334,16 @@ namespace BridgeVM {
             return "BVDISPLAY target=" + width + "x" + height + " virtio=found before=" + before + " after=" + Size(first) +
                 " primary=" + first + " layout=" + layout + " second=" + second + " result=" + result;
         }
+        // Older Guest Tools, or Windows' own settings, can have left the display off the desktop. Extending to every
+        // display puts it back (SDC_APPLY | SDC_TOPOLOGY_EXTEND), and then SetFirstMode has the layout to put right.
+        static void Attach(string second) {
+            byte[] adapter, was = null;
+            for (int i = 0; was == null && (adapter = Device(null, i)) != null; i++)
+                if (Text(adapter, 4, 64) != second && Text(adapter, 328, 256).Contains("VEN_1AF4&DEV_1050")) was = Mode(Text(adapter, 4, 64), -1);
+            if (SetDisplayConfig(0, null, 0, null, 0x84) == 0 && Side(was, 172) != 0) SetFirstMode(Side(was, 172), Side(was, 176));
+        }
         public static string SetMode(int width, int height) {
+            if (Present() && Place() == null) Attach(Name());
             string result = SetSize(Name(), width, height);
             int[] at = Place();
             return "BVDISPLAY2 target=" + width + "x" + height + " result=" + result + " at=" +

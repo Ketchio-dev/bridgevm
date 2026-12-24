@@ -46,6 +46,13 @@ extension HvfEngineSession {
         }
     }
 
+    func applySecondDisplayToggle(_ enabled: Bool,
+        publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
+        applySwitch("Second display", enabled, machine: true, \.secondDisplay, saved: { $0.secondDisplayEnabled ?? false }, publish: publish) {
+            $0.secondDisplayEnabled = enabled ? true : nil
+        }
+    }
+
     func applyDurableDiskWritesToggle(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> (isOn: Bool, message: String?) {
         applySwitch("Disk writes", enabled, \.durableDiskWrites, saved: { $0.durableDiskWritesEnabled ?? false }, publish: publish) {

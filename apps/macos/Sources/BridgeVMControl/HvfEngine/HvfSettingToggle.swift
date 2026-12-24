@@ -70,6 +70,12 @@ extension HvfVMSettingsSheet {
             enabled: session.canChange(.live)) { session.applyRetinaResolutionToggle($0).message }
     }
 
+    var secondDisplayToggle: HvfSettingToggle {
+        HvfSettingToggle(title: "Second display", id: "second-display", isOn: session.config.secondDisplay,
+            caption: "Experimental: Windows gets a second monitor in a window of its own, which you can move to another Mac display. App Windows isn’t available while this is on.",
+            enabled: session.canChange(.machine)) { session.applySecondDisplayToggle($0).message }
+    }
+
     static func retinaCaption(_ setting: Bool?) -> String {
         switch setting {
         case nil:

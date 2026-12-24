@@ -14,6 +14,12 @@ All notable changes to BridgeVM are documented in this file.
   not just buttons, and no longer need a separately built helper in Windows.
   `press-control` presses one of them by name. Needs the Guest Tools of this
   version. Not yet release-verified.
+- **Second display** (experimental, off by default), in the VM's Settings under
+  **Display**, gives Windows
+  another monitor in a window of its own, which can go on another Mac screen.
+  Each window sets its own display's size, and windows can be dragged from one to
+  the other. Needs the VirtIO display driver and the Guest Tools of this version;
+  App Windows and 3D graphics aren't available with it. Not yet release-verified.
 - **Open Windows files on Mac**, off by default in the VM's settings, adds
   **Open on Mac** to the menu Windows shows for a file (under **Show more
   options** in Windows 11). Documents, pictures, sound and video open in the

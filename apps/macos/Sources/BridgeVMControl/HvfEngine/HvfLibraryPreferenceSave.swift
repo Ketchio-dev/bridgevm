@@ -90,6 +90,7 @@ extension VMConfig {
         copy.networkEnabled = other.networkEnabled
         copy.durableDiskWritesEnabled = other.durableDiskWritesEnabled
         copy.rollbackEnabled = other.rollbackEnabled
+        copy.secondDisplayEnabled = other.secondDisplayEnabled
         copy.microphoneEnabled = other.microphoneEnabled
         copy.guestResolution = other.guestResolution
         copy.retinaResolution = other.retinaResolution
@@ -123,6 +124,7 @@ extension HvfEngineConfig {
         if saved.networkEnabled != previous.networkEnabled { rebound.virtioNet = launch.virtioNet }
         if saved.durableDiskWritesEnabled != previous.durableDiskWritesEnabled { rebound.durableDiskWrites = launch.durableDiskWrites }
         if saved.rollbackEnabled != previous.rollbackEnabled { rebound.rollback = launch.rollback }
+        if saved.secondDisplayEnabled != previous.secondDisplayEnabled { rebound.secondDisplay = launch.secondDisplay }
         if saved.microphoneEnabled != previous.microphoneEnabled { rebound.microphoneEnabled = launch.microphoneEnabled }
         if saved.guestResolution != previous.guestResolution { rebound.guestResolution = launch.guestResolution }
         if saved.retinaResolution != previous.retinaResolution { rebound.retinaResolution = launch.retinaResolution }

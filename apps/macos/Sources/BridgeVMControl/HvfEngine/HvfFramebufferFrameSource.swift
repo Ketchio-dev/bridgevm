@@ -29,8 +29,14 @@ final class HvfFramebufferFrameSource {
     private typealias DisplayFiles = (evidenceDir: String, framebuffer: String, cursor: String, iosurface: URL)
     private var cachedDisplayFiles: DisplayFiles?
 
-    init(session: HvfEngineSession) {
+    private let display: HvfGuestDisplay
+
+    /// The view that shows the whole display, not an app window's part of it.
+    var wholeView: FBLayerView? { views.allObjects.first { $0.crop == nil && $0.window != nil } }
+
+    init(session: HvfEngineSession, display: HvfGuestDisplay = .first) {
         self.session = session
+        self.display = display
     }
 
     /// `view` shows this source's frames from now on, the current one at once.
@@ -52,7 +58,7 @@ final class HvfFramebufferFrameSource {
         let remaining = views.allObjects
         // A detached VM view no longer owns the size. A replacement (even hidden) or
         // App Windows still does; closing one of its crops never changes the desktop.
-        if view.crop == nil, let session, session.appWindows == nil, !remaining.contains(where: { $0.crop == nil }) {
+        if display == .first, view.crop == nil, let session, session.appWindows == nil, !remaining.contains(where: { $0.crop == nil }) {
             session.displayResize.viewClosed()
         }
         guard remaining.isEmpty else { return }
@@ -212,8 +218,8 @@ final class HvfFramebufferFrameSource {
     private var displayFiles: DisplayFiles? {
         guard let evidenceDir = session?.config.evidenceDir else { return nil }
         if cachedDisplayFiles?.evidenceDir != evidenceDir {
-            let framebuffer = evidenceDir + "/display.fb"
-            cachedDisplayFiles = (evidenceDir, framebuffer, HvfGuestCursorFile.path(evidenceDir: evidenceDir),
+            let framebuffer = evidenceDir + "/" + display.framebuffer
+            cachedDisplayFiles = (evidenceDir, framebuffer, evidenceDir + "/" + display.cursor,
                                   URL(fileURLWithPath: framebuffer + ".iosurface", isDirectory: false))
         }
         return cachedDisplayFiles
