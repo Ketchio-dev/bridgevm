@@ -14,6 +14,7 @@ final class HvfVMSettingsSheetRenderTests: XCTestCase {
         XCTAssertTrue(Destination.matches("3D").isEmpty)
         XCTAssertEqual(Destination.matches("3D graphics", displayTerms: "3D graphics"), [.display])
         XCTAssertEqual(Destination.matches("Install Display Driver"), [.display])
+        XCTAssertEqual(Destination.matches("Startup resolution"), [.display])
         XCTAssertEqual(Destination.matches("Enable networking"), [.network])
         XCTAssertEqual(Destination.matches("Discard changes at shutdown"), [.disk])
         XCTAssertEqual(Destination.matches("Print to Mac"), [.sharing])
