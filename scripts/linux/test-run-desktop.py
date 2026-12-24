@@ -202,6 +202,18 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             display.write_bytes(original.read_bytes())
             self.assertEqual(resize(frame)["error"], "frame-unavailable")
             original.replace(display)
+            frame = shot()
+            from vmctl_frame import dimensions
+
+            def rotate_after_read(*args, **kwargs):
+                size = dimensions(*args, **kwargs)
+                display.rename(original)
+                display.write_bytes(original.read_bytes())
+                return size
+
+            with patch("desktop_socket.dimensions", side_effect=rotate_after_read):
+                self.assertEqual(resize(frame)["error"], "frame-unavailable")
+            original.replace(display)
             self.assertEqual(control.read_bytes(), b"")
             console.allow_click = True
             frame = shot()

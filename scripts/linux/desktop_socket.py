@@ -148,10 +148,10 @@ class SocketConsole(Console):
                 area = (meta["cropX"], meta["cropY"], meta["width"], meta["height"])
                 current = capture(self.display, timeout=0.2, crop=area, expected_size=(w, h),
                                   include_digest=True, digest_prefix=self.session.encode())[1]
-                check_file(self.display)
                 if (current["rgbDigest"] != digest or current["sequence"] <= meta["sequence"]
                         or struct.pack("<Q", current["sequence"]) != sequence):
                     return {"ok": False, "error": "stale-frame"}
+            check_file(self.display)
             if os.pread(fd, 8, 24) != sequence:
                 return {"ok": False, "error": "stale-frame"}
         except (ValueError, OSError):
