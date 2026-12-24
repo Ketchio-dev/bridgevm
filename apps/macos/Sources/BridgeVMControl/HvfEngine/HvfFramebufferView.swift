@@ -83,6 +83,8 @@ final class FBLayerView: HvfFramebufferTextInput {
     var dragOutEvent: NSEvent?
     var draggedOut: HvfDragOutOffer?
     var mouseButtonHeld: () -> Bool = { NSEvent.pressedMouseButtons & 1 == 1 }
+    /// HvfMouseCapture.hold; tests replace it so they never touch the Mac's pointer.
+    var holdMacPointer: (CGPoint?) -> Void = { HvfMouseCapture.hold(at: $0) }
     func releaseForDragOut() { pointerCapture.cancel() }
 
     func updateSession(_ next: HvfEngineSession) {
@@ -248,6 +250,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// session's frame source reads and shows the frame (HvfFramebufferFrameSource.refresh).
     @discardableResult func refreshFrame(at timestamp: TimeInterval, target: TimeInterval = .infinity) -> HvfDisplayTick {
         synchronizeTextInputTarget()
+        if session?.mouseCaptureUnavailable != nil { releaseMouse() }
         defer {
             flushPendingPointerMove()
             updateGuestCursor(pointer: hostPointer(), reload: true)
@@ -266,6 +269,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// which publishes changes, and SwiftUI on macOS 15 aborts on a change during its own teardown ("Fatal
     /// access conflict detected", seen on the CI runner with the stop-wait strip): the cancel waits one turn.
     func teardown(whileSwiftUITearsDown: Bool = false) {
+        releaseMouse(later: whileSwiftUITearsDown)
         pointerCapture.cancel()
         giveBackInputSource()
         if whileSwiftUITearsDown {
@@ -285,9 +289,18 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        if looked(event) { return }
         updateGuestCursor(pointer: point(event))
         guard hasGuestSize else { return }
         pointerMoves.offer(point(event))
+    }
+
+    /// Adds a captured mouse's movement to what the next display tick sends.
+    private func looked(_ event: NSEvent) -> Bool {
+        guard crop == nil, let session, session.mouseCaptured else { return false }
+        session.mouseLook.dx += event.deltaX
+        session.mouseLook.dy += event.deltaY
+        return true
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -301,6 +314,7 @@ final class FBLayerView: HvfFramebufferTextInput {
 
     override func mouseDragged(with event: NSEvent) {
         cancelModifierTap() // a modifier pressed during a drag modifies the drop, as during a click
+        if looked(event) { return }
         updateGuestCursor(pointer: point(event))
         guard hasGuestSize else { return }
         let location = whileHeld(point(event), button: event.buttonNumber)
@@ -497,6 +511,15 @@ final class FBLayerView: HvfFramebufferTextInput {
         layer?.borderColor = shown ? NSColor.controlAccentColor.cgColor : nil
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard crop == nil, session?.mouseCaptured == true, HvfMouseCapture.isShortcut(event) else {
+            return super.performKeyEquivalent(with: event)
+        }
+        cancelModifierTap()
+        releaseMouse()
+        return true
+    }
+
     override var guestInputAvailable: Bool { session != nil && hasGuestSize }
     override var guestInputIdentity: HvfTextInputTargetIdentity? { session?.textInputTarget }
     override func sendGuestKeyEvent(_ event: NSEvent) -> Bool {
@@ -534,6 +557,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     private func cancelGuestInputTarget() {
         cancelModifierTap()
         cancelTextComposition()
+        releaseMouse()
         if crop == nil { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
     }
 
@@ -543,6 +567,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     private func releaseGuestInputForFocusLoss() {
         cancelModifierTap()
         commitTextCompositionForFocusLoss()
+        releaseMouse()
         pointerCapture.cancel()
         session?.displayLostFocus()
     }
@@ -557,6 +582,8 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// view); `reload` (each display tick) reads display.cursor again. Only a running VM's file counts,
     /// so a stopped VM gives the arrow back.
     func updateGuestCursor(pointer: CGPoint?, reload: Bool = false) {
+        // Captured, the Mac's pointer is hidden: Windows' own shows where it is, if the app in front shows it.
+        let pointer = session?.mouseCaptured == true ? nil : pointer
         if reload {
             let live = session?.guestCursorIsLive == true && hasGuestSize
             guestCursor.refresh(path: live ? frameSource.guestCursorPath : nil)
@@ -598,6 +625,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     }
 
     private func flushPendingPointerMove() {
+        if session?.mouseCaptured == true { pointerMoves.reset(); if crop == nil { session?.flushMouseLook() } }
         guard let location = pointerMoves.take(), let session, hasGuestSize else { return }
         session.sendPointerMove(location: location, viewSize: bounds.size, imageSize: guestSize, crop: crop)
     }

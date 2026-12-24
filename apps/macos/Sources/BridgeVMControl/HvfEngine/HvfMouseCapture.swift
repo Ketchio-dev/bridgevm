@@ -1,0 +1,111 @@
+#if canImport(AppKit)
+import AppKit
+import SwiftUI
+
+/// View > Capture Mouse, for games that turn with the mouse: the Mac pointer is hidden and held still, and Windows
+/// gets how far the mouse moved, with clicks and scrolls where its own pointer is (`here`, bvagent-pointer-input.cs).
+enum HvfMouseCapture {
+    static let shortcut = KeyboardShortcut("m", modifiers: [.control, .command])
+
+    /// ⌃⌘M, which the Mac keeps from Windows (HvfHostKeyCommand.isReservedForMac).
+    static func isShortcut(_ event: NSEvent) -> Bool {
+        event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.control, .command]
+            && HvfModifierChord.keyName(keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "", shift: false) == "m"
+    }
+
+    /// Holds the Mac pointer, hidden, at `point` (global display coordinates, from the top left), or lets it go for nil.
+    /// At the display's middle no click can land on the menu bar or another window.
+    @MainActor static func hold(at point: CGPoint?) {
+        if let point { CGWarpMouseCursorPosition(point); NSCursor.hide() } else { NSCursor.unhide() }
+        CGAssociateMouseAndMouseCursorPosition(point == nil ? 1 : 0)
+    }
+}
+
+extension HvfEngineSession {
+    /// Why the mouse cannot be captured now; a captured one is let go then.
+    var mouseCaptureUnavailable: String? {
+        if isLinuxGuest { return "not available for Linux" }
+        guard case .connected = connectionState, serviceStarted else { return "Windows isn’t ready" }
+        if pause.holdsInput { return "resume Windows first" }
+        if appWindows != nil { return "leave App Windows first" }
+        return inputDriver.router.takes(.relativePointer) ? nil : "needs current Guest Tools"
+    }
+
+    /// Sends the whole counts moved since the last send. What Windows cannot take yet stays in the sum.
+    func flushMouseLook() {
+        let limit = CGFloat(HvfPointerInputEncoding.maxRelative)
+        let x = Int(max(-limit, min(limit, mouseLook.dx))), y = Int(max(-limit, min(limit, mouseLook.dy)))
+        guard mouseCaptured, !pause.holdsInput, x != 0 || y != 0,
+              inputDriver.route(.pointer("moveby:\(x),\(y)"), binding: inputBinding) == .queued else { return }
+        mouseLook.dx -= CGFloat(x); mouseLook.dy -= CGFloat(y)
+    }
+}
+
+extension FBLayerView {
+    func captureMouse() {
+        guard let session, !session.mouseCaptured, session.mouseCaptureUnavailable == nil, crop == nil, guestInputAvailable,
+              windowIsKey(), let window, window.makeFirstResponder(self) else { return }
+        releaseForDragOut() // a button held now goes up at its own place
+        session.mouseLook = .zero
+        session.mouseCaptured = true
+        let middle = window.convertPoint(toScreen: convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil))
+        holdMacPointer(CGPoint(x: middle.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - middle.y))
+    }
+
+    /// `later`: SwiftUI is tearing the view down and must not see the session change now.
+    func releaseMouse(later: Bool = false) {
+        guard crop == nil, let session, session.mouseCaptured else { return }
+        releaseForDragOut() // held buttons go up while they still count as captured: without a position
+        holdMacPointer(nil)
+        if later { DispatchQueue.main.async { session.mouseCaptured = false } } else { session.mouseCaptured = false }
+    }
+}
+
+/// The View menu's item. It says why when it is off.
+struct HvfMouseCaptureCommands: Commands {
+    var body: some Commands {
+        CommandGroup(after: .toolbar) { HvfMouseCaptureMenuItem() }
+    }
+}
+
+private struct HvfMouseCaptureMenuItem: View {
+    @ObservedObject var target = HvfVirtualMachineMenuTarget.shared
+
+    var body: some View {
+        if let session = target.display?.session { Item(session: session) } else { Button("Capture Mouse") {}.disabled(true) }
+    }
+
+    private struct Item: View {
+        @ObservedObject var session: HvfEngineSession
+
+        var body: some View {
+            let reason = session.mouseCaptured ? nil : session.mouseCaptureUnavailable
+            Button(session.mouseCaptured ? "Release Mouse" : "Capture Mouse" + (reason.map { " (\($0))" } ?? "")) {
+                guard let view = session.frameSource.vmView else { return }
+                if session.mouseCaptured { view.releaseMouse() } else { view.captureMouse() }
+            }
+            .keyboardShortcut(HvfMouseCapture.shortcut)
+            .disabled(reason != nil)
+            .accessibilityIdentifier("runtime.captureMouse")
+        }
+    }
+}
+
+/// Shown over Windows for as long as the mouse is captured.
+struct HvfMouseCaptureNotice: View {
+    @ObservedObject var session: HvfEngineSession
+
+    var body: some View {
+        if session.mouseCaptured {
+            Text("Mouse captured. Press ⌃⌘M to release it.")
+                .font(.callout)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .padding(12)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("bridgevm.runtime.mouseCaptured")
+        }
+    }
+}
+#endif

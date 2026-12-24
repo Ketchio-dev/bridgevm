@@ -19,6 +19,8 @@ enum HvfInputCapability: String {
     case middleButton = "BVINPUT_POINTER MIDDLE"
     /// `backpress`, `backrelease`, `forwardpress` and `forwardrelease`: a mouse's back and forward buttons.
     case xButtons = "BVINPUT_POINTER XBUTTONS"
+    /// `moveby:<dx>,<dy>`, and `here` for a button's or scroll's position (HvfMouseCapture).
+    case relativePointer = "BVINPUT_POINTER RELATIVE"
     /// `CARET <id>` answers where the guest's text caret is (HvfGuestCaret.swift).
     case caret = "BVINPUT_TEXT CARET"
     /// A text request may use the queued editor-dispatch extension.
@@ -49,6 +51,7 @@ struct HvfInputCapabilitiesRequest {
             return (takes(.scrollUnits) || fields[0] != "scrollunits") && (takes(.pointerModifiers) || fields.count < 3)
                 && (takes(.middleButton) || !fields[0].hasPrefix("middle"))
                 && (takes(.xButtons) || !(fields[0].hasPrefix("back") || fields[0].hasPrefix("forward")))
+                && (takes(.relativePointer) || !(fields[0] == "moveby" || fields.count > 1 && fields[1].hasSuffix("here")))
         }
         guard case let .key(command) = event else { return true }
         let key = HvfModifierChord.heldAction(command) ?? command

@@ -5,6 +5,8 @@ enum HvfPointerInputEncoding {
     /// each at most once and in this order (the key chords' order). The agent presses them before the action's
     /// events and releases them after, in reverse, in the same batch (scripts/win-assets/bvagent-pointer-input.cs).
     static let modifierOrder = "wcas"
+    /// The agent's bound on each axis of one `moveby:`.
+    static let maxRelative = 32_767
 
     static func eventCount(_ command: String) -> Int? {
         guard !command.isEmpty, command.utf8.count <= 64 else { return nil }
@@ -15,6 +17,13 @@ enum HvfPointerInputEncoding {
         }
         if command.hasPrefix("scroll") { return HvfPointerScrollEncoding.eventCount(command) }
         guard fields.count == 2 else { return nil }
+        if fields[0] == "moveby" {
+            let axes = fields[1].split(separator: ",", omittingEmptySubsequences: false)
+            let counts = axes.compactMap { axis in Int(axis).flatMap { String($0) == axis && abs($0) <= maxRelative ? $0 : nil } }
+            return axes.count == 2 && counts.count == 2 && counts != [0, 0] ? 1 : nil
+        }
+        // A button where the guest's pointer is.
+        if fields[1] == "here" { return fields[0] == "move" ? nil : eventCount(fields[0] + ":0x0") }
         if fields[0] == "wheel" {
             guard let ticks = Int(fields[1]), String(ticks) == fields[1],
                   ticks != 0, (-127...127).contains(ticks) else { return nil }

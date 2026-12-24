@@ -24,6 +24,8 @@ final class HvfFramebufferFrameSource {
     /// What the views show: an IOSurface or a CGImage, and its size in guest pixels.
     private var frame: (contents: Any, size: CGSize)?
     private let views = NSHashTable<FBLayerView>.weakObjects()
+    /// The VM window's own view, not an app window's.
+    var vmView: FBLayerView? { views.allObjects.first { $0.crop == nil } }
     /// The view whose display tick reads frames.
     private(set) weak var driver: FBLayerView?
     private typealias DisplayFiles = (evidenceDir: String, framebuffer: String, cursor: String, iosurface: URL)
