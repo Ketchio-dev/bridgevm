@@ -1,10 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$integration = Join-Path $PSScriptRoot '../tests/integration'
-. (Join-Path $integration 'window-inventory-error-child.ps1')
-& (Join-Path $integration 'window-inventory-owned-child-contract.ps1')
 $root = Join-Path ([IO.Path]::GetTempPath()) ('BridgeVM inventory errors ' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $root | Out-Null
-$run = New-B6TipEvidenceRun; $failed = $true
 $module = Join-Path $root 'bvagent-window-inventory.ps1'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'win-assets/bvagent-window-inventory.ps1') -Destination $module
 $prefix = '$ErrorActionPreference = ''Continue''' + "`n. '" + $module.Replace("'", "''") + "'`n"
@@ -33,9 +29,12 @@ try {
     foreach ($name in $cases.Keys) {
         $script = Join-Path $root ($name + '.ps1')
         [IO.File]::WriteAllText($script, $prefix + $cases[$name] + "`nWrite-Output 'UNREACHED'`n", [Text.Encoding]::UTF8)
-        $result = Invoke-BvInventoryErrorChild -Run $run -Name $name -Script $script
-        if ($name -eq 'native_failure' -and $result.Error -cnotmatch 'BvFixtureProviderFailure') { throw 'Native failure fixture did not reach the emitted provider' }
+        $stdout = Join-Path $root 'stdout.txt'; $stderr = Join-Path $root 'stderr.txt'
+        $child = Start-Process (Get-Process -Id $PID).Path -PassThru -Wait -RedirectStandardOutput $stdout -RedirectStandardError $stderr `
+            -ArgumentList @('-NoLogo', '-NoProfile', '-File', ('"' + $script + '"'))
+        $errorText = [IO.File]::ReadAllText($stderr)
+        if ($child.ExitCode -eq 0 -or (Get-Item $stdout).Length -ne 0 -or !$errorText) { throw "$name did not fail closed under unguarded Continue" }
+        if ($name -eq 'native_failure' -and $errorText -cnotmatch 'BvFixtureProviderFailure') { throw 'Native failure fixture did not reach the emitted provider' }
     }
-    $failed = $false
-} finally { Complete-BvInventoryErrorRun $run $root $failed }
+} finally { Remove-Item -LiteralPath $root -Recurse -Force }
 Write-Output 'PASS: unguarded Continue cannot leak inventory rows or hide provider failures'
