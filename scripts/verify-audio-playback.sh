@@ -89,10 +89,6 @@ launch_options=()
 if [[ -n "${BRIDGEVM_PREBUILT_PROBE:-}" ]]; then
   launch_options+=(--release --skip-build)
 fi
-if [[ -n "${VIOGPU3D_DIR:-}" ]]; then
-  launch_options+=(--virtio-gpu-3d --gpu-trace "$OUT/virtio-gpu.jsonl"
-    --gpu-trace-protocol venus --viogpu3d-dir "$VIOGPU3D_DIR")
-fi
 
 # Run the launcher and its children in their own process group.
 set -m
