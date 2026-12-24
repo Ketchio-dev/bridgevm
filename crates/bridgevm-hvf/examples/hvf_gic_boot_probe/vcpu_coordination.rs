@@ -13,6 +13,9 @@ mod secondary_stop;
 pub(crate) use secondary_stop::SecondaryUnexpectedStop;
 #[path = "vcpu_coordination/shutdown.rs"]
 mod shutdown;
+#[path = "vcpu_coordination/shutdown_join.rs"]
+mod shutdown_join;
+pub(crate) use shutdown_join::SecondaryVcpuStopResult;
 #[path = "vcpu_coordination/stop_outcome.rs"]
 mod stop_outcome;
 
@@ -27,10 +30,6 @@ pub(crate) struct VcpuControl {
     /// the handle-lifetime barrier: shutdown holds it while requesting an
     /// exit, and the owner clears it before dropping `HvVcpuGuard`.
     pub(crate) vcpu: Mutex<Option<HvVcpuT>>,
-    pub(crate) created: AtomicBool,
-    /// One owner-thread snapshot, published before the live handle is
-    /// withdrawn. Guest RAM is not interpreted until all threads are joined.
-    pub(crate) final_state: Mutex<Option<VcpuFinalState>>,
     pub(crate) exits: AtomicU64,
     pub(crate) run_error: AtomicBool,
     pub(crate) mpidr: u64,
@@ -46,8 +45,6 @@ impl VcpuControl {
             context: AtomicU64::new(0),
             resume: Mutex::new(None),
             vcpu: Mutex::new(None),
-            created: AtomicBool::new(false),
-            final_state: Mutex::new(None),
             exits: AtomicU64::new(0),
             run_error: AtomicBool::new(false),
             mpidr: 0x8000_0000 | machine::cpu_mpidr(index),
@@ -62,7 +59,6 @@ impl VcpuControl {
     }
     pub(crate) fn publish_vcpu(&self, vcpu: HvVcpuT) {
         let mut published = self.vcpu.lock().expect("secondary vCPU handle mutex");
-        self.created.store(true, Ordering::Release);
         assert!(
             published.replace(vcpu).is_none(),
             "secondary vCPU{} handle published twice",
@@ -206,7 +202,6 @@ pub(crate) struct SecondaryVcpuSpawnConfig {
     pub(crate) pre_run_drain_gate: Arc<PreRunDrainGate>,
     pub(crate) smp_trace: Option<Arc<SmpTrace>>,
     pub(crate) max_exits: u64,
-    pub(crate) generation: u64,
 }
 
 pub(crate) struct SecondaryVcpuThreadContext {
@@ -221,7 +216,6 @@ pub(crate) struct SecondaryVcpuThreadContext {
     pub(crate) controls: Vec<Arc<VcpuControl>>,
     pub(crate) smp_trace: Option<Arc<SmpTrace>>,
     pub(crate) max_exits: u64,
-    pub(crate) generation: u64,
 }
 
 impl SecondaryVcpuSet {
@@ -236,7 +230,6 @@ impl SecondaryVcpuSet {
             pre_run_drain_gate,
             smp_trace,
             max_exits,
-            generation,
         } = config;
         // Own each handle as soon as it is spawned: a later spawn failure
         // unwinds through this set and joins the already-started owners.
@@ -275,7 +268,6 @@ impl SecondaryVcpuSet {
                             controls: controls_for_thread,
                             smp_trace,
                             max_exits,
-                            generation,
                         },
                     )
                 })

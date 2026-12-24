@@ -2,6 +2,12 @@
 
 use crate::*;
 
+#[derive(Debug, Default)]
+pub(crate) struct SecondaryVcpuStopResult {
+    pub(crate) exit_counts: Vec<(u64, u64)>,
+    pub(crate) run_error: bool,
+}
+
 impl SecondaryVcpuSet {
     fn join_owners(&mut self) -> thread::Result<()> {
         if self.handles.is_empty() {
@@ -44,20 +50,9 @@ impl SecondaryVcpuSet {
             .iter()
             .map(|control| (control.index, control.exits.load(Ordering::SeqCst)))
             .collect();
-        let mut final_states = Vec::new();
-        let mut missing_final_states = Vec::new();
-        for control in &self.controls {
-            if let Some(state) = control.take_final_state() {
-                final_states.push(state);
-            } else if control.created.load(Ordering::Acquire) {
-                missing_final_states.push(control.index);
-            }
-        }
         SecondaryVcpuStopResult {
             exit_counts,
             run_error,
-            final_states,
-            missing_final_states,
         }
     }
 }

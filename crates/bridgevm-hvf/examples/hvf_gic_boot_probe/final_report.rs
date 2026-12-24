@@ -27,7 +27,7 @@ pub(crate) fn print_present_health(platform: &bridgevm_hvf::platform_virt::VirtP
     );
 }
 macro_rules! persist_and_report_stop {
-    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $last_pre_run_pc:ident, $last_watch_pc:ident, $last_watch_lr:ident, $stop_reason:ident, $stop_reason_code:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $wake_coordinator:ident, $wake_cancel_claims:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $diagnostic_generation:ident, $secondary_stop:ident, $drain_stats:ident, $unimpl:ident, $uart_triggers:ident, $xhci_hid_boot_key_triggers:ident, $xhci_setup_input_triggers:ident, $xhci_pointer_input_triggers:ident, $smp_trace:ident $(,)?) => {{
+    ($platform:ident, ($media:ident, $media_lease:ident), $vcpu:ident, $guest_ram:ident, $last_pc:ident, $stop_reason:ident, $exits:ident, $vtimer_exits:ident, $psci_calls:ident, $surplus_canceled_exits:ident, $wake_coordinator:ident, $wake_cancel_claims:ident, $boot_timer:ident, $boot_timer_elapsed:ident, $secondary_stop:ident, $drain_stats:ident, $unimpl:ident, $uart_triggers:ident, $xhci_hid_boot_key_triggers:ident, $xhci_setup_input_triggers:ident, $xhci_pointer_input_triggers:ident, $smp_trace:ident $(,)?) => {{
         let mut platform_guard = $platform.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let $platform = &mut *platform_guard;
         let serial = $platform.uart_output().to_vec();
@@ -47,167 +47,12 @@ macro_rules! persist_and_report_stop {
             );
         }
 
-        let fp = read_reg($vcpu, HV_REG_FP);
-        let lr = read_reg($vcpu, HV_REG_LR);
-        let sp_el0 = read_sys_reg($vcpu, HV_SYS_REG_SP_EL0);
-        let sp_el1 = read_sys_reg($vcpu, HV_SYS_REG_SP_EL1);
-        let vbar_el1 = read_sys_reg($vcpu, HV_SYS_REG_VBAR_EL1);
-        let elr_el1 = read_sys_reg($vcpu, HV_SYS_REG_ELR_EL1);
-        let esr_el1 = read_sys_reg($vcpu, HV_SYS_REG_ESR_EL1);
-        let far_el1 = read_sys_reg($vcpu, HV_SYS_REG_FAR_EL1);
-        let spsr_el1 = read_sys_reg($vcpu, HV_SYS_REG_SPSR_EL1);
-        let stage1_ctx = Stage1Context {
-            sctlr_el1: read_sys_reg($vcpu, HV_SYS_REG_SCTLR_EL1),
-            tcr_el1: read_sys_reg($vcpu, HV_SYS_REG_TCR_EL1),
-            ttbr0_el1: read_sys_reg($vcpu, HV_SYS_REG_TTBR0_EL1),
-            ttbr1_el1: read_sys_reg($vcpu, HV_SYS_REG_TTBR1_EL1),
-            mair_el1: read_sys_reg($vcpu, HV_SYS_REG_MAIR_EL1),
-        };
-        println!(
-            "REGS: pc={:#x} lr={lr:#x} fp={fp:#x} sp_el0={sp_el0:#x} sp_el1={sp_el1:#x}", $last_pc
-        );
-        $secondary_stop.report_with_primary(&$guest_ram, $vcpu, $exits, $diagnostic_generation);
-        print_gpr_context($vcpu);
-        println!(
-            "STAGE1: SCTLR={:#x} MMU={} TCR={:#x} TTBR0={:#x} TTBR1={:#x} MAIR={:#x}",
-            stage1_ctx.sctlr_el1,
-            stage1_ctx.sctlr_el1 & 1 != 0,
-            stage1_ctx.tcr_el1,
-            stage1_ctx.ttbr0_el1,
-            stage1_ctx.ttbr1_el1,
-            stage1_ctx.mair_el1
-        );
-        let pc_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "pc", $last_pc);
-        let lr_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "lr", lr);
-        let elr_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "elr", elr_el1);
-        let _vbar_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "vbar", vbar_el1);
-        let _far_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "far", far_el1);
-        let fp_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "fp", fp);
-        let _sp_el0_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "sp_el0", sp_el0);
-        let sp_el1_ipa = print_stage1_translation(&$guest_ram, &stage1_ctx, "sp_el1", sp_el1);
-        print_pe_owner(&$guest_ram, "pc", $last_pc);
-        print_pe_owner(&$guest_ram, "lr", lr);
-        print_translated_pe_owner(&$guest_ram, "pc", pc_ipa);
-        print_translated_pe_owner(&$guest_ram, "lr", lr_ipa);
-        print_translated_pe_owner(&$guest_ram, "elr", elr_ipa);
-        if $last_watch_pc != 0 {
-            print_pe_owner(&$guest_ram, "watch-pc", $last_watch_pc);
-            print_pe_owner(&$guest_ram, "watch-lr", $last_watch_lr);
-            let watch_pc_ipa =
-                print_stage1_translation(&$guest_ram, &stage1_ctx, "watch-pc", $last_watch_pc);
-            let watch_lr_ipa =
-                print_stage1_translation(&$guest_ram, &stage1_ctx, "watch-lr", $last_watch_lr);
-            print_translated_pe_owner(&$guest_ram, "watch-pc", watch_pc_ipa);
-            print_translated_pe_owner(&$guest_ram, "watch-lr", watch_lr_ipa);
+        print_vcpu_registers(0, $vcpu, $exits);
+        report_wake_attribution(&$wake_coordinator, &$wake_cancel_claims);
+        if let Some(trace) = &$smp_trace {
+            println!("SMP trace: overflow={}", trace.trace_overflow());
+            trace.dump();
         }
-        dump_guest_bytes(&$guest_ram, "CODE[pc]", $last_pc, 0x20, 0x60);
-        dump_guest_bytes(&$guest_ram, "CODE[lr]", lr, 0x28, 0x60);
-        dump_translated_guest_bytes(&$guest_ram, "CODE[pc]", pc_ipa, 0x20, 0x60);
-        dump_translated_guest_bytes(&$guest_ram, "CODE[lr]", lr_ipa, 0x28, 0x60);
-        print_translated_instruction_words(&$guest_ram, "CODE[pc]", $last_pc, pc_ipa, 0x20, 0x60);
-        print_translated_instruction_words(&$guest_ram, "CODE[lr]", lr, lr_ipa, 0x28, 0x60);
-        if fp != 0 {
-            dump_guest_bytes(&$guest_ram, "FRAME[fp]", fp, 0, 0x80);
-            dump_translated_guest_bytes(&$guest_ram, "FRAME[fp]", fp_ipa, 0, 0x80);
-            let frame_limit =
-                usize::try_from(env_u64("BRIDGEVM_FRAME_CHAIN_LIMIT", 12)).unwrap_or(12);
-            print_frame_chain(&$guest_ram, &stage1_ctx, fp, frame_limit.min(64));
-        }
-        if sp_el1 != 0 {
-            dump_guest_bytes(&$guest_ram, "STACK[sp_el1]", sp_el1, 0, 0x100);
-            dump_translated_guest_bytes(&$guest_ram, "STACK[sp_el1]", sp_el1_ipa, 0, 0x100);
-        }
-        dump_env_guest_bytes(&$guest_ram);
-
-        let mut rx = [0u64; 4];
-        for (i, r) in [HV_REG_X0, HV_REG_X0 + 1, HV_REG_X0 + 2, HV_REG_X0 + 9]
-            .iter()
-            .enumerate()
-        {
-            hv_vcpu_get_reg($vcpu, *r, &mut rx[i]);
-        }
-        println!(
-            "REG-HINTS: x0={:#x} x1={:#x} x2={:#x} x9={:#x}  (x0 device: {:?})",
-            rx[0],
-            rx[1],
-            rx[2],
-            rx[3],
-            machine::device_at(rx[0])
-        );
-        dump_guest_bytes_if_mapped(&$guest_ram, "REG-HINT[x0]", rx[0], 0x40, 0x100);
-        // Legacy late-DXE poll convention: x22 = polled address, x21 = expected value,
-        // x20 = last read. These registers are still useful breadcrumbs, but Windows
-        // high-VA/SVC stops must be read through the full GPR dump above.
-        let mut ry = [0u64; 3];
-        for (i, r) in [HV_REG_X0 + 20, HV_REG_X0 + 21, HV_REG_X0 + 22]
-            .iter()
-            .enumerate()
-        {
-            hv_vcpu_get_reg($vcpu, *r, &mut ry[i]);
-        }
-        println!(
-            "LEGACY-POLL-HINT: x22(addr)={:#x} (dev {:?})  x21(expect)={:#x}  x20(last)={:#x}",
-            ry[2],
-            machine::device_at(ry[2]),
-            ry[1],
-            ry[0]
-        );
-        dump_guest_bytes_if_mapped(&$guest_ram, "LEGACY-POLL[x22]", ry[2], 0, 0x100);
-        if ry[1] != ry[2] {
-            dump_guest_bytes_if_mapped(&$guest_ram, "LEGACY-POLL[x21]", ry[1], 0, 0x100);
-        }
-        if ry[0] != ry[1] && ry[0] != ry[2] {
-            dump_guest_bytes_if_mapped(&$guest_ram, "LEGACY-POLL[x20]", ry[0], 0, 0x100);
-        }
-        let mut cpsr = 0u64;
-        hv_vcpu_get_reg($vcpu, HV_REG_CPSR, &mut cpsr);
-        println!(
-            "CPSR={cpsr:#x}  DAIF: D={} A={} I(irq-masked)={} F={}  EL={}",
-            (cpsr >> 9) & 1,
-            (cpsr >> 8) & 1,
-            (cpsr >> 7) & 1,
-            (cpsr >> 6) & 1,
-            (cpsr >> 2) & 3
-        );
-        println!(
-        "EL1_EXC: VBAR={vbar_el1:#x} ELR={elr_el1:#x} ESR={esr_el1:#x} ({}) FAR={far_el1:#x} SPSR={spsr_el1:#x}",
-        describe_esr(esr_el1)
-                );
-        print_pe_owner(&$guest_ram, "elr", elr_el1);
-        print_translated_pe_owner(&$guest_ram, "elr", elr_ipa);
-        dump_guest_bytes_if_mapped(&$guest_ram, "CODE[elr]", elr_el1, 0x20, 0x60);
-        dump_translated_guest_bytes(&$guest_ram, "CODE[elr]", elr_ipa, 0x20, 0x60);
-        print_translated_instruction_words(
-            &$guest_ram,
-            "CODE[elr]",
-            elr_el1,
-            elr_ipa,
-            0x20,
-            0x60,
-        );
-        let mut tr = [0u64; 4];
-        for (i, r) in [0xdf19u16, 0xdf1a, 0xdf11, 0xdf12].iter().enumerate() {
-            hv_vcpu_get_sys_reg($vcpu, *r, &mut tr[i]);
-        }
-        println!(
-            "TIMERS: CNTV_CTL={:#x} CNTV_CVAL={:#x} | CNTP_CTL={:#x} CNTP_CVAL={:#x}",
-            tr[0], tr[1], tr[2], tr[3]
-        );
-        let mut voff = 0u64;
-        hv_vcpu_get_vtimer_offset($vcpu, &mut voff);
-        crate::probe_runtime::vtimer_recovery::report_vtimer_mask($vcpu);
-        report_stall_diagnostics($vcpu, &$wake_coordinator, &$wake_cancel_claims, $smp_trace.as_deref());
-        let mut cntvoff = 0u64;
-        hv_vcpu_get_sys_reg($vcpu, 0xe703, &mut cntvoff); // CNTVOFF_EL2
-        let hcnt = host_cntvct();
-        let guest_cnt = hcnt.wrapping_sub(cntvoff);
-        let gap = (tr[1] as i128) - (guest_cnt as i128);
-        println!(
-        "CNTVCT: host={hcnt:#x} CNTVOFF_EL2={cntvoff:#x} vtimer_off={voff:#x} guest~={guest_cnt:#x}  CVAL={:#x}  gap={gap} ticks (~{} s @24MHz)",
-        tr[1],
-        gap / 24_000_000
-                );
-
         println!("=== EDK2 boot probe (with Apple hv_gic) ===");
         println!("stop: {}", $stop_reason);
         for record in &host_media { println!("{record}"); }
@@ -216,23 +61,6 @@ macro_rules! persist_and_report_stop {
         );
         $boot_timer.print_summary($boot_timer_elapsed, $exits, &$secondary_stop.exit_counts);
         $drain_stats.print_summary();
-        let last_prerun_pc_ipa = translated_ipa(&$guest_ram, &stage1_ctx, $last_pre_run_pc).ok();
-        let last_nonzero_irq_drain_pc_ipa = $drain_stats
-            .last_nonzero_pc
-            .and_then(|pc| translated_ipa(&$guest_ram, &stage1_ctx, pc).ok());
-        WfiWakeSummary {
-            $stop_reason: &$stop_reason,
-            $stop_reason_code,
-            $exits,
-            $vtimer_exits,
-            final_pc: $last_pc,
-            last_prerun_pc: Some($last_pre_run_pc),
-            final_pc_observation: wfi_pc_observation(&$guest_ram, pc_ipa),
-            last_prerun_pc_observation: wfi_pc_observation(&$guest_ram, last_prerun_pc_ipa),
-            last_nonzero_irq_drain_pc_observation: last_nonzero_irq_drain_pc_ipa
-                .map(|ipa| wfi_pc_observation(&$guest_ram, Some(ipa))),
-        }
-        .print(&$drain_stats);
         println!("unmodelled MMIO touched: {:?}", $unimpl);
         print_hid_semantic_summary($platform);
         if let Some(stats) = $platform.tpm_tis_stats() {

@@ -3,33 +3,6 @@ mod shutdown_tests;
 use super::*;
 
 #[test]
-fn vcpu_control_starts_off_with_linear_mpidr() {
-    let control = VcpuControl::new(17);
-
-    assert_eq!(*control.state.lock().unwrap(), PsciState::Off);
-    assert_eq!(control.entry.load(Ordering::SeqCst), 0);
-    assert_eq!(control.context.load(Ordering::SeqCst), 0);
-    assert_eq!(*control.vcpu.lock().unwrap(), None);
-    assert_eq!(control.index, 17);
-    assert_eq!(control.mpidr, 0x8000_0000 | machine::cpu_mpidr(17));
-    assert!(control.take_final_state().is_none());
-}
-
-#[test]
-fn psci_state_has_parked_secondary_transitions_reserved() {
-    let control = VcpuControl::new(1);
-    {
-        let mut state = control.state.lock().unwrap();
-        *state = PsciState::OnPending;
-        assert_eq!(*state, PsciState::OnPending);
-        *state = PsciState::On;
-        assert_eq!(*state, PsciState::On);
-        *state = PsciState::Off;
-    }
-    assert_eq!(*control.state.lock().unwrap(), PsciState::Off);
-}
-
-#[test]
 fn secondary_vcpu_handle_cannot_withdraw_during_shutdown_action() {
     let control = Arc::new(VcpuControl::new(1));
     let fake_handle = 0x1234;
@@ -72,34 +45,6 @@ fn secondary_vcpu_handle_cannot_withdraw_during_shutdown_action() {
         "withdrawal completed while a shutdown action held the handle"
     );
     assert_eq!(*control.vcpu.lock().unwrap(), None);
-}
-
-#[test]
-fn final_state_publication_is_one_shot_and_take_is_destructive() {
-    let control = VcpuControl::new(2);
-    let state = VcpuFinalState::test_state(2);
-
-    assert!(control.publish_final_state(state.clone()));
-    assert!(!control.publish_final_state(state.clone()));
-    assert_eq!(control.take_final_state(), Some(state));
-    assert!(control.take_final_state().is_none());
-}
-
-#[test]
-fn created_secondary_without_snapshot_is_reported_missing() {
-    let control = Arc::new(VcpuControl::new(1));
-    control.created.store(true, Ordering::Release);
-    let set = SecondaryVcpuSet {
-        shutdown: Arc::new(AtomicBool::new(false)),
-        terminal: Arc::new(SecondaryTerminalSignal::new()),
-        controls: vec![control],
-        handles: Vec::new(),
-    };
-
-    let result = set.shutdown_and_join();
-
-    assert!(result.final_states.is_empty());
-    assert_eq!(result.missing_final_states, vec![1]);
 }
 
 #[test]

@@ -11,7 +11,7 @@ use crate::*;
 use service_wake_interval::service_wake_interval;
 
 impl BootGeneration {
-    pub(super) unsafe fn start(probe: &mut Probe<'_>, diagnostic_generation: u64) -> Self {
+    pub(super) unsafe fn start(probe: &mut Probe<'_>) -> Self {
         let (config, vcpu, supervision) = (probe.config, probe.vcpu, probe.supervision);
         let drain_trace = DrainTrace {
             msix: config.trace_msix,
@@ -31,7 +31,6 @@ impl BootGeneration {
                 pre_run_drain_gate: Arc::clone(&pre_run_drain_gate),
                 smp_trace: smp_trace.clone(),
                 max_exits: config.max_exits,
-                generation: diagnostic_generation,
             })
         });
         let watchdog_generation = &supervision.watchdog_generation;
@@ -72,11 +71,6 @@ impl BootGeneration {
             surplus_canceled_exits: 0,
             psci_calls: 0,
             last_pc: 0,
-            last_pre_run_pc: 0,
-            watch_hits: 0,
-            last_watch_pc: 0,
-            last_watch_lr: 0,
-            stop_reason_code: None,
             requested_system_reset: false,
             pause_requested: false,
             suspend_requested: false,

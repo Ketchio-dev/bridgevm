@@ -84,10 +84,7 @@ fn joined_no_handle_owner(shutdown_before_wait: bool) {
     assert_eq!(observed.unwrap(), (PsciState::Off, false));
     assert!(!stopped.run_error);
     assert_eq!(stopped.exit_counts, vec![(1, 0)]);
-    assert!(stopped.final_states.is_empty());
-    assert!(stopped.missing_final_states.is_empty());
     assert_eq!(*control.vcpu.lock().unwrap(), None);
-    assert!(!control.created.load(Ordering::Acquire));
 }
 
 #[test]

@@ -80,12 +80,17 @@ pub(crate) fn ignore_reset_gpu_bar2_store(
         ttbr1_el1: read_system_register(HV_SYS_REG_TTBR1_EL1)?,
         mair_el1: read_system_register(HV_SYS_REG_MAIR_EL1)?,
     };
+    let translate = |va| Some(stage1::translate(mem, &stage1, va).ok()?.ipa);
     if stage1.sctlr_el1 & 1 == 0
-        || translated_ipa(mem, &stage1, fault.virtual_address).ok() != Some(fault.physical_address)
+        || translate(fault.virtual_address) != Some(fault.physical_address)
     {
         return None;
     }
-    let word = read_translated_instruction_word(mem, translated_ipa(mem, &stage1, pc).ok())?;
+    let mut word = [0; 4];
+    if !mem.read_into(translate(pc)?, &mut word) {
+        return None;
+    }
+    let word = u32::from_le_bytes(word);
     // Keep the aperture state stable until the faulting instruction retires.
     let platform = platform.lock().ok()?;
     if !platform.can_ignore_reset_gpu_bar2_store(

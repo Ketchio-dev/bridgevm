@@ -21,7 +21,6 @@ pub(crate) fn secondary_vcpu_thread(
         controls,
         smp_trace,
         max_exits,
-        generation,
     } = context;
     let mut vcpu: HvVcpuT = 0;
     let mut exit: *mut HvVcpuExit = null_mut();
@@ -118,25 +117,9 @@ pub(crate) fn secondary_vcpu_thread(
             break;
         }
     }
-    let final_psci_state = *state;
     drop(state);
     if vcpu != 0 {
-        // This thread owns `vcpu`. Capture after the terminal stop and before
-        // withdrawal/destruction; the primary reads only the published value.
-        let final_state = VcpuFinalState::capture_on_owner_thread(
-            control.index,
-            generation,
-            final_psci_state,
-            control.mpidr,
-            exits,
-            vcpu,
-        );
-        if !control.publish_final_state(final_state) {
-            println!(
-                "secondary vCPU{} final-state publication rejected: already published",
-                control.index
-            );
-        }
+        print_vcpu_registers(control.index, vcpu, exits);
         // Withdraw under the same mutex used by shutdown before the guard can
         // destroy the HVF object. This closes both the stale-value and
         // load-versus-destroy races on early secondary-thread exits.

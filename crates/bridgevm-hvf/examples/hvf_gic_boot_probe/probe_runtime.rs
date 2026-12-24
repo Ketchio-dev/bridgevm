@@ -25,8 +25,6 @@ mod system_reset_failure;
 #[cfg(feature = "venus")]
 #[path = "probe_runtime/venus_work_wake.rs"]
 mod venus_work_wake;
-#[path = "probe_runtime/vtimer_recovery.rs"]
-pub(crate) mod vtimer_recovery;
 
 use super::*;
 use crate::agent_console::ServiceThread;
@@ -145,7 +143,6 @@ unsafe fn run_vm(
     // vCPU0 runs on this thread.
     raise_vcpu_qos();
 
-    let (watch_addr, watch_target) = watchpoint_config();
     attach_boot_media(&mut platform, media, platform_cfg, ram_size);
     let mut guest_ram = MappedRam {
         base: machine::RAM_BASE,
@@ -157,7 +154,6 @@ unsafe fn run_vm(
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
     let supervision = BootSupervision::start(vcpu, config.watchdog_enabled);
     reset_vcpu_for_boot(vcpu);
-    arm_watchpoint_for_boot(vcpu, watch_addr);
     crate::suspend::remove_unfinished();
     let resume = if crate::suspend::resuming() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
@@ -190,8 +186,6 @@ unsafe fn run_vm(
         platform: Arc::new(Mutex::new(platform)),
         guest_ram,
         boot_dtb,
-        watch_addr,
-        watch_target,
         resume,
     };
     run_boots(
@@ -215,8 +209,6 @@ struct Vm {
     platform: Arc<Mutex<VirtPlatform>>,
     guest_ram: MappedRam,
     boot_dtb: Vec<u8>,
-    watch_addr: Option<u64>,
-    watch_target: u64,
     /// A suspended VM loaded into RAM and the devices; the first boot's vCPUs
     /// continue it.
     resume: Option<crate::suspend::Resume>,
@@ -364,7 +356,6 @@ struct Probe<'a> {
     vcpu: HvVcpuT,
     exit: *mut HvVcpuExit,
     ram: *mut u8,
-    watch_target: u64,
     platform: &'a Arc<Mutex<VirtPlatform>>,
     guest_ram: &'a mut MappedRam,
     nvme_io_worker: &'a mut NvmeIoWorker,
@@ -383,28 +374,6 @@ fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>, smp_trace: Option<&SmpTrace
     if let Ok(input) = std::env::var("BRIDGEVM_UART_RX") {
         platform.push_uart_input(input.as_bytes());
         println!("UART RX preloaded: {} bytes", input.len());
-    }
-}
-
-/// Crash-survivable snapshot: capture regs + full RAM BEFORE the reboot arm
-/// wipes guest RAM / resets the vCPU. Gated on BRIDGEVM_DUMP_ON_RESET;
-/// defaults to only the first reset so a gen1 bugcheck (venus StartDevice)
-/// is caught, not later gens.
-fn dump_on_reset(
-    resets_dumped: &mut u64,
-    reboot_count: u64,
-    vcpu: HvVcpuT,
-    ram: *mut u8,
-    ram_size: usize,
-) {
-    if let Some(dir) = dump_on_reset_dir() {
-        if *resets_dumped < dump_on_reset_max() {
-            println!(
-                "DUMP_ON_RESET: capturing reset #{resets_dumped} (reboot_count={reboot_count})"
-            );
-            dump_guest_state_on_reset(&dir, *resets_dumped, vcpu, ram, ram_size);
-            *resets_dumped += 1;
-        }
     }
 }
 
@@ -427,11 +396,6 @@ struct BootGeneration {
     surplus_canceled_exits: u64,
     psci_calls: u64,
     last_pc: u64,
-    last_pre_run_pc: u64,
-    watch_hits: u32,
-    last_watch_pc: u64,
-    last_watch_lr: u64,
-    stop_reason_code: Option<u32>,
     requested_system_reset: bool,
     pause_requested: bool,
     suspend_requested: bool,
@@ -521,8 +485,6 @@ unsafe fn run_boots(
         platform,
         mut guest_ram,
         boot_dtb,
-        watch_addr,
-        watch_target,
         mut resume,
     } = vm;
     let (media, ram_size) = (&config.media, config.ram_size);
@@ -544,19 +506,16 @@ unsafe fn run_boots(
         .then(|| VarsAutosaveThread::start(&platform, media_lease))
         .flatten();
     let mut reboot_count = 0u64;
-    let mut resets_dumped = 0u64;
 
     'reboot: loop {
         // Secondary vCPUs are intentionally scoped to one boot generation in
         // Stage 1. SYSTEM_RESET joins them before resetting CPU0/platform
         // state; the next loop iteration respawns a fresh parked set.
-        let diagnostic_generation = reboot_count.wrapping_add(1);
         let mut probe = Probe {
             config,
             vcpu,
             exit,
             ram,
-            watch_target,
             platform: &platform,
             guest_ram: &mut guest_ram,
             nvme_io_worker: &mut *nvme_io_worker,
@@ -567,7 +526,7 @@ unsafe fn run_boots(
             media_lease,
             fatal_vcpu_run_error: &mut probe_exit.fatal_vcpu_run_error,
         };
-        let mut generation = BootGeneration::start(&mut probe, diagnostic_generation);
+        let mut generation = BootGeneration::start(&mut probe);
         let resumed = match resume.take() {
             Some(resume) => {
                 // No HDA tick or GPU queue pass before the GIC is back.
@@ -595,7 +554,6 @@ unsafe fn run_boots(
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
             }
-            dump_on_reset(&mut resets_dumped, reboot_count, vcpu, ram, ram_size);
             match decide_system_reset(reboot_count, supervision.reboot_plan) {
                 SystemResetDecision::Reboot { next_reboot_count } => {
                     // No HDA tick or GPU queue pass polls or sends an MSI
@@ -620,7 +578,6 @@ unsafe fn run_boots(
                     } else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
                         reset_vcpu_for_boot(vcpu);
-                        arm_watchpoint_for_boot(vcpu, watch_addr);
                         continue 'reboot;
                     }
                 }
@@ -666,10 +623,6 @@ unsafe fn run_boots(
             surplus_canceled_exits,
             psci_calls,
             last_pc,
-            last_pre_run_pc,
-            last_watch_pc,
-            last_watch_lr,
-            stop_reason_code,
             ..
         } = generation;
         let BootTriggers {
@@ -684,11 +637,7 @@ unsafe fn run_boots(
             vcpu,
             guest_ram,
             last_pc,
-            last_pre_run_pc,
-            last_watch_pc,
-            last_watch_lr,
             stop_reason,
-            stop_reason_code,
             exits,
             vtimer_exits,
             psci_calls,
@@ -697,7 +646,6 @@ unsafe fn run_boots(
             wake_cancel_claims,
             boot_timer,
             boot_timer_elapsed,
-            diagnostic_generation,
             secondary_stop,
             drain_stats,
             unimpl,

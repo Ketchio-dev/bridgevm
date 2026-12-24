@@ -1,4 +1,4 @@
-//! vCPU register reset, context, MMIO register transfer and watchpoint helpers.
+//! vCPU register reset, report and MMIO register transfer helpers.
 
 use crate::*;
 
@@ -34,15 +34,38 @@ pub(crate) unsafe fn mmio_store_value(vcpu: HvVcpuT, access: DataAbort) -> u64 {
     value
 }
 
-pub(crate) fn print_gpr_context(vcpu: HvVcpuT) {
-    for &(start, end) in &[(0u32, 8u32), (8, 16), (16, 24), (24, 29)] {
-        print!("GPRS[x{start}..x{}]:", end - 1);
-        for index in start..end {
-            let value = read_reg(vcpu, HV_REG_X0 + index);
-            print!(" x{index}={value:#x}");
-        }
-        println!();
+/// One stopped vCPU's registers, for a bug report. Call on its own thread.
+pub(crate) fn print_vcpu_registers(index: u64, vcpu: HvVcpuT, exits: u64) {
+    let reg = |reg| read_reg(vcpu, reg);
+    let sys = |reg| read_sys_reg(vcpu, reg);
+    let (mut vtimer_offset, mut vtimer_masked) = (0u64, false);
+    // SAFETY: Category 8 - the calling thread owns the stopped `vcpu`; both
+    // outputs are stack locals.
+    unsafe {
+        hv_vcpu_get_vtimer_offset(vcpu, &mut vtimer_offset);
+        hv_vcpu_get_vtimer_mask(vcpu, &mut vtimer_masked);
     }
+    println!(
+        "REGS: cpu={index} exits={exits} pc={:#x} lr={:#x} fp={:#x} sp_el0={:#x} sp_el1={:#x} cpsr={:#x} \
+         sctlr={:#x} ttbr0={:#x} ttbr1={:#x} vbar={:#x} elr={:#x} esr={:#x} far={:#x} \
+         cntv_ctl={:#x} cntv_cval={:#x} guest_count={:#x} vtimer_masked={vtimer_masked}",
+        reg(HV_REG_PC),
+        reg(HV_REG_LR),
+        reg(HV_REG_FP),
+        sys(HV_SYS_REG_SP_EL0),
+        sys(HV_SYS_REG_SP_EL1),
+        reg(HV_REG_CPSR),
+        sys(HV_SYS_REG_SCTLR_EL1),
+        sys(HV_SYS_REG_TTBR0_EL1),
+        sys(HV_SYS_REG_TTBR1_EL1),
+        sys(HV_SYS_REG_VBAR_EL1),
+        sys(HV_SYS_REG_ELR_EL1),
+        sys(HV_SYS_REG_ESR_EL1),
+        sys(HV_SYS_REG_FAR_EL1),
+        sys(HV_SYS_REG_CNTV_CTL_EL0),
+        sys(HV_SYS_REG_CNTV_CVAL_EL0),
+        host_cntvct().wrapping_sub(vtimer_offset),
+    );
 }
 
 pub(crate) fn reset_vcpu_for_boot(vcpu: HvVcpuT) {
@@ -91,38 +114,6 @@ pub(crate) fn reset_vcpu_for_boot(vcpu: HvVcpuT) {
         hv_vcpu_set_reg(vcpu, HV_REG_X0, machine::RAM_BASE);
         hv_vcpu_set_vtimer_mask(vcpu, false);
     }
-}
-
-pub(crate) fn watchpoint_config() -> (Option<u64>, u64) {
-    // Hardware watchpoint on a firmware address (default the poll target
-    // 0x5ffdf798). Opt-in via BRIDGEVM_WATCH=1, or provide another address.
-    let watch_addr = std::env::var("BRIDGEVM_WATCH").ok().map(|value| {
-        let value = value.trim();
-        if value == "1" {
-            WATCH_TARGET
-        } else {
-            parse_u64(value).unwrap_or(WATCH_TARGET)
-        }
-    });
-    (watch_addr, watch_addr.unwrap_or(WATCH_TARGET))
-}
-
-pub(crate) fn arm_watchpoint_for_boot(vcpu: HvVcpuT, watch_addr: Option<u64>) {
-    let Some(addr) = watch_addr else {
-        return;
-    };
-    // SAFETY: Category 8 - FFI boundary. `vcpu` is the live HVF vCPU handle,
-    // `addr` is written as a guest debug address value, and `&mut mdscr` is a
-    // valid stack output pointer for the single `hv_vcpu_get_sys_reg` call.
-    unsafe {
-        hv_vcpu_set_trap_debug_exceptions(vcpu, true);
-        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWVR0_EL1, addr);
-        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_DBGWCR0_EL1, DBGWCR_STORE_8B);
-        let mut mdscr = 0u64;
-        hv_vcpu_get_sys_reg(vcpu, HV_SYS_REG_MDSCR_EL1, &mut mdscr);
-        hv_vcpu_set_sys_reg(vcpu, HV_SYS_REG_MDSCR_EL1, mdscr | (1 << 15));
-    }
-    println!("watchpoint armed on {addr:#x} (store)");
 }
 
 /// EL1h with DAIF masked -- or EL2h when the VM was created with EL2

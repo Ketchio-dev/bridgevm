@@ -102,7 +102,7 @@ impl BootTimer {
         println!(
             "BOOT_TIMER start ramfb_sample_ms={} desktop_checksum={} desktop_agent={}",
             display_interval.as_millis(),
-            format_optional_u64_hex(expected_desktop_checksum),
+            expected_desktop_checksum.map_or("<none>".into(), |sum| format!("{sum:#x}")),
             desktop_agent
         );
         let mut timer = Self::new(

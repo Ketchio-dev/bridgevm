@@ -64,7 +64,7 @@ use bridgevm_hvf::platform_virt::{
     MmioOp, MmioOutcome, MmioPostDrain, VirtPlatform, VirtPlatformConfig,
 };
 use bridgevm_hvf::ramfb::{RamfbConfig, RamfbSnapshot, RamfbSnapshotError, RamfbSnapshotSummary};
-use bridgevm_hvf::stage1::{self, Stage1Context, Stage1WalkStep};
+use bridgevm_hvf::stage1::{self, Stage1Context};
 use bridgevm_hvf::tpm_tis::{SwtpmUnixBackend, Tpm2Backend};
 use bridgevm_hvf::virtio_blk::{VirtioBlockRequestTrace, VirtioMmioBlockStats, INSTALLER_ISO_SLOT};
 use bridgevm_hvf::virtio_gpu_3d::{GpuShmMapPort, GpuShmPageSize};
@@ -83,13 +83,11 @@ macro_rules! probe_modules {
 }
 probe_modules!(
     "hvf_gic_boot_probe/agent_console.rs" => agent_console,
-    "hvf_gic_boot_probe/arm64_trace.rs" => arm64_trace,
     "hvf_gic_boot_probe/suspend.rs" => suspend,
     "hvf_gic_boot_probe/device_shape.rs" => device_shape,
     "hvf_gic_boot_probe/nvme_trace.rs" => nvme_trace,
     "hvf_gic_boot_probe/nvme_storage_effect.rs" => nvme_storage_effect,
     "hvf_gic_boot_probe/storage_effect_receipt.rs" => storage_effect_receipt,
-    "hvf_gic_boot_probe/pe_trace.rs" => pe_trace,
     "hvf_gic_boot_probe/ramfb_dump.rs" => ramfb_dump,
     "hvf_gic_boot_probe/ramfb_sample_loop.rs" => ramfb_sample_loop,
     "hvf_gic_boot_probe/live_display_export.rs" => live_display_export,
@@ -100,9 +98,6 @@ probe_modules!(
     "hvf_gic_boot_probe/xhci_hid_input.rs" => xhci_hid_input,
     "hvf_gic_boot_probe/boot_telemetry.rs" => boot_telemetry,
     "hvf_gic_boot_probe/exception_trace.rs" => exception_trace,
-    "hvf_gic_boot_probe/gic_snapshot.rs" => gic_snapshot,
-    "hvf_gic_boot_probe/gic_irq_state.rs" => gic_irq_state,
-    "hvf_gic_boot_probe/guest_diagnostics.rs" => guest_diagnostics,
     "hvf_gic_boot_probe/guest_memory.rs" => guest_memory,
     "hvf_gic_boot_probe/guest_ram_backing.rs" => guest_ram_backing,
     "hvf_gic_boot_probe/host_power.rs" => host_power,
@@ -121,10 +116,7 @@ probe_modules!(
     "hvf_gic_boot_probe/trng_dispatch.rs" => trng_dispatch,
     "hvf_gic_boot_probe/vcpu_coordination.rs" => vcpu_coordination,
     "hvf_gic_boot_probe/vcpu_debug.rs" => vcpu_debug,
-    "hvf_gic_boot_probe/vcpu_final_state.rs" => vcpu_final_state,
-    "hvf_gic_boot_probe/vcpu_final_state/viogpu.rs" => viogpu_final_state,
     "hvf_gic_boot_probe/wake_coordinator.rs" => wake_coordinator,
-    "hvf_gic_boot_probe/wfi_diagnostics.rs" => wfi_diagnostics,
     "hvf_gic_boot_probe/boot_media_setup.rs" => boot_media_setup,
     "hvf_gic_boot_probe/hda_capture_setup.rs" => hda_capture_setup,
     "hvf_gic_boot_probe/ramfb_dirty_watch.rs" => ramfb_dirty_watch,
@@ -145,11 +137,9 @@ mod hda_coreaudio;
 #[path = "hvf_gic_boot_probe/vcpu_latency.rs"]
 mod vcpu_latency;
 use agent_console::AgentConsoleHarness;
-use arm64_trace::print_translated_instruction_words;
 use live_display_export::LiveDisplayExporter;
 use live_display_export::RamfbDisplayThread;
 use nvme_trace::print_nvme_command_trace;
-use pe_trace::{print_frame_chain, print_pe_owner, print_translated_pe_owner, translated_ipa};
 use ramfb_sample_loop::{RamfbSampleLoop, RamfbSampleShellAction};
 
 #[cfg(target_os = "macos")]
@@ -162,7 +152,6 @@ use xhci_hid_input::{
 
 pub(crate) use boot_telemetry::*;
 pub(crate) use exception_trace::*;
-pub(crate) use guest_diagnostics::*;
 pub(crate) use guest_memory::*;
 pub(crate) use host_support::*;
 pub(crate) use hvf_abi::*;
@@ -176,11 +165,10 @@ pub(crate) use stop_media::*;
 pub(crate) use storage_reporting::*;
 pub(crate) use vcpu_coordination::*;
 pub(crate) use vcpu_debug::*;
-pub(crate) use vcpu_final_state::*;
 pub(crate) use wake_coordinator::*;
 #[path = "hvf_gic_boot_probe/wake_coordinator/cancel_stop.rs"]
 mod cancel_stop;
-pub(crate) use cancel_stop::{cancel_stop_reason, stall_gic_report};
+pub(crate) use cancel_stop::cancel_stop_reason;
 #[path = "hvf_gic_boot_probe/display_checkpoints.rs"]
 mod display_checkpoints;
 #[path = "hvf_gic_boot_probe/gpu_queue_thread.rs"]
@@ -195,10 +183,6 @@ mod open_file_limit;
 mod platform_lock_holds;
 use platform_lock_holds::lock_platform;
 use platform_lock_holds::HoldSite;
-#[path = "hvf_gic_boot_probe/wake_coordinator/stall_report.rs"]
-mod stall_report;
-pub(crate) use stall_report::report_stall_diagnostics;
-pub(crate) use wfi_diagnostics::*;
 
 fn probe_exit_code(
     fatal_vcpu_run_error: bool,

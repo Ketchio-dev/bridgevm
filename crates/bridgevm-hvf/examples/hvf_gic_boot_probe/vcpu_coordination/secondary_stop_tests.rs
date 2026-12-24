@@ -25,7 +25,6 @@ fn unexpected_owner_exit(cause: SecondaryUnexpectedStop) {
             );
         });
         assert!(stopped);
-        assert!(owner.publish_final_state(VcpuFinalState::test_state(owner.index)));
         owner.withdraw_vcpu(0x1234);
         withdrawn_tx.send(()).unwrap();
     });
@@ -71,9 +70,6 @@ fn unexpected_owner_exit(cause: SecondaryUnexpectedStop) {
     assert_eq!(primary_result, Err(PrimaryRunError::Secondary(1)));
     assert!(!entered.load(Ordering::SeqCst));
     assert_eq!(decisions, [(true, None), (true, None)]);
-    assert!(joined.missing_final_states.is_empty());
-    assert_eq!(joined.final_states.len(), 1);
-    assert_eq!(joined.final_states[0].psci_state, PsciState::On);
 }
 
 #[test]

@@ -36,12 +36,6 @@ pub(crate) fn spawn_boot_progress_watchdog(
                 };
                 println!("{}", record.format(label));
                 if let Some(kill) = kill {
-                    // Snapshot at the moment the stall is confirmed, not after
-                    // the run unwinds: t4-soak says every A1 failure lands
-                    // here, at the first reboot.
-                    for line in crate::stall_gic_report(kill.vcpu, record.reboots) {
-                        println!("{label}: {line}");
-                    }
                     println!("{label}: boot-progress watchdog ending run (kill mode)");
                     kill.fire();
                     return;

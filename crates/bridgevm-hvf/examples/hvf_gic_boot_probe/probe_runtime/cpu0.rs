@@ -8,8 +8,6 @@ mod automation_tick;
 #[cfg(test)]
 #[path = "automation_tick_tests.rs"]
 mod automation_tick_tests;
-#[path = "cpu0_debug_exits.rs"]
-mod cpu0_debug_exits;
 #[path = "cpu0_mmio.rs"]
 mod cpu0_mmio;
 #[path = "input_prepare.rs"]
@@ -64,7 +62,6 @@ impl BootGeneration {
         let vcpu = probe.vcpu;
         let mut drain_pc = 0u64;
         hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
-        self.last_pre_run_pc = drain_pc;
         self.pause_if_requested(probe)?;
         if std::mem::take(&mut self.suspend_requested) {
             self.suspend(probe)?;
@@ -297,7 +294,6 @@ impl BootGeneration {
         if let Some(trace) = self.smp_trace.as_deref() {
             trace.cpu0_progress(self.exits);
         }
-        self.stop_reason_code = Some(reason);
         if let Some((reason, reset)) = self
             .secondary_vcpus
             .as_ref()
@@ -378,6 +374,10 @@ impl BootGeneration {
             return Ok(AfterExit::Automation);
         }
         match reason {
+            // The in-kernel GIC owns the vtimer and delivers PPI 27 with no
+            // userspace exit. Never "recover" it by unmasking it or rewriting
+            // CNTV_CVAL on canceled exits: that kept the PPI from going
+            // pending, and UEFI parked in its boot countdown.
             EXIT_VTIMER => {
                 hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut self.last_pc);
                 self.vtimer_exits += 1;
@@ -407,8 +407,6 @@ impl BootGeneration {
             EC_DATA_ABORT => return self.on_data_abort(probe, esr),
             EC_HVC => self.on_hvc(vcpu)?,
             EC_SYS_REG_TRAP => self.on_sys_reg_trap(vcpu, esr)?,
-            EC_WATCHPOINT_LOWER | EC_WATCHPOINT_SAME => self.on_watchpoint(vcpu),
-            EC_SOFTSTEP_LOWER | EC_SOFTSTEP_SAME => self.on_softstep(probe),
             _ => {
                 return Err(format!(
                     "exception EC {ec:#x} ESR {esr:#x} @ PC {last_pc:#x}"
@@ -416,6 +414,21 @@ impl BootGeneration {
             }
         }
         Ok(AfterExit::Automation)
+    }
+
+    /// A trapped system register: the debug and PMU registers are emulated,
+    /// anything else stops the run.
+    unsafe fn on_sys_reg_trap(&mut self, vcpu: HvVcpuT, esr: u64) -> Result<(), String> {
+        let last_pc = self.last_pc;
+        let trap = SysRegTrap::decode(esr);
+        if !emulate_debug_os_lock_sysreg(vcpu, trap) {
+            return Err(format!(
+                "unsupported system register trap {} ESR {esr:#x} @ PC {last_pc:#x}",
+                trap.describe()
+            ));
+        }
+        hv_vcpu_set_reg(vcpu, HV_REG_PC, last_pc.wrapping_add(4));
+        Ok(())
     }
 
     /// SMCCC through HVC: PSCI (DTB method = "hvc") + ARM TRNG (RngDxe uses it).
