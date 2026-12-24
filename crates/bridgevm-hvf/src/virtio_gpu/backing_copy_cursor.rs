@@ -107,3 +107,7 @@ pub(crate) fn read_from_backing_into_from(
 #[cfg(test)]
 #[path = "backing_copy_cursor_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "backing_copy_tests.rs"]
+mod copy_tests;

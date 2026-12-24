@@ -1,17 +1,16 @@
 //! The test-only mock renderer backend and mock shm map port.
 
 use super::backend::*;
-use super::{ScanoutPresentPending, ScanoutPresentResult, ScanoutSource};
-// Configurable mock SUBMIT_3D response for renderer-diagnostic tests.
+use super::{ScanoutRead, ScanoutSource};
 
 pub(crate) fn mock_submit_3d(
     backend: &mut std::sync::Arc<std::sync::Mutex<MockBackend>>,
     ctx_id: u32,
     cmdbuf: &[u8],
-) -> Submit3dResult {
+) -> Result<(), i32> {
     let mut inner = backend.lock().unwrap();
     inner.submits.push((ctx_id, cmdbuf.to_vec()));
-    inner.submit_result.unwrap_or_else(Submit3dResult::accepted)
+    inner.submit_error.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -29,7 +28,7 @@ pub struct MockBackend {
     pub backing_detached: Vec<u32>,
     pub transfers_3d: Vec<(Transfer3dArgs, bool)>,
     pub submits: Vec<(u32, Vec<u8>)>,
-    pub submit_result: Option<Submit3dResult>,
+    pub submit_error: Option<i32>,
     pub blobs: Vec<(u32, u32, u64, u64)>,
     pub blob_iovecs: Vec<(u32, usize, usize)>,
     pub mapped: std::collections::BTreeMap<u32, MappedBlob>,
@@ -39,7 +38,6 @@ pub struct MockBackend {
     pub scanout_sources: Vec<ScanoutSource>,
     pub scanout_images: std::collections::BTreeMap<u32, Vec<u8>>,
     pub fail_next_scanout_read: bool,
-    pub scanout_blits: Vec<(u32, u32, u32)>,
     pub destroyed_resources: Vec<u32>,
     pub fences: Vec<CompletedFence>,
     pub completed: Vec<CompletedFence>,
@@ -47,13 +45,14 @@ pub struct MockBackend {
     pub fence_after_queue_polls: u64,
     pub reject_fence_ring: Option<u8>,
     pub reject_legacy_3d: bool,
-    /// Serve `scanout_present_start`, i.e. behave like a backend with a real
-    /// renderer worker. Off by default so existing tests keep the inline path.
-    pub async_present: bool,
-    /// Withhold async completions until cleared, modelling a worker that has
-    /// not finished yet.
-    pub async_present_stall: bool,
-    pub async_present_starts: Vec<(u32, u32, u32)>,
+    /// Withhold answers until [`Self::finish_scanout_reads`], as a renderer
+    /// thread that is still working does.
+    pub stall_scanout_reads: bool,
+    #[allow(clippy::type_complexity)]
+    stalled_scanout_read: Option<(
+        std::sync::mpsc::SyncSender<(bool, Vec<u8>)>,
+        (bool, Vec<u8>),
+    )>,
 }
 
 #[cfg(test)]
@@ -77,6 +76,13 @@ impl MockBackend {
             }),
             capset,
             ..Self::default()
+        }
+    }
+
+    pub fn finish_scanout_reads(&mut self) {
+        self.stall_scanout_reads = false;
+        if let Some((send, answer)) = self.stalled_scanout_read.take() {
+            let _ = send.send(answer);
         }
     }
 }
@@ -153,7 +159,7 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         true
     }
 
-    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Submit3dResult {
+    fn submit_3d(&mut self, ctx_id: u32, cmdbuf: &[u8]) -> Result<(), i32> {
         mock_submit_3d(self, ctx_id, cmdbuf)
     }
 
@@ -194,12 +200,7 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         self.lock().unwrap().unmapped.push(resource_id);
     }
 
-    fn scanout_read_box(
-        &mut self,
-        resource_id: u32,
-        source: ScanoutSource,
-        out: &mut [u8],
-    ) -> bool {
+    fn scanout_read(&mut self, resource_id: u32, source: ScanoutSource, out: &mut [u8]) -> bool {
         let ScanoutSource {
             x,
             y,
@@ -236,61 +237,20 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
         true
     }
 
-    fn scanout_present_start(
+    fn scanout_read_start(
         &mut self,
         resource_id: u32,
         source: ScanoutSource,
-        blit_iosurface: bool,
-        readback: Option<Vec<u8>>,
-    ) -> Option<ScanoutPresentPending> {
-        if !self.lock().unwrap().async_present {
-            return None;
+        mut pixels: Vec<u8>,
+    ) -> ScanoutRead {
+        let ok = self.scanout_read(resource_id, source, &mut pixels);
+        let mut inner = self.lock().unwrap();
+        if inner.stall_scanout_reads {
+            let (send, answer) = std::sync::mpsc::sync_channel(1);
+            inner.stalled_scanout_read = Some((send, (ok, pixels)));
+            return ScanoutRead::new(answer);
         }
-        self.lock()
-            .unwrap()
-            .async_present_starts
-            .push((resource_id, source.width, source.height));
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        {
-            let mut readback = readback;
-            let readback_ok = readback
-                .as_mut()
-                .map(|out| self.scanout_read_box(resource_id, source, out.as_mut_slice()));
-            let surface_id = blit_iosurface
-                .then(|| self.scanout_blit_iosurface(resource_id, source.width, source.height))
-                .flatten();
-            let _ = sender.send((
-                ScanoutPresentResult {
-                    surface_id,
-                    readback_ok,
-                    blit_duration_ns: 0,
-                    readback_duration_ns: 0,
-                },
-                readback,
-            ));
-        }
-        Some(ScanoutPresentPending::new(receiver))
-    }
-
-    fn scanout_present_poll(
-        &mut self,
-        pending: &mut ScanoutPresentPending,
-        block: bool,
-    ) -> Option<(ScanoutPresentResult, Option<Vec<u8>>)> {
-        // Withhold the completed result, not the send: dropping the sender
-        // would make it impossible to observe completion after clearing the stall.
-        if !block && self.lock().unwrap().async_present_stall {
-            return None;
-        }
-        pending.collect(block)
-    }
-
-    fn scanout_blit_iosurface(&mut self, resource_id: u32, width: u32, height: u32) -> Option<u32> {
-        self.lock()
-            .unwrap()
-            .scanout_blits
-            .push((resource_id, width, height));
-        Some(42)
+        ScanoutRead::done(ok, pixels)
     }
 
     fn destroy_resource(&mut self, resource_id: u32) {

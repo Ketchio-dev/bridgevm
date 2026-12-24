@@ -32,7 +32,7 @@ Display and input:
   --guest-resolution WxH     Windows display resolution.
   --virtio-gpu               2D virtio-gpu display. --virtio-gpu-3d wins when both are given.
   --virtio-gpu-3d            3D (Venus) virtio-gpu.    --virtio-gpu-device-id 1050|10f7  (10f7)
-  --performance-risk MODE    aggressive turns on the direct renderer and IOSurface scanout.
+  --performance-risk MODE    aggressive turns on the direct renderer.
   --gpu-trace PATH           Write a JSONL trace of the 3D commands.
 
 Devices:
@@ -172,7 +172,7 @@ FORWARDED=" DATA_DISKS SECOND_DISPLAY SUSPEND_STATE GUEST_RTC_EPOCH GUEST_RESOLU
   VIRTIO_CONSOLE_AGENT_UPDATE VIRTIO_CONSOLE_AGENT_UPDATE_MARKER VIRTIO_CONSOLE_AGENT_UPDATE_SESSION
   HDA HDA_PCM_OUT HDA_COREAUDIO HDA_MICROPHONE HDA_CAPTURE_TEST_WAV
   VIRTIO_GPU VIRTIO_GPU_RES VIRTIO_GPU_TRACE_JSONL VIRTIO_GPU_TRACE_SUBMIT_PREFIX VIRTIO_GPU_HOSTMEM_MIB
-  VIRTIO_GPU_DIRECT_RENDERER VIRTIO_GPU_IOSURFACE_SCANOUT VIRTIO_GPU_IOSURFACE_VERIFY VIRTIO_GPU_ASYNC_PRESENT
+  VIRTIO_GPU_DIRECT_RENDERER
   TEST_SUSPEND_GAP_MS TEST_CLIP_PASTEBOARD HVF_FAKE_BATTERY KD_SERIAL_SOCKET
   TRACE_PL011 TRACE_MSIX TRACE_SPI TRACE_XHCI_BRINGUP "
 
@@ -212,20 +212,16 @@ build_probe_env() {
     else
       PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU_3D_BIND_ID=1)
     fi
-    # IOSurface serves the window; 100 ms paces the CPU fallback copy (0 would mean uncapped, not off).
-    [[ "$PERFORMANCE_RISK" != aggressive ]] || PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER=1
-      BRIDGEVM_VIRTIO_GPU_ASYNC_SCANOUT=1 BRIDGEVM_VIRTIO_GPU_IOSURFACE_SCANOUT=1
-      BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=100)
+    [[ "$PERFORMANCE_RISK" != aggressive ]] || PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER=1)
   elif [[ "$VIRTIO_GPU" == 1 ]]; then
     PROBE_ENV+=(BRIDGEVM_VIRTIO_GPU=1)
   fi
   # The period belongs to every export: a framebuffer-only caller once fell back to a 16 ms readback.
   [[ "$DISPLAY_EXPORT" == 0 ]] || PROBE_ENV+=("BRIDGEVM_DISPLAY_EXPORT_MS=$DISPLAY_EXPORT_MS"
     "BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=$DISPLAY_EXPORT_MS")
-  # A/B knobs: the caller's value wins over the defaults above, 0 included.
-  for name in BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS BRIDGEVM_VIRTIO_GPU_ASYNC_SCANOUT; do
-    [[ -z "${!name:-}" ]] || PROBE_ENV+=("$name=${!name}")
-  done
+  # An A/B knob: the caller's value wins over the default above, 0 included.
+  [[ -z "${BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS:-}" ]] ||
+    PROBE_ENV+=("BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS=$BRIDGEVM_VIRTIO_GPU_SCANOUT_READBACK_MS")
 }
 
 stop_owned() { # PID: TERM, then KILL after two seconds.
