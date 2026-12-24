@@ -104,6 +104,8 @@ def main():
     parser.add_argument("--cpus", type=int, default=2, help="virtual CPUs, 1–123 (default: 2)")
     parser.add_argument("--memory-mib", type=int, default=3072, help="guest RAM in MiB, 128–261376 (default: 3072)")
     parser.add_argument("--no-network", action="store_true", help="omit the guest network adapter (default: NAT)")
+    parser.add_argument("--audio-output", action="store_true",
+                        help="request Linux playback on the Mac’s default output (off by default, no microphone)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--viewer", type=Path, help="open this viewer executable (built with viewer-build.sh)")
     mode.add_argument("--stdio", action="store_true", help="headless JSON lines on stdin/stdout (see scripts/linux/README.md)")
@@ -172,6 +174,8 @@ def main():
                 BRIDGEVM_DISPLAY_EXPORT_FB=display, BRIDGEVM_DISABLE_XHCI="0", BRIDGEVM_INPUT_CONTROL=control,
                 BRIDGEVM_LINUX_KEYBOARD="1",
             )
+            if args.audio_output:
+                env.update(BRIDGEVM_HDA="1", BRIDGEVM_HDA_COREAUDIO="1")
             if not args.no_network:
                 env.update(BRIDGEVM_VIRTIO_NET="1", BRIDGEVM_VIRTIO_NET_BACKEND="nat")
             if args.venus_prefix:

@@ -93,7 +93,7 @@ struct CallbackContext {
     retired: AtomicBool,
 }
 
-/// Fixed-format AudioQueue sink for the Windows HDA endpoint's s16le stream.
+/// Fixed-format AudioQueue sink for the guest HDA endpoint's s16le stream.
 pub struct CoreAudioPcmSink {
     producer: PcmProducer,
     output: Output,
@@ -145,7 +145,7 @@ pub(crate) fn start_output<S>(
         // The app shows a notice for this line's start (HvfAudioNotice.outputOffPrefix).
         format!(
             "HDA CoreAudio output: off for this run, the Mac's audio output did not start \
-             ({error}); Windows runs without sound, restart the VM to try again"
+             ({error}); the VM will run without sound. Restart it to try again."
         )
     })?;
     install(sink);
@@ -212,8 +212,8 @@ mod tests {
         assert_eq!(
             line,
             "HDA CoreAudio output: off for this run, the Mac's audio output did not start \
-             (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); Windows runs without \
-             sound, restart the VM to try again"
+             (AudioQueueNewOutput failed with OSStatus -50 (0xffffffce)); the VM will run without \
+             sound. Restart it to try again."
         );
         assert!(!line.contains('\n'));
     }

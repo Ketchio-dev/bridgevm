@@ -65,6 +65,16 @@ value can still report `changed: true`. A pending Command key save in the app
 can block even a matching request. If the result is uncertain, read `settings`
 rather than repeating the write.
 
+To let Windows draw the pointer, keep BridgeVM open, shut down Windows fully
+and run `python3 scripts/vmctl.py set-hardware-cursor MY_VM --hardware-cursor off --json`.
+This forwards once to `bridgevm app set-hardware-cursor`. The saved VM must
+report `virtioDisplayDriverInstalled: true`. Use `--hardware-cursor on` to restore
+the default Mac pointer. This clears the saved `hardwareCursor` override, so
+removing even a redundant `true` can report `changed: true`. Only `complete: true`
+confirms the save. If unsure, check `settings` instead of repeating the command.
+A driver change applied at the next eligible 2D start takes effect after
+another Windows restart. The command itself sends no input.
+
 **Experimental Retina resolution:** Keep BridgeVM open and shut Windows
 down fully, not suspended. The VM needs the signed 2D display driver with 3D
 off. Check the saved preference first:
@@ -437,7 +447,11 @@ path from a short command. Replies over 8 MiB are refused; write large results
 to the shared folder instead.
 
 Guest operations require one live app-owned own-HVF run whose saved
-configuration still matches. The tool checks the run identity before writing
+configuration still matches. If Advanced Controls uses different disk, firmware,
+evidence or control paths, a current app reports `standardAutomationPaths: false`.
+Commands that use those files refuse the run rather than reading a previous frame
+or writing to the wrong channel. Older apps omit this check: use the saved paths.
+The tool checks the run identity before writing
 and after receiving a reply, and reads only new command-specific output.
 When the app reports a paused VM, the tool does not queue new guest commands,
 input or display changes. Choose **Resume** in BridgeVM first. You can still
@@ -457,8 +471,10 @@ and asks Windows to use it, following the same channel as the app window.
 It can resynchronize the display after a guest restart while the VM window
 was closed. The app also reapplies an explicit saved startup resolution after
 guest restart when no display window has been laid out. Once a window opens,
-its size and Retina scale take precedence. Resizing needs the guest driver;
-an unavailable mode returns failure instead of pretending the resize worked.
+its size and Retina scale take precedence. Live resizing needs the guest display
+driver. If BridgeVM rejects the size, check the driver and requested dimensions,
+or shut down Windows and use `set-resolution` for the next start. A timeout is
+not a refusal: check the display before making another request.
 
 Optional short command, from the source checkout:
 

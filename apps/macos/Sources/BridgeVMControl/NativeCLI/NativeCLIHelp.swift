@@ -73,6 +73,16 @@ extension NativeCLI {
       not the raw saved value. Exit 0 confirms the choice, 1 means refused or
       unconfirmed, 2 means invalid input.
 
+    set-hardware-cursor ID --hardware-cursor on|off
+      Shut down Windows and keep BridgeVM open. Requires the VirtIO display driver.
+      On (default) lets macOS draw the pointer and clears the saved override. Off
+      lets Windows draw it. The next time Windows starts with the 2D driver, Guest
+      Tools can update its pointer setting. Restart Windows once more for the change
+      to take effect. This command does not start Windows or check the current pointer.
+      JSON schema: bridgevm.app-set-hardware-cursor.v1. hardwareCursorEnabled is
+      the requested switch. Exit 0 confirms the saved choice, 1 means refused or
+      unconfirmed, 2 means invalid input.
+
     set-command-key ID --command-key mac|windows
       Save the Command key mapping for a shut-down Windows VM. Keep BridgeVM open.
       mac restores the default Mac shortcuts and clears any saved override,

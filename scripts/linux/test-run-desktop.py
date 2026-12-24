@@ -516,6 +516,30 @@ cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
                 child.terminate()
             child.communicate(timeout=10)
 
+    def test_audio_output_is_explicit_and_playback_only_in_each_session_mode(self):
+        probe = self.root / "probe"
+        probe.write_text(PROBE + "env | grep '^BRIDGEVM_HDA' | sort\n" + REPORT)
+        probe.chmod(0o700)
+        env = dict(os.environ, BRIDGEVM_HDA="yes", BRIDGEVM_HDA_COREAUDIO="yes", BRIDGEVM_HDA_MICROPHONE="1",
+                   BRIDGEVM_HDA_CAPTURE_TEST_WAV="never.wav", BRIDGEVM_HDA_PCM_OUT="never.pcm",
+                   BRIDGEVM_HDA_COREAUDIO_TEST_REBUILD_MS="1")
+        for mode in ((), ("--viewer", "/usr/bin/true"), ("--stdio",), ("--control-socket",)):
+            for audio in ((), ("--audio-output",)):
+                with self.subTest(mode=mode, audio=audio), tempfile.TemporaryDirectory(prefix="") as scratch:
+                    result = subprocess.run(
+                        [sys.executable, "-B", LAUNCHER.resolve(), "disk", probe, scratch, "--vars", "vars",
+                         "--no-network", *mode, *audio], cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    run, = Path(scratch).glob("linux.*")
+                    log = (run / "run.log").read_text().splitlines()
+                    self.assertEqual([line for line in log if line.startswith("BRIDGEVM_HDA")],
+                                     ["BRIDGEVM_HDA=1", "BRIDGEVM_HDA_COREAUDIO=1"] if audio else [])
+                    self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
+                    if "--stdio" in mode:
+                        self.assertEqual(json.loads(result.stdout),
+                                         {"event": "exit", "probeExitCode": 0, "cleanPowerOff": True})
+
     def test_resource_selection_and_network_device(self):
         self.launch('''[[ $BRIDGEVM_SMP_CPUS == 2 && $BRIDGEVM_RAM_MIB == 3072 ]] || exit 91
 [[ $BRIDGEVM_VIRTIO_NET == 1 && $BRIDGEVM_VIRTIO_NET_BACKEND == nat ]] || exit 91

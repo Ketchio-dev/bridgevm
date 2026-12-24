@@ -30,7 +30,8 @@ extension LibraryModel {
         // Require exactly one payload, then check it matches the explicit operation.
         let present = [request.cpuCount != nil || request.memoryMiB != nil, request.networkEnabled != nil,
                        request.durableDiskWritesEnabled != nil, request.startWithBridgeVM != nil,
-                       request.guestResolution != nil, request.commandKeyMode != nil, request.retinaEnabled != nil]
+                       request.guestResolution != nil, request.commandKeyMode != nil, request.retinaEnabled != nil,
+                       request.hardwareCursorEnabled != nil]
         guard present.filter({ $0 }).count == 1 else { throw NativeRuntimeError.invalidMessage }
         switch request.schema {
         case .resources:
@@ -90,6 +91,18 @@ extension LibraryModel {
                 return result.message == nil && result.setting == value && session.config.retinaResolution == value
                     && session.config.libraryContext?.config.retinaResolution == value
             }
+        case .hardwareCursor:
+            guard let enabled = request.hardwareCursorEnabled else { throw NativeRuntimeError.invalidMessage }
+            guard HvfOpenFilesAtLaunch.libraryStarted else { return .modelUnavailable }
+            guard HvfHardwareCursorToggle.isShown(saved) else { return .unsupportedTarget }
+            // Settings removes the key for On, even if an older registration explicitly stored true.
+            let value: Bool? = enabled ? nil : false
+            unchanged = saved.hardwareCursor == value
+            apply = { session, publish in
+                let result = session.applyHardwareCursorToggle(enabled, publish: publish)
+                return result.message == nil && result.isOn == enabled
+                    && session.config.libraryContext?.config.hardwareCursor == value
+            }
         case .commandKey:
             guard let raw = request.commandKeyMode, let mode = HvfCommandKeyMode(rawValue: raw)
             else { throw NativeRuntimeError.invalidMessage }
@@ -114,7 +127,10 @@ extension LibraryModel {
         if request.schema == .autoStart, HvfHostSettingLiveSave.preview(saved).startWithBridgeVM != saved.startWithBridgeVM {
             return .pendingSetting
         }
-        if request.schema == .commandKey || request.schema == .retina,
+        if request.schema == .hardwareCursor, HvfDisplayDriverFlag.pending[saved.slug] != nil {
+            return .pendingSetting
+        }
+        if request.schema == .commandKey || request.schema == .retina || request.schema == .hardwareCursor,
            HvfHostSettingLiveSave.pending[saved.slug] != nil {
             return .pendingSetting
         }

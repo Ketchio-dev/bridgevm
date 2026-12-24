@@ -34,6 +34,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var d3d11ForwardingAdvertised: Bool? = nil
     /// True while the app prepares a start (e.g. waits on a keychain prompt); omitted otherwise and by older apps.
     var pendingStart: Bool? = nil
+    /// The owned runner's launch paths match its retained registration. Not a guest readiness check.
+    var standardAutomationPaths: Bool? = nil
     /// True while the session holds guest input for pause or resume; omitted otherwise and by older apps.
     var paused: Bool? = nil
     /// Also keep paused true so older clients won't deliver input during the save.
@@ -42,10 +44,17 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     var guestServiceStarted: Bool? = nil
     /// The current owned helper's output startup, not device health or evidence of playback.
     var audioOutputStartup: AudioOutputStartup? = nil
+    /// A replacement failed after startup and no successful replacement has been observed since.
+    var audioOutputReplacementFailed: Bool? = nil
 
     var canReportAudioStartup: Bool {
         ownership == .owned && ownedProcess != nil && ownedProcess != lastOwnedExit?.process
             && pendingStart != true && (connectionState == "booting" || connectionState == "connected")
+    }
+
+    var canReportAutomationPaths: Bool {
+        ownership == .owned && ownedProcess != nil && ownedProcess != lastOwnedExit?.process
+            && acceptedConfigurationDigest != nil && pendingStart != true && connectionState != "stopped"
     }
 
     var canReportPause: Bool {

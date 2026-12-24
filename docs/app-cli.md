@@ -134,6 +134,15 @@ including `auto`. Only `complete: true` confirms the save. If unsure, read
 `displayWidth` and `displayHeight` stay unchanged. The window can determine
 the actual resolution; this command doesn't set DPI or resize a running VM.
 
+To let Windows draw its pointer, shut it down, keep BridgeVM open and run
+`bridgevm app set-hardware-cursor dev-vm --hardware-cursor off --json`.
+The VM must have the VirtIO display driver marked installed. Use
+`--hardware-cursor on` to restore **Use Mac pointer for Windows** (the default).
+Only `complete: true` in the `bridgevm.app-set-hardware-cursor.v1` report confirms
+the save. `hardwareCursorEnabled` echoes the request, not the live pointer.
+Guest Tools can apply the driver change on a later 2D start; Windows then
+needs another restart.
+
 To enable experimental Retina resolution, shut down Windows, keep BridgeVM
 open and run `bridgevm app set-retina dev-vm --retina on --json`. This requires
 the signed 2D driver with 3D off. On a suitable Retina display, resizing the
@@ -202,6 +211,12 @@ digest of later edits to runtime launch options. Missing or unreadable saved con
 but does not prevent an otherwise complete owner query. This keeps observations
 for removed registrations accessible.
 
+An owned session can also report `standardAutomationPaths`. This compares the
+launch paths for the disk, firmware variables, diagnostic evidence and guest
+control file with those derived from the source registration. Advanced Controls
+can override them even when `configurationMatch` is `same`. This is not a file
+identity check. Omitted means unknown.
+
 Ownership distinguishes `owned`, `attached-observation`, `owned-exit-observed`, and
 `not-observed`. Current-app owned sessions may add `graphicsMode` as `basic-3d-off` or `experimental-3d`; attached sessions report `unverified`, while older app responses omit it. An observed owned child
 exit does not prove guest shutdown, guest health, or descendant cleanup.
@@ -211,6 +226,11 @@ During an app-owned run, `audioOutputStartup` may report `not-requested`,
 or `failed` (the output didn't start for this run). An omitted field means
 unknown. This reports startup only, not current audibility, the selected device
 or microphone access.
+
+A session with `started` can also report `audioOutputReplacementFailed: true`
+if a later attempt to open the Mac’s default output failed. The app clears the
+warning when it observes a successful replacement or the helper restarts.
+Notices can be delayed or missed. An absent warning is not a health check.
 
 For owned and attached sessions, `guestServiceStarted` reports whether the app
 has seen Guest Tools start its command service in this boot. The first agent

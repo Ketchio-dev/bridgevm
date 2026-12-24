@@ -14,8 +14,14 @@ extension NativeRuntimeCodec {
             try validate(exit.process)
             guard ["exit", "uncaughtSignal", "unknown"].contains(exit.reason) else { throw NativeRuntimeError.invalidMessage }
         }
+        if session.standardAutomationPaths != nil && !session.canReportAutomationPaths {
+            throw NativeRuntimeError.invalidMessage
+        }
         try validateGraphicsMode(session)
         if session.audioOutputStartup != nil && !session.canReportAudioStartup {
+            throw NativeRuntimeError.invalidMessage
+        }
+        if let failed = session.audioOutputReplacementFailed, !failed || session.audioOutputStartup != .started {
             throw NativeRuntimeError.invalidMessage
         }
         switch session.ownership {
