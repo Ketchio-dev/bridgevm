@@ -21,6 +21,12 @@ function Invoke-UnicodeInput([string]$Request, [scriptblock]$Sender = $null, [bo
             if (Test-Path -LiteralPath $packets) { $sources += $packets }
             Add-Type -Path $sources -ErrorAction Stop
         }
+        # A guarded window click follows WINLIST, which loads the optional inventory assembly.
+        # Bind its native check only for window targets, never for ordinary input.
+        if ($PointerInput -and $text -match '/[0-9]+x[0-9]+@' -and $null -eq [BridgeVM.BvUnicodeInput]::WindowHit) {
+            $method = [BridgeVM.NativeWindowInventory].GetMethod('WindowHit')
+            [BridgeVM.BvUnicodeInput]::WindowHit = [Delegate]::CreateDelegate([Func[string,int,int,bool]], $method)
+        }
         # Build validates UTF-16 before even a test sender can observe the text.
         $expected = if ($PointerInput) { [uint32]([BridgeVM.BvUnicodeInput]::BuildPointer($text).Length) } elseif ($KeyInput) { [uint32]([BridgeVM.BvUnicodeInput]::BuildKey($text).Length) } else { [uint32]([BridgeVM.BvUnicodeInput]::Build($text).Length) }
         if ($queued) {

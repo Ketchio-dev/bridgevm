@@ -127,7 +127,7 @@ class BridgeVMTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("title", meta["window"])
             click = dict(vm=self.vm, frameId=meta["frameId"], action="click", x=0, y=0)
             await self.call(client, "pointer_pixel", **click)
-            self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]), b"click:2x1/24576x16384")
+            self.assertEqual(base64.b64decode(self.fixture.commands[-1].split()[2]), b"click:2x1/24576x16384@123:456:1,0,1,1")
             self.fixture.window = "123 456 0 0 1 1"  # The same window moved.
             denied = await self.call(client, "pointer_pixel", error=True, **click)
             self.assertIn("window", denied["error"])

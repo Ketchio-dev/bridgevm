@@ -12,10 +12,20 @@ namespace BridgeVM {
         // A screenshot place is legal only on a whole, unmodified move or click. Keep it out of the
         // recursive parser for 2/, scroll and modifiers. InsertPointer rebuilds just before sending.
         public static Func<int[]> PrimaryScreen = SecondDisplay.CurrentPrimary;
+        // Bound by the guest to the same physical frame and hit-test code as WINLIST.
+        public static Func<string, int, int, bool> WindowHit;
         private static Input[] BuildPointer(string command, List<string> actions) {
-            if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
+            if (String.IsNullOrEmpty(command) || command.Length > 96) throw new ArgumentException("pointer-input-length");
+            string target = null;
+            int at = command.IndexOf('@');
+            if (at > 0 && command.IndexOf('/') >= 0 && command.IndexOf('/') < at) {
+                target = command.Substring(at + 1);
+                command = command.Substring(0, at);
+            }
+            if (command.Length > 64) throw new ArgumentException("pointer-input-length");
             if (command.IndexOf('/') < 0) return BuildAction(command, actions);
             Match frame = Regex.Match(command, @"\A(move|click|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
+            if (!frame.Success && target != null) throw new ArgumentException("pointer-input-format");
             if (!frame.Success) return BuildAction(command, actions);
             Input[] inputs = BuildAction(frame.Groups[1].Value + ":" + frame.Groups[4].Value, actions);
             int width = Int32.Parse(frame.Groups[2].Value, CultureInfo.InvariantCulture);
@@ -23,6 +33,12 @@ namespace BridgeVM {
             int[] screen = PrimaryScreen();
             if (screen == null || screen[0] != 1 || screen[1] != width || screen[2] != height)
                 throw new ArgumentException("pointer-input-display");
+            if (target != null) {
+                MouseInput mouse = inputs[0].Data.Mouse;
+                int x = (int)((long)mouse.X * width / 65536);
+                int y = (int)((long)mouse.Y * height / 65536);
+                if (WindowHit == null || !WindowHit(target, x, y)) throw new ArgumentException("pointer-input-window");
+            }
             return inputs;
         }
 

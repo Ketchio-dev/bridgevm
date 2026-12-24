@@ -121,8 +121,10 @@ only foreground window, fully inside the frame, not minimized, a popup or the
 taskbar. The tool checks identity and bounds before and after capture using
 Guest Tools. It returns `metadata.window` with the handle and PID. With `input`
 also enabled, `bridgevm_pointer_pixel` rechecks that window and its bounds
-shortly before dispatch. These checks aren't atomic. Other windows can cover
-the area, and a multi-display desktop can give the wrong crop.
+shortly before dispatch. Updated Guest Tools are required: Windows checks that
+the pixel still belongs to the same top-level window. A separate menu, popup
+or overlay may cause a refusal. These checks aren't atomic. Other windows can
+cover the area, and a multi-display desktop can give the wrong crop.
 
 For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
 a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed

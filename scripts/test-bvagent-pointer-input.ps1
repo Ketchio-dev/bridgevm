@@ -47,12 +47,31 @@ foreach ($verb in 'move', 'click', 'rightclick', 'middleclick') {
 $click = 'click:1280x800/16384x16384'
 if ([BridgeVM.BvUnicodeInput]::InsertPointer($click, $sender) -ne 2 -or $script:sent -ne 1) { throw 'guarded click batch' }
 $script:sent = 0
-foreach ($bad in 'press:1280x800/1x2', 'click:1280x800/1x2:c', 'move:2/1280x800/1x2', 'click:1280x800/2/1x2',
+$targeted = $click + '@123:456:100,200,700,500'
+$script:allow = $true
+[BridgeVM.BvUnicodeInput]::WindowHit = [Func[string,int,int,bool]] {
+    param($target, $x, $y)
+    return ($script:allow -and $target -ceq '123:456:100,200,700,500' -and $x -eq 640 -and $y -eq 400)
+}
+[void][BridgeVM.BvUnicodeInput]::BuildPointer($targeted)
+$script:allow = $false
+$blocked = $false
+try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($targeted, $sender) } catch { $blocked = $_.Exception.Message.Contains('pointer-input-window') }
+if (-not $blocked -or $script:sent -ne 0) { throw 'window obscured between validation and insertion' }
+$script:allow = $true
+if ([BridgeVM.BvUnicodeInput]::InsertPointer($targeted, $sender) -ne 2 -or $script:sent -ne 1) { throw 'window click batch' }
+$script:sent = 0
+foreach ($bad in ($click + '@'), ($click + '@123:456:100,200,700,500:c'), ($click + '@123:457:100,200,700,500'),
+    ($click + '@18446744073709551616:456:100,200,700,500'), 'press:1280x800/1x2', 'click:1280x800/1x2:c', 'move:2/1280x800/1x2', 'click:1280x800/2/1x2',
     'scroll:1@1280x800/1x2', 'click:1280x800/32768x0', 'move:01280x800/1x2') {
     $blocked = $false
     try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($bad, $sender) } catch { $blocked = $true }
     if (-not $blocked) { throw "invalid guarded command accepted: $bad" }
 }
+[BridgeVM.BvUnicodeInput]::WindowHit = $null
+$blocked = $false
+try { [void][BridgeVM.BvUnicodeInput]::InsertPointer($targeted, $sender) } catch { $blocked = $true }
+if (-not $blocked -or $script:sent -ne 0) { throw 'window check unavailable' }
 foreach ($layout in @(@(2,1280,800), @(0,1280,800), @(1,1281,800), @(1,1280,799), @(1,0,0))) {
     $script:screen = [int[]](1, 1280, 800)
     [void][BridgeVM.BvUnicodeInput]::BuildPointer($click)

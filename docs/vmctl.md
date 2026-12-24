@@ -170,7 +170,11 @@ change. Multiple displays can give the wrong crop.
 To recheck a window before input, add `--expect-window HWND:PID:X,Y,WIDTH,HEIGHT`
 to `pointer` with both `--pixels` and `--expect-run` (below). Use the saved crop
 origin and size, the **source** frame dimensions and an absolute pixel inside
-the crop. A changed process, focus or bounds at the check stops the command.
+the crop. This requires **updated Guest Tools**. Windows checks foreground,
+process, bounds and which top-level window is under the pixel just before
+inserting the input. If Windows identifies a different top-level window there
+(such as a separate menu or drop-down), the request is refused. This check
+can miss disabled overlays, isn't atomic and can't confirm app delivery.
 Each window operation shares one `--timeout` across its checks. If a click is
 unconfirmed, check Windows rather than resending it.
 
