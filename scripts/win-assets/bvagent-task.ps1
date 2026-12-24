@@ -12,7 +12,7 @@
 #
 # Registering replaces the whole definition (triggers, settings, principal and action), so
 # running Start-VerifiedGuestAgentTask again on a VM that already has the task brings it up to
-# date. bvagent-install-service.c registers the same XML for the bvinject images' "bridge" user.
+# date.
 function Get-GuestAgentTaskXml([string]$UserId, [string]$AgentPath) {
     $user = [System.Security.SecurityElement]::Escape($UserId)
     $arguments = [System.Security.SecurityElement]::Escape('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $AgentPath + '"')
