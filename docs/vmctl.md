@@ -169,6 +169,11 @@ To check which windows Guest Tools reports, run
 python3 scripts/vmctl.py windows MY_VM --json
 ```
 
+Without `--json`, the first column gives the `HWND:PID` pair for `focus-window`
+or a window screenshot. The next columns show the window state or type, bounds
+and quoted title. Popups and the taskbar aren't valid targets. For automation,
+use `--json` to read the flags separately.
+
 The `windows` array is front-to-back, with `hwnd` (decimal string), `pid`,
 `title`, and `x`, `y`, `width`, `height` in guest pixels. These are not the
 normalized pointer coordinates. Check `foreground`, `minimized`, `popup`, `taskbar`

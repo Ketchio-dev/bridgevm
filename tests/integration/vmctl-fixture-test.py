@@ -31,6 +31,19 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result)
         return result.stdout if success else result.stderr
 
+    def test_plain_windows_gives_the_focus_target_and_state_without_guessing(self):
+        row, = json.loads(self.cli("windows", "--json"))["windows"]
+        _, line = self.cli("windows").splitlines()
+        target, state, bounds, title = line.split("\t")
+        self.assertEqual(target, f"{row['hwnd']}:{row['pid']}")
+        self.assertEqual((state, bounds, title), ("foreground", "800x600 at -4,50", repr(row["title"])))
+        self.assertIn("foreground", self.cli("focus-window", target))
+        self.assertTrue(all(c.startswith("WINLIST ") for c in self.fixture.commands))
+        self.fixture.window_flags = "min=1"
+        self.assertIn("\tminimized\t", self.cli("windows"))
+        self.fixture.window_flags = "pop=1 bar=1"
+        self.assertIn("\ttaskbar\t", self.cli("windows"))
+
     def test_only_the_fixture_library_is_accepted(self):
         f = self.fixture
         for args in ([], ["--library", "library"], ["--library", str(f.library.parent)]):

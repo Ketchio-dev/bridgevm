@@ -746,7 +746,7 @@ def parser():
     guest_command("wait-guest", help=description, description=description)
     guest_command("windows", help="List guest windows and their bounds in Windows pixels")
     guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
-        "target", metavar="HWND:PID", help="Exact handle and process ID from windows --json")
+        "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
@@ -836,8 +836,10 @@ def main(argv=None):
             rows = windows(guest)
             summary = f"Windows guest windows: {len(rows)}"
             if not options.json:
-                summary += "".join(f"\n{row['hwnd']}\t{row['width']}x{row['height']} at "
-                                   f"{row['x']},{row['y']}\t{row['title']!r}" for row in rows)
+                for row in rows:
+                    state = next((flag for flag in ("taskbar", "popup", "minimized", "foreground") if row[flag]), "background")
+                    summary += (f"\n{row['hwnd']}:{row['pid']}\t{state}\t{row['width']}x{row['height']} at "
+                                f"{row['x']},{row['y']}\t{row['title']!r}")
             return report(options, 0, output=summary, windows=rows)
         if options.command == "focus-window":
             guest.command_written = False
