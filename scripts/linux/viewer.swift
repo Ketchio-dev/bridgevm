@@ -93,6 +93,8 @@ final class ViewerInput {
     }
 
     func key(_ event: NSEvent, down: Bool) {
+        if event.modifierFlags.contains(.command) { releaseAll(); return }
+        if down { modifiers(event.modifierFlags) }
         let code = event.keyCode
         // Apple's ISO USB mapping swaps the keys below Escape and beside
         // left Shift. Use this event's keyboard, never the selected language.
@@ -227,6 +229,8 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // The viewer may see a Command shortcut without its flagsChanged or a later key-up.
+        if event.modifierFlags.contains(.command) { input?.releaseAll() }
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers == "q" || event.charactersIgnoringModifiers == "w" {
             window?.performClose(nil)
@@ -241,8 +245,7 @@ final class Viewer: NSView, NSWindowDelegate, NSApplicationDelegate {
         else { input.modifiers(event.modifierFlags) }
     }
     override func keyDown(with event: NSEvent) {
-        guard focused, image != nil, !event.modifierFlags.contains(.command) else { return }
-        input.modifiers(event.modifierFlags)
+        guard focused, image != nil else { return }
         input.key(event, down: true)
     }
     override func keyUp(with event: NSEvent) { input.key(event, down: false) }

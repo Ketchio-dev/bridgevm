@@ -18,6 +18,8 @@ pub(crate) struct FbSink {
     pub(crate) capacity: usize,
     pub(crate) shared: Arc<Mutex<FbShared>>,
     pub(crate) writer: u64,
+    /// The last frame from this writer still belongs to the current image.
+    pub(super) damage_base_valid: bool,
     pub(super) accepts_frame_requests: bool,
 }
 
@@ -96,6 +98,7 @@ impl FbSink {
             capacity: 0,
             shared,
             writer: NEXT_WRITER.fetch_add(1, Ordering::Relaxed),
+            damage_base_valid: false,
             accepts_frame_requests: false,
         }
     }

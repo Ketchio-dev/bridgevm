@@ -51,51 +51,60 @@ pub(crate) fn composite_local_3d_to_scanout(
     scanout: &mut [u8],
     scanout_width: u32,
     scanout_height: u32,
+    view: Rect,
     rect: Rect,
     row_pixels: &mut Vec<u8>,
-) -> bool {
+) -> Option<Rect> {
     if backing.is_empty() || !format_supported(info.format) {
-        return false;
+        return None;
     }
+    // SET_SCANOUT validated the view within this resource. Intersect in
+    // resource coordinates before translating to the active display.
+    let x = rect.x.max(view.x);
+    let y = rect.y.max(view.y);
     let x_end = rect
         .x
         .saturating_add(rect.width)
-        .min(info.width)
-        .min(scanout_width);
+        .min(view.x + view.width.min(scanout_width));
     let y_end = rect
         .y
         .saturating_add(rect.height)
-        .min(info.height)
-        .min(scanout_height);
-    if x_end <= rect.x || y_end <= rect.y {
-        return false;
+        .min(view.y + view.height.min(scanout_height));
+    if x_end <= x || y_end <= y {
+        return None;
     }
-
+    let damage = Rect {
+        x: x - view.x,
+        y: y - view.y,
+        width: x_end - x,
+        height: y_end - y,
+    };
     let resource_stride = u64::from(info.width) * 4;
-    let row_bytes = ((x_end - rect.x) as usize) * 4;
+    let row_bytes = damage.width as usize * 4;
     row_pixels.resize(row_bytes, 0);
     let mut copied_any = false;
-    for y in rect.y..y_end {
-        let row_offset = u64::from(y) * resource_stride + u64::from(rect.x) * 4;
-        if read_from_blob_backing_into(mem, backing, row_offset, row_pixels) {
-            let dst = ((y as usize) * (scanout_width as usize) + (rect.x as usize)) * 4;
-            convert_row_to_xrgb(row_pixels, &mut scanout[dst..dst + row_bytes], info.format);
+    for row in 0..damage.height {
+        let row_offset = u64::from(y + row) * resource_stride + u64::from(x) * 4;
+        let dst = ((damage.y + row) as usize * scanout_width as usize + damage.x as usize) * 4;
+        let target = &mut scanout[dst..dst + row_bytes];
+        // A row (even a single pixel) may span guest memory entries.
+        if virtio_gpu_3d::read_scattered_backing_into(mem, backing, row_offset, row_pixels) {
+            convert_row_to_xrgb(row_pixels, target, info.format);
             copied_any = true;
             continue;
         }
-        for x in rect.x..x_end {
-            let offset = u64::from(y) * resource_stride + u64::from(x) * 4;
+        for (col, out) in target.chunks_exact_mut(4).enumerate() {
+            let offset = row_offset + col as u64 * 4;
             let mut pixel = [0u8; 4];
-            if !read_from_blob_backing_into(mem, backing, offset, &mut pixel) {
+            if !virtio_gpu_3d::read_scattered_backing_into(mem, backing, offset, &mut pixel) {
                 continue;
             }
-            let dst = ((y as usize) * (scanout_width as usize) + (x as usize)) * 4;
-            scanout[dst..dst + 4].copy_from_slice(&to_xrgb8888(&pixel, info.format));
+            out.copy_from_slice(&to_xrgb8888(&pixel, info.format));
             copied_any = true;
         }
     }
     row_pixels.clear();
-    copied_any
+    copied_any.then_some(damage)
 }
 
 pub(crate) struct GuestBlobComposite<'a> {

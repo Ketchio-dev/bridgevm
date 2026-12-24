@@ -341,6 +341,14 @@ impl VirtioGpu {
         Self::new(width, height)
     }
 
+    /// A replacement scanout can have the same layout as our last BVFB
+    /// frame. Keep that frame visible, but don't apply damage on top of it.
+    pub(super) fn invalidate_fb_damage_base(&mut self) {
+        if let Some(sink) = &mut self.fb_sink {
+            sink.damage_base_valid = false;
+        }
+    }
+
     pub fn reset_runtime_state(&mut self) {
         // The renderer worker owns the readback buffer until it answers, so an
         // in-flight present must be collected before the device is torn down.
@@ -370,6 +378,7 @@ impl VirtioGpu {
         self.unbind_blob_scanout();
         self.scanout.clear();
         self.scanout.resize(scanout_len(width, height), 0);
+        self.invalidate_fb_damage_base();
         self.three_d.reset();
         self.forget_published_iosurface();
         self.pending_fenced.clear();
