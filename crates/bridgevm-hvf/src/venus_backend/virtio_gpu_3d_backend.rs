@@ -9,7 +9,7 @@ use std::{
 
 use crate::virtio_gpu_3d::{
     CapsetInfo, CompletedFence, Create3dArgs, CreateBlobArgs, MappedBlob, ScanoutMappedBlob,
-    Submit3dResult, Transfer3dArgs, VirtioGpu3dBackend,
+    ScanoutSource, Submit3dResult, Transfer3dArgs, VirtioGpu3dBackend,
 };
 
 pub(crate) fn venus_start_trace_ffi_reject(what: &str, capset_id: u32, version: u32, reason: &str) {
@@ -382,7 +382,13 @@ impl VirtioGpu3dBackend for VenusBackend {
         self.unmap_resource_ref(resource_id);
     }
 
-    fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
+    fn scanout_read_box(
+        &mut self,
+        resource_id: u32,
+        source: ScanoutSource,
+        out: &mut [u8],
+    ) -> bool {
+        let (width, height) = (source.width, source.height);
         host_gl::rebind_last_context();
         let Some(required) = (width as usize)
             .checked_mul(height as usize)
@@ -393,9 +399,11 @@ impl VirtioGpu3dBackend for VenusBackend {
         if out.len() < required {
             return false;
         }
+        // vrend handles Y orientation from the resource flags. The iovec
+        // remains packed at offset zero regardless of the resource origin.
         let mut transfer_box = virgl_box {
-            x: 0,
-            y: 0,
+            x: source.x,
+            y: source.y,
             z: 0,
             width,
             height,

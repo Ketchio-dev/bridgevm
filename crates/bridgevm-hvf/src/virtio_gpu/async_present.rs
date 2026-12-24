@@ -19,6 +19,8 @@
 //! completion is applied only if it still matches the scanout the device
 //! thread cares about. Anything else is cancelled.
 
+use crate::virtio_gpu_3d::ScanoutSource;
+
 /// Monotonic generation of the scanout configuration. Bumped whenever the
 /// scanout resource or geometry changes, so in-flight presents issued against
 /// the previous configuration can be recognised and dropped.
@@ -27,8 +29,7 @@ pub(crate) type PresentEpoch = u64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PresentRequest {
     pub(crate) resource_id: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
+    pub(crate) source: ScanoutSource,
     pub(crate) epoch: PresentEpoch,
 }
 
@@ -90,11 +91,10 @@ impl AsyncPresentMailbox {
     }
 
     /// Offer a frame. Never queues more than one pending frame.
-    pub(crate) fn offer(&mut self, resource_id: u32, width: u32, height: u32) -> PresentAdmission {
+    pub(crate) fn offer(&mut self, resource_id: u32, source: ScanoutSource) -> PresentAdmission {
         let request = PresentRequest {
             resource_id,
-            width,
-            height,
+            source,
             epoch: self.epoch,
         };
         if self.in_flight.is_none() {
@@ -165,15 +165,18 @@ impl AsyncPresentMailbox {
 mod tests {
     use super::*;
 
+    fn frame(width: u32, height: u32) -> ScanoutSource {
+        ScanoutSource::origin(width, height)
+    }
+
     #[test]
     fn first_offer_dispatches_immediately() {
         let mut mailbox = AsyncPresentMailbox::new();
         assert_eq!(
-            mailbox.offer(7, 1280, 800),
+            mailbox.offer(7, frame(1280, 800)),
             PresentAdmission::Dispatch(PresentRequest {
                 resource_id: 7,
-                width: 1280,
-                height: 800,
+                source: frame(1280, 800),
                 epoch: 0,
             })
         );
@@ -183,12 +186,15 @@ mod tests {
     #[test]
     fn depth_stays_at_one_executing_and_one_retained() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
-        assert_eq!(mailbox.offer(7, 1280, 800), PresentAdmission::Retained);
+        mailbox.offer(7, frame(1280, 800));
+        assert_eq!(
+            mailbox.offer(7, frame(1280, 800)),
+            PresentAdmission::Retained
+        );
         // Every further frame replaces the retained one; nothing accumulates.
         for _ in 0..100 {
             assert_eq!(
-                mailbox.offer(7, 1280, 800),
+                mailbox.offer(7, frame(1280, 800)),
                 PresentAdmission::ReplacedRetained
             );
         }
@@ -200,29 +206,29 @@ mod tests {
     #[test]
     fn latest_frame_wins_over_the_retained_one() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
-        mailbox.offer(7, 640, 480);
-        mailbox.offer(7, 1920, 1080);
+        mailbox.offer(7, frame(1280, 800));
+        mailbox.offer(7, frame(640, 480));
+        mailbox.offer(7, frame(1920, 1080));
         let retained = mailbox.retained.expect("a frame is retained");
-        assert_eq!((retained.width, retained.height), (1920, 1080));
+        assert_eq!(retained.source, frame(1920, 1080));
     }
 
     #[test]
     fn completion_promotes_the_retained_frame() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
-        mailbox.offer(7, 1920, 1080);
+        mailbox.offer(7, frame(1280, 800));
+        mailbox.offer(7, frame(1920, 1080));
         let (cancel, next) = mailbox.complete(Some(7));
         assert_eq!(cancel, None);
         let next = next.expect("the retained frame is promoted");
-        assert_eq!((next.width, next.height), (1920, 1080));
+        assert_eq!(next.source, frame(1920, 1080));
         assert!(mailbox.retained.is_none());
     }
 
     #[test]
     fn completion_with_nothing_retained_leaves_the_mailbox_idle() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
+        mailbox.offer(7, frame(1280, 800));
         let (cancel, next) = mailbox.complete(Some(7));
         assert_eq!(cancel, None);
         assert_eq!(next, None);
@@ -232,7 +238,7 @@ mod tests {
     #[test]
     fn stale_epoch_completion_is_cancelled() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
+        mailbox.offer(7, frame(1280, 800));
         mailbox.bump_epoch();
         let (cancel, _) = mailbox.complete(Some(7));
         assert_eq!(cancel, Some(PresentCancelReason::StaleEpoch));
@@ -242,7 +248,7 @@ mod tests {
     #[test]
     fn completion_for_a_different_resource_is_cancelled() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
+        mailbox.offer(7, frame(1280, 800));
         let (cancel, _) = mailbox.complete(Some(9));
         assert_eq!(cancel, Some(PresentCancelReason::ResourceChanged));
     }
@@ -250,7 +256,7 @@ mod tests {
     #[test]
     fn completion_for_a_destroyed_resource_is_cancelled() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
+        mailbox.offer(7, frame(1280, 800));
         let (cancel, _) = mailbox.complete(None);
         assert_eq!(cancel, Some(PresentCancelReason::ResourceGone));
     }
@@ -258,8 +264,8 @@ mod tests {
     #[test]
     fn epoch_bump_drops_the_retained_frame_but_not_the_in_flight_one() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
-        mailbox.offer(7, 1920, 1080);
+        mailbox.offer(7, frame(1280, 800));
+        mailbox.offer(7, frame(1920, 1080));
         mailbox.bump_epoch();
         // The worker still owns the in-flight frame's buffers, so it must be
         // allowed to finish and be rejected, never abandoned mid-flight.
@@ -270,10 +276,10 @@ mod tests {
     #[test]
     fn a_frame_retained_across_an_epoch_bump_is_promoted_at_the_live_epoch() {
         let mut mailbox = AsyncPresentMailbox::new();
-        mailbox.offer(7, 1280, 800);
-        mailbox.offer(7, 1920, 1080);
+        mailbox.offer(7, frame(1280, 800));
+        mailbox.offer(7, frame(1920, 1080));
         let epoch = mailbox.bump_epoch();
-        mailbox.offer(7, 800, 600);
+        mailbox.offer(7, frame(800, 600));
         let (_, next) = mailbox.complete(Some(7));
         let next = next.expect("the newly retained frame is promoted");
         assert_eq!(next.epoch, epoch);
@@ -287,9 +293,9 @@ mod tests {
         mailbox.dispatched = u64::MAX;
         mailbox.superseded = u64::MAX;
         mailbox.cancelled = u64::MAX;
-        mailbox.offer(1, 2, 2);
-        mailbox.offer(1, 2, 2);
-        mailbox.offer(1, 2, 2);
+        mailbox.offer(1, frame(2, 2));
+        mailbox.offer(1, frame(2, 2));
+        mailbox.offer(1, frame(2, 2));
         mailbox.complete(None);
         assert_eq!(mailbox.dispatched, u64::MAX);
         assert_eq!(mailbox.superseded, u64::MAX);

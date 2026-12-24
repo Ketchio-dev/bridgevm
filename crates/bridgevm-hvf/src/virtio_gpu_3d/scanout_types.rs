@@ -1,4 +1,34 @@
-//! Plain scanout result types shared by renderer implementations.
+//! Plain scanout types shared by renderer implementations.
+
+/// Resource-space box read into tightly packed rows starting at output byte zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanoutSource {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ScanoutSource {
+    pub fn origin(width: u32, height: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+    }
+
+    pub(super) fn fits(self, width: u32, height: u32) -> bool {
+        self.x
+            .checked_add(self.width)
+            .is_some_and(|end| end <= width)
+            && self
+                .y
+                .checked_add(self.height)
+                .is_some_and(|end| end <= height)
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScanoutPresentResult {
