@@ -232,3 +232,24 @@ fn a_key_waits_for_a_gesture_longer_than_the_unread_limit() {
     expected.extend([Key(0, 0x28), KEYS_UP]);
     assert_eq!(desktop.order(), expected);
 }
+
+#[test]
+fn a_second_command_for_an_unread_endpoint_does_not_block_the_other() {
+    let limit = Duration::from_millis(600);
+    let mut desktop = Desktop::new(false, true);
+    let keys = ["KEY text-hex:61", "KEY text-hex:62"];
+    let lines = [keys[0], keys[1], "POINTER press:1x2", "POINTER release:1x2"];
+    desktop.run(&lines, limit);
+    assert_eq!(desktop.order(), [Pointer(1), Pointer(0)]);
+    // The keys are kept, in order, for a guest that starts reading later.
+    desktop.polls[0] = true;
+    desktop.post(0);
+    desktop.run(&[], SECOND);
+    let typed = [LETTER, KEYS_UP, Key(0, 0x05), KEYS_UP];
+    assert_eq!(desktop.order()[2..], typed);
+
+    let mut desktop = Desktop::new(true, false);
+    let lines = ["POINTER click:1x2", "POINTER click:3x4", keys[0], keys[1]];
+    desktop.run(&lines, limit + Duration::from_millis(200));
+    assert_eq!(desktop.order(), typed);
+}
