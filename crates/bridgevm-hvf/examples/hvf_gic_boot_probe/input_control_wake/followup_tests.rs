@@ -165,7 +165,7 @@ impl IdleGuest {
         ));
         Self {
             sim: SimulatedWake::new(),
-            input: crate::live_input::LiveInputController::from_env(),
+            input: crate::live_input::LiveInputController::without_file(),
             platform,
             mem,
             first_event,

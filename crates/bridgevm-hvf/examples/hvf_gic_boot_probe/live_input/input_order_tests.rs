@@ -39,10 +39,8 @@ impl Desktop {
         let first_event = configure_dci3_and_dci5_interrupt_in_over_bar0(&mut platform, &mut mem);
         platform.set_xhci_report_interval(Duration::from_millis(XHCI_REPORT_INTERVAL_DEFAULT_MS));
         platform.set_xhci_pointer_report_interval(XHCI_POINTER_REPORT_INTERVAL);
-        let mut input = LiveInputController::from_env();
-        input.source = None;
         let mut desktop = Self {
-            input,
+            input: LiveInputController::without_file(),
             platform,
             mem,
             first_event,

@@ -174,8 +174,11 @@ pub struct LiveInputController {
 
 impl LiveInputController {
     pub fn from_env() -> Self {
+        Self::new(InputControlFile::from_env())
+    }
+
+    fn new(mut source: Option<InputControlFile>) -> Self {
         STARTED.get_or_init(Instant::now);
-        let mut source = InputControlFile::from_env();
         Self {
             offset: restart_resume::initial_offset(source.as_mut()),
             source,
@@ -186,6 +189,12 @@ impl LiveInputController {
             accepted_pointer_moves: 0,
             next_poll: Instant::now(),
         }
+    }
+
+    /// Without a control file, whatever other tests put in the environment.
+    #[cfg(test)]
+    pub(crate) fn without_file() -> Self {
+        Self::new(None)
     }
 
     /// One append can queue many commands, and even the final tap can leave a
@@ -680,7 +689,7 @@ mod tests {
     #[test]
     fn live_input_reuse_does_not_replay_commands_after_guest_reset() {
         let path = std::env::temp_dir().join(format!(
-            "bridgevm-live-input-reset-{}-{}.ctl",
+            "bridgevm-live-input-reuse-{}-{}.ctl",
             std::process::id(),
             Instant::now().elapsed().as_nanos()
         ));
