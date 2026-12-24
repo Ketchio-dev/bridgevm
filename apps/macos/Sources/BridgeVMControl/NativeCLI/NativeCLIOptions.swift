@@ -1,7 +1,7 @@
 import Foundation
 
 struct NativeCLIOptions: Equatable {
-    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), setNetwork(String, enabled: Bool), setDurableDiskWrites(String, enabled: Bool), setAutoStart(String, enabled: Bool), setResolution(String, mode: String), setCommandKey(String, mode: String), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
+    enum Command: Equatable { case list, inspect(String), settings(String), setResources(String, cpuCount: Int, memoryMiB: Int), setNetwork(String, enabled: Bool), setDurableDiskWrites(String, enabled: Bool), setAutoStart(String, enabled: Bool), setRetina(String, enabled: Bool), setResolution(String, mode: String), setCommandKey(String, mode: String), readiness(String), status(String), start(String), changePause(String, NativeRuntimeControlRequest.Operation), stop(String), install(String), installStatus(String), installCancel(String), snapshotList(String), snapshotCreate(String), snapshotRestore(String), snapshotExport(NativeCLISnapshotExportOptions), createWindows(NativeCLICreateWindowsOptions) }
     let command: Command
     let libraryRoot: URL
     let json: Bool
@@ -45,7 +45,7 @@ struct NativeCLIOptions: Equatable {
                 }
                 resources[argument] = value
                 index += 1
-            case "--network", "--durable-disk-writes", "--auto-start":
+            case "--network", "--durable-disk-writes", "--auto-start", "--retina":
                 guard toggle == nil, index + 1 < arguments.count, ["on", "off"].contains(arguments[index + 1]) else {
                     throw NativeCLIError.invalid("\(argument) requires on or off and cannot be repeated or combined with another toggle.")
                 }
@@ -67,6 +67,7 @@ struct NativeCLIOptions: Equatable {
         case "set-network": ("--network", Command.setNetwork)
         case "set-durable-disk-writes": ("--durable-disk-writes", Command.setDurableDiskWrites)
         case "set-auto-start": ("--auto-start", Command.setAutoStart)
+        case "set-retina": ("--retina", Command.setRetina)
         default: nil
         }
         let modeSetting: (flag: String, command: (String, String) -> Command)? = switch positionals.first {

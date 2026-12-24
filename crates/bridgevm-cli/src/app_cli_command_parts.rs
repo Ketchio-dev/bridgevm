@@ -25,6 +25,11 @@ impl AppCommand {
                 args.extend(["--resolution".into(), resolution.into()]);
                 return args;
             }
+            Self::SetRetina { id, retina } => {
+                let mut args = super::create_arguments::native_id_arguments("set-retina", Some(id));
+                args.extend(["--retina".into(), retina.into()]);
+                return args;
+            }
             Self::SetCommandKey { id, command_key } => {
                 let mut args = super::create_arguments::native_id_arguments("set-command-key", Some(id));
                 args.extend(["--command-key".into(), command_key.into()]);
