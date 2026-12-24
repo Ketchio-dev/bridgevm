@@ -205,6 +205,29 @@ impl TcpFlow {
     }
 }
 
+impl HostSocketOutboundIpv4Handler {
+    /// A SYN with a new sequence number on an open connection: the guest
+    /// restarted and reuses the port. The old flow, which can stay two hours,
+    /// swallowed the SYN, so the new connection timed out. A resent SYN repeats
+    /// its number and changes nothing.
+    pub(crate) fn drop_forgotten_flow(&mut self, packet: &Ipv4Packet<'_>, tcp: &TcpSegment<'_>) {
+        if tcp.flags & (TCP_FLAG_SYN | TCP_FLAG_ACK) != TCP_FLAG_SYN {
+            return;
+        }
+        let key = TcpFlowKey {
+            guest_ip: packet.src,
+            guest_port: tcp.src_port,
+            dst_ip: packet.dst,
+            dst_port: tcp.dst_port,
+        };
+        if self.tcp_flows.get(&key).is_some_and(|flow| {
+            flow.state != TcpProxyState::Opening && flow.guest_next != tcp.seq.wrapping_add(1)
+        }) {
+            self.tcp_flows.remove(&key);
+        }
+    }
+}
+
 pub(crate) fn evict_lru<K: Copy + Eq + std::hash::Hash, V: HasLastActivity>(
     map: &mut HashMap<K, V>,
     cap: usize,

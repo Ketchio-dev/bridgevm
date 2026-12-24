@@ -117,3 +117,27 @@ fn an_agent_write_over_the_bound_is_counted_not_silently_lost() {
         "the chain is still returned"
     );
 }
+
+#[test]
+fn a_long_host_message_fills_every_posted_buffer_at_once() {
+    // One buffer per poll made each 4 KiB of a shared file cost Windows an
+    // interrupt and a doorbell.
+    let mut dev = VirtioPciConsole::new();
+    let mut mem = TestMem::new(0x4000_0000, 0x10000);
+    let queue = QUEUE_AGENT_RX as u16;
+    let (desc, avail, used) = (0x4000_1000, 0x4000_2000, 0x4000_3000);
+    setup_ready_queue(&mut dev, &mut mem, queue, desc, avail, used, queue);
+    for slot in 0..RING {
+        let data = 0x4000_8000 + u64::from(slot) * 16;
+        write_desc(&mut mem, desc, slot, data, 16, DESC_F_WRITE, 0);
+        mem.write(avail + 4 + u64::from(slot) * 2, &slot.to_le_bytes());
+    }
+    mem.write(avail + 2, &RING.to_le_bytes());
+    let message: Vec<u8> = (0..16 * RING as u8 + 40).collect();
+    dev.agent_send(&message);
+    assert!(dev.poll(&mut mem));
+    let filled = 16 * usize::from(RING);
+    assert_eq!(mem.read(0x4000_8000, filled), message[..filled]);
+    assert_eq!(dev.stats().host_to_guest_len, 40, "the rest waits");
+    assert_eq!(mem.read(used + 2, 2), RING.to_le_bytes());
+}

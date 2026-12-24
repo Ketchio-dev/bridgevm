@@ -150,7 +150,9 @@ impl VirtPlatform {
         let Some(dev) = self.pci_boot_media.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-blk-pci");
         };
-        dev.msix_bar_access(offset, op)
+        let result = dev.msix_bar_access(offset, op);
+        self.flush_pci_boot_media_pending_msix();
+        result
     }
 
     pub(crate) fn pci_boot_media_access(
@@ -169,6 +171,7 @@ impl VirtPlatform {
             self.pending_spi_levels
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), new_irq));
         }
+        self.flush_pci_boot_media_pending_msix();
         result
     }
 

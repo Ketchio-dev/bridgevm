@@ -1,5 +1,6 @@
 //! virtio-MMIO register read/write behaviour, device-config space, queue reset.
 
+use super::VIRTIO_BLK_F_RO;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::platform_virt::MmioOutcome;
@@ -23,10 +24,10 @@ impl VirtioMmioBlock {
     pub(crate) fn read(&self, offset: u64, size: u8) -> u64 {
         let value = match offset {
             REG_MAGIC => u64::from(MAGIC_VALUE),
-            REG_VERSION => u64::from(self.transport.version()),
+            REG_VERSION => u64::from(VERSION_LEGACY),
             REG_DEVICE_ID => u64::from(DEVICE_ID_BLOCK),
             REG_VENDOR_ID => u64::from(VENDOR_ID_COMPAT),
-            REG_DEVICE_FEATURES => u64::from(self.device_features()),
+            REG_DEVICE_FEATURES => u64::from(VIRTIO_BLK_F_RO | VIRTIO_BLK_F_BLK_SIZE),
             REG_DRIVER_FEATURES => {
                 u64::from(self.driver_features[self.driver_features_sel.min(1) as usize])
             }
@@ -39,7 +40,7 @@ impl VirtioMmioBlock {
             }
             REG_QUEUE_NUM => u64::from(self.queue_num),
             REG_QUEUE_READY => u64::from(self.queue_ready as u32),
-            REG_QUEUE_PFN if self.transport == VirtioMmioTransport::Legacy => {
+            REG_QUEUE_PFN => {
                 if self.queue_ready && self.guest_page_size != 0 {
                     self.queue_desc / u64::from(self.guest_page_size)
                 } else {
@@ -76,7 +77,7 @@ impl VirtioMmioBlock {
                     self.driver_features[self.driver_features_sel as usize] = value as u32;
                 }
             }
-            REG_GUEST_PAGE_SIZE if self.transport == VirtioMmioTransport::Legacy => {
+            REG_GUEST_PAGE_SIZE => {
                 if value != 0 {
                     self.guest_page_size = value as u32;
                 }
@@ -87,7 +88,7 @@ impl VirtioMmioBlock {
                     self.queue_num = value.min(u64::from(QUEUE_MAX)) as u16;
                 }
             }
-            REG_QUEUE_ALIGN if self.transport == VirtioMmioTransport::Legacy => {
+            REG_QUEUE_ALIGN => {
                 if value != 0 {
                     self.queue_align = value as u32;
                     if self.queue_ready {
@@ -95,7 +96,7 @@ impl VirtioMmioBlock {
                     }
                 }
             }
-            REG_QUEUE_PFN if self.transport == VirtioMmioTransport::Legacy => {
+            REG_QUEUE_PFN => {
                 if self.queue_sel == 0 && value != 0 {
                     self.queue_desc = value.saturating_mul(u64::from(self.guest_page_size));
                     self.queue_ready = true;
@@ -105,14 +106,6 @@ impl VirtioMmioBlock {
                     self.last_avail_idx = 0;
                 }
             }
-            REG_QUEUE_READY => {
-                if self.queue_sel == 0 && self.transport == VirtioMmioTransport::Modern {
-                    self.queue_ready = value != 0;
-                    if !self.queue_ready {
-                        self.last_avail_idx = 0;
-                    }
-                }
-            }
             REG_QUEUE_NOTIFY => self.notify_mmio_queue(value, mem),
             REG_INTERRUPT_ACK => self.interrupt_status &= !(value as u32),
             REG_STATUS => {
@@ -120,24 +113,6 @@ impl VirtioMmioBlock {
                 if value == 0 {
                     self.reset_queue();
                 }
-            }
-            REG_QUEUE_DESC_LOW if self.transport == VirtioMmioTransport::Modern => {
-                self.queue_desc = set_low(self.queue_desc, value)
-            }
-            REG_QUEUE_DESC_HIGH if self.transport == VirtioMmioTransport::Modern => {
-                self.queue_desc = set_high(self.queue_desc, value)
-            }
-            REG_QUEUE_DRIVER_LOW if self.transport == VirtioMmioTransport::Modern => {
-                self.queue_driver = set_low(self.queue_driver, value)
-            }
-            REG_QUEUE_DRIVER_HIGH if self.transport == VirtioMmioTransport::Modern => {
-                self.queue_driver = set_high(self.queue_driver, value)
-            }
-            REG_QUEUE_DEVICE_LOW if self.transport == VirtioMmioTransport::Modern => {
-                self.queue_device = set_low(self.queue_device, value)
-            }
-            REG_QUEUE_DEVICE_HIGH if self.transport == VirtioMmioTransport::Modern => {
-                self.queue_device = set_high(self.queue_device, value)
             }
             _ => {}
         }
@@ -163,6 +138,8 @@ impl VirtioMmioBlock {
         let capacity = self.backend.capacity_sectors();
         let mut config = [0u8; 0x40];
         config[0..8].copy_from_slice(&capacity.to_le_bytes());
+        // A request is a header, its data segments and a status byte.
+        config[0x0c..0x10].copy_from_slice(&(u32::from(QUEUE_MAX) - 2).to_le_bytes());
         config[0x14..0x18].copy_from_slice(&(SECTOR_SIZE as u32).to_le_bytes());
         read_le_from_bytes(&config, offset, size).unwrap_or(0)
     }
