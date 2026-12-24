@@ -528,12 +528,12 @@ final class FBLayerView: HvfFramebufferTextInput {
         if crop == nil { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
     }
 
-    /// Window resign and first-responder loss: the tap and the syllable being composed are dropped, a held button
-    /// goes up as at a mouse-up and the held keys go up, but queued input still reaches Windows
+    /// Window resign and first-responder loss: the tap is dropped, the syllable being composed is sent, a held button
+    /// goes up as at a mouse-up and the held keys go up; queued input still reaches Windows
     /// (HvfEngineSession.displayLostFocus).
     private func releaseGuestInputForFocusLoss() {
         cancelModifierTap()
-        cancelTextComposition()
+        commitTextCompositionForFocusLoss()
         pointerCapture.cancel()
         session?.displayLostFocus()
     }
