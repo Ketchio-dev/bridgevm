@@ -161,6 +161,62 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
             self.assertIn(b"--allow-in", result.stderr)
             self.assertFalse(list(self.root.glob("linux.*")))
 
+    def test_resize_is_socket_only_and_shares_the_click_target(self):
+        result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-resize"],
+                                cwd=self.root, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--allow-resize requires --control-socket", result.stderr)
+        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
+            from desktop_socket import SocketConsole
+            display, control = self.root / "display.fb", self.root / "input.ctl"
+            console = SocketConsole(files, display, control, allow_click=True)
+            child = Mock()
+            child.poll.return_value = None
+            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
+
+            def shot():
+                return console.exchange(child, dict(command="screenshot"))["frameId"]
+
+            def send(command, **args):
+                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
+
+            def resize(frame, mode="1440x900"):
+                return send("resize", frameId=frame, mode=mode)
+
+            self.assertFalse(resize(shot())["ok"])  # Click alone never grants resize.
+            console.allow_resize = True
+            console.allow_click = False
+            self.assertFalse(send("click", frameId=shot(), x=0, y=0)["ok"])
+            self.assertFalse(send("key", key="left")["ok"])
+            for bad in ("1280x800@100", "1280x800\nPOWERBUTTON", "1280X800", "800x600", None, ["1440x900"]):
+                self.assertFalse(resize(shot(), bad)["ok"])
+            old = shot()
+            current = shot()
+            self.assertEqual(resize(old)["error"], "stale-frame")
+            with display.open("r+b") as fb:
+                fb.seek(8)
+                fb.write(struct.pack("<I", 1))
+            self.assertEqual(resize(current)["error"], "stale-frame")
+            frame = shot()
+            original = display.rename(self.root / "original")
+            display.write_bytes(original.read_bytes())
+            self.assertEqual(resize(frame)["error"], "frame-unavailable")
+            original.replace(display)
+            self.assertEqual(control.read_bytes(), b"")
+            console.allow_click = True
+            frame = shot()
+            self.assertTrue(resize(frame)["queued"])
+            self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
+            frame = shot()
+            self.assertTrue(send("click", frameId=frame, x=0, y=0)["queued"])
+            self.assertFalse(resize(frame)["ok"])
+            console.allow_input = True
+            for command, fields in (("key", {"key": "left"}), ("request-power-button", {})):
+                frame = shot()
+                self.assertTrue(send(command, **fields)["ok"])
+                self.assertFalse(resize(frame)["ok"])
+            self.assertEqual(control.read_bytes(), b"RESIZE 1440x900\nPOINTER click:16384x16384\nKEY left\nPOWERBUTTON\n")
+
     def test_stdio_key_only_queues_one_named_tap_per_request(self):
         child = self.with_frame(args=("--allow-input",))
         run, = self.root.glob("linux.*")
