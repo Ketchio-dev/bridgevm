@@ -218,6 +218,15 @@ pub fn helper_env(manifest: &LaunchManifest, launch: &HelperLaunch) -> Vec<(&'st
     }
     if let Some(control) = &launch.agent_control {
         env.push(("BRIDGEVM_VIRTIO_CONSOLE", "1".to_string()));
+        env.push(("BRIDGEVM_VIRTIO_CONSOLE_CTL", control.display().to_string()));
+        if launch
+            .surfaces
+            .as_ref()
+            .is_some_and(|surfaces| surfaces.linux_guest)
+        {
+            env.push(("BRIDGEVM_QEMU_GUEST_AGENT", "1".to_string()));
+            return env;
+        }
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_TEST", "1".to_string()));
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_CMDS", "whoami".to_string()));
         env.push((
@@ -227,7 +236,6 @@ pub fn helper_env(manifest: &LaunchManifest, launch: &HelperLaunch) -> Vec<(&'st
             launch.watchdog_ms.unwrap_or(86_400_000).to_string(),
         ));
         env.push(("BRIDGEVM_VIRTIO_CONSOLE_SERVICE", "1".to_string()));
-        env.push(("BRIDGEVM_VIRTIO_CONSOLE_CTL", control.display().to_string()));
     }
     env
 }

@@ -50,7 +50,7 @@ extension LibraryModel {
                 }
             }
             if status.ownership == .owned || status.ownership == .attachedObservation {
-                status.guestServiceStarted = session.serviceStarted
+                status.guestServiceStarted = session.isLinuxGuest ? session.linuxAgentReady : session.serviceStarted
             }
             // Skip disconnected drives before checking failures: that path can query Process.isRunning.
             if status.canReportPause, session.pause.holdsInput, !session.driveDisconnected,

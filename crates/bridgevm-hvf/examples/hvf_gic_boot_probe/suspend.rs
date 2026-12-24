@@ -23,6 +23,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 const CPU_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Whether the saved VM has no console device.
+pub(crate) fn saved_without_console(path: &Path) -> bool {
+    SavedVmFile::open(path)
+        .is_ok_and(|file| file.state.shape.contains("virtio_console_present: false"))
+}
+
 /// Gives back the space of a save that was killed; this process owns the VM.
 pub(crate) fn remove_unfinished(config: &ProbeConfig) {
     if let Some(path) = &config.suspend_state {

@@ -170,4 +170,4 @@ pub(super) fn env(surfaces: &DeviceSurfaces) -> Vec<(&'static str, String)> {
 
 #[cfg(test)]
 #[path = "vm_process_surfaces_tests.rs"]
-mod tests;
+pub(super) mod tests;
