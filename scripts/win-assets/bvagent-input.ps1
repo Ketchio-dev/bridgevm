@@ -21,9 +21,9 @@ function Invoke-UnicodeInput([string]$Request, [scriptblock]$Sender = $null, [bo
             if (Test-Path -LiteralPath $packets) { $sources += $packets }
             Add-Type -Path $sources -ErrorAction Stop
         }
-        # A guarded window click follows WINLIST, which loads the optional inventory assembly.
+        # A guarded window click or drag follows WINLIST, which loads the optional inventory assembly.
         # Bind its native check only for window targets, never for ordinary input.
-        if ($PointerInput -and $text -match '/[0-9]+x[0-9]+@' -and $null -eq [BridgeVM.BvUnicodeInput]::WindowHit) {
+        if ($PointerInput -and $text -match '/[0-9x,]+@' -and $null -eq [BridgeVM.BvUnicodeInput]::WindowHit) {
             $method = [BridgeVM.NativeWindowInventory].GetMethod('WindowHit')
             [BridgeVM.BvUnicodeInput]::WindowHit = [Delegate]::CreateDelegate([Func[string,int,int,bool]], $method)
         }

@@ -86,7 +86,7 @@ if ($Mode -ne 'no-pointer-modifiers') { $expected += "`nBVINPUT_POINTER $id MODI
 if ($Mode -ne 'no-middle') { $expected += "`nBVINPUT_POINTER $id MIDDLE" }
 if ($Mode -ne 'no-xbuttons') { $expected += "`nBVINPUT_POINTER $id XBUTTONS" }
 $result = Get-InputCapabilities $id
-if ($result.Exit -ne 0 -or $result.Out -cne $expected) { throw "incorrect advertised keyset: $Mode" }
+if ($result.Exit -ne 0 -or $result.Out -cne ($expected + "`nBVINPUT_POINTER $id DRAG")) { throw "incorrect advertised keyset: $Mode" }
 $ordinary = Invoke-UnicodeInput "$id YQ==" { param($text) [uint32]2 }
 if ($ordinary.Exit -ne 0 -or $ordinary.Out -cne "BVINPUT_INSERTED $id 2") { throw 'ordinary input was disabled' }
 if ([BridgeVM.BvUnicodeInput]::BuildKey('enter').Length -ne 2) { throw 'base key support lost' }

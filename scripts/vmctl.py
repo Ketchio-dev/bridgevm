@@ -129,7 +129,8 @@ class Guest:
     def __init__(self, options):
         self.options = options
         if (getattr(options, "command", None) in ("focus-window", "controls", "caret")
-                or getattr(options, "window", None) is not None or getattr(options, "expect_window", None) is not None):
+                or getattr(options, "window", None) is not None or getattr(options, "expect_window", None) is not None
+                or (getattr(options, "value", None) or "").startswith("drag:")):
             self.deadline = time.monotonic() + options.timeout
         if (getattr(options, "command", None) == "frame-size" or getattr(options, "with_change_ref", False)
                 or getattr(options, "after_change", None) is not None):
@@ -466,6 +467,7 @@ INPUT_FLAGS = {
     "xButtons": "BVINPUT_POINTER {} XBUTTONS",
     "caret": "BVINPUT_TEXT {} CARET",
     "queuedTextDispatch": "BVINPUT_TEXT {} QUEUED_DISPATCH",
+    "drag": "BVINPUT_POINTER {} DRAG",
 }
 
 
@@ -677,6 +679,13 @@ def report_frame_size(guest, options):
 
 
 def pixel_pointer(value, size):
+    if value.startswith("drag:"):
+        ends = value.removeprefix("drag:").split(",")
+        if len(ends) != 2 or ends[0] == ends[1]:
+            raise ControlError("Use drag:XxY,XxY with two different pixels.")
+        # Each end is a pixel like a click's.
+        (start, frame), (end, _) = (pixel_pointer("move:" + place, size) for place in ends)
+        return "drag" + start.removeprefix("move") + "," + end.partition("/")[2], frame
     match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
     if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
         raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY and --pixels WIDTHxHEIGHT.")
@@ -703,6 +712,26 @@ def input_event_count(verb, value):
     if action == "scrollunits":  # One move, then one wheel event per nonzero axis.
         count += sum(axis != "0" for axis in payload.partition("@")[0].split(","))
     return count + 2 * len(modifiers)
+
+
+DRAG_FAILURES = {
+    "pointer-drag-held": "Windows may still hold the left button down. Check Windows before sending anything else; a click there releases it.",
+    "pointer-drag-incomplete": "The drag stopped partway and the button was released there. Take a new screenshot to see what moved.",
+    # Refused before the press, so these are certain.
+    "pointer-input-display": "Nothing was dragged. Use a single primary display and take a new screenshot.",
+    "pointer-input-window": "Nothing was dragged. Check for overlays and take a new screenshot of the window.",
+}
+
+
+def drag_result(options, code, receipts, request_id):
+    if code == 0 and receipts == [["BVINPUT_INSERTED", request_id, "14"]]:
+        return report(options, 0, insertedEvents=14, output="Guest Tools reports the press, moves and release inserted. "
+                      "That is not proof the app handled a drag. Take a new screenshot.")
+    known = None
+    if len(receipts) == 1 and receipts[0][0] == "BVINPUT_FAILED":
+        known = receipts[0][-1].strip('"')  # PowerShell quotes the module's reason after its own words.
+    detail = DRAG_FAILURES.get(known, "Drag not confirmed; part of it may have happened. Check Windows and take a new screenshot.")
+    return report(options, code or 1, error=detail + " The drag was not replayed.")
 
 
 def input_receipts(output, request_id):
@@ -879,6 +908,7 @@ def parser():
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
     pointer = guest_command("pointer")
     pointer.add_argument("value", help="e.g. click:16000x16000 or doubleclick:16000x16000; default coordinates 0..32767. "
+                         "drag:X1xY1,X2xY2 requires --pixels, --expect-run and updated Guest Tools. "
                          "Double-click requires updated Guest Tools. The first click may change the target.")
     pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
     pointer.add_argument("--expect-window", metavar="HWND:PID:X,Y,WIDTH,HEIGHT", action=SingleOption,
@@ -1032,18 +1062,26 @@ def main(argv=None):
         else:
             verb = {"key": "KEYINPUT", "pointer": "POINTERINPUT"}[options.command]
             value = options.value
+            drag = options.command == "pointer" and value.startswith("drag:")
+            if drag and (options.pixels is None or options.expect_run is None):
+                raise ControlError("Use drag:XxY,XxY with --pixels and --expect-run from one screenshot.")
             if options.command == "pointer" and options.pixels is not None:
                 value, frame_size = pixel_pointer(value, options.pixels)
             elif doubleclick:
                 point = re.fullmatch(r"doubleclick:(0|[1-9][0-9]{0,4})x(0|[1-9][0-9]{0,4})", value)
                 if not point or max(map(int, point.groups())) > 32767:
                     raise ControlError("Use doubleclick:XxY with coordinates 0..32767 and no modifiers.")
+            if drag:
+                request = str(uuid.uuid4())
+                supported, reply = guest.run("INPUTCAPS " + request)
+                if supported or not input_flags(request, reply)["drag"]:
+                    raise ControlError("Guest Tools did not report drag support. Update Guest Tools. No drag was sent.")
             if options.command == "pointer" and options.expect_window is not None:
                 if not frame_size or not options.expect_run:
                     raise ControlError("Use --expect-window with --pixels and --expect-run.")
                 target, _, rect = options.expect_window.rpartition(":")
                 x, y, width, height = window_bounds(guest, target)
-                px, py = map(int, options.value.split(":")[1].split("x"))
+                px, py = map(int, options.value.split(":")[1].split(",")[0].split("x"))
                 if (rect != f"{x},{y},{width},{height}" or x + width > frame_size[0] or y + height > frame_size[1]
                         or not (x <= px < x + width and y <= py < y + height)):
                     raise ControlError("Check the window bounds and take a new screenshot before sending input.")
@@ -1052,9 +1090,18 @@ def main(argv=None):
         if options.command == "resize":
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))
         elif options.command == "pointer" and (frame_size or options.expect_run is not None):
-            code, output = guest.run(command, frame_size=frame_size, expect_run=options.expect_run)
+            try:
+                code, output = guest.run(command, frame_size=frame_size, expect_run=options.expect_run)
+            except OPERATION_ERRORS:
+                if drag and guest.command_written:
+                    # Guest Tools can still finish and release it, unless it stopped or restarted halfway.
+                    return report(options, 1, error=DRAG_FAILURES["pointer-drag-held"] + " No reply came; the drag was not replayed.")
+                raise
         else:
             code, output = guest.run(command)
+        if options.command == "pointer" and drag:
+            request = command.split()[1]
+            return drag_result(options, code, input_receipts(output, request), request)
         if code and doubleclick:
             return report(options, code, error="Double-click insertion not confirmed; input was not replayed. "
                           "Check Windows for partial input or overlays and make sure Guest Tools are up to date.")

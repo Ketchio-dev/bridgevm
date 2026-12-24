@@ -334,7 +334,7 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 `key`, `pointer`), `maxPayloadBytes` (65536 per request) and boolean `flags`:
 `shiftEnterSpace`, `ctrlShiftChords`, `modifierChords`, `printScreen`,
 `keyHold`, `scrollUnits`, `pointerModifiers`, `middleButton`, `xButtons`
-(back and forward), `caret` and `queuedTextDispatch`. False means not
+(back and forward), `caret`, `queuedTextDispatch` and `drag`. False means not
 reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
 
@@ -398,6 +398,24 @@ batch. No modifier suffix or second-display prefix is accepted. With
 in `--json` confirms the insertion receipt, not that the app recognized or
 handled a double-click. Check a new screenshot. The CLI never falls back to two
 clicks on older Tools or replays uncertain or partial input.
+
+To drag with the left button, name the first and last pixel of one screenshot:
+
+```sh
+python3 scripts/vmctl.py pointer MY_VM drag:200x120,640x120 --pixels 1280x800 --expect-run RUN_REF --json
+```
+
+This selects text or moves a slider or window. `--pixels` and `--expect-run` are
+required. The CLI first asks Guest Tools for `inputCapabilities.flags.drag`; without
+it, no drag is sent. The display check applies as for a click, and `--expect-window`
+checks the window under the **first** pixel only. The last pixel can be elsewhere.
+Guest Tools presses, moves in 12 steps and releases, usually within half a second.
+No step starts more than 1.5 seconds after the press. If a move fails or Windows
+stalls, the drag ends where it is and Guest Tools tries up to three times to
+release the button. `insertedEvents: 14` confirms insertion only. Dropping
+something can move or delete files. If the error says Windows may still hold
+the button, check Windows first; `pointer MY_VM release:0x0` lifts it but also
+moves the pointer. The CLI never repeats a drag.
 
 `text` sends Unicode through the guest agent without using the clipboard.
 Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8

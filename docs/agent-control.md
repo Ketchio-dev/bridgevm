@@ -120,7 +120,7 @@ PowerShell, keyboard input or shutdown.
 | `focus` + `windows` | `bridgevm_focus_window` (`hwnd`: decimal string, `pid`: integer). Bring a listed Windows app window forward or restore it if minimized. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
 | `caret` | `bridgevm_caret` (`vm` only). Query the Windows user desktop’s text caret without reading text or taking a screenshot. Returns `caret` with `x`, `y`, `width`, `height` in physical virtual-desktop pixels, or `null` if none was reported. |
-| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `doubleclick`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
+| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `doubleclick`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels). With `screen` too: `bridgevm_pointer_pixel` and `bridgevm_drag_pixel` |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
 
@@ -202,6 +202,18 @@ each click: **the first click may change the target of the second**.
 `insertedEvents: 4` confirms insertion only, not that the app handled a
 double-click. Inspect a new screenshot. Never replay uncertain input or
 substitute two clicks on older Tools.
+
+With both `screen` and `input`, `bridgevm_drag_pixel` drags with the left button,
+for example to select text or move a slider or window:
+`{"vm":"dev-vm","frameId":"FRAME","x":200,"y":120,"toX":640,"toY":120}`. Both
+points are pixels of the latest returned image, counted as for
+`bridgevm_pointer_pixel`. To drop outside a window, use a full screenshot.
+Guest Tools must report `inputCapabilities.flags.drag`; otherwise no drag is sent.
+A `window` screenshot also checks what is under the first point, not the last.
+Each request uses up its `frameId`, even when it succeeds, so take a new screenshot
+to see the result. `insertedEvents: 14` confirms insertion only. A drop can move or
+delete files. After an uncertain result the button may still be down: check Windows,
+and never repeat the drag. See [the CLI limits](vmctl.md#guest-commands-and-input).
 
 For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
 a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed

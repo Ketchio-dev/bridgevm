@@ -699,7 +699,7 @@ class GuestJSONTests(unittest.TestCase):
             "version": 3, "actions": ["text", "key", "pointer"], "maxPayloadBytes": 65536,
             "flags": dict(shiftEnterSpace=False, ctrlShiftChords=False, modifierChords=True, printScreen=False,
                           keyHold=False, scrollUnits=False, pointerModifiers=False, middleButton=False,
-                          xButtons=True, caret=False, queuedTextDispatch=True)})
+                          xButtons=True, caret=False, queuedTextDispatch=True, drag=False)})
         self.assertNotIn("private", str(result))
         self.assertNotIn("FUTURE", str(result))
 
@@ -1024,6 +1024,81 @@ class GuestJSONTests(unittest.TestCase):
             for value in ("doubleclick:1x2:c", "doubleclick:2/1x2", "doubleclick:32768x0"):
                 self.result(["pointer", "work", value], 1)
             run.assert_not_called()
+
+    def test_drag_needs_advertised_support_one_frame_and_an_exact_receipt(self):
+        args = ["pointer", "work", "drag:37x51,1279x0", "--pixels", "1280x800", "--expect-run", "ref"]
+        caps = "BVINPUT_CAPS req 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
+        drag = caps + "\nBVINPUT_POINTER req DRAG"
+        # PowerShell wraps a module's reason, in the language of Windows (test-bvagent-pointer-drag.ps1).
+        FAILED = 'BVINPUT_FAILED req Exception calling "{}" with "1" argument(s): "{}"'
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            run = guest.return_value.run
+            run.side_effect = [(0, drag), (0, "BVINPUT_INSERTED req 14")]
+            done = self.result(args)
+            self.assertEqual(done["insertedEvents"], 14)
+            self.assertIn("not proof", done["output"])
+            self.assertEqual([c.args[0].split()[0] for c in run.call_args_list], ["INPUTCAPS", "POINTERINPUT"])
+            self.assertEqual(run.call_args.kwargs, dict(frame_size=(1280, 800), expect_run="ref"))
+            payload = base64.b64decode(run.call_args.args[0].split()[2]).decode()
+            geometry, _, points = payload.partition("/")
+            self.assertEqual(geometry, "drag:1280x800")
+            landed = [tuple(((int(n) * 65535 + 16383) // 32767) * size // 65536 for n, size in zip(p.split("x"), (1280, 800)))
+                      for p in points.split(",")]
+            self.assertEqual(landed, [(37, 51), (1279, 0)])
+            # Without the marker nothing but the query is sent.
+            for code, reply in [(0, caps), (0, drag.replace("req DRAG", "other DRAG")), (0, ""), (255, "unknown token")]:
+                run.reset_mock()
+                run.side_effect = [(code, reply)]
+                self.assertIn("Guest Tools", self.result(args, 1)["error"])
+                run.assert_called_once_with("INPUTCAPS req")
+            for code, reply, message in [
+                    (1, FAILED.format("InsertPointer", "pointer-drag-held"), "may still hold the left button"),
+                    (1, FAILED.format("InsertPointer", "pointer-drag-incomplete"), "stopped partway"),
+                    (1, FAILED.format("BuildPointer", "pointer-input-display"), "Nothing was dragged"),
+                    (1, FAILED.format("InsertPointer", "pointer-input-window"), "Nothing was dragged"),
+                    (1, "BVINPUT_FAILED other pointer-input-window", "not confirmed"),
+                    (1, "BVINPUT_FAILED req private detail", "not confirmed"), (0, "BVINPUT_INSERTED req 13", "not confirmed"),
+                    (0, "BVINPUT_INSERTED req 14\nBVINPUT_FAILED req pointer-drag-held", "not confirmed"), (0, "", "not confirmed")]:
+                with self.subTest(reply=reply):
+                    run.reset_mock()
+                    run.side_effect = [(0, drag), (code, reply)]
+                    failed = self.result(args, 1)
+                    self.assertIn(message, failed["error"])
+                    self.assertNotIn("private", failed["error"])
+                    self.assertNotIn("insertedEvents", failed)
+                    self.assertEqual(run.call_count, 2)
+            for written, message in [(True, "may still hold the left button"), (False, "reply lost")]:
+                run.reset_mock()
+                guest.return_value.command_written = written
+                run.side_effect = [(0, drag), vmctl.ControlError("reply lost")]
+                self.assertIn(message, self.result(args, 1)["error"])
+                self.assertEqual(run.call_count, 2)
+            run.reset_mock()
+            for bad in ([*args[:5]], args[:3], [*args[:2], "drag:1x1", *args[3:]], [*args[:2], "drag:1x1,1x1", *args[3:]],
+                        [*args[:2], "drag:1x1,1280x1", *args[3:]], [*args[:2], "drag:1x1,2x2:c", *args[3:]],
+                        [*args[:2], "click:1x1,2x2", *args[3:]]):
+                self.assertIn("error", self.result(bad, 1))
+            run.assert_not_called()
+
+    def test_drag_checks_its_start_in_the_window_and_shares_one_deadline(self):
+        args = ["pointer", "work", "drag:20x10,900x700", "--pixels", "1280x800", "--expect-run", "ref", "--expect-window", "123:456:20,10,800,600"]
+        drag = "BVINPUT_CAPS req 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\nBVINPUT_POINTER req DRAG"
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"), \
+                patch.object(vmctl, "window_bounds", return_value=(20, 10, 800, 600)):
+            run = guest.return_value.run
+            run.side_effect = [(0, drag), (0, "BVINPUT_INSERTED req 14")]
+            self.result(args)  # The end may leave the window: that is how one is moved.
+            self.assertTrue(base64.b64decode(run.call_args.args[0].split()[2]).endswith(b"@123:456:20,10,800,600"))
+            run.reset_mock()
+            run.side_effect = [(0, drag)]
+            self.assertIn("window bounds", self.result([*args[:2], "drag:19x10,100x100", *args[3:]], 1)["error"])
+            self.assertNotIn("POINTERINPUT", str(run.call_args_list))
+        options = SimpleNamespace(command="pointer", value="drag:1x1,2x2", timeout=7, vm="work")
+        inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": "/nonexistent"}]}
+        with patch.object(vmctl.Guest, "current", return_value="run"), patch.object(vmctl, "native", return_value=inventory):
+            self.assertIsNotNone(vmctl.Guest(options).deadline)
+            options.value = "click:1x1"
+            self.assertIsNone(vmctl.Guest(options).deadline)
 
     def test_pixel_pointer_uses_one_guest_tools_batch_at_the_requested_pixel(self):
         with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):

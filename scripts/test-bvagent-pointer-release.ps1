@@ -21,4 +21,5 @@ foreach ($inserted in @(0, 2)) {
     $result = Invoke-UnicodeInput ($id + ' ' + $encoded) { param($text) $script:calls++; return $inserted } $false $true
     if ($result.Exit -eq 0 -or $script:calls -ne 1) { throw 'incomplete common release accepted or replayed' }
 }
+& (Join-Path $PSScriptRoot 'test-bvagent-pointer-drag.ps1')
 Write-Output 'PASS: common left/right/middle release flags, preserved separate releases and exact correlated count (no SendInput)'
