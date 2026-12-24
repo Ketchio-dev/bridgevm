@@ -10,6 +10,11 @@ impl AppCommand {
                 args.extend(["--network".into(), network.into()]);
                 return args;
             }
+            Self::SetDurableDiskWrites { id, durable_disk_writes } => {
+                let mut args = super::create_arguments::native_id_arguments("set-durable-disk-writes", Some(id));
+                args.extend(["--durable-disk-writes".into(), durable_disk_writes.into()]);
+                return args;
+            }
             Self::SetResources { id, cpus, memory_mib } => {
                 let mut args = super::create_arguments::native_id_arguments("set-resources", Some(id));
                 args.extend(["--cpus".into(), cpus.to_string().into(), "--memory-mib".into(), memory_mib.to_string().into()]);

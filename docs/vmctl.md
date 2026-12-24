@@ -30,6 +30,9 @@ python3 scripts/vmctl.py set-resources MY_VM --cpus 4 --memory-mib 6144 --json
 # Optional: disable the VM's network adapter at next boot. Use on to re-enable it.
 python3 scripts/vmctl.py set-network MY_VM --network off --json
 
+# Optional: wait for every guest disk flush to reach Mac storage on the next boot.
+python3 scripts/vmctl.py set-durable-disk-writes MY_VM --durable-disk-writes on --json
+
 # Send PowerShell only if start and wait-guest both succeed.
 python3 scripts/vmctl.py start MY_VM --json &&
   python3 scripts/vmctl.py --timeout 120 wait-guest MY_VM &&
