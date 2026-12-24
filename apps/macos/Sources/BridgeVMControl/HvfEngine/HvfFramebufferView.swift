@@ -77,6 +77,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { crop != nil }
     override var keepsWindowCycling: Bool { crop != nil }
     private var pointerPresses = 0
+    private var lastPress = CGPoint.zero
     // A drag out of Windows (HvfDragOut.swift): asked once per press, with the press's latest event.
     var dragOutTried = false
     var dragOutEvent: NSEvent?
@@ -330,15 +331,19 @@ final class FBLayerView: HvfFramebufferTextInput {
             return notePress(session == nil ? "no-session" : "no-guest-size")
         }
 
+        // Windows takes a second press for a double-click only within 2 pixels of the first; macOS allows more.
+        var location = point(event)
+        if event.clickCount > 1, hypot(location.x - lastPress.x, location.y - lastPress.y) < 8 { location = lastPress }
+        lastPress = location
         let outcome = session.sendPointerPress(
-            location: point(event),
+            location: location,
             viewSize: bounds.size,
             imageSize: guestSize,
             crop: crop,
             modifiers: guestModifiers(event)
         )
         notePress(outcome)
-        armRelease(after: outcome, at: point(event), button: 0)
+        armRelease(after: outcome, at: location, button: 0)
     }
 
     /// Only a press that went to a route (HvfEngineSession.pressAdmitted) arms its button's release. A refused one
@@ -439,12 +444,16 @@ final class FBLayerView: HvfFramebufferTextInput {
         session?.keyMapping.pointerModifiers(event.modifierFlags) ?? ""
     }
 
+    /// The guest modifiers of the scroll under the fingers; its momentum keeps them, whatever is pressed meanwhile.
+    private var scrollModifiers = ""
+
     override func scrollWheel(with event: NSEvent) {
         cancelModifierTap()
+        if event.momentumPhase.isEmpty { scrollModifiers = guestModifiers(event) }
         guard let session, hasGuestSize,
               session.sendPointerScroll(HvfScrollAccumulator.Delta(event), location: point(event),
                                         viewSize: bounds.size, imageSize: guestSize, crop: crop,
-                                        modifiers: guestModifiers(event)) else { return }
+                                        modifiers: scrollModifiers) else { return }
         // The scroll moved the guest pointer to its own position; an older coalesced move must not follow.
         pointerMoves.reset()
     }
@@ -528,12 +537,12 @@ final class FBLayerView: HvfFramebufferTextInput {
         if crop == nil { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
     }
 
-    /// Window resign and first-responder loss: the tap and the syllable being composed are dropped, a held button
-    /// goes up as at a mouse-up and the held keys go up, but queued input still reaches Windows
+    /// Window resign and first-responder loss: the tap is dropped, the syllable being composed is sent, a held button
+    /// goes up as at a mouse-up and the held keys go up; queued input still reaches Windows
     /// (HvfEngineSession.displayLostFocus).
     private func releaseGuestInputForFocusLoss() {
         cancelModifierTap()
-        cancelTextComposition()
+        commitTextCompositionForFocusLoss()
         pointerCapture.cancel()
         session?.displayLostFocus()
     }

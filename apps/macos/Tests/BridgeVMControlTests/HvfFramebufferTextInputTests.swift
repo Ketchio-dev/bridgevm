@@ -120,12 +120,12 @@ final class HvfFramebufferTextInputTests: XCTestCase {
         XCTAssertTrue(view.keys.isEmpty)
     }
 
-    func testResigningResponderDiscardsMarkedText() {
+    func testResigningResponderCommitsMarkedTextOnce() {
         let view = RecordingView()
         mark("한", in: view)
         XCTAssertTrue(view.resignFirstResponder())
         view.unmarkText()
-        XCTAssertTrue(view.texts.isEmpty)
+        XCTAssertEqual(view.texts, ["한"])
         XCTAssertFalse(view.hasMarkedText())
     }
 
