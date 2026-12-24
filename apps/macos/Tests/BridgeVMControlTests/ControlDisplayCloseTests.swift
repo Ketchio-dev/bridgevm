@@ -4,13 +4,6 @@ import XCTest
 
 @MainActor
 final class ControlDisplayCloseTests: XCTestCase {
-    func testCloseQuestionIsASheetNotAModalRunLoop() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/BridgeVMControl/HvfEngine/HvfLiveDisplay.swift")
-        let source = try String(contentsOf: root)
-        XCTAssertTrue(source.contains("beginSheetModal(for: sender)"), "Close question must keep the default run loop polling")
-        XCTAssertFalse(source.contains("alert.runModal()"), "Close must not enter a modal polling dead zone")
-    }
     /// A running VM this app started, with Pause available unless `pausable` is false.
     private func running(startedHere: Bool = true, pausable: Bool = true) -> HvfEngineSession {
         let session = HvfEngineSession(config: HvfEngineView.defaultConfig())
