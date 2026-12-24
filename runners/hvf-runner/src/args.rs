@@ -52,9 +52,6 @@ pub(crate) struct Args {
     pub(crate) gpu_trace: Option<PathBuf>,
     #[command(flatten)]
     pub(crate) typed: crate::launch_spec::LaunchSpecArgs,
-    /// Reset-cycle budget for --launch-spec.
-    #[arg(long, value_name = "N", default_value_t = 100)]
-    pub(crate) supervise_max_cycles: u32,
 }
 
 pub(crate) fn run() -> Result<()> {

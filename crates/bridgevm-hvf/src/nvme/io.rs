@@ -80,7 +80,7 @@ impl NvmeController {
             return SC_INVALID_FIELD;
         };
         let Some((start, len)) = transfer_range(cmd, byte_len) else {
-            return SC_INVALID_FIELD;
+            return SC_LBA_OUT_OF_RANGE | SC_DNR;
         };
         let Some(segments) = self.guest_segments(cmd, len, mem) else {
             return SC_INVALID_FIELD;
@@ -128,8 +128,8 @@ impl NvmeController {
             let Some(backend) = self.backend_for_nsid_mut(nsid) else {
                 return Some(SC_INVALID_FIELD);
             };
-            if backend.read_at_into(disk_off, dst).is_err() {
-                return Some(SC_INVALID_FIELD);
+            if let Err(error) = backend.read_at_into(disk_off, dst) {
+                return Some(transfer_failure(&error, false));
             }
             disk_off += seg_len as u64;
         }
@@ -156,8 +156,8 @@ impl NvmeController {
             scratch.resize(len, 0);
         }
         let status = if let Some(backend) = self.backend_for_nsid_mut(nsid) {
-            if backend.read_at_into(start, &mut scratch[..len]).is_err() {
-                SC_INVALID_FIELD
+            if let Err(error) = backend.read_at_into(start, &mut scratch[..len]) {
+                transfer_failure(&error, false)
             } else {
                 let mut off = 0usize;
                 let mut ok = true;

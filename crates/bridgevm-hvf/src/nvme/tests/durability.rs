@@ -180,9 +180,12 @@ fn a_write_that_fails_is_not_followed_by_a_sync() {
         let mut disks = TwoDisks::new();
         disks.mem.expose_host_ptr = direct;
         let unbacked = MEM_BASE + 0x10000;
-        for (prp1, lba) in [(DATA_BASE, 8), (unbacked, 0)] {
+        for (prp1, lba, expected) in [
+            (DATA_BASE, 8, SC_LBA_OUT_OF_RANGE | SC_DNR),
+            (unbacked, 0, SC_INVALID_FIELD),
+        ] {
             let status = disks.io(NVM_OP_WRITE, NSID, prp1, lba, FUA);
-            assert_eq!(status, SC_INVALID_FIELD);
+            assert_eq!(status, expected);
         }
         // A read-only descriptor makes the host write fail.
         let file = fs::File::open(&disks.paths[0]).unwrap();
@@ -190,7 +193,7 @@ fn a_write_that_fails_is_not_followed_by_a_sync() {
             panic!("raw file required");
         };
         raw.file = file.into();
-        assert_eq!(disks.write(NSID, FUA), SC_INVALID_FIELD);
+        assert_eq!(disks.write(NSID, FUA), SC_WRITE_FAULT);
         assert_eq!(disks.syncs(), [0, 0]);
         assert_eq!(disks.written(), [false, false]);
     }

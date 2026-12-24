@@ -1,7 +1,7 @@
 //! Runs swtpm and the helper for one VM and tears both down before returning.
 use anyhow::{Context, Result};
 use bridgevm_hvf_runtime::{
-    run_prepared_vm, start_swtpm_controlled, ControlledRun, PreparedVm, RuntimeControl, VtpmConfig,
+    run_prepared_vm, start_swtpm_controlled, PreparedVm, RunTermination, RuntimeControl, VtpmConfig,
 };
 use std::path::Path;
 pub(crate) fn execute(
@@ -11,7 +11,7 @@ pub(crate) fn execute(
     state_key: Option<Vec<u8>>,
     control: &RuntimeControl<'_>,
 ) -> (
-    Result<ControlledRun>,
+    Result<RunTermination>,
     Result<Option<std::process::ExitStatus>, bridgevm_hvf_runtime::RuntimeError>,
 ) {
     let mut launch = super::options::build(args, helper);
@@ -46,14 +46,13 @@ pub(crate) fn execute(
             swtpm = Some(process);
         }
         if control.is_cancelled() {
-            return run_prepared_vm(prepared, &launch, 0, control)
-                .map_err(|error| anyhow::anyhow!("VM cancelled: {error}"));
+            return Ok(RunTermination::Cancelled);
         }
         if let Some(surfaces) = &launch.surfaces {
             std::fs::create_dir_all(surfaces.evidence_dir.join("ramfb"))
                 .context("create evidence dir")?;
         }
-        run_prepared_vm(prepared, &launch, args.supervise_max_cycles, control)
+        run_prepared_vm(prepared, &launch, control)
             .map_err(anyhow::Error::new)
             .context("vm run failed")
     })();
