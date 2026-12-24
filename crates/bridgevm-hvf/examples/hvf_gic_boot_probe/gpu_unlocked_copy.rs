@@ -36,7 +36,7 @@ pub(crate) fn configure_gpu_blob_copy(platform: &mut VirtPlatform) -> bool {
     platform.set_virtio_gpu_unlocked_copy(unlocked_copy_setting())
 }
 
-impl RunLoopDrainStats {
+impl InterruptDrain {
     /// Run the 2D copy a virtio-gpu kick queued, which the exit took under
     /// its first hold, with the platform unlocked. Then `lock` again: the
     /// finish posts the command's completion and runs the queues that waited,
@@ -47,17 +47,16 @@ impl RunLoopDrainStats {
         mut copy: Option<GpuCopy>,
         mut lock: impl FnMut() -> HeldPlatform<'a>,
         mem: &mut dyn GuestMemoryMut,
-        trace: DrainTrace,
         context: DrainContext,
-    ) -> Result<(), InterruptDeliveryError> {
+    ) -> Result<(), DeliveryError> {
         while let Some(mut job) = copy.take() {
             job.run(mem);
             let pending = {
                 let mut platform = lock();
                 copy = platform.finish_virtio_gpu_copy(job, mem);
-                self.prepare_pending_delivery(&mut platform, mem, trace, context)
+                self.prepare(&mut platform, mem, context)
             };
-            self.finish_prepared_interrupt_delivery(pending, trace)?;
+            pending.and_then(|()| self.finish(context))?;
         }
         Ok(())
     }

@@ -16,8 +16,7 @@ pub(crate) fn secondary_vcpu_thread(
         ram_base,
         ram_size,
         platform,
-        drain_trace,
-        pre_run_drain_gate,
+        pre_run_drain_pending,
         controls,
         max_exits,
     } = context;
@@ -32,7 +31,7 @@ pub(crate) fn secondary_vcpu_thread(
     // This vCPU's NVMe transfer thread; joined when this thread ends, which
     // the primary waits for before the RAM backing goes.
     let mut nvme_io_worker = vcpu_nvme_io_worker(control.index, ram_base, ram_size);
-    let mut drain_stats = RunLoopDrainStats::new(false);
+    let mut drain = InterruptDrain::default();
     let mut exits = 0u64;
 
     let lock_state = || control.state.lock().expect("secondary vCPU state mutex");
@@ -78,15 +77,14 @@ pub(crate) fn secondary_vcpu_thread(
             guest_ram: &mut guest_ram,
             nvme_io_worker: &mut nvme_io_worker,
             platform: &platform,
-            drain_stats: &mut drain_stats,
-            drain_trace,
+            drain: &mut drain,
             control: &control,
             controls: &controls,
             shutdown: &shutdown,
             terminal: &terminal,
             primary_vcpu,
             exits: &mut exits,
-            pre_run_drain_gate: &pre_run_drain_gate,
+            pre_run_drain_pending: &pre_run_drain_pending,
             max_exits,
         });
         state = lock_state();
@@ -172,15 +170,14 @@ pub(crate) struct SecondaryRunLoopContext<'a> {
     pub(crate) guest_ram: &'a mut MappedRam,
     pub(crate) nvme_io_worker: &'a mut NvmeIoWorker,
     pub(crate) platform: &'a Arc<Mutex<VirtPlatform>>,
-    pub(crate) drain_stats: &'a mut RunLoopDrainStats,
-    pub(crate) drain_trace: DrainTrace,
+    pub(crate) drain: &'a mut InterruptDrain,
     pub(crate) control: &'a Arc<VcpuControl>,
     pub(crate) controls: &'a [Arc<VcpuControl>],
     pub(crate) shutdown: &'a AtomicBool,
     pub(crate) terminal: &'a SecondaryTerminalSignal,
     pub(crate) primary_vcpu: HvVcpuT,
     pub(crate) exits: &'a mut u64,
-    pub(crate) pre_run_drain_gate: &'a PreRunDrainGate,
+    pub(crate) pre_run_drain_pending: &'a AtomicBool,
     pub(crate) max_exits: u64,
 }
 
@@ -244,16 +241,14 @@ impl SecondaryRunLoopContext<'_> {
         unsafe {
             hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
         }
-        if self.pre_run_drain_gate.should_drain_secondary_pre_run() {
-            let pending = self.drain_stats.prepare_secondary_pre_run(
-                self.platform,
-                self.guest_ram,
-                self.drain_trace,
-                DrainContext::pre_run(*self.exits, drain_pc),
-            );
-            self.deliver(pending)?;
-        } else {
-            self.drain_stats.record_pre_run_skip();
+        // One drain after any secondary's MMIO; vCPU0 drains before every run.
+        if self.pre_run_drain_pending.swap(false, Ordering::AcqRel) {
+            let context = DrainContext::pre_run(*self.exits, drain_pc);
+            let prepared = {
+                let mut platform = lock_platform(self.platform, HoldSite::PreRun);
+                self.drain.prepare(&mut platform, self.guest_ram, context)
+            };
+            self.deliver(prepared, context)?;
         }
         Ok(())
     }
@@ -331,15 +326,17 @@ impl SecondaryRunLoopContext<'_> {
     #[inline]
     fn deliver(
         &mut self,
-        pending: Result<PendingDrainDelivery, SpiDeliveryError>,
+        prepared: Result<(), DeliveryError>,
+        context: DrainContext,
     ) -> Result<(), bool> {
-        let delivered = self
-            .drain_stats
-            .finish_prepared_interrupt_delivery(pending, self.drain_trace);
-        delivered.map_err(|error| {
-            error.stop_secondary(|| self.control.record_run_error(self.primary_vcpu));
-            true
-        })
+        let delivered = prepared.and_then(|()| self.drain.finish(context));
+        delivered.map_err(|error| self.delivery_failed(&error))
+    }
+
+    fn delivery_failed(&self, error: &str) -> bool {
+        println!("{error}");
+        self.control.record_run_error(self.primary_vcpu);
+        true
     }
 
     /// A data abort: a framebuffer page's first write, or MMIO to a device.
@@ -398,10 +395,9 @@ impl SecondaryRunLoopContext<'_> {
             let (outcome, post_drain) =
                 platform_guard.on_mmio_with_post_drain(ipa, op, self.guest_ram);
             refresh_on_ecam_write(&platform_guard, ipa, is_write);
-            let pending = self.drain_stats.prepare_pending_delivery_after_mmio(
+            let pending = self.drain.prepare_after_mmio(
                 &mut platform_guard,
                 self.guest_ram,
-                self.drain_trace,
                 DrainContext::data_abort(*self.exits, pc),
                 post_drain,
             );
@@ -415,7 +411,7 @@ impl SecondaryRunLoopContext<'_> {
             (outcome, pending, nvme_io, gpu_copy)
         };
         self.finish_mmio_work(ipa, pc, pending, nvme_io, gpu_copy)?;
-        self.pre_run_drain_gate.mark_secondary_pending();
+        self.pre_run_drain_pending.store(true, Ordering::Release);
         match outcome {
             MmioOutcome::ReadValue(v) if !is_write => {
                 unsafe { write_mmio_read(vcpu, access, v) };
@@ -438,12 +434,13 @@ impl SecondaryRunLoopContext<'_> {
         &mut self,
         ipa: u64,
         pc: u64,
-        pending: Result<PendingDrainDelivery, SpiDeliveryError>,
+        pending: Result<(), DeliveryError>,
         nvme_io: Option<NvmeIo>,
         gpu_copy: Option<GpuCopy>,
     ) -> Result<(), bool> {
         let platform = self.platform;
-        self.deliver(pending)?;
+        let context = DrainContext::data_abort(*self.exits, pc);
+        self.deliver(pending, context)?;
         // NVMe reads, writes and TRIM run on this vCPU's worker, unlocked.
         // Finished within NVME_IO_WAIT, this exit's second hold posts
         // them; otherwise the drain FLUSH_DONE_HOOK asks for does.
@@ -454,26 +451,23 @@ impl SecondaryRunLoopContext<'_> {
             let pending = {
                 let mut platform_guard =
                     lock_platform(platform, HoldSite::Mmio(ipa));
-                self.drain_stats.prepare_pending_delivery(
+                self.drain.prepare(
                     &mut platform_guard,
                     self.guest_ram,
-                    self.drain_trace,
-                    DrainContext::data_abort(*self.exits, pc),
+                    context,
                 )
             };
-            self.deliver(pending)?;
+            self.deliver(pending, context)?;
         }
         // A virtio-gpu 2D copy runs here, unlocked; the second hold
         // posts it (gpu_unlocked_copy.rs).
-        if let Err(error) = self.drain_stats.run_gpu_copies(
+        if let Err(error) = self.drain.run_gpu_copies(
             gpu_copy,
             || lock_platform(platform, HoldSite::Mmio(ipa)),
             self.guest_ram,
-            self.drain_trace,
-            DrainContext::data_abort(*self.exits, pc),
+            context,
         ) {
-            error.stop_secondary(|| self.control.record_run_error(self.primary_vcpu));
-            return Err(true);
+            return Err(self.delivery_failed(&error));
         }
         Ok(())
     }

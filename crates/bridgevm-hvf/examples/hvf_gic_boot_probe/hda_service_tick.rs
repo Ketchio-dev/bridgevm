@@ -17,7 +17,7 @@
 //!   still plays all the elapsed host time, up to the controller's 100 ms cap.
 //!   Under the lock it polls with the host time and takes only HDA's MSI
 //!   (`VirtPlatform::poll_hda_taking_msi`); it releases the lock and only then
-//!   sends that MSI, through the vCPU drains' `deliver_pending_msix`.
+//!   sends that MSI, through the vCPU drains' `send_msix`.
 //! - It never calls `hv_vcpus_exit` and holds no vCPU handle, so it adds no
 //!   EXIT_CANCELED, each of which rolls the A1 swallow race (probe_runtime.rs).
 //! - One per probe process, started outside the reboot loop beside
@@ -46,7 +46,7 @@ use bridgevm_hvf::machine;
 use bridgevm_hvf::msix::MsixMessage;
 
 use crate::platform_lock_holds::{PlatformHolds, PLATFORM_HOLDS};
-use crate::{deliver_pending_msix, HvReturn, MappedRam, VirtPlatform};
+use crate::{send_msix, HvReturn, MappedRam, VirtPlatform};
 #[path = "hda_service_tick_counts.rs"]
 mod counts;
 pub(crate) use counts::TickCounts;
@@ -105,10 +105,7 @@ impl<M: GuestMemoryMut> TickPort for ProbePort<M> {
     }
 
     fn send(&mut self, message: MsixMessage) -> HvReturn {
-        match deliver_pending_msix(&[message], false) {
-            Ok(_) => 0,
-            Err(failure) => failure.status,
-        }
+        send_msix(message)
     }
 }
 

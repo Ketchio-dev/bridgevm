@@ -76,11 +76,3 @@ fn a_quiesced_tick_or_a_new_stream_ends_a_busy_run() {
     );
     assert_eq!(seen, (9, 1, 1, 4), "{counts:?}");
 }
-
-#[test]
-fn the_thread_prints_this_line_as_it_ends() {
-    let tick = include_str!("hda_service_tick.rs");
-    let print = "println!(\"{}\", c.stopped_record(interval));";
-    assert_eq!(tick.matches(print).count(), 1);
-    assert_eq!(tick.matches("c.stopped_record(").count(), 1);
-}

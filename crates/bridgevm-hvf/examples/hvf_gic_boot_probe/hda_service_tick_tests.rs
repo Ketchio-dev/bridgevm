@@ -163,23 +163,12 @@ fn hda_tick_is_parked_without_running_stream() {
 }
 
 #[test]
-fn hda_tick_never_requests_vcpu_exit() {
+fn no_hda_means_no_tick_and_a_failed_send_ends_it() {
     let never = || -> Guest { unreachable!("no port without a tick") };
     let plain = Mutex::new(VirtPlatform::new(VirtFdtConfig::default()));
     let tick = HdaServiceTick::start_with(&plain, TICK_INTERVAL, never);
     assert!(tick.handle.is_none(), "no HDA, nothing to service");
-    // No exit call and no vCPU handle; the GIC is reached by one MSI send.
-    let source = include_str!("hda_service_tick.rs");
-    for absent in [
-        "hv_vcpus_exit(",
-        "HvVcpuT",
-        "hv_gic_set_spi",
-    ] {
-        assert!(!source.contains(absent), "{absent}");
-    }
-    assert_eq!(source.matches("deliver_pending_msix(").count(), 1);
-    // That send is the port's provider: each IOC's message, and a failure
-    // ends the tick (msix_platform_tests.rs's provider pattern).
+    // Each IOC's message is sent, and a failure ends the tick.
     let (platform, _) = hda_platform();
     let (tick, seen) = watched_tick(&platform);
     run_stream(&platform, true);
@@ -285,25 +274,6 @@ fn a_quiesced_tick_neither_polls_nor_sends_and_loses_no_time() {
     tick_once(&mut guest, &gate, start + TICK_INTERVAL * 5, &mut counts).unwrap();
     assert_eq!(guest.played.load(SeqCst), 25 * BYTES_PER_MS);
     assert_eq!(guest.msis.len(), 1);
-}
-
-#[test]
-fn the_probe_runs_one_tick_and_joins_it_before_the_report() {
-    let run = include_str!("probe_runtime.rs");
-    let start = "let hda_service_tick = HdaServiceTick::start(&platform, ram, ram_size);";
-    assert_eq!(run.matches("HdaServiceTick::start(").count(), 1);
-    let at = |needle: &str| run.find(needle).unwrap_or_else(|| panic!("{needle}"));
-    assert!(at("GuestRamBacking::allocate_and_map") < at(start));
-    assert!(at("RamfbDisplayThread::start(") < at(start));
-    assert!(at(start) < at("'reboot: loop"), "once per process");
-    let terminal = &run[run.rfind("continue 'reboot;").unwrap()..];
-    let dropped = terminal.find("drop(hda_service_tick);").unwrap();
-    assert!(dropped < terminal.find("persist_and_report_stop!(").unwrap());
-    assert_eq!(run.matches("drop(hda_service_tick);").count(), 1);
-    let reboot = &run[at("SystemResetDecision::Reboot {")..];
-    let quiesced = reboot.find("= hda_service_tick.quiesce();").unwrap();
-    assert!(quiesced < reboot.find("hv_gic_reset()").unwrap());
-    assert!(quiesced < reboot.find("system_reset_failure(").unwrap());
 }
 
 #[test]

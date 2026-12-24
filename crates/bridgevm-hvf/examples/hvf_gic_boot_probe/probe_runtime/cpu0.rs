@@ -16,9 +16,6 @@ mod input_prepare;
 use super::{psci_stop_reason, BootGeneration, Probe, ProbeServices};
 use crate::*;
 
-/// An interrupt delivery prepared under the platform lock.
-type PreparedDelivery = Result<PendingDrainDelivery, SpiDeliveryError>;
-
 /// Where vCPU0's exit loop goes after an exit it handled; the `Err` of a
 /// handler's result is the reason this boot stops.
 enum AfterExit {
@@ -60,8 +57,7 @@ impl BootGeneration {
     #[inline]
     unsafe fn before_run(&mut self, probe: &mut Probe<'_>) -> Result<(), String> {
         let vcpu = probe.vcpu;
-        let mut drain_pc = 0u64;
-        hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut drain_pc);
+        hv_vcpu_get_reg(vcpu, HV_REG_PC, &mut self.last_pc);
         self.pause_if_requested(probe)?;
         if std::mem::take(&mut self.suspend_requested) {
             self.suspend(probe)?;
@@ -79,14 +75,15 @@ impl BootGeneration {
         // asynchronous present after the post-MMIO drain but before
         // this pre-run site; treating the two drains as duplicates can
         // strand the newest frame until the guest exits again.
-        let pending = self.drain_stats.prepare_primary_pre_run(
-            probe.platform,
-            probe.guest_ram,
-            probe.services.kd_serial_bridge.as_mut(),
-            self.drain_trace,
-            DrainContext::pre_run(self.exits, drain_pc),
-        );
-        self.deliver(probe.fatal_vcpu_run_error, pending)
+        let context = DrainContext::pre_run(self.exits, self.last_pc);
+        let prepared = {
+            let mut platform = lock_platform(probe.platform, HoldSite::PreRun);
+            if let Some(bridge) = probe.services.kd_serial_bridge.as_mut() {
+                bridge.pump(&mut platform);
+            }
+            self.drain.prepare(&mut platform, probe.guest_ram, context)
+        };
+        self.deliver(probe.fatal_vcpu_run_error, prepared, context)
     }
 
     /// An input.ctl PAUSE read at the end of the last pass, or guest disk
@@ -264,10 +261,15 @@ impl BootGeneration {
 
     /// Completes a prepared interrupt delivery; a failed one stops the run.
     #[inline]
-    fn deliver(&mut self, fatal: &mut bool, pending: PreparedDelivery) -> Result<(), String> {
-        self.drain_stats
-            .finish_prepared_interrupt_delivery(pending, self.drain_trace)
-            .map_err(|error| error.stop_primary(fatal, &mut self.last_pc))
+    fn deliver(
+        &mut self,
+        fatal: &mut bool,
+        prepared: Result<(), DeliveryError>,
+        context: DrainContext,
+    ) -> Result<(), String> {
+        let delivered = prepared.and_then(|()| self.drain.finish(context));
+        *fatal |= delivered.is_err();
+        delivered
     }
 
     /// One hv_vcpu_run, counted; a terminal PSCI call a secondary forwarded

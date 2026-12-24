@@ -441,8 +441,3 @@ mod boot_timer_tests {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum DrainLocation {
-    PreRun,
-    DataAbort,
-}

@@ -8,7 +8,7 @@
 //! virtio_gpu/queue_wake.rs), as QEMU's notify only schedules its control
 //! bottom half. A pass locks the platform, runs the control queue as the kick
 //! did, delivers the fences retired since and takes virtio-gpu's MSI-X; it
-//! sends them after unlocking, through the vCPU drains' `deliver_pending_msix`.
+//! sends them after unlocking, through the vCPU drains' `send_msix`.
 //!
 //! - The kick's exit takes no platform lock ([`kick_without_lock`]): it
 //!   would wait for a pass in progress, and that wait was most of the
@@ -49,7 +49,7 @@ use bridgevm_hvf::virtio_gpu::{GpuCopy, VirtioGpuQueueWake};
 
 use crate::gpu_unlocked_copy::configure_gpu_blob_copy;
 use crate::{
-    deliver_pending_msix, hv_vcpus_exit, lock_platform, raise_vcpu_qos, HoldSite, HvReturn,
+    hv_vcpus_exit, lock_platform, raise_vcpu_qos, send_msix, HoldSite, HvReturn,
     HvVcpuT, MappedRam, VirtPlatform,
 };
 
@@ -105,10 +105,7 @@ impl<M: GuestMemoryMut> QueuePort for ProbePort<M> {
     }
 
     fn send(&mut self, message: MsixMessage) -> HvReturn {
-        match deliver_pending_msix(&[message], false) {
-            Ok(_) => 0,
-            Err(failure) => failure.status,
-        }
+        send_msix(message)
     }
 }
 

@@ -2,9 +2,6 @@
 
 use crate::*;
 
-#[path = "vcpu_coordination/drain_gate.rs"]
-mod drain_gate;
-pub(crate) use drain_gate::PreRunDrainGate;
 #[path = "vcpu_coordination/run_failure.rs"]
 mod run_failure;
 pub(crate) use run_failure::run_hvf_vcpu_once;
@@ -198,8 +195,6 @@ pub(crate) struct SecondaryVcpuSpawnConfig {
     pub(crate) ram_base: usize,
     pub(crate) ram_size: usize,
     pub(crate) platform: Arc<Mutex<VirtPlatform>>,
-    pub(crate) drain_trace: DrainTrace,
-    pub(crate) pre_run_drain_gate: Arc<PreRunDrainGate>,
     pub(crate) max_exits: u64,
 }
 
@@ -210,8 +205,8 @@ pub(crate) struct SecondaryVcpuThreadContext {
     pub(crate) ram_base: usize,
     pub(crate) ram_size: usize,
     pub(crate) platform: Arc<Mutex<VirtPlatform>>,
-    pub(crate) drain_trace: DrainTrace,
-    pub(crate) pre_run_drain_gate: Arc<PreRunDrainGate>,
+    /// A secondary's MMIO asks for one pre-run drain.
+    pub(crate) pre_run_drain_pending: Arc<AtomicBool>,
     pub(crate) controls: Vec<Arc<VcpuControl>>,
     pub(crate) max_exits: u64,
 }
@@ -224,10 +219,9 @@ impl SecondaryVcpuSet {
             ram_base,
             ram_size,
             platform,
-            drain_trace,
-            pre_run_drain_gate,
             max_exits,
         } = config;
+        let pre_run_drain_pending = Arc::new(AtomicBool::new(true));
         // Own each handle as soon as it is spawned: a later spawn failure
         // unwinds through this set and joins the already-started owners.
         let mut set = Self {
@@ -244,7 +238,7 @@ impl SecondaryVcpuSet {
             let shutdown = Arc::clone(&set.shutdown);
             let terminal = Arc::clone(&set.terminal);
             let platform = Arc::clone(&platform);
-            let pre_run_drain_gate = Arc::clone(&pre_run_drain_gate);
+            let pre_run_drain_pending = Arc::clone(&pre_run_drain_pending);
             let handle = thread::Builder::new()
                 .name(format!("bridgevm-hvf-vcpu{}", control.index))
                 .spawn(move || {
@@ -259,8 +253,7 @@ impl SecondaryVcpuSet {
                             ram_base,
                             ram_size,
                             platform,
-                            drain_trace,
-                            pre_run_drain_gate,
+                            pre_run_drain_pending,
                             controls: controls_for_thread,
                                             max_exits,
                         },

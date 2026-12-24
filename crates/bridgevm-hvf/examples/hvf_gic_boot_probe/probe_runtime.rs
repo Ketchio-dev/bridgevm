@@ -380,13 +380,12 @@ fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>) {
 /// vCPU0's exits counted and traced for the stop report. Rebuilt for every
 /// in-process reboot.
 struct BootGeneration {
-    drain_trace: DrainTrace,
     secondary_vcpus: Option<SecondaryVcpuSet>,
     watchdog_fired: Arc<AtomicBool>,
     automation: BootAutomation,
     /// Unmodelled MMIO by device.
     unimpl: BTreeMap<&'static str, u64>,
-    drain_stats: RunLoopDrainStats,
+    drain: InterruptDrain,
     exits: u64,
     vtimer_exits: u64,
     surplus_canceled_exits: u64,
@@ -610,7 +609,6 @@ unsafe fn run_boots(
                     ..
                 },
             unimpl,
-            drain_stats,
             exits,
             vtimer_exits,
             surplus_canceled_exits,
@@ -638,7 +636,6 @@ unsafe fn run_boots(
             boot_timer,
             boot_timer_elapsed,
             secondary_stop,
-            drain_stats,
             unimpl,
             uart_triggers,
             xhci_hid_boot_key_triggers,

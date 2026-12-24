@@ -13,11 +13,6 @@ use service_wake_interval::service_wake_interval;
 impl BootGeneration {
     pub(super) unsafe fn start(probe: &mut Probe<'_>) -> Self {
         let (config, vcpu, supervision) = (probe.config, probe.vcpu, probe.supervision);
-        let drain_trace = DrainTrace {
-            msix: config.trace_msix,
-            spi: config.trace_spi,
-        };
-        let pre_run_drain_gate = Arc::new(PreRunDrainGate::from_env());
         let secondary_vcpus = (config.smp_cpus > 1).then(|| {
             SecondaryVcpuSet::spawn(SecondaryVcpuSpawnConfig {
                 cpu_count: config.smp_cpus,
@@ -25,8 +20,6 @@ impl BootGeneration {
                 ram_base: probe.ram as usize,
                 ram_size: config.ram_size,
                 platform: Arc::clone(probe.platform),
-                drain_trace,
-                pre_run_drain_gate: Arc::clone(&pre_run_drain_gate),
                 max_exits: config.max_exits,
             })
         });
@@ -48,15 +41,13 @@ impl BootGeneration {
         }
         preload_uart(probe.platform);
         let triggers = BootTriggers::from_env();
-        let drain_stats = RunLoopDrainStats::new(config.trace_run_loop);
         let automation = BootAutomation::start(probe, triggers, pointer_deadline_wake);
         Self {
-            drain_trace,
             secondary_vcpus,
             watchdog_fired,
             automation,
             unimpl: BTreeMap::new(),
-            drain_stats,
+            drain: InterruptDrain::default(),
             exits: 0,
             vtimer_exits: 0,
             surplus_canceled_exits: 0,

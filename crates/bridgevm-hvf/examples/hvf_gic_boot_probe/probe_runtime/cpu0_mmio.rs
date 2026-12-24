@@ -1,7 +1,7 @@
 //! vCPU0 data aborts: decode the fault, dispatch MMIO under the platform
 //! lock, then finish any device work outside the initial hold.
 
-use super::{AfterExit, BootGeneration, PreparedDelivery, Probe};
+use super::{AfterExit, BootGeneration, Probe};
 use crate::*;
 use bridgevm_hvf::nvme::NvmeIo;
 use bridgevm_hvf::virtio_gpu::GpuCopy;
@@ -85,7 +85,7 @@ impl BootGeneration {
         op: MmioOp,
     ) -> (
         MmioOutcome,
-        PreparedDelivery,
+        Result<(), DeliveryError>,
         Option<NvmeIo>,
         Option<GpuCopy>,
     ) {
@@ -100,10 +100,9 @@ impl BootGeneration {
             platform.set_host_now(std::time::Instant::now());
             let (outcome, post_drain) = platform.on_mmio_with_post_drain(ipa, op, guest_ram);
             refresh_on_ecam_write(platform, ipa, matches!(op, MmioOp::Write { .. }));
-            let pending = self.drain_stats.prepare_pending_delivery_after_mmio(
+            let pending = self.drain.prepare_after_mmio(
                 platform,
                 guest_ram,
-                self.drain_trace,
                 DrainContext::data_abort(exits, last_pc),
                 post_drain,
             );
@@ -130,12 +129,13 @@ impl BootGeneration {
         &mut self,
         probe: &mut Probe<'_>,
         ipa: u64,
-        pending: PreparedDelivery,
+        pending: Result<(), DeliveryError>,
         nvme_io: Option<NvmeIo>,
         gpu_copy: Option<GpuCopy>,
     ) -> Result<(), String> {
         let platform = probe.platform;
-        self.deliver(probe.fatal_vcpu_run_error, pending)?;
+        let context = DrainContext::data_abort(self.exits, self.last_pc);
+        self.deliver(probe.fatal_vcpu_run_error, pending, context)?;
         // NVMe reads, writes and TRIM run on vCPU0's worker,
         // unlocked. Finished within NVME_IO_WAIT, this
         // exit's second hold posts them; otherwise the
@@ -147,25 +147,24 @@ impl BootGeneration {
             let pending = {
                 let mut platform_guard =
                     lock_platform(platform, HoldSite::Mmio(ipa));
-                self.drain_stats.prepare_pending_delivery(
+                self.drain.prepare(
                     &mut platform_guard,
                     probe.guest_ram,
-                    self.drain_trace,
-                    DrainContext::data_abort(self.exits, self.last_pc),
+                    context,
                 )
             };
-            self.deliver(probe.fatal_vcpu_run_error, pending)?;
+            self.deliver(probe.fatal_vcpu_run_error, pending, context)?;
         }
         // A virtio-gpu 2D copy runs here, unlocked; the
         // second hold posts it (gpu_unlocked_copy.rs).
-        if let Err(error) = self.drain_stats.run_gpu_copies(
+        if let Err(error) = self.drain.run_gpu_copies(
             gpu_copy,
             || lock_platform(platform, HoldSite::Mmio(ipa)),
             probe.guest_ram,
-            self.drain_trace,
-            DrainContext::data_abort(self.exits, self.last_pc),
+            context,
         ) {
-            return Err(error.stop_primary(probe.fatal_vcpu_run_error, &mut self.last_pc));
+            *probe.fatal_vcpu_run_error = true;
+            return Err(error);
         }
         Ok(())
     }
