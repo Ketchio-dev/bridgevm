@@ -1,7 +1,6 @@
 import Foundation
 
-/// One saved setting and its requested value. `name` gives the `set-<name>` command, its `--<name>` flag
-/// and its result schema.
+/// One saved setting and its requested value.
 enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     enum Toggle: String, Codable, CaseIterable, Sendable {
         case network, durableDiskWrites = "durable-disk-writes", autoStart = "auto-start", retina
@@ -12,15 +11,6 @@ enum NativeRuntimeSetting: Codable, Equatable, Sendable {
     /// "auto" clears the saved override.
     case resolution(String)
     case commandKey(String)
-
-    var name: String {
-        switch self {
-        case .resources: return "resources"
-        case .toggle(let toggle, _): return toggle.rawValue
-        case .resolution: return "resolution"
-        case .commandKey: return "command-key"
-        }
-    }
 }
 
 struct NativeRuntimeSettingsRequest: Codable, Sendable {

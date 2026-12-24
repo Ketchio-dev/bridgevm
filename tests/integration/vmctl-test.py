@@ -288,12 +288,19 @@ class Run(unittest.TestCase):
     def result(self, *args, status=0, stdin=b""):
         with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin), encoding="utf-8")), \
                 patch("sys.stdout", new=io.StringIO()) as out, patch("sys.stderr", new=io.StringIO()) as err:
-            self.assertEqual(vmctl.main(["--timeout", "5", args[0], "work", *map(str, args[1:]), "--json"]), status, out.getvalue())
+            self.assertEqual(vmctl.main([args[0], "--timeout", "5", "work", *map(str, args[1:]), "--json"]), status, out.getvalue())
         self.assertEqual(err.getvalue(), "")
         value = json.loads(out.getvalue())  # One object on one line.
         self.assertEqual([value.pop(k) for k in ("schema", "vm", "command", "ok", "exitCode")],
                          ["bridgevm.vmctl.v1", "work", args[0], status == 0, status])
         return value
+
+    def with_windows(self, reply):
+        def answer(command):
+            if not command.startswith("WINLIST "):
+                return reply(command)
+            self.write(f"BVAGENT {command} WIN 7 9 0 0 4 4 QQ== fg=1\nBVAGENT {command} WINEND\n")
+        return answer
 
     def verbs(self):
         return [command.split()[0] for command in self.ctl.read_text().splitlines()]
@@ -301,8 +308,7 @@ class Run(unittest.TestCase):
 
 class NativeCommandTests(unittest.TestCase):
     def test_native_commands_pass_through_once_with_their_exit_code(self):
-        for args in (["doctor"], ["pause", "개발-vm", "--json"], ["set-retina", "--retina", "off", "개발-vm"],
-                     ["status", "--", "--help"], ["set-resources", "work", "--cpus", "3", "--memory-mib", "4096"]):
+        for args in (["list"], ["pause", "개발-vm", "--json"], ["status", "--help"], ["set", "work", "cpus=3", "memory-mib=4096"]):
             with self.subTest(args=args), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=23)) as run:
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", "--library", "/VM library", *args]), 23)
                 run.assert_called_once_with(["bridgevm", "app", "--library", "/VM library", *args])
@@ -347,7 +353,7 @@ class SessionTests(Run):
     def test_wait_guest_stops_on_replacement_pause_exit_or_loss_of_ownership(self):
         process = dict(self.session["ownedProcess"])
         original = dict(self.session, guestServiceStarted=False)
-        for change, message in [(dict(ownedProcess=dict(process, token="new")), "run changed"),
+        for change, message in [(dict(ownedProcess=dict(process, token="new")), "started again"),
                                 (dict(paused=True, suspending=True), "suspended"), (dict(paused=True), "Resume"),
                                 (dict(connectionState="stopping"), "Check its status"),
                                 (dict(lastOwnedExit=dict(process=process)), "Check its status"),
@@ -378,7 +384,6 @@ class SessionTests(Run):
         self.session["paused"] = True  # A capture can still use the last frame.
         self.on_status = lambda count: None
         self.result("screenshot", self.root / "paused.png")
-        self.assertEqual(self.result("frame-size")["metadata"], dict(scope="last-published-2d-frame", width=2, height=1))
         self.assertIn("paused", self.result("screenshot", self.root / "x.png", "--window", "7:9", status=1)["error"])
 
     def test_resize_cannot_append_during_a_locked_app_write(self):
@@ -504,43 +509,47 @@ class AppTests(Run):
 
 
 class QueryTests(Run):
-    def test_input_capabilities_reports_only_correlated_extensions(self):
-        def answer(command):
-            request = command.split()[1]
-            return 0, "\r\n".join([self.CAPS.format(request) + " FUTURE", "BVINPUT_POINTER other MODIFIERS",
-                                   f"BVINPUT_KEYS {request} PRINTSCREEN extra", f"BVINPUT_POINTER {request} DOUBLECLICK",
-                                   f"BVINPUT_TEXT {request} CARET", "private"])
-
-        self.answer = answer
-        result = self.result("input-capabilities")
-        capabilities = result["inputCapabilities"]
-        flags = capabilities.pop("flags")
-        self.assertEqual(capabilities, dict(version=3, actions=["text", "key", "pointer"], maxPayloadBytes=65536))
-        self.assertEqual({name for name in flags if flags[name]}, {"doubleClick", "caret"})
-        self.assertEqual(set(flags), set(vmctl.INPUT_FLAGS))
-        self.assertNotIn("private", str(result))
-        for reply in ((255, "unknown token: private"), (0, "BVINPUT_CAPS other 3 TEXTINPUT"), (0, "")):
-            self.answer = lambda command: reply
-            self.assertEqual(set(self.result("input-capabilities", status=reply[0] or 1)), {"error"})
-
-    def test_caret_reports_a_rectangle_none_or_an_unsupported_agent(self):
-        for reply, caret in (((0, "BVCARET 16384 0 0 1\r"), dict(x=16384, y=0, width=0, height=1)), ((0, "BVCARET none"), None)):
-            self.answer = lambda command: reply
-            self.assertEqual(self.result("caret")["caret"], caret)
-        for reply in ((255, "unknown token: CARET"), (1, "BVCARET unavailable"), (0, "BVCARET 1 2 -1 4"), (0, "private")):
-            self.answer = lambda command: reply
-            result = self.result("caret", status=1)
-            self.assertEqual(set(result), {"error"})
-            self.assertIn("update Guest Tools", result["error"])
-
     def test_controls_name_an_old_relay_or_agent(self):
         for reply in (lambda c: self.write(f"BVAGENT {c} -> PONG\n"), lambda c: (255, "unknown token: CONTROLS")):
-            self.answer = reply
-            self.assertIn("Update BridgeVM and Guest Tools", self.result("controls", "7:9", status=1)["error"])
-            self.assertIs(self.result("press-control", "7:9", "button", "OK", status=1)["requested"], False)
-        self.answer = lambda command: (1, "private")
-        self.assertNotIn("private", self.result("controls", "7:9", status=1)["error"])
-        self.assertIn("HWND:PID", self.result("controls", "7:9\nPING", status=1)["error"])
+            self.answer = self.with_windows(reply)
+            self.assertIn("Update BridgeVM and Guest Tools", self.result("windows", "7:9", status=1)["error"])
+            self.assertIs(self.result("press-control", "--no-state", "7:9", "button", "OK", status=1)["requested"], False)
+        self.answer = self.with_windows(lambda command: (1, "private"))
+        self.assertNotIn("private", self.result("windows", "7:9", status=1)["error"])
+        self.assertIn("HWND:PID", self.result("windows", "7:9\nPING", status=1)["error"])
+
+
+class Relay:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def send(self, command):
+        self.command = command.encode()
+
+    def next_line(self):
+        return self.replies.pop(0).replace(b"@", b"BVAGENT " + self.command)
+
+
+class WindowInventory(unittest.TestCase):
+    def test_complete_list_in_guest_order_with_optional_tokens(self):
+        title = "\ufeff 한글 — 📝\nWINEND "
+        rows = vmctl.windows(Relay(b"BVAGENT WINLIST other WINEND", b"BVAGENT WINCHANGED",
+                             b"@ WIN 18446744073709551615 7 -32000 -32000 640 480 " + base64.b64encode(title.encode()) + b" min=1 later=x\r",
+                             b"@ WIN 7 3 10 20 30 40 QQ== fg=1 exe=YXBwLmV4ZQ== own=42 pop=1",
+                             b"@ malformed=WIN bad", b"@ WIN 9 4 0 760 1280 40 Qg== pop=1 bar=1", b"@ WINEND\r"))
+        flags = dict(foreground=False, minimized=False, popup=False, taskbar=False, owner=None)
+        self.assertEqual(rows, [
+            dict(flags, hwnd="18446744073709551615", pid=7, x=-32000, y=-32000, width=640, height=480, title=title, minimized=True),
+            dict(flags, hwnd="7", pid=3, x=10, y=20, width=30, height=40, title="A", foreground=True, popup=True, owner="42"),
+            dict(flags, hwnd="9", pid=4, x=0, y=760, width=1280, height=40, title="B", popup=True, taskbar=True)])
+
+    def test_a_failed_reply_never_returns_a_partial_list(self):
+        for bad in (b"@ -> ERR WINLIST unavailable", b"BVAGENT CMD WINLIST exit=255"):
+            guest = Relay(b"@ WIN 4 1 0 0 1 1 QQ==", bad.replace(b"CMD WINLIST", b"CMD #"))
+            read = guest.next_line
+            guest.next_line = lambda: read().replace(b"#", guest.command)
+            with self.assertRaises(vmctl.ControlError):
+                vmctl.windows(guest)
 
 
 class WindowWaitTests(Run):
@@ -549,13 +558,15 @@ class WindowWaitTests(Run):
         shown = [[editor], [editor, dialog], [editor]]
 
         def answer(command):
+            if command.startswith("PING "):
+                return 0, "END complete"
             rows = shown.pop(0) if len(shown) > 1 else shown[0]
             self.write("".join(f"BVAGENT {command} {row}\n" for row in [*rows, "WINEND"]))
 
         self.answer = answer
         self.assertEqual(len(self.result("windows", "--wait-title", "save as")["windows"]), 2)
         self.assertEqual(len(self.result("windows", "--wait-closed", "8:9")["windows"]), 1)
-        self.assertEqual(set(self.verbs()), {"WINLIST"})
+        self.assertEqual(set(self.verbs()), {"WINLIST", "PING"})
         late = self.result("windows", "--wait-title", "Open", status=1)
         self.assertEqual([w["title"] for w in late["windows"]], ["Notes - Editor"])
         self.assertIn("still open", self.result("windows", "--wait-closed", "7:9", status=1)["error"])
@@ -643,20 +654,20 @@ class ControlTests(Run):
 
     def test_a_list_cut_short_keeps_its_controls_and_says_so(self):
         for ending, complete in (("\nEND complete", True), ("\nEND partial", False), ("", False)):
-            self.answer = lambda command: (0, self.ROW + ending)
-            result = self.result("controls", "7:9")
+            self.answer = self.with_windows(lambda command: (0, self.ROW + ending))
+            result = self.result("windows", "7:9")
             self.assertEqual(([c["name"] for c in result["controls"]], result["complete"]), (["OK"], complete))
         for reply, message in (((0, "ERR timeout"), "isn't responding"), ((0, self.ROW + " private\nEND complete"), "Invalid control list"),
                                ((0, "ERR start 5"), "could not read")):
-            self.answer = lambda command: reply
-            result = self.result("controls", "7:9", status=1)
+            self.answer = self.with_windows(lambda command: reply)
+            result = self.result("windows", "7:9", status=1)
             self.assertIn(message, result["error"])
             self.assertNotIn("controls", result)
 
     def test_a_posted_click_is_requested_but_not_confirmed(self):
         for ending, confirmed in (("DONE", True), ("POSTED", False)):
             self.answer = lambda command: (0, "SENT click\n" + ending)
-            result = self.result("press-control", "7:9", "button", "OK")
+            result = self.result("press-control", "--no-state", "7:9", "button", "OK")
             self.assertEqual((result["requested"], result["confirmed"]), (True, confirmed))
             self.assertEqual("check the result" in result["output"], not confirmed)
 
@@ -668,14 +679,14 @@ class ControlTests(Run):
             before = len(self.sent)
             self.answer = lambda command: reply
             with self.subTest(reply=reply):
-                result = self.result("press-control", "7:9", "button", "OK", status=int(message is not None))
+                result = self.result("press-control", "--no-state", "7:9", "button", "OK", status=int(message is not None))
                 self.assertIs(result["requested"], requested)
                 self.assertIn(message or "", result.get("error", ""))
                 self.assertNotIn("private", str(result))
                 self.assertEqual(len(self.sent), before + 1)
         sent = len(self.sent)
         for args in (("7:9", "button", ""), ("7:9", "button x", "OK"), ("7:9\nPING", "button", "OK")):
-            self.assertIs(self.result("press-control", *args, status=1)["requested"], False)
+            self.assertIs(self.result("press-control", "--no-state", *args, status=1)["requested"], False)
         self.assertEqual(len(self.sent), sent)
 
 
@@ -700,30 +711,33 @@ class InputTests(Run):
         self.assertIn("unsupported-key-input", self.result("key", "7", status=1)["output"])
         self.assertEqual(set(self.verbs()), {"KEYINPUT", "POINTERINPUT"})
 
-    def test_pixel_pointer_lands_on_the_requested_pixel(self):
-        for action, x, y in [("move", 0, 0), ("click", 37, 51), ("doubleclick", 1279, 799)]:
+    def test_a_click_lands_on_the_pixel_of_its_image(self):
+        for action, crop, x, y in [("move", "full", 0, 0), ("click", "full", 37, 51), ("doubleclick", "full", 1279, 799),
+                                   ("click", "100,50,320,80", 7, 9)]:
             self.answer = self.receipt(4)
-            result = self.result("pointer", f"{action}:{x}x{y}", "--pixels", "1280x800")
+            ref = f"{self.capture().partition('/')[0]}/1280x800/{crop}/-/0"
+            result = self.result("pointer", f"{action}:{x}x{y}", "--on", ref)
             self.assertEqual(result.get("insertedEvents"), 4 if action == "doubleclick" else None)
             geometry, point = self.payload().split("/")
             self.assertEqual(geometry, action + ":1280x800")
             # Guest Tools expands to SendInput units. Check where Windows lands, not the inverse formula.
             dx, dy = [(int(n) * 65535 + 16383) // 32767 for n in point.split("x")]
-            self.assertEqual((dx * 1280 // 65536, dy * 800 // 65536), (x, y))
-        sent = self.ctl.read_text()
-        for value, size in [("click:2x0", "2x1"), ("move:0x1", "2x1"), ("scroll:1@0x0", "2x1"), ("click:2/0x0", "2x1"), ("click:0x0", "0x1")]:
-            self.assertTrue(self.result("pointer", value, "--pixels", size, status=1)["error"])
+            left, top = (100, 50) if crop != "full" else (0, 0)
+            self.assertEqual((dx * 1280 // 65536, dy * 800 // 65536), (x + left, y + top))
+        sent, ref = self.ctl.read_text(), self.capture()
+        for value in ("click:2x0", "move:0x1", "scroll:0x0", "click:2/0x0", "click:0x0,1x0", "drag:0x0", "click:1@0x0"):
+            self.assertTrue(self.result("pointer", value, "--on", ref, status=1)["error"])
         self.assertEqual(self.ctl.read_text(), sent)
 
     def capture(self):
         path = self.root / f"{self.now}-{len(list(self.root.glob('*.png')))}.png"
-        return self.result("screenshot", path, "--with-run-ref")["metadata"]["runRef"]
+        return self.result("screenshot", path)["metadata"]["ref"]
 
     def test_a_click_is_bound_to_the_run_and_guest_session_of_its_screenshot(self):
         self.write("BVAGENT re-")
         ref = self.capture()
         self.answer = self.receipt(2)
-        click = "pointer", "click:0x0", "--pixels", "2x1", "--expect-run"
+        click = "pointer", "click:0x0", "--on"
         self.write("not yet\nbusy\n")
         self.result(*click, ref)
         self.write("BVAGENT re-")
@@ -733,13 +747,14 @@ class InputTests(Run):
         ref = self.capture()
         self.session["ownedProcess"]["token"] = "other"
         for bad in (ref, "0" + ref, "bad"):
-            self.assertIn("run changed", self.result(*click, bad, status=1)["error"])
+            self.assertIn("this VM" if bad == "bad" else "started again", self.result(*click, bad, status=1)["error"])
         self.assertEqual(len(self.sent), 1)
 
     def test_drag_reports_what_may_have_happened_and_is_never_repeated(self):
-        drag = "pointer", "drag:0x0,1x0", "--pixels", "2x1", "--expect-run", self.capture()
+        ref = self.capture().replace("/full/-/", "/0,0,2,1/7:9/")  # As --window gives it.
+        drag = "pointer", "drag:0x0,1x0", "--on", ref
         self.answer = self.receipt(14)
-        self.assertEqual(self.result(*drag, "--expect-window", "7:9:0,0,2,1")["insertedEvents"], 14)
+        self.assertEqual(self.result(*drag)["insertedEvents"], 14)
         self.assertEqual(self.payload(), "drag:2x1/8192x16384,24576x16384@7:9:0,0,2,1")
         # PowerShell wraps a module's reason, in the language of Windows (test-bvagent-pointer-drag.ps1).
         failed = 'BVINPUT_FAILED req Exception calling "InsertPointer" with "1" argument(s): "{}"'
@@ -758,7 +773,7 @@ class InputTests(Run):
                 self.assertNotIn("private", error)
                 self.assertEqual(len(self.sent), before + 1)
         sent = self.ctl.read_text()
-        self.assertIn("--expect-run", self.result(*drag[:4], status=1)["error"])
+        self.assertIn("--on", self.result(*drag[:2], status=1)["error"])
         self.assertEqual(self.ctl.read_text(), sent)
 
     def text_answer(self, *, queued=True, unsupported=False, fail_at=None):
@@ -827,6 +842,7 @@ class CaptureTests(Run):
             self.assertIn("crop", self.result("screenshot", path, "--crop=" + crop, status=1)["error"].lower())
             self.assertFalse(path.exists())
         result = self.result("screenshot", path, "--crop", "1,0,1,1")
+        self.assertRegex(result["metadata"].pop("ref"), "/2x1/1,0,1,1/-/[0-9a-f]{64}$")
         self.assertEqual(result, dict(output=str(path), metadata=dict(
             width=1, height=1, sequence=2, scope="last-published-2d-frame", sourceWidth=2, sourceHeight=1, cropX=1, cropY=0)))
         original = path.read_bytes()
@@ -837,7 +853,9 @@ class CaptureTests(Run):
         path.unlink()
         with patch("sys.stdout", new=io.StringIO()) as out:
             self.assertEqual(vmctl.main(["screenshot", "work", str(path)]), 0)
-        self.assertEqual(json.loads(out.getvalue()), dict(width=2, height=1, sequence=2, scope="last-published-2d-frame", output=str(path)))
+        plain = json.loads(out.getvalue())
+        self.assertIn("/full/", plain.pop("ref"))
+        self.assertEqual(plain, dict(width=2, height=1, sequence=2, scope="last-published-2d-frame", output=str(path)))
 
     def test_window_capture_discards_pixels_if_the_window_changed(self):
         app = "WIN 7 9 0 0 1 1 QQ== fg=1"
@@ -851,12 +869,14 @@ class CaptureTests(Run):
             with self.subTest(second=second):
                 result = self.result("screenshot", path, "--window", "7:9", status=int(second != app))
                 self.assertEqual(path.exists(), second == app)
-        self.assertEqual(result["metadata"]["window"], dict(hwnd="7", pid=9))
+        self.assertIn("/0,0,1,1/7:9/", result["metadata"]["ref"])
 
-    def test_frame_size_reads_only_a_complete_published_header(self):
-        for data in (frame(sequence=0), frame()[:-1], b""):
+    def test_no_picture_yet_says_so(self):
+        for data in (frame()[:-1], b""):
             self.display.write_bytes(data)
-            self.assertIn("2D frame", self.result("frame-size", status=1)["error"])
+            self.assertIn("no complete picture yet", self.result("screenshot", self.root / "x.png", status=1)["error"])
+        self.display.unlink()
+        self.assertIn("no complete picture yet", self.result("screenshot", self.root / "x.png", status=1)["error"])
 
 
 if __name__ == "__main__":

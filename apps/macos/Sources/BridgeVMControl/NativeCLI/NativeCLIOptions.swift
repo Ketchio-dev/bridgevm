@@ -8,13 +8,13 @@ struct NativeCLIOptions: Equatable {
     let showHelp: Bool
 
     static func parse(arguments: [String], defaultLibrary: URL = VMLibrary.root) throws -> Self {
+        if arguments.isEmpty || arguments.contains("--help") || arguments.contains("-h") {
+            return Self(command: .list, libraryRoot: defaultLibrary, json: false, showHelp: true)
+        }
         if NativeCLICreateWindowsParser.selectsCommand(arguments) { return try NativeCLICreateWindowsParser.parse(arguments: arguments, defaultLibrary: defaultLibrary) }
         var positionals: [String] = []
         var library: URL?
         var json = false
-        var help = false
-        var values: [String: String] = [:]
-        let valueFlags = ["--cpus", "--memory-mib"] + NativeRuntimeSetting.names.map { "--" + $0 }
         var index = 0
         while index < arguments.count {
             let argument = arguments[index]
@@ -25,16 +25,9 @@ struct NativeCLIOptions: Equatable {
                 }
                 index += 1
                 library = try absolute(arguments[index], label: "--library")
-            case _ where valueFlags.contains(argument):
-                guard values[argument] == nil, index + 1 < arguments.count else {
-                    throw NativeCLIError.invalid("\(argument) requires one value and may appear only once.")
-                }
-                index += 1
-                values[argument] = arguments[index]
             case "--json":
                 guard !json else { throw NativeCLIError.invalid("--json may appear only once.") }
                 json = true
-            case "--help", "-h": help = true
             default:
                 guard !argument.hasPrefix("-") else {
                     throw NativeCLIError.invalid("Unknown option: \(argument). Run `bridgevm app --help`.")
@@ -43,38 +36,33 @@ struct NativeCLIOptions: Equatable {
             }
             index += 1
         }
-        if let verb = positionals.first, let name = NativeRuntimeSetting.names.first(where: { verb == "set-" + $0 }) {
-            if help { return Self(command: .list, libraryRoot: library ?? defaultLibrary, json: json, showHelp: true) }
-            guard positionals.count == 2, NativeLibraryReader.isCanonicalID(positionals[1]) else {
-                throw NativeCLIError.invalid("Expected \(verb) and one VM ID. Run `bridgevm app --help`.")
-            }
-            return Self(command: .set(positionals[1], try .parse(name: name, values: values)),
-                        libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
-        }
-        if let flag = values.keys.first { throw NativeCLIError.invalid("Unexpected option: \(flag).") }
-        return Self(command: try Command.parse(positionals: positionals, help: help), libraryRoot: library ?? defaultLibrary, json: json, showHelp: help || arguments.isEmpty)
+        return Self(command: try Command.parse(positionals: positionals),
+                    libraryRoot: library ?? defaultLibrary, json: json, showHelp: false)
     }
 }
 
 extension NativeCLIOptions.Command {
-    static func parse(positionals: [String], help: Bool) throws -> Self {
-        if positionals.isEmpty || positionals == ["list"] || (help && positionals.first == "snapshot-export") { return .list }
-        if positionals.first == "snapshot-export" {
-            guard positionals.count == 3 else { throw NativeCLIError.invalid("Expected snapshot-export ID OUTPUT. Use --cli --help.") }
-            guard NativeLibraryReader.isCanonicalID(positionals[1]) else {
-                throw NativeCLIError.invalid(NativeLibraryReader.notAnID(positionals[1]))
-            }
-            let output = try NativeCLIOptions.absolute(positionals[2], label: "OUTPUT")
-            guard output.path != "/" else { throw NativeCLIError.invalid("OUTPUT must name an export directory.") }
-            return .snapshotExport(.init(id: positionals[1], output: output))
+    static func parse(positionals: [String]) throws -> Self {
+        if positionals == ["list"] { return .list }
+        guard let verb = positionals.first, ["inspect", "settings", "set", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-create", "snapshot-restore", "snapshot-export"].contains(verb) else {
+            throw NativeCLIError.invalid("Unknown command. Run `bridgevm app --help`.")
         }
-        guard let verb = positionals.first, ["inspect", "settings", "readiness", "status", "start", "pause", "resume", "suspend", "stop", "install", "install-status", "install-cancel", "snapshot-list", "snapshot-create", "snapshot-restore"].contains(verb),
-              positionals.count == 2 || (help && positionals.count == 1) else {
-            throw NativeCLIError.invalid("Expected a supported command and a VM ID. Run `bridgevm app --help`.")
+        guard positionals.count > 1 else {
+            throw NativeCLIError.invalid("\(verb) needs a VM ID. Run `bridgevm app list` to find it.")
         }
-        let id = positionals.count == 2 ? positionals[1] : ""
-        guard (help && id.isEmpty && positionals.count == 1) || NativeLibraryReader.isCanonicalID(id) else {
+        let id = positionals[1]
+        guard NativeLibraryReader.isCanonicalID(id) else {
             throw NativeCLIError.invalid(NativeLibraryReader.notAnID(id))
+        }
+        if verb == "set" { return .set(id, try .parse(positionals.dropFirst(2))) }
+        if verb == "snapshot-export" {
+            guard positionals.count == 3 else { throw NativeCLIError.invalid("Expected snapshot-export ID FOLDER.") }
+            let output = try NativeCLIOptions.absolute(positionals[2], label: "FOLDER")
+            guard output.path != "/" else { throw NativeCLIError.invalid("FOLDER must name an export directory.") }
+            return .snapshotExport(.init(id: id, output: output))
+        }
+        guard positionals.count == 2 else {
+            throw NativeCLIError.invalid("\(verb) takes only a VM ID. Run `bridgevm app --help`.")
         }
         switch verb {
         case "inspect": return .inspect(id)

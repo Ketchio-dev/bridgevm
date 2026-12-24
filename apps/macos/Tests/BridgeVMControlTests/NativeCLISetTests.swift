@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import BridgeVMControl
 
-/// Every `bridgevm app set-…` command: its operands, the save through the running app, and its refusals.
+/// `bridgevm app set`: its operands, the save through the running app, and its refusals.
 @MainActor
 final class NativeCLISetTests: XCTestCase {
     private var f: HvfRuntimeSessionStoreFixture!
@@ -37,34 +37,28 @@ final class NativeCLISetTests: XCTestCase {
             setting: setting))
     }
 
-    func testEachCommandTakesOneVMAndExactlyItsOwnOption() throws {
+    func testSetTakesOneVMAndOneSetting() throws {
         var commands: [([String], NativeRuntimeSetting)] = [
-            (["set-resources", "vm", "--cpus", "1", "--memory-mib", "2048"], .resources(cpuCount: 1, memoryMiB: 2048)),
-            (["set-command-key", "vm", "--command-key", "mac"], .commandKey("mac")),
-            (["set-command-key", "vm", "--command-key", "windows"], .commandKey("windows"))]
-        for mode in ["auto"] + HvfGuestResolutionPicker.resolutions {
-            commands.append((["set-resolution", "vm", "--resolution", mode], .resolution(mode)))
-        }
+            (["cpus=1", "memory-mib=2048"], .resources(cpuCount: 1, memoryMiB: 2048)),
+            (["command-key=mac"], .commandKey("mac")), (["command-key=windows"], .commandKey("windows"))]
+        for mode in ["auto"] + HvfGuestResolutionPicker.resolutions { commands.append((["resolution=" + mode], .resolution(mode))) }
         for (name, toggle) in [("network", NativeRuntimeSetting.Toggle.network), ("durable-disk-writes", .durableDiskWrites),
                                ("auto-start", .autoStart), ("retina", .retina), ("hardware-cursor", .hardwareCursor)] {
-            commands.append((["set-" + name, "vm", "--" + name, "on"], .toggle(toggle, true)))
-            commands.append((["set-" + name, "vm", "--" + name, "off"], .toggle(toggle, false)))
+            commands.append(([name + "=on"], .toggle(toggle, true)))
+            commands.append(([name + "=off"], .toggle(toggle, false)))
         }
-        for (args, setting) in commands {
-            let parsed = try NativeCLIOptions.parse(arguments: args + ["--json"])
+        for (values, setting) in commands {
+            let parsed = try NativeCLIOptions.parse(arguments: ["set", "vm", "--json"] + values)
             XCTAssertEqual(parsed.command, .set("vm", setting))
             XCTAssertTrue(parsed.json)
-            XCTAssertTrue(try NativeCLIOptions.parse(arguments: [args[0], "--help"]).showHelp)
-            let other = args[2] == "--network" ? ["--retina", "on"] : ["--network", "on"]
-            let missingValue: [String] = args.dropLast(), otherVM: [String] = [args[0], "../vm"]
-            var refused: [[String]] = [Array(args.prefix(2)), missingValue, args + other]
-            refused.append(missingValue + ["maybe"])
-            refused.append(args + args.suffix(2))
-            refused.append(otherVM + args.dropFirst(2))
-            refused.append(["start"] + args.dropFirst())
-            for bad in refused {
+            let other = values == ["network=on"] ? "retina=on" : "network=on"
+            for bad in [["set", "vm"], ["set"] + values, ["set", "../vm"] + values, ["start", "vm"] + values,
+                        ["set", "vm", other] + values, ["set", "vm"] + values + values.suffix(1)] {
                 XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: bad), "Accepted \(bad)")
             }
+        }
+        for bad in ["network", "network=", "network=auto", "retina=true", "command-key=Mac", "resolution=1600x900", "cpus=2", "other=on"] {
+            XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: ["set", "vm", bad]), "Accepted \(bad)")
         }
     }
 
@@ -95,37 +89,37 @@ final class NativeCLISetTests: XCTestCase {
                     appInstanceID: app, retainedModel: model)
             }
 
-        // Setting, its JSON fields, and what vm.json holds afterwards; nil when nothing is written.
-        typealias Row = (NativeRuntimeSetting, [String: Any], (key: String, value: Any?)?)
+        // Setting, and what vm.json holds afterwards; nil when nothing is written.
+        typealias Row = (NativeRuntimeSetting, (key: String, value: Any?)?)
         let rows: [Row] = [
-            (.toggle(.network, true), ["networkEnabled": true], nil),
-            (.toggle(.network, false), ["networkEnabled": false], ("networkEnabled", false)),
-            (.toggle(.durableDiskWrites, false), ["durableDiskWritesEnabled": false], nil),
-            (.toggle(.durableDiskWrites, true), ["durableDiskWritesEnabled": true], ("durableDiskWritesEnabled", true)),
-            (.toggle(.durableDiskWrites, false), ["durableDiskWritesEnabled": false], ("durableDiskWritesEnabled", nil)),
-            (.toggle(.autoStart, false), ["startWithBridgeVM": false], nil),
-            (.toggle(.autoStart, true), ["startWithBridgeVM": true], ("startWithBridgeVM", true)),
-            (.toggle(.autoStart, false), ["startWithBridgeVM": false], ("startWithBridgeVM", false)),
+            (.toggle(.network, true), nil),
+            (.toggle(.network, false), ("networkEnabled", false)),
+            (.toggle(.durableDiskWrites, false), nil),
+            (.toggle(.durableDiskWrites, true), ("durableDiskWritesEnabled", true)),
+            (.toggle(.durableDiskWrites, false), ("durableDiskWritesEnabled", nil)),
+            (.toggle(.autoStart, false), nil),
+            (.toggle(.autoStart, true), ("startWithBridgeVM", true)),
+            (.toggle(.autoStart, false), ("startWithBridgeVM", false)),
             // Off leaves Windows' own scaling alone until Retina was on once.
-            (.toggle(.retina, false), ["retinaEnabled": false], nil),
-            (.toggle(.retina, true), ["retinaEnabled": true], ("retinaResolution", true)),
-            (.toggle(.retina, false), ["retinaEnabled": false], ("retinaResolution", false)),
-            (.toggle(.hardwareCursor, true), ["hardwareCursorEnabled": true], nil),
-            (.toggle(.hardwareCursor, false), ["hardwareCursorEnabled": false], ("hardwareCursor", false)),
-            (.toggle(.hardwareCursor, true), ["hardwareCursorEnabled": true], ("hardwareCursor", nil)),
-            (.resolution("auto"), ["guestResolution": "auto"], nil),
-            (.resolution("1920x1080"), ["guestResolution": "1920x1080"], ("guestResolution", "1920x1080")),
-            (.resolution("auto"), ["guestResolution": "auto"], ("guestResolution", nil)),
-            (.commandKey("mac"), ["commandKeyMode": "mac"], nil),
-            (.commandKey("windows"), ["commandKeyMode": "windows"], ("commandKeyMode", "windows")),
-            (.commandKey("mac"), ["commandKeyMode": "mac"], ("commandKeyMode", nil)),
-            (.resources(cpuCount: vm.hvfCPUs, memoryMiB: 2048), ["cpuCount": vm.hvfCPUs, "memoryMiB": 2048], ("memMiB", 2048)),
+            (.toggle(.retina, false), nil),
+            (.toggle(.retina, true), ("retinaResolution", true)),
+            (.toggle(.retina, false), ("retinaResolution", false)),
+            (.toggle(.hardwareCursor, true), nil),
+            (.toggle(.hardwareCursor, false), ("hardwareCursor", false)),
+            (.toggle(.hardwareCursor, true), ("hardwareCursor", nil)),
+            (.resolution("auto"), nil),
+            (.resolution("1920x1080"), ("guestResolution", "1920x1080")),
+            (.resolution("auto"), ("guestResolution", nil)),
+            (.commandKey("mac"), nil),
+            (.commandKey("windows"), ("commandKeyMode", "windows")),
+            (.commandKey("mac"), ("commandKeyMode", nil)),
+            (.resources(cpuCount: vm.hvfCPUs, memoryMiB: 2048), ("memMiB", 2048)),
         ]
-        for (setting, json, written) in rows {
+        for (setting, written) in rows {
             let before = try Data(contentsOf: file), result = await set(setting)
             XCTAssertEqual(result.exitStatus, 0, result.text)
-            let reply = json.merging(["schema": "bridgevm.app-set-\(setting.name).v1", "scope": "saved-configuration",
-                "vmID": id.precomposedStringWithCanonicalMapping, "complete": true, "changed": written != nil]) { $1 }
+            let reply = ["schema": "bridgevm.app-set.v1", "vmID": id.precomposedStringWithCanonicalMapping, "complete": true,
+                         "changed": written != nil] as [String: Any]
             XCTAssertEqual(try JSONSerialization.jsonObject(with: JSONEncoder().encode(result)) as? NSDictionary, reply as NSDictionary)
             if let written { expected[written.key] = written.value } else { XCTAssertEqual(try Data(contentsOf: file), before) }
             var saved = try fields()
@@ -138,7 +132,7 @@ final class NativeCLISetTests: XCTestCase {
         XCTAssertFalse(session.config.virtioNet)
         XCTAssertFalse(session.hasActiveRuntimeWork)
         let exit = await Task.detached {
-            NativeCLI.run(arguments: ["set-network", id, "--network", "on", "--library", root.path])
+            NativeCLI.run(arguments: ["set", id, "network=on", "--library", root.path])
         }.value
         XCTAssertEqual(exit, 0)
         XCTAssertTrue(session.config.virtioNet)

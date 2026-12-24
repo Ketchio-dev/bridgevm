@@ -1,8 +1,7 @@
 # Native owned runtime control
 
 This reference describes the implemented macOS app ownership and stop protocols.
-User commands and exit codes are documented in [Native app CLI](../app-cli.md)
-and the [stop guide](../app-cli-stop.md).
+User commands and exit codes are in the [command-line guide](../cli.md).
 The contracts below concern retained processes, cleanup observations and media leases.
 They do not establish normal Windows shutdown, saved guest work, guest health,
 or a release gate result. Product claims remain in

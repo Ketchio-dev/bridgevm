@@ -10,7 +10,7 @@ All notable changes to BridgeVM are documented in this file.
   (`put-file`) and copy one back (`get-file`). In MCP each direction is a
   separate `--allow` group, limited to one Mac folder you name with `--files`.
   They can also wait for a window to appear or close. Not yet release-verified.
-- `vmctl.py controls` and its MCP tool list all kinds of controls with their values,
+- `vmctl.py windows` and its MCP tool list all kinds of controls with their values,
   not just buttons, and no longer need a separately built helper in Windows.
   `press-control` presses one of them by name and `set-field` fills one in; both can
   return the resulting windows and controls in the same call. Needs the Guest Tools of this
@@ -20,6 +20,10 @@ All notable changes to BridgeVM are documented in this file.
 - The MCP server has 19 tools instead of 44, with shorter descriptions, one usual loop
   and errors that say the next step. Tool names, arguments, results and some `--allow`
   groups changed: see `docs/agent-control.md` and run the setup command again.
+- The command line is smaller, with [one guide](docs/cli.md). `bridgevm app set ID NAME=VALUE`
+  saves any setting. `vmctl.py windows` always lists the controls too, and a screenshot's
+  `ref` replaces five options of `screenshot` and `pointer`. `bridgevm app doctor` and
+  `vmctl.py frame-size`, `input-capabilities` and `caret` are gone.
 - `vmctl.py` and the MCP server work with Linux VMs in the library: screenshots, keys,
   text, mouse and resize. What needs Guest Tools says so. Not yet release-verified.
 - **Second display** (experimental, off by default), in the VM's Settings under

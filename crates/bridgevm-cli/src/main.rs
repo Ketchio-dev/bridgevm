@@ -22,7 +22,7 @@ use args::*;
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::App(args) => app_cli::run(args),
+        Command::App { arguments } => app_cli::run(arguments),
         Command::Hvf(HvfCommand::VirtioGpu3dHostPreflight) => {
             print!(
                 "{}",

@@ -47,8 +47,7 @@ final class NativeCreatePayloadGuidanceTests: XCTestCase {
             failure: HvfWindowsInstallPlan.missingDriverFiles)
         XCTAssertFalse(failed.cliNextAction(vmID: config.slug).contains("retry installation"))
         XCTAssertTrue(failed.cliNextAction(vmID: config.slug).contains("--fetch-drivers"))
-        XCTAssertTrue(NativeCLI.createWindowsHelp.contains("Without --fetch-drivers the VM has no driver files"))
-        XCTAssertFalse(NativeCLI.createWindowsHelp.contains("bridgevm app install ID"))
+        XCTAssertTrue(NativeCLI.help.contains("Without them the VM can't install Windows"))
     }
     /// A CLI `app install` of that VM fails on the missing drivers. The app card must keep the New VM…
     /// way out, not offer a Try Again that fails the same way every time.

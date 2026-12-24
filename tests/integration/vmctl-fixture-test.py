@@ -37,12 +37,12 @@ class FixtureTest(unittest.TestCase):
 
     def test_plain_windows_gives_the_focus_target_and_state_without_guessing(self):
         row, = json.loads(self.cli("windows", "--json"))["windows"]
-        _, line = self.cli("windows").splitlines()
+        line = self.cli("windows").splitlines()[1]
         target, state, bounds, title = line.split("\t")
         self.assertEqual(target, f"{row['hwnd']}:{row['pid']}")
         self.assertEqual((state, bounds, title), ("foreground", "800x600 at -4,50", repr(row["title"])))
-        self.assertIn("foreground", self.cli("focus-window", target))
-        self.assertTrue(all(c.startswith("WINLIST ") for c in self.fixture.commands))
+        self.assertIn("in front", self.cli("focus-window", target))
+        self.assertFalse([c for c in self.fixture.commands if not c.startswith(("WINLIST ", "PING BVCONTROLS2 "))])
         self.fixture.window_flags = "min=1"
         self.assertIn("\tminimized\t", self.cli("windows"))
         self.fixture.window_flags = "pop=1 bar=1"
@@ -71,27 +71,27 @@ class FixtureTest(unittest.TestCase):
 
     def test_controls_are_listed_and_one_is_pressed_once(self):
         f = self.fixture
-        data = json.loads(self.cli("controls", "123:456", "--json"))
+        data = json.loads(self.cli("windows", "123:456", "--json"))
         self.assertIs(data["complete"], True)
         self.assertEqual(data["controls"], [
             dict(type="button", name="칠 🙂", enabled=True, x=20, y=10, width=60, height=40, automationId="num7Button"),
             dict(type="edit", name="", enabled=True, x=20, y=60, width=200, height=24, password=True),
             dict(type="document", name="", enabled=False, x=20, y=90, width=200, height=24, value="칠 🙂")])
-        self.assertIn("Pressed once", self.cli("press-control", "123:456", "button", "칠 🙂", "--id", "num7Button"))
+        self.assertIn("Pressed once", self.cli("press-control", "--no-state", "123:456", "button", "칠 🙂", "--id", "num7Button"))
         self.assertIn("No visible control", self.cli("press-control", "123:456", "button", "팔", success=False))
-        self.assertEqual(len(f.commands), 3)
-        self.assertRegex(f.commands[0], r"^PING BVCONTROLS2 [0-9a-f-]{36} list 123 456$")
-        self.assertRegex(f.commands[1], r"^PING BVCONTROLS2 [0-9a-f-]{36} press 123 456 button [A-Za-z0-9+/]+=* bnVtN0J1dHRvbg==$")
+        self.assertEqual(len(f.commands), 4)
+        self.assertRegex(f.commands[1], r"^PING BVCONTROLS2 [0-9a-f-]{36} list 123 456$")
+        self.assertRegex(f.commands[2], r"^PING BVCONTROLS2 [0-9a-f-]{36} press 123 456 button [A-Za-z0-9+/]+=* bnVtN0J1dHRvbg==$")
 
-    def test_a_field_is_set_once_and_the_result_can_include_the_screen_state(self):
-        data = json.loads(self.cli("set-field", "123:456", "edit", "이름", "--stdin", "--state", "--json", stdin="첫 줄\n둘"))
+    def test_a_field_is_set_once_and_the_result_includes_the_screen_state(self):
+        data = json.loads(self.cli("set-field", "123:456", "edit", "이름", "--stdin", "--json", stdin="첫 줄\n둘"))
         self.assertIs(data["requested"], True)
         self.assertEqual([row["hwnd"] for row in data["windows"]], ["123"])
         self.assertEqual((len(data["controls"]), data["complete"]), (3, True))
         sent, listed, read = self.fixture.commands
         self.assertRegex(sent, r"^PING BVCONTROLS2 [0-9a-f-]{36} set 123 456 edit ")
         self.assertEqual(base64.b64decode(sent.split()[-1]).decode(), "첫 줄\n둘")
-        self.assertIn("hasn't confirmed", self.cli("set-field", "123:456", "edit", "이름", "", success=False))
+        self.assertIn("hasn't confirmed", self.cli("set-field", "--no-state", "123:456", "edit", "이름", "", success=False))
         self.assertEqual(len(self.fixture.commands), 4)
 
     def test_linux_uses_the_vms_own_devices_and_names_what_needs_guest_tools(self):
@@ -100,7 +100,8 @@ class FixtureTest(unittest.TestCase):
         self.cli("key", "ctrl+alt+t")
         self.cli("text", "ls -la\n" + "x" * 40)
         self.cli("pointer", "rightclick:120x80")
-        self.cli("pointer", "middleclick:1x0", "--pixels", "2x1")
+        ref = json.loads(self.cli("screenshot", f.library.parent / "linux.png"))["ref"]
+        self.cli("pointer", "middleclick:1x0", "--on", ref)
         self.cli("pointer", "scroll:-3@120x80")
         self.assertEqual(f.live, ["KEY ctrl+alt+t", "KEY text-hex:" + b"ls -la".hex(), "KEY enter",
                                   "KEY text-hex:" + "78" * 32, "KEY text-hex:" + "78" * 8, "POINTER right-click:120x80",
@@ -108,7 +109,7 @@ class FixtureTest(unittest.TestCase):
         sent = len(f.live)
         self.assertIn("US keyboard", self.cli("text", "한", success=False))
         self.assertIn("key name", self.cli("key", "enter\nRESET", success=False))
-        self.assertIn("size changed", self.cli("pointer", "click:0x0", "--pixels", "4x4", success=False))
+        self.assertIn("size changed", self.cli("pointer", "click:0x0", "--on", ref.replace("2x1", "4x4"), success=False))
         self.assertIn("needs Guest Tools", self.cli("windows", success=False))
         self.assertEqual(len(f.live), sent)
         self.assertIn("rejected", self.cli("key", "nokey", success=False))
@@ -198,8 +199,8 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         logs = f.library / f.vm / "logs/hvf"
         display = logs / "display.fb"
         first, second = f.library.parent / "first.png", f.library.parent / "second.png"
-        baseline = json.loads(self.cli("screenshot", first, "--with-change-ref", "--crop", "1,0,1,1"))
-        ref = baseline["changeRef"]
+        baseline = json.loads(self.cli("screenshot", first, "--crop", "1,0,1,1"))
+        ref = baseline["ref"]
         self.assertNotIn("fixture-run", ref)
         self.assertNotIn("rgbDigest", baseline)
         pixels = bytearray(display.read_bytes())
@@ -209,7 +210,7 @@ case $2$4 in 1Class) v=greeter ;; 3Class|2Class) v=user ;; *Active) v=yes ;; 2Re
         changed = json.loads(self.cli("screenshot", second, "--after-change", ref))
         self.assertEqual((changed["cropX"], changed["width"], changed["sourceWidth"]), (1, 1, 2))
         self.assertNotEqual(first.read_bytes(), second.read_bytes())
-        self.assertNotEqual(ref, changed["changeRef"])
+        self.assertNotEqual(ref, changed["ref"])
         second.unlink()
         args = ["screenshot", second, "--after-change", ref]
         with (logs / "run.log").open("a") as log:
