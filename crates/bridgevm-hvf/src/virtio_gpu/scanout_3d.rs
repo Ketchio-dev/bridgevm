@@ -1,5 +1,6 @@
 //! 3D scanout presentation: GL readback pacing, IOSurface blit and verify, deferred flush.
 
+use super::fb_sink_write::clip_to_frame;
 use super::scanout_readback::{fnv1a64, full_frame_readback};
 use super::*;
 use std::fmt::Write as _;
@@ -11,7 +12,7 @@ use std::time::Instant;
 pub(crate) enum ScanoutReadbackOutcome {
     Done,
     NotDue,
-    Gone,
+    NoFrame,
 }
 
 impl VirtioGpu {
@@ -51,6 +52,39 @@ impl VirtioGpu {
         self.last_3d_scanout_readback.is_none_or(|last| {
             now.saturating_duration_since(last) >= self.scanout_readback_interval
         })
+    }
+
+    /// Remember missed pixels, not pending work: only a guest flush should
+    /// cause another read. Async completions have already passed the epoch check.
+    pub(super) fn failed_cpu_readback(&mut self, rect: Rect) {
+        let Some(view) = self.last_set_scanout_rect else {
+            return;
+        };
+        if view.x == 0 && view.y == 0 && clip_to_frame(rect, view.width, view.height).width != 0 {
+            self.skipped_3d_frame = true;
+        }
+    }
+
+    pub(super) fn readback_damage(&self, rect: Rect) -> Option<Rect> {
+        // The renderer already reads the frame. Use the whole view once on
+        // recovery, but don't turn empty or unrelated damage into a repaint.
+        match self.last_set_scanout_rect {
+            Some(view) if self.skipped_3d_frame && !self.scanout_iosurface => {
+                (clip_to_frame(rect, view.width, view.height).width != 0).then_some(view)
+            }
+            _ => Some(rect),
+        }
+    }
+
+    pub(super) fn has_unpublished_3d_frame(&self, view: Rect) -> bool {
+        let Some(bound) = self.scanout_resource else {
+            return false;
+        };
+        let visible =
+            |id, damage| id == bound && clip_to_frame(damage, view.width, view.height).width != 0;
+        self.skipped_3d_frame
+            || matches!(self.pending_3d_scanout, Some((id, r)) if visible(id, r))
+            || matches!(self.async_present_pending, Some((_, req, r)) if visible(req.resource_id, r))
     }
 
     pub(crate) fn defer_3d_scanout(&mut self, resource_id: u32, rect: Rect) {
@@ -121,6 +155,10 @@ impl VirtioGpu {
         {
             return;
         }
+        let Some(rect) = self.readback_damage(rect) else {
+            self.pending_3d_scanout = None;
+            return;
+        };
         if self.service_async_present(resource_id, rect) {
             self.pending_3d_scanout = None;
             return;
@@ -137,7 +175,7 @@ impl VirtioGpu {
         }
         match self.try_3d_scanout_readback(resource_id, rect, true, blit_with_readback) {
             ScanoutReadbackOutcome::NotDue => {}
-            ScanoutReadbackOutcome::Gone => {
+            ScanoutReadbackOutcome::NoFrame => {
                 self.pending_3d_scanout = None;
             }
             ScanoutReadbackOutcome::Done => {
@@ -162,7 +200,7 @@ impl VirtioGpu {
         self.scanout_readback_attempt_count = self.scanout_readback_attempt_count.saturating_add(1);
         let started = Instant::now();
         let Some(info) = self.three_d.scanout_3d_info(resource_id) else {
-            return ScanoutReadbackOutcome::Gone;
+            return ScanoutReadbackOutcome::NoFrame;
         };
         let readback_width = info.width.min(self.width);
         let readback_height = info.height.min(self.height);
@@ -280,6 +318,7 @@ impl VirtioGpu {
             std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
         }
         if readback_ok {
+            self.skipped_3d_frame = false;
             self.last_3d_scanout_readback = Some(Instant::now());
             self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
             let bytes = u64::from(readback_width)
@@ -305,6 +344,10 @@ impl VirtioGpu {
                         ",\"resource_id\":{resource_id},\"width\":{readback_width},\"height\":{readback_height},\"count\":{flush_count}"
                     );
                 });
+            }
+            if present.readback_ok == Some(false) && !self.scanout_iosurface {
+                self.failed_cpu_readback(rect);
+                return ScanoutReadbackOutcome::NoFrame;
             }
         }
         ScanoutReadbackOutcome::Done

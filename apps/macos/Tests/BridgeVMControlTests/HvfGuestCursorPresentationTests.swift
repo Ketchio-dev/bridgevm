@@ -26,6 +26,26 @@ final class HvfGuestCursorPresentationTests: XCTestCase {
         }
     }
 
+    func testResizingAcrossGuestModesKeepsTheImageEdgeClickableAndTheBarOutside() throws {
+        // A 16:10 frame fits at 816×510, with exactly 45 points above it in this resized view.
+        let view = CGSize(width: 816, height: 600)
+        let edge = CGPoint(x: 408, y: 45), bar = CGPoint(x: 408, y: 44.5)
+        for image in [CGSize(width: 1280, height: 800), CGSize(width: 1600, height: 1000),
+                      CGSize(width: 2560, height: 1600)] {
+            let fit = try XCTUnwrap(HvfDisplayFit(viewSize: view, imageSize: image))
+            func usesGuestCursor(_ point: CGPoint) -> Bool {
+                HvfGuestCursorPresentation.decide(cursor: shown, keyWindow: true, pointer: point,
+                                                  fit: fit, imageSize: image).macCursor
+            }
+            XCTAssertTrue(usesGuestCursor(edge), "\(image)")
+            let at = HvfDisplayCoordinates.absolutePointer(location: edge, viewSize: view, imageSize: image)
+            XCTAssertEqual(at?.x, 16_384)
+            XCTAssertEqual(at?.y, 0)
+            XCTAssertFalse(usesGuestCursor(bar))
+            XCTAssertNil(HvfDisplayCoordinates.absolutePointer(location: bar, viewSize: view, imageSize: image))
+        }
+    }
+
     func testOffTheImageOrInAnInactiveWindowTheSpriteIsDrawnAtTheGuestPosition() {
         // The sprite's top left (100, 50) at half scale, from the image's origin (0, 25).
         let sprite = HvfGuestCursorPresentation(macCursor: false, sprite: CGRect(x: 50, y: 50, width: 32, height: 32))

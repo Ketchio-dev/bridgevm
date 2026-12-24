@@ -90,7 +90,10 @@ struct HvfFramebufferFrameReader {
             return .unchanged
         }
         guard let (width, height, stride) = Self.geometry(pointer, length: length) else {
-            return .invalid
+            // A resize can temporarily mix the old stride with the new dimensions. Only reject
+            // the mapping if the invalid geometry belonged to a stable publication.
+            atomic_thread_fence(memory_order_acquire)
+            return loadSequence(pointer) == sequence ? .invalid : nil
         }
         let frame = HvfFramebufferFrame(
             pixels: pointer.advanced(by: 64), width: width, height: height, stride: stride, sequence: sequence,

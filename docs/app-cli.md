@@ -90,6 +90,12 @@ clipboard, microphone and disk-write preferences before starting a run. A missin
 optional value is not a saved `false`. These preferences do not say which settings
 a running VM applied or whether the guest supports them.
 
+`sharedFolderConfigured` tells you whether both sides of a shared folder are
+saved. It doesn't return either path or check that the folder exists or is
+syncing. A false value means there is no complete pair. An incomplete pair
+can still block startup; check `readiness`. Older versions omit this field;
+omission means unknown.
+
 To change both values, shut down Windows and keep the app open on the same library:
 
 ```sh
@@ -116,6 +122,29 @@ This does not change shared folders, clipboard settings or the Mac’s network.
 The `bridgevm.app-set-network.v1` report gives the requested `networkEnabled`
 and the same `complete` and `changed` meanings as above. If the reply is lost,
 check `settings`; a missing network preference defaults to on.
+
+With Windows shut down (not suspended) and BridgeVM open, run
+`bridgevm app set-resolution dev-vm --resolution 1920x1080 --json` to save a
+startup resolution. Choose `1024x768`, `1280x800`, `1440x900`, `1680x1050`,
+`1920x1080`, `1920x1200`, `2560x1440`, `2560x1600` or `auto`. The last choice
+clears the override; it doesn't reset a firmware preference or force a default.
+The `bridgevm.app-set-resolution.v1` report echoes the requested `guestResolution`,
+including `auto`. Only `complete: true` confirms the save. If unsure, read
+`settings`: clearing the override omits `guestResolution`. The registration's
+`displayWidth` and `displayHeight` stay unchanged. The window can determine
+the actual resolution; this command doesn't set DPI or resize a running VM.
+
+With Windows shut down (not suspended) and BridgeVM open, run
+`bridgevm app set-auto-start dev-vm --auto-start off --json` to turn off
+**Start this VM when BridgeVM opens**. Use `on` to enable it. The command
+doesn't start Windows now. A future app launch can start the VM or resume it
+if you subsequently suspend it. Hold Option while opening BridgeVM to skip
+automatic startup once. The `bridgevm.app-set-auto-start.v1` report gives the
+requested `startWithBridgeVM` value and the same `complete` and `changed`
+meanings as above. If unsure, read `settings`; omission means off. For
+`suspended`, change it in Settings or skip one launch with Option. For
+`pendingSetting`, check the unsaved choice in Settings. After an update,
+quit and reopen BridgeVM before using the new command.
 
 With Windows shut down and the app open, run
 `bridgevm app set-durable-disk-writes dev-vm --durable-disk-writes on --json`

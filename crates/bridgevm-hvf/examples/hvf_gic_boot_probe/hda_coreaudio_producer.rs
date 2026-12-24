@@ -64,6 +64,10 @@ impl PcmProducer {
     fn request_drain(shared: &Shared) {
         if shared.ring.producer().len() != 0 {
             shared.output.note_pcm();
+        } else {
+            // RUN can resume before a callback ever sees the idle stream.
+            // Publish the boundary before the next write's ring release.
+            shared.continuity.note_stopped_empty();
         }
     }
 

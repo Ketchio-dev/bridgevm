@@ -12,10 +12,20 @@ namespace BridgeVM {
         // A screenshot place is legal only on a whole, unmodified move or click. Keep it out of the
         // recursive parser for 2/, scroll and modifiers. InsertPointer rebuilds just before sending.
         public static Func<int[]> PrimaryScreen = SecondDisplay.CurrentPrimary;
+        // Bound by the guest to the same physical frame and hit-test code as WINLIST.
+        public static Func<string, int, int, bool> WindowHit;
         private static Input[] BuildPointer(string command, List<string> actions) {
-            if (String.IsNullOrEmpty(command) || command.Length > 64) throw new ArgumentException("pointer-input-length");
+            if (String.IsNullOrEmpty(command) || command.Length > 96) throw new ArgumentException("pointer-input-length");
+            string target = null;
+            int at = command.IndexOf('@');
+            if (at > 0 && command.IndexOf('/') >= 0 && command.IndexOf('/') < at) {
+                target = command.Substring(at + 1);
+                command = command.Substring(0, at);
+            }
+            if (command.Length > 64) throw new ArgumentException("pointer-input-length");
             if (command.IndexOf('/') < 0) return BuildAction(command, actions);
-            Match frame = Regex.Match(command, @"\A(move|click|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
+            Match frame = Regex.Match(command, @"\A(move|click|doubleclick|rightclick|middleclick):([1-9][0-9]{0,4})x([1-9][0-9]{0,4})/([0-9]+x[0-9]+)\z");
+            if (!frame.Success && target != null) throw new ArgumentException("pointer-input-format");
             if (!frame.Success) return BuildAction(command, actions);
             Input[] inputs = BuildAction(frame.Groups[1].Value + ":" + frame.Groups[4].Value, actions);
             int width = Int32.Parse(frame.Groups[2].Value, CultureInfo.InvariantCulture);
@@ -23,6 +33,12 @@ namespace BridgeVM {
             int[] screen = PrimaryScreen();
             if (screen == null || screen[0] != 1 || screen[1] != width || screen[2] != height)
                 throw new ArgumentException("pointer-input-display");
+            if (target != null) {
+                MouseInput mouse = inputs[0].Data.Mouse;
+                int x = (int)((long)mouse.X * width / 65536);
+                int y = (int)((long)mouse.Y * height / 65536);
+                if (WindowHit == null || !WindowHit(target, x, y)) throw new ArgumentException("pointer-input-window");
+            }
             return inputs;
         }
 
@@ -33,12 +49,14 @@ namespace BridgeVM {
             // `2/` in front of the place (press:2/<x>x<y>, scroll:1@2/<x>x<y>): on the second display.
             Match second = Regex.Match(command, @"\A[a-z]+:([-0-9,]+@)?(2/)[0-9]+x");
             if (second.Success) {
+                if (command.StartsWith("doubleclick:", StringComparison.Ordinal)) throw new ArgumentException("pointer-input-display");
                 int[] at = SecondPlace();
                 if (at == null) throw new ArgumentException("pointer-input-display");
                 return OnDisplay(BuildAction(command.Remove(second.Groups[2].Index, 2), actions), at);
             }
             string[] fields = command.Split(':');
             if (fields.Length == 3) {
+                if (fields[0] == "doubleclick") throw new ArgumentException("pointer-input-modifiers");
                 // Modifiers held for this one action: w Win, c Ctrl, a Alt, s Shift, each at most once and in the
                 // key builder's order. They go down before the pointer events and up after them in reverse, in
                 // the same batch, so nothing interleaves and the guest keeps none down that no held key needs.
@@ -104,6 +122,10 @@ namespace BridgeVM {
                 case "backrelease": return new Input[] { XButton(x, y, 0x8101, 1) };
                 case "forwardpress": return new Input[] { XButton(x, y, 0x8081, 2) };
                 case "forwardrelease": return new Input[] { XButton(x, y, 0x8101, 2) };
+                case "doubleclick":
+                    // One SendInput batch; the application decides whether this is a double-click.
+                    Input press = MouseEvent(x, y, 0x8003), release = MouseEvent(x, y, 0x8005);
+                    return new Input[] { press, release, press, release };
                 case "click": down = 0x8003; up = 0x8005; break;
                 case "rightclick": down = 0x8009; up = 0x8011; break;
                 case "middleclick": down = 0x8021; up = 0x8041; break;

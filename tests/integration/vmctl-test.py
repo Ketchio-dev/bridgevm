@@ -3,6 +3,7 @@
 import io
 import base64
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import vmctl
-from vmctl_frame import capture
+from vmctl_frame import CropError, NoChange, capture
 
 
 def frame(sequence=2, width=2, stride=12):
@@ -50,6 +51,130 @@ class FrameTests(unittest.TestCase):
         self.assertEqual(self.png_rows(png), bytes([0, 12, 11, 10, 16, 15, 14, 0, 22, 21, 20, 26, 25, 24]))
         self.assertEqual(result, dict(width=2, height=2, sequence=8, scope="last-published-2d-frame",
                                       sourceWidth=3, sourceHeight=3, cropX=1, cropY=1))
+        _, result = capture(io.BytesIO(header + pixels), crop=(1, 1, 2, 2), include_digest=True, digest_prefix=b"run")
+        rgb = bytes([12, 11, 10, 16, 15, 14, 22, 21, 20, 26, 25, 24])
+        self.assertEqual(result["rgbDigest"], hashlib.sha256(b"run" + rgb).hexdigest())
+
+    def test_digest_is_visible_rgb_and_first_sample_can_already_differ(self):
+        source = io.BytesIO(frame())
+        png, original = capture(source, include_digest=True)
+        self.assertEqual(original["rgbDigest"], hashlib.sha256(b"\xff\0\0\0\0\xff").hexdigest())
+        self.assertEqual(png, capture(source)[0])
+        source.getbuffer()[64] = 7
+        with patch("vmctl_frame.time.sleep", side_effect=AssertionError("missed first sample")):
+            png, changed = capture(source, after_digest=original["rgbDigest"], expected_size=(2, 1), include_digest=True)
+        self.assertEqual(self.png_rows(png), b"\0\xff\0\x07\0\0\xff")
+        self.assertEqual(changed["rgbDigest"], hashlib.sha256(self.png_rows(png)[1:]).hexdigest())
+
+    def test_wait_skips_repeated_sequence_and_ignores_x_padding_and_pixels_outside_crop(self):
+        class Source(io.BytesIO):
+            pixel_reads = 0
+
+            def read(self, count=-1):
+                if self.tell() >= 64:
+                    self.pixel_reads += 1
+                return super().read(count)
+
+        for crop in (None, (0, 0, 1, 1)):
+            source = Source(frame())
+            baseline = capture(io.BytesIO(frame()), crop=crop, include_digest=True, digest_prefix=b"run")[1]["rgbDigest"]
+            now = 0
+
+            def publish(delay):
+                nonlocal now
+                self.assertGreater(delay, 0)
+                self.assertLessEqual(delay, 0.025 - now)
+                if not now:
+                    data = source.getbuffer()
+                    data[67], data[72] = 99, 88  # X byte and stride padding
+                    if crop:
+                        data[68] = 77  # second pixel
+                    struct.pack_into("<Q", data, 24, 4)
+                now += delay
+
+            with self.subTest(crop=crop), patch("vmctl_frame.time.monotonic", side_effect=lambda: now), \
+                    patch("vmctl_frame.time.sleep", side_effect=publish), patch("vmctl_frame.zlib.compress") as compress:
+                with self.assertRaisesRegex(NoChange, "Timed out"):
+                    capture(source, 0.025, crop=crop, after_digest=baseline, expected_size=(2, 1), digest_prefix=b"run")
+                compress.assert_not_called()
+                self.assertEqual(source.pixel_reads, 2, "only one read per publication")
+
+    def test_wait_rechecks_full_size_even_when_the_crop_still_fits(self):
+        source = io.BytesIO(frame())
+        crop = (0, 0, 1, 1)
+        baseline = capture(source, crop=crop, include_digest=True)[1]["rgbDigest"]
+
+        def resize(_):
+            source.getbuffer()[:64] = frame(sequence=4, width=1)[:64]
+
+        with patch("vmctl_frame.time.sleep", side_effect=resize):
+            with self.assertRaisesRegex(CropError, "size changed") as error:
+                capture(source, crop=crop, after_digest=baseline, expected_size=(2, 1))
+            self.assertNotIsInstance(error.exception, NoChange)
+
+    def test_wait_checks_continuity_even_while_the_writer_is_busy(self):
+        baseline = capture(io.BytesIO(frame()), include_digest=True)[1]["rgbDigest"]
+        for sequence in (2, 3):  # repeated frame and writer holding the seqlock
+            now = 0
+
+            def sleep(delay):
+                nonlocal now
+                now += delay
+
+            check = Mock(side_effect=[None, RuntimeError("source changed")])
+            with self.subTest(sequence=sequence), patch("vmctl_frame.time.monotonic", side_effect=lambda: now), \
+                    patch("vmctl_frame.time.sleep", side_effect=sleep):
+                with self.assertRaisesRegex(RuntimeError, "source changed"):
+                    capture(io.BytesIO(frame(sequence)), 3, after_digest=baseline, check=check)
+                self.assertGreaterEqual(now, 1)
+                self.assertLess(now, 2.1)
+                check.assert_called_with()
+
+    def test_writer_busy_after_matching_sample_is_not_no_change(self):
+        source = io.BytesIO(frame())
+        ref = capture(source, include_digest=True)[1]["rgbDigest"]
+        now = 0
+
+        def writing(delay):
+            nonlocal now
+            now += delay
+            struct.pack_into("<Q", source.getbuffer(), 24, 3)
+
+        with patch("vmctl_frame.time.monotonic", side_effect=lambda: now), patch("vmctl_frame.time.sleep", side_effect=writing):
+            with self.assertRaises(CropError) as error:
+                capture(source, 0.02, after_digest=ref)
+            self.assertNotIsInstance(error.exception, NoChange)
+
+    def test_wait_without_a_stable_sample_is_not_no_change(self):
+        with patch("vmctl_frame.time.monotonic", side_effect=[0, 0, 1, 1, 1]):
+            with self.assertRaises(CropError) as error:
+                capture(io.BytesIO(frame(3)), 1, after_digest="0" * 64)
+        self.assertNotIsInstance(error.exception, NoChange)
+
+    def test_wait_ignores_a_torn_change_then_returns_the_settled_crop(self):
+        class Source(io.BytesIO):
+            def read(self, count=-1):
+                data = super().read(count)
+                if self.tell() == 68 and data[0] == 1:
+                    self.getbuffer()[64] = 2
+                    struct.pack_into("<Q", self.getbuffer(), 24, 5)
+                return data
+
+        source = Source(frame())
+        publications = iter((4, 6))
+
+        def publish(_):
+            sequence = next(publications)
+            if sequence == 4:
+                source.getbuffer()[64] = 1
+            struct.pack_into("<Q", source.getbuffer(), 24, sequence)
+
+        with patch("vmctl_frame.time.sleep", side_effect=publish):
+            png, result = capture(source, crop=(0, 0, 1, 1), expected_size=(2, 1),
+                                  after_digest=hashlib.sha256(b"\xff\0\0").hexdigest())
+        self.assertEqual(self.png_rows(png), b"\0\xff\0\x02")
+        self.assertEqual(result["sequence"], 6)
+        self.assertNotIn("rgbDigest", result)
 
     def test_crop_is_rechecked_after_resize_during_pixel_read(self):
         class ShrinkingFrame(io.BytesIO):
@@ -141,6 +266,14 @@ class NativeCommandTests(unittest.TestCase):
         options = vmctl.parser().parse_args(args)
         self.assertEqual((options.library, options.vm, options.value), ("/A/--library=/B", "pause", "--help"))
 
+    def test_keyboard_guidance_shows_text_for_digits_and_paired_cli_holds(self):
+        with patch("sys.stdout", new=io.StringIO()) as out, self.assertRaises(SystemExit) as done:
+            vmctl.main(["key", "--help"])
+        self.assertEqual(done.exception.code, 0)
+        help_text = " ".join(out.getvalue().split())
+        for example in ("text MY_VM 7", "ctrl+7", "down:ctrl", "up:ctrl"):
+            self.assertIn(example, help_text)
+
     def test_text_requires_exactly_one_source_before_dispatch(self):
         for args in (["text", "work"], ["text", "work", "literal", "--stdin"], ["text", "--stdin", "work", "literal"]):
             with self.subTest(args=args), patch.object(vmctl, "Guest") as guest, patch("sys.stderr", io.StringIO()):
@@ -151,8 +284,18 @@ class NativeCommandTests(unittest.TestCase):
         literal = vmctl.parser().parse_args(["text", "--json", "work", "--", "--stdin"])
         self.assertEqual((literal.json, literal.stdin, literal.value), (True, False, "--stdin"))
 
+    def test_startup_resolution_requires_one_explicit_picker_mode_or_auto(self):
+        args = ["set-resolution", "개발-vm", "--resolution", "auto", "--json"]
+        with patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
+            self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
+            for bad in (args[:2], args[:3] + ["3034x1862"], args + ["--resolution=1920x1080"]):
+                with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                    vmctl.main(bad)
+                self.assertEqual(raised.exception.code, 2)
+            run.assert_called_once_with(["bridgevm", "app", *args], capture_output=False, text=True, check=False)
+
     def test_toggle_selection_is_explicit_and_never_replayed(self):
-        for name in ("network", "durable-disk-writes"):
+        for name in ("network", "durable-disk-writes", "auto-start"):
             args = ["set-" + name, "개발-vm", "--" + name, "off", "--json"]
             with self.subTest(name=name), patch.object(vmctl.subprocess, "run", return_value=SimpleNamespace(returncode=1)) as run:
                 self.assertEqual(vmctl.main(["--bridgevm", "bridgevm", *args]), 1)
@@ -301,6 +444,104 @@ class GuestJSONTests(unittest.TestCase):
         self.assertIs(value.pop("ok"), status == 0)
         self.assertEqual(value.pop("exitCode"), status)
         return value
+
+    def test_caret_requires_negotiated_support_and_exactly_one_bounded_answer(self):
+        core = "BVINPUT_CAPS caps 3 TEXTINPUT KEYINPUT POINTERINPUT 65536"
+        marker = "BVINPUT_TEXT caps CARET"
+        with patch.object(vmctl, "Guest") as guest:
+            run = guest.return_value.run
+            for caps in (core, marker + "\n" + core, core + "\nBVINPUT_TEXT other CARET", marker):
+                with self.subTest(caps=caps), patch.object(vmctl.uuid, "uuid4", return_value="caps"):
+                    run.reset_mock()
+                    run.return_value = 0, caps
+                    self.assertEqual(set(self.result(["caret", "work"], 1)), {"error"})
+                    run.assert_called_once_with("INPUTCAPS caps")
+            for answer in ("BVCARET 0 1 0 0", "BVCARET 1 2 -1 4", "BVCARET 16385 0 1 1", "BVCARET ١ 2 3 4",
+                           "BVCARET 1  2 3 4", "BVCARET 000001 2 3 4", "BVCARET none\nBVCARET none", "private"):
+                with self.subTest(answer=answer), patch.object(vmctl.uuid, "uuid4", side_effect=["caps", "query"]):
+                    run.reset_mock()
+                    run.side_effect = [(0, core + "\n" + marker), (0, answer)]
+                    result = self.result(["caret", "work"], 1)
+                    self.assertEqual(set(result), {"error"})
+                    self.assertNotIn(answer, result["error"])
+                    self.assertEqual(run.call_count, 2)
+                    run.assert_called_with("CARET query")
+
+    def test_caret_does_not_expose_native_errors_or_retry_in_plain_mode(self):
+        failure = SimpleNamespace(returncode=1, stderr="", stdout="private")
+        with patch.object(vmctl.subprocess, "run", return_value=failure) as run, \
+                patch("sys.stdout", new=io.StringIO()) as out, patch("sys.stderr", new=io.StringIO()) as err:
+            self.assertEqual(vmctl.main(["caret", "work"]), 1)
+            run.assert_called_once()
+            self.assertEqual(out.getvalue(), "")
+            self.assertNotIn("private", err.getvalue())
+        for status in (WaitGuestTests().status(), WaitGuestTests().status(guestServiceStarted=False),
+                       WaitGuestTests().status(guestServiceStarted=True, paused=True)):
+            with patch.object(vmctl.subprocess, "run", return_value=status) as run:
+                self.assertEqual(set(self.result(["caret", "work"], 1)), {"error"})
+                run.assert_called_once()
+
+    def test_caret_rejects_restarts_replacement_and_duplicate_frames_through_final_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "logs/hvf").mkdir(parents=True)
+            (bundle / "metadata").mkdir()
+            log, ctl = bundle / "logs/hvf/run.log", bundle / "metadata/hvf.ctl"
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+
+            def current(*, after_reply=False):
+                phase = len(ctl.read_text().splitlines())
+                if not after_reply and phase == 1 and change == "gap restart":
+                    with log.open("a") as out:
+                        out.write("PSCI SYSTEM_RESET: reboot 1/2\n")
+                if after_reply:
+                    if change == ("caps split" if phase == 1 else "answer split"):
+                        with log.open("a") as out:
+                            out.write("READY guest\r\n")
+                    if phase == 2:
+                        if change == "run":
+                            return "app", "new", os.getpid()
+                        if change == "log":
+                            log.rename(bundle / "previous")
+                            log.touch()
+                        if change == "truncated":
+                            log.write_bytes(b"")
+                return "app", "run", os.getpid()
+
+            def reply(_):
+                command = ctl.read_text().splitlines()[-1]
+                verb, request = command.split()
+                caps = verb == "INPUTCAPS"
+                body = (f"BVINPUT_CAPS {request} 3 TEXTINPUT KEYINPUT POINTERINPUT 65536\r\n"
+                        f"| BVINPUT_TEXT {request} CARET" if caps else "BVCARET 16384 0 0 1")
+                status = 255 if not caps and change == "failed" else 0
+                frame = f"BVAGENT CMD {command} exit={status}\r\n| {body}\r\nBVAGENT END {command}\r\n"
+                with log.open("a") as out:
+                    if change == "initial split" and caps:
+                        out.write("start t=1\n")
+                    out.write("BVAGENT CMD CARET old exit=0\n| BVCARET none\nBVAGENT END CARET old\n")
+                    out.write(frame)
+                    if change == ("caps split" if caps else "answer split"):
+                        out.write("BVAGENT re-")
+                    if change == ("duplicate caps" if caps else "duplicate answer"):
+                        out.write("x" * 65536 + "\n" + frame)
+                    if not caps and change == "unfinished":
+                        out.write("PSCI SYSTEM_RESET: reboot 1/")
+
+            before_query = ("initial split", "caps split", "duplicate caps", "gap restart")
+            for change in (*before_query, "success", "answer split", "log", "truncated", "run", "failed",
+                           "duplicate answer", "unfinished"):
+                log.write_text("BVAGENT SERVICE " if change == "initial split" else "")
+                ctl.write_text("")
+                with self.subTest(change=change), patch.object(vmctl, "native", return_value=inventory), \
+                        patch.object(vmctl.Guest, "current", side_effect=current), patch.object(vmctl.time, "sleep", side_effect=reply):
+                    result = self.result(["caret", "work"], int(change != "success"))
+                    if change == "success":
+                        self.assertEqual(result["caret"], dict(x=16384, y=0, width=0, height=1))
+                    else:
+                        self.assertEqual(set(result), {"error"})
+                    verbs = [line.split()[0] for line in ctl.read_text().splitlines()]
+                    self.assertEqual(verbs, ["INPUTCAPS"] if change in before_query else ["INPUTCAPS", "CARET"])
 
     def test_input_capabilities_reports_only_correlated_extensions_without_sending_input(self):
         def answer(command):
@@ -584,6 +825,13 @@ class GuestJSONTests(unittest.TestCase):
                 self.assertEqual(self.result(["exec", "work"], status, stdin="Write-Output 'secret'"), {"output": output})
                 guest.return_value.run.assert_called_once()
 
+    def test_unsupported_digit_key_is_not_replayed_as_text(self):
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            run = guest.return_value.run
+            run.return_value = 1, "BVINPUT_FAILED req unsupported-key-input"
+            self.result(["key", "work", "7"], 1)
+            run.assert_called_once_with("KEYINPUT req Nw==")
+
     def test_input_and_resize_report_the_checked_result_once(self):
         for verb, value, receipt in [("key", "enter", "BVINPUT_INSERTED req 2"),
                                      ("pointer", "move:1x2", "BVINPUT_INSERTED req 1"),
@@ -616,12 +864,40 @@ class GuestJSONTests(unittest.TestCase):
         self.assertEqual(guest.run.call_count, 2)
         self.assertEqual(base64.b64decode(guest.run.call_args.args[0].split()[2]), text.encode("utf-8"))
 
+    def test_doubleclick_requires_one_correlated_four_event_batch_and_never_falls_back(self):
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            run = guest.return_value.run
+            args = ["pointer", "work", "doubleclick:1x2"]
+            run.return_value = 0, "BVINPUT_INSERTED req 4"
+            confirmed = self.result(args)
+            self.assertEqual(confirmed["insertedEvents"], 4)
+            self.assertIn("first click may change the target", confirmed["output"])
+            run.assert_called_once_with("POINTERINPUT req " + base64.b64encode(b"doubleclick:1x2").decode())
+            for code, output in [(1, "BVINPUT_FAILED req unsupported-pointer-input"), (0, "BVINPUT_INSERTED req 2"),
+                                 (0, "BVINPUT_INSERTED req 3"), (0, "BVINPUT_INSERTED wrong 4"), (0, ""),
+                                 (0, "BVINPUT_INSERTED req 4\nBVINPUT_FAILED req partial")]:
+                run.reset_mock()
+                run.return_value = code, output
+                failure = self.result(args, 1)
+                self.assertIn("not replayed", failure["error"])
+                self.assertNotIn("insertedEvents", failure)
+                run.assert_called_once()
+            run.reset_mock()
+            run.side_effect = vmctl.ControlError("Timed out waiting for guest reply; command may still run.")
+            self.assertIn("Timed out", self.result(args, 1)["error"])
+            run.assert_called_once()
+            run.reset_mock()
+            for value in ("doubleclick:1x2:c", "doubleclick:2/1x2", "doubleclick:32768x0"):
+                self.result(["pointer", "work", value], 1)
+            run.assert_not_called()
+
     def test_pixel_pointer_uses_one_guest_tools_batch_at_the_requested_pixel(self):
         with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
             run = guest.return_value.run
-            for action, x, y in [("move", 0, 0), ("click", 37, 51), ("rightclick", 1279, 799), ("middleclick", 640, 400)]:
+            for action, x, y in [("move", 0, 0), ("click", 37, 51), ("doubleclick", 37, 51),
+                                 ("rightclick", 1279, 799), ("middleclick", 640, 400)]:
                 run.reset_mock()
-                run.return_value = 0, "BVINPUT_INSERTED req " + ("1" if action == "move" else "2")
+                run.return_value = 0, "BVINPUT_INSERTED req " + {"move": "1", "doubleclick": "4"}.get(action, "2")
                 self.result(["pointer", "work", f"{action}:{x}x{y}", "--pixels", "1280x800"])
                 run.assert_called_once()
                 self.assertEqual(run.call_args.kwargs["frame_size"], (1280, 800))
@@ -775,6 +1051,29 @@ class GuestJSONTests(unittest.TestCase):
         with patch.object(vmctl, "windows", return_value=[app, dict(app, hwnd="8", popup=True)]):
             with self.assertRaisesRegex(vmctl.ControlError, "foreground window"):
                 vmctl.window_bounds(SimpleNamespace(deadline=None), "7:9")
+
+    def test_focus_rejects_a_split_restart_between_the_inventory_and_action(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            logs = bundle / "logs/hvf"
+            logs.mkdir(parents=True)
+            log = logs / "run.log"
+            log.write_bytes(b"BVAGENT re-")
+            (bundle / "metadata").mkdir()
+            ctl = bundle / "metadata/hvf.ctl"
+            ctl.touch()
+            inventory = {"records": [{"backendKind": "hvf-engine", "bundlePath": directory}]}
+            def before_dispatch(guest, *, deadline):
+                with log.open("ab") as out:
+                    out.write(b"READY BRIDGEVM\n")
+                return [dict(hwnd="7", pid=9, foreground=False, minimized=True, popup=False, taskbar=False)]
+            with patch.object(vmctl, "native", return_value=inventory), \
+                    patch.object(vmctl.Guest, "current", return_value=("app", "run", os.getpid())), \
+                    patch("vmctl_windows.windows", side_effect=before_dispatch):
+                result = self.result(["focus-window", "work", "7:9"], 1)
+            self.assertIn("restarted", result["error"])
+            self.assertIs(result["requested"], False)
+            self.assertEqual(ctl.read_bytes(), b"")
 
     def test_window_check_cannot_send_a_late_click(self):
         with tempfile.TemporaryDirectory() as directory:

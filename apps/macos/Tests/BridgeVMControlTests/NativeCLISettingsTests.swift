@@ -20,7 +20,7 @@ final class NativeCLISettingsTests: XCTestCase {
             experimental3DAllowed: true, hardwareCursor: false, clipboardSyncEnabled: false,
             durableDiskWritesEnabled: true, microphoneEnabled: false, openGuestLinksOnMac: false,
             guestResolution: "1920x1080", commandKeyMode: "windows", sharedFolderHostPath: "/private/share")
-        func read() throws -> [String: Any] {
+        func read(sharedFolderConfigured: Bool = false) throws -> [String: Any] {
             let data = try JSONEncoder().encode(saved)
             try data.write(to: file)
             let settings = try NativeCLISettings(rootURL: root, id: id)
@@ -29,7 +29,11 @@ final class NativeCLISettingsTests: XCTestCase {
             XCTAssertFalse(settings.text.contains("private"))
             XCTAssertEqual(try Data(contentsOf: file), data)
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: entry.path), ["vm.json"])
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+            XCTAssertFalse(fields.keys.contains { $0.hasSuffix("Path") })
+            XCTAssertEqual(fields["sharedFolderConfigured"] as? Bool, sharedFolderConfigured)
+            XCTAssertTrue(settings.text.contains("Shared folder configured: \(sharedFolderConfigured ? "yes" : "no")"))
+            return fields
         }
         let value = try read()
         XCTAssertEqual(value["schema"] as? String, "bridgevm.app-settings.v1")
@@ -43,6 +47,17 @@ final class NativeCLISettingsTests: XCTestCase {
         for key in ["networkEnabled", "hardwareCursor", "clipboardSyncEnabled", "microphoneEnabled", "openGuestLinksOnMac"] {
             XCTAssertEqual(value[key] as? Bool, false, key)
         }
+        // The host path alone above is incomplete. A saved pair counts even before the folder exists.
+        saved.sharedFolderHostPath = entry.appendingPathComponent("private-missing-share").path
+        saved.sharedFolderGuestPath = "C:\\private-guest"
+        _ = try read(sharedFolderConfigured: true)
+        saved.createSharedFolderOnStart = true
+        _ = try read(sharedFolderConfigured: true)
+        saved.sharedFolderHostPath = nil
+        _ = try read() // guest path alone
+        saved.sharedFolderGuestPath = nil
+        saved.createSharedFolderOnStart = nil
+        _ = try read() // neither path
         saved.backendKind = "private"
         saved.guestResolution = "/private/path"
         saved.commandKeyMode = "private"

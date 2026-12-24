@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// Opt-in Retina resolution for the 2D virtio display (HvfDisplayResizeRequest). Only the app applies it,
-/// but it is saved like the other per-VM preferences, which change only while the VM is fully stopped,
-/// so it takes effect at the next start. Off again is saved as `false`, not removed: Windows keeps the
-/// scale Retina mode set, so such a VM's requests keep naming 100 %.
+/// Opt-in Retina resolution for the 2D virtio display. Live changes apply now and save on stop.
+/// Turning it off again explicitly requests 100% because Windows remembers the previous scale.
 struct HvfRetinaResolutionToggle: View {
     @ObservedObject var session: HvfEngineSession
     @Binding var setting: Bool?
@@ -29,9 +27,19 @@ struct HvfRetinaResolutionToggle: View {
             }
     }
 
+    static func caption(_ setting: Bool?) -> String {
+        guard let setting else {
+            return "Windows keeps its own scaling. Retina is experimental and can use more CPU. Once enabled, turning it off requests 100% scaling on resize."
+        }
+        if setting {
+            return "Experimental: requests native pixels and 200% scaling on a Retina display. Very large windows use 100%. This can increase CPU usage."
+        }
+        return "BridgeVM requests 100% scaling when the window resizes, overriding custom Windows scaling. Retina is experimental and can use more CPU."
+    }
+
     static func helpText(persists: Bool) -> String {
-        "Experimental. On a Retina display, Windows uses the display’s native pixels and 200% scaling. This uses more CPU. Older apps may look blurry until reopened. Very large windows use standard resolution. After you turn this on once, BridgeVM adjusts Windows scaling whenever the window resizes, even if you later turn it off (100% outside Retina mode). This overrides custom Windows scaling."
-            + (persists ? " Changes apply at once and are saved for future starts." : "")
+        "Experimental. On a Retina display, BridgeVM requests native pixels and 200% scaling. This can use more CPU. Older apps may look blurry until reopened. Very large windows use standard resolution. After you turn this on once, BridgeVM adjusts Windows scaling whenever the window resizes, even if you later turn it off (100% outside Retina mode). This overrides custom Windows scaling."
+            + (persists ? " Changes apply at once. While Windows is running, BridgeVM saves them when it stops." : "")
     }
 
     /// On is `true`; off is `false` once it was set, and stays nil for a VM that never set it.

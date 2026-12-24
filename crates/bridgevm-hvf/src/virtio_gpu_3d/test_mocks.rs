@@ -36,6 +36,8 @@ pub struct MockBackend {
     pub unmapped: Vec<u32>,
     pub scanout_maps: Vec<u32>,
     pub scanout_reads: Vec<(u32, u32, u32)>,
+    pub scanout_images: std::collections::BTreeMap<u32, Vec<u8>>,
+    pub fail_next_scanout_read: bool,
     pub scanout_blits: Vec<(u32, u32, u32)>,
     pub destroyed_resources: Vec<u32>,
     pub fences: Vec<CompletedFence>,
@@ -192,10 +194,17 @@ impl VirtioGpu3dBackend for std::sync::Arc<std::sync::Mutex<MockBackend>> {
     }
 
     fn scanout_read(&mut self, resource_id: u32, width: u32, height: u32, out: &mut [u8]) -> bool {
-        self.lock()
-            .unwrap()
-            .scanout_reads
-            .push((resource_id, width, height));
+        let mut backend = self.lock().unwrap();
+        backend.scanout_reads.push((resource_id, width, height));
+        if std::mem::take(&mut backend.fail_next_scanout_read) {
+            out.fill(0xee); // A failed transfer need not leave valid pixels.
+            return false;
+        }
+        if let Some(image) = backend.scanout_images.get(&resource_id) {
+            out.copy_from_slice(image);
+            return true;
+        }
+        drop(backend);
         for (index, byte) in out.iter_mut().enumerate() {
             *byte = index as u8;
         }

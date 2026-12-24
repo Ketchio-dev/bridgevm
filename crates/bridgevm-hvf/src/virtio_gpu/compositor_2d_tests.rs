@@ -62,7 +62,7 @@ fn every_supported_format_matches_the_pixel_reference_for_a_clipped_rectangle() 
         let mut actual = expected.clone();
 
         reference(&mut expected, 9, 6, &resource, rect);
-        composite_resource_to_scanout(&mut actual, 9, 6, &resource, rect);
+        composite_resource_to_scanout(&mut actual, 9, 6, &resource, None, rect);
 
         assert_eq!(actual, expected, "format {format}");
     }
@@ -85,6 +85,7 @@ fn bgr_full_frame_preserves_color_and_zeroes_the_fourth_byte() {
         2,
         1,
         &resource,
+        None,
         Rect {
             x: 0,
             y: 0,
@@ -114,7 +115,7 @@ fn empty_and_fully_clipped_rectangles_leave_scanout_unchanged() {
         },
     ] {
         let mut scanout = vec![0xa5; 3 * 2 * 4];
-        composite_resource_to_scanout(&mut scanout, 3, 2, &resource, rect);
+        composite_resource_to_scanout(&mut scanout, 3, 2, &resource, None, rect);
         assert_eq!(scanout, vec![0xa5; 3 * 2 * 4]);
     }
 }

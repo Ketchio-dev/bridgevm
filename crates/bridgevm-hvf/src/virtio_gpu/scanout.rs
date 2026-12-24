@@ -174,11 +174,18 @@ impl VirtioGpu {
             // Reasserting the same CPU scanout must not cancel in-flight damage:
             // the next flush may cover a completely different part of the frame.
             // Leave the IOSurface mailbox's replacement policy unchanged.
-            if self.scanout_iosurface
-                || self.scanout_resource != Some(resource_id)
-                || self.last_set_scanout_rect != Some(rect)
-                || geometry != (self.width, self.height)
-            {
+            let same_cpu_view = !self.scanout_iosurface
+                && self.last_set_scanout_rect == Some(rect)
+                && geometry == (self.width, self.height);
+            if !same_cpu_view || self.scanout_resource != Some(resource_id) {
+                // Damage is relative to the guest's previous flip. A drain can
+                // discard its outstanding work before the new flush arrives.
+                self.skipped_3d_frame = same_cpu_view
+                    && rect.x == 0
+                    && rect.y == 0
+                    && self.has_unpublished_3d_frame(rect)
+                    && self.three_d.is_3d_resource(resource_id)
+                    && self.three_d.local_3d_backing(resource_id).is_none();
                 self.bump_present_epoch();
             }
             self.last_set_scanout_rect = Some(rect);
@@ -358,14 +365,16 @@ impl VirtioGpu {
                 return;
             }
             if let Some(resource) = self.resources.get(&resource_id) {
-                composite_resource_to_scanout(
+                if let Some(damage) = composite_resource_to_scanout(
                     &mut self.scanout,
                     self.width,
                     self.height,
                     resource,
+                    self.last_set_scanout_rect,
                     rect,
-                );
-                self.publish_scanout_fb_damage(rect);
+                ) {
+                    self.publish_scanout_fb_damage(damage);
+                }
                 response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
                 return;
             } else if self.three_d.is_3d_resource(resource_id) {
@@ -440,9 +449,17 @@ impl VirtioGpu {
                     response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
                     return;
                 }
+                let Some(rect) = self.readback_damage(rect) else {
+                    response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+                    return;
+                };
                 match self.try_3d_scanout_readback(resource_id, rect, false, self.scanout_iosurface)
                 {
-                    ScanoutReadbackOutcome::Done | ScanoutReadbackOutcome::Gone => {}
+                    ScanoutReadbackOutcome::Done => {}
+                    ScanoutReadbackOutcome::NoFrame => {
+                        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+                        return;
+                    }
                     ScanoutReadbackOutcome::NotDue => {
                         self.scanout_readback_throttled_count =
                             self.scanout_readback_throttled_count.saturating_add(1);

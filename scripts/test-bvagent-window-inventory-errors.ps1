@@ -20,7 +20,8 @@ $type = $assembly.DefineDynamicModule('main').DefineType('BridgeVM.NativeWindowI
     [Reflection.TypeAttributes]'Public, Abstract, Sealed')
 $method = $type.DefineMethod('Enumerate', [Reflection.MethodAttributes]'Public, Static', [object[]], [Type[]]@())
 $il = $method.GetILGenerator()
-$il.Emit([Reflection.Emit.OpCodes]::Ldstr, 'fixture provider failure')
+# Keep the exception marker one word: redirected pwsh may wrap a sentence with ANSI line prefixes.
+$il.Emit([Reflection.Emit.OpCodes]::Ldstr, 'BvFixtureProviderFailure')
 $il.Emit([Reflection.Emit.OpCodes]::Newobj, [InvalidOperationException].GetConstructor([Type[]]@([string])))
 $il.Emit([Reflection.Emit.OpCodes]::Throw)
 $null = $type.CreateType()
@@ -33,7 +34,7 @@ try {
         $script = Join-Path $root ($name + '.ps1')
         [IO.File]::WriteAllText($script, $prefix + $cases[$name] + "`nWrite-Output 'UNREACHED'`n", [Text.Encoding]::UTF8)
         $result = Invoke-BvInventoryErrorChild -Run $run -Name $name -Script $script
-        if ($name -eq 'native_failure' -and $result.Error -notmatch 'fixture provider failure') { throw 'Native failure fixture did not reach the emitted provider' }
+        if ($name -eq 'native_failure' -and $result.Error -cnotmatch 'BvFixtureProviderFailure') { throw 'Native failure fixture did not reach the emitted provider' }
     }
     $failed = $false
 } finally { Complete-BvInventoryErrorRun $run $root $failed }

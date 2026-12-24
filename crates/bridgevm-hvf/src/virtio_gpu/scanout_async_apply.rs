@@ -24,6 +24,9 @@ impl VirtioGpu {
             self.pending_3d_scanout_blitted = true;
         }
         if result.readback_ok != Some(true) {
+            if result.readback_ok == Some(false) && !self.scanout_iosurface {
+                self.failed_cpu_readback(rect);
+            }
             return;
         }
         let len = scanout_len(request.width, request.height);
@@ -48,6 +51,7 @@ impl VirtioGpu {
         if swap_readback {
             std::mem::swap(&mut self.scanout, &mut self.scanout_readback_scratch);
         }
+        self.skipped_3d_frame = false;
         self.last_3d_scanout_readback = Some(Instant::now());
         self.scanout_readback_count = self.scanout_readback_count.saturating_add(1);
         let bytes = u64::from(request.width)

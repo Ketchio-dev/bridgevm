@@ -79,6 +79,12 @@ namespace BridgeVM {
         private static extern bool IsZoomed(IntPtr hwnd);
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Point { public int X, Y; }
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll")]
@@ -210,6 +216,26 @@ namespace BridgeVM {
             return app && (style & SizeBorder) != 0 && !minimized && !maximized;
         }
 
+        [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+        [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
+
+        // Unlike the Mac app's own numeric WINRESTORE, automation supplies both identifiers.
+        // Recheck them here: the request may have waited in the guest command queue.
+        public static bool FocusListed(long handle, uint pid) {
+            IntPtr hwnd = new IntPtr(handle);
+            string id = handle.ToString(CultureInfo.InvariantCulture);
+            bool found = false;
+            foreach (InventoryWindow row in Enumerate()) {
+                if (row.Handle == id && row.ProcessId == pid && !row.Bar && !row.Popup) found = true;
+            }
+            uint current;
+            if (!found || !IsWindowEnabled(hwnd) || ReadOtherDesktop() != null ||
+                GetWindowThreadProcessId(hwnd, out current) == 0 || current != pid) return false;
+            // SW_RESTORE also unmaximizes ordinary windows. Only use it for minimized ones.
+            return IsIconic(hwnd) ? ShowWindowAsync(hwnd, 9) : SetForegroundWindow(hwnd);
+        }
+
         // Whether a shown window is up the owner chain (bounded).
         private static bool ShownOwner(IntPtr hwnd) {
             IntPtr owner = GetWindow(hwnd, Owner);
@@ -243,6 +269,25 @@ namespace BridgeVM {
             return new InventoryWindow { Handle = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
                 X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title,
                 Exe = ExeName(pid, names) };
+        }
+
+        // The click may land on a child from another process (for example, a hosted app).
+        // Require its top-level window, not its owner: a dialog or a popup is a different target.
+        public static bool WindowHit(string target, int x, int y) {
+            IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            if (previous == IntPtr.Zero) return false;
+            try {
+                IntPtr hwnd = GetForegroundWindow();
+                if (hwnd == IntPtr.Zero || IsIconic(hwnd)) return false;
+                InventoryWindow row = ReadShown(hwnd, new Dictionary<uint, string>());
+                if (row == null || x < row.X || y < row.Y || x >= (long)row.X + row.Width || y >= (long)row.Y + row.Height)
+                    return false;
+                string current = String.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2},{3},{4},{5}",
+                    row.Handle, row.ProcessId, row.X, row.Y, row.Width, row.Height);
+                if (current != target) return false;
+                IntPtr hit = WindowFromPoint(new Point { X = x, Y = y });
+                return hit != IntPtr.Zero && GetAncestor(hit, 2) == hwnd && GetForegroundWindow() == hwnd; // GA_ROOT
+            } finally { SetThreadDpiAwarenessContext(previous); }
         }
 
         private static InventoryWindow ReadForeground(IntPtr hwnd, Dictionary<uint, string> names) {

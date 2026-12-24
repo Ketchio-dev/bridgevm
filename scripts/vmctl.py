@@ -17,20 +17,23 @@ import time
 import unicodedata
 import uuid
 
-from vmctl_frame import CropError, capture, dimensions
-from vmctl_windows import WindowError, guest_restarted, windows
+from vmctl_frame import CropError, NoChange, capture, dimensions
+from vmctl_windows import WindowError, focus_window, guest_restarted, windows
 
 
 NO_VM = ("doctor", "list")
-TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes"}
+STARTUP_RESOLUTIONS = ("auto", "1024x768", "1280x800", "1440x900", "1680x1050", "1920x1080", "1920x1200",
+                       "2560x1440", "2560x1600")
+TOGGLES = {"set-network": "--network", "set-durable-disk-writes": "--durable-disk-writes",
+           "set-auto-start": "--auto-start"}
 NATIVE_COMMANDS = NO_VM + ("inspect", "settings", "snapshot-list", "readiness", "status", "install-status",
-                           "start", "pause", "resume", "suspend", "stop", "set-resources", *TOGGLES)
+                           "start", "pause", "resume", "suspend", "stop", "set-resources", "set-resolution", *TOGGLES)
 
 
 def private_diagnostics(options):
     # Discovery and launch never expose paths or native diagnostics, even in text mode.
     return getattr(options, "json", False) or getattr(options, "command", None) in (
-        "apps", "launch-app", "windows", "input-capabilities")
+        "apps", "launch-app", "windows", "focus-window", "input-capabilities", "caret")
 
 
 class ControlError(Exception):
@@ -119,10 +122,14 @@ def wait_guest(options):
 
 class Guest:
     deadline = None
+    capability_header = None
 
     def __init__(self, options):
         self.options = options
-        if getattr(options, "window", None) is not None or getattr(options, "expect_window", None) is not None:
+        if (getattr(options, "command", None) in ("focus-window", "caret") or getattr(options, "window", None) is not None
+                or getattr(options, "expect_window", None) is not None):
+            self.deadline = time.monotonic() + options.timeout
+        if getattr(options, "with_change_ref", False) or getattr(options, "after_change", None) is not None:
             self.deadline = time.monotonic() + options.timeout
         self.identity = self.current()
         inventory = native(options, "inspect", options.vm, query=True, timeout=self.remaining())
@@ -138,7 +145,7 @@ class Guest:
             return None
         left = self.deadline - time.monotonic()
         if left <= 0:
-            raise ControlError("Window check timed out. Check Windows before trying again.")
+            raise ControlError("The operation timed out. Check Windows before trying again.")
         return left
 
     def run_reference(self, log, offset):
@@ -165,7 +172,12 @@ class Guest:
         identity, session = owned_session(self.options, timeout=self.remaining())
         # A queued command could run much later on Resume. Keep accepting already completed replies.
         host_capture = self.options.command == "screenshot" and getattr(self.options, "window", None) is None
-        if not after_reply and not host_capture and not guest_ready(session):
+        if self.options.command == "caret":
+            # Unlike an action receipt, a position is not useful after disconnect or pause.
+            if (not guest_ready(session, require_service=True) or session.get("pendingStart")
+                    or (session.get("lastOwnedExit") or {}).get("process") == session["ownedProcess"]):
+                raise ControlError("Check that Windows is running and Guest Tools has started in the current app.")
+        elif not after_reply and not host_capture and not guest_ready(session):
             raise ControlError("Wait for Guest Tools to start in Windows, then try the command again.")
         return identity
 
@@ -185,6 +197,8 @@ class Guest:
         if len(gap) > 8 * 1024 * 1024 or log.tell() < current.st_size:
             raise ControlError("Could not verify the guest session since the previous reply. Check VM status.")
         check_guest_restart(gap)
+        if self.capability_header is not None:
+            self.check_caret_tail(gap)
         # Keep a partial record visible if its newline arrives after submission.
         log.seek(offset + gap.rfind(b"\n") + 1)
 
@@ -197,7 +211,11 @@ class Guest:
         log_path = self.evidence / "run.log"
         with regular(log_path, os.O_RDONLY) as log:
             # Only replies produced after this invocation may satisfy the request.
-            log.seek(0, os.SEEK_END)
+            end = log.seek(0, os.SEEK_END)
+            if command.startswith("INPUTCAPS ") and getattr(self.options, "command", None) == "caret":
+                # Don't lose a split restart record at the start of negotiation.
+                start = log.seek(max(0, end - 4096))
+                log.seek(start + log.read(end - start).rfind(b"\n") + 1)
             self.check()
             if frame_size is not None:
                 # Check after the native status call: a resize can finish while it runs.
@@ -217,7 +235,7 @@ class Guest:
                         fcntl.flock(ctl, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ControlError("The VM input channel is busy. Try resizing again.") from None
-                if command.startswith(("STARTAPP ", "TEXTINPUT ")):
+                if command.startswith(("STARTAPP ", "TEXTINPUT ", "CARET ")):
                     self.check_continuation(log, log_path)
                 if self.deadline is not None:
                     timeout = self.remaining()  # Never submit a click after the inventory used up the deadline.
@@ -231,6 +249,32 @@ class Guest:
                 self.previous_reply = os.fstat(log.fileno()), log.tell()
             return reply
 
+    def check_caret_tail(self, data):
+        if self.capability_header and self.capability_header.search(data):
+            raise ControlError("Conflicting input capability replies. Check Guest Tools.")
+        # Don't submit or accept a position across an unfinished restart or reply.
+        pending = data.rpartition(b"\n")[2]
+        if pending and any(tag.startswith(pending) or pending.startswith(tag)
+                           for tag in (b"BVAGENT ", b"PSCI SYSTEM_RESET:", b"stop: PSCI 0x84000009")):
+            raise ControlError("Incomplete host record during the caret query. Check Guest Tools.")
+
+    def check_caret_reply(self, log, path, result, match, finish):
+        # Status can take long enough for a split restart or another frame to arrive.
+        current = path.lstat()
+        extra = current.st_size - log.tell()
+        if not os.path.samestat(current, os.fstat(log.fileno())) or extra < 0:
+            raise ControlError("Run log changed during the caret query. Check VM status.")
+        if len(result) + extra > 8 * 1024 * 1024:
+            raise ControlError("Could not verify the caret reply. Check Guest Tools.")
+        result += log.read(extra)
+        if (log.tell() != current.st_size or match.group(1) != b"0" or b"\nBVAGENT " in result[match.end() - 1:finish]
+                or match.re.search(result, match.end() - 1)):
+            raise ControlError("Could not confirm a single caret query reply. Check Guest Tools.")
+        check_guest_restart(result)
+        self.check_caret_tail(result)
+        self.remaining()
+        return result
+
     def reply(self, log, path, command, timeout=None, *, pixel_input=False):
         deadline = time.monotonic() + (self.options.timeout if timeout is None else timeout)
         result = b""
@@ -238,9 +282,8 @@ class Guest:
             command = " ".join(command.split(" ")[:2])  # relay redacts the input payload
         start = re.compile(rb"(?:^|\n)BVAGENT CMD " + re.escape(command.encode()) + rb" exit=(-?\d+)\r?\n")
         end = b"\nBVAGENT END " + command.encode()
-        # Only the standalone query requires a unique capability envelope.
-        query_caps = getattr(self.options, "command", None) == "input-capabilities"
-        continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT "))
+        query = getattr(self.options, "command", None)
+        continuation = command.startswith(("STARTAPPS ", "INPUTCAPS ", "TEXTINPUT ", "CARET "))
         while time.monotonic() < deadline:
             os.kill(self.identity[2], 0)
             if os.fstat(log.fileno()).st_ino != path.stat().st_ino:
@@ -255,12 +298,16 @@ class Guest:
                 if finish < 0:
                     finish = result.find(end + b"\r\n", match.end())
                 if finish >= 0:
+                    if query == "input-capabilities" and start.search(result, match.end() - 1):
+                        raise ControlError("Conflicting input capability replies. Check Guest Tools.")
+                    self.check(after_reply=True)
+                    if query == "caret":
+                        result = self.check_caret_reply(log, path, result, match, finish)
+                        if command.startswith("INPUTCAPS "):
+                            self.capability_header = start
                     if continuation:
                         # The next read must include a partial restart record after END.
                         log.seek(result.rfind(b"\n") + 1 - len(result), os.SEEK_CUR)
-                    if query_caps and start.search(result, match.end() - 1):
-                        raise ControlError("Conflicting input capability replies. Check Guest Tools.")
-                    self.check(after_reply=True)
                     output = result[match.end():finish].decode("utf-8", "replace")
                     return int(match.group(1)), "\n".join(map(guest_line, output.split("\n")))
             if len(result) > 8 * 1024 * 1024:
@@ -386,12 +433,7 @@ INPUT_FLAGS = {
 }
 
 
-def input_capabilities(guest, options):
-    request = str(uuid.uuid4())
-    code, output = guest.run("INPUTCAPS " + request)
-    if code:
-        return report(options, code, error="Windows could not report input capabilities. Check or update Guest Tools.")
-
+def input_flags(request, output):
     # v3 requires all three encodings and a single 64 KiB limit. Ignore extra keywords,
     # but not contradictory limits or repeated core markers. Only later markers grant flags.
     core = False
@@ -416,11 +458,43 @@ def input_capabilities(guest, options):
             flags[known[line]] = True
     if not core:
         raise ControlError(invalid)
+    return flags
+
+
+def input_capabilities(guest, options):
+    request = str(uuid.uuid4())
+    code, output = guest.run("INPUTCAPS " + request)
+    if code:
+        return report(options, code, error="Windows could not report input capabilities. Check or update Guest Tools.")
+    flags = input_flags(request, output)
     capabilities = dict(version=3, actions=["text", "key", "pointer"], maxPayloadBytes=65536, flags=flags)
     summary = "Guest Tools reports input v3: text, key, pointer (65536 bytes per request)."
     if not options.json:
         summary += "\nReported extensions: " + (", ".join(name for name in flags if flags[name]) or "none")
     return report(options, 0, output=summary, inputCapabilities=capabilities)
+
+
+def caret(guest, options):
+    request = str(uuid.uuid4())
+    code, output = guest.run("INPUTCAPS " + request)
+    if code or not input_flags(request, output)["caret"]:
+        raise ControlError("Guest Tools did not report caret support. Check or update Guest Tools.")
+    code, output = guest.run("CARET " + str(uuid.uuid4()))
+    invalid = "Invalid caret reply. Check Guest Tools."
+    line = output.removesuffix("\r")
+    if code:
+        raise ControlError(invalid)
+    if line == "BVCARET none":
+        return report(options, 0, output="Guest Tools reported no caret.", caret=None)
+    # HvfGuestCaret.parse: physical virtual-desktop pixels, including zero-width carets.
+    match = re.fullmatch(r"BVCARET ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,5})", line)
+    if not match:
+        raise ControlError(invalid)
+    x, y, width, height = map(int, match.groups())
+    if max(x, y, width, height) > 16384 or not height:
+        raise ControlError(invalid)
+    return report(options, 0, output=f"Guest caret: {width}x{height} at {x},{y} (Windows pixels).",
+                  caret=dict(x=x, y=y, width=width, height=height))
 
 
 def input_command(verb, value):
@@ -441,10 +515,77 @@ def window_bounds(guest, target):
     raise ControlError("Check the foreground window, its process and its position in Windows.")
 
 
+def change_capture(guest, options, crop):
+    """A fixed 2D region on one framebuffer and VM run. Never write guest commands."""
+    if options.output.exists():
+        raise ControlError("The screenshot file already exists. Choose a new path.")
+    path = guest.evidence / "display.fb"
+    log_path = guest.evidence / "run.log"
+    previous = options.after_change
+    if options.window is not None or (previous is not None and crop is not None):
+        raise ControlError("Start with a fixed crop or full frame, then use --after-change without a region.")
+    with regular(path, os.O_RDONLY) as source, regular(log_path, os.O_RDONLY) as log:
+        fb = os.fstat(source.fileno())
+
+        def check():
+            try:
+                os.kill(guest.identity[2], 0)
+            except ProcessLookupError:
+                raise ControlError("The VM stopped. Check its status in BridgeVM.") from None
+            if not os.path.samestat(fb, path.lstat()) or not os.path.samestat(os.fstat(log.fileno()), log_path.lstat()):
+                raise ControlError("The framebuffer or run log changed. Take a new screenshot.")
+
+        def context(run, size, area, digest):
+            fields = [*guest.identity, fb.st_dev, fb.st_ino, run, size, area, digest]
+            return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+        end = log.seek(0, os.SEEK_END)
+        start = log.seek(max(0, end - 4096))
+        ref = guest.run_reference(log, start + log.read(end - start).rfind(b"\n") + 1)
+        expected = digest = None
+        if previous is not None:
+            match = re.fullmatch(r"([0-9a-f]{1,16}[.][0-9a-f]{64}):([1-9][0-9]{0,4})x([1-9][0-9]{0,4}):"
+                                 r"(full|[0-9]{1,5}(?:,[0-9]{1,5}){3}):([0-9a-f]{64}):([0-9a-f]{64})", previous)
+            if not match:
+                raise ControlError("Use changeRef from a previous screenshot of this VM.")
+            old, w, h, region, identity, digest = match.groups()
+            guest.check_reference(log, old)
+            expected = int(w), int(h)
+            crop = None if region == "full" else tuple(map(int, region.split(",")))
+            if context(old, expected, crop, digest) != identity:
+                raise ControlError("The framebuffer or region changed. Take a new screenshot.")
+        # Keep even a one-pixel crop's digest specific to this private VM run.
+        check()
+        try:
+            timeout = guest.remaining() if previous is not None else min(guest.remaining(), 5)
+            png, meta = capture(source, timeout, crop=crop, include_digest=True,
+                                after_digest=digest, expected_size=expected, check=check,
+                                digest_prefix=json.dumps(guest.identity).encode())
+        except NoChange:
+            png = None
+        guest.deadline = max(guest.deadline, time.monotonic() + 5)  # Check ownership even on an unchanged timeout.
+        guest.check()
+        check()
+        if previous is not None:
+            log.seek(0, os.SEEK_END)
+            guest.check_reference(log, old)
+        if png is None:
+            return report(options, 1, changed=False, error="No RGB change observed before the deadline.")
+        size = meta.get("sourceWidth", meta["width"]), meta.get("sourceHeight", meta["height"])
+        region = "full" if crop is None else ",".join(map(str, crop))
+        digest = meta.pop("rgbDigest")
+        meta["changeRef"] = f"{ref}:{size[0]}x{size[1]}:{region}:{context(ref, size, crop, digest)}:{digest}"
+        if options.with_run_ref:
+            meta["runRef"] = ref
+    with options.output.open("xb") as output:
+        output.write(png)
+    return report(options, 0, output=str(options.output), metadata=meta, **({"changed": True} if previous is not None else {}))
+
+
 def pixel_pointer(value, size):
-    match = re.fullmatch(r"(move|click|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
+    match = re.fullmatch(r"(move|click|doubleclick|rightclick|middleclick):([0-9]{1,5})x([0-9]{1,5})", value)
     if not match or not re.fullmatch(r"[1-9][0-9]{0,4}x[1-9][0-9]{0,4}", size):
-        raise ControlError("Use move, click, rightclick or middleclick with XxY and --pixels WIDTHxHEIGHT.")
+        raise ControlError("Use move, click, doubleclick, rightclick or middleclick with XxY and --pixels WIDTHxHEIGHT.")
     action, x, y = match.groups()
     x, y = int(x), int(y)
     width, height = map(int, size.split("x"))
@@ -461,6 +602,8 @@ def input_event_count(verb, value):
     if verb == "key":
         return (value.count("+") + 1) * (1 if value.startswith(("down:", "up:")) else 2)
     action, _, rest = value.partition(":")
+    if action == "doubleclick":
+        return 4
     payload, _, modifiers = rest.partition(":")
     count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
     if action == "scrollunits":  # One move, then one wheel event per nonzero axis.
@@ -590,6 +733,9 @@ def parser():
             command.add_argument("vm", type=vm_id, help="Exact VM ID")
         if name in TOGGLES:
             command.add_argument(TOGGLES[name], dest="toggle", choices=("on", "off"), required=True, action=SingleOption)
+        if name == "set-resolution":
+            command.add_argument("--resolution", required=True, action=SingleOption, choices=STARTUP_RESOLUTIONS,
+                                 help="Save a startup mode, or clear the override with auto. Does not resize a live VM.")
         if name == "set-resources":
             command.add_argument("--cpus", required=True, type=int, action=SingleOption)
             command.add_argument("--memory-mib", required=True, type=int, action=SingleOption)
@@ -604,20 +750,31 @@ def parser():
     description = "Wait for Guest Tools to start its command service using only app status."
     guest_command("wait-guest", help=description, description=description)
     guest_command("windows", help="List guest windows and their bounds in Windows pixels")
+    guest_command("focus-window", help="Request focus for a listed Windows app window and check the result").add_argument(
+        "target", metavar="HWND:PID", help="Copy the handle and process ID pair from windows")
     guest_command("apps", help="List Windows Start menu apps and IDs")
     guest_command("launch-app", help="Request a Windows Start menu app").add_argument(
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
     guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
     guest_command("input-capabilities", help="Show reported Guest Tools input support without sending input")
-    guest_command("key").add_argument("value", help="e.g. enter, ctrl+v, win+r")
-    source = guest_command("text").add_mutually_exclusive_group(required=True)
+    guest_command("caret", help="Query the Windows user desktop's text caret rectangle without reading text")
+    guest_command("key", help="Send a named key or shortcut, not literal text", description=(
+        "Use lowercase names and modifiers in win, ctrl, alt, shift order. For literal digits, letters or "
+        "punctuation use text, e.g. vmctl.py text MY_VM 7. Prefer one shortcut to a hold. If keyHold is "
+        "supported, pair down:ctrl with up:ctrl. Check Windows before retrying uncertain input."
+    )).add_argument("value", help="e.g. enter, ctrl+7, ctrl+shift+left, win+r")
+    source = guest_command("text", help="Send literal Unicode text, including single digits", description=(
+        "Send text to the focused control, not physical keystrokes. Use key for shortcuts. "
+        "confirmedCodepoints counts guest receipts, not visible text. Check Windows before retrying."
+    )).add_mutually_exclusive_group(required=True)
     source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
     pointer = guest_command("pointer")
-    pointer.add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; default coordinates 0..32767")
+    pointer.add_argument("value", help="e.g. click:16000x16000 or doubleclick:16000x16000; default coordinates 0..32767. "
+                         "Double-click requires updated Guest Tools. The first click may change the target.")
     pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
     pointer.add_argument("--expect-window", metavar="HWND:PID:X,Y,WIDTH,HEIGHT", action=SingleOption,
-                         help="Recheck the foreground window and bounds with --pixels and --expect-run")
+                         help="Recheck the window, bounds and hit target with --pixels and --expect-run (updated Guest Tools)")
     pointer.add_argument("--pixels", metavar="WIDTHxHEIGHT",
                          help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
                               "Checks size, not freshness. Use only with a single primary display.")
@@ -625,6 +782,10 @@ def parser():
     screenshot = guest_command("screenshot")
     screenshot.add_argument("output", type=Path, help="New PNG path (never overwritten)")
     screenshot.add_argument("--with-run-ref", action="store_true", help="Include an opaque runRef for pointer --expect-run")
+    change = screenshot.add_mutually_exclusive_group()
+    change.add_argument("--with-change-ref", action="store_true", help="Include a changeRef for a full frame or fixed crop")
+    change.add_argument("--after-change", metavar="REF", action=SingleOption,
+                        help="Wait for different RGB pixels in the same region; use a previous changeRef")
     region = screenshot.add_mutually_exclusive_group()
     region.add_argument("--window", metavar="HWND:PID", action=SingleOption,
                         help="Crop a foreground app on a single primary display (requires Guest Tools; includes overlays)")
@@ -639,8 +800,8 @@ def report(options, code, *, output=None, metadata=None, error=None, **fields):
     if options.json and options.command not in NATIVE_COMMANDS:
         result = dict(schema="bridgevm.vmctl.v1", command=options.command, vm=options.vm,
                       ok=status == 0, exitCode=status, output=output, metadata=metadata, error=error)
-        if options.command == "launch-app":
-            # Before STARTAPP (including Guest initialization) no launch was requested.
+        if options.command in ("launch-app", "focus-window"):
+            # Before dispatch (including Guest initialization) no action was requested.
             # Preserve an explicit None when a submitted launch could not be confirmed.
             fields.setdefault("requested", False)
         print(json.dumps({key: value for key, value in result.items() if value is not None} | fields))
@@ -663,6 +824,8 @@ def main(argv=None):
             operands = [] if options.command in NO_VM else [options.vm]
             if options.command in TOGGLES:
                 operands += [TOGGLES[options.command], options.toggle]
+            if options.command == "set-resolution":
+                operands += ["--resolution", options.resolution]
             if options.command == "set-resources":
                 operands += ["--cpus", str(options.cpus), "--memory-mib", str(options.memory_mib)]
             if options.json:
@@ -680,17 +843,35 @@ def main(argv=None):
             rows = windows(guest)
             summary = f"Windows guest windows: {len(rows)}"
             if not options.json:
-                summary += "".join(f"\n{row['hwnd']}\t{row['width']}x{row['height']} at "
-                                   f"{row['x']},{row['y']}\t{row['title']!r}" for row in rows)
+                for row in rows:
+                    state = next((flag for flag in ("taskbar", "popup", "minimized", "foreground") if row[flag]), "background")
+                    summary += (f"\n{row['hwnd']}:{row['pid']}\t{state}\t{row['width']}x{row['height']} at "
+                                f"{row['x']},{row['y']}\t{row['title']!r}")
             return report(options, 0, output=summary, windows=rows)
+        if options.command == "focus-window":
+            guest.command_written = False
+            try:
+                sent = focus_window(guest, options.target)
+            except OPERATION_ERRORS:
+                if guest.command_written:
+                    return report(options, 1, requested=None, error="Focus not confirmed. Check Windows and Guest Tools. "
+                                  "The request may still take effect; it was not repeated.")
+                raise
+            if sent is None:
+                return report(options, 1, error="Windows refused focus. Check the window and update Guest Tools.")
+            return report(options, 0, output="Window observed in the foreground.", requested=sent, foreground=True)
         if options.command in ("apps", "launch-app"):
             return app_command(guest, options)
         if options.command == "input-capabilities":
             return input_capabilities(guest, options)
+        if options.command == "caret":
+            return caret(guest, options)
         if options.command == "text":
             code, output = send_text(guest, stdin_text() if options.stdin else options.value, progress=progress)
             return report(options, code, output=output, **progress)
         if options.command == "screenshot":
+            if options.with_change_ref or options.after_change is not None:
+                return change_capture(guest, options, crop)
             if options.with_run_ref or options.window is not None:
                 with regular(guest.evidence / "run.log", os.O_RDONLY) as log:
                     # Include an unfinished record: a READY/reset line can straddle capture.
@@ -720,6 +901,7 @@ def main(argv=None):
                 output.write(png)
             return report(options, 0, output=str(options.output), metadata=metadata)
         frame_size = None
+        doubleclick = options.command == "pointer" and options.value.startswith("doubleclick:")
         if options.command == "exec":
             # Universal newline translation would also change multiline literals.
             script = options.file.read_bytes().decode("utf-8-sig") if options.file else sys.stdin.read()
@@ -736,6 +918,10 @@ def main(argv=None):
             value = options.value
             if options.command == "pointer" and options.pixels is not None:
                 value, frame_size = pixel_pointer(value, options.pixels)
+            elif doubleclick:
+                point = re.fullmatch(r"doubleclick:(0|[1-9][0-9]{0,4})x(0|[1-9][0-9]{0,4})", value)
+                if not point or max(map(int, point.groups())) > 32767:
+                    raise ControlError("Use doubleclick:XxY with coordinates 0..32767 and no modifiers.")
             if options.command == "pointer" and options.expect_window is not None:
                 if not frame_size or not options.expect_run:
                     raise ControlError("Use --expect-window with --pixels and --expect-run.")
@@ -745,6 +931,7 @@ def main(argv=None):
                 if (rect != f"{x},{y},{width},{height}" or x + width > frame_size[0] or y + height > frame_size[1]
                         or not (x <= px < x + width and y <= py < y + height)):
                     raise ControlError("Check the window bounds and take a new screenshot before sending input.")
+                value += "@" + options.expect_window
             command = input_command(verb, value)
         if options.command == "resize":
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))
@@ -752,13 +939,21 @@ def main(argv=None):
             code, output = guest.run(command, frame_size=frame_size, expect_run=options.expect_run)
         else:
             code, output = guest.run(command)
+        if code and doubleclick:
+            return report(options, code, error="Double-click insertion not confirmed; input was not replayed. "
+                          "Check Windows for partial input or overlays and make sure Guest Tools are up to date.")
         if code and frame_size:
+            if options.expect_window is not None:
+                return report(options, code, error="Window input not confirmed. Check for overlays, update Guest Tools and take a new screenshot before trying again.")
             return report(options, code, error="Pixel input not confirmed. Check Guest Tools and the single primary display before trying again.")
         if not code and options.command in ("key", "pointer"):
             request_id = command.split()[1]
             count = input_event_count(options.command, options.value)
             if input_receipts(output, request_id) != [["BVINPUT_INSERTED", request_id, str(count)]]:
                 raise ControlError("Could not confirm input insertion; input was not replayed.")
+            if doubleclick:
+                return report(options, 0, insertedEvents=count, output="Guest Tools reports four events inserted. "
+                              "The first click may change the target. Check whether the app handled a double-click.")
         if options.command == "resize" and not re.search(
             rf"^BVDISPLAY target={options.value} (?:[^\r\n]* )?after={options.value} (?:[^\r\n]* )?result=0\r?$",
             output, re.M

@@ -53,6 +53,7 @@ def native(root, args):
     if command == "settings":
         return dict(schema="bridgevm.app-settings.v1", vmID=vm, scope="saved-configuration", backendKind="hvf-engine",
                     displayWidth=1280, displayHeight=800, networkEnabled=False, hardwareCursor=True,
+                    sharedFolderConfigured=True, sharedFolderHostPath="/private/share", sharedFolderGuestPath=r"C:\private",
                     configPath=str(folder / vm / "vm.json"))  # Unknown host fields must not leak through MCP.
     if command == "readiness":
         return dict(schema="bridgevm.app-readiness.v1", id=vm, libraryPath=str(folder), backendKind="hvf-engine",
@@ -112,8 +113,12 @@ def reply(command):
         count = (1 + value.count("+")) * (1 if value.startswith(("down:", "up:")) else 2)
     elif verb == "POINTERINPUT":
         action, _, rest = value.partition(":")
+        if action in ("move", "click", "doubleclick", "rightclick", "middleclick") and "/" in rest:
+            rest = rest.partition("@")[0]  # Window identity and bounds aren't modifiers.
         payload, _, modifiers = rest.partition(":")
         count = 2 if action in ("click", "rightclick", "middleclick", "scroll") else 1
+        if action == "doubleclick":
+            count = 4
         if action == "scrollunits":
             count += sum(axis != "0" for axis in payload.partition("@")[0].split(","))
         count += 2 * len(modifiers)
@@ -130,6 +135,8 @@ class Fixture:
         self.library = root / "library"
         self.commands = []
         self.window = "123 456 -4 50 800 600"
+        self.window_flags = "fg=1"
+        self.focus_outcome = "ok"
         (root / "pid").write_text(str(os.getpid()))
         (root / "calls").touch()
         self.bridgevm.write_text(f"#!{sys.executable}\n" + Path(__file__).read_text())
@@ -164,8 +171,16 @@ class Fixture:
                         self.commands.append(command)
                         if command.startswith("WINLIST "):
                             title = base64.b64encode("문서 🙂".encode()).decode()
-                            print(f"BVAGENT {command} WIN {self.window} {title} fg=1", file=log)
+                            print(f"BVAGENT {command} WIN {self.window} {title} {self.window_flags}", file=log)
                             print(f"BVAGENT {command} WINEND", file=log, flush=True)
+                            continue
+                        if command.startswith("WINRESTORE focus:"):
+                            if self.focus_outcome == "ok":
+                                self.window_flags = "fg=1"
+                            if self.focus_outcome == "restart":
+                                print("BVAGENT re-READY guest", file=log)
+                            status = "ERR" if self.focus_outcome == "refused" else "OK"
+                            print(f"BVAGENT {command} -> {status} WINRESTORE", file=log, flush=True)
                             continue
                         label, output = reply(command)
                         print(f"BVAGENT CMD {label} exit=0\n| {output}\nBVAGENT END {label}", file=log, flush=True)

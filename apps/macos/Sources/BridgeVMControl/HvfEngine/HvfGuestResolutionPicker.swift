@@ -43,7 +43,7 @@ struct HvfGuestResolutionPicker: View {
 
     var body: some View {
         let menu = Self.menu(for: selection)
-        Picker("Resolution", selection: Binding(get: { menu.selected }, set: update)) {
+        Picker("Startup resolution", selection: Binding(get: { menu.selected }, set: update)) {
             ForEach(menu.entries, id: \.self) { Text($0.title).tag($0.mode) }
         }
         .accessibilityIdentifier("bridgevm.runtime.guest-resolution")

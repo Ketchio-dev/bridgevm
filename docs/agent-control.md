@@ -58,7 +58,7 @@ Guest Tools is ready. Don't change anything.”**
 | --- | --- |
 | `bridgevm_doctor` | Executable discovery and protocol compatibility, not code signing |
 | `bridgevm_list`, `bridgevm_inspect` | Saved CPU, memory, backend and installation state, not running state |
-| `bridgevm_settings` | Saved display, hardware, network, microphone, integration and disk preferences. Omitted preferences are unspecified, not false. Use `bridgevm_status` for live observations. |
+| `bridgevm_settings` | Saved display, hardware, network, microphone, integration and disk preferences. `sharedFolderConfigured` reports a saved folder pair without paths, not active syncing. Omitted values aren't explicit false settings. Use `bridgevm_status` for live observations. |
 | `bridgevm_snapshot_list` | Saved snapshot IDs, UTC dates and live-state flags, newest first. No user labels or host paths. Does not verify or restore snapshots. |
 | `bridgevm_readiness` | Launch blockers separately from release blockers. `suspendStatePresent` reports a saved memory file, not whether it can resume. Omitted means unknown. Does not boot. |
 | `bridgevm_status` | The app's retained sessions, ownership, configuration match, graphics mode and Guest Tools observations |
@@ -71,6 +71,12 @@ can come with actionable `launchBlockers`. An unavailable app or an unobserved s
 is not proof that a VM is off. If a tool isn't in `tools/list`, check startup options
 and refresh the client's tool list.
 
+If Guest Tools never starts, check `bridgevm_status` before waiting again. A session's
+`lastOwnedExit` reports the app-owned runner's exit code (`reason: "exit"`) or signal
+number (`reason: "uncaughtSignal"`) in `status`. If the reason is `unknown`, don't
+interpret the number. The runner can exit while teardown is still in progress.
+Even exit code 0 does not prove Windows shut down cleanly or that it's safe to restart.
+
 ## Enable just the actions you need
 
 Use a disposable VM and a client you trust. Every additional group requires at
@@ -80,6 +86,8 @@ PowerShell, keyboard input or shutdown.
 
 | `--allow` value | Additional tools and arguments |
 | --- | --- |
+| `resolution` | `bridgevm_set_resolution` (`guestResolution`: a startup mode or `auto`). With Windows shut down and BridgeVM open, save a startup choice. No live resizing or input permission. |
+| `auto-start` | `bridgevm_set_auto_start` (`startWithBridgeVM`: boolean). Save whether this VM starts when BridgeVM opens. The VM must be shut down and BridgeVM open. |
 | `durability` | `bridgevm_set_durable_disk_writes` (`durableDiskWritesEnabled`: boolean). Choose whether each flush waits for Mac storage on the next boot. Shut down Windows and keep BridgeVM open. |
 | `network` | `bridgevm_set_network` (`networkEnabled`: boolean). Disable the guest network adapter or enable shared NAT on the next boot. Keep Windows shut down, not suspended, and the app open. |
 | `resources` | `bridgevm_set_resources` (`cpuCount`, `memoryMiB`, both required). Save settings for the next start with Windows shut down, not suspended. Keep the app open. For each value, keep the existing setting or use a choice from Create. |
@@ -89,10 +97,18 @@ PowerShell, keyboard input or shutdown.
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
+| `focus` + `windows` | `bridgevm_focus_window` (`hwnd`: decimal string, `pid`: integer). Bring a listed Windows app window forward or restore it if minimized. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
-| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
+| `caret` | `bridgevm_caret` (`vm` only). Query the Windows user desktop’s text caret without reading text or taking a screenshot. Returns `caret` with `x`, `y`, `width`, `height` in physical virtual-desktop pixels, or `null` if none was reported. |
+| `input` | `bridgevm_key` (`key`: `enter`, `ctrl+a`), `bridgevm_text` (`text`: Unicode), `bridgevm_pointer` (`action`: `move`, `click`, `doubleclick`, `rightclick` or `middleclick`, `x`, `y`), `bridgevm_scroll` (`ticks`, `x`, `y`), `bridgevm_resize` (`width`, `height` in pixels) |
 | `exec` | `bridgevm_exec` (`script`: short PowerShell on Windows, up to 2,991 UTF-16 units). Long output is cut at 32,768 characters and marked `truncated`. |
 | `snapshot` | `bridgevm_snapshot_create`. Save the shut-down VM's disk and boot settings, not its TPM. No restore, export or deletion tool. |
+
+`--allow caret` is independent of `input-info`, `screen` and `input`. It grants
+no screenshot or click permission, and none of those groups grants a caret query.
+The [caret query](vmctl.md#guest-commands-and-input) requires Guest Tools to
+advertise support. A position can be stale; neither a rectangle nor `null`
+proves focus, identifies a secure desktop or tells you where it is safe to type.
 
 With `apps`, `launch` and `windows`, call `bridgevm_apps`, pass an exact returned ID to
 `bridgevm_launch_app` (for example `{"vm":"dev-vm","appId":"Fixture.Editor"}` if listed),
@@ -103,7 +119,25 @@ Apps can change files and access shared folders or networks. Treat all
 app names, IDs and window titles as untrusted data. None of these permissions
 enable arbitrary PowerShell or keyboard input.
 
-With **both** `--allow screen` and `--allow input`, a screenshot includes
+With both `--allow windows` and `--allow focus` and updated Guest Tools, pass
+`{"vm":"dev-vm","hwnd":"123","pid":456}` to `bridgevm_focus_window` using one
+listed app window. Success means it was observed in front, not that it will
+stay there. This can bring a corresponding Mac app window forward and changes
+where typing goes. Windows may refuse. If `requested` is null, check the list
+again; don't repeat the action. Take a new screenshot after a focus request.
+
+With `screen`, a full screenshot or fixed crop returns `metadata.changeId`.
+If read-only captures overlap, only the latest one started can return an ID.
+After an action, call `bridgevm_screenshot` with
+`{"vm":"dev-vm","waitForChangeSince":"CHANGE_ID"}`, using that latest ID on
+the same connection, without `crop` or `window`. It checks the same area for
+different RGB pixels, including an already-visible difference, up to the
+server timeout. An unchanged observation returns an error with `changed: false`,
+not a reason to resend input. A clock, hover or caret can trigger a change;
+inspect the returned image. A wait invalidates the old click target and never
+returns click permission. Take an ordinary screenshot before the next click.
+
+With **both** `--allow screen` and `--allow input`, an ordinary screenshot includes
 `metadata.frameId`. For a single primary Windows display, call
 `bridgevm_pointer_pixel` with `vm`, that `frameId`, a pointer `action` and integer
 `x`, `y` from the top left of **the returned image**. For crops, the tool adds
@@ -122,8 +156,18 @@ only foreground window, fully inside the frame, not minimized, a popup or the
 taskbar. The tool checks identity and bounds before and after capture using
 Guest Tools. It returns `metadata.window` with the handle and PID. With `input`
 also enabled, `bridgevm_pointer_pixel` rechecks that window and its bounds
-shortly before dispatch. These checks aren't atomic. Other windows can cover
-the area, and a multi-display desktop can give the wrong crop.
+shortly before dispatch. Updated Guest Tools are required: Windows checks that
+the pixel still belongs to the same top-level window. A separate menu, popup
+or overlay may cause a refusal. These checks aren't atomic. Other windows can
+cover the area, and a multi-display desktop can give the wrong crop.
+
+For `bridgevm_pointer` or `bridgevm_pointer_pixel`, `"action":"doubleclick"`
+requests two left clicks at one point in a single four-event batch. This
+requires updated Guest Tools. A window hit check applies to the batch, not
+each click: **the first click may change the target of the second**.
+`insertedEvents: 4` confirms insertion only, not that the app handled a
+double-click. Inspect a new screenshot. Never replay uncertain input or
+substitute two clicks on older Tools.
 
 For example, with `apps`, `launch`, `windows`, `screen` and `input` allowed on
 a disposable VM, try: **“Open Calculator and multiply 7 by 6. Use the listed
@@ -133,6 +177,22 @@ Before each click, use the latest crop to find
 the button, then verify each result in a new crop. Stop if anything is
 ambiguous.”** This needs no `exec` permission. A crop shows desktop pixels,
 including anything covering that rectangle, not a private view of an app.
+
+With `--vm dev-vm --allow resolution`, call `bridgevm_set_resolution` with
+`{"vm":"dev-vm","guestResolution":"1920x1080"}`. Use a mode listed in the tool
+schema. Read `bridgevm_settings` first: the tool can't restore a custom mode
+outside that list. Only `complete: true` confirms the save. Check `bridgevm_settings` after
+an uncertain result. The `auto` choice removes the saved override; it doesn't
+reset firmware. The window may determine the actual display size. Use screenshot
+metadata for coordinates, not the saved mode or registration dimensions.
+
+Giving a client `--allow auto-start` lets it enable **future automatic starts**
+without another request, even if the client lacks `lifecycle`. If you later
+suspend Windows, opening BridgeVM can resume it. Hold Option while opening
+BridgeVM to skip automatic startup once. To turn the setting off, call
+`bridgevm_set_auto_start` with `{"vm":"dev-vm","startWithBridgeVM":false}`.
+This does not stop or start the VM now. If the save is uncertain, read
+`bridgevm_settings`; a missing preference defaults to off.
 
 With `--vm dev-vm --allow durability`, request `bridgevm_set_durable_disk_writes`
 with `{"vm":"dev-vm","durableDiskWritesEnabled":true}` to wait for storage on
@@ -170,7 +230,20 @@ Example tool sequence after allowing lifecycle and input:
 
 Pointer coordinates are absolute, 0–32767 on each axis; the center is about
 `{"vm":"dev-vm","action":"click","x":16384,"y":16384}`. Scroll ticks are signed,
-positive up. Keys are single taps or chords, not `down:` or `up:` actions.
+positive up.
+
+To type **7** into a focused text field, use `bridgevm_text` with
+`{"vm":"dev-vm","text":"7"}`, not `bridgevm_key` with `"key":"7"`. Text
+is not a physical key press. If an app needs a button press instead, identify
+the button in a fresh screenshot before clicking it. Check the app first;
+never automatically switch input methods after an uncertain result.
+
+`bridgevm_key` taps one lowercase named key (`enter`, `tab`, `left`, `f5`) or
+shortcut (`ctrl+7`, `ctrl+shift+left`, `win+r`). Order modifiers as `win`,
+`ctrl`, `alt`, `shift`. Use text for bare letters, digits and punctuation or
+their shifted characters. Guest Tools rejects `shift+a` and `ctrl+alt+delete`.
+`up` and `down` tap the arrow keys. The `up:` and
+`down:` hold forms are CLI-only, even if Guest Tools reports `keyHold`.
 
 **Input is powerful:** it can open a shell, run commands, use clipboard shortcuts
 and change files. Restrict it as carefully as `exec`. The Windows user may have
@@ -182,7 +255,7 @@ and replies may remain in guest or host logs. Keep client confirmations enabled.
 An error, cancellation or lost reply does not undo guest work. Check status or the
 app's snapshot list before trying again; never automatically replay a write.
 `requested: true` is acceptance, not completion. Status and other host observations
-can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows` and `bridgevm_input_capabilities`
+can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows`, `bridgevm_caret` and `bridgevm_input_capabilities`
 use the guest command channel and are refused while it is busy. For long operations, allow up to 225 seconds
 for shutdown or 30 minutes for a snapshot, plus cleanup. For installation, disk
 import or restoring the newest snapshot, use the native CLI or app directly.

@@ -27,6 +27,12 @@ python3 scripts/vmctl.py snapshot-list MY_VM --json  # Inventory, not a restore 
 # Optional: with the app open and Windows shut down (not suspended), save both settings.
 python3 scripts/vmctl.py set-resources MY_VM --cpus 4 --memory-mib 6144 --json
 
+# Optional: save a startup display mode (not a live resize). Use auto to clear the override.
+python3 scripts/vmctl.py set-resolution MY_VM --resolution 1920x1080 --json
+
+# Optional: don't automatically start or resume this VM when BridgeVM opens.
+python3 scripts/vmctl.py set-auto-start MY_VM --auto-start off --json
+
 # Optional: disable the VM's network adapter at next boot. Use on to re-enable it.
 python3 scripts/vmctl.py set-network MY_VM --network off --json
 
@@ -63,7 +69,7 @@ health check. Each later command checks the current run independently.
 ## Machine-readable guest results
 
 Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`,
-`input-capabilities`, `key`, `text`, `pointer`, `resize` or `screenshot`.
+`input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
 
@@ -107,6 +113,28 @@ Usage errors still print usage to stderr and exit 2. Native commands such
 as `list`, `status`, `start` and `stop` keep their own [native JSON schemas
 and exit rules](app-cli.md); they are not wrapped.
 
+## Wait for changed pixels
+
+To observe a response without repeating an action, capture a fixed region first:
+
+```sh
+python3 scripts/vmctl.py screenshot MY_VM /tmp/before.png --crop 100,50,320,80 --with-change-ref --json
+# Perform the action once, then pass metadata.changeRef from the first call:
+python3 scripts/vmctl.py --timeout 5 screenshot MY_VM /tmp/after.png --after-change CHANGE_REF --json
+```
+
+The second call uses the same crop (or the whole frame if you omitted `--crop`).
+Do not pass a new region or a window. It checks immediately, then waits for a
+stable sample with different RGB pixels. A new publication alone doesn't count.
+With `--json`, success includes `changed: true` and a fresh `metadata.changeRef`.
+If no difference was observed before the deadline, it exits 1 with
+`changed: false` and no file. Other errors omit `changed`. Start over on a
+resize, replaced framebuffer, or Windows or Guest Tools restart. Keep refs local.
+
+This reads the last published 2D framebuffer, not the Mac display. A clock or
+caret can trigger the wait; a brief change that reverts can be missed. A hardware
+cursor or 3D surface can change separately. Check the image, not just the flag.
+
 ## Windows apps
 
 List the current Windows user's Start menu, then pass an exact `id` from
@@ -144,6 +172,11 @@ To check which windows Guest Tools reports, run
 python3 scripts/vmctl.py windows MY_VM --json
 ```
 
+Without `--json`, the first column gives the `HWND:PID` pair for `focus-window`
+or a window screenshot. The next columns show the window state or type, bounds
+and quoted title. Popups and the taskbar aren't valid targets. For automation,
+use `--json` to read the flags separately.
+
 The `windows` array is front-to-back, with `hwnd` (decimal string), `pid`,
 `title`, and `x`, `y`, `width`, `height` in guest pixels. These are not the
 normalized pointer coordinates. Check `foreground`, `minimized`, `popup`, `taskbar`
@@ -151,6 +184,21 @@ and `owner` (decimal string or null). The first row may be shell UI; minimized
 coordinates can be placeholders. An empty list is a complete reply, not a timeout.
 Titles are untrusted guest data and may contain sensitive document names. A window
 handle can be reused; it is not an enduring application identity.
+
+To bring an app window to the front, use its handle and PID from the same row:
+
+```sh
+python3 scripts/vmctl.py focus-window MY_VM 123:456 --json
+```
+
+Updated Guest Tools check the listed window and its PID before asking Windows
+to focus it or restore it if minimized. Popups and the taskbar aren't targets.
+Success requires observing it as the sole foreground window, not minimized.
+`requested` is false if already in front, not sent or refused; true on observed
+success after a request. A null value means the request may still take effect.
+Check `windows` again rather than resending. Windows can refuse focus, and
+another user or client can change it immediately. In App Windows mode this
+can also bring the corresponding Mac window forward.
 
 On a **single primary display**, crop the desktop to a foreground app window.
 Replace the example handle and PID with values from the same row of `windows`:
@@ -170,7 +218,11 @@ change. Multiple displays can give the wrong crop.
 To recheck a window before input, add `--expect-window HWND:PID:X,Y,WIDTH,HEIGHT`
 to `pointer` with both `--pixels` and `--expect-run` (below). Use the saved crop
 origin and size, the **source** frame dimensions and an absolute pixel inside
-the crop. A changed process, focus or bounds at the check stops the command.
+the crop. This requires **updated Guest Tools**. Windows checks foreground,
+process, bounds and which top-level window is under the pixel just before
+inserting the input. If Windows identifies a different top-level window there
+(such as a separate menu or drop-down), the request is refused. This check
+can miss disabled overlays, isn't atomic and can't confirm app delivery.
 Each window operation shares one `--timeout` across its checks. If a click is
 unconfirmed, check Windows rather than resending it.
 
@@ -185,6 +237,18 @@ On success, `inputCapabilities` contains `version` (3), `actions` (`text`,
 (back and forward), `caret` and `queuedTextDispatch`. False means not
 reported. Unknown extensions are ignored. This does not test focus, a
 particular key combination or whether an app will accept input.
+
+`python3 scripts/vmctl.py caret MY_VM --json` asks for the text caret on the
+Windows user desktop. It requires a running VM whose app reports Guest Tools
+service startup. It checks `INPUTCAPS` once, then sends one `CARET` query only
+if advertised, sharing one `--timeout`. Success returns `caret` as a rectangle
+such as `{"x":120,"y":340,"width":0,"height":18}` in physical Windows
+virtual-desktop pixels. Width can be zero. `"caret":null` means Guest Tools
+explicitly reported none; it can also mean the application did not respond.
+Missing support, a malformed reply or an observed restart is an error, not
+`null`. There is no fallback or retry. This does not read text or the screen,
+insert input, identify the focused control or check the secure desktop. The
+position may already be stale; it is not a screenshot or a verified click target.
 
 Other examples:
 
@@ -217,13 +281,23 @@ python3 scripts/vmctl.py screenshot MY_VM /tmp/view.png --with-run-ref --json
 python3 scripts/vmctl.py pointer MY_VM click:37x51 --pixels 1280x800 --expect-run RUN_REF --json
 ```
 
-Pixel input supports `move`, `click`, `rightclick` and `middleclick`. The tool checks
-the frame size before dispatch. Current Guest Tools must also confirm a single
-active Windows display with matching primary resolution. Older tools reject
+Pixel input supports `move`, `click`, `doubleclick`, `rightclick` and `middleclick`.
+The tool checks the frame size before dispatch. Current Guest Tools must also
+confirm a single active Windows display with matching primary resolution. Older tools reject
 this form; there is no automatic fallback. The optional `--expect-run` checks
 the app and VM process and looks for guest restart markers since capture.
 These checks cannot guarantee that displayed content is still current.
 Inspect the result rather than automatically repeating a click.
+
+For a left double-click, use `pointer MY_VM doubleclick:16000x16000` or
+replace `click` with `doubleclick` in the pixel example. Updated Guest Tools
+insert four events (down, up, down, up) at the same point in one `SendInput`
+batch. No modifier suffix or second-display prefix is accepted. With
+`--expect-window`, the hit check runs before the batch, not between clicks.
+**The first click may change the target of the second.** `insertedEvents: 4`
+in `--json` confirms the insertion receipt, not that the app recognized or
+handled a double-click. Check a new screenshot. The CLI never falls back to two
+clicks on older Tools or replays uncertain or partial input.
 
 `text` sends Unicode through the guest agent without using the clipboard.
 Supply either a literal argument or `--stdin`, not both. `--stdin` reads UTF-8
@@ -251,12 +325,21 @@ visible characters. It does not prove what the application consumed. An
 unconfirmed request may still take effect. Check Windows before retrying so
 you don't duplicate text.
 
-`key` accepts the guest key protocol, including `enter`, `ctrl+v`, `win+r`
-and held-key forms such as `down:ctrl` / `up:ctrl`. Both `key` and `pointer`
-require a matching receipt for the full event count. If confirmation fails, check the
-VM before repeating the action. An input receipt confirms event insertion
-or window-message dispatch, depending on the negotiated path; verify the application result separately. It does not
-prove that an arbitrary application changed or saved its document.
+Use `text MY_VM 7` to type a digit, not `key MY_VM 7`. Text sends characters,
+not physical key presses. `key` taps a lowercase named key (`enter`, `space`,
+`left`, `f5`), a modifier (`win`) or a shortcut (`ctrl+7`, `win+r`). Use
+modifiers once each in `win`, `ctrl`, `alt`, `shift` order, as in
+`ctrl+shift+left`. Letters, digits and punctuation need a non-Shift modifier
+in a shortcut (`ctrl+minus`); use `text` for literal characters, including
+uppercase letters. Guest Tools cannot send `ctrl+alt+delete`.
+
+`up` and `down` tap arrows. With `keyHold` support, the CLI also accepts
+`down:ctrl` and `up:ctrl` as separate requests. Pair each hold with a release
+of the same action; a held modifier can affect later input. Prefer a single
+shortcut when possible. Both `key` and `pointer` require a matching receipt
+for the full event count. This confirms insertion, not application handling.
+Check Windows after uncertain input; never automatically resend or substitute
+text for a failed key request.
 
 `exec` runs PowerShell as the existing guest agent user, with that user's
 permissions. `--file` reads UTF-8 with or without a BOM and preserves line

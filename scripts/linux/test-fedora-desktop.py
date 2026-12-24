@@ -183,7 +183,7 @@ echo "/* generated $3 */" > "$5"
 
         # Execute just the embedded scene check, not cloud-init or the VM.
         self.script("timeout", 'shift 3; exec "$@"')
-        check = second.split("python3 desktop.py --window\n", 1)[1].split("\nSESSION\n", 1)[0]
+        check = second.split("python3 desktop.py --window\nfi\n", 1)[1].split("\nSESSION\n", 1)[0]
         marker = "echo 'Venus: vkcube Wayland scene OK'"
         for scene, ok in [(marker, True), (marker + " >&2", False), (marker + "; exit 1", False)]:
             (self.root / "venus-scene.sh").write_text(scene + "\n")

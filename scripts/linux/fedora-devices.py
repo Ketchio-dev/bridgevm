@@ -17,7 +17,8 @@ SIZE = "1440x900"
 # the host only at exit, so its live report of that key is our cue for the rest.
 CUE = b"xHCI setup-input injection setup-input fired:"
 COMMANDS = f"POINTER click:16384x16384\nRESIZE {SIZE}\n"
-KEY_A, BTN_LEFT = 30, 272
+KEY_A, KEY_RIGHT, BTN_LEFT = 30, 106, 272
+APP_COMMANDS = ("KEY right\n", "POINTER click:20480x16384\n", f"RESIZE {SIZE}\n")
 # One second of 48 kHz S16 stereo. Every frame is unique, so a lost, repeated,
 # scaled or swapped sample cannot match.
 PCM = b"".join(struct.pack("<HH", i, 65535 - i) for i in range(1, 48001))
@@ -29,14 +30,15 @@ def report(line):
         tty.write(f"\n{line}\n")
 
 
-def wait_taps(fds, seconds=30):
-    seen = {KEY_A: [], BTN_LEFT: []}
+def wait_taps(fds, seconds=30, key=KEY_A):
+    seen = {key: [], BTN_LEFT: []}
     sources = {}
     end = time.monotonic() + seconds
     while any(values != [1, 0] for values in seen.values()):
         left = end - time.monotonic()
         if left <= 0:
-            raise RuntimeError(f"want press, release for KEY_A and BTN_LEFT; got {seen}")
+            name = "KEY_RIGHT" if key == KEY_RIGHT else "KEY_A"
+            raise RuntimeError(f"want press, release for {name} and BTN_LEFT; got {seen}")
         for fd in select.select(fds, [], [], left)[0]:
             _, _, kind, code, value = struct.unpack("llHHi", os.read(fd, 24))
             if kind == 1 and code in seen and value != 2:  # 2 is autorepeat
@@ -70,7 +72,7 @@ def play():
     return f"{codec} {notes}".strip()
 
 
-def guest():
+def guest(app_input=False):
     try:
         # Only USB nodes: the ACPI power button is an input device too.
         nodes = [f"/dev/input/{Path(path).name}" for path in glob.glob("/sys/class/input/event*")
@@ -79,8 +81,12 @@ def guest():
         before = guest_modes()
         if not fds or not before or SIZE in before:
             raise RuntimeError(f"cannot start: USB input {nodes}, active modes {before}")
-        report(READY)
-        wait_taps(fds)
+        if app_input:
+            print("evdev open", flush=True)  # Ready for the foreground user unit, not the UART trigger.
+            wait_taps(fds, seconds=60, key=KEY_RIGHT)
+        else:
+            report(READY)
+            wait_taps(fds)
         report("Fedora devices: xHCI key and button press/release OK")
         end = time.monotonic() + 30
         while SIZE not in guest_modes():
@@ -111,14 +117,40 @@ def drive(media, log, probe_log, command):
     cued = resized = False
     size = "none"
     frame = media / "desktop.ppm"
+    app_input = command[0] == "--app-input"
+    if app_input:
+        # Reuse the exact GTK pattern and edge samples, without importing GTK on the host.
+        import runpy
+        desktop = runpy.run_path(str(Path(__file__).with_name("fedora-desktop.py")))
+        step = 0
+        geometry = None
+        last = None
+        command = command[1:]
     with subprocess.Popen(command) as probe:
         while True:
             exited = probe.poll() is not None
-            if not cued and CUE in probe_log.read_bytes():
+            if app_input and not resized and frame.exists():
+                # LiveDisplayExporter replaces only changed frames. A stationary panel
+                # must never trigger another input or require another identical export.
+                timestamp = frame.stat().st_mtime_ns
+                image = desktop["ppm"](frame.read_bytes()) if timestamp != last else None
+                last = timestamp
+                if image:
+                    size = f"{image[0]}x{image[1]}"
+                    if cued:
+                        resized = size == SIZE
+                    elif (not exited and size != SIZE and geometry in (None, size)
+                          and desktop["panel_matches"](image, step)):
+                        geometry = size
+                        with (media / "input").open("a") as control:
+                            control.write(APP_COMMANDS[step])
+                        step += 1
+                        cued = step == len(APP_COMMANDS)
+            elif not app_input and not cued and CUE in probe_log.read_bytes():
                 cued = True
                 with (media / "input").open("a") as control:
                     control.write(COMMANDS)
-            if cued and not resized and frame.exists():
+            if not app_input and cued and not resized and frame.exists():
                 # Atomic P6 replacement; the geometry is what the guest scans out.
                 with frame.open("rb") as ppm:
                     ppm.readline()
@@ -132,6 +164,8 @@ def drive(media, log, probe_log, command):
         lines = [f"Fedora devices host: key cue {'seen' if cued else 'NOT seen'}",
                  f"Fedora devices host: scanout {size}, want {SIZE}",
                  f"Fedora devices host: HDA capture {detail}"]
+        if app_input:
+            lines[0] = f"Fedora devices host: GTK input {step}/3 (armed, Right, click)"
         if cued and resized and played:
             lines.append("Fedora devices host OK")
         # Our stdout and stderr are the probe report: keep them empty.
@@ -141,6 +175,6 @@ def drive(media, log, probe_log, command):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--guest"]:
-        sys.exit(guest())
+    if sys.argv[1:] in (["--guest"], ["--guest", "--app-input"]):
+        sys.exit(guest("--app-input" in sys.argv))
     sys.exit(drive(*map(Path, sys.argv[1:4]), sys.argv[4:]))

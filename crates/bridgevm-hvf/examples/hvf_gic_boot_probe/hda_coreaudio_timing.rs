@@ -151,10 +151,14 @@ impl CallbackTiming {
         self.paused.store(false, Release);
     }
 
+    pub(super) fn end_playback(&self) {
+        self.playing.store(false, Relaxed);
+    }
+
     /// A callback found `ring_bytes` in the ring and copied `pcm_bytes`.
     fn note_drain(&self, ring_bytes: usize, pcm_bytes: usize, stream_idle: bool) {
         if stream_idle {
-            self.playing.store(false, Relaxed);
+            self.end_playback();
             return;
         }
         if pcm_bytes > 0 {

@@ -12,18 +12,44 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let usage = """
-Usage: scripts/macos/guest-host.sh [--ipsw /absolute/path/to/Restore.ipsw]
-Without arguments, report host limits only. For metadata, use a fully local
-file in a trusted directory, with no symlinks. Keep the path unchanged during
-inspection. No installation or boot test.
+Usage: scripts/macos/guest-host.sh [--json | --ipsw /absolute/path/to/Restore.ipsw]
+Without arguments or with --json, report host limits only. For metadata, use a
+fully local file in a trusted directory, with no symlinks. Keep the path unchanged
+during inspection. No installation or boot test.
 """
 let args = CommandLine.arguments.dropFirst()
 if args == ["--help"] {
     print(usage)
     exit(0)
 }
-if !args.isEmpty && !(args.count == 2 && args.first == "--ipsw") {
-    fail(usage, status: 64)
+if args == ["--json"] {
+    var macGuestAPIs = false
+    #if arch(arm64)
+    if #available(macOS 12, *) { macGuestAPIs = true }
+    #endif
+    guard #available(macOS 11, *) else { fail("Virtualization.framework requires macOS 11 or later.") }
+    let supported = VZVirtualMachine.isSupported
+    let config = VZVirtualMachineConfiguration.self
+    let report: [String: Any] = [
+        "general_vz_supported": supported,
+        "minimum_cpu_count": config.minimumAllowedCPUCount,
+        "maximum_cpu_count": config.maximumAllowedCPUCount,
+        "cpu_count_step": 1,
+        "minimum_memory_bytes": config.minimumAllowedMemorySize,
+        "maximum_memory_bytes": config.maximumAllowedMemorySize,
+        "memory_step_bytes": 1024 * 1024,
+        "mac_guest_apis_available": macGuestAPIs,
+        "configuration_validated": false,
+        "guest_booted": false,
+    ]
+    let data = try JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
+    print(String(decoding: data, as: UTF8.self))
+    exit(supported && macGuestAPIs ? 0 : 1)
+}
+if !args.isEmpty {
+    guard args.count == 2, args.first == "--ipsw", let path = args.last, !path.hasPrefix("-") else {
+        fail(usage, status: 64)
+    }
 }
 
 // VZMacOSRestoreImage.h requires this even for loading local metadata.

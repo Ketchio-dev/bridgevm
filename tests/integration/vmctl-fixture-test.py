@@ -31,6 +31,19 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result)
         return result.stdout if success else result.stderr
 
+    def test_plain_windows_gives_the_focus_target_and_state_without_guessing(self):
+        row, = json.loads(self.cli("windows", "--json"))["windows"]
+        _, line = self.cli("windows").splitlines()
+        target, state, bounds, title = line.split("\t")
+        self.assertEqual(target, f"{row['hwnd']}:{row['pid']}")
+        self.assertEqual((state, bounds, title), ("foreground", "800x600 at -4,50", repr(row["title"])))
+        self.assertIn("foreground", self.cli("focus-window", target))
+        self.assertTrue(all(c.startswith("WINLIST ") for c in self.fixture.commands))
+        self.fixture.window_flags = "min=1"
+        self.assertIn("\tminimized\t", self.cli("windows"))
+        self.fixture.window_flags = "pop=1 bar=1"
+        self.assertIn("\ttaskbar\t", self.cli("windows"))
+
     def test_only_the_fixture_library_is_accepted(self):
         f = self.fixture
         for args in ([], ["--library", "library"], ["--library", str(f.library.parent)]):
@@ -58,6 +71,36 @@ class FixtureTest(unittest.TestCase):
         self.cli("wait-guest")
         current = json.loads(self.cli("status", "--json"))["sessions"][0]["ownedProcess"]
         self.assertNotEqual(current["token"], process["token"])
+        self.assertEqual(f.commands, [])
+
+    def test_changed_capture_is_bound_to_the_file_region_and_run(self):
+        f = self.fixture
+        logs = f.library / f.vm / "logs/hvf"
+        display = logs / "display.fb"
+        first, second = f.library.parent / "first.png", f.library.parent / "second.png"
+        baseline = json.loads(self.cli("screenshot", first, "--with-change-ref", "--crop", "1,0,1,1"))
+        ref = baseline["changeRef"]
+        self.assertNotIn("fixture-run", ref)
+        self.assertNotIn("rgbDigest", baseline)
+        pixels = bytearray(display.read_bytes())
+        pixels[24] = 4
+        pixels[-4] = 0
+        display.write_bytes(pixels)
+        changed = json.loads(self.cli("screenshot", second, "--after-change", ref))
+        self.assertEqual((changed["cropX"], changed["width"], changed["sourceWidth"]), (1, 1, 2))
+        self.assertNotEqual(first.read_bytes(), second.read_bytes())
+        self.assertNotEqual(ref, changed["changeRef"])
+        second.unlink()
+        display.rename(logs / "old.fb")
+        display.write_bytes(pixels)
+        args = ["screenshot", second, "--after-change", ref]
+        self.assertIn("framebuffer", self.cli(*args, success=False).lower())
+        self.assertFalse(second.exists())
+        (logs / "old.fb").replace(display)
+        with (logs / "run.log").open("a") as log:
+            print("BVAGENT re-READY guest", file=log)
+        self.assertIn("restart", self.cli(*args, success=False))
+        self.assertFalse(second.exists())
         self.assertEqual(f.commands, [])
 
     def test_guest_round_trip(self):

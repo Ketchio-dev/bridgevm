@@ -68,6 +68,7 @@ enum CopyWork {
         resource_id: u32,
         resource: GpuResource,
         scanout: Vec<u8>,
+        view: Option<Rect>,
         width: u32,
         height: u32,
         fb_sink: Option<FbSink>,
@@ -120,13 +121,17 @@ impl GpuCopy {
             CopyWork::Flush {
                 resource,
                 scanout,
+                view,
                 width,
                 height,
                 fb_sink,
                 ..
             } => {
-                composite_resource_to_scanout(scanout, *width, *height, resource, self.rect);
-                publish_fb_damage(fb_sink.as_mut(), scanout, *width, *height, self.rect);
+                if let Some(damage) = composite_resource_to_scanout(
+                    scanout, *width, *height, resource, *view, self.rect,
+                ) {
+                    publish_fb_damage(fb_sink.as_mut(), scanout, *width, *height, damage);
+                }
             }
             CopyWork::BlobFlush {
                 blob,
@@ -197,6 +202,7 @@ impl VirtioGpu {
             resource_id,
             resource,
             scanout: std::mem::take(&mut gpu.scanout),
+            view: gpu.last_set_scanout_rect,
             width: gpu.width,
             height: gpu.height,
             fb_sink: gpu.fb_sink.take(),

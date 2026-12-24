@@ -16,20 +16,26 @@
 # the stock pinned MoltenVK can fail both, even where the default shader passes.
 # Add --devices after --desktop to also check xHCI key/button events, a live
 # host resize and HDA playback in the guest (devices.log). Playback goes to a
-# file: no Mac speaker or microphone is opened.
+# file: no Mac speaker or microphone is opened. Add --app-input after --devices
+# to require Right and a primary click to repaint the focused Wayland client.
 set -euo pipefail
 desktop=0
 devices=0
+app_input=0
 if [[ ${1:-} == --desktop ]]; then
     desktop=1
     shift
     if [[ ${1:-} == --devices ]]; then
         devices=1
         shift
+        if [[ ${1:-} == --app-input ]]; then
+            app_input=1
+            shift
+        fi
     fi
 fi
-if (( $# < 3 || $# > 4 )); then
-    echo 'usage: fedora-smoke.sh [--desktop [--devices]] FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
+if (( $# < 3 || $# > 4 )) || [[ ${1:-} == --app-input ]]; then
+    echo 'usage: fedora-smoke.sh [--desktop [--devices [--app-input]]] FEDORA_RAW PROBE SCRATCH_DIR [VENUS_PREFIX]' >&2
     exit 2
 fi
 depth=${BRIDGEVM_LINUX_VENUS_DEPTH:-0}
@@ -185,21 +191,28 @@ GUEST
                     cat "$scene"
                     printf '\nSCENE\n'
                 fi
+                if (( devices )); then
+                    echo "cat >/usr/local/share/bridgevm/devices.py <<'DEVICES'"
+                    cat "$here/fedora-devices.py"
+                    echo DEVICES
+                    echo "app_input=$app_input"
+                fi
                 cat "$here/fedora-desktop-guest.sh"
             } >> "$seed/user-data"
             if (( devices )); then
                 watchdog=600000
                 : > "$media/input"
                 gpu+=(BRIDGEVM_DISABLE_XHCI=0 "BRIDGEVM_INPUT_CONTROL=$media/input"
-                      BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS=text:a
-                      "BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER=Fedora devices ready for input"
                       BRIDGEVM_HDA=1 "BRIDGEVM_HDA_PCM_OUT=$media/playback.pcm")
                 runner+=(python3 "$here/fedora-devices.py" "$media" "$work/devices.log" "$log")
-                {
-                    echo "cat >/usr/local/share/bridgevm/devices.py <<'DEVICES'"
-                    cat "$here/fedora-devices.py"
-                    cat <<'GUEST'
-DEVICES
+                if (( app_input )); then
+                    # A separate firmware framebuffer splits GNOME's absolute pointer coordinates.
+                    gpu+=(BRIDGEVM_RAMFB=0)
+                    runner+=(--app-input)
+                else
+                    gpu+=(BRIDGEVM_XHCI_SETUP_INPUT_ACTIONS=text:a
+                          "BRIDGEVM_XHCI_SETUP_INPUT_SERIAL_MARKER=Fedora devices ready for input")
+                    cat >> "$seed/user-data" <<'GUEST'
 # The GNOME session is still running. PID 1 starts the check outside cloud-init's SELinux domain.
 if ! systemd-run --wait --pipe --quiet --collect --property=RuntimeMaxSec=120 \
     python3 /usr/local/share/bridgevm/devices.py --guest >/run/devices.log 2>&1; then
@@ -207,7 +220,7 @@ if ! systemd-run --wait --pipe --quiet --collect --property=RuntimeMaxSec=120 \
     exit 1
 fi
 GUEST
-                } >> "$seed/user-data"
+                fi
             fi
         fi
     fi
@@ -243,6 +256,11 @@ GUEST
         if (( devices )); then
             cat "$work/devices.log"
             tr -d '\r' < "$serial" | grep -a '^Fedora devices'
+            if (( app_input )); then
+                for receipt in 'Shell ready' 'GTK Right OK' 'GTK click OK'; do
+                    tr -d '\r' < "$serial" | grep -aFx "Fedora devices: $receipt" >/dev/null
+                done
+            fi
             grep -Fxq 'Fedora devices host OK' "$work/devices.log"
             tr -d '\r' < "$serial" | grep -aFx 'Fedora devices guest OK' >/dev/null
         fi

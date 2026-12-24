@@ -132,6 +132,8 @@ impl VirtioPciGpu {
             );
         }
 
+        // Checkpoints don't encode a view. Never apply a pre-restore crop to restored pixels.
+        self.gpu.last_set_scanout_rect = None;
         self.gpu.scanout_resource = if input.read_bool() {
             Some(input.read_u32())
         } else {

@@ -34,7 +34,7 @@ struct HvfVMSettingsSheet: View {
             switch self {
             case .general: "VM name rename start this VM when BridgeVM opens startup all VMs keep Mac awake while Windows is running or installing sleep when the VM window closes suspend pause shut down \(ControlDisplayCloseChoice.background.title)"
             case .hardware: "memory RAM CPUs cores processors resources use defaults reset virtual disk size expand new data disks add remove storage"
-            case .display: "resolution automatic install display driver GPU"
+            case .display: "startup resolution automatic install display driver GPU"
             case .sharing: "share a shared Mac Windows folder clipboard copy paste print to Mac open Windows links files on Mac"
             case .network: "enable networking port forwarding forwards internet"
             case .input: "keyboard Command key Windows Mac shortcuts"
@@ -182,7 +182,7 @@ struct HvfVMSettingsSheet: View {
             Section("Display") {
                 if session.config.offersRetinaResolution && !session.config.virtioGpu3d {
                     HvfRetinaResolutionToggle(session: session, setting: binding(\.retinaResolution))
-                    help("Experimental: on a Retina display, Windows uses the window’s native pixels with 200% scaling. This can increase CPU usage.")
+                    help(HvfRetinaResolutionToggle.caption(session.config.retinaResolution))
                 }
                 HvfGuestResolutionPicker(session: session, selection: binding(\.guestResolution))
                 help("With the display driver installed, Windows adjusts its resolution to fit the window after startup.")

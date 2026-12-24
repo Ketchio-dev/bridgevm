@@ -52,6 +52,9 @@ jobs:
           # Standalone Fedora guest smoke and its fixtures have no native build
           # consumers. Keep both sides of renames and all other paths in scope.
           files=$(printf '%s\n' "$files" | sed -E '/^scripts\/linux\/(fedora-smoke\.sh|fedora-desktop-guest\.sh|(test-)?fedora-(desktop|devices)\.py|(venus-readback|zink-shader)\.c|(test-)?venus-scene\.sh)$/d')
+          # The VM benchmark contract runs in truth below and, like scripts/perf/,
+          # is not an input to any native job.
+          files=$(printf '%s\n' "$files" | sed '/^tests\/integration\/vm-bench-contract\.py$/d')
           # Rust jobs skip only when every file is documentation, another
           # workflow or the perf harness (Rust tests read Swift sources and
           # scripts, so nothing else is safe to skip).
@@ -331,8 +334,8 @@ jobs:
         run: bash scripts/run-xctest-shim-suites.sh
 
   macos-contracts:
-    # The macOS halves of three contract suites. Each needs macOS (Swift and
-    # xcrun, hdiutil and plutil, the Darwin rename path) but
+    # These contracts need macOS (Swift and xcrun, hdiutil and plutil,
+    # APFS cloning, the Darwin rename path) but
     # only minutes of it, and macOS runners are the CI bottleneck, so they
     # share one runner. Each suite is its own step and runs even when an
     # earlier one failed.
@@ -364,6 +367,10 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 15
         run: scripts/check-snapshot-evidence-contracts.sh
+      - name: Linux desktop launcher contracts (APFS, no VM)
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 5
+        run: /usr/bin/python3 -B scripts/linux/test-run-desktop.py -v
       - name: native UI host contracts (no NSApplication or app launch)
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         timeout-minutes: 30
