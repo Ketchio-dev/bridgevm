@@ -161,7 +161,10 @@ class ChangedAreas(unittest.TestCase):
                 self.assertIn(path, commands)
         for files in [[path] for path in automation] + [automation + ["docs/vmctl.md", ".github/workflows/host-python-contracts.yml"]]:
             with self.subTest(files=files):
-                self.assertEqual(self.areas(files), dict(self.areas(["README.md"]), rust="true"))
+                expected = dict(self.areas(["README.md"]), rust="true")
+                if "scripts/vmctl_frame.py" in files:
+                    expected["host_contracts"] = "true"  # Also used by the Linux launcher.
+                self.assertEqual(self.areas(files), expected)
         for other in ("scripts/vmctl_new.py", "tests/integration/vmctl-new-test.py", "scripts/win-assets/bvagent.ps1",
                       "scripts/live-gates/guest_input_queue.py", "apps/macos/Package.swift",
                       "crates/bridgevm-cli/src/main.rs", ".github/workflows/ci.yml"):
