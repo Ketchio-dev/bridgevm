@@ -123,7 +123,11 @@ pub(super) fn command_wire_line(command: &str) -> String {
 }
 
 pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
-    if is_direct_agent_command(command) {
+    if let Some(args) = controls_args(command) {
+        out.push_str("BUTTONS1 ");
+        out.push_str(args);
+        out.push('\n');
+    } else if is_direct_agent_command(command) {
         let wire = if super::window_protocol::window_request_id(command).is_some() {
             "WINLIST"
         } else if command.starts_with("STARTAPP ") {
@@ -138,6 +142,22 @@ pub(super) fn write_command_wire_line_into(command: &str, out: &mut String) {
         base64_encode_into(command.as_bytes(), out);
         out.push('\n');
     }
+}
+
+/// PING keeps an older relay out of the shell. BUTTONS1 is wire-only, never a raw verb.
+pub(super) fn controls_args(command: &str) -> Option<&str> {
+    let args = command.strip_prefix("PING BVCONTROLS1 ")?;
+    let (id, target) = args.split_once(' ')?;
+    let (hwnd, pid) = target.split_once(' ')?;
+    let positive = |s: &str, max: u64| {
+        matches!(s.as_bytes().first(), Some(b'1'..=b'9'))
+            && s.parse::<u64>().is_ok_and(|value| value <= max)
+    };
+    (valid_request_id(id)
+        && !id.bytes().any(|b| b.is_ascii_uppercase())
+        && positive(hwnd, i64::MAX as u64)
+        && positive(pid, u64::from(u32::MAX)))
+    .then_some(args)
 }
 
 /// Only the host receipt carries vmctl's launch UUID. Guest Tools takes a single base64 AppID;

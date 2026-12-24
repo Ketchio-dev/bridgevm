@@ -311,6 +311,41 @@ print(json.dumps(report))
                 await self.call(client, "pointer_pixel", vm=self.vm, frameId=key, action="click", x=0, y=0, error=True)
             self.assertEqual(self.fixture.commands, [])
 
+    async def test_controls_requires_windows_and_uses_only_the_read_only_guest_lane(self):
+        target = dict(vm=self.vm, hwnd="123", pid=456)
+        for group in ("controls", "windows"):
+            async with self.client("--vm", self.vm, "--allow", group) as client:
+                self.assertNotIn("bridgevm_controls", [t.name for t in (await client.list_tools()).tools])
+                await self.call(client, "controls", error=True, **target)
+        async with self.client("--vm", self.vm, "--allow", "controls", "--allow", "windows") as client:
+            tools = {t.name: t for t in (await client.list_tools()).tools}
+            self.assertTrue(tools["bridgevm_controls"].annotations.read_only_hint)
+            self.assertFalse({"bridgevm_exec", "bridgevm_pointer", "bridgevm_focus_window", "bridgevm_screenshot"} & tools.keys())
+            for bad in (dict(vm="other-vm"), dict(hwnd="123\n"), dict(pid=True), dict(hwnd=str(2**63)), dict(action="click")):
+                await self.call(client, "controls", error=True, **dict(target, **bad))
+            self.assertEqual(self.fixture.calls, [])
+            self.fixture.window = "123 456 20 10 800 600"
+            self.hold_inspect()
+            root = self.fixture.bridgevm.parent
+            pending = asyncio.create_task(self.call(client, "controls", **target))
+            try:
+                async with asyncio.timeout(5):
+                    while not (root / "held").exists():
+                        await asyncio.sleep(.02)
+                await self.call(client, "windows", vm=self.vm, error=True)
+                await self.call(client, "status", vm=self.vm)
+                self.assertEqual(self.fixture.commands, [])
+            finally:
+                (root / "release").touch()
+                data = await pending
+            self.assertEqual(data["buttons"][0]["automationId"], "num7Button")
+            self.assertNotIn("title", json.dumps(data))
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["WINLIST", "PING", "WINLIST"])
+            with patch.object(vmctl_fixture, "reply", lambda c: (c, "private diagnostic")):
+                failed = await self.call(client, "controls", error=True, **target)
+            self.assertNotIn("private", json.dumps(failed))
+            self.assertNotIn("buttons", failed)
+
     async def test_focus_requires_both_permissions_and_a_fresh_foreground_observation(self):
         target = dict(vm=self.vm, hwnd="123", pid=456)
         for group in ("windows", "focus"):

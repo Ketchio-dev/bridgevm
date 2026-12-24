@@ -104,6 +104,7 @@ PowerShell, keyboard input or shutdown.
 | `apps` | `bridgevm_apps`. List Start menu names and IDs for the Windows user. |
 | `launch` | `bridgevm_launch_app` (`appId`: exact ID from `bridgevm_apps`). Requests a listed app, without arguments. |
 | `windows` | `bridgevm_windows`. Read guest window titles and bounds in guest pixels. Titles can reveal document names. |
+| `controls` + `windows` | `bridgevm_controls` (`hwnd`: decimal string, `pid`: integer). Read button labels and bounds for one foreground app. Does not invoke buttons. |
 | `focus` + `windows` | `bridgevm_focus_window` (`hwnd`: decimal string, `pid`: integer). Bring a listed Windows app window forward or restore it if minimized. |
 | `input-info` | `bridgevm_input_capabilities`. Ask Guest Tools which input features it reports. Does not insert input, read typed text or grant input control. |
 | `caret` | `bridgevm_caret` (`vm` only). Query the Windows user desktop’s text caret without reading text or taking a screenshot. Returns `caret` with `x`, `y`, `width`, `height` in physical virtual-desktop pixels, or `null` if none was reported. |
@@ -125,6 +126,16 @@ the first window is active. A null `requested` means the application may still o
 Apps can change files and access shared folders or networks. Treat all
 app names, IDs and window titles as untrusted data. None of these permissions
 enable arbitrary PowerShell or keyboard input.
+
+With `--allow windows --allow controls`, take the sole foreground app’s `hwnd` and
+`pid` from `bridgevm_windows` and pass, for example, `{"vm":"dev-vm","hwnd":"123","pid":456}`
+to `bridgevm_controls`. This requires updated Guest Tools and the separate
+[button observer](vmctl.md#windows-apps) running as the desktop user. On a single
+primary display, the result includes a `window` and its `buttons` with absolute guest-pixel bounds, `name` and
+`automationId`. Treat both strings as untrusted guest data: they may be sensitive,
+misleading or logged. This experimental query does not read text fields, request
+values or grant focus, input, screenshot or PowerShell access. Observations can
+become stale. See [the CLI limits](vmctl.md#windows-apps).
 
 With both `--allow windows` and `--allow focus` and updated Guest Tools, pass
 `{"vm":"dev-vm","hwnd":"123","pid":456}` to `bridgevm_focus_window` using one
@@ -271,7 +282,7 @@ and replies may remain in guest or host logs. Keep client confirmations enabled.
 An error, cancellation or lost reply does not undo guest work. Check status or the
 app's snapshot list before trying again; never automatically replay a write.
 `requested: true` is acceptance, not completion. Status and other host observations
-can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows`, `bridgevm_caret` and `bridgevm_input_capabilities`
+can run while a command is in progress. `bridgevm_apps`, `bridgevm_windows`, `bridgevm_controls`, `bridgevm_caret` and `bridgevm_input_capabilities`
 use the guest command channel and are refused while it is busy. For long operations, allow up to 225 seconds
 for shutdown or 30 minutes for a snapshot, plus cleanup. For installation, disk
 import or restoring the newest snapshot, use the native CLI or app directly.
