@@ -2,20 +2,6 @@
 
 use crate::*;
 
-#[path = "vcpu_coordination/run_failure.rs"]
-mod run_failure;
-pub(crate) use run_failure::run_hvf_vcpu_once;
-#[path = "vcpu_coordination/secondary_stop.rs"]
-mod secondary_stop;
-pub(crate) use secondary_stop::SecondaryUnexpectedStop;
-#[path = "vcpu_coordination/shutdown.rs"]
-mod shutdown;
-#[path = "vcpu_coordination/shutdown_join.rs"]
-mod shutdown_join;
-pub(crate) use shutdown_join::SecondaryVcpuStopResult;
-#[path = "vcpu_coordination/stop_outcome.rs"]
-mod stop_outcome;
-
 pub(crate) struct VcpuControl {
     pub(crate) state: Mutex<PsciState>,
     pub(crate) condvar: Condvar,
@@ -86,13 +72,52 @@ impl VcpuControl {
         // owner cannot withdraw and destroy this handle until the call returns.
         let _ = self.with_published_vcpu(|vcpu| unsafe { hv_vcpus_exit(&vcpu, 1) });
     }
+
+    /// Wake an owner parked in PSCI Off. Shutdown is already published; taking
+    /// the state lock waits until the owner has released it into
+    /// `Condvar::wait`, so the wake cannot be lost. A poisoned lock still wakes
+    /// the owner: every one must be joined.
+    pub(crate) fn notify_shutdown(&self) {
+        let _state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.condvar.notify_all();
+    }
+
+    /// Print why this vCPU stops for good, then stop the primary with it.
+    /// Published before the wake, so the primary's next exit sees it.
+    pub(crate) fn fail(&self, primary_vcpu: HvVcpuT, why: std::fmt::Arguments<'_>) {
+        println!("secondary vCPU{} {why}", self.index);
+        self.run_error.store(true, Ordering::SeqCst);
+        // SAFETY: the primary owns this handle until all secondaries are joined.
+        unsafe { hv_vcpus_exit(&primary_vcpu, 1) };
+    }
+}
+
+/// What the primary and every secondary share during one boot.
+pub(crate) struct SecondaryShared {
+    pub(crate) shutdown: AtomicBool,
+    pub(crate) terminal: SecondaryTerminalSignal,
+    pub(crate) controls: Vec<Arc<VcpuControl>>,
+    pub(crate) primary_vcpu: HvVcpuT,
+    pub(crate) ram_base: usize,
+    pub(crate) ram_size: usize,
+    pub(crate) platform: Arc<Mutex<VirtPlatform>>,
+    /// A secondary's MMIO asks for one pre-run drain.
+    pub(crate) pre_run_drain_pending: AtomicBool,
+    pub(crate) max_exits: u64,
 }
 
 pub(crate) struct SecondaryVcpuSet {
-    pub(crate) shutdown: Arc<AtomicBool>,
-    pub(crate) terminal: Arc<SecondaryTerminalSignal>,
-    pub(crate) controls: Vec<Arc<VcpuControl>>,
+    pub(crate) shared: Arc<SecondaryShared>,
     pub(crate) handles: Vec<JoinHandle<()>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SecondaryVcpuStopResult {
+    pub(crate) exit_counts: Vec<(u64, u64)>,
+    pub(crate) run_error: bool,
 }
 
 /// Carries a terminal PSCI request made by any secondary vCPU back to the
@@ -145,133 +170,104 @@ impl AutomationGate {
     }
 }
 
-#[cfg(test)]
-mod automation_gate_tests {
-    use super::*;
-
-    #[test]
-    fn default_gate_runs_initially_then_only_after_serial_or_host_tick() {
-        let mut gate = AutomationGate::new(false);
-
-        assert!(gate.should_check(false));
-        gate.note_checked();
-        assert!(!gate.should_check(false));
-        assert!(gate.should_check(true));
-        gate.note_checked();
-        assert!(!gate.should_check(false));
-
-        gate.mark_serial_output_dirty();
-        assert!(gate.should_check(false));
-    }
-
-    #[test]
-    fn opt_in_automation_preserves_always_check_behavior() {
-        let mut gate = AutomationGate::new(true);
-
-        assert!(gate.should_check(false));
-        gate.note_checked();
-        assert!(gate.should_check(false));
-    }
-
-    #[test]
-    fn periodic_timer_gate_skips_ordinary_cpu0_exits_between_host_wakes() {
-        let mut gate = AutomationGate::new(false);
-
-        assert!(gate.should_check(false));
-        gate.note_checked();
-        for _ in 0..1_000 {
-            assert!(!gate.should_check(false));
-        }
-
-        assert!(gate.should_check(true));
-        gate.note_checked();
-        assert!(!gate.should_check(false));
-    }
-}
-
-pub(crate) struct SecondaryVcpuSpawnConfig {
-    pub(crate) cpu_count: u64,
-    pub(crate) primary_vcpu: HvVcpuT,
-    pub(crate) ram_base: usize,
-    pub(crate) ram_size: usize,
-    pub(crate) platform: Arc<Mutex<VirtPlatform>>,
-    pub(crate) max_exits: u64,
-}
-
-pub(crate) struct SecondaryVcpuThreadContext {
-    pub(crate) shutdown: Arc<AtomicBool>,
-    pub(crate) terminal: Arc<SecondaryTerminalSignal>,
-    pub(crate) primary_vcpu: HvVcpuT,
-    pub(crate) ram_base: usize,
-    pub(crate) ram_size: usize,
-    pub(crate) platform: Arc<Mutex<VirtPlatform>>,
-    /// A secondary's MMIO asks for one pre-run drain.
-    pub(crate) pre_run_drain_pending: Arc<AtomicBool>,
-    pub(crate) controls: Vec<Arc<VcpuControl>>,
-    pub(crate) max_exits: u64,
-}
-
 impl SecondaryVcpuSet {
-    pub(crate) fn spawn(config: SecondaryVcpuSpawnConfig) -> Self {
-        let SecondaryVcpuSpawnConfig {
-            cpu_count,
-            primary_vcpu,
-            ram_base,
-            ram_size,
-            platform,
-            max_exits,
-        } = config;
-        let pre_run_drain_pending = Arc::new(AtomicBool::new(true));
+    pub(crate) fn spawn(shared: SecondaryShared) -> Self {
         // Own each handle as soon as it is spawned: a later spawn failure
         // unwinds through this set and joins the already-started owners.
         let mut set = Self {
-            shutdown: Arc::new(AtomicBool::new(false)),
-            terminal: Arc::new(SecondaryTerminalSignal::new()),
-            controls: (1..cpu_count)
-                .map(|index| Arc::new(VcpuControl::new(index)))
-                .collect(),
+            shared: Arc::new(shared),
             handles: Vec::new(),
         };
-        for control in &set.controls {
+        for control in &set.shared.controls {
             let control = Arc::clone(control);
-            let controls_for_thread = set.controls.clone();
-            let shutdown = Arc::clone(&set.shutdown);
-            let terminal = Arc::clone(&set.terminal);
-            let platform = Arc::clone(&platform);
-            let pre_run_drain_pending = Arc::clone(&pre_run_drain_pending);
+            let shared = Arc::clone(&set.shared);
             let handle = thread::Builder::new()
                 .name(format!("bridgevm-hvf-vcpu{}", control.index))
                 .spawn(move || {
                     raise_vcpu_qos();
                     let _membership = crate::frame_workgroup::join();
-                    secondary_vcpu_thread(
-                        control,
-                        SecondaryVcpuThreadContext {
-                            shutdown,
-                            terminal,
-                            primary_vcpu,
-                            ram_base,
-                            ram_size,
-                            platform,
-                            pre_run_drain_pending,
-                            controls: controls_for_thread,
-                                            max_exits,
-                        },
-                    )
+                    secondary_vcpu_thread(&control, &shared)
                 })
                 .expect("spawn secondary vCPU thread");
             set.handles.push(handle);
         }
         set
     }
-    pub(crate) fn terminal_action(&self) -> Option<PsciTerminalAction> {
-        self.terminal.action()
+
+    /// The secondary, if any, that failed; the primary stops with it.
+    pub(crate) fn failed_cpu(&self) -> Option<u64> {
+        let mut controls = self.shared.controls.iter();
+        let failed = controls.find(|control| control.run_error.load(Ordering::SeqCst))?;
+        Some(failed.index)
+    }
+
+    fn join_owners(&mut self) -> thread::Result<()> {
+        if self.handles.is_empty() {
+            return Ok(());
+        }
+        self.shared.shutdown.store(true, Ordering::SeqCst);
+        for control in &self.shared.controls {
+            control.notify_shutdown();
+        }
+        for control in &self.shared.controls {
+            control.request_exit_if_published();
+        }
+        // Interpret failures only after every owner is joined. An early panic
+        // must not detach later owners while the caller tears down guest RAM.
+        let mut outcome = Ok(());
+        for handle in std::mem::take(&mut self.handles) {
+            outcome = outcome.and(handle.join());
+        }
+        outcome
+    }
+
+    /// A panicked owner is a fatal run error like any other, not a panic of
+    /// the stop path: the stop save (UEFI vars, final F_FULLFSYNC) still runs.
+    pub(crate) fn shutdown_and_join(mut self) -> SecondaryVcpuStopResult {
+        let panicked = self.join_owners().is_err();
+        if panicked {
+            // The panic hook already logged the message.
+            println!("secondary vCPU thread panicked; stopping the VM");
+        }
+        let controls = self.shared.controls.iter();
+        SecondaryVcpuStopResult {
+            exit_counts: controls
+                .map(|control| (control.index, control.exits.load(Ordering::SeqCst)))
+                .collect(),
+            run_error: panicked || self.failed_cpu().is_some(),
+        }
+    }
+}
+
+impl Drop for SecondaryVcpuSet {
+    fn drop(&mut self) {
+        // A primary panic may already be unwinding. Join every owner, but leave
+        // panic reporting to the explicit stop path rather than double-panicking.
+        let _ = self.join_owners();
+    }
+}
+
+impl SecondaryVcpuStopResult {
+    /// A failure may be published after CPU0 accepted PSCI SYSTEM_RESET, so the
+    /// joined result decides before any reboot. A primary error already chosen
+    /// stays the stop reason.
+    pub(crate) fn merge_run_error(
+        &self,
+        fatal_run_error: &mut bool,
+        requested_reset: &mut bool,
+        stop_reason: &mut String,
+    ) {
+        if self.run_error && !*fatal_run_error {
+            *stop_reason = "secondary vCPU fatal run error".into();
+        }
+        *fatal_run_error |= self.run_error;
+        *requested_reset &= !*fatal_run_error;
     }
 }
 
 #[cfg(test)]
 #[path = "vcpu_coordination_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// User-initiated QoS for a vCPU thread: the guest's own work, which the user
 /// is waiting on, still below the Mac's own interface (user-interactive). QoS
@@ -284,26 +280,5 @@ pub(crate) fn raise_vcpu_qos() {
     let status = unsafe { libc::pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0) };
     if status != 0 {
         eprintln!("vCPU thread: QoS not raised: {status}");
-    }
-}
-
-#[cfg(test)]
-mod qos_tests {
-    #[test]
-    fn a_vcpu_thread_runs_at_user_initiated_qos() {
-        let qos = std::thread::spawn(|| {
-            super::raise_vcpu_qos();
-            let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
-            let mut relative = 0;
-            // SAFETY: reads the calling thread's own QoS into two locals.
-            let status = unsafe {
-                libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative)
-            };
-            assert_eq!(status, 0);
-            class as u32
-        })
-        .join()
-        .unwrap();
-        assert_eq!(qos, libc::qos_class_t::QOS_CLASS_USER_INITIATED as u32);
     }
 }

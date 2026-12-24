@@ -174,7 +174,6 @@ pub(crate) const SMCCC_VERSION: u64 = 0x8000_0000;
 // the protocol. Keeping a second copy here is what let the primary and
 // secondary loops drift into separate handlers.
 
-pub(crate) const MPIDR_RES1_BIT: u64 = 0x8000_0000;
 
 pub(crate) struct HvVmGuard;
 
@@ -198,9 +197,4 @@ impl Drop for HvVcpuGuard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PsciState {
-    Off,
-    OnPending,
-    On,
-}
+pub(crate) use bridgevm_hvf::psci::CpuState as PsciState;

@@ -259,7 +259,7 @@ impl Resume {
         secondaries: Option<&SecondaryVcpuSet>,
         platform: &Arc<Mutex<VirtPlatform>>,
     ) -> io::Result<()> {
-        let controls = secondaries.map_or(&[][..], |set| set.controls.as_slice());
+        let controls = secondaries.map_or(&[][..], |set| set.shared.controls.as_slice());
         let mut states = self.state.vcpus.into_iter();
         let primary = states
             .next()

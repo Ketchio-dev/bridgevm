@@ -10,14 +10,19 @@ impl BootGeneration {
     pub(super) unsafe fn start(probe: &mut Probe<'_>) -> Self {
         let (config, vcpu, supervision) = (probe.config, probe.vcpu, probe.supervision);
         let secondary_vcpus = (config.smp_cpus > 1).then(|| {
-            SecondaryVcpuSet::spawn(SecondaryVcpuSpawnConfig {
-                cpu_count: config.smp_cpus,
+            let controls = (1..config.smp_cpus).map(|index| Arc::new(VcpuControl::new(index)));
+            let shared = SecondaryShared {
+                shutdown: AtomicBool::new(false),
+                terminal: SecondaryTerminalSignal::new(),
+                controls: controls.collect(),
                 primary_vcpu: vcpu,
                 ram_base: probe.ram as usize,
                 ram_size: config.ram_size,
                 platform: Arc::clone(probe.platform),
+                pre_run_drain_pending: AtomicBool::new(true),
                 max_exits: config.max_exits,
-            })
+            };
+            SecondaryVcpuSet::spawn(shared)
         });
         let watchdog_generation = &supervision.watchdog_generation;
         let boot_generation = begin_watchdog_generation(watchdog_generation);

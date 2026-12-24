@@ -164,7 +164,7 @@ impl BootGeneration {
                 );
                 // The secondaries leave the gate only to end.
                 if let Some(set) = self.secondary_vcpus.as_ref() {
-                    set.shutdown.store(true, Ordering::SeqCst);
+                    set.shared.shutdown.store(true, Ordering::SeqCst);
                 }
                 crate::pause_gate::GATE.release_secondaries();
                 Err("suspended to disk".into())
@@ -214,7 +214,7 @@ impl BootGeneration {
         let controls = self
             .secondary_vcpus
             .as_ref()
-            .map_or(&[][..], |set| set.controls.as_slice());
+            .map_or(&[][..], |set| set.shared.controls.as_slice());
         let off = |control: &VcpuControl| {
             *control.state.lock().expect("secondary vCPU state mutex") == PsciState::Off
         };
@@ -272,26 +272,33 @@ impl BootGeneration {
     /// stops the boot here.
     #[inline]
     unsafe fn run_vcpu0(&mut self, probe: &mut Probe<'_>) -> Result<u32, String> {
-        let reason = match run_hvf_vcpu_once(probe.vcpu, probe.exit, self.secondary_vcpus.as_ref())
-        {
-            Ok(reason) => reason,
-            Err(r) => {
-                hv_vcpu_get_reg(probe.vcpu, HV_REG_PC, &mut self.last_pc);
-                *probe.fatal_vcpu_run_error = true;
-                return Err(r.to_string());
-            }
+        let status = hv_vcpu_run(probe.vcpu);
+        let secondaries = self.secondary_vcpus.as_ref();
+        let error = if status != 0 {
+            Some(format!("hv_vcpu_run error {status:#x}"))
+        } else {
+            // A failing secondary wakes vCPU0, or cancels its next run.
+            secondaries
+                .and_then(SecondaryVcpuSet::failed_cpu)
+                .map(|index| format!("secondary vCPU{index} fatal run error"))
         };
-        self.exits += 1;
-        if let Some((reason, reset)) = self
-            .secondary_vcpus
-            .as_ref()
-            .and_then(SecondaryVcpuSet::psci_stop_reason)
-        {
-            self.psci_calls += 1;
-            self.requested_system_reset = reset;
-            return Err(reason);
+        if let Some(error) = error {
+            hv_vcpu_get_reg(probe.vcpu, HV_REG_PC, &mut self.last_pc);
+            *probe.fatal_vcpu_run_error = true;
+            return Err(error);
         }
-        Ok(reason)
+        self.exits += 1;
+        if let Some(action) = secondaries.and_then(|set| set.shared.terminal.action()) {
+            return Err(self.psci_stop(action));
+        }
+        Ok((*probe.exit).reason)
+    }
+
+    /// The stop for a guest SYSTEM_OFF or SYSTEM_RESET, from any vCPU.
+    fn psci_stop(&mut self, action: PsciTerminalAction) -> String {
+        self.psci_calls += 1;
+        self.requested_system_reset = action == PsciTerminalAction::SystemReset;
+        psci_stop_reason(action)
     }
 
     /// Which host wakes this exit answers, each wake's fired flag consumed
@@ -426,7 +433,7 @@ impl BootGeneration {
                 hv_vcpu_get_reg(vcpu, HV_REG_X0 + 3, &mut context);
                 let result = match self.secondary_vcpus.as_ref() {
                     Some(secondary_vcpus) => psci_cpu_on(
-                        &secondary_vcpus.controls,
+                        &secondary_vcpus.shared.controls,
                         target,
                         entry,
                         context,
@@ -449,7 +456,7 @@ impl BootGeneration {
                 let controls = self
                     .secondary_vcpus
                     .as_ref()
-                    .map(|vcpus| vcpus.controls.as_slice())
+                    .map(|vcpus| vcpus.shared.controls.as_slice())
                     .unwrap_or(&[]);
                 let result = psci_affinity_info(controls, target, level);
                 hv_vcpu_set_reg(vcpu, HV_REG_X0, result);
@@ -457,18 +464,12 @@ impl BootGeneration {
             id if crate::trng_dispatch::is_trng_function(id) => {
                 crate::trng_dispatch::handle_trng_hvc(vcpu, id);
             }
-            value if psci_terminal_action(value) == Some(PsciTerminalAction::SystemOff) => {
-                self.psci_calls += 1;
-                return Err(psci_stop_reason(PsciTerminalAction::SystemOff));
-            }
-            value if psci_terminal_action(value) == Some(PsciTerminalAction::SystemReset) => {
-                self.psci_calls += 1;
-                self.requested_system_reset = true;
-                return Err(psci_stop_reason(PsciTerminalAction::SystemReset));
-            }
-            _ => {
-                hv_vcpu_set_reg(vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
-            } // NOT_SUPPORTED
+            _ => match psci_terminal_action(func) {
+                Some(action) => return Err(self.psci_stop(action)),
+                None => {
+                    hv_vcpu_set_reg(vcpu, HV_REG_X0, PSCI_NOT_SUPPORTED);
+                }
+            },
         }
         // HVF reports the HVC exit PC already PAST the `hvc` instruction
         // (unlike a data abort, where the PC is AT the faulting insn). So
