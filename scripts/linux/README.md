@@ -168,12 +168,26 @@ uv run --script /path/to/bridgevm/scripts/linux/desktop_mcp.py --socket /path/to
   Count pixels from zero at the top left of the returned image, including for
   crops, before any client scaling. The raw socket request adds `"command":"click"`.
   A new screenshot (even from another client), key or power request replaces or
-  clears the old target. One click attempt consumes it. A changed publication
+  clears the old target. One click or resize attempt consumes it. A changed publication
   sequence or size also requires a new screenshot; moving desktops may be too
   busy. These checks are not atomic with delivery. The frame may be stale, and
   input can reach firmware, another control or a dialog. Confirm the target and
   check the result visually: `queued: true` means only a control-file write.
   Never repeat an unconfirmed click.
+- For display changes, start with `--control-socket --allow-resize` and give MCP
+  **both** `--allow screen --allow resize`. This grants neither clicks nor keys.
+  Call `bridgevm_linux_resize` with the IDs from the latest full screenshot or crop:
+  `{"sessionId":"ID","frameId":"FRAME","mode":"1440x900"}`. Same-account socket
+  clients can do this directly by adding `"command":"resize"`. The only modes are
+  `1280x800`, `1440x900`, `1600x900` and `1920x1080`. Resize shares the single-use
+  target with click. It requires unchanged source dimensions, not unchanged pixels:
+  a repaint at the same size is fine. A new screenshot, key or power request
+  invalidates the earlier target across all clients.
+  `queued: true` confirms only a write, **not** a mode switch. The launcher does not
+  wait for Linux. Take a new screenshot and check `metadata.sourceWidth`,
+  `metadata.sourceHeight` and the actual content before acting. The image may be
+  stale, Linux may not switch, and requesting the current mode may do nothing.
+  Never replay an uncertain request.
 - Separately, `--allow power` enables `bridgevm_linux_request_power_button`.
   Supply `{"sessionId":"ID"}` from status only after checking the target and
   confirming you intend to press the button. It can discard unsaved work.

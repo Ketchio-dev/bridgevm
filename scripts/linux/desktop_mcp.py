@@ -32,6 +32,8 @@ SCREEN = "bridgevm_linux_screenshot"
 POWER = "bridgevm_linux_request_power_button"
 KEY = "bridgevm_linux_key"
 CLICK = "bridgevm_linux_click"
+RESIZE = "bridgevm_linux_resize"
+MODES = ("1280x800", "1440x900", "1600x900", "1920x1080")
 TAPS = ("enter", "esc", "space", "tab", "left", "right", "up", "down")
 
 
@@ -62,6 +64,12 @@ def tools(allow):
                                 "top left. Use sessionId and frameId from that image. Requires --allow-click on the "
                                 "launcher. Can confirm dialogs. Not proof of delivery. Never replay a lost click.",
                                 dict(sessionId=session, frameId=session, x=pixel, y=pixel), ["sessionId", "frameId", "x", "y"])
+    if "screen" in allow and "resize" in allow:
+        available[RESIZE] = tool(RESIZE, "Queue a Linux display mode request with the latest screenshot's sessionId "
+                                 "and frameId. Requires --allow-resize on the launcher. Check source size and content "
+                                 "in a new screenshot; queued does not confirm a switch. Never repeat a lost request.",
+                                 dict(sessionId=session, frameId=session, mode=dict(type="string", enum=list(MODES))),
+                                 ["sessionId", "frameId", "mode"])
     if "power" in allow:
         available[POWER] = tool(POWER, "Queue one ACPI power button press using sessionId from bridgevm_linux_status. "
                                       "Linux may prompt, suspend, shut down or ignore it. This does not wait for shutdown. "
@@ -88,6 +96,9 @@ def request(name, args):
             and valid_session(args["sessionId"]) and valid_session(args["frameId"])
             and all(type(args[k]) is int and 0 <= args[k] < 16384 for k in ("x", "y"))):
         return {"command": "click", **args}
+    if (name == RESIZE and args.keys() == {"sessionId", "frameId", "mode"}
+            and valid_session(args["sessionId"]) and valid_session(args["frameId"]) and args["mode"] in MODES):
+        return {"command": "resize", **args}
     if name == POWER and args.keys() == {"sessionId"} and valid_session(args["sessionId"]):
         return {"command": "request-power-button", "sessionId": args["sessionId"]}
     raise ValueError
@@ -208,7 +219,7 @@ def response(name, sent, reply):
         if error not in ("invalid-request", "frame-unavailable", "invalid-crop", "too-large", "exited",
                          "already-requested", "stale-session", "stale-frame", "control-unavailable", "unconfirmed"):
             raise ValueError
-        if name in (KEY, CLICK):
+        if name in (KEY, CLICK, RESIZE):
             return result(dict(reply, queued=None if error == "unconfirmed" else False))
         # A refusal says nothing about an earlier attempt, even on this same socket.
         return result(dict(reply, requested=None) if name == POWER else reply)
@@ -218,7 +229,7 @@ def response(name, sent, reply):
         return result(reply)
     if name == SCREEN and reply.keys() - {"frameId"} == {"ok", "metadata", "pngBase64", "sessionId"}:
         return screenshot(reply, sent.get("crop"))
-    if (name in (KEY, CLICK) and reply.keys() == {"ok", "queued", "sessionId"}
+    if (name in (KEY, CLICK, RESIZE) and reply.keys() == {"ok", "queued", "sessionId"}
             and reply["sessionId"] == sent["sessionId"] and reply["queued"] is True):
         return result(reply)
     if (name == POWER and reply.keys() == {"ok", "requested", "sessionId"}
@@ -254,14 +265,14 @@ async def serve(path, pinned, available):
                     sending = True
                     await loop.sock_sendall(peer, wire)
                     reply = await read_reply(loop, peer)
-            if name == SCREEN and CLICK not in available and isinstance(reply, dict):
+            if name == SCREEN and CLICK not in available and RESIZE not in available and isinstance(reply, dict):
                 reply.pop("frameId", None)
             return response(name, message, reply)
         except (OSError, ValueError, RecursionError, struct.error, zlib.error):
             if not sending:
                 return result(dict(ok=False, error="Check the original launcher's private socket and restart MCP."))
-            if name in (KEY, CLICK):
-                return result(dict(ok=False, queued=None, error="Input unconfirmed. Do not repeat it."))
+            if name in (KEY, CLICK, RESIZE):
+                return result(dict(ok=False, queued=None, error="Request unconfirmed. Do not repeat it."))
             if name == POWER:
                 return result(dict(ok=False, requested=None, error="Power button press unconfirmed. Do not repeat it."))
             return result(dict(ok=False, error="No valid reply. Check the launcher; shutdown is not confirmed."))
@@ -277,7 +288,7 @@ async def serve(path, pinned, available):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--socket", required=True, help="Absolute path to the launcher's existing private control.sock")
-    parser.add_argument("--allow", choices=("screen", "power", "input", "click"), action="append", default=[])
+    parser.add_argument("--allow", choices=("screen", "power", "input", "click", "resize"), action="append", default=[])
     args = parser.parse_args()
     try:
         pinned = identity(args.socket)
