@@ -200,6 +200,7 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
     def test_stdio_signal_after_eof_still_stops_and_reaps(self):
         child = self.with_frame()
         child.stdin.close()
+        child.stdin = None  # Python 3.9 communicate() would flush the closed pipe in cleanup.
         with self.assertRaises(subprocess.TimeoutExpired):
             child.wait(timeout=0.25)
         child.terminate()
