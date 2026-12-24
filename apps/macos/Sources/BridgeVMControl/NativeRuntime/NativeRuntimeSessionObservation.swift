@@ -30,6 +30,8 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     let ownedProcess: NativeRuntimeProcessObservation?
     let lastOwnedExit: NativeRuntimeExitObservation?
     let graphicsMode: GraphicsMode?
+    /// Primary virtio-gpu PCI device offered by the current helper, not driver or scanout state.
+    var virtioGPUDevicePresent: Bool? = nil
     /// Whether the VM advertises Neptune (capset 7), not whether DXMT loaded. Nil until reported.
     var d3d11ForwardingAdvertised: Bool? = nil
     /// True while the app prepares a start (e.g. waits on a keychain prompt); omitted otherwise and by older apps.
@@ -45,7 +47,7 @@ struct NativeRuntimeSessionObservation: Codable, Equatable, Sendable {
     /// A replacement failed after startup and no successful replacement has been observed since.
     var audioOutputReplacementFailed: Bool? = nil
 
-    var canReportAudioStartup: Bool {
+    var canReportHelperStartup: Bool {
         ownership == .owned && ownedProcess != nil && ownedProcess != lastOwnedExit?.process
             && pendingStart != true && (connectionState == "booting" || connectionState == "connected")
     }

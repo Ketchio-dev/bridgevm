@@ -26,10 +26,11 @@ extension LibraryModel {
                 }
             }
             if session.hasPendingRuntimeStart { status.pendingStart = true }
-            if status.canReportAudioStartup, !session.hasRetainedAttachment,
+            if status.canReportHelperStartup, !session.hasRetainedAttachment,
                let controller = session.ownedController, controller.identity == session.ownedProcessIdentity,
                controller.process === session.process,
-               controller.activeHelperGeneration == session.audioNotice.helperGeneration {
+               controller.activeHelperGeneration == session.helperLogGeneration {
+                status.virtioGPUDevicePresent = session.deviceShape.virtioGPUDevicePresent
                 let notice = session.audioNotice
                 if !controller.config.audioEnabled { status.audioOutputStartup = .notRequested }
                 else if notice.soundOff { status.audioOutputStartup = .failed }

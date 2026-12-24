@@ -115,6 +115,9 @@ final class HvfEngineSession: ObservableObject {
     var runtimeTransitionInProgress = false
     var timer: Timer?
     private var runLog = HvfSessionRunLog()
+    // The runner's child events and the log can arrive in either order across a restart.
+    var helperLogGeneration: UInt64 = 0
+    var deviceShape = HvfDeviceShape()
     var readingRunLogBacklog: Bool { runLog.readingBacklog }
     var lastHeartbeatDate: Date?
     var openSettingsSheets = Set<ObjectIdentifier>()
@@ -371,6 +374,8 @@ final class HvfEngineSession: ObservableObject {
         appPacing.begin()
         resetObservedInput()
         runLog = HvfSessionRunLog()
+        helperLogGeneration = 0
+        deviceShape = HvfDeviceShape()
         displayDriverUnboundDismissed = false
         displayDriverUnbound = false
         guestToolsDriveAttached = false

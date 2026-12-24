@@ -51,6 +51,7 @@ extension HvfEngineSession {
     /// the agent within the same harness and keeps the gate open.
     func handle(_ event: BvAgentEvent) {
         append(event)
+        deviceShape.consume(event)
         switch event {
         case let .ready(host, _):
             guestStartApps = HvfGuestStartApps.advertised(host)
@@ -69,7 +70,9 @@ extension HvfEngineSession {
             // A recreated VMM opens the Mac's sound, microphone, port forwards and 3D again.
             if recreated {
                 disc = nil
-                audioNotice.reset(recreated: true)
+                helperLogGeneration += 1
+                deviceShape = HvfDeviceShape()
+                audioNotice.reset()
                 portForwardNotice.reset()
                 graphics3DStatus = .requested
                 graphics3DNoticeDismissedRun = nil

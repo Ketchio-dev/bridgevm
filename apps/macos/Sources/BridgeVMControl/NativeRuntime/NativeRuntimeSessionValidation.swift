@@ -15,7 +15,7 @@ extension NativeRuntimeCodec {
             guard ["exit", "uncaughtSignal", "unknown"].contains(exit.reason) else { throw NativeRuntimeError.invalidMessage }
         }
         try validateGraphicsMode(session)
-        if session.audioOutputStartup != nil && !session.canReportAudioStartup {
+        if !session.canReportHelperStartup && (session.audioOutputStartup != nil || session.virtioGPUDevicePresent != nil) {
             throw NativeRuntimeError.invalidMessage
         }
         if let failed = session.audioOutputReplacementFailed, !failed || session.audioOutputStartup != .started {
