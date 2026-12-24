@@ -1,4 +1,5 @@
-//! The deadline of vCPU0's next follow-up wake, kept by kqueue.
+//! The deadline of vCPU0's next follow-up wake, kept by kqueue. The HDA service
+//! tick paces itself with one too.
 //!
 //! macOS may deliver an ordinary timer late to save power. Under a throttled
 //! parent, such as a background agent, a 16 ms condition-variable wait ended up
@@ -13,13 +14,13 @@ use std::time::{Duration, Instant};
 
 /// vCPU0 asks and one thread waits, on the same deadline. A request either
 /// finds a wake still to come, whose tick asks again, or sets a new one.
-pub(super) struct FollowupTimer {
+pub(crate) struct FollowupTimer {
     queue: OwnedFd,
     due: Mutex<Option<Instant>>,
 }
 
 impl FollowupTimer {
-    pub(super) fn new() -> Result<Self> {
+    pub(crate) fn new() -> Result<Self> {
         // SAFETY: no pointers; a descriptor returned is new and owned here.
         let queue = unsafe { libc::kqueue() };
         if queue < 0 {
@@ -36,7 +37,7 @@ impl FollowupTimer {
     }
 
     /// Wake by `deadline`; an earlier one already set stands.
-    pub(super) fn wake_by(&self, deadline: Instant) {
+    pub(crate) fn wake_by(&self, deadline: Instant) {
         let mut due = self.due.lock().expect("follow-up deadline");
         if due.is_some_and(|due| due <= deadline) {
             return;
@@ -60,7 +61,7 @@ impl FollowupTimer {
     }
 
     /// Returns once the deadline has passed, and clears it.
-    pub(super) fn wait(&self) {
+    pub(crate) fn wait(&self) {
         let mut event = std::mem::MaybeUninit::uninit();
         // SAFETY: `event` has room for the one event asked for; it is not read.
         while unsafe {
@@ -76,8 +77,8 @@ impl FollowupTimer {
 
 /// Give the calling thread realtime scheduling, which needs no privilege. On a
 /// loaded Mac this thread was up to 56 ms late to run after its timer fired,
-/// 51 ms with user-interactive QoS. It only flags a wake and asks for the exit.
-pub(super) fn run_on_time() {
+/// 51 ms with user-interactive QoS. For threads with little work per wake.
+pub(crate) fn run_on_time() {
     let ticks = crate::frame_workgroup::MachTicks::new();
     let mut policy = libc::thread_time_constraint_policy_data_t {
         period: 0,
@@ -95,7 +96,7 @@ pub(super) fn run_on_time() {
         )
     };
     if status != 0 {
-        eprintln!("input follow-up wakes: realtime scheduling refused: {status}");
+        eprintln!("timer thread: realtime scheduling refused: {status}");
     }
 }
 
@@ -105,6 +106,24 @@ impl FollowupTimer {
     pub(super) fn take_due(&self) -> Option<Instant> {
         self.due.lock().unwrap().take()
     }
+}
+
+/// Whether the kernel has a time constraint set for the calling thread.
+#[cfg(test)]
+pub(crate) fn on_realtime_thread() -> bool {
+    let mut policy = [0u32; libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT as usize];
+    let (mut count, mut default) = (libc::THREAD_TIME_CONSTRAINT_POLICY_COUNT, 0);
+    // SAFETY: reads the calling thread's policy into locals of the size given.
+    let status = unsafe {
+        libc::thread_policy_get(
+            libc::pthread_mach_thread_np(libc::pthread_self()),
+            libc::THREAD_TIME_CONSTRAINT_POLICY as libc::thread_policy_flavor_t,
+            policy.as_mut_ptr().cast(),
+            &mut count,
+            &mut default,
+        )
+    };
+    status == 0 && default == 0
 }
 
 #[cfg(test)]

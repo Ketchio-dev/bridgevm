@@ -20,7 +20,7 @@ use crate::{hv_vcpus_exit, watchdog_generation_matches, HvVcpuT, EXIT_CANCELED};
 #[path = "input_control_wake/vnode.rs"]
 mod vnode;
 #[path = "input_control_wake/followup_timer.rs"]
-mod followup_timer;
+pub(crate) mod followup_timer;
 use followup_timer::FollowupTimer;
 
 pub struct InputControlWake {

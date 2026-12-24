@@ -180,6 +180,9 @@ All notable changes to BridgeVM are documented in this file.
 - After a VM pause, or long playback on an output whose clock runs slightly
   fast, sound could keep clicking until it stopped and started again. Playback
   now rebuilds its 40 ms reserve once it runs dry.
+- On a busy Mac, BridgeVM could fetch Windows' sound too late, which can cause
+  gaps or a short repeated sound. The thread that fetches it now runs with
+  realtime scheduling.
 
 ## [0.1.3] - 2026-12-07
 
