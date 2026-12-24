@@ -553,7 +553,7 @@ impl AgentConsoleHarness {
                     == push.next_chunk.checked_sub(1)
             }
             ClipImagePhase::End => line.starts_with("PUTOK "),
-            ClipImagePhase::Set => line == "OK CLIPSETIMG" || line.starts_with("OK CLIPSETIMG "),
+            ClipImagePhase::Set => answers(line, "OK CLIPSETIMG"),
         };
         if !acked {
             // An agent that lost the verb answers OUT; any other line is not ours.
@@ -635,7 +635,7 @@ impl AgentConsoleHarness {
         let Some((ServiceReq::ClipImagePull { digest, bytes, owner }, _)) = self.in_flight.take() else {
             return;
         };
-        let finished = self.take_finished_get();
+        let finished = self.get_accum.take();
         // Sharing went off while it came (clip_switch.rs): read whole, then dropped.
         if !self.clipsync {
             return;

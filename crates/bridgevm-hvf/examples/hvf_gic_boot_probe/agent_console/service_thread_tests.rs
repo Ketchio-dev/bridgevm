@@ -203,10 +203,8 @@ fn vcpu0_is_woken_for_tx_readiness_and_a_full_rx_but_not_for_an_idle_step() {
     service.exchange_with(&mut wire);
     assert_eq!(wire.sent, b"PING\n");
 
-    // Readiness without TX, then a full `rx` taken: the device may hold more.
+    // A full `rx` taken: the device may hold more.
     let (mut service, wakes) = spawn(harness_in(AgentConsoleState::WaitingOut { index: 0 }));
-    wakes.recv_timeout(WAIT).expect("readiness did not wake vCPU0");
-    assert!(service.desktop_ready());
     let mut wire = Wire::default();
     wire.guest_writes(&vec![b'x'; MAX_HOST_INBOUND_LEN]);
     service.exchange_with(&mut wire);
@@ -293,9 +291,8 @@ fn a_guest_reply_reaches_the_service_with_no_vcpu0_exit() {
     lock(&device).guest_writes(b"READY BRIDGEVM v3\n");
     crate::agent_console::ctl_wake::guest_replied(&slot);
     // The service drained and read it with no vCPU0 exchange; its first wake
-    // is for the PING it owes now, and READY.
+    // is for the PING it owes now.
     wakes.recv_timeout(WAIT).expect("the reply did not reach the service");
-    assert!(service.desktop_ready());
     assert!(lock(&device).inbound.is_empty());
     let mut wire = lock(&device);
     service.exchange_with(&mut *wire);

@@ -196,24 +196,15 @@ impl NvmeController {
             if self.hold_if_full(qid as u16, cqid, &cmd, result.status) {
                 continue;
             }
-            let (completion_posted, completion) = if result.complete {
-                self.post_completion(cqid, qid as u16, &cmd, result.status, mem)
-            } else {
-                (false, None)
-            };
-            self.record_command_trace(NvmeCommandTrace {
-                sq_head: head,
-                sq_tail: tail,
-                sq_entry_gpa: entry_gpa,
-                ..NvmeCommandTrace::new(
-                    (qid as u16, cqid),
+            if result.complete {
+                completions.extend(self.post_completion(
+                    cqid,
+                    qid as u16,
                     &cmd,
                     result.status,
-                    completion_posted,
-                    completion,
-                )
-            });
-            completions.extend(completion);
+                    mem,
+                ));
+            }
         }
     }
 
@@ -226,14 +217,14 @@ impl NvmeController {
         cmd: &SubmissionEntry,
         status: u16,
         mem: &mut dyn GuestMemoryMut,
-    ) -> (bool, Option<NvmeCompletionEvent>) {
+    ) -> Option<NvmeCompletionEvent> {
         let dw0 = std::mem::take(&mut self.last_feature_result);
         let sq_head = match self.sqs.get(usize::from(sqid)) {
             Some(Some(sq)) => sq.head,
             _ => 0,
         };
         let Some(Some(cq)) = self.cqs.get_mut(usize::from(cqid)) else {
-            return (false, None);
+            return None;
         };
 
         // Status field (CDW3 bits 31:17 = status code, bit 16 = phase tag).
@@ -254,11 +245,11 @@ impl NvmeController {
         // on a worker whose handoff this thread acquired, and the rest of the entry.
         let entry_gpa = cq.base + u64::from(cq.tail) * CQ_ENTRY_SIZE;
         if !mem.write_bytes(entry_gpa, &entry[..12]) {
-            return (false, None);
+            return None;
         }
         std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
         if !mem.write_bytes(entry_gpa + 12, &entry[12..]) {
-            return (false, None);
+            return None;
         }
 
         // Advance the CQ tail, toggling the phase tag when it wraps.
@@ -266,11 +257,10 @@ impl NvmeController {
         if cq.tail == 0 {
             cq.phase = !cq.phase;
         }
-        let event = cq.interrupts_enabled.then_some(NvmeCompletionEvent {
+        cq.interrupts_enabled.then_some(NvmeCompletionEvent {
             cqid,
             vector: cq.interrupt_vector,
-        });
-        (true, event)
+        })
     }
 
     pub(crate) fn cq_has_space(&self, cqid: u16) -> bool {

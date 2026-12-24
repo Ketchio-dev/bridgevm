@@ -13,14 +13,6 @@ fn a_run_has_no_exit_cap_unless_one_is_requested() {
 #[test]
 fn reboot_plan_advances_the_count_for_system_reset() {
     assert_eq!(
-        psci_terminal_action(PSCI_SYSTEM_OFF),
-        Some(PsciTerminalAction::SystemOff)
-    );
-    assert_eq!(
-        psci_terminal_action(PSCI_SYSTEM_RESET),
-        Some(PsciTerminalAction::SystemReset)
-    );
-    assert_eq!(
         decide_system_reset(0, RebootPlan { max_reboots: 2, exit_on_reset: false }),
         SystemResetDecision::Reboot {
             next_reboot_count: 1,

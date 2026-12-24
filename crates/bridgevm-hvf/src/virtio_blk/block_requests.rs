@@ -32,7 +32,6 @@ impl VirtioMmioBlock {
         };
         let req_type = u32::from_le_bytes(header[0..4].try_into().unwrap());
         let sector = u64::from_le_bytes(header[8..16].try_into().unwrap());
-        let data_len = u32::try_from(layout.payload_len(req_type)).unwrap_or(u32::MAX);
         self.stats.request_count = self.stats.request_count.saturating_add(1);
         self.stats.last_sector = Some(sector);
         if req_type != VIRTIO_BLK_T_IN {
@@ -44,7 +43,6 @@ impl VirtioMmioBlock {
                 VIRTIO_BLK_S_UNSUPP
             };
             self.stats.last_status = Some(status);
-            self.record_request_trace(req_type, sector, data_len, status);
             return RequestCompletion::write_status(mem, &layout, status, 0);
         }
         self.stats.read_count = self.stats.read_count.saturating_add(1);
@@ -87,7 +85,6 @@ impl VirtioMmioBlock {
         }
         self.stats.last_len = written_len;
         self.stats.last_status = Some(status);
-        self.record_request_trace(req_type, sector, data_len, status);
         RequestCompletion::write_status(mem, &layout, status, written_len)
     }
 }

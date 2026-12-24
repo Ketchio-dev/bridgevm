@@ -3,7 +3,6 @@
 use super::*;
 use crate::msix::MsixTable;
 use crate::pcie::NVME_MSIX_VECTOR_COUNT;
-use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -47,8 +46,6 @@ pub struct NvmeController {
     pub(crate) volatile_write_cache_enabled: bool,
     /// BAR-backed MSI-X table and PBA for this endpoint.
     pub(crate) msix: MsixTable,
-    /// Recent command/completion history for live Windows bring-up.
-    pub(crate) command_trace: VecDeque<NvmeCommandTrace>,
     /// Reusable staging buffer for the data path's buffered fallback (used when
     /// the guest-memory view exposes no stable host pointer for direct DMA). Kept
     /// at its high-water mark across commands so a steady stream of IO reuses one
@@ -136,7 +133,6 @@ impl NvmeController {
             last_feature_result: 0,
             volatile_write_cache_enabled: true,
             msix: MsixTable::new(NVME_MSIX_VECTOR_COUNT),
-            command_trace: VecDeque::with_capacity(COMMAND_TRACE_CAPACITY),
             io_scratch: vec![0; PAGE_SIZE],
             direct_dma_enabled: true,
             prp_spans_scratch: Vec::new(),

@@ -12,19 +12,6 @@ impl VirtioConsole {
         if self.pci.status & DRIVER_OK == 0 {
             return;
         }
-        if console_trace_enabled() {
-            let avail = self
-                .pci
-                .queues
-                .get(usize::from(queue_index))
-                .and_then(|queue| read_u16(mem, queue.driver, 2));
-            let last = self
-                .pci
-                .queues
-                .get(usize::from(queue_index))
-                .map(|queue| queue.last_avail_idx);
-            eprintln!("[vcon] notify q{queue_index} avail_idx={avail:?} last_consumed={last:?}");
-        }
         match usize::from(queue_index) {
             QUEUE_CONTROL_RX => {
                 // Only drain what is genuinely queued. We must NOT synthesize a

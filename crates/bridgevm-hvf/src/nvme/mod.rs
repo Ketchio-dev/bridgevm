@@ -27,7 +27,6 @@ mod punch_order;
 mod queue;
 mod registers;
 mod snapshot;
-mod trace;
 mod unlocked_io;
 
 #[cfg(test)]
@@ -52,5 +51,4 @@ pub use protocol::*;
 pub(crate) use prp::*;
 pub use queue::*;
 pub use registers::*;
-pub use trace::*;
 pub use unlocked_io::NvmeIo;

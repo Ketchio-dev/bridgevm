@@ -53,8 +53,6 @@ pub(super) mod tests {
         AgentConsoleHarness {
             start: Instant::now(),
             timeout: Duration::from_secs(1),
-            scripted_test: true,
-            periodic_test: false,
             framer: LineFramer::new(),
             inbound_scratch: Vec::new(),
             line_scratch: Vec::new(),
@@ -110,30 +108,6 @@ pub(super) mod tests {
             agent_survives_battery: Arc::default(),
             print: PrintJobs::default(),
         }
-    }
-
-    #[test]
-    fn desktop_ready_requires_agent_handshake() {
-        let mut h = harness();
-        h.state = AgentConsoleState::WaitingReady;
-        assert!(!h.desktop_ready());
-        h.state = AgentConsoleState::WaitingPong;
-        assert!(h.desktop_ready());
-        h.state = AgentConsoleState::TimedOut;
-        assert!(!h.desktop_ready());
-    }
-
-    #[test]
-    fn only_scripted_harness_requires_per_exit_ticks() {
-        let mut h = harness();
-        assert!(h.per_exit_tick_needed());
-
-        h.periodic_test = true;
-        assert!(!h.per_exit_tick_needed());
-
-        h.periodic_test = false;
-        h.scripted_test = false;
-        assert!(!h.per_exit_tick_needed());
     }
 
     fn queue_kinds(h: &AgentConsoleHarness) -> Vec<String> {
