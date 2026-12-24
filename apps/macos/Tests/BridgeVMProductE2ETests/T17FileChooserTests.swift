@@ -24,7 +24,7 @@ final class T17FileChooserTests: XCTestCase {
         XCTAssertTrue(driver.actions.isEmpty)
     }
 
-    func testMissingLocationFieldDoesNotTypeOrContinue() {
+    func testMissingLocationFieldDoesNotContinue() {
         let driver = Driver(); driver.fieldReady = false
         XCTAssertThrowsError(try run(driver))
         XCTAssertEqual(driver.actions, ["open", "show-location"])
@@ -40,6 +40,13 @@ final class T17FileChooserTests: XCTestCase {
         let driver = Driver(); driver.openEnabled = false
         XCTAssertThrowsError(try run(driver))
         XCTAssertFalse(driver.actions.contains("accept-selection"))
+    }
+
+    /// The Open press may have closed the panel, so its failure ends the run instead of pressing again.
+    func testAFailedOpenPressIsNotRepeated() {
+        let driver = Driver(); driver.openFails = true
+        XCTAssertThrowsError(try run(driver))
+        XCTAssertEqual(driver.actions.filter { $0 == "accept-selection" }.count, 1)
     }
 
     func testDismissalWithoutExactSelectionIsNotSuccess() {
@@ -93,6 +100,37 @@ final class T17FileChooserTests: XCTestCase {
         XCTAssertThrowsError(try run(driver, path: "installer.iso"))
         XCTAssertTrue(driver.actions.isEmpty)
     }
+}
 
-    private typealias Driver = T17FileChooserDriver
+private final class Driver: T17FileChooserDriving {
+    var actions: [String] = []
+    var panel = false, fieldReady = true, locationCloses = true, openEnabled = true, openFails = false
+    var panelCloses = true, inventoryFails = false, pathRejected = false
+    var panelDelay = 0
+    var path: String?
+    var returnedPath: String?
+    func open() -> Bool { actions.append("open"); panel = true; return true }
+    func panelIsPresent() throws -> Bool {
+        if inventoryFails { throw T17FileChooser.failure("unreadable inventory") }
+        if panel && panelDelay > 0 { panelDelay -= 1; return false }
+        return panel
+    }
+    func showLocationField() { actions.append("show-location") }
+    func setLocation(_ value: String) throws -> Bool {
+        guard fieldReady else { return false }
+        actions.append("set-location")
+        if pathRejected { throw T17FileChooser.failure("rejected path") }
+        path = value
+        return true
+    }
+    func acceptLocation() { actions.append("accept-location") }
+    func locationFieldIsAbsent() -> Bool { locationCloses }
+    func acceptSelection() throws -> Bool {
+        guard openEnabled else { return false }
+        actions.append("accept-selection")
+        if openFails { throw T17FileChooser.failure("press failed") }
+        if panelCloses { panel = false }
+        return true
+    }
+    func selectedPath() -> String? { returnedPath ?? path }
 }

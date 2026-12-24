@@ -41,7 +41,7 @@ final class T17InstallMonitorTests: XCTestCase {
             XCTAssertEqual((error as? T17Blocker)?.detail, "product app exited during installation")
         }
         XCTAssertThrowsError(try run(timeout: 0, stage: { "설치 중" })) { error in
-            XCTAssertEqual((error as? T17Blocker)?.detail, "product install did not reach a terminal UI stage")
+            XCTAssertEqual((error as? T17Blocker)?.detail, "product install did not reach a terminal UI stage; phase=unknown")
         }
     }
 }

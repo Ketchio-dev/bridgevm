@@ -83,5 +83,5 @@ final class T17SettingsSheetProductUI: T17UIControlling {
     func setText(_ value: String, identifier: String, timeout: TimeInterval) throws { throw T17Blocker(code: "ui-element-missing", detail: "no text injection") }
     func fill(_ value: String, identifier: String, timeout: TimeInterval) throws { throw T17Blocker(code: "ui-element-missing", detail: "no text injection") }
     func clickDisplaySurface(at spot: CGPoint, timeout: TimeInterval) throws { try require("display") }
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

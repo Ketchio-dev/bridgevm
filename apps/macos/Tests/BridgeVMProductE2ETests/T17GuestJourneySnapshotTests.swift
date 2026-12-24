@@ -38,16 +38,16 @@ final class T17GuestJourneySnapshotTests: XCTestCase {
     }
 
     private func journey(_ ui: T17UIControlling) -> T17GuestJourney {
-        T17GuestJourney(request: Request(), ui: ui, fileManager: .default, tpm: T17TPMEvidenceLog())
+        T17GuestJourney(request: Request(), ui: ui, fileManager: .default)
     }
 }
 
 private struct Request: T17JourneyRequest {
+    var laneRoot: String { "" }; var appBundlePath: String { "" }; var appExecutablePath: String { "" }
     var jobID: String { "t17-snapshot" }; var commit: String { String(repeating: "0", count: 40) }
     var lane: Int { 1 }; var nonce: String { String(repeating: "5c", count: 32) }; var vmSlug: String { "t17-snapshot" }
     var libraryRootPath: String { "/nonexistent/library" }; var sharePath: String { "/nonexistent/share" }
     var diskPath: String { "/nonexistent/bundle/disks/hvf-target.raw" }; var varsPath: String { "/nonexistent/bundle/metadata/hvf-vars.fd" }
     var snapshotPath: String { "/nonexistent/bundle/metadata/snapshots/latest.snapshot" }
     var guestEvidencePath: String { "/nonexistent/bundle/metadata/product-e2e-guest-evidence.json" }
-    var bundlePath: String { "/nonexistent/bundle" }
 }

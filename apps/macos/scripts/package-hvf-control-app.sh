@@ -132,8 +132,8 @@ for asset in \
   bvgpu-diagnostics.ps1 \
   bvgpu-vulkan-probe.ps1 \
   bvgpu-diagnostics-startup.cmd \
-  bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1 bv-product-e2e-launch.ps1 bv-product-e2e-bitlocker-launch.ps1 bv-product-e2e-bitlocker.ps1 \
-  bv-product-e2e.ps1 bv-product-e2e-tpm.ps1 bv-product-e2e-tpm.cs \
+  bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1 bv-product-e2e-launch.ps1 \
+  bv-product-e2e.ps1 \
   windows-guest-payload-v1.example.tsv \
   bvagent-install-service.c bvagent-install.ps1 install.cmd
 do

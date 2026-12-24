@@ -17,7 +17,7 @@ enum T17SharedAssets {
         repeat {
             var delay: TimeInterval = 0.2
             if let offset = pending {
-                let tail = T17TPMRunLog.text(runLog, after: offset)
+                let tail = T17BoundedLog.text(runLog, after: offset)
                 if T17ControlReply.succeeded(tail: tail, command: command, marker: ready) { return true }
                 if T17ControlReply.succeeded(tail: tail, command: command, marker: missing) {
                     pending = nil
@@ -25,10 +25,10 @@ enum T17SharedAssets {
                     delay = 2
                 }
             } else {
-                let log = T17TPMRunLog.text(runLog)
+                let log = T17BoundedLog.text(runLog, after: 0)
                 if names.allSatisfy({ log.contains("BVAGENT SHARE host->guest \($0) bytes=") }) { return true }
                 if log.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("BVAGENT SERVICE start") }) {
-                    pending = T17TPMRunLog.size(runLog)
+                    pending = (try? Data(contentsOf: runLog).count) ?? 0
                     guard (try? enter(command)) != nil else { return false }
                 }
             }

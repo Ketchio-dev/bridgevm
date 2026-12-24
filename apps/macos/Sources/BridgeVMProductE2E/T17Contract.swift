@@ -5,6 +5,8 @@ import BridgeVME2EContract
 struct T17Blocker: Error, Equatable {
     let code: String
     let detail: String
+    /// An accessibility read that may succeed when the tree is read again.
+    var transient = false
 }
 
 struct T17Request: Decodable, Equatable {

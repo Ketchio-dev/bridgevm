@@ -13,11 +13,13 @@ enum T17InstallMonitor {
         failure: () -> String?
     ) throws {
         let deadline = clock() + timeout
+        var phase = "unknown"
         repeat {
             guard applicationIsRunning() else {
                 throw T17Blocker(code: "installer-failed", detail: "product app exited during installation")
             }
-            switch stage().map(phaseToken) {
+            if let observed = stage().map(phaseToken) { phase = observed }
+            switch phase {
             case "done": return
             case "failed":
                 let observed = failure()?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,7 +28,7 @@ enum T17InstallMonitor {
             default: if installedRuntimeVisible() { return }; pause(0.2)
             }
         } while clock() < deadline
-        throw T17Blocker(code: "installer-failed", detail: "product install did not reach a terminal UI stage")
+        throw T17Blocker(code: "installer-failed", detail: "product install did not reach a terminal UI stage; phase=\(phase)")
     }
 
     // Earlier app builds exposed the same phases in Korean.

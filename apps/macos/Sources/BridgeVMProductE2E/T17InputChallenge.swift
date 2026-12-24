@@ -21,7 +21,7 @@ struct T17InputChallenge {
         try ui.press("bridgevm.runtime.keyboard.send", timeout: 10)
         do { try T17InputChallengeShare.awaitOutput(share: share, nonce: nonce, timeout: outputTimeout) }
         catch let blocker as T17Blocker {
-            throw T17Blocker(code: blocker.code, detail: blocker.detail + ui.displayInputDiagnostic())
+            throw T17Blocker(code: blocker.code, detail: blocker.detail + "; display=\(ui.displayPresses() ?? "unreadable")")
         }
     }
     private var prefix: String { String(nonce.prefix(12)) }
