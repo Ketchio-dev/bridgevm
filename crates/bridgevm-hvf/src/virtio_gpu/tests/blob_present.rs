@@ -339,3 +339,211 @@ fn unref_releases_a_kept_mapping_and_disable_releases_the_rest() {
     assert_eq!(backend.lock().unwrap().unmapped, [43, 44]);
     assert!(!dev.gpu.scanout_bound());
 }
+
+const RGBA8: u32 = 67;
+const RGBX8: u32 = 134;
+const RGB10A2: u32 = 8;
+const BLOB_FORMATS: [u32; 4] = [FORMAT_B8G8R8A8_UNORM, RGBA8, RGBX8, RGB10A2];
+
+/// Pixel `i` of frame `seed`: red, green and blue always differ, so an
+/// exchanged pair of channels cannot pass.
+fn colour(seed: u8, i: usize) -> [u8; 3] {
+    let v = seed.wrapping_add(i as u8 * 5);
+    [v, v ^ 0x80, v.wrapping_add(0x33)]
+}
+
+/// Draw frame `seed` into a guest buffer of `format`; returns it as XRGB8888.
+fn draw_format(buffer: &mut [u8], format: u32, seed: u8) -> Vec<u8> {
+    let mut shown = Vec::new();
+    for (i, pixel) in buffer.chunks_exact_mut(4).enumerate() {
+        let [r, g, b] = colour(seed, i);
+        let ten = |v: u8| (u32::from(v) * 1023 + 127) / 255;
+        pixel.copy_from_slice(&match format {
+            RGBA8 | RGBX8 => [r, g, b, 0xff],
+            RGB10A2 => (ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30).to_le_bytes(),
+            _ => [b, g, r, 0xff],
+        });
+        shown.extend([b, g, r, 0]);
+    }
+    shown
+}
+
+fn bind(dev: &mut VirtioPciGpu, mem: &mut TestMem, id: u32, height: u32, format: u32) {
+    let set = set_scanout_blob_req(id, W, height, format, STRIDE, 0);
+    command(dev, mem, &set);
+}
+
+#[test]
+fn every_windows_primary_format_is_shown_in_its_own_colours() {
+    for format in BLOB_FORMATS {
+        for unlocked in [false, true] {
+            let Guest {
+                mut dev,
+                mut mem,
+                mut buffers,
+                backend: _backend,
+            } = guest_with_blobs(&[50]);
+            let path = fb_path();
+            dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+            let mut want = draw_format(&mut buffers[0], format, 0x10);
+            bind(&mut dev, &mut mem, 50, H, format);
+            if unlocked {
+                start_queue_thread(&mut dev);
+            }
+            let mut flush = |dev: &mut VirtioPciGpu, region| {
+                let request = flush_req(50, region);
+                if !unlocked {
+                    return command(dev, &mut mem, &request);
+                }
+                kick_then_pass(dev, &mut mem, &request);
+                let mut copy = dev.take_copy().expect("an unlocked copy");
+                copy.run(&mem);
+                dev.finish_copy(copy, &mut mem);
+            };
+            flush(&mut dev, rect(0, 0, W, H));
+            assert_eq!(published(&path), want, "format {format} {unlocked}");
+            assert_eq!(dev.scanout().unwrap().bytes, want, "a screen capture");
+            // The next frame is flushed only where it changed.
+            let next = draw_format(&mut buffers[0], format, 0x90);
+            flush(&mut dev, rect(1, 1, 2, 1));
+            let changed = (STRIDE + 4) as usize..(STRIDE + 12) as usize;
+            want[changed.clone()].copy_from_slice(&next[changed]);
+            assert_eq!(published(&path), want, "format {format} {unlocked} damage");
+            let screen = dev.scanout().unwrap();
+            assert_eq!(screen.bytes, want, "a screen capture");
+            assert_eq!(screen.fourcc, crate::ramfb::DRM_FORMAT_XRGB8888);
+            let file = std::fs::read(&path).unwrap();
+            assert_eq!(
+                read_le_u32(&file, 20),
+                Some(crate::ramfb::DRM_FORMAT_XRGB8888)
+            );
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_flip_between_formats_reads_each_blob_in_its_own() {
+    for first in BLOB_FORMATS {
+        for second in BLOB_FORMATS {
+            let Guest {
+                mut dev,
+                mut mem,
+                mut buffers,
+                backend: _backend,
+            } = guest_with_blobs(&[51, 52]);
+            let path = fb_path();
+            dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+            let old = draw_format(&mut buffers[0], first, 0x20);
+            let new = draw_format(&mut buffers[1], second, 0xa0);
+            bind(&mut dev, &mut mem, 51, H, first);
+            command(&mut dev, &mut mem, &flush_req(51, rect(0, 0, W, H)));
+            assert_eq!(published(&path), old);
+            // Covering blob: published directly, `scanout` lags the old one.
+            bind(&mut dev, &mut mem, 52, H, second);
+            command(&mut dev, &mut mem, &flush_req(52, rect(0, 0, W, H)));
+            assert_eq!(published(&path), new, "{first} to {second}");
+            assert_eq!(dev.scanout().unwrap().bytes, new);
+            // A shorter blob is composited over what the last one left.
+            command(&mut dev, &mut mem, &flush_req(52, rect(0, 0, W, H)));
+            bind(&mut dev, &mut mem, 51, H - 1, first);
+            command(&mut dev, &mut mem, &flush_req(51, rect(0, 0, W, H)));
+            let covered = (STRIDE * (H - 1)) as usize;
+            let mixed = [&old[..covered], &new[covered..]].concat();
+            assert_eq!(published(&path), mixed, "{second} to a short {first}");
+            // Unbinding, a checkpoint and a reset keep or clear those pixels.
+            command(&mut dev, &mut mem, &flush_req(51, rect(0, 0, W, H)));
+            flip(&mut dev, &mut mem, 0);
+            assert_eq!(dev.gpu.scanout, mixed);
+            bind(&mut dev, &mut mem, 52, H, second);
+            command(&mut dev, &mut mem, &flush_req(52, rect(0, 0, W, H)));
+            let state = dev.snapshot_state();
+            assert_eq!(dev.gpu.scanout, new, "checkpointed as shown");
+            pci_write(&mut dev, COMMON_DEVICE_STATUS, 1, 0, &mut mem);
+            assert_eq!(dev.gpu.scanout, vec![0; SIZE]);
+            dev.restore_state(&state);
+            assert_eq!(published(&path), new, "restored as shown");
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_mode_set_to_another_format_shows_the_new_size() {
+    for format in BLOB_FORMATS {
+        let Guest {
+            mut dev,
+            mut mem,
+            mut buffers,
+            backend: _backend,
+        } = guest_with_blobs(&[53, 54]);
+        let path = fb_path();
+        dev.gpu.fb_sink = Some(FbSink::at_path(path.clone()));
+        flip(&mut dev, &mut mem, 53);
+        command(&mut dev, &mut mem, &flush_req(53, rect(0, 0, W, H)));
+        assert!(dev.request_display_resolution(W, H - 1));
+        let want = draw_format(&mut buffers[1], format, 0x40);
+        bind(&mut dev, &mut mem, 54, H - 1, format);
+        command(&mut dev, &mut mem, &flush_req(54, rect(0, 0, W, H - 1)));
+        let len = (STRIDE * (H - 1)) as usize;
+        assert_eq!(published(&path)[..len], want[..len], "format {format}");
+        assert_eq!(dev.scanout().unwrap().bytes, &want[..len]);
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn a_guest_memory_blob_is_converted_too() {
+    for format in BLOB_FORMATS {
+        let (mut dev, _mock) = dev_with_mock();
+        let mut mem = TestMem::new(0x4000_0000, 0x30000);
+        let mut pixels = vec![0u8; SIZE];
+        let want = draw_format(&mut pixels, format, 0x60);
+        // Split inside a row: it falls back to single pixels.
+        mem.write(0x4001_0000, &pixels[..20]);
+        mem.write(0x4001_1000, &pixels[20..]);
+        let entries = [(0x4001_0000, 20), (0x4001_1000, SIZE as u32 - 20)];
+        let blob = virtio_gpu_3d::VIRTIO_GPU_BLOB_MEM_GUEST;
+        command(
+            &mut dev,
+            &mut mem,
+            &create_blob_req(55, blob, SIZE as u64, &entries),
+        );
+        bind(&mut dev, &mut mem, 55, H, format);
+        command(&mut dev, &mut mem, &flush_req(55, rect(0, 0, W, H)));
+        let stride = dev.gpu.width as usize * 4;
+        for y in 0..H as usize {
+            let row = STRIDE as usize;
+            assert_eq!(
+                dev.gpu.scanout[y * stride..y * stride + row],
+                want[y * row..(y + 1) * row],
+                "format {format} row {y}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_blob_scanout_the_device_cannot_show_right_is_refused() {
+    let Guest {
+        mut dev,
+        mut mem,
+        buffers: _buffers,
+        backend: _backend,
+    } = guest_with_blobs(&[56]);
+    let mut accepted = |format, height, stride, offset| {
+        let set = set_scanout_blob_req(56, W, height, format, stride, offset);
+        let reply = submit_control(&mut dev, &mut mem, &set, 24);
+        read_le_u32(&reply, 0) == Some(VIRTIO_GPU_RESP_OK_NODATA)
+    };
+    // Half float, other channel orders, sRGB, depth and nonsense.
+    for format in [0, 5, 7, 9, 68, 94, 100, 104, 121, u32::MAX] {
+        assert!(!accepted(format, H, STRIDE, 0), "format {format}");
+    }
+    for format in BLOB_FORMATS {
+        assert!(accepted(format, H, STRIDE, 0), "format {format}");
+        assert!(!accepted(format, H, STRIDE - 1, 0));
+        assert!(!accepted(format, H, STRIDE, 1));
+        assert!(!accepted(format, H, u32::MAX, u32::MAX));
+    }
+}

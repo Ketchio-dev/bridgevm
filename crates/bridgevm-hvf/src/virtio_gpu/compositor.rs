@@ -209,7 +209,13 @@ pub(crate) fn to_xrgb8888(pixel: &[u8], format: u32) -> [u8; 4] {
     match format {
         FORMAT_B8G8R8A8_UNORM | FORMAT_B8G8R8X8_UNORM => [pixel[0], pixel[1], pixel[2], 0],
         FORMAT_X8R8G8B8_UNORM => [pixel[3], pixel[2], pixel[1], 0],
-        FORMAT_R8G8B8X8_UNORM => [pixel[2], pixel[1], pixel[0], 0],
+        FORMAT_R8G8B8X8_UNORM | FORMAT_BLOB_R8G8B8A8 | FORMAT_BLOB_R8G8B8X8 => {
+            [pixel[2], pixel[1], pixel[0], 0]
+        }
+        FORMAT_BLOB_R10G10B10A2 => {
+            let [b, g, r] = virtio_gpu_3d::ten_bit_to_bgr(pixel);
+            [b, g, r, 0]
+        }
         _ => [0, 0, 0, 0],
     }
 }

@@ -224,7 +224,7 @@ impl VirtioGpu {
         let stride = read_le_u32(request, 64).unwrap_or(0);
         let offset = read_le_u32(request, 80).unwrap_or(0);
         if !self.scanout_geometry_in_range(width, height)
-            || !format_supported(format)
+            || !blob_format_supported(format)
             || stride < width.saturating_mul(4)
         {
             response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);

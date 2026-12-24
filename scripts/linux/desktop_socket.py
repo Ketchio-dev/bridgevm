@@ -4,6 +4,7 @@ import ctypes
 import json
 import os
 import secrets
+import select
 import socket
 import stat
 import struct
@@ -77,7 +78,7 @@ class SocketConsole(Console):
         self.listener.settimeout(0.1)
         print(f"Control socket: {path}", flush=True)
 
-    def exchange(self, child, request):
+    def exchange(self, child, request, *, can_reply=None):
         if not isinstance(request, dict):
             return {"ok": False, "error": "invalid-request"}
         command = request.get("command")
@@ -94,20 +95,20 @@ class SocketConsole(Console):
             if command != "request-power-button" and not permissions["input" if command == "key" else command]:
                 return {"ok": False, "error": "invalid-request"}
             if command in ("click", "resize", "scroll"):
-                return self.frame_action(child, request)
+                return self.frame_action(child, request, can_reply)
         elif command not in ("status", "screenshot"):
             return {"ok": False, "error": "invalid-request"}
         if command != "status":
             self.frame = None
         pointer = self.allow_click or self.allow_scroll
-        reply = self.answer(child, request, digest_prefix=self.session.encode() if pointer else b"")
+        reply = self.answer(child, request, digest_prefix=self.session.encode() if pointer else b"", can_reply=can_reply)
         if (pointer or self.allow_resize) and command == "screenshot" and reply["ok"]:
             reply["frameId"] = secrets.token_hex(16)
             digest = reply["metadata"].pop("rgbDigest", None)
             self.frame = reply["frameId"], reply["metadata"], digest
         return reply
 
-    def frame_action(self, child, request):
+    def frame_action(self, child, request, can_reply):
         # Serialized across all clients by serve(). Never reuse a frame after a write attempt.
         if not self.frame or self.frame[0] != request.get("frameId"):
             return {"ok": False, "error": "stale-frame"}
@@ -156,7 +157,28 @@ class SocketConsole(Console):
                 return {"ok": False, "error": "stale-frame"}
         except (ValueError, OSError):
             return {"ok": False, "error": "frame-unavailable"}
-        return self._queue(child, line)
+        return self._queue(child, line, can_reply)
+
+    def handle(self, child, connection):
+        if not same_user(connection):
+            return
+        request = read_request(connection)
+        # On Darwin, reading EOF (or polling for input too) also flags clients
+        # that shut down only their write side. Check only the reply direction.
+        poller = select.poll()
+        poller.register(connection, select.POLLOUT)
+
+        def can_reply():
+            events = poller.poll(0)
+            return bool(events) and events[0][1] == select.POLLOUT
+
+        # A complete line can outlive its client in the accept backlog.
+        if not can_reply():
+            return
+        reply = self.exchange(child, request, can_reply=can_reply)
+        if can_reply():
+            connection.settimeout(5)
+            connection.sendall((json.dumps(dict(reply, sessionId=self.session)) + "\n").encode())
 
     def serve(self, child):
         with self.listener:
@@ -170,14 +192,8 @@ class SocketConsole(Console):
                     continue
                 with connection:
                     try:
-                        if not same_user(connection):
-                            continue
-                        reply = self.exchange(child, read_request(connection))
-                        connection.settimeout(5)
-                        connection.sendall((json.dumps(dict(reply, sessionId=self.session)) + "\n").encode())
+                        self.handle(child, connection)
                     except OSError:
                         # The client may have closed its request. Never resend a press.
                         continue
-                    finally:
-                        reply = None  # Release any screenshot before waiting for the next connection.
         return child.wait()

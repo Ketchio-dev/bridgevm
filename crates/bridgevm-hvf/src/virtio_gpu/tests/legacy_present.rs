@@ -36,16 +36,90 @@ fn pattern(seed: u8) -> Vec<u8> {
 
 #[test]
 fn legacy_present_reaches_the_guest_staging_pages() {
+    replay(67, pattern, |p| [p[2], p[1], p[0]]);
+}
+
+/// Red in the low ten bits: the staging surface takes eight per channel, blue first.
+#[test]
+fn a_ten_bit_legacy_present_is_converted_for_the_staging_surface() {
+    const LEVELS: [(u32, u8); 7] = [
+        (0, 0),
+        (1, 0),
+        (3, 1),
+        (256, 64),
+        (341, 85),
+        (512, 128),
+        (1023, 255),
+    ];
+    let level =
+        |seed: u8, i: u32, c: u32| LEVELS[((i >> c) + i / W + c + u32::from(seed)) as usize % 7];
+    replay(
+        8,
+        |seed| {
+            (0..W * H)
+                .flat_map(|i| {
+                    let [r, g, b] = [0, 1, 2].map(|c| level(seed, i, c).0);
+                    (r | g << 10 | b << 20 | 3 << 30).to_le_bytes()
+                })
+                .collect()
+        },
+        |p| {
+            let v = u32::from_le_bytes(p.try_into().unwrap());
+            [20, 10, 0].map(|s| LEVELS.iter().find(|l| l.0 == v >> s & 1023).unwrap().1)
+        },
+    );
+}
+
+/// Eight bytes per pixel of linear light: the staging surface takes four, sRGB-encoded.
+#[test]
+fn a_half_float_legacy_present_is_converted_for_the_staging_surface() {
+    // 0, 2^-10, 0.25, 0.5, 1, 2, -1, infinity, NaN.
+    const LEVELS: [(u16, u8); 9] = [
+        (0x0000, 0),
+        (0x1400, 3),
+        (0x3400, 137),
+        (0x3800, 188),
+        (0x3c00, 255),
+        (0x4000, 255),
+        (0xbc00, 0),
+        (0x7c00, 255),
+        (0x7e00, 0),
+    ];
+    let level =
+        |seed: u8, i: u32, c: u32| LEVELS[((i >> c) + i / W + c + u32::from(seed)) as usize % 9];
+    replay(
+        94,
+        |seed| {
+            (0..W * H)
+                .flat_map(|i| {
+                    let [r, g, b] = [0, 1, 2].map(|c| level(seed, i, c).0);
+                    [r, g, b, 0x3c00].into_iter().flat_map(u16::to_le_bytes)
+                })
+                .collect()
+        },
+        |p| {
+            [4, 2, 0].map(|at| {
+                let v = u16::from_le_bytes([p[at], p[at + 1]]);
+                LEVELS.iter().find(|l| l.0 == v).unwrap().1
+            })
+        },
+    );
+}
+
+/// `pixels` is one source frame; `bgr` is what one of its pixels must become.
+fn replay(format: u32, pixels: impl Fn(u8) -> Vec<u8>, bgr: impl Fn(&[u8]) -> [u8; 3]) {
+    let source_len = pixels(0).len();
+    let bytes = source_len as u32 / (W * H);
     let (mut dev, backend) = dev_with_mock();
     let mut mem = TestMem::new(0x4000_0000, 0x8_0000);
-    let mut host = vec![0u8; LEN];
+    let mut host = vec![0u8; source_len];
     // What the real host answered: ret=22 for every submit in this context,
     // reported to the guest as OK by the threaded backend.
     backend.lock().unwrap().mapped.insert(
         59,
         MappedBlob {
             host_ptr: host.as_mut_ptr(),
-            size: LEN,
+            size: source_len,
             map_info: 0,
         },
     );
@@ -67,7 +141,7 @@ fn legacy_present_reaches_the_guest_staging_pages() {
         &mut dev,
         &mut mem,
         "blob",
-        &create_blob_req(59, VIRTIO_GPU_BLOB_MEM_HOST3D, LEN as u64, &[]),
+        &create_blob_req(59, VIRTIO_GPU_BLOB_MEM_HOST3D, source_len as u64, &[]),
     );
     ok(
         &mut dev,
@@ -100,11 +174,23 @@ fn legacy_present_reaches_the_guest_staging_pages() {
         &mut dev,
         &mut mem,
         "set type",
-        &submit(&[0x000a_0031, 59, 67, 0x0010_0002, W, H, 0, 0, 0, W * 4, 0]),
+        &submit(&[
+            0x000a_0031,
+            59,
+            format,
+            0x0010_0002,
+            W,
+            H,
+            0,
+            0,
+            0,
+            W * bytes,
+            0,
+        ]),
     );
     let mut lost = 0;
     for seed in [0x11u8, 0x62, 0xb3] {
-        host.copy_from_slice(&pattern(seed));
+        host.copy_from_slice(&pixels(seed));
         ok(
             &mut dev,
             &mut mem,
@@ -125,9 +211,12 @@ fn legacy_present_reaches_the_guest_staging_pages() {
         for i in 0..75 {
             got.extend_from_slice(&mem.read(page(i), 4096));
         }
-        let want: Vec<u8> = pattern(seed)
-            .chunks(4)
-            .flat_map(|p| [p[2], p[1], p[0], 0])
+        let want: Vec<u8> = pixels(seed)
+            .chunks(bytes as usize)
+            .flat_map(|p| {
+                let [b, g, r] = bgr(p);
+                [b, g, r, 0]
+            })
             .collect();
         let exact = got
             .chunks(4)
@@ -146,6 +235,23 @@ fn legacy_present_reaches_the_guest_staging_pages() {
         lost, 0,
         "every command answered OK but the staging surface lacks the pixels"
     );
+    // One damaged rectangle, at a different place in each surface.
+    host.copy_from_slice(&pixels(0x2d));
+    ok(
+        &mut dev,
+        &mut mem,
+        "part",
+        &submit(&[0x000d_0011, 62, 0, W - 7, H - 5, 0, 59, 0, 3, 2, 0, 7, 5, 1]),
+    );
+    for (x, y) in [(0, 0), (6, 4), (3, 2)] {
+        let from = (((2 + y) * W + 3 + x) * bytes) as usize;
+        let to = u64::from(((H - 5 + y) * W + W - 7 + x) * 4);
+        assert_eq!(
+            mem.read(page(to / 4096) + to % 4096, 3),
+            bgr(&host[from..from + bytes as usize]),
+            "({x}, {y})"
+        );
+    }
 }
 
 #[test]
@@ -157,22 +263,43 @@ fn an_overflowing_blob_layout_is_left_to_the_renderer() {
         ctx_create_req(84, 2, b"virgl-shadow-win32"),
         create_blob_req(59, VIRTIO_GPU_BLOB_MEM_HOST3D, LEN as u64, &[]),
         words(VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE, 84, &[59, 0]),
-        submit(&[
-            0x000a_0031,
-            59,
-            67,
-            0x0010_0002,
-            max,
-            max,
-            0,
-            0,
-            0,
-            max,
-            max,
-        ]),
     ] {
         submit_control(&mut dev, &mut mem, &request, 24);
     }
-    assert!(dev.gpu.three_d.typed_blobs.is_empty());
-    assert_eq!(backend.lock().unwrap().submits.len(), 1);
+    let mut refused = 0;
+    let mut set_type = |format, width, height, stride, offset| {
+        let request = submit(&[
+            0x000a_0031,
+            59,
+            format,
+            0x0010_0002,
+            width,
+            height,
+            0,
+            0,
+            0,
+            stride,
+            offset,
+        ]);
+        submit_control(&mut dev, &mut mem, &request, 24);
+        let kept = dev.gpu.three_d.typed_blobs.remove(&59).is_some();
+        refused += usize::from(!kept);
+        assert_eq!(backend.lock().unwrap().submits.len(), refused);
+        kept
+    };
+    for format in [67, 8, 94] {
+        assert!(!set_type(format, max, max, max, max));
+    }
+    // Four bytes per pixel would not overflow here; eight do.
+    assert!(!set_type(94, max >> 1, max, max, max));
+    // The blob holds the frame at four bytes per pixel, half of it at eight.
+    for (format, bytes, rows) in [(8, 4, H), (94, 8, H / 2)] {
+        assert!(set_type(format, W, rows, W * bytes, 0));
+        assert!(!set_type(format, W, rows, W * bytes, 1));
+        assert!(!set_type(format, W, rows + 1, W * bytes, 0));
+        assert!(!set_type(format, W, rows, W * bytes - 1, 0));
+    }
+    // Only the last row's length tells four bytes per pixel from eight.
+    assert!(!set_type(94, W, 1, W * 8, LEN as u32 - W * 4));
+    assert!(set_type(94, W, 1, W * 8, LEN as u32 - W * 8));
 }
