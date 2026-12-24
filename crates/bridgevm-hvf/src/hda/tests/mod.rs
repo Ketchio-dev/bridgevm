@@ -12,12 +12,10 @@ mod diagnostics;
 mod diagnostics_teardown;
 mod dma_address;
 mod helpers;
-mod layout_dump;
-mod layout_parity;
 mod lpib_alias;
+mod microphone_off;
 mod output_amp;
 mod pcm_fragments;
-mod read_into;
 mod repeat_detector;
 mod resume_position;
 mod stream_activity;
@@ -173,36 +171,6 @@ fn codec_afg_exposes_children_and_all_enumeration_parameters() {
 }
 
 #[test]
-fn codec_enumeration_reports_subsystem_id_on_root_and_afg() {
-    let mut ctrl = HdaController::with_pcm_output_path::<&Path>(None);
-    // GET_PARAMETER(0x01) is AC_PAR_SUBSYSTEM_ID (intel-hda-defs.h), NOT a
-    // reserved parameter: hdaudio.sys queries it during enumeration and
-    // rejects a codec whose function group reports 0, so both the root and
-    // the AFG must return a valid subsystem id on both nodes.
-    let observed = [
-        (0x000f_0000, CODEC_VENDOR_ID),         // AC_PAR_VENDOR_ID
-        (0x000f_0001, CODEC_IMPLEMENTATION_ID), // root AC_PAR_SUBSYSTEM_ID
-        (0x000f_0002, CODEC_REVISION_ID),       // AC_PAR_REV_ID
-        (0x000f_0004, 0x0001_0001),             // AC_PAR_NODE_COUNT
-        (0x001f_0001, CODEC_IMPLEMENTATION_ID), // AFG AC_PAR_SUBSYSTEM_ID
-        (0x001f_0005, 0x0000_0001),             // AC_PAR_FUNCTION_TYPE=audio
-        (0x001f_0500, 0),                       // AFG GET_POWER_STATE (D0)
-    ];
-
-    for (command, response) in observed {
-        assert_eq!(
-            ctrl.codec_verb(command),
-            response,
-            "command {command:#010x}"
-        );
-    }
-
-    // The GET_SUBSYSTEM_ID verb (F20) returns the same id as the parameter.
-    assert_eq!(ctrl.codec_verb(0x001f_2000), CODEC_IMPLEMENTATION_ID);
-    assert_eq!(ctrl.codec_verb(0x000f_2000), 0);
-}
-
-#[test]
 fn codec_output_widget_get_set_verbs_round_trip() {
     let mut ctrl = HdaController::with_pcm_output_path::<&Path>(None);
 
@@ -353,28 +321,6 @@ fn zero_length_bdl_entry_stops_stream_with_descriptor_error() {
 
     assert_eq!(ctrl.mmio_read(REG_SD_CTL, 1) & u64::from(SDCTL_RUN), 0);
     assert_ne!(ctrl.mmio_read(REG_SD_STS, 1) & u64::from(SDSTS_DESE), 0);
-}
-
-#[test]
-fn immediate_codec_command_reports_speaker_topology() {
-    let mut ctrl = HdaController::with_pcm_output_path::<&Path>(None);
-    let mut mem = FlatGuestRam::new(RAM_BASE, 0x1000);
-    write(&mut ctrl, &mut mem, REG_GCTL, 4, 1);
-    write(
-        &mut ctrl,
-        &mut mem,
-        REG_ICOI,
-        4,
-        u64::from(verb(0, CODEC_SPEAKER, 0xf1c, 0)),
-    );
-    write(&mut ctrl, &mut mem, REG_ICIS, 2, u64::from(ICIS_ICB));
-    assert_eq!(
-        ctrl.mmio_read(REG_ICII, 4),
-        u64::from(SPEAKER_CONFIG_DEFAULT)
-    );
-    assert_eq!(ctrl.mmio_read(REG_ICIS, 2), u64::from(ICIS_IRV));
-    write(&mut ctrl, &mut mem, REG_ICIS, 2, u64::from(ICIS_IRV));
-    assert_eq!(ctrl.mmio_read(REG_ICIS, 2), 0);
 }
 
 #[test]

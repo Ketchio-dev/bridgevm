@@ -82,5 +82,5 @@ private final class FirstRunImportFormUI: T17UIControlling {
     func setToggle(_ enabled: Bool, identifier: String, timeout: TimeInterval) throws { throw missing(identifier) }
     func optionalTexts(_ identifiers: Set<String>) throws -> [String: String] { [:] }
     func clickDisplaySurface(at spot: CGPoint, timeout: TimeInterval) throws { throw missing("display") }
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

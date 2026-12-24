@@ -121,7 +121,7 @@ final class HvfRuntimeLibraryActionFixture {
             self.installCreations += 1
             return HvfWindowsInstallSession(plan: plan, validate: { [probe = self.validator] in
                 probe.validate($0)
-            }, schedule: { self.installJobs.append($0) }, recovery: .init(inspect: { _ in .fresh }))
+            }, schedule: { self.installJobs.append($0) })
         }, runtimeSessionFactory: { config in
             self.runtimeCreations += 1
             return HvfEngineSession(config: config, repoRoot: self.root,

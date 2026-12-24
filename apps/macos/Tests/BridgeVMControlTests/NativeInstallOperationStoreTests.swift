@@ -13,7 +13,7 @@ final class NativeInstallOperationStoreTests: XCTestCase {
         guard case let .existing(concurrent) = store.reserve(vmID: "vm", operationID: secondID, now: 3)
         else { return XCTFail("expected existing work") }
         XCTAssertTrue(first === same); XCTAssertTrue(first === concurrent)
-        XCTAssertEqual(try first.observation().acceptedUptime, 1)
+        XCTAssertEqual(first.observation().acceptedUptime, 1)
         XCTAssertTrue(store.isActive(vmID: "vm", excluding: nil))
     }
 
@@ -36,11 +36,11 @@ final class NativeInstallOperationStoreTests: XCTestCase {
               case let .accepted(completed) = store.reserve(vmID: "done", operationID: UUID(), now: 2)
         else { return XCTFail("expected two admissions") }
         let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan())
-        session.transition(to: .preparingSource)
+        session.stage = .preparingSource
         completed.adopt(session)
-        session.completeInstallation()
+        session.finish(.done); session.onCompleted?()
         store.complete(vmID: "done", session: session)
-        XCTAssertEqual(try completed.observation().phase, .done)
+        XCTAssertEqual(completed.observation().phase, .done)
 
         guard case .accepted = store.reserve(vmID: "new", operationID: UUID(), now: 3),
               case .failure(.targetUnavailable) = store.operation(vmID: "done")

@@ -488,8 +488,7 @@ try {
         Assert-True (-not (Test-Locked $real)) 'a locked folder with a Users ACE is locked'
         Write-Output 'PASS: real ACL checks'
 
-        # The bvinject installer registers its task with schtasks /Create /XML
-        # (bvagent-install-service.c, the same XML as Get-GuestAgentTaskXml): Arm's
+        # Arm's
         # Export-ScheduledTask backup and the guard's Register-ScheduledTask -Xml
         # restore give it back unchanged, per-minute start included.
         Remove-Item function:Register-ScheduledTask, function:Export-ScheduledTask, function:Get-ScheduledTask, function:Unregister-ScheduledTask

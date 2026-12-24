@@ -1,4 +1,4 @@
-//! One launch configuration builder shared by legacy and owned wire modes.
+//! Builds the helper's launch configuration from the runner's arguments.
 use bridgevm_hvf_runtime::{
     AgentUpdateSurface, DeviceSurfaces, GpuSurface, HelperLaunch, ShareSurface, VenusStack,
 };
@@ -22,7 +22,7 @@ fn gpu_surface(args: &crate::Args, runner: &Path, dev_prefix: Option<&Path>) -> 
     })
 }
 
-/// scripts/run-hvf-windows-installed-boot-runner.sh's prefix.
+/// scripts/run-hvf-windows-installed-boot.sh's prefix.
 fn dev_prefix() -> Option<PathBuf> {
     let var = |name| {
         std::env::var_os(name)
@@ -104,75 +104,42 @@ mod tests {
     use clap::Parser;
     use std::path::Path;
 
-    fn surfaces(gpu_flags: &[&str]) -> bridgevm_hvf_runtime::DeviceSurfaces {
+    fn parse(flags: &[&str]) -> Result<crate::Args, clap::Error> {
         let mut argv = vec!["hvf-runner", "--launch-spec", "m.json", "--helper", "p"];
-        argv.extend(["--helper-evidence-dir", "/ev"]);
-        argv.extend(gpu_flags);
-        let args = crate::Args::try_parse_from(argv).unwrap();
-        super::build(&args, Path::new("p")).surfaces.unwrap()
+        argv.extend(["--helper-evidence-dir", "/ev", "--owned-runtime-stdio"]);
+        argv.extend(flags);
+        crate::Args::try_parse_from(argv)
+    }
+
+    fn surfaces(flags: &[&str]) -> bridgevm_hvf_runtime::DeviceSurfaces {
+        super::build(&parse(flags).unwrap(), Path::new("p"))
+            .surfaces
+            .unwrap()
     }
 
     #[test]
-    fn the_owned_launch_accepts_a_disposable_tools_volume() {
-        let args = crate::Args::try_parse_from([
-            "hvf-runner",
-            "--launch-spec",
-            "m.json",
-            "--helper",
-            "p",
-            "--helper-evidence-dir",
-            "/ev",
-            "--helper-guest-tools",
-            "/tools.raw",
-        ]);
-        assert!(
-            args.is_ok(),
-            "the typed product path must accept the tools image"
-        );
-        let launch = super::build(&args.unwrap(), Path::new("p"));
-        assert_eq!(
-            launch.surfaces.unwrap().guest_tools.unwrap(),
-            Path::new("/tools.raw")
-        );
-    }
-
-    #[test]
-    fn the_owned_launch_carries_the_port_forwards() {
-        assert!(surfaces(&[]).net_forwards.is_empty());
-        let forwards = &[
-            "--virtio-net",
-            "--net-forward",
-            "8080:80",
-            "--net-forward",
-            "2222:22",
-        ];
-        assert_eq!(surfaces(forwards).net_forwards, [(8080, 80), (2222, 22)]);
-        let mut argv = vec!["hvf-runner", "--launch-spec", "m.json", "--helper", "p"];
-        argv.extend(["--net-forward", "80"]);
-        assert!(crate::Args::try_parse_from(argv).is_err());
-    }
-
-    #[test]
-    fn the_owned_launch_carries_the_mac_screens_refresh_rate() {
-        assert_eq!(surfaces(&[]).display_refresh_hz, None);
-        let rate = surfaces(&["--virtio-gpu", "--helper-display-refresh-hz", "60"]);
-        assert_eq!(rate.display_refresh_hz, Some(60));
-    }
-
-    #[test]
-    fn the_owned_launch_carries_the_microphone_setting() {
+    fn the_launch_carries_each_device_setting() {
+        let off = surfaces(&[]);
+        assert!(off.net_forwards.is_empty() && off.display_refresh_hz.is_none());
+        assert!(!off.virtio_gpu_2d && !off.second_display && off.guest_tools.is_none());
         assert!(!surfaces(&["--helper-hda"]).hda_microphone);
-        let on = surfaces(&["--helper-hda", "--helper-hda-microphone"]);
-        assert!(on.hda_audio && on.hda_microphone);
-    }
 
-    #[test]
-    fn the_owned_launch_carries_the_2d_display_device() {
-        assert!(!surfaces(&[]).virtio_gpu_2d);
-        let two_d = surfaces(&["--virtio-gpu"]);
-        assert!(two_d.virtio_gpu_2d);
-        assert!(two_d.virtio_gpu_3d.is_none() && !two_d.second_display);
-        assert!(surfaces(&["--virtio-gpu", "--helper-second-display"]).second_display);
+        let mut flags = vec!["--virtio-net", "--net-forward", "8080:80"];
+        flags.extend(["--net-forward", "2222:22", "--virtio-gpu"]);
+        flags.extend([
+            "--helper-display-refresh-hz",
+            "60",
+            "--helper-second-display",
+        ]);
+        flags.extend(["--helper-hda", "--helper-hda-microphone"]);
+        flags.extend(["--helper-guest-tools", "/tools.raw"]);
+        let on = surfaces(&flags);
+        assert_eq!(on.net_forwards, [(8080, 80), (2222, 22)]);
+        assert_eq!(on.display_refresh_hz, Some(60));
+        assert!(on.hda_audio && on.hda_microphone);
+        assert!(on.virtio_gpu_2d && on.virtio_gpu_3d.is_none() && on.second_display);
+        assert_eq!(on.guest_tools.as_deref(), Some(Path::new("/tools.raw")));
+        assert!(parse(&["--virtio-net", "--net-forward", "80"]).is_err());
     }
 
     /// 3D takes the stack beside the runner, and the trace only when asked for;
@@ -182,12 +149,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bv-runner-3d-{}", std::process::id()));
         let contents = root.join("BridgeVM.app/Contents");
         let runner = contents.join("Resources/target/release/hvf-runner");
-        let parse = |flags: &[&str]| {
-            let mut argv = vec!["hvf-runner", "--launch-spec", "m.json", "--helper", "p"];
-            argv.extend(flags);
-            crate::Args::try_parse_from(argv).unwrap()
-        };
-        let three_d = parse(&["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"]);
+        let three_d = parse(&["--virtio-gpu-3d", "--virtio-gpu-device-id", "1050"]).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert!(
             super::gpu_surface(&three_d, &runner, None).is_none(),
@@ -207,10 +169,10 @@ mod tests {
         assert_eq!(gpu.stack, stack);
         assert_eq!(gpu.device_id.as_deref(), Some("1050"));
         assert!(gpu.trace_jsonl.is_none());
-        let traced = parse(&["--virtio-gpu-3d", "--gpu-trace", "/ev/gpu.jsonl"]);
+        let traced = parse(&["--virtio-gpu-3d", "--gpu-trace", "/ev/gpu.jsonl"]).unwrap();
         let gpu = super::gpu_surface(&traced, &runner, None).unwrap();
         assert_eq!(gpu.trace_jsonl.as_deref(), Some(Path::new("/ev/gpu.jsonl")));
-        assert!(super::gpu_surface(&parse(&[]), &runner, None).is_none());
+        assert!(super::gpu_surface(&parse(&[]).unwrap(), &runner, None).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -230,10 +192,8 @@ mod tests {
         assert_eq!(update.dir, Path::new("/app/scripts/win-assets"));
         assert_eq!(update.marker, Path::new("/vm/metadata/agent-update.json"));
         assert_eq!(update.session, "s-1");
-        let argv = ["hvf-runner", "--launch-spec", "m.json", "--helper", "p"];
-        let partial = argv.iter().chain(&["--helper-agent-update", "/app"]);
         assert!(
-            crate::Args::try_parse_from(partial).is_err(),
+            parse(&["--helper-agent-update", "/app"]).is_err(),
             "marker and session are required"
         );
     }

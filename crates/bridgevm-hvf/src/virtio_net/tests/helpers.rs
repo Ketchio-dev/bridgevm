@@ -1,5 +1,6 @@
 use super::super::*;
 use super::ready_queue::setup_ready_queue;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::{fwcfg::GuestMemoryMut, pcie::VIRTIO_NET_MSIX_TABLE_OFFSET};
 
 #[derive(Debug)]
@@ -69,15 +70,15 @@ pub(super) fn pci_write(
     mem: &mut TestMem,
 ) {
     assert_eq!(
-        dev.access(offset, VirtioPciNetOp::Write { size, value }, mem),
-        VirtioNetResult::WriteAck
+        dev.access(offset, MmioOp::Write { size, value }, mem),
+        MmioOutcome::WriteAck
     );
 }
 
 pub(super) fn pci_read(dev: &mut VirtioPciNet, offset: u64, size: u8, mem: &mut TestMem) -> u64 {
-    match dev.access(offset, VirtioPciNetOp::Read { size }, mem) {
-        VirtioNetResult::ReadValue(value) => value,
-        VirtioNetResult::WriteAck => panic!("read returned write ack"),
+    match dev.access(offset, MmioOp::Read { size }, mem) {
+        MmioOutcome::ReadValue(value) => value,
+        other => panic!("read returned {other:?}"),
     }
 }
 
@@ -130,26 +131,26 @@ pub(super) fn program_msix_vector(dev: &mut VirtioPciNet, vector: u16, address: 
     assert_eq!(
         dev.msix_bar_access(
             off,
-            VirtioPciNetOp::Write {
+            MmioOp::Write {
                 size: 8,
                 value: address,
             },
         ),
-        VirtioNetResult::WriteAck
+        MmioOutcome::WriteAck
     );
     assert_eq!(
         dev.msix_bar_access(
             off + 8,
-            VirtioPciNetOp::Write {
+            MmioOp::Write {
                 size: 4,
                 value: u64::from(data),
             },
         ),
-        VirtioNetResult::WriteAck
+        MmioOutcome::WriteAck
     );
     assert_eq!(
-        dev.msix_bar_access(off + 12, VirtioPciNetOp::Write { size: 4, value: 0 },),
-        VirtioNetResult::WriteAck
+        dev.msix_bar_access(off + 12, MmioOp::Write { size: 4, value: 0 },),
+        MmioOutcome::WriteAck
     );
 }
 

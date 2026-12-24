@@ -8,8 +8,6 @@
 //! starts one `BootGeneration` (`generation_start`), runs it on this thread
 //! (`cpu0`) and joins the secondaries before deciding whether to reboot.
 
-#[path = "probe_runtime/boot_env.rs"]
-mod boot_env;
 #[path = "probe_runtime/cpu0.rs"]
 mod cpu0;
 #[path = "probe_runtime/generation_start.rs"]
@@ -25,22 +23,17 @@ mod system_reset_failure;
 #[cfg(feature = "venus")]
 #[path = "probe_runtime/venus_work_wake.rs"]
 mod venus_work_wake;
-#[path = "probe_runtime/vtimer_recovery.rs"]
-pub(crate) mod vtimer_recovery;
 
 use super::*;
 use crate::agent_console::ServiceThread;
 use crate::boot_media_setup::attach_boot_media;
 use crate::final_report::persist_and_report_stop;
 use crate::gpu_queue_thread::GpuQueueThread;
-use crate::gpu_unlocked_copy::configure_gpu_unlocked_copy;
 use crate::guest_ram_backing::GuestRamBacking;
 use crate::hvf_setup::{create_gic, create_vm};
 use crate::probe_config::ProbeConfig;
 use crate::probe_setup::prepare_platform;
 use crate::vars_autosave::{stop_before_final_save, VarsAutosaveThread};
-use crate::wake_coordinator::ClaimTally;
-use boot_env::{BootTriggers, ExitTraces};
 use bridgevm_hvf::nvme::NvmeIoWorker;
 use bridgevm_hvf::snapshot_pair::managed::runtime::RuntimeLease;
 use bridgevm_hvf::virtio_gpu::VblankWakeState;
@@ -118,11 +111,7 @@ unsafe fn run_vm(
     let use_4k_ipa = platform_cfg.devices.virtio_gpu_present
         && platform_cfg.devices.virtio_gpu_pci_device_id
             == bridgevm_hvf::pcie::VIRTIO_GPU_DEVICE_ID
-        && env_flag("BRIDGEVM_VIRTIO_GPU_3D")
-        && matches!(
-            bridgevm_hvf::venus_backend::VirtioGpuRendererProtocol::from_env(),
-            Ok(bridgevm_hvf::venus_backend::VirtioGpuRendererProtocol::Venus)
-        );
+        && env_flag("BRIDGEVM_VIRTIO_GPU_3D");
     #[cfg(not(feature = "venus"))]
     let use_4k_ipa = false;
     let shm_page_size = create_vm(use_4k_ipa);
@@ -145,7 +134,6 @@ unsafe fn run_vm(
     // vCPU0 runs on this thread.
     raise_vcpu_qos();
 
-    let (watch_addr, watch_target) = watchpoint_config();
     attach_boot_media(&mut platform, media, platform_cfg, ram_size);
     let mut guest_ram = MappedRam {
         base: machine::RAM_BASE,
@@ -155,9 +143,8 @@ unsafe fn run_vm(
     // vCPU0's NVMe transfer thread; dropped, and joined, before the RAM backing.
     let mut nvme_io_worker = vcpu_nvme_io_worker(0, ram as usize, ram_size);
     reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
-    let supervision = BootSupervision::start(vcpu, config.watchdog_enabled);
+    let supervision = BootSupervision::start(vcpu);
     reset_vcpu_for_boot(vcpu);
-    arm_watchpoint_for_boot(vcpu, watch_addr);
     crate::suspend::remove_unfinished();
     let resume = if crate::suspend::resuming() {
         // The boot DTB goes too: the saved RAM image leaves out zero pages.
@@ -175,7 +162,8 @@ unsafe fn run_vm(
         None
     };
     install_gpu_shm_port(&mut platform, shm_page_size);
-    configure_gpu_unlocked_copy(&mut platform);
+    // The 3D device keeps its copies locked until its queue thread starts.
+    platform.set_virtio_gpu_unlocked_copy(true);
     #[cfg(feature = "venus")]
     let venus_work_wake = (matches!(shm_page_size, GpuShmPageSize::KiB4)
         && env_flag("BRIDGEVM_VIRTIO_GPU_DIRECT_RENDERER"))
@@ -190,8 +178,6 @@ unsafe fn run_vm(
         platform: Arc::new(Mutex::new(platform)),
         guest_ram,
         boot_dtb,
-        watch_addr,
-        watch_target,
         resume,
     };
     run_boots(
@@ -215,39 +201,31 @@ struct Vm {
     platform: Arc<Mutex<VirtPlatform>>,
     guest_ram: MappedRam,
     boot_dtb: Vec<u8>,
-    watch_addr: Option<u64>,
-    watch_target: u64,
     /// A suspended VM loaded into RAM and the devices; the first boot's vCPUs
     /// continue it.
     resume: Option<crate::suspend::Resume>,
 }
 
-/// The run's boot-progress watchdog and host stop watchers (reboot_watchdog).
+/// The run's reboot policy and host stop watchers (reboot_watchdog).
 struct BootSupervision {
-    stall_kill_fired: Option<Arc<AtomicBool>>,
     reboot_plan: RebootPlan,
     watchdog_generation: Arc<AtomicU64>,
-    boot_progress: Arc<BootProgressWatchdog>,
+    /// Cleared at the terminal stop; the host stop watchers end with it.
+    running: Arc<AtomicBool>,
     diagnostic_stop_fired: Option<Arc<AtomicBool>>,
 }
 
 impl BootSupervision {
-    fn start(vcpu: HvVcpuT, watchdog_enabled: bool) -> Self {
-        // Read in the run loop: waking the vCPU is not the same as stopping it.
-        let boot_progress_kill = boot_progress_kill_for(vcpu);
-        let stall_kill_fired = boot_progress_kill
-            .as_ref()
-            .map(|kill| Arc::clone(&kill.fired));
-        let (reboot_plan, watchdog_generation, boot_progress) =
-            setup_boot_supervision(watchdog_enabled, boot_progress_kill);
-        let diagnostic_stop_fired =
-            start_host_diagnostic_stop_watcher(vcpu, Arc::clone(&boot_progress));
-        start_host_term_watcher(vcpu, Arc::clone(&boot_progress));
+    fn start(vcpu: HvVcpuT) -> Self {
+        let reboot_plan = RebootPlan::from_env();
+        println!("PSCI SYSTEM_RESET max reboots: {}", reboot_plan.max_reboots);
+        let running = Arc::new(AtomicBool::new(true));
+        let diagnostic_stop_fired = start_host_diagnostic_stop_watcher(vcpu, Arc::clone(&running));
+        start_host_term_watcher(vcpu, Arc::clone(&running));
         Self {
-            stall_kill_fired,
             reboot_plan,
-            watchdog_generation,
-            boot_progress,
+            watchdog_generation: Arc::default(),
+            running,
             diagnostic_stop_fired,
         }
     }
@@ -257,18 +235,16 @@ impl BootSupervision {
     fn host_stop<'a>(&'a self, watchdog_fired: &'a AtomicBool) -> HostStop<'a> {
         HostStop {
             watchdog_fired,
-            stall_kill_fired: self.stall_kill_fired.as_ref(),
             diagnostic_stop_fired: self.diagnostic_stop_fired.as_ref(),
         }
     }
 }
 
-/// A host stop (TERM, a diagnostic stop, the watchdog or a stall kill) ends
-/// a pause and the run (wake_coordinator/cancel_stop.rs).
+/// A host stop (TERM, a diagnostic stop or the watchdog) ends
+/// a pause and the run (cancel_stop.rs).
 #[derive(Clone, Copy)]
 struct HostStop<'a> {
     watchdog_fired: &'a AtomicBool,
-    stall_kill_fired: Option<&'a Arc<AtomicBool>>,
     diagnostic_stop_fired: Option<&'a Arc<AtomicBool>>,
 }
 
@@ -277,7 +253,6 @@ impl HostStop<'_> {
     fn reason(self) -> Option<&'static str> {
         cancel_stop_reason(
             self.watchdog_fired,
-            self.stall_kill_fired,
             self.diagnostic_stop_fired,
             &HOST_TERM_REQUESTED,
         )
@@ -364,7 +339,6 @@ struct Probe<'a> {
     vcpu: HvVcpuT,
     exit: *mut HvVcpuExit,
     ram: *mut u8,
-    watch_target: u64,
     platform: &'a Arc<Mutex<VirtPlatform>>,
     guest_ram: &'a mut MappedRam,
     nvme_io_worker: &'a mut NvmeIoWorker,
@@ -376,61 +350,21 @@ struct Probe<'a> {
     fatal_vcpu_run_error: &'a mut bool,
 }
 
-/// BRIDGEVM_UART_RX: serial input queued before the boot's first instruction.
-fn preload_uart(platform: &Arc<Mutex<VirtPlatform>>, smp_trace: Option<&SmpTrace>) {
-    let mut platform_guard = lock_platform(platform, smp_trace, 0, HoldSite::UartPreload);
-    let platform = &mut *platform_guard;
-    if let Ok(input) = std::env::var("BRIDGEVM_UART_RX") {
-        platform.push_uart_input(input.as_bytes());
-        println!("UART RX preloaded: {} bytes", input.len());
-    }
-}
-
-/// Crash-survivable snapshot: capture regs + full RAM BEFORE the reboot arm
-/// wipes guest RAM / resets the vCPU. Gated on BRIDGEVM_DUMP_ON_RESET;
-/// defaults to only the first reset so a gen1 bugcheck (venus StartDevice)
-/// is caught, not later gens.
-fn dump_on_reset(
-    resets_dumped: &mut u64,
-    reboot_count: u64,
-    vcpu: HvVcpuT,
-    ram: *mut u8,
-    ram_size: usize,
-) {
-    if let Some(dir) = dump_on_reset_dir() {
-        if *resets_dumped < dump_on_reset_max() {
-            println!(
-                "DUMP_ON_RESET: capturing reset #{resets_dumped} (reboot_count={reboot_count})"
-            );
-            dump_guest_state_on_reset(&dir, *resets_dumped, vcpu, ram, ram_size);
-            *resets_dumped += 1;
-        }
-    }
-}
-
 /// One guest boot: its secondary vCPUs, watchdog and automation, and what
 /// vCPU0's exits counted and traced for the stop report. Rebuilt for every
 /// in-process reboot.
 struct BootGeneration {
-    drain_trace: DrainTrace,
-    smp_trace: Option<Arc<SmpTrace>>,
     secondary_vcpus: Option<SecondaryVcpuSet>,
     watchdog_fired: Arc<AtomicBool>,
-    wake_coordinator: Arc<WakeCoordinator>,
-    wake_cancel_claims: ClaimTally,
     automation: BootAutomation,
-    traces: ExitTraces,
-    drain_stats: RunLoopDrainStats,
+    /// Unmodelled MMIO by device.
+    unimpl: BTreeMap<&'static str, u64>,
+    drain: InterruptDrain,
     exits: u64,
     vtimer_exits: u64,
     surplus_canceled_exits: u64,
     psci_calls: u64,
     last_pc: u64,
-    last_pre_run_pc: u64,
-    watch_hits: u32,
-    last_watch_pc: u64,
-    last_watch_lr: u64,
-    stop_reason_code: Option<u32>,
     requested_system_reset: bool,
     pause_requested: bool,
     suspend_requested: bool,
@@ -441,7 +375,7 @@ struct BootGeneration {
 /// This boot's automation: scripted input, framebuffer samples and exports,
 /// BOOT_TIMER telemetry and the agent console's service thread.
 struct BootAutomation {
-    triggers: BootTriggers,
+    scripted_input: Vec<ScriptedInput>,
     pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     gate: AutomationGate,
     serial_stop_scans: SerialStopScans,
@@ -520,8 +454,6 @@ unsafe fn run_boots(
         platform,
         mut guest_ram,
         boot_dtb,
-        watch_addr,
-        watch_target,
         mut resume,
     } = vm;
     let (media, ram_size) = (&config.media, config.ram_size);
@@ -543,19 +475,16 @@ unsafe fn run_boots(
         .then(|| VarsAutosaveThread::start(&platform, media_lease))
         .flatten();
     let mut reboot_count = 0u64;
-    let mut resets_dumped = 0u64;
 
     'reboot: loop {
         // Secondary vCPUs are intentionally scoped to one boot generation in
         // Stage 1. SYSTEM_RESET joins them before resetting CPU0/platform
         // state; the next loop iteration respawns a fresh parked set.
-        let diagnostic_generation = reboot_count.wrapping_add(1);
         let mut probe = Probe {
             config,
             vcpu,
             exit,
             ram,
-            watch_target,
             platform: &platform,
             guest_ram: &mut guest_ram,
             nvme_io_worker: &mut *nvme_io_worker,
@@ -566,7 +495,7 @@ unsafe fn run_boots(
             media_lease,
             fatal_vcpu_run_error: &mut probe_exit.fatal_vcpu_run_error,
         };
-        let mut generation = BootGeneration::start(&mut probe, diagnostic_generation);
+        let mut generation = BootGeneration::start(&mut probe);
         let resumed = match resume.take() {
             Some(resume) => {
                 // No HDA tick or GPU queue pass before the GIC is back.
@@ -594,7 +523,6 @@ unsafe fn run_boots(
             if let Some(wake) = &venus_work_wake {
                 wake.clear();
             }
-            dump_on_reset(&mut resets_dumped, reboot_count, vcpu, ram, ram_size);
             match decide_system_reset(reboot_count, supervision.reboot_plan) {
                 SystemResetDecision::Reboot { next_reboot_count } => {
                     // No HDA tick or GPU queue pass polls or sends an MSI
@@ -602,7 +530,6 @@ unsafe fn run_boots(
                     let _hda_quiesced = hda_service_tick.quiesce();
                     let _gpu_quiesced = gpu_queue.quiesce();
                     reboot_count = next_reboot_count;
-                    supervision.boot_progress.record_reboot();
                     println!(
                         "PSCI SYSTEM_RESET: reboot {reboot_count}/{}",
                         supervision.reboot_plan.max_reboots
@@ -619,16 +546,13 @@ unsafe fn run_boots(
                     } else {
                         reset_guest_ram_for_boot(&mut guest_ram, &boot_dtb);
                         reset_vcpu_for_boot(vcpu);
-                        arm_watchpoint_for_boot(vcpu, watch_addr);
                         continue 'reboot;
                     }
                 }
                 SystemResetDecision::Stop { reason } => {
-                    supervision.boot_progress.disarm();
                     stop_reason = reason;
                 }
                 SystemResetDecision::ExitForRecreate => {
-                    supervision.boot_progress.disarm();
                     probe_exit.exit_for_recreate = true;
                     stop_reason = format!(
                         "PSCI {PSCI_SYSTEM_RESET:#x} exiting for process recreation (exit {RESET_EXIT_CODE})"
@@ -638,7 +562,7 @@ unsafe fn run_boots(
         }
 
         // Terminal runs only; the export's stop record must precede the report footer.
-        supervision.boot_progress.disarm();
+        supervision.running.store(false, Ordering::SeqCst);
         #[cfg(feature = "venus")]
         drop(venus_work_wake);
         drop(ramfb_display);
@@ -649,80 +573,36 @@ unsafe fn run_boots(
         // The report's names; the agent console stays in `generation` and is
         // joined when this iteration ends, after the report.
         let BootGeneration {
-            smp_trace,
-            wake_coordinator,
-            wake_cancel_claims,
             automation:
                 BootAutomation {
-                    triggers,
+                    scripted_input,
                     boot_timer,
                     ..
                 },
-            traces,
-            drain_stats,
+            unimpl,
             exits,
             vtimer_exits,
             surplus_canceled_exits,
             psci_calls,
             last_pc,
-            last_pre_run_pc,
-            last_watch_pc,
-            last_watch_lr,
-            stop_reason_code,
             ..
         } = generation;
-        let ExitTraces {
-            mmio_traces,
-            recent_pcie_mmio,
-            recent_pcie_pio,
-            recent_pcie_ecam,
-            recent_xhci,
-            unimpl,
-            redist_lo,
-            redist_hi,
-            ..
-        } = traces;
-        let BootTriggers {
-            uart: uart_triggers,
-            xhci_hid_boot_key: xhci_hid_boot_key_triggers,
-            xhci_setup_input: xhci_setup_input_triggers,
-            xhci_pointer_input: xhci_pointer_input_triggers,
-        } = triggers;
         persist_and_report_stop!(
             platform,
             (media, media_lease),
             vcpu,
             guest_ram,
             last_pc,
-            last_pre_run_pc,
-            last_watch_pc,
-            last_watch_lr,
             stop_reason,
-            stop_reason_code,
             exits,
             vtimer_exits,
             psci_calls,
             surplus_canceled_exits,
-            wake_coordinator,
-            wake_cancel_claims,
             boot_timer,
             boot_timer_elapsed,
-            diagnostic_generation,
             secondary_stop,
-            drain_stats,
             unimpl,
-            mmio_traces,
-            recent_pcie_ecam,
-            recent_pcie_mmio,
-            recent_pcie_pio,
-            recent_xhci,
-            uart_triggers,
-            xhci_hid_boot_key_triggers,
-            xhci_setup_input_triggers,
-            xhci_pointer_input_triggers,
-            redist_lo,
-            redist_hi,
-            smp_trace,
+            scripted_input,
         );
         break 'reboot;
     }

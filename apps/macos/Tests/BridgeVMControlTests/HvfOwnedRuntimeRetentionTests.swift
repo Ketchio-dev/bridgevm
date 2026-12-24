@@ -4,14 +4,10 @@ import XCTest
 
 @MainActor
 final class HvfOwnedRuntimeRetentionTests: XCTestCase {
-    func testMissingProtocolCompletionBlocksReplacementPruneAndNewStartAfterWrapperExit() async throws {
-        let f = try HvfOwnedRuntimeFixture()
-        defer { f.clean() }
-        // Select the ordinary owned branch; injected launcher runs only a harmless shell.
-        let runner = f.root.appendingPathComponent("target/release/hvf-runner")
-        try Data("fixture marker\n".utf8).write(to: runner)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runner.path)
-        let session = f.session()
+    func testMissingProtocolCompletionBlocksReplacementAndPruneAfterRunnerExit() async throws {
+        let run = try HvfOwnedRuntimeControllerTests.Fixture()
+        defer { run.clean() }
+        let f = run.base, session = f.session(), identity = run.controller.identity
         var factories = 0
         let store = HvfRuntimeSessionStore { _ in factories += 1; return session }
         let config = VMConfig(id: "retained-owned", name: "retained", displayName: "retained", backendKind: "hvf-engine",
@@ -19,16 +15,14 @@ final class HvfOwnedRuntimeRetentionTests: XCTestCase {
             runnerPath: "", launchSpecPath: "", handoffPath: "", sshKeyPath: "", sshUser: "", leasesPath: "",
             guestName: "owned", displayWidth: 1280, displayHeight: 720, installPending: false)
         XCTAssertTrue(store.session(for: config, libraryRoot: f.root) === session)
-        guard case let .ownedLaunchAccepted(identity) = session.start(policy: .requireNew) else {
-            return XCTFail("Expected harmless owned launch")
-        }
-        try await f.observeExit(session)
+        run.bind(session)
+        defer { run.controller.onChange = nil }
+        try await run.exit()
         XCTAssertEqual(session.lastOwnedExit?.identity, identity)
         XCTAssertTrue(session.mayHaveOwnedWork)
         session.connectionState = .stopped // Presentation cannot erase retained ownership uncertainty.
         XCTAssertFalse(session.acceptStartConfiguration(f.config))
         XCTAssertFalse(session.attachIfStopped())
-        guard case .refused = session.start(policy: .requireNew) else { return XCTFail("Missing cleanup proof") }
         XCTAssertTrue(store.isActive(slug: config.slug))
         store.reconcile(with: [])
         XCTAssertTrue(store.existingRecord(slug: config.slug)?.session === session)
@@ -37,6 +31,5 @@ final class HvfOwnedRuntimeRetentionTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(retained.first).isActive)
         XCTAssertTrue(store.session(for: config, libraryRoot: f.root) === session)
         XCTAssertEqual(factories, 1)
-        XCTAssertEqual(f.launches, 1)
     }
 }

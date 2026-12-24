@@ -51,7 +51,7 @@ impl GuestMemoryMut for Recording {
 fn overflowed_descriptor_offset_refuses_before_memory_or_decoder_access() {
     for (base, index) in [(u64::MAX, 1), (u64::MAX - 8, 0)] {
         let mem = Recording::default();
-        let result = super::address::read_descriptor::<()>(&mem, base, index, |_, _| {
+        let result = super::read_descriptor::<()>(&mem, base, index, |_, _| {
             panic!("overflow reached decoder")
         });
         assert!(result.is_none());
@@ -62,14 +62,14 @@ fn overflowed_descriptor_offset_refuses_before_memory_or_decoder_access() {
 fn overflowed_used_ring_refuses_before_first_write() {
     for base in [u64::MAX, u64::MAX - 7, u64::MAX - 10] {
         let mut mem = Recording::default();
-        super::address::write_used(&mut mem, base, 1, 0, 0);
+        super::write_used(&mut mem, base, 1, 0, 0);
         assert_eq!(mem.writes, 0);
     }
 }
 #[test]
 fn ordinary_used_ring_still_publishes_element_and_index() {
     let mut mem = Recording::default();
-    super::address::write_used(&mut mem, 0x1000, 1, 0, 4);
+    super::write_used(&mut mem, 0x1000, 1, 0, 4);
     assert_eq!(mem.writes, 3);
     assert_eq!(mem.reads.get(), 1);
 }

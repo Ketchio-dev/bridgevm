@@ -75,10 +75,9 @@ fn wake_after_pass(queue: impl FnOnce(&mut VirtPlatform)) -> (Option<Instant>, V
     let mut services = ProbeServices::start(&config, &platform, 0);
     services.input_control_wake = InputControlWake::simulated();
     let supervision = BootSupervision {
-        stall_kill_fired: None,
         reboot_plan: RebootPlan::from_env(),
         watchdog_generation: Arc::default(),
-        boot_progress: Arc::default(),
+        running: Arc::default(),
         diagnostic_stop_fired: None,
     };
     let mut guest_ram = MappedRam {
@@ -91,7 +90,6 @@ fn wake_after_pass(queue: impl FnOnce(&mut VirtPlatform)) -> (Option<Instant>, V
         vcpu: 0,
         exit: std::ptr::null_mut(),
         ram,
-        watch_target: 0,
         platform: &platform,
         guest_ram: &mut guest_ram,
         nvme_io_worker: &mut vcpu_nvme_io_worker(0, ram as usize, len),
@@ -105,7 +103,7 @@ fn wake_after_pass(queue: impl FnOnce(&mut VirtPlatform)) -> (Option<Instant>, V
     };
     // SAFETY: no vCPU exists or runs, and `backing` outlives every use of `ram`.
     unsafe {
-        let mut boot = BootGeneration::start(&mut probe, 1);
+        let mut boot = BootGeneration::start(&mut probe);
         boot.after_exit(&mut probe, true, true).unwrap();
     }
     let due = services.input_control_wake.asked_wake();

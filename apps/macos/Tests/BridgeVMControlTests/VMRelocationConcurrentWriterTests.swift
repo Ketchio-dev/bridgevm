@@ -43,6 +43,6 @@ final class VMRelocationConcurrentWriterTests: XCTestCase {
         XCTAssertEqual(errors.count, 15)
         XCTAssertTrue(errors.allSatisfy { $0 == "\(NSPOSIXErrorDomain):\(EEXIST)" })
         let winner = try XCTUnwrap(winners.first)
-        XCTAssertEqual(VMRelocationRecordReader.read(file), Data("writer-\(winner)".utf8))
+        XCTAssertEqual(try? DurableFile.read(file), Data("writer-\(winner)".utf8))
     }
 }

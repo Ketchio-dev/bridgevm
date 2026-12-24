@@ -100,8 +100,7 @@ extension VMConfig {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(self)
-        guard let previous = try? HvfWindowsInstallDurability.readRegularFile(
-                  existing, maximumBytes: VMLibrary.maximumConfigBytes),
+        guard let previous = try? DurableFile.read(existing),
               let saved = (try? JSONSerialization.jsonObject(with: previous)) as? [String: Any] else { return data }
         let unknown = saved.filter { CodingKeys(stringValue: $0.key) == nil }
         guard !unknown.isEmpty, var merged = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -310,20 +309,13 @@ enum Shell {
     }
 
     /// Whether a VM runs on `pattern` (a VM's disk): a runner holds the disk, or a process other than
-    /// the disk helper has the path on its command line (a wrapper-launched VM).
+    /// the disk helper has the path on its command line.
     static func isProcessRunning(matching pattern: String) -> Bool {
         diskWriterRunner(disk: pattern) != nil || processIDs(matching: pattern).contains { !isDiskHelper($0) }
     }
 
     static func isDiskHelperRunning(matching pattern: String) -> Bool {
         processIDs(matching: pattern).contains(where: isDiskHelper)
-    }
-
-    /// Ends the VM process using the disk, never a helper in the middle of a copy.
-    static func killProcesses(matching pattern: String) {
-        // SIGTERM makes the runner shut Windows down and save the disk.
-        if let runner = diskWriterRunner(disk: pattern) { kill(runner, SIGTERM) }
-        for pid in processIDs(matching: pattern) where !isDiskHelper(pid) { kill(pid, SIGTERM) }
     }
 }
 
@@ -347,4 +339,15 @@ protocol VMBackend: AnyObject {
 
 extension VMBackend {
     func diskHelperIsRunning() -> Bool { false }
+}
+
+/// A VM saved with a removed engine (Fast VZ or QEMU). It stays in the library so
+/// the user can see it and delete it, but nothing here starts, stops or writes
+/// anything: its files are never touched automatically.
+final class UnsupportedEngineBackend: VMBackend {
+    let config: VMConfig
+    init(_ config: VMConfig) { self.config = config }
+
+    func isRunning() -> Bool { false }
+    func resources() -> (memMiB: Int, cpu: Int) { (config.memMiB ?? 0, config.cpuCount ?? 0) }
 }

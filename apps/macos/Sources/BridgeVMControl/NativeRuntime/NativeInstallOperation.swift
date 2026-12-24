@@ -2,6 +2,11 @@ import Foundation
 
 @MainActor
 final class NativeInstallOperation {
+    // A status answer must fit one response frame.
+    static let maximumLogLines = 64
+    static let maximumLogLineBytes = 4_096
+    static let maximumLogBytes = 32_768
+    static let maximumFailureBytes = 4_096
     let operationID: UUID
     let acceptedUptime: Double
     private var completedBundle: NativeRuntimeFileIdentity?
@@ -60,7 +65,7 @@ final class NativeInstallOperation {
     func fail(_ message: String) {
         guard terminal == nil, session == nil else { return }
         preparationTask = nil
-        terminal = (.failed, bounded(message, limit: NativeInstallControlCodec.maximumFailureBytes), [])
+        terminal = (.failed, bounded(message, limit: Self.maximumFailureBytes), [])
     }
 
     @discardableResult
@@ -78,19 +83,13 @@ final class NativeInstallOperation {
         return true
     }
 
-    func observation() throws -> NativeInstallObservation {
-        let value: NativeInstallObservation
+    func observation() -> NativeInstallObservation {
         if let terminal {
-            value = make(phase: terminal.0, worker: false, running: false,
-                         canCancel: false, logs: terminal.2, failure: terminal.1)
-        } else if let session {
-            value = make(session)
-        } else {
-            value = make(phase: .preparingPlan, worker: true, running: false,
-                         canCancel: true, logs: [], failure: nil)
+            return make(phase: terminal.0, worker: false, running: false,
+                        canCancel: false, logs: terminal.2, failure: terminal.1)
         }
-        try NativeInstallControlCodec.validate(value)
-        return value
+        if let session { return make(session) }
+        return make(phase: .preparingPlan, worker: true, running: false, canCancel: true, logs: [], failure: nil)
     }
 
     private func make(_ session: HvfWindowsInstallSession) -> NativeInstallObservation {
@@ -112,7 +111,7 @@ final class NativeInstallOperation {
         case .cancelled: phase = .cancelled
         case .done: phase = .done
         case let .failed(message): phase = .failed; failure = bounded(message,
-            limit: NativeInstallControlCodec.maximumFailureBytes)
+            limit: Self.maximumFailureBytes)
         }
         return make(phase: phase, worker: phase == .preparingPlan, running: session.isRunning,
                     canCancel: phase == .preparingPlan || session.canCancel,
@@ -129,10 +128,10 @@ final class NativeInstallOperation {
 extension NativeInstallOperation {
     func boundedLogs(_ input: [String]) -> [String] {
         var result: [String] = [], bytes = 0
-        for line in input.suffix(NativeInstallControlCodec.maximumLogLines).reversed() {
-            let remaining = NativeInstallControlCodec.maximumLogBytes - bytes
+        for line in input.suffix(Self.maximumLogLines).reversed() {
+            let remaining = Self.maximumLogBytes - bytes
             guard remaining > 0 else { break }
-            let value = bounded(line, limit: min(remaining, NativeInstallControlCodec.maximumLogLineBytes))
+            let value = bounded(line, limit: min(remaining, Self.maximumLogLineBytes))
             guard !value.isEmpty else { break }
             result.append(value); bytes += value.utf8.count
         }

@@ -16,7 +16,6 @@ final class HvfClipboardSyncImportedPreferenceTests: XCTestCase {
         let config = try savedOff(fixture)
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(config, rootURL: fixture.root))
         XCTAssertFalse(launch.clipboardSync)
-        XCTAssertFalse(launch.wrapperArguments().contains("--agent-clipboard-sync"))
         var pending = config
         pending.installPending = true
         let backend = HvfWindowsBackend(pending, processIsRunning: { _ in false }, libraryRoot: fixture.root)
@@ -36,6 +35,5 @@ final class HvfClipboardSyncImportedPreferenceTests: XCTestCase {
         defer { fixture.clean() }
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(fixture.config(), rootURL: fixture.root))
         XCTAssertTrue(launch.clipboardSync)
-        XCTAssertTrue(launch.wrapperArguments().contains("--agent-clipboard-sync"))
     }
 }

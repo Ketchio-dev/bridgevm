@@ -96,7 +96,7 @@ final class HvfOwnedStopPendingStartTests: XCTestCase {
             appInstanceID: f.appInstanceID,
             operationID: UUID().uuidString)
         let root = f.runner.libraryRoot
-        return try await Task.detached { try NativeRuntimeStartClient.query(rootURL: root, request: request) }.value
+        return try await Task.detached { try NativeRuntimeClient.query(rootURL: root, request: request) }.value
     }
 
     private func control(_ f: HvfOwnedStartCLIFixture, _ operation: NativeRuntimeControlRequest.Operation,
@@ -105,6 +105,6 @@ final class HvfOwnedStopPendingStartTests: XCTestCase {
             requestID: UUID().uuidString, library: f.library.identity, vmID: f.runner.config.slug,
             operationID: operationID, target: target)
         let root = f.runner.libraryRoot
-        return try await Task.detached { try NativeRuntimeControlClient.query(rootURL: root, request: request) }.value
+        return try await Task.detached { try NativeRuntimeClient.query(rootURL: root, request: request) }.value
     }
 }

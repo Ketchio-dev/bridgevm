@@ -1,4 +1,4 @@
-//! Both frontends share the same helper/TPM teardown and borrowed media lifetime.
+//! Runs swtpm and the helper for one VM and tears both down before returning.
 use anyhow::{Context, Result};
 use bridgevm_hvf_runtime::{
     run_prepared_vm, start_swtpm_controlled, ControlledRun, PreparedVm, RuntimeControl, VtpmConfig,
@@ -46,26 +46,16 @@ pub(crate) fn execute(
             swtpm = Some(process);
         }
         if control.is_cancelled() {
-            return run_prepared_vm(prepared, &launch, Path::new(""), 0, control)
+            return run_prepared_vm(prepared, &launch, 0, control)
                 .map_err(|error| anyhow::anyhow!("VM cancelled: {error}"));
         }
         if let Some(surfaces) = &launch.surfaces {
             std::fs::create_dir_all(surfaces.evidence_dir.join("ramfb"))
                 .context("create evidence dir")?;
         }
-        let receipt = args
-            .supervise_receipt
-            .clone()
-            .unwrap_or_else(super::default_receipt_path);
-        run_prepared_vm(
-            prepared,
-            &launch,
-            Path::new(&receipt),
-            args.supervise_max_cycles,
-            control,
-        )
-        .map_err(anyhow::Error::new)
-        .context("vm run failed")
+        run_prepared_vm(prepared, &launch, args.supervise_max_cycles, control)
+            .map_err(anyhow::Error::new)
+            .context("vm run failed")
     })();
     let cleanup = swtpm
         .as_mut()

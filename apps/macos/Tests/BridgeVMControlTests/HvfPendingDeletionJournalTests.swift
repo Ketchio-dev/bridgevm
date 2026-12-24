@@ -2,7 +2,7 @@ import XCTest
 @testable import BridgeVMControl
 
 final class HvfPendingDeletionJournalTests: XCTestCase {
-    func testUnpublishedFinalizationPairAndJournalAreNotDeleted() throws {
+    func testAnInstalledButUnsavedWindowsIsNotDeleted() throws {
         let fixture = try HvfWindowsInstallStagingFixture()
         defer { fixture.remove() }
         try fixture.register()
@@ -11,18 +11,14 @@ final class HvfPendingDeletionJournalTests: XCTestCase {
         config.diskPath = fixture.finalDisk.path
         XCTAssertTrue(VMLibrary.save(config, rootURL: fixture.library))
         _ = try fixture.writeInstallerOutputs(log: Data("preserved synthetic install evidence".utf8))
-        XCTAssertThrowsError(try fixture.finalize(stoppingAt: .varsStaged))
+        XCTAssertThrowsError(try fixture.finalize(crashingAt: 0))
         let fm = FileManager.default
         XCTAssertFalse(fm.fileExists(atPath: fixture.finalDisk.path))
         XCTAssertFalse(fm.fileExists(atPath: fixture.bundle.appendingPathComponent("metadata/hvf-vars.fd").path))
-        let journal = try fixture.readJournal()
-        XCTAssertEqual(journal.phase, .varsStaged)
         let before = try snapshot(fixture.root)
         XCTAssertGreaterThan(before.count, 5)
-        let journalBytes = try Data(contentsOf: fixture.journalURL)
         XCTAssertFalse(LibraryDeletionProtection.delete(config, rootURL: fixture.library))
         XCTAssertEqual(try snapshot(fixture.root), before)
-        XCTAssertEqual(try Data(contentsOf: fixture.journalURL), journalBytes)
     }
 
     private func snapshot(_ root: URL) throws -> [String: Data] {

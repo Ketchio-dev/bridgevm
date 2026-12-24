@@ -18,10 +18,6 @@ final class ControlAutoStartTests: XCTestCase {
         XCTAssertTrue(ControlAutoStart.isStartable(saved, library: library), "Stopped and ready VM starts")
         var pending = saved; pending.installPending = true
         XCTAssertFalse(ControlAutoStart.isStartable(pending, library: library), "Install pending is skipped")
-        let transaction = HvfWindowsInstallFinalization.paths(slug: saved.slug, libraryRoot: root, bundlePath: saved.bundlePath).transaction
-        try FileManager.default.createDirectory(at: transaction, withIntermediateDirectories: true)
-        XCTAssertFalse(ControlAutoStart.isStartable(saved, library: library), "Interrupted installation is skipped")
-        try FileManager.default.removeItem(at: transaction)
         try FileManager.default.removeItem(atPath: session.config.targetDiskPath)
         XCTAssertTrue(ControlAutoStart.isStartable(saved, library: library), "A missing disk is left to the start, which says why")
         try Data([0]).write(to: URL(fileURLWithPath: session.config.targetDiskPath))

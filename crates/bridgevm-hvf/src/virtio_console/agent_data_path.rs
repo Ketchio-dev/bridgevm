@@ -1,8 +1,8 @@
 //! The host-to-guest agent byte channel: send buffers, agent RX delivery, agent TX drain.
 
-use super::queue_pending::pending_entries;
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
+use crate::virtio_queue::pending_entries;
 
 impl VirtioConsole {
     pub fn agent_send(&mut self, data: &[u8]) {

@@ -1,9 +1,6 @@
 //! Firmware handoff: fw_cfg blob registration, DTB, fw_cfg MMIO, ramfb config, pflash var store.
 
 use super::*;
-use crate::acpi::ACPI_LOADER_FILE;
-use crate::acpi::ACPI_RSDP_FILE;
-use crate::acpi::ACPI_TABLE_FILE;
 use crate::fwcfg::GuestMemoryMut;
 use crate::fwcfg::KEY_CMDLINE_DATA;
 use crate::fwcfg::KEY_CMDLINE_SIZE;
@@ -13,8 +10,6 @@ use crate::fwcfg::KEY_KERNEL_DATA;
 use crate::fwcfg::KEY_KERNEL_SIZE;
 use crate::ramfb::RamfbConfig;
 use crate::ramfb::RAMFB_FW_CFG_FILE;
-use crate::smbios::SMBIOS_ANCHOR_FILE;
-use crate::smbios::SMBIOS_TABLE_FILE;
 
 impl VirtPlatform {
     /// Load the writable pflash bank backing bytes. Live HVF code leaves the vars
@@ -76,22 +71,6 @@ impl VirtPlatform {
         self.fw_cfg
             .add_item(KEY_CMDLINE_SIZE, cmdline_len.to_le_bytes().to_vec());
         self.fw_cfg.add_item(KEY_CMDLINE_DATA, cmdline);
-    }
-
-    /// Register the guest ACPI tables (`etc/acpi/rsdp`, `etc/acpi/tables`,
-    /// `etc/table-loader`) that firmware installs. Callers may attach generated
-    /// BridgeVM tables so the complete firmware pipeline can be exercised.
-    pub fn set_acpi_tables(&mut self, rsdp: Vec<u8>, tables: Vec<u8>, loader: Vec<u8>) {
-        self.fw_cfg.add_file(ACPI_RSDP_FILE, rsdp);
-        self.fw_cfg.add_file(ACPI_TABLE_FILE, tables);
-        self.fw_cfg.add_file(ACPI_LOADER_FILE, loader);
-    }
-
-    /// Register the SMBIOS entry point + tables (`etc/smbios/smbios-anchor`,
-    /// `etc/smbios/smbios-tables`).
-    pub fn set_smbios(&mut self, anchor: Vec<u8>, tables: Vec<u8>) {
-        self.fw_cfg.add_file(SMBIOS_ANCHOR_FILE, anchor);
-        self.fw_cfg.add_file(SMBIOS_TABLE_FILE, tables);
     }
 
     /// The generated device tree blob (DTB magic `0xd00dfeed`).

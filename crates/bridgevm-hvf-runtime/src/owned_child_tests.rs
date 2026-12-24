@@ -41,11 +41,10 @@ fn ignored_term_escalates_after_two_seconds_and_reaps() {
     let child = Command::new(script)
         .arg(fixture.root.join("ready"))
         .stdout(Stdio::null())
-        .stderr(fixture.stderr())
         .spawn()
         .unwrap();
     let mut child = OwnedChild::new(child, ChildRole::Swtpm);
-    fixture.wait_file_with("ready", || child.try_wait());
+    fixture.wait_file("ready");
     let start = Instant::now();
     let exit = child
         .wait(&RuntimeControl::new(&|| true, &|_| {
@@ -69,11 +68,10 @@ fn the_helper_gets_time_to_save_its_media_before_kill() {
     let child = Command::new(script)
         .arg(fixture.root.join("ready"))
         .stdout(Stdio::null())
-        .stderr(fixture.stderr())
         .spawn()
         .unwrap();
     let mut child = OwnedChild::new(child, ChildRole::Helper);
-    fixture.wait_file_with("ready", || child.try_wait());
+    fixture.wait_file("ready");
     let start = Instant::now();
     let exit = child
         .wait(&RuntimeControl::new(&|| true, &|_| {

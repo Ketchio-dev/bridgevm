@@ -11,41 +11,44 @@ final class HvfGUIStartWorkerTests: XCTestCase {
             keyProvider: effects, processIsRunning: { effects.probe($0) }, launch: { try effects.launch($0) },
             effectAdmission: HvfRuntimeEffectAdmission(), permit: { true })
     }
-    func testTypedAndLegacyRoutesReadInteractiveKeyOnceWithExistingStatePolicy() async throws {
-        #if DEBUG
-        let routes = [false, true] // the checkout wrapper route is debug-only (HvfPackagedWrapperPolicy)
-        #else
-        let routes = [true]
-        #endif
-        for typed in routes {
-            for populated in [false, true] {
-                let f = try HvfGUIStartFixture(encrypted: true, typed: typed, rejectLaunch: true)
-                do {
-                    if populated {
-                        let state = URL(fileURLWithPath: try XCTUnwrap(f.base.config.vtpmStateDir))
-                        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-                        try Data([1]).write(to: state.appendingPathComponent("tpm2-00.permall"))
-                    }
-                    let request = input(f)
-                    let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
-                    guard case .failed(.processLaunch, _) = output.result else { throw CocoaError(.executableRuntimeMismatch) }
-                    XCTAssertEqual(f.effects.snapshot.keyCreation, [!populated])
-                    XCTAssertEqual(f.effects.snapshot.keyIDs, [try XCTUnwrap(f.base.config.vtpmKeyID)])
-                    XCTAssertEqual(f.effects.snapshot.existingReads, 0); XCTAssertEqual(f.effects.snapshot.launches, 1)
-                    XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
-                    XCTAssertEqual(f.effects.snapshot.executable, typed ? f.root.appendingPathComponent("target/release/hvf-runner").path : "/usr/bin/env")
-                    XCTAssertNil(f.effects.snapshot.child)
-                } catch { await f.clean(); throw error }
-                await f.clean()
-            }
+    func testStartReadsTheInteractiveKeyOnceWithTheExistingStatePolicy() async throws {
+        for populated in [false, true] {
+            let f = try HvfGUIStartFixture(encrypted: true)
+            do {
+                if populated {
+                    let state = URL(fileURLWithPath: try XCTUnwrap(f.base.config.vtpmStateDir))
+                    try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+                    try Data([1]).write(to: state.appendingPathComponent("tpm2-00.permall"))
+                }
+                let request = input(f)
+                let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
+                guard case .failed(.processLaunch, _) = output.result else { throw CocoaError(.executableRuntimeMismatch) }
+                XCTAssertEqual(f.effects.snapshot.keyCreation, [!populated])
+                XCTAssertEqual(f.effects.snapshot.keyIDs, [try XCTUnwrap(f.base.config.vtpmKeyID)])
+                XCTAssertEqual(f.effects.snapshot.launches, 1)
+                XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
+                XCTAssertEqual(f.effects.snapshot.executable, f.root.appendingPathComponent("target/release/hvf-runner").path)
+                XCTAssertNil(f.effects.snapshot.child)
+            } catch { await f.clean(); throw error }
+            await f.clean()
         }
     }
+    func testAMissingRunnerFailsBeforeKeyOrLaunch() async throws {
+        let f = try HvfGUIStartFixture(encrypted: true)
+        try FileManager.default.removeItem(at: f.root.appendingPathComponent("target/release/hvf-runner"))
+        let request = input(f, policy: .requireNew)
+        let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
+        if case .failed(.helper, _) = output.result {} else { XCTFail("\(output.result)") }
+        XCTAssertEqual(f.effects.snapshot.launches, 0)
+        XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty)
+        await f.clean()
+    }
     func testUnencryptedGUIStartDoesNotRequestAnyKey() async throws {
-        let f = try HvfGUIStartFixture(rejectLaunch: true)
+        let f = try HvfGUIStartFixture()
         let request = input(f)
         let output = await Task.detached { await HvfGUIStartWorker.run(request) }.value
         if case .failed(.processLaunch, _) = output.result {} else { XCTFail("Expected injected launch refusal") }
-        XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty); XCTAssertEqual(f.effects.snapshot.existingReads, 0)
+        XCTAssertTrue(f.effects.snapshot.keyCreation.isEmpty)
         XCTAssertEqual(f.effects.snapshot.launches, 1)
         await f.clean()
     }
@@ -65,7 +68,7 @@ final class HvfGUIStartWorkerTests: XCTestCase {
     }
     /// A CLI snapshot or export holds the disk through the helper: Start says so instead of attaching to it.
     func testStartWaitsForTheDiskHelperWithASentence() async throws {
-        let f = try HvfGUIStartFixture(rejectLaunch: true)
+        let f = try HvfGUIStartFixture()
         let lease = try HvfMediaLeaseSession(executable: HvfMediaImportTestSupport.helper,
             disk: f.base.config.targetDiskPath, vars: f.base.config.uefiVarsPath)
         let request = input(f)

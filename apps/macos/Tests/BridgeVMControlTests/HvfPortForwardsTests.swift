@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class HvfPortForwardsTests: XCTestCase {
     private func forwardArguments(_ config: HvfEngineConfig) -> [String] {
-        let args = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p", ownedRuntime: true)
+        let args = config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p")
         return args.indices.filter { args[$0] == "--net-forward" }.map { args[$0 + 1] }
     }
 

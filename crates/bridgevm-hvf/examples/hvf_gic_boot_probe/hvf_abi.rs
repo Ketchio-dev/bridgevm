@@ -53,7 +53,6 @@ extern "C" {
     pub(crate) fn hv_vcpu_get_vtimer_offset(vcpu: HvVcpuT, vtimer_offset: *mut u64) -> HvReturn;
     pub(crate) fn hv_vcpu_set_vtimer_offset(vcpu: HvVcpuT, vtimer_offset: u64) -> HvReturn;
     pub(crate) fn hv_vcpu_get_vtimer_mask(vcpu: HvVcpuT, vtimer_is_masked: *mut bool) -> HvReturn;
-    pub(crate) fn hv_vcpu_set_trap_debug_exceptions(vcpu: HvVcpuT, value: bool) -> HvReturn;
     pub(crate) fn hv_gic_get_redistributor_base(vcpu: HvVcpuT, base: *mut u64) -> HvReturn;
     // Apple in-kernel GICv3 (macOS 15+).
     pub(crate) fn hv_gic_config_create() -> HvGicConfig;
@@ -73,18 +72,6 @@ extern "C" {
         intid_base: *mut u32,
         intid_count: *mut u32,
     ) -> HvReturn;
-    // Owning-thread-only reads of the GIC's own state, for stall diagnosis.
-    pub(crate) fn hv_gic_get_redistributor_reg(
-        vcpu: HvVcpuT,
-        reg: u32,
-        value: *mut u64,
-    ) -> HvReturn;
-    pub(crate) fn hv_gic_get_icc_reg(vcpu: HvVcpuT, reg: u16, value: *mut u64) -> HvReturn;
-    // The virtualization-control view (ICH_*): the list registers HVF itself
-    // uses to inject interrupts into the vCPU. Readable from the owning
-    // thread on macOS 15+ -- the "EL2 probe" the A1 doc asked for, no nested
-    // virt required.
-    pub(crate) fn hv_gic_get_ich_reg(vcpu: HvVcpuT, reg: u16, value: *mut u64) -> HvReturn;
 }
 
 pub(crate) const HV_REG_X0: u32 = 0;
@@ -114,20 +101,6 @@ pub(crate) const EC_DATA_ABORT: u64 = 0x24;
 pub(crate) const EC_HVC: u64 = 0x16;
 
 pub(crate) const EC_SYS_REG_TRAP: u64 = 0x18;
-
-pub(crate) const EC_WATCHPOINT_LOWER: u64 = 0x34;
-
-pub(crate) const EC_WATCHPOINT_SAME: u64 = 0x35;
-
-pub(crate) const EC_SOFTSTEP_LOWER: u64 = 0x32;
-
-pub(crate) const EC_SOFTSTEP_SAME: u64 = 0x33;
-
-pub(crate) const HV_SYS_REG_DBGWVR0_EL1: u16 = 0x8006;
-
-pub(crate) const HV_SYS_REG_DBGWCR0_EL1: u16 = 0x8007;
-
-pub(crate) const HV_SYS_REG_MDSCR_EL1: u16 = 0x8012;
 
 pub(crate) const HV_SYS_REG_MPIDR_EL1: u16 = 0xc005;
 
@@ -167,12 +140,6 @@ pub(crate) const HV_SYS_REG_CNTV_CVAL_EL0: u16 = 0xdf1a;
 
 pub(crate) const HV_GIC_REG_GICM_SET_SPI_NSR: u64 = 0x40;
 
-// Watch the poll target for stores: 8-byte aligned address, BAS=0xFF (8 bytes),
-// LSC=0b10 (store), PAC=0b11 (EL0+EL1), E=1. = 0x1FF7.
-pub(crate) const WATCH_TARGET: u64 = 0x5ffd_f798;
-
-pub(crate) const DBGWCR_STORE_8B: u64 = 0x1ff7;
-
 pub(crate) const WATCHDOG_MS: u64 = 8000;
 
 pub(crate) const DEFAULT_MAX_REBOOTS: u64 = 8;
@@ -207,7 +174,6 @@ pub(crate) const SMCCC_VERSION: u64 = 0x8000_0000;
 // the protocol. Keeping a second copy here is what let the primary and
 // secondary loops drift into separate handlers.
 
-pub(crate) const MPIDR_RES1_BIT: u64 = 0x8000_0000;
 
 pub(crate) struct HvVmGuard;
 
@@ -231,9 +197,4 @@ impl Drop for HvVcpuGuard {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PsciState {
-    Off,
-    OnPending,
-    On,
-}
+pub(crate) use bridgevm_hvf::psci::CpuState as PsciState;

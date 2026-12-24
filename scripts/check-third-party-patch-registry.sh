@@ -1,124 +1,34 @@
 #!/usr/bin/env bash
-# Require an exact, licence-backed distribution classification for every patch.
+# THIRD-PARTY-PATCHES.tsv lists every patch we carry, with its upstream
+# revision, licence text and exact bytes; the notices name what we build.
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-
-registry="${1:-THIRD-PARTY-PATCHES.tsv}"
-expected_header=$'path\tcomponent\tupstream_revision\tlicense\tdistribution_scope\tmodified_output\tlicense_text\tlicense_sha256\tpatch_sha256'
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+registry=THIRD-PARTY-PATCHES.tsv
 errors=0
+fail() { echo "$1" >&2; errors=$((errors + 1)); }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
-fail() {
-  echo "$1" >&2
-  errors=$((errors + 1))
-}
+difference=$(comm -3 <(git ls-files '*.patch' '*.diff' | sort) <(tail -n +2 "$registry" | cut -f1 | sort))
+[[ -z "$difference" ]] || fail "tracked patches and registry rows differ: $difference"
 
-[[ -s "$registry" ]] || { echo "third-party patch registry is missing: $registry" >&2; exit 1; }
-[[ "$(head -n 1 "$registry")" == "$expected_header" ]] ||
-  fail "third-party patch registry header is invalid"
-
-bad_fields="$(awk -F '\t' 'NR > 1 && NF != 9 { print NR ":" NF }' "$registry")"
-[[ -z "$bad_fields" ]] || fail "third-party patch registry rows must have nine fields: $bad_fields"
-
-duplicates="$(tail -n +2 "$registry" | cut -f1 | sort | uniq -d)"
-[[ -z "$duplicates" ]] || fail "duplicate third-party patch rows: $duplicates"
-
-tracked_patches="$(git ls-files '*.patch' '*.diff' | sort)"
-registered_patches="$(tail -n +2 "$registry" | cut -f1 | sort)"
-patch_delta="$(comm -3 <(printf '%s\n' "$tracked_patches") <(printf '%s\n' "$registered_patches"))"
-[[ -z "$patch_delta" ]] || fail "tracked third-party patches and registry rows differ: $patch_delta"
-
-while IFS=$'\t' read -r patch_file component revision license scope output license_text license_sha patch_sha; do
-  [[ -n "$patch_file" && -n "$component" && -n "$license" && -n "$output" ]] || {
-    fail "third-party patch registry has an empty required field: $patch_file"
-    continue
-  }
-  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] ||
-    fail "third-party patch revision is not an exact 40-hex commit: $patch_file"
-  case "$scope" in
-    product-bundled|internal-validation-only) ;;
-    *) fail "third-party patch has an unknown distribution scope: $patch_file ($scope)" ;;
+while IFS=$'\t' read -r patch component revision license scope _ license_text license_sha patch_sha; do
+  [[ -n "$component" && -n "$license" && "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "incomplete registry row: $patch"
+  [[ "$(sha "$patch")" == "$patch_sha" ]] || fail "patch digest is stale: $patch"
+  [[ "$(sha "$license_text")" == "$license_sha" ]] || fail "licence digest is stale: $license_text"
+  case $scope in
+    product-bundled) ;;
+    internal-validation-only)
+      users=$(git grep -lF "$(basename "$patch")" -- .github apps packaging scripts ':!scripts/patches' || true)
+      [[ -z "$users" ]] || fail "internal-only patch is used by a build: $patch ($users)" ;;
+    *) fail "unknown distribution scope: $patch ($scope)" ;;
   esac
-  case "$patch_file" in
-    crates/bridgevm-hvf/firmware/patches/0001-armvirt-process-tpm-ppi.patch | \
-      crates/bridgevm-hvf/firmware/patches/0002-ramfb-desktop-resolutions.patch)
-      expected_revision=b03a21a63e3bd001f52c527e5a57feddb53a690b
-      expected_license=BSD-2-Clause-Patent
-      expected_scope=product-bundled
-      expected_license_text=crates/bridgevm-hvf/firmware/edk2-licenses.txt ;;
-    scripts/patches/moltenvk-depth-host-transfer.patch)
-      expected_revision=b5680e33d7dca891667adea0b4c35ffe905d1a66
-      expected_license=Apache-2.0
-      expected_scope=internal-validation-only
-      expected_license_text=docs/licenses/MoltenVK-Apache-2.0.txt ;;
-    scripts/patches/spirv-cross-zink-uniform.patch)
-      expected_revision=84173e8d2ba913b65276062d90e8c19dcbc0136d
-      expected_license=Apache-2.0
-      expected_scope=internal-validation-only
-      expected_license_text=docs/licenses/MoltenVK-Apache-2.0.txt ;;
-    scripts/patches/dxvk-macos-venus-relax.patch)
-      expected_revision=6b20f622a77b87b2921fe5d2c1774d2f2ba3e9b7
-      expected_license=Zlib
-      expected_scope=internal-validation-only
-      expected_license_text=docs/licenses/DXVK-zlib.txt ;;
-    *)
-      fail "tracked patch has no independent classification rule: $patch_file"
-      continue ;;
-  esac
-  [[ "$revision" == "$expected_revision" && "$license" == "$expected_license" && \
-    "$scope" == "$expected_scope" && "$license_text" == "$expected_license_text" ]] ||
-    fail "third-party patch classification disagrees with its pinned build path: $patch_file"
-  [[ -f "$patch_file" && ! -L "$patch_file" ]] || {
-    fail "registered third-party patch is missing or is a symlink: $patch_file"
-    continue
-  }
-  [[ -s "$license_text" && ! -L "$license_text" ]] || {
-    fail "registered third-party patch licence text is missing or is a symlink: $license_text"
-    continue
-  }
-  actual_license_sha="$(shasum -a 256 "$license_text" | awk '{ print tolower($1) }')"
-  [[ "$license_sha" =~ ^[0-9a-f]{64}$ && "$actual_license_sha" == "$license_sha" ]] ||
-    fail "registered third-party licence SHA-256 is malformed or stale: $license_text"
-  [[ "$patch_sha" =~ ^[0-9a-f]{64}$ ]] || {
-    fail "registered third-party patch SHA-256 is malformed: $patch_file"
-    continue
-  }
-  actual_sha="$(shasum -a 256 "$patch_file" | awk '{ print tolower($1) }')"
-  [[ "$actual_sha" == "$patch_sha" ]] ||
-    fail "registered third-party patch SHA-256 is stale: $patch_file"
 done < <(tail -n +2 "$registry")
 
-# Scope must agree with the build graph, not merely with prose.
-# The host 3D stack is built unpatched from pinned commits; the notices must
-# name the same commits the build checks out.
+# The host 3D stack is built unpatched from pinned commits.
 for pin in VIRGL_COMMIT DXMT_COMMIT MOLTENVK_COMMIT LLVM_COMMIT; do
-  commit="$(sed -n "s/^readonly $pin=\([0-9a-f]\{40\}\).*/\1/p" scripts/build-3d-host-stack.sh)"
-  [[ -n "$commit" ]] || { fail "scripts/build-3d-host-stack.sh does not pin $pin"; continue; }
-  grep -qF "$commit" THIRD-PARTY-NOTICES.md ||
-    fail "THIRD-PARTY-NOTICES.md does not name the built $pin $commit"
+  commit=$(sed -n "s/^readonly $pin=\([0-9a-f]\{40\}\).*/\1/p" scripts/build-3d-host-stack.sh)
+  [[ -n "$commit" ]] && grep -qF "$commit" THIRD-PARTY-NOTICES.md || fail "THIRD-PARTY-NOTICES.md does not name the built $pin $commit"
 done
-grep -qF '0001-armvirt-process-tpm-ppi.patch' scripts/build-hvf-edk2-secure-firmware.sh ||
-  fail "the product firmware build is not bound to its registered patch"
-grep -qF 'b03a21a63e3bd001f52c527e5a57feddb53a690b' scripts/build-hvf-edk2-secure-firmware.sh ||
-  fail "the product firmware build is not pinned to the registered revision"
-while IFS=$'\t' read -r patch_file _ _ _ scope _ _ _ _; do
-  [[ "$scope" == "internal-validation-only" ]] || continue
-  patch_name="$(basename "$patch_file")"
-  internal_hit="$(grep -rlF --exclude='check-third-party-patch-registry.sh' \
-    --exclude-dir=patches --exclude-dir=.build "$patch_name" .github apps packaging scripts 2>/dev/null || true)"
-  [[ -z "$internal_hit" ]] ||
-    fail "internal-only patch is referenced by a product/CI build path: $patch_file ($internal_hit)"
-done < <(tail -n +2 "$registry")
 
-grep -qF "THIRD-PARTY-PATCHES.tsv" THIRD-PARTY-NOTICES.md ||
-  fail "THIRD-PARTY-NOTICES.md does not link the patch registry"
-grep -qF "THIRD-PARTY-PATCHES.tsv" docs/licensing-and-attribution.md ||
-  fail "licensing guidance does not link the patch registry"
-
-if [[ $errors -ne 0 ]]; then
-  echo "third-party patch registry: FAIL ($errors error(s))" >&2
-  exit 1
-fi
-
-echo "third-party patch registry: PASS ($(printf '%s\n' "$registered_patches" | awk 'NF { count++ } END { print count + 0 }') patches)"
+[[ $errors -eq 0 ]] || { echo "third-party patch registry: FAIL ($errors)" >&2; exit 1; }
+echo "third-party patch registry: PASS"

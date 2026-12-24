@@ -71,13 +71,24 @@ struct HvfWindowsInstallStatusCard: View {
                     }
                 }
             } else {
-                HvfWindowsInstallControls(session: session)
-                    .controlSize(.large)
+                controls.controlSize(.large)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .modifier(LibraryCardSurface())
+    }
+
+    @ViewBuilder private var controls: some View {
+        if session.isRunning {
+            Button(session.stage == .cancelling ? "Canceling…" : "Cancel") { session.cancel() }
+                .disabled(!session.canCancel)
+                .accessibilityIdentifier("bridgevm.windows.install.cancel")
+        } else if session.stage != .done {
+            Button(session.stage.primaryActionTitle) { _ = session.start() }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("bridgevm.install.start")
+        }
     }
 
     private func newVM(installer: URL?) -> some View {

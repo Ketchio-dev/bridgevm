@@ -1,38 +1,6 @@
-//! Command/completion trace records, the ring buffer, and BRIDGEVM_TRACE_NVME formatting.
+//! The recent commands kept for the guest watchdog's report.
 
 use super::*;
-use std::sync::OnceLock;
-
-pub(crate) fn nvme_trace_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        matches!(
-            std::env::var("BRIDGEVM_TRACE_NVME").ok().as_deref(),
-            Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES")
-        )
-    })
-}
-
-pub(crate) fn identify_cns_name(cns: u32) -> &'static str {
-    match cns {
-        IDENTIFY_CNS_NAMESPACE => "namespace",
-        IDENTIFY_CNS_CONTROLLER => "controller",
-        IDENTIFY_CNS_ACTIVE_NAMESPACE_LIST => "active-ns-list",
-        IDENTIFY_CNS_NAMESPACE_DESCRIPTOR_LIST => "ns-desc-list",
-        IDENTIFY_CNS_COMMAND_SET_CONTROLLER => "command-set-controller",
-        _ => "unknown",
-    }
-}
-
-pub(crate) fn hex_preview(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
-}
-
 /// Number of recent commands retained for live bring-up diagnostics.
 pub const COMMAND_TRACE_CAPACITY: usize = 256;
 
@@ -65,6 +33,41 @@ pub struct NvmeCommandTrace {
     pub status: u16,
     pub completion_posted: bool,
     pub completion: Option<NvmeCompletionTrace>,
+}
+
+impl NvmeCommandTrace {
+    pub(crate) fn new(
+        (sqid, cqid): (u16, u16),
+        cmd: &SubmissionEntry,
+        status: u16,
+        completion_posted: bool,
+        completion: Option<NvmeCompletionEvent>,
+    ) -> Self {
+        Self {
+            sqid,
+            cqid,
+            sq_head: 0,
+            sq_tail: 0,
+            sq_entry_gpa: 0,
+            opcode: cmd.opcode,
+            command_id: cmd.command_id,
+            nsid: cmd.nsid,
+            prp1: cmd.prp1,
+            prp2: cmd.prp2,
+            cdw10: cmd.cdw10,
+            cdw11: cmd.cdw11,
+            cdw12: cmd.cdw12,
+            cdw13: cmd.cdw13,
+            cdw14: cmd.cdw14,
+            cdw15: cmd.cdw15,
+            status,
+            completion_posted,
+            completion: completion.map(|c| NvmeCompletionTrace {
+                cqid: c.cqid,
+                vector: c.vector,
+            }),
+        }
+    }
 }
 
 impl NvmeController {

@@ -1,39 +1,28 @@
 //! Start one guest boot against the VM and services borrowed from the probe.
 //! The secondaries and watchdog start first, vCPU0's wakes last.
 
-#[path = "service_wake_interval.rs"]
-mod service_wake_interval;
-
 use super::{
-    input_control_wake, preload_uart, BootAutomation, BootGeneration, BootTriggers, ExitTraces,
-    Probe,
+    input_control_wake, BootAutomation, BootGeneration, Probe,
 };
 use crate::*;
-use service_wake_interval::service_wake_interval;
 
 impl BootGeneration {
-    pub(super) unsafe fn start(probe: &mut Probe<'_>, diagnostic_generation: u64) -> Self {
+    pub(super) unsafe fn start(probe: &mut Probe<'_>) -> Self {
         let (config, vcpu, supervision) = (probe.config, probe.vcpu, probe.supervision);
-        let drain_trace = DrainTrace {
-            msix: config.trace_msix,
-            spi: config.trace_spi,
-        };
-        let smp_trace =
-            (config.smp_cpus > 1 && config.smp_trace_enabled).then(|| Arc::new(SmpTrace::new()));
-        let pre_run_drain_gate = Arc::new(PreRunDrainGate::from_env());
         let secondary_vcpus = (config.smp_cpus > 1).then(|| {
-            SecondaryVcpuSet::spawn(SecondaryVcpuSpawnConfig {
-                cpu_count: config.smp_cpus,
+            let controls = (1..config.smp_cpus).map(|index| Arc::new(VcpuControl::new(index)));
+            let shared = SecondaryShared {
+                shutdown: AtomicBool::new(false),
+                terminal: SecondaryTerminalSignal::new(),
+                controls: controls.collect(),
                 primary_vcpu: vcpu,
                 ram_base: probe.ram as usize,
                 ram_size: config.ram_size,
                 platform: Arc::clone(probe.platform),
-                drain_trace,
-                pre_run_drain_gate: Arc::clone(&pre_run_drain_gate),
-                smp_trace: smp_trace.clone(),
+                pre_run_drain_pending: AtomicBool::new(true),
                 max_exits: config.max_exits,
-                generation: diagnostic_generation,
-            })
+            };
+            SecondaryVcpuSet::spawn(shared)
         });
         let watchdog_generation = &supervision.watchdog_generation;
         let boot_generation = begin_watchdog_generation(watchdog_generation);
@@ -42,9 +31,6 @@ impl BootGeneration {
             (watchdog_generation, boot_generation),
         );
         let watchdog_fired = Arc::new(AtomicBool::new(false));
-        // One cancellation ledger per vCPU generation; see wake_coordinator.
-        let wake_coordinator = Arc::new(WakeCoordinator::new());
-        wake_coordinator.begin_generation();
         if config.watchdog_enabled {
             spawn_boot_watchdog(
                 vcpu,
@@ -54,31 +40,18 @@ impl BootGeneration {
                 Arc::clone(&watchdog_fired),
             );
         }
-        preload_uart(probe.platform, smp_trace.as_deref());
-        let triggers = BootTriggers::from_env();
-        let traces = ExitTraces::from_env(config.trace_xhci_bringup);
-        let drain_stats = RunLoopDrainStats::new(config.trace_run_loop);
-        let automation = BootAutomation::start(probe, triggers, pointer_deadline_wake);
+        let automation = BootAutomation::start(probe, pointer_deadline_wake);
         Self {
-            drain_trace,
-            smp_trace,
             secondary_vcpus,
             watchdog_fired,
-            wake_coordinator,
-            wake_cancel_claims: ClaimTally::default(),
             automation,
-            traces,
-            drain_stats,
+            unimpl: BTreeMap::new(),
+            drain: InterruptDrain::default(),
             exits: 0,
             vtimer_exits: 0,
             surplus_canceled_exits: 0,
             psci_calls: 0,
             last_pc: 0,
-            last_pre_run_pc: 0,
-            watch_hits: 0,
-            last_watch_pc: 0,
-            last_watch_lr: 0,
-            stop_reason_code: None,
             requested_system_reset: false,
             pause_requested: false,
             suspend_requested: false,
@@ -92,10 +65,10 @@ impl BootAutomation {
     /// The rest of the boot's setup, vCPU0's wakes last.
     unsafe fn start(
         probe: &mut Probe<'_>,
-        triggers: BootTriggers,
         pointer_deadline_wake: input_control_wake::PointerDeadlineWake,
     ) -> Self {
         let vcpu = probe.vcpu;
+        let scripted_input = ScriptedInput::all_from_env();
         let ramfb_sample_loop = RamfbSampleLoop::from_env();
         let live_display_exporter = LiveDisplayExporter::from_env();
         let setup_input_host_wake = SetupInputHostWake::new();
@@ -107,7 +80,7 @@ impl BootAutomation {
             harness.share_agent_survives_battery(&services.agent_survives_battery);
             harness
         });
-        let automation_always_check = triggers.any()
+        let automation_always_check = !scripted_input.is_empty()
             || agent_harness
                 .as_ref()
                 .is_some_and(AgentConsoleHarness::per_exit_tick_needed);
@@ -120,11 +93,13 @@ impl BootAutomation {
         // block's platform mutex on every CPU0 exit. ensure_started is
         // idempotent, so re-entering here after a guest reboot is fine.
         // The agent service ticks on its own thread and needs none.
-        if let Some(interval) = service_wake_interval(
-            &boot_timer,
-            live_display_exporter.enabled(),
-            services.kd_serial_bridge.is_some(),
-        ) {
+        // A guest halted at a KD breakpoint makes no exits, so the bridge needs
+        // a wake to keep its bytes moving.
+        let interval = boot_timer
+            .service_wake_interval()
+            .or_else(|| live_display_exporter.enabled().then_some(Duration::from_millis(250)))
+            .or_else(|| services.kd_serial_bridge.is_some().then_some(Duration::from_millis(2)));
+        if let Some(interval) = interval {
             services.agent_service_wake.ensure_started(vcpu, interval);
         }
         let agent_console = agent_harness.map(|harness| {
@@ -148,7 +123,7 @@ impl BootAutomation {
                 .ensure_started(vcpu, Arc::clone(state));
         }
         Self {
-            triggers,
+            scripted_input,
             pointer_deadline_wake,
             gate,
             serial_stop_scans: SerialStopScans::default(),

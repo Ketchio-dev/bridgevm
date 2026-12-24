@@ -10,8 +10,7 @@ import Foundation
 /// `app-pacing.log` in its evidence directory with the two lines, so the file always holds the last ended
 /// session. Display ticks and input outside a session are not counted. Recording moves fixed-size counters
 /// on the main thread, logs nothing per frame or event, changes nothing the app shows or sends, and gates
-/// nothing. The T17 journey keeps its first run's file (T17FirstRunAppPacing.swift), and
-/// scripts/live-gates/app_pacing_diagnostics.py summarises a file or a lane result.
+/// nothing. scripts/live-gates/app_pacing_diagnostics.py summarises the file.
 @MainActor
 final class HvfAppPacingRecords {
     private(set) var display = HvfDisplayPacingRecord()

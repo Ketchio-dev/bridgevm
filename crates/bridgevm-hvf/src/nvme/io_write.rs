@@ -44,15 +44,9 @@ impl NvmeController {
         if !self.punches.is_empty() {
             self.wait_for_punches(cmd.nsid, start, start + len as u64, &*mem);
         }
-        let mut spans = std::mem::take(&mut self.prp_spans_scratch);
-        spans.clear();
-        if !prp_spans_into(cmd, len, mem, &mut spans, &mut self.io_scratch) {
-            self.prp_spans_scratch = spans;
+        let Some(segments) = self.guest_segments(cmd, len, mem) else {
             return SC_INVALID_FIELD;
-        }
-        let mut segments = std::mem::take(&mut self.io_segments_scratch);
-        segments.clear();
-        coalesce_spans_into(&spans, &mut segments);
+        };
         let direct_status = if self.direct_dma_enabled {
             self.io_write_direct(cmd.nsid, start, &segments, mem)
         } else {
@@ -62,9 +56,6 @@ impl NvmeController {
             Some(status) => status,
             None => self.io_write_buffered(cmd.nsid, start, len, &segments, mem),
         };
-        spans.clear();
-        segments.clear();
-        self.prp_spans_scratch = spans;
         self.io_segments_scratch = segments;
         status
     }

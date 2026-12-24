@@ -1,5 +1,11 @@
 import Foundation
 
+enum NativeRuntimeStartCodec {
+    static let requestSchema = "bridgevm.app-runtime-start-request.v2"
+    static let responseSchema = "bridgevm.app-runtime-start.v2"
+    static let scope = "app-owned-runtime-start"
+}
+
 /// CLI start names only the VM; the app starts that VM's current saved configuration.
 struct NativeRuntimeStartRequest: Codable, Equatable, Sendable {
     enum Operation: String, Codable, Sendable { case start, startStatus }

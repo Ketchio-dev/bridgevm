@@ -30,8 +30,8 @@ running app still retains.
 finding or opening the installed app.
 
 `bridgevm app` and `bridgevm hvf` are the only top-level commands. `bridgevm hvf`
-has three Graphics Lab development tools: `virtio-gpu-3d-host-preflight` (a
-synthetic host-side check), `virtio-gpu-trace-report` and `title-gate-report`.
+has two Graphics Lab development tools: `virtio-gpu-3d-host-preflight` (a
+synthetic host-side check) and `virtio-gpu-trace-report`.
 It has no VM lifecycle or library commands.
 See [native app diagnostics](app-cli-doctor.md) for read-only executable discovery checks.
 For guest commands, keyboard/mouse input and framebuffer captures from a source

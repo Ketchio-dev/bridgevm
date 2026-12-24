@@ -6,13 +6,10 @@ extension T17ProductRunner {
         try ui.waitFor("bridgevm.windows.runtime.view", timeout: 60)
         try T17RuntimeIntegrationSetup.apply(sharePath: request.sharePath, bundle: bundle, ui: ui)
         try ui.press("bridgevm.windows.runtime.start", timeout: 20)
-        let log = bundle.appendingPathComponent("logs/hvf/run.log")
+        let log = request.runLog
         return try T17FirstReadyWaiter.wait(observe: {
-            let ready = T17BoundedLog.lines(log).first {
-                $0.hasPrefix("BVAGENT READY") || $0.hasPrefix("BVAGENT PONG (proactive)")
-            }
-            return try T17FirstReadyObservation.capture(
-                readyLine: ready, applicationRunning: self.application?.isRunning == true, ui: ui)
+            try T17FirstReadyObservation.capture(
+                readyLine: T17BoundedLog.firstReady(log), applicationRunning: self.application?.isRunning == true, ui: ui)
         }, diagnostic: { T17FirstBootDiagnostic.capture(log) }, timeoutDiagnostic: {
             T17FirstReadyStopCapture.capture(log: log, laneRoot: URL(fileURLWithPath: self.request.laneRoot),
                 applicationRunning: { self.application?.isRunning == true },
@@ -25,7 +22,7 @@ extension T17ProductRunner {
     /// stop, so the private packet keeps the screen as it was at failure instead of
     /// the black frame a guest shutdown leaves.
     func freezeAfterFirstReady() -> String {
-        T17FirstReadyStopCapture.capture(log: bundle.appendingPathComponent("logs/hvf/run.log"),
+        T17FirstReadyStopCapture.capture(log: request.runLog,
             laneRoot: URL(fileURLWithPath: request.laneRoot), applicationRunning: { self.application?.isRunning == true },
             ownedRuntimeState: { self.ui.flatMap(T17FirstReadyObservation.runtimeState) })
     }

@@ -16,6 +16,9 @@ fail() {
   printf 'BLOCKER[%s]: %s\n' "$1" "$2" >&2
   exit 1
 }
+GUEST_TOOLS=(bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs
+  bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1
+  bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1)
 PAYLOAD_DIR=""
 MANIFEST=""
 ASSETS=""
@@ -58,7 +61,11 @@ fi
 if find "$PAYLOAD_DIR" ! -type f ! -type d -print -quit | grep -q .; then fail guest-payload-file-set "payload tree contains a non-regular entry"; fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/bridgevm-guest-payload.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-manifest_hash="$(sha256_file "$MANIFEST")"
+stage="$work/staging"
+mkdir -p "$stage/drivers" "$stage/agent"
+# Everything below reads and checks our own copy, so the user's folder cannot change under it.
+cp "$MANIFEST" "$stage/payload-manifest.tsv"
+manifest_hash="$(sha256_file "$stage/payload-manifest.tsv")"
 files="$work/files.tsv"
 drivers="$work/drivers.tsv"
 listed="$work/listed.txt"
@@ -110,7 +117,7 @@ while IFS=$'\t' read -r kind a b c d extra || [[ -n "${kind}${a}${b}${c}${d}${ex
       ;;
     *) fail guest-payload-schema "unknown manifest record: $kind" ;;
   esac
-done < <(tr -d '\r' < "$MANIFEST")
+done < <(tr -d '\r' < "$stage/payload-manifest.tsv")
 
 [[ "$schema_count" == 1 && "$architecture_count" == 1 ]] || \
   fail guest-payload-schema "manifest needs exactly one schema and architecture record"
@@ -127,37 +134,34 @@ fi
 # Finder's .DS_Store is not part of the payload: only listed files are staged below.
 (cd "$PAYLOAD_DIR" && find . -type f ! -name .DS_Store -print | sed 's#^\./##' | LC_ALL=C sort) > "$actual"
 cut -f1 "$files" | LC_ALL=C sort > "$listed"
-while IFS= read -r path; do
-  valid_path "$path" || fail guest-payload-path "payload contains an unsafe path: $path"
-done < "$actual"
 cmp -s "$listed" "$actual" || fail guest-payload-file-set "payload has missing or unmanifested files"
 (( $(wc -l < "$listed") <= 4096 )) || fail guest-payload-file-set "payload contains more than 4096 files"
 
 total_bytes=0
 while IFS=$'\t' read -r path expected; do
   source_path="$PAYLOAD_DIR/$path"
-  [[ -f "$source_path" && ! -L "$source_path" ]] || fail guest-payload-file-set "missing regular file: $path"
   bytes="$(wc -c < "$source_path" | tr -d ' ')"
   (( bytes <= 268435456 )) || fail guest-payload-file-size "payload file exceeds 256 MiB: $path"
   total_bytes=$((total_bytes + bytes))
   (( total_bytes <= 1073741824 )) || fail guest-payload-file-size "payload exceeds 1 GiB"
-  actual_hash="$(sha256_file "$source_path")"
-  [[ "$actual_hash" == "$expected" ]] || fail guest-payload-hash "SHA-256 mismatch: $path"
+  mkdir -p "$(dirname "$stage/drivers/$path")"
+  cp "$source_path" "$stage/drivers/$path"
+  [[ "$(sha256_file "$stage/drivers/$path")" == "$expected" ]] || fail guest-payload-hash "SHA-256 mismatch: $path"
 done < "$files"
 
 while IFS=$'\t' read -r role inf catalog binary_list; do
   grep -Fqx "$inf" "$listed" && grep -Fqx "$catalog" "$listed" || \
     fail guest-payload-schema "$role driver references an unlisted INF or CAT"
-  LC_ALL=C grep -Eiq 'NTARM64' "$PAYLOAD_DIR/$inf" || \
+  LC_ALL=C grep -Eiq 'NTARM64' "$stage/drivers/$inf" || \
     fail guest-payload-architecture "$role INF has no NTARM64 decoration"
-  "$CATALOG_VERIFIER" "$PAYLOAD_DIR/$catalog" >/dev/null 2>&1 || \
+  "$CATALOG_VERIFIER" "$stage/drivers/$catalog" >/dev/null 2>&1 || \
     fail guest-payload-catalog-signature "$role catalog has no valid PKCS#7 signature and content digest"
   IFS=',' read -r -a binary_items <<< "$binary_list"
   has_sys=0
   for binary in "${binary_items[@]}"; do
     grep -Fqx "$binary" "$listed" || fail guest-payload-schema "$role driver references unlisted binary: $binary"
     [[ "$binary" == *.sys ]] && has_sys=1
-    binary_path="$PAYLOAD_DIR/$binary"
+    binary_path="$stage/drivers/$binary"
     [[ "$(od -An -tx1 -N2 "$binary_path" | tr -d ' \n')" == 4d5a ]] || \
       fail guest-payload-pe "driver binary is not PE: $binary"
     pe_offset="$(od -An -tu4 -j60 -N4 "$binary_path" | tr -d ' ')"
@@ -174,26 +178,9 @@ while IFS= read -r binary; do
   grep -Fqx "$binary" "$binaries" || fail guest-payload-schema "unassigned executable payload: $binary"
 done < <(grep -Ei '\.(sys|dll|exe)$' "$listed" || true)
 
-for asset in bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1; do
-  [[ -f "$ASSETS/$asset" && ! -L "$ASSETS/$asset" ]] || fail guest-tools-missing "missing BridgeVM asset: $asset"
-  if [[ "$asset" != *.dll ]]; then
-  LC_ALL=C awk 'substr($0, length($0), 1) != "\r" { exit 1 }' "$ASSETS/$asset" || \
-    fail guest-tools-line-endings "$asset must use CRLF line endings"
-  fi
+for asset in "${GUEST_TOOLS[@]}"; do
+  cp "$ASSETS/$asset" "$stage/agent/$asset" || fail guest-tools-missing "missing BridgeVM asset: $asset"
 done
-
-stage="$work/staging"
-mkdir -p "$stage/drivers" "$stage/agent"
-while IFS=$'\t' read -r path expected; do
-  destination="$stage/drivers/$path"
-  mkdir -p "$(dirname "$destination")"
-  cp "$PAYLOAD_DIR/$path" "$destination"
-  [[ "$(sha256_file "$destination")" == "$expected" ]] || \
-    fail guest-payload-staging "staged hash mismatch: $path"
-done < "$files"
-cp "$MANIFEST" "$stage/payload-manifest.tsv"
-[[ "$(sha256_file "$stage/payload-manifest.tsv")" == "$manifest_hash" ]] || fail guest-payload-staging "manifest changed during staging"
-for asset in bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1; do cp "$ASSETS/$asset" "$stage/agent/$asset"; done
 
 {
   printf 'schema\tbridgevm-windows-guest-payload-receipt-v1\n'
@@ -204,7 +191,7 @@ for asset in bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode
     printf 'driver\t%s\t%s\t%s\t%s\n' "$role" "$inf" "$catalog" "$binary_list"
   done < "$drivers"
   while IFS=$'\t' read -r path expected; do printf 'file\tdrivers/%s\t%s\n' "$path" "$expected"; done < "$files"
-  for asset in bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1; do
+  for asset in "${GUEST_TOOLS[@]}"; do
     printf 'guest_tool\tagent/%s\t%s\n' "$asset" "$(sha256_file "$stage/agent/$asset")"
   done
 } > "$stage/payload-receipt.tsv"

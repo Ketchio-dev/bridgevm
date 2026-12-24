@@ -122,7 +122,7 @@ final class ControlAppPowerTests: XCTestCase {
         }
     }
     func testRealFailedStartupReleasesAssertion() async throws {
-        let f = try HvfGUIStartFixture(encrypted: true, rejectLaunch: true)
+        let f = try HvfGUIStartFixture(encrypted: true)
         let power = ControlAppPower(api: API()); f.session.sleepPrevention = power
         do {
             let ticket = try f.start()

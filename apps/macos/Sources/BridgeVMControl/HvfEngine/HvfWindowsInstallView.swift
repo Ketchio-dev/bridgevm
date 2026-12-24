@@ -47,7 +47,7 @@ struct HvfWindowsInstallView: View {
               request.isoPath == config.bundlePath + "/" + WindowsHVFProductPolicy.installerISO,
               request.guestPayloadDirectory == nil, request.guestPayloadManifest == nil,
               request.guestPayloadIdentity == nil,
-              !HvfWindowsInstallTransactionResidue.isPresent(config, rootURL: library.rootURL) else { return nil }
+              !session.plan.files.isInterrupted else { return nil }
         return URL(fileURLWithPath: request.isoPath)
     }
 

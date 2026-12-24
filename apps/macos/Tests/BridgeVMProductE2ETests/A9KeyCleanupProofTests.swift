@@ -48,16 +48,6 @@ final class A9KeyCleanupProofTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
-    func testMissingKeyLineIsTheProductRefusal() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/BridgeVMControl/HvfEngine")
-        let message = String(A9KeyForgetCall.missingKeyLine.dropFirst("ERROR: ".count))
-        let security = try String(contentsOf: sources.appendingPathComponent("VTPMStateSecurity.swift"), encoding: .utf8)
-        XCTAssertTrue(security.contains("case .missingKeyForExistingState:\n            return \"\(message)\""))
-        let command = try String(contentsOf: sources.appendingPathComponent("VTPMImportCleanupCommand.swift"), encoding: .utf8)
-        XCTAssertTrue(command.contains("Data(\"ERROR: \\(error.localizedDescription)\\n\".utf8)"))
-    }
-
     private func proofFixture() throws -> A9CleanupFixture {
         let fixture = try A9CleanupFixture()
         try Data(A9CleanupStubApp.script(capture: fixture.capture, keychain: fixture.keychain).utf8)

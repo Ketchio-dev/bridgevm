@@ -4,8 +4,6 @@ extension LibraryModel {
     func runtimeObservations(slug: String, requestedConfigurationIdentity: String?) throws
         -> [NativeRuntimeSessionObservation] {
         let records = runtimeRecords(slug: slug)
-        // The status wire carries at most this many sessions; refuse rather than truncate.
-        guard records.count <= NativeRuntimeCodec.maximumSessions else { throw NativeRuntimeError.snapshotUnavailable }
         return try records.map { record in
             let accepted = try record.sourceConfig.map { try NativeRuntimeConfigurationIdentity.digest(config: $0) }
             // This app's own run says what it started with: without the 3D stack a 3D VM starts in 2D.
@@ -100,5 +98,21 @@ private extension HvfRuntimeObservation {
 private extension HvfOwnedRuntimeIdentity {
     var nativeStatus: NativeRuntimeProcessObservation {
         NativeRuntimeProcessObservation(token: token.uuidString, processID: processID)
+    }
+}
+
+/// Values already retained by the session, not a new liveness or guest-health check.
+struct HvfRuntimeObservation: Equatable {
+    let connectionState: HvfConnectionState
+    let ownedProcessIdentity: HvfOwnedRuntimeIdentity?
+    let lastOwnedExit: HvfOwnedRuntimeExit?
+    let hasRetainedAttachment: Bool
+}
+
+extension HvfEngineSession {
+    func runtimeObservation() -> HvfRuntimeObservation {
+        HvfRuntimeObservation(connectionState: connectionState,
+            ownedProcessIdentity: ownedProcessIdentity, lastOwnedExit: lastOwnedExit,
+            hasRetainedAttachment: hasRetainedAttachment)
     }
 }

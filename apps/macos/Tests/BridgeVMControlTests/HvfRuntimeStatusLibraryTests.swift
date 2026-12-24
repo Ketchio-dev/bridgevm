@@ -107,28 +107,4 @@ final class HvfRuntimeStatusLibraryTests: XCTestCase {
         XCTAssertEqual(f.effects, effects)
         XCTAssertEqual(try f.work.snapshot(), bytes)
     }
-
-    func testSessionLimitRefusesOverflowWithoutTruncatingOrConstructingWork() throws {
-        let f = try HvfRuntimeRetainedControlFixture()
-        defer { f.clean() }
-        let config = f.work.config(), other = f.work.config("other")
-        let library = f.work.library()
-        let makeRecord: (VMConfig) throws -> LibraryRetainedControlDescriptor = { config in
-            let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(config, rootURL: f.work.root))
-            let session = f.work.makeRuntime(launch)
-            session.connectionState = .booting
-            return .runtime(config: config, session: session)
-        }
-        library.retainedControlStore.capture([try makeRecord(other)])
-        library.retainedControlStore.capture(try (0..<32).map { _ in try makeRecord(config) })
-        let effects = f.effects, bytes = try f.work.snapshot()
-        XCTAssertEqual(try library.runtimeObservations(slug: config.slug, requestedConfigurationIdentity: nil).count, 32)
-        library.retainedControlStore.capture([try makeRecord(config)])
-        XCTAssertThrowsError(try library.runtimeObservations(slug: config.slug, requestedConfigurationIdentity: nil)) {
-            XCTAssertEqual($0 as? NativeRuntimeError, .snapshotUnavailable)
-        }
-        XCTAssertEqual(try library.runtimeObservations(slug: other.slug, requestedConfigurationIdentity: nil).count, 1)
-        XCTAssertEqual(f.effects, effects)
-        XCTAssertEqual(try f.work.snapshot(), bytes)
-    }
 }

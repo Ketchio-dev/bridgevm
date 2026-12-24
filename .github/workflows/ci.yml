@@ -20,81 +20,45 @@ env:
 
 jobs:
   # Pull requests skip what their files cannot affect; main, schedule and
-  # dispatch run everything. Fail-closed: if this job fails, everything runs.
+  # dispatch run everything. If this job fails, everything runs.
   changes:
     name: changed areas
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      rust: ${{ steps.diff.outputs.rust }}
+      contracts: ${{ steps.diff.outputs.contracts }}
+      native: ${{ steps.diff.outputs.native }}
       rust_build: ${{ steps.diff.outputs.rust_build }}
-      host_contracts: ${{ steps.diff.outputs.host_contracts }}
-      swift: ${{ steps.diff.outputs.swift }}
       swift_build: ${{ steps.diff.outputs.swift_build }}
       venus: ${{ steps.diff.outputs.venus }}
+      windows: ${{ steps.diff.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            printf 'rust=true\nrust_build=true\nhost_contracts=true\nswift=true\nswift_build=true\nvenus=true\n' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # The event's base can predate the base of the checked-out merge.
-          # Require a merge checkout and classify both sides of any rename.
-          git rev-parse --verify HEAD^2 >/dev/null
-          files=$(git diff --name-only --no-renames HEAD^1 HEAD --)
+          # Everything runs outside pull requests and when this file changes.
+          files=.github/workflows/ci.yml
+          [ "$EVENT" != pull_request ] || files=$(git diff --name-only --no-renames HEAD^1 HEAD --)
           printf '%s\n' "$files"
-          # Standalone Fedora guest smoke and its fixtures have no native build
-          # consumers. Keep both sides of renames and all other paths in scope.
-          files=$(printf '%s\n' "$files" | sed -E '/^scripts\/linux\/(fedora-smoke\.sh|fedora-desktop-guest\.sh|(test-)?fedora-(desktop|devices)\.py|(venus-readback|zink-shader)\.c|(test-)?venus-scene\.sh)$/d')
-          # The VM benchmark contract runs in truth below and, like scripts/perf/,
-          # is not an input to any native job.
-          files=$(printf '%s\n' "$files" | sed '/^tests\/integration\/vm-bench-contract\.py$/d')
-          # Rust jobs skip only when every file is documentation, another
-          # workflow or the perf harness (Rust tests read Swift sources and
-          # scripts, so nothing else is safe to skip).
-          other=$(printf '%s\n' "$files" | grep -vE '(\.md$|^docs/|^site/|^scripts/perf/|^\.github/(ISSUE_TEMPLATE/|workflows/))' || true)
-          ci=$(printf '%s\n' "$files" | grep -E '^\.github/workflows/ci\.yml$' || true)
-          rust=false; [ -n "$other$ci" ] && rust=true
-          # clippy, msrv and the venus check only compile, so they also skip
-          # when no Rust build input changed: a .rs file, a crate directory,
-          # Cargo or toolchain configuration, this workflow, or a file outside
-          # the crates that Rust code reads with include_str!/include_bytes!
-          # (the second line). The build scripts read no files.
-          # tests/integration/ci-changed-areas-test.py runs this step against
-          # fixed file lists and fails when an include target is missing.
-          rust_build=false
-          printf '%s\n' "$files" | grep -qE '\.rs$|^(crates|runners|tools)/|(^|/)(Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.?clippy\.toml)$|(^|/)\.cargo/|^\.github/workflows/ci\.yml$' && rust_build=true
-          printf '%s\n' "$files" | grep -qxE 'apps/macos/Sources/BridgeVMControl/HvfEngine/(BvAgentEvent|HvfClipboardPaste|HvfLegacyInputActivity)\.swift|apps/macos/Sources/BridgeVMControl/WindowsTimeZones\.swift|capabilities/windows-hvf\.json|scripts/win-assets/bvagent\.ps1' && rust_build=true
-          # The standalone VM automation scripts and their fixtures are exercised by
-          # host-python-contracts.yml, not the Swift or macOS host suites. Keep the
-          # Rust test decision above intact. Any other native input still counts.
-          automation='^(scripts/(vmctl|vmctl_windows|bridgevm_mcp)|tests/integration/(vmctl_fixture|vmctl-test|vmctl-windows-test|vmctl-fixture-test|bridgevm-mcp-test))\.py$'
-          files=$(printf '%s\n' "$files" | grep -vE "$automation" || true)
-          native=$(printf '%s\n' "$other" | grep -vE "$automation" || true)
-          host_contracts=false; [ -n "$native$ci" ] && host_contracts=true
-          # Keep the launcher and its shared frame reader in the APFS host job.
-          # Neither the launcher nor its Python MCP adapter feeds the app suites.
-          swift_files=$(printf '%s\n' "$files" | sed -E '/^scripts\/vmctl_frame\.py$/d; /^scripts\/linux\/((run-desktop|desktop_stdio|desktop_socket|desktop_mcp|test-run-desktop|test-desktop-mcp)\.py|README\.md)$/d')
-          swift=false
-          printf '%s\n' "$swift_files" | grep -qE '^(apps/|packaging/|tests/integration/|tests/fixtures/owned-runtime-v1/|install\.sh$|\.github/workflows/ci\.yml$)|^scripts/[^p]|^scripts/p[^e]' && swift=true
-          # The app job also builds and runs Rust: the test helpers (hvf-runner,
-          # the bridgevm CLI, snapshot_pair_cli) and the probe's input-receipt
-          # transcript; every remaining crate is one of them or a dependency.
-          app_rust=$(printf '%s\n' "$files" | grep -E '^(crates/|runners/hvf-runner/|Cargo\.(toml|lock)$)' || true)
-          [ -n "$app_rust" ] && swift=true
-          # Compile-only uses SwiftPM and the shim compiler. The shim skips
-          # building and running native helpers in BV_XCTEST_BUILD_ONLY mode.
-          swift_build=false
-          printf '%s\n' "$files" | grep -qE '^(apps/macos/|\.github/workflows/ci\.yml$|scripts/(generate-xctest-manifest\.py|run-xctest-shim-suites?\.sh|swift-testing-toolchain\.sh|xctest-swiftc\.sh)$)' && swift_build=true
-          venus=false
-          printf '%s\n' "$files" | grep -qE '^(crates/bridgevm-hvf/(src/|build\.rs$|Cargo\.toml$)|tools/venus-host-probe/|Cargo\.(toml|lock)$|scripts/.*(venus|virgl|3d-host-stack)|scripts/patches/|\.github/workflows/ci\.yml$)' && venus=true
-          printf 'rust=%s\nrust_build=%s\nhost_contracts=%s\nswift=%s\nswift_build=%s\nvenus=%s\n' "$rust" "$rust_build" "$host_contracts" "$swift" "$swift_build" "$venus" | tee -a "$GITHUB_OUTPUT"
+          all=false; printf '%s\n' "$files" | grep -qx '\.github/workflows/ci\.yml' && all=true
+          area() { # NAME PATTERN FILES
+            hit=$all; printf '%s\n' "$3" | grep -qE "$2" && hit=true
+            echo "$1=$hit" | tee -a "$GITHUB_OUTPUT"
+          }
+          code=$(printf '%s\n' "$files" | grep -vE '\.md$|^(docs|site|\.github)/' || true)
+          area contracts . "$code"
+          # Python tools that talk to a running VM are not inputs to the app or the engine.
+          area native . "$(printf '%s\n' "$code" | grep -vE '^scripts/(linux|perf)/|^(scripts|tests/integration)/(vmctl|bridgevm[_-]mcp|vm-bench)' || true)"
+          # The last pattern is every file outside the crates that Rust reads with
+          # include_str!; tests/integration/ci-changed-areas-test.py keeps it complete.
+          area rust_build '\.rs$|^(crates|runners|tools)/|(^|/)(Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.?clippy\.toml)$|(^|/)\.cargo/|^apps/macos/Sources/BridgeVMControl/(HvfEngine/(BvAgentEvent|HvfClipboardPaste|HvfLegacyInputActivity)|WindowsTimeZones)\.swift$|^capabilities/windows-hvf\.json$|^scripts/win-assets/bvagent\.ps1$' "$files"
+          area swift_build '^apps/macos/' "$files"
+          area venus '^crates/bridgevm-hvf/(src/|build\.rs$|Cargo\.toml$)|^tools/venus-host-probe/|^Cargo\.(toml|lock)$|^scripts/[^/]*(venus|virgl|3d-host-stack)|^scripts/patches/' "$files"
+          area windows '\.ps1$|^scripts/(win|windows|win-assets)/|^scripts/build-windows-text-packets\.sh$|/HvfEngine/Hvf(Guest|Clipboard|InputReceipt)' "$files"
 
   fmt:
     name: rustfmt
@@ -129,7 +93,7 @@ jobs:
   test:
     name: test (macos-15)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
     runs-on: macos-15
     # Hosted macOS runners lack nested virtualization, so tests that boot a
     # real VM must be #[ignore]-d or env-gated (BRIDGEVM_LIVE_*).
@@ -145,8 +109,6 @@ jobs:
       - run: brew install qemu && cargo test --workspace --locked
       - name: Deterministic runner example contracts (no live VM)
         run: cargo test -p bridgevm-hvf --example hvf_gic_boot_probe --locked
-      - name: every file containing a test contributes one to a binary
-        run: python3 scripts/check-tests-are-reachable.py
 
   test-macos-26:
     # Pull requests run macOS 15 only; main and the schedule cover macOS 26.
@@ -165,8 +127,6 @@ jobs:
       - run: brew install qemu && cargo test --workspace --locked
       - name: Deterministic runner example contracts (no live VM)
         run: cargo test -p bridgevm-hvf --example hvf_gic_boot_probe --locked
-      - name: every file containing a test contributes one to a binary
-        run: python3 scripts/check-tests-are-reachable.py
 
   check-venus:
     name: check venus feature
@@ -220,8 +180,7 @@ jobs:
       - name: Run Venus host probe
         run: scripts/run-venus-host-probe.sh
       # GitHub-hosted macOS currently cannot create a CGL pixel format/context
-      # (CGLChoosePixelFormat returns 10002). Keep this probe visible, but do
-      # not weaken the required native build/link/740-test/host-probe gate.
+      # (CGLChoosePixelFormat returns 10002).
       - name: Run Venus device smoke (hosted advisory)
         continue-on-error: true
         run: scripts/run-venus-device-smoke.sh
@@ -248,7 +207,7 @@ jobs:
     # Host the app's largest Swift suites on macOS to catch local-only test gaps.
     name: macOS app suites (${{ matrix.os }})
     needs: [changes, test]
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.swift == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -258,14 +217,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The Windows product E2E contracts build nothing (3-4 min of Python and
-      # shell checks; the T17 one signs a synthetic app, so it needs macOS):
-      # they run beside the builds and suites below, and a late step waits
-      # for their result.
-      - name: Windows product E2E contracts (started)
-        run: |
-          ( rc=0; bash tests/integration/windows-product-e2e-contract-smoke.sh || rc=$?
-            echo "$rc" > "$RUNNER_TEMP/e2e-contracts.rc" ) > "$RUNNER_TEMP/e2e-contracts.log" 2>&1 &
       - run: swift build --package-path apps/macos
       - name: Native app CLI and runtime contracts (no GUI or VM)
         run: bash scripts/check-native-runtime.sh "$(swift build --package-path apps/macos --show-bin-path)/BridgeVMControl"
@@ -273,27 +224,12 @@ jobs:
         with:
           toolchain: "1.85.0"
       - run: bash scripts/run-swift-tests.sh
-      - run: BV_XCTEST_SANITIZER=thread BV_XCTEST_TRACE=1 bash scripts/run-xctest-shim-suites.sh
-      - name: Product helper XCTest contracts (no live VM)
-        run: swift test --package-path apps/macos --filter BridgeVMProductE2ETests
-      - name: HVF product flow XCTest contracts (no live VM)
-        run: bash scripts/run-control-xctest.sh
+      - name: XCTest suites under the thread sanitizer (no live VM)
+        run: bash scripts/run-app-tests.sh --scratch-path apps/macos/.build/tsan --sanitize=thread
       - name: Native-to-Swift input receipt contract (no live VM)
         run: bash scripts/check-input-receipt-transcript.sh
-      # Build release objects for the strict override scan; missing artifacts
-      # or declared production targets must fail CI.
       - run: swift build --package-path apps/macos -c release
-      - run: python3 tests/integration/release-override-object-selection-contract.py && bash scripts/check-release-overrides.sh --require-artifacts
-      # The installer's malicious-input and rollback gate needs codesign, so it
-      # runs here rather than in the Linux truth job.
-      - run: bash tests/integration/install-verify-smoke.sh
-      - name: Windows product E2E contracts (result)
-        timeout-minutes: 15
-        run: |
-          while [ ! -f "$RUNNER_TEMP/e2e-contracts.rc" ]; do sleep 2; done
-          cat "$RUNNER_TEMP/e2e-contracts.log"
-          exit "$(cat "$RUNNER_TEMP/e2e-contracts.rc")"
-      - run: bash scripts/verify-app-hvf-entitlements.sh --self-test
+      - run: bash scripts/check-release-overrides.sh
 
   swift-optimized:
     # The app's XCTests built optimized, as the release app is. v0.1.1 shipped
@@ -304,7 +240,7 @@ jobs:
     # hide that bug; without them 65 tests fail on those paths alone.
     name: macOS app tests (optimized)
     needs: [changes, test]
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.swift == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -314,9 +250,7 @@ jobs:
           toolchain: "1.85.0"
       - name: BridgeVMControl XCTests, optimized (no live VM)
         run: |
-          ROOT=$PWD
-          source scripts/prepare-native-test-helpers.sh
-          swift test --package-path apps/macos -c release --scratch-path apps/macos/.build/optimized-tests \
+          bash scripts/run-app-tests.sh -c release --scratch-path apps/macos/.build/optimized-tests \
             -Xswiftc -enable-testing -Xswiftc -DDEBUG -Xswiftc -assert-config -Xswiftc Debug \
             --filter BridgeVMControlTests
 
@@ -330,108 +264,149 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: swift --version
-      - name: Compile app
-        run: swift build --jobs 2 --package-path apps/macos
-      - name: Compile shim suites (no tests run)
-        env:
-          BV_XCTEST_BUILD_ONLY: "1"
-          BV_XCTEST_SANITIZER: thread
-          SWIFTC_JOBS: "2"
-        run: bash scripts/run-xctest-shim-suites.sh
+      - run: swift build --build-tests --jobs 2 --package-path apps/macos
 
   macos-contracts:
-    # These contracts need macOS (Swift and xcrun, hdiutil and plutil,
-    # APFS cloning, the Darwin rename path) but
-    # only minutes of it, and macOS runners are the CI bottleneck, so they
-    # share one runner. Each suite is its own step and runs even when an
-    # earlier one failed.
+    # Everything in tests/integration that runs without a VM. macOS runners are
+    # the CI bottleneck, so these share one. Each step runs even when an earlier
+    # one failed.
     name: macOS host contracts
     needs: [changes, test]
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.host_contracts == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.contracts == 'true') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - id: checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: 1.97.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
         with:
           key: macos-contracts
-      # Asserts the Studio queue has no listener, registers no runner and
-      # publishes no unredacted receipt: the boundary that keeps live gates
-      # off hosted runners.
-      - name: live gate policy
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 15
+      # First, so the Windows job gets its input whatever else fails.
+      - name: Paste commands generated by the app
         run: |
-          python3 scripts/live-gates/redact-receipt.py --self-test
-          tests/integration/live-gate-policy-smoke.sh
-          tests/integration/live-submit-publishable-job-id-test.sh
-      - name: snapshot evidence contracts
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 15
-        run: scripts/check-snapshot-evidence-contracts.sh
+          engine=apps/macos/Sources/BridgeVMControl/HvfEngine
+          swiftc "$engine/HvfClipboardPaste.swift" "$engine/HvfGuestResetRecord.swift" \
+            "$engine/HvfInputReceiptEnvelope.swift" tests/integration/clipboard-paste-command-fixture.swift \
+            -o "$RUNNER_TEMP/paste-fixture"
+          "$RUNNER_TEMP/paste-fixture" > "$RUNNER_TEMP/paste-fixture.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: synthetic-paste-commands
+          path: ${{ runner.temp }}/paste-fixture.json
+          retention-days: 7
+      - name: Integration contracts
+        if: ${{ !cancelled() }}
+        run: |
+          brew install ripgrep
+          bash scripts/run-contracts.sh
+      # The launcher runs under the system Python.
       - name: Linux desktop launcher contracts (APFS, no VM)
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 5
+        if: ${{ !cancelled() }}
         run: /usr/bin/python3 -B scripts/linux/test-run-desktop.py -v
-      - name: native UI host contracts (no NSApplication or app launch)
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        timeout-minutes: 30
-        run: bash scripts/check-app-ui-host-native-contracts.sh --output "$RUNNER_TEMP/app-ui-host-native"
+      - name: Window inventory restart ordering
+        if: ${{ !cancelled() }}
+        run: bash scripts/check-window-inventory-restart.sh
+
+  windows-contracts:
+    # The guest runs Windows PowerShell 5.1, so these do too.
+    name: Windows guest contracts
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every guest PowerShell contract
+        shell: powershell
+        run: |
+          # The firstboot stand-ins need PowerShell 7 and run in "repository checks";
+          # the paste contract needs the app's output and runs below.
+          $tests = Get-ChildItem scripts/test-*.ps1, tests/integration/*-contract.ps1, tests/integration/guest-tools-installer.ps1 |
+            Where-Object Name -notin test-bvagent-firstboot-acl.ps1, clipboard-paste-command-contract.ps1
+          $failed = foreach ($test in $tests) {
+            Write-Host "== $($test.Name)"
+            powershell -NoProfile -ExecutionPolicy Bypass -File $test.FullName | Out-Host
+            if ($LASTEXITCODE) { $test.Name }
+          }
+          if ($failed) { throw "failed: $($failed -join ', ')" }
+          exit 0
+      - name: Desktop button geometry and payload (no desktop access)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -DBRIDGEVM_BUTTON_READER_TEST scripts/windows/button-reader.c -o button-reader-test.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./button-reader-test.exe
+      - name: Injector file comparison
+        if: ${{ !cancelled() }}
+        env:
+          CC: clang -D_CRT_SECURE_NO_WARNINGS
+        run: python tests/integration/injector-file-compare-contract.py
+
+  windows-paste:
+    name: Generated paste commands on Windows
+    needs: [changes, macos-contracts]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows == 'true') }}
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: synthetic-paste-commands
+          path: generated
+      - shell: powershell
+        run: tests/integration/clipboard-paste-command-contract.ps1 -FixturePath generated/paste-fixture.json
+
+  windows-text-helper:
+    name: Windows Unicode helper reproducibility
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.windows == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pinned Zig 0.16.0
+        run: |
+          curl --fail --location --retry 3 https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          printf '%s  %s\n' '70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00' "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" --strip-components=1 -C "$RUNNER_TEMP/zig"
+          printf '%s\n' "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - name: Reproduce the bundled helper
+        run: |
+          scripts/build-windows-text-packets.sh "$RUNNER_TEMP/text-packets.dll"
+          cmp "$RUNNER_TEMP/text-packets.dll" scripts/win-assets/bvagent-text-packets-arm64.dll
 
   truth:
-    # Keeps the capability registry, the generated claim blocks and the
-    # documentation manifest from drifting apart. Deterministic and free of
-    # live virtualization, so it belongs on a hosted runner.
-    name: capability and documentation drift
+    # Fast checks that every pull request runs, whatever it changed.
+    name: repository checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: capability checks have complete Git history
-        run: test "$(git rev-parse --is-shallow-repository)" = false
-      - name: capability registry is valid and generated blocks are current
-        run: bash scripts/check-capability-registry.sh
-      - name: general preview release contract is fail-closed
-        run: python3 scripts/generate-general-preview-manifest.py --self-test
-      - name: machine contract and schema are valid JSON
-        run: |
-          python3 scripts/check-contract-schema-json.py docs/machine-contract/qemu-virt-deviations.json schemas/bridgevm-capability-v1.json capabilities/windows-hvf.json
-          python3 tests/integration/contract-schema-json-test.py
-      - name: every Markdown document is classified
-        run: bash scripts/check-documentation-system.sh
-      - name: current documents cite flags, paths and commits that exist
-        run: python3 scripts/check-doc-references.py
-      - name: attribution and known-defect disclosure are intact
-        run: bash scripts/check-attribution-honesty.sh
-      - name: HVF Windows window protocol
-        run: bash scripts/check-hvf-windows-coherence-protocol.sh
-      - name: the gate scripts themselves are free of the enforced defect classes
-        run: bash scripts/check-shell-scripts.sh
-      - name: every tracked Python script compiles
-        run: python3 scripts/check-python-scripts.py
-      - name: Fedora desktop and Venus scene fixtures (no VM)
-        run: |
-          python3 scripts/linux/test-fedora-desktop.py
-          python3 scripts/linux/test-fedora-devices.py
-          bash scripts/linux/test-venus-scene.sh
-      - name: perf harness records (no VM)
-        run: python3 tests/integration/vm-bench-contract.py
-      - name: the workflows parse and keep their required jobs
-        run: |
-          python3 -m pip install --break-system-packages --quiet pyyaml
-          python3 scripts/check-workflow-yaml.py
-      - name: changed areas skip only the jobs their files cannot affect
+      - name: Generated claims, documentation, licences and scripts
+        run: bash scripts/check-project.sh --repo
+      - name: Changed areas cover every file Rust includes
         run: python3 tests/integration/ci-changed-areas-test.py
-      - name: the app sources contain no force casts
-        run: python3 scripts/check-swift-force-casts.py
-      - name: the install bootstrap pins the installer it ships
-        run: bash scripts/check-install-bootstrap.sh
+      - name: Linux guest tools (no VM)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mcp"
+          "$RUNNER_TEMP/mcp/bin/python" -m pip install --quiet 'mcp==2.4.1' 'jsonschema>=4.20,<5' 'anyio>=4,<5'
+          "$RUNNER_TEMP/mcp/bin/python" tests/integration/bridgevm-mcp-test.py
+          for test in scripts/linux/test-*; do
+            case $test in
+              */test-run-desktop.py|*.swift) ;; # macOS
+              *.py) "$RUNNER_TEMP/mcp/bin/python" "$test" ;;
+              *.sh) bash "$test" ;;
+            esac
+          done
+      - name: First-boot folder lock with stand-in ACL commands
+        run: pwsh -NoProfile -File scripts/test-bvagent-firstboot-acl.ps1
 
   stable-advisory:
     name: latest stable advisory

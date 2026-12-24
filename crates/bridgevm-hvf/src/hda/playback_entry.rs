@@ -29,12 +29,6 @@ impl HdaController {
         if flags & BDL_IOC != 0 {
             self.stream.sts |= SDSTS_BCIS;
             self.diagnostics.note_ioc();
-            if hda_trace_enabled() {
-                println!(
-                    "hda: BDL IOC index={} lpib={}",
-                    self.stream.bdl_index, self.stream.lpib
-                );
-            }
         }
         self.stream.bdl_offset = 0;
         self.stream.bdl_index = if self.stream.bdl_index >= self.stream.lvi {

@@ -43,9 +43,8 @@ enum HvfGUIStartWorker {
             do { manifest = try HvfRuntimePreparation.prepare(config: config) }
             catch { return .init(result: .failed(.preparation, error.localizedDescription)) }
             let runner = input.repoRoot.appendingPathComponent("target/release/hvf-runner")
-            let typed = FileManager.default.isExecutableFile(atPath: runner.path)
-            guard typed || HvfRuntimeLegacyFallback.available(repoRoot: input.repoRoot) else {
-                return .init(result: .failed(.helper, "The installed-boot wrapper is unavailable"))
+            guard FileManager.default.isExecutableFile(atPath: runner.path) else {
+                return .init(result: .failed(.helper, "hvf-runner is missing"))
             }
             try await checkAdmission(input)
             do { key = try VTPMRuntimeKey.withKey(for: config, provider: input.keyProvider) { $0 } }
@@ -66,22 +65,14 @@ enum HvfGUIStartWorker {
                 return .init(result: .failed(stage, error.localizedDescription))
             }
             try await checkAdmission(input)
-            let launch: (Process) throws -> Void = { process in
-                try checkEffect(input)
-                try input.launch(process)
-            }
-            if typed {
-                let spawn = try HvfOwnedRuntimeLaunch.spawn(config: config, repoRoot: input.repoRoot,
-                    runner: runner, manifest: manifest, key: key, launch: launch)
-                return .init(result: .owned(spawn), diagnostics: diagnostics)
-            }
-            let spawn = try HvfRuntimeLegacyFallback.spawn(config: config, repoRoot: input.repoRoot,
-                key: key, launch: launch)
-            return .init(result: .legacy(spawn), diagnostics: diagnostics)
+            let spawn = try HvfOwnedRuntimeLaunch.spawn(config: config, repoRoot: input.repoRoot,
+                runner: runner, manifest: manifest, key: key) { process in
+                    try checkEffect(input)
+                    try input.launch(process)
+                }
+            return .init(result: .owned(spawn), diagnostics: diagnostics)
         } catch is AdmissionChanged {
             return .init(result: .refused(changed))
-        } catch let failure as HvfRuntimeLaunchFailure {
-            return .init(result: .failed(failure.stage, failure.detail))
         } catch {
             return .init(result: .failed(.processLaunch, error.localizedDescription))
         }

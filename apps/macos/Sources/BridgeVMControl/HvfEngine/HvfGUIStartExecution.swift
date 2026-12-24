@@ -3,7 +3,6 @@ import Foundation
 enum HvfGUIStartResult: @unchecked Sendable {
     case observedAttachment
     case owned(HvfOwnedRuntimeSpawn)
-    case legacy(HvfRuntimeLegacyLaunch.Started)
     case refused(String)
     case failed(HvfRuntimeStartFailureStage, String)
 }

@@ -1,6 +1,7 @@
 //! Per-device differences on the shared transport that the device suites do not pin down.
 
 use super::*;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::virtio_console::VirtioPciConsole;
 use crate::virtio_gpu::VirtioPciGpu;
 use crate::virtio_net::VirtioPciNet;
@@ -17,18 +18,18 @@ impl GuestMemoryMut for NoMem {
     }
 }
 
-type Access<'a> = &'a mut dyn FnMut(u64, VirtioPciOp) -> VirtioPciResult;
+type Access<'a> = &'a mut dyn FnMut(u64, MmioOp) -> MmioOutcome;
 
 fn write(access: Access<'_>, offset: u64, size: u8, value: u64) {
     assert_eq!(
-        access(offset, VirtioPciOp::Write { size, value }),
-        VirtioPciResult::WriteAck
+        access(offset, MmioOp::Write { size, value }),
+        MmioOutcome::WriteAck
     );
 }
 
 fn read(access: Access<'_>, offset: u64, size: u8) -> u64 {
-    match access(offset, VirtioPciOp::Read { size }) {
-        VirtioPciResult::ReadValue(value) => value,
+    match access(offset, MmioOp::Read { size }) {
+        MmioOutcome::ReadValue(value) => value,
         other => panic!("read returned {other:?}"),
     }
 }

@@ -44,5 +44,5 @@ private final class ImportedDashboardUI: T17UIControlling {
     func text(_ identifier: String, timeout: TimeInterval) throws -> String { throw missing(identifier) }
     func optionalTexts(_ identifiers: Set<String>) throws -> [String: String] { [:] }
     func clickDisplaySurface(at spot: CGPoint, timeout: TimeInterval) throws { throw missing("display") }
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

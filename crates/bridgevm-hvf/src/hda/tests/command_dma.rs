@@ -68,13 +68,3 @@ fn rewritten_rirb_base_cannot_wrap_next_response_store() {
     assert_eq!(mem.read_bytes(0, 8).unwrap(), [0xa5; 8]);
     assert_eq!(ctrl.mmio_read(REG_CORBSTS, 1), 0);
 }
-
-#[test]
-fn ordinary_ring_traffic_remains_successful_across_both_boundaries() {
-    let (_ctrl, mem) = running(32);
-    let response = mem.read_bytes(RIRB + 32 * 8, 8).unwrap();
-    assert_eq!(
-        u32::from_le_bytes(response[..4].try_into().unwrap()),
-        0x1af4_0022
-    );
-}

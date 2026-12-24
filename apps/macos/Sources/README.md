@@ -15,9 +15,7 @@ historical; it stays because it prefixes the app's resource bundle
   - `NativeRuntime/`: the app-owned runtime and install control used by both
     the GUI and the command line;
   - `NativeCLI/`: the command-line verbs the `bridgevm app …` CLI forwards to
-    the app;
-  - `AppUIHost*`: a DEBUG-only UI host (`BRIDGEVM_APP_UI_HOST`) for the UI
-    contract tests; a release build with that flag does not compile.
+    the app.
 - `BridgeVMWindowProtocol/` parses guest window rows, changes and replies.
   `BridgeVMControl` decides which windows to show and owns the AppKit windows.
 - `BridgeVMRuntimeIO/` owns file and pipe framing, log cursors, change
@@ -60,12 +58,8 @@ not separate owners of the VM.
 ## Tests
 
 - `Tests/BridgeVMControlTests` and `Tests/BridgeVMProductE2ETests` are XCTest
-  targets. Without Xcode,
-  `scripts/run-xctest-shim-suites.sh` runs them under a small XCTest shim.
-  `scripts/run-control-xctest.sh` runs the app product-flow selection with
-  Apple XCTest.
-- `Tests/BridgeVMAppUIHostTests` checks the DEBUG UI host contracts of
-  `BridgeVMControl`.
+  targets. `scripts/run-app-tests.sh` builds their helper binaries and runs
+  them; extra arguments go to `swift test`.
 - `Tests/*SwiftTests` are swift-testing suites run by `scripts/run-swift-tests.sh`.
 
 ## Build and package

@@ -12,7 +12,7 @@ final class HvfGUIStartRunnerTests: XCTestCase {
             try await f.wait({ !ticket.workerPending }, seconds: 5)
             guard case let .ownedLaunchAccepted(identity) = ticket.outcome else { throw CocoaError(.executableRuntimeMismatch) }
             try await f.wait({ try? f.observeChildren(); f.observeRuntime(); return f.childrenObserved }, seconds: 5)
-            XCTAssertEqual(f.effects.snapshot.keyCreation, [true]); XCTAssertEqual(f.effects.snapshot.existingReads, 0)
+            XCTAssertEqual(f.effects.snapshot.keyCreation, [true])
             XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
             guard case let .accepted(stop) = f.session.requestOwnedStop(target: identity, operationID: UUID()) else {
                 throw CocoaError(.executableRuntimeMismatch)
@@ -70,45 +70,5 @@ final class HvfGUIStartRunnerTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("guest-command-observed").path))
         } catch { await f.clean(); throw error }
         await f.clean()
-    }
-
-    func testLateLegacyProcessAndKeyDeliveryFailureStayOwnedUntilObservedExit() async throws {
-        for deliveryFailure in [false, true] {
-            let gate = deliveryFailure ? nil : HvfGUIStartGate()
-            let f = try HvfGUIStartFixture(encrypted: true, failKeyDelivery: deliveryFailure, launchGate: gate)
-            do {
-                let ticket = try f.start()
-                let unrelated = f.root.appendingPathComponent("unrelated-legacy")
-                let control = unrelated.appendingPathComponent("control")
-                if let gate {
-                    try await f.wait { gate.state.entered }
-                    try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
-                    try Data("BVAGENT SERVICE start t=1\nBVAGENT READY host=unrelated t=2\n".utf8).write(to: unrelated.appendingPathComponent("run.log"))
-                    try Data("leave unchanged\n".utf8).write(to: control)
-                    var changed = f.session.config
-                    changed.evidenceDir = unrelated.path; changed.ctlFilePath = control.path
-                    f.session.config = changed; gate.release()
-                }
-                try await f.wait { !ticket.workerPending }
-                if deliveryFailure {
-                    if case .failed(.keyDelivery, _) = ticket.outcome {} else { XCTFail("Expected delivery failure") }
-                    XCTAssertTrue(f.effects.snapshot.deliveryPipeClosed)
-                } else if case .refused = ticket.outcome {} else { XCTFail("Expected invalidated late result") }
-                let child = try XCTUnwrap(f.effects.snapshot.child)
-                XCTAssertTrue(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("shell-ready").path))
-                XCTAssertTrue(child.isRunning, "Fixture acknowledged TERM-ignoring handler before returning")
-                XCTAssertTrue(f.session.process === child); XCTAssertTrue(f.session.hasActiveRuntimeWork)
-                XCTAssertNil(f.session.reserveRuntimeMutation(kind: .snapshot))
-                XCTAssertEqual(f.effects.snapshot.keyCreation, [true])
-                if !deliveryFailure {
-                    XCTAssertFalse(f.session.serviceStarted, "Stale cleanup must not poll the replacement evidence path")
-                    XCTAssertEqual(try String(contentsOf: control, encoding: .utf8), "leave unchanged\n")
-                }
-                try Data().write(to: f.root.appendingPathComponent("fixture-release"))
-                try await f.wait({ return f.session.lastOwnedExit != nil }, seconds: 3)
-                XCTAssertEqual(f.session.lastOwnedExit?.status, 17); XCTAssertFalse(f.session.hasActiveRuntimeWork)
-            } catch { await f.clean(); throw error }
-            await f.clean()
-        }
     }
 }

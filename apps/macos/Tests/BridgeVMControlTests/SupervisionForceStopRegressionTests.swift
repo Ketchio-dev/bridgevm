@@ -16,8 +16,7 @@ final class SupervisionForceStopRegressionTests: XCTestCase {
             session.connectionState = .connected(host: "test")
             f.controller.receive(.message(try f.event("ready", sequence: 1)))
             if invalid { _ = try f.stop() }
-            if invalid { f.controller.receive(.message(try f.event("ready", sequence: 1))) }
-            else { f.controller.receive(.failed(.channelClosed)) }
+            f.controller.receive(.failed(invalid ? .invalidEvent : .channelClosed))
             XCTAssertTrue(f.process.isRunning)
             XCTAssertEqual(session.connectionState, invalid ? .timedOut : .connected(host: "test"))
             if !invalid {

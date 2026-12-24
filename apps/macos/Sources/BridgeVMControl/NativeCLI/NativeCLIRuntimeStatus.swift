@@ -16,21 +16,17 @@ struct NativeCLIRuntimeStatus: Encodable {
     static func snapshot(rootURL: URL, id: String) -> Self {
         var saved = NativeRuntimeSavedConfiguration(state: .unreadable, digest: nil)
         do {
-            let library = try NativeRuntimeLibraryHandle.open(rootURL: rootURL, create: false)
-            saved = NativeCLIStatusConfiguration.read(library: library, id: id)
-            let request = NativeRuntimeRequest(schema: NativeRuntimeCodec.requestSchema, operation: "status",
-                requestID: UUID().uuidString, library: library.identity, vmID: id, savedConfiguration: saved)
-            let result = try NativeRuntimeClient.query(rootURL: rootURL, request: request)
-            try library.validateCurrentIdentity()
-            try NativeRuntimeCodec.validate(result, for: request)
-            return Self(vmID: id, libraryPath: library.identity.canonicalPath, savedConfiguration: saved,
+            let target = try NativeCLITarget(rootURL: rootURL, id: id)
+            saved = target.saved
+            let result = try target.status()
+            return Self(vmID: id, libraryPath: target.library.identity.canonicalPath, savedConfiguration: saved,
                 complete: true, runtimeState: result.sessions.contains { $0.ownership != .notObserved || $0.pendingStart == true }
                     ? "observed" : "unobserved",
                 unavailableReason: nil, appInstanceID: result.appInstanceID, observedAt: result.observedAt, sessions: result.sessions)
         } catch {
             return Self(vmID: id, libraryPath: rootURL.path, savedConfiguration: saved,
                 complete: false, runtimeState: "unobserved",
-                unavailableReason: (error as? NativeRuntimeError)?.rawValue ?? "transportFailure",
+                unavailableReason: NativeCLITarget.reason(error),
                 appInstanceID: nil, observedAt: nil, sessions: [])
         }
     }

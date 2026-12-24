@@ -16,25 +16,7 @@ use crate::pcie::VIRTIO_CONSOLE_BDF;
 use crate::pcie::VIRTIO_GPU_BDF;
 use crate::pcie::VIRTIO_NET_BDF;
 use crate::pcie::XHCI_BDF;
-use crate::virtio_blk::VirtioMmioBlockResult;
 use crate::virtio_blk::INSTALLER_ISO_SLOT;
-
-/// `BRIDGEVM_TRACE_VENUS_START=1`: log every MMIO access that decodes to any
-/// virtio-gpu BAR (MSI-X table BAR1, shm window BAR2, modern transport BAR4).
-/// The venus KMD dies before its first BAR4 common-config write, so the first
-/// BAR the KMD actually touches — and the last access before the reboot — is
-/// the divergence evidence. First 256 accesses, then sampled.
-pub(crate) fn venus_start_trace_gpu_bar_access(bar_index: usize, offset: u64, op: &MmioOp) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    if !crate::virtio_gpu_trace::venus_start_trace_enabled() {
-        return;
-    }
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let n = COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-    if n <= 256 || n % 1024 == 0 {
-        println!("venus-start: gpu bar{bar_index} off={offset:#x} {op:?} n={n}");
-    }
-}
 
 impl VirtPlatform {
     /// Resolve a guest-physical PCIe MMIO address against the currently
@@ -159,10 +141,7 @@ impl VirtPlatform {
                         new_irq,
                     ));
                 }
-                return match result {
-                    VirtioMmioBlockResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-                    VirtioMmioBlockResult::WriteAck => MmioOutcome::WriteAck,
-                };
+                return result;
             }
         }
         match op {
@@ -240,9 +219,6 @@ impl VirtPlatform {
                 MmioOp::Read { .. } | MmioOp::Write { .. } => {}
             }
         }
-        if target.bdf == VIRTIO_GPU_BDF {
-            venus_start_trace_gpu_bar_access(target.bar_index, target.offset, &op);
-        }
         match (target.bdf, target.bar_index) {
             (NVME_BDF, 0) => self.nvme_access(target.offset, op, mem),
             (HDA_BDF, 0) => self.hda_access(target.offset, op, mem),
@@ -276,7 +252,7 @@ impl VirtPlatform {
                 // Host-visible shm window (BAR2). Real backing appears only via
                 // hv_vm_map when a blob is mapped; a CPU access that exits here
                 // hit a region with no mapped blob. RAZ/WI keeps the guest
-                // alive; the venus-start trace above records it.
+                // alive.
                 match op {
                     MmioOp::Read { .. } => MmioOutcome::ReadValue(0),
                     MmioOp::Write { .. } => MmioOutcome::WriteAck,

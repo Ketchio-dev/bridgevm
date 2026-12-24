@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::fwcfg::GuestMemoryMut;
-use crate::hda::{HdaPcmSink, HdaPcmSource};
+use crate::hda::{HdaController, HdaHostRecords, HdaPcmSink, HdaPcmSource, HdaStreamActivity};
+use crate::msix::MsixMessage;
+use std::sync::Arc;
+use std::time::Instant;
 
 impl VirtPlatform {
     pub(crate) fn hda_access(
@@ -57,5 +60,46 @@ impl VirtPlatform {
         if let Some(hda) = self.hda.as_mut() {
             hda.set_pcm_source(source);
         }
+    }
+
+    /// `hda poll:`, `hda stream:` and `hda repeat:`, then the host sink's
+    /// records; none without an HDA controller.
+    pub fn hda_diagnostic_records(&self) -> Vec<String> {
+        self.hda
+            .as_ref()
+            .map(HdaController::diagnostic_records)
+            .unwrap_or_default()
+    }
+
+    /// Add the host sink's records, such as CoreAudio callback timing, after
+    /// the controller's own; with them the controller prints all at drop.
+    pub fn set_hda_diagnostic_host_records(&mut self, records: HdaHostRecords) {
+        if let Some(hda) = self.hda.as_mut() {
+            hda.set_diagnostic_host_records(Some(records));
+        }
+    }
+
+    /// The HDA stream-activity flag; `None` without HDA. Controller and
+    /// platform resets keep the same handle.
+    pub fn hda_stream_activity(&self) -> Option<Arc<HdaStreamActivity>> {
+        self.hda.as_ref().map(HdaController::stream_activity)
+    }
+
+    /// Set the host time to `now`, advance HDA playback DMA to it, and take
+    /// HDA's MSI when one became due with MSI enabled. Other devices' pending
+    /// messages and SPI levels stay where they are, for the vCPU drains.
+    pub fn poll_hda_taking_msi(
+        &mut self,
+        mem: &mut dyn GuestMemoryMut,
+        now: Instant,
+    ) -> Option<MsixMessage> {
+        self.set_host_now(now);
+        let config = self.pcie.hda_msi_config();
+        let now = self.host_now;
+        let hda = self.hda.as_mut()?;
+        hda.poll(mem, now);
+        let mut taken = Vec::new();
+        hda.drain_pending_msi_into(config.enabled, config.address, config.data, &mut taken);
+        taken.pop()
     }
 }

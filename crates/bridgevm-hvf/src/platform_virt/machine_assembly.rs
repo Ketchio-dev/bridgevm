@@ -48,10 +48,12 @@ use std::time::Instant;
 
 pub(crate) const DEFAULT_NVME_DISK_BYTES: usize = 16 * 1024 * 1024;
 
+/// The boot media's firmware path: virtio-blk is PCI device 3.
+pub(crate) const VIRTIO_BLK_PCI_BOOTORDER: &[u8] = b"/pci@i0cf8/scsi@3/disk@0,0\n\0";
+
 /// The assembled Path A platform.
 #[derive(Debug)]
 pub struct VirtPlatform {
-    pub(crate) cfg: VirtFdtConfig,
     pub(crate) devices: VirtPlatformDeviceConfig,
     pub(crate) fw_cfg: FwCfg,
     pub(crate) uart: Pl011,
@@ -139,7 +141,7 @@ impl VirtPlatform {
         let mut fw_cfg = FwCfg::new();
         // Minimal real control entries the firmware/OS consult.
         if config.devices.virtio_boot_media_present {
-            fw_cfg.add_file("bootorder", bootorder::virtio_blk_pci_bootorder());
+            fw_cfg.add_file("bootorder", VIRTIO_BLK_PCI_BOOTORDER.to_vec());
         }
         // `etc/system-states` advertises which ACPI S-states are enabled; the
         // firmware may write it back, so it is writable. 6 bytes: S3, S4, ... .
@@ -191,7 +193,6 @@ impl VirtPlatform {
         nvme.set_direct_dma_enabled(!env_flag("BRIDGEVM_NVME_BUFFERED_IO"));
         let virtio_gpu = config.devices.virtio_gpu_present.then(make_virtio_gpu);
         Self {
-            cfg: config.fdt,
             devices: config.devices,
             fw_cfg,
             uart: Pl011::new(),
@@ -203,7 +204,7 @@ impl VirtPlatform {
             virtio_iso: None,
             pci_boot_media: None,
             virtio_net: config.devices.virtio_net_present.then(|| {
-                VirtioPciNet::new(make_virtio_net_backend(config.devices.virtio_net_backend))
+                VirtioPciNet::new(PlatformNetBackend::new(config.devices.virtio_net_backend))
             }),
             virtio_gpu,
             second_display: config
@@ -272,14 +273,8 @@ impl VirtPlatform {
         self.pcie = PcieEcam::new_with_config(pcie_config(&self.devices, self.virtio_gpu.as_ref()));
         self.nvme.reset_registers_keep_disks();
         self.xhci = XhciController::new();
-        if self.devices.hda_present {
-            if let Some(hda) = self.hda.as_mut() {
-                hda.reset_runtime_state();
-            } else {
-                self.hda = Some(HdaController::new());
-            }
-        } else {
-            self.hda = None;
+        if let Some(hda) = self.hda.as_mut() {
+            hda.reset_runtime_state();
         }
         self.ramfb = Ramfb::new();
         self.flash_vars.reset_runtime_state();
@@ -306,13 +301,13 @@ impl VirtPlatform {
         }
         self.pending_msix.clear();
         self.pending_spi_levels.clear();
-        if virtio_iso_irq_was_high && self.devices.legacy_virtio_mmio_present {
+        if virtio_iso_irq_was_high {
             self.pending_spi_levels.push((
                 machine::spi_to_intid(machine::virtio_mmio_spi(INSTALLER_ISO_SLOT as u32)),
                 false,
             ));
         }
-        if pci_boot_media_irq_was_high && self.devices.virtio_boot_media_present {
+        if pci_boot_media_irq_was_high {
             self.pending_spi_levels
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), false));
         }

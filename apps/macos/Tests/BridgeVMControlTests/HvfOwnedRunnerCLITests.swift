@@ -10,9 +10,7 @@ final class HvfOwnedRuntimeRunnerCLITests: XCTestCase {
         do { fixture = try HvfOwnedRunnerCLIFixture(runner: runner) }
         catch { await runner.clean(); throw error }
         do {
-            guard case let .ownedLaunchAccepted(identity) = runner.session.start(policy: .requireNew) else {
-                throw CocoaError(.executableNotLoadable)
-            }
+            let identity = try await runner.start()
             try await runner.awaitChildren()
             let (status, result) = try await fixture.stop(throughPairedRustCLI: true)
             XCTAssertEqual(status, 0)

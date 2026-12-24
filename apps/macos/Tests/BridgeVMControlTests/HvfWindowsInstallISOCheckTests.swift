@@ -26,7 +26,7 @@ final class HvfWindowsInstallISOCheckTests: XCTestCase {
         let options = NativeCLIOptions(command: .createWindows(request), libraryRoot: library,
                                        json: true, showHelp: false)
 
-        XCTAssertThrowsError(try NativeCLI.executeCreateWindows(options)) {
+        XCTAssertThrowsError(try NativeCLI.executeCreateWindows(request, options)) {
             XCTAssertEqual($0.localizedDescription, HvfWindowsInstallISOCheck.notDiskImage)
             // Invalid media exits 2, as the help says; 1 would mean the VM may have been made.
             guard case NativeCLIError.invalid = $0 else { return XCTFail("\($0) exits 1") }

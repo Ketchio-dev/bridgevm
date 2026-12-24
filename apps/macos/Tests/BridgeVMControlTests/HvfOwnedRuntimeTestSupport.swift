@@ -1,5 +1,4 @@
 import Foundation
-import Darwin
 import XCTest
 @testable import BridgeVMControl
 
@@ -19,11 +18,7 @@ final class HvfOwnedRuntimeFixture {
     var child: Process?
     var launches = 0, lookups = 0
     var existingRuntime = false
-    var failLaunch = false, failKeyDelivery = false
-    var script = "exit 17"
     var config: HvfEngineConfig
-    var ready: URL { root.appendingPathComponent("child-ready") }
-    var release: URL { root.appendingPathComponent("child-release") }
 
     init(readyForLaunch: Bool = true, encrypted: Bool = false) throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
@@ -56,59 +51,15 @@ final class HvfOwnedRuntimeFixture {
         }
     }
 
-    func waitScript(exit: Int = 0, ignoringTerm: Bool = false) {
-        script = (ignoringTerm ? "trap '' TERM; " : "") + "printf ready > \"$1\"; "
-            + "n=0; while [ ! -e \"$2\" ] && [ $n -lt 400 ]; do /bin/sleep 0.01; n=$((n+1)); done; "
-            + "[ -e \"$2\" ] || exit 98; exit \(exit)"
-    }
-
+    /// A session whose launches are counted and refused.
     func session() -> HvfEngineSession {
-        HvfEngineSession(config: config, repoRoot: root, processLaunch: { [self] process in
+        HvfEngineSession(config: config, repoRoot: root, processLaunch: { [self] _ in
             launches += 1
-            if failLaunch { throw CocoaError(.executableNotLoadable) }
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", script, "owned-runtime-child", ready.path, release.path]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            let keyPipe = failKeyDelivery ? try XCTUnwrap(process.standardInput as? Pipe) : nil
-            child = process
-            try process.run()
-            if failKeyDelivery {
-                let deadline = ProcessInfo.processInfo.systemUptime + 2
-                while !FileManager.default.fileExists(atPath: ready.path), process.isRunning,
-                      ProcessInfo.processInfo.systemUptime < deadline { Thread.sleep(forTimeInterval: 0.005) }
-                XCTAssertTrue(FileManager.default.fileExists(atPath: ready.path), "Child must acknowledge TERM handler")
-                do { try keyPipe?.fileHandleForWriting.close() }
-                catch { XCTFail("Unable to close the owned key transport: \(error)") }
-            }
+            throw CocoaError(.executableNotLoadable)
         }, processIsRunning: { [self] _ in lookups += 1; return existingRuntime }, vtpmKeyProvider: keys)
     }
 
-    func releaseChild() throws { try Data().write(to: release) }
-
-    func observeExit(_ session: HvfEngineSession) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 3
-        while child?.isRunning == true, ProcessInfo.processInfo.systemUptime < deadline {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        XCTAssertFalse(child?.isRunning == true, "Only an observed child exit permits terminal assertions")
-        session.poll()
-    }
-
     func clean() {
-        try? releaseChild()
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.5
-        while child?.isRunning == true, ProcessInfo.processInfo.systemUptime < deadline {
-            Thread.sleep(forTimeInterval: 0.005)
-        }
-        if let child, child.isRunning {
-            // This exact retained test Process was created above; no path or process-name lookup.
-            _ = Darwin.kill(child.processIdentifier, SIGKILL)
-            let killedDeadline = ProcessInfo.processInfo.systemUptime + 1
-            while child.isRunning, ProcessInfo.processInfo.systemUptime < killedDeadline {
-                Thread.sleep(forTimeInterval: 0.005)
-            }
-        }
         XCTAssertFalse(child?.isRunning == true)
         if child?.isRunning != true { try? FileManager.default.removeItem(at: root) }
     }

@@ -3,7 +3,7 @@
 //! subtract that window's base (release builds keep overflow checks).
 
 use super::super::*;
-use super::helpers::{pcie_cfg_gpa, platform_with_devices};
+use super::helpers::{cfg_gpa, platform_with_devices};
 use crate::machine;
 use crate::pcie;
 
@@ -30,7 +30,7 @@ fn platform_with_bar4(bdf: (u8, u8, u8)) -> (VirtPlatform, FlatGuestRam) {
     ] {
         let op = MmioOp::Write { size, value };
         assert_eq!(
-            platform.on_mmio(pcie_cfg_gpa(bdf.1, bdf.2, reg), op, &mut mem),
+            platform.on_mmio(cfg_gpa(bdf, reg), op, &mut mem),
             MmioOutcome::WriteAck
         );
     }
@@ -83,7 +83,8 @@ fn the_second_display_has_its_own_size_interrupt_and_monitor() {
     // Windows and the agent tell the monitors apart by the EDID's product, BVM0001 and BVM0002.
     let edid = |gpu: &Option<crate::virtio_gpu::VirtioPciGpu>| {
         let mut out = Vec::new();
-        gpu.as_ref().unwrap().gpu.response_edid_into(None, &mut out);
+        let hdr = crate::virtio_gpu_3d::CtrlHdr3d::parse(&[0; 24]).unwrap();
+        gpu.as_ref().unwrap().gpu.response_edid_into(hdr, &mut out);
         out[32..160].to_vec()
     };
     for (gpu, product) in [(&platform.virtio_gpu, 1), (&platform.second_display, 2)] {

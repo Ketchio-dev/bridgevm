@@ -4,7 +4,7 @@ import XCTest
 @testable import BridgeVMControl
 
 /// Thread-safe synthetic effects used by the real detached start worker.
-final class HvfOwnedStartFixtureEffects: VTPMStateKeyProviding, VTPMExistingStateKeyReading, @unchecked Sendable {
+final class HvfOwnedStartFixtureEffects: VTPMStateKeyProviding, @unchecked Sendable {
     private let lock = NSLock()
     private var retained: Process?
     private var launchCount = 0, creationCount = 0
@@ -20,10 +20,6 @@ final class HvfOwnedStartFixtureEffects: VTPMStateKeyProviding, VTPMExistingStat
     /// The start path the Start button uses; a key is created only when no TPM state exists yet.
     func stateKey(for stableVMID: String, allowCreation: Bool) throws -> Data {
         lock.lock(); keyIDs.append(stableVMID); if allowCreation { creationCount += 1 }; lock.unlock()
-        return Data(repeating: 0x42, count: 32) // Synthetic child protocol bytes only; never a host key.
-    }
-    func existingStateKey(for stableVMID: String) throws -> Data {
-        lock.lock(); keyIDs.append(stableVMID); lock.unlock()
         return Data(repeating: 0x42, count: 32) // Synthetic child protocol bytes only; never a host key.
     }
 }

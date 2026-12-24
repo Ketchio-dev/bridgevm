@@ -1,5 +1,6 @@
 //! The host-side advance path must send reply-driven work and complete host I/O first.
 
+use bridgevm_hvf::platform_virt::{MmioOp, MmioOutcome};
 use crate::agent_console::agent_console_tests::tests::harness;
 use crate::agent_console::*;
 use std::path::PathBuf;
@@ -208,9 +209,9 @@ impl Vioser {
         }
         setup.push((0x14, 1, 15)); // DRIVER_OK
         for (offset, size, value) in setup {
-            let write = VirtioPciConsoleOp::Write { size, value };
+            let write = MmioOp::Write { size, value };
             let ack = guest.dev.access(offset, write, &mut guest.mem);
-            assert_eq!(ack, VirtioConsoleResult::WriteAck);
+            assert_eq!(ack, MmioOutcome::WriteAck);
         }
         guest
     }

@@ -285,7 +285,7 @@ impl HostSocketOutboundIpv4Handler {
         flow.watched = watch_socket(&self.wake, fd, false);
         flow.syn_sent(now);
         flow.queue_syn(&key, guest_mac, reply_queue);
-        stats.tcp_segments_out = stats.tcp_segments_out.saturating_add(1);
+        stats.tcp_segments_out += 1;
         self.tcp_flows.insert(key, flow);
         self.evict_idle_flows();
     }

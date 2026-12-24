@@ -70,20 +70,16 @@ fn host_sockets_wait_while_a_ring_of_frames_waits_for_the_guest() {
         backend.transmit(&arp);
     }
     backend.poll_host_sockets();
-    assert_eq!(backend.outbound_ipv4_handler().0, 1);
+    assert_eq!(backend.outbound_ipv4.0, 1);
 
     backend.transmit(&arp);
     backend.poll_host_sockets();
-    assert_eq!(
-        backend.outbound_ipv4_handler().0,
-        1,
-        "swept with a full ring queued"
-    );
+    assert_eq!(backend.outbound_ipv4.0, 1, "swept with a full ring queued");
     assert_eq!(backend.stats().sweeps_deferred, 1);
 
     assert!(backend.poll_receive().is_some());
     backend.poll_host_sockets();
-    assert_eq!(backend.outbound_ipv4_handler().0, 2);
+    assert_eq!(backend.outbound_ipv4.0, 2);
 }
 
 #[test]
@@ -133,10 +129,7 @@ fn tcp_payload_past_the_write_backlog_is_left_unacknowledged() {
     flow.state = TcpProxyState::Established;
     flow.write_buf
         .extend(std::iter::repeat_n(0u8, MAX_TCP_WRITE_BACKLOG));
-    backend
-        .outbound_ipv4_handler_mut()
-        .tcp_flows
-        .insert(key, flow);
+    backend.outbound_ipv4.tcp_flows.insert(key, flow);
 
     backend.transmit(&tcp_guest_frame(
         [127, 0, 0, 1],
@@ -150,11 +143,7 @@ fn tcp_payload_past_the_write_backlog_is_left_unacknowledged() {
 
     // Not taken: the ACK it draws still points at the dropped segment, and
     // its window (the full backlog leaves none) tells the guest to wait.
-    let flow = backend
-        .outbound_ipv4_handler_mut()
-        .tcp_flows
-        .get_mut(&key)
-        .unwrap();
+    let flow = backend.outbound_ipv4.tcp_flows.get_mut(&key).unwrap();
     assert_eq!(flow.guest_next, guest_next);
     assert!(flow.pending_ack);
     assert_eq!(flow.window_field(), 0);

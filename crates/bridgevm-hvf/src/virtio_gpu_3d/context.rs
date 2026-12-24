@@ -13,94 +13,79 @@ impl VirtioGpu3d {
             .is_some_and(|resources| resources.contains(&resource_id))
     }
 
-    pub(crate) fn ctx_create_into(&mut self, request: &[u8], hdr: CtrlHdr3d, out: &mut Vec<u8>) {
-        let Some(backend) = self.backend.as_mut() else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
+    pub(crate) fn ctx_create(&mut self, request: &[u8], hdr: CtrlHdr3d) -> Result<(), u32> {
+        let name = request.get(32..CTX_CREATE_LEN);
+        let (Some(backend), Some(name)) = (self.backend.as_mut(), name) else {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         };
-        if request.len() < CTX_CREATE_LEN
-            || hdr.ctx_id == 0
-            || self.live_contexts.contains_key(&hdr.ctx_id)
-        {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
+        let [name_len, context_init] = read_words(request, 24)?;
+        if hdr.ctx_id == 0 || self.live_contexts.contains_key(&hdr.ctx_id) {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         }
-        let nlen = read_le_u32(request, 24).unwrap_or(0).min(64) as usize;
-        let context_init = read_le_u32(request, 28).unwrap_or(0);
-        let name = &request[32..32 + nlen];
+        let name = &name[..name_len.min(64) as usize];
         if !backend.ctx_create(hdr.ctx_id, context_init, name) {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, Some(hdr));
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
         self.live_contexts.insert(
             hdr.ctx_id,
             context_init & VIRTIO_GPU_CONTEXT_INIT_CAPSET_MASK,
         );
         self.ctx_resources.entry(hdr.ctx_id).or_default();
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, Some(hdr));
+        Ok(())
     }
 
-    pub(crate) fn ctx_destroy_into(&mut self, hdr: CtrlHdr3d, out: &mut Vec<u8>) {
+    pub(crate) fn ctx_destroy(&mut self, hdr: CtrlHdr3d) -> Result<(), u32> {
         if self.live_contexts.remove(&hdr.ctx_id).is_none() {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         }
         self.ctx_resources.remove(&hdr.ctx_id);
         if let Some(backend) = self.backend.as_mut() {
             backend.ctx_destroy(hdr.ctx_id);
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, Some(hdr));
+        Ok(())
     }
 
-    pub(crate) fn ctx_attach_resource_into(
+    pub(crate) fn ctx_attach_resource(
         &mut self,
         request: &[u8],
         hdr: CtrlHdr3d,
-        out: &mut Vec<u8>,
-    ) {
-        if request.len() < CTX_RESOURCE_LEN {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let resource_id = read_le_u32(request, 24).unwrap_or(0);
-        if !self.resource_exists(resource_id) {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
+    ) -> Result<(), u32> {
+        let resource_id = self.context_resource(request)?;
         if let Some(resources) = self.ctx_resources.get_mut(&hdr.ctx_id) {
             resources.insert(resource_id);
         }
-        if !self.local_3d_backing.contains_key(&resource_id) {
-            if let Some(backend) = self.backend.as_mut() {
-                backend.ctx_attach_resource(hdr.ctx_id, resource_id);
-            }
+        if let Some(backend) = self.renderer_of(resource_id) {
+            backend.ctx_attach_resource(hdr.ctx_id, resource_id);
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, Some(hdr));
+        Ok(())
     }
 
-    pub(crate) fn ctx_detach_resource_into(
+    pub(crate) fn ctx_detach_resource(
         &mut self,
         request: &[u8],
         hdr: CtrlHdr3d,
-        out: &mut Vec<u8>,
-    ) {
-        if request.len() < CTX_RESOURCE_LEN {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let resource_id = read_le_u32(request, 24).unwrap_or(0);
-        if !self.resource_exists(resource_id) {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
+    ) -> Result<(), u32> {
+        let resource_id = self.context_resource(request)?;
         if let Some(resources) = self.ctx_resources.get_mut(&hdr.ctx_id) {
             resources.remove(&resource_id);
         }
-        if !self.local_3d_backing.contains_key(&resource_id) {
-            if let Some(backend) = self.backend.as_mut() {
-                backend.ctx_detach_resource(hdr.ctx_id, resource_id);
-            }
+        if let Some(backend) = self.renderer_of(resource_id) {
+            backend.ctx_detach_resource(hdr.ctx_id, resource_id);
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, Some(hdr));
+        Ok(())
+    }
+
+    fn context_resource(&self, request: &[u8]) -> Result<u32, u32> {
+        let [resource_id, _padding] = read_words(request, 24)?;
+        if !self.resource_exists(resource_id) {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
+        }
+        Ok(resource_id)
+    }
+
+    /// The renderer, unless `resource_id` lives in guest backing only.
+    fn renderer_of(&mut self, resource_id: u32) -> Option<&mut Box<dyn VirtioGpu3dBackend>> {
+        let local = self.local_3d_backing.contains_key(&resource_id);
+        self.backend.as_mut().filter(|_| !local)
     }
 }

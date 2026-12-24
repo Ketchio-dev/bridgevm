@@ -134,5 +134,4 @@ explained in [`docs/licensing-and-attribution.md`](docs/licensing-and-attributio
 - Locked Rust package names, versions, license expressions and registry sources
   are generated into `Contents/Resources/licenses/rust-dependencies.tsv`; their
   source license/notice files are bundled in `rust-license-texts.txt`.
-- Guest payload contents are pinned by `scripts/win-assets/` and the driver
-  package manifests (`viogpu3d-package-manifest.txt` in run evidence).
+- Guest payload contents are pinned by `scripts/win-assets/`.

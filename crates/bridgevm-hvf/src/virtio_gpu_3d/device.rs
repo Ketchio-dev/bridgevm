@@ -47,9 +47,6 @@ impl VirtioGpu3d {
         self.typed_blobs.clear();
         self.blob_resources.clear();
         self.mapped_intervals.clear();
-        self.destroyed_blob_mapped_ids.clear();
-        self.destroyed_blob_unmapped_ids.clear();
-        self.unmap_blob_reject_counts = UnmapBlobRejectCounts::default();
         self.local_copy_scratch.clear();
         self.last_submit_diagnostic = None;
         self.local_copy_submits = 0;
@@ -81,11 +78,7 @@ pub struct VirtioGpu3d {
     /// Layout the guest gave a HOST3D blob (PIPE_RESOURCE_SET_TYPE).
     pub(crate) typed_blobs: BTreeMap<u32, TypedBlob>,
     pub(crate) mapped_intervals: BTreeMap<u64, (u64, u32)>,
-    pub(crate) destroyed_blob_mapped_ids: BTreeSet<u32>,
-    pub(crate) destroyed_blob_unmapped_ids: BTreeSet<u32>,
-    pub(crate) unmap_blob_reject_counts: UnmapBlobRejectCounts,
     pub(crate) host_iovecs_scratch: Vec<BlobHostIovec>,
-    pub(crate) blob_unmap_ids_scratch: Vec<u32>,
     pub(crate) local_copy_scratch: Vec<u8>,
     pub(crate) last_submit_diagnostic: Option<Submit3dDiagnostic>,
     pub(crate) local_copy_submits: u64,

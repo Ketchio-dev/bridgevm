@@ -125,12 +125,7 @@ impl VirtioGpu {
         }
     }
 
-    pub(crate) fn set_scanout_into(
-        &mut self,
-        request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    pub(crate) fn set_scanout(&mut self, request: &[u8]) -> Result<(), u32> {
         let rect = read_rect(request, 24).unwrap_or(Rect {
             x: 0,
             y: 0,
@@ -140,8 +135,7 @@ impl VirtioGpu {
         let scanout_id = read_le_u32(request, 40).unwrap_or(u32::MAX);
         let resource_id = read_le_u32(request, 44).unwrap_or(0);
         if scanout_id != 0 {
-            response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-            return;
+            return Ok(());
         }
         if resource_id == 0 {
             self.bump_present_epoch();
@@ -165,8 +159,7 @@ impl VirtioGpu {
                                 .is_some_and(|end| end <= info.height)
                     });
             if !valid_resource {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-                return;
+                return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
             }
             self.unbind_blob_scanout();
             let geometry = (self.width, self.height);
@@ -192,30 +185,22 @@ impl VirtioGpu {
             self.last_set_scanout_rect = Some(rect);
             self.scanout_resource = Some(resource_id);
         }
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
-    pub(crate) fn set_scanout_blob_into(
-        &mut self,
-        request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    pub(crate) fn set_scanout_blob(&mut self, request: &[u8]) -> Result<(), u32> {
         if request.len() < SET_SCANOUT_BLOB_LEN {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
         let scanout_id = read_le_u32(request, 40).unwrap_or(u32::MAX);
         let resource_id = read_le_u32(request, 44).unwrap_or(0);
         if scanout_id != 0 {
-            response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-            return;
+            return Ok(());
         }
         if resource_id == 0 {
             self.unbind_blob_scanout();
             self.scanout_resource = None;
-            response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-            return;
+            return Ok(());
         }
 
         let width = read_le_u32(request, 48).unwrap_or(0);
@@ -227,27 +212,22 @@ impl VirtioGpu {
             || !blob_format_supported(format)
             || stride < width.saturating_mul(4)
         {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
 
         let Some(info) = self.three_d.blob_resource_info_ref(resource_id) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
         let blob_mem = info.blob_mem;
         let blob_size = info.size;
         if blob_mem != VIRTIO_GPU_BLOB_MEM_GUEST && blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
         let Some(footprint) = blob_surface_footprint(width, height, stride, offset) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         };
         if footprint > blob_size {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-            return;
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
         }
 
         self.bump_present_epoch();
@@ -257,8 +237,7 @@ impl VirtioGpu {
                 .filter(|mapping| mapping.len as u64 >= footprint);
             if mapping.is_none() {
                 self.unbind_blob_scanout();
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, hdr);
-                return;
+                return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
             }
             mapping
         } else {
@@ -292,7 +271,7 @@ impl VirtioGpu {
             }
         }
         self.blob_scanout = Some(blob);
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
     /// The host mapping of HOST3D blob `resource_id`, mapped on first use.
@@ -346,13 +325,11 @@ impl VirtioGpu {
         };
     }
 
-    pub(crate) fn resource_flush_into(
+    pub(crate) fn resource_flush(
         &mut self,
         mem: &dyn GuestMemoryMut,
         request: &[u8],
-        hdr: Option<CtrlHdr>,
-        out: &mut Vec<u8>,
-    ) {
+    ) -> Result<(), u32> {
         let rect = read_rect(request, 24).unwrap_or(Rect {
             x: 0,
             y: 0,
@@ -362,8 +339,7 @@ impl VirtioGpu {
         let resource_id = read_le_u32(request, 40).unwrap_or(0);
         if self.scanout_resource == Some(resource_id) {
             if self.queue_flush(resource_id, rect) {
-                response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-                return;
+                return Ok(());
             }
             if let Some(resource) = self.resources.get(&resource_id) {
                 if let Some(damage) = composite_resource_to_scanout(
@@ -376,8 +352,7 @@ impl VirtioGpu {
                 ) {
                     self.publish_scanout_fb_damage(damage);
                 }
-                response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-                return;
+                return Ok(());
             } else if self.three_d.is_3d_resource(resource_id) {
                 self.scanout_3d_flush_count = self.scanout_3d_flush_count.saturating_add(1);
                 let flush_count = self.scanout_3d_flush_count;
@@ -443,27 +418,23 @@ impl VirtioGpu {
                         });
                         self.publish_scanout_fb_damage(damage);
                     }
-                    response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-                    return;
+                    return Ok(());
                 }
                 if self.scanout_3d_deferred {
                     // Decouple the GL readback from the guest's flush: arm a
                     // pending readback and respond OK now; the per-exit drain
                     // services it after the vCPU has resumed at least once.
                     self.defer_3d_scanout(resource_id, rect);
-                    response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-                    return;
+                    return Ok(());
                 }
                 let Some(rect) = self.readback_damage(rect) else {
-                    response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-                    return;
+                    return Ok(());
                 };
                 match self.try_3d_scanout_readback(resource_id, rect, false, self.scanout_iosurface)
                 {
                     ScanoutReadbackOutcome::Done => {}
                     ScanoutReadbackOutcome::NoFrame => {
-                        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-                        return;
+                        return Ok(());
                     }
                     ScanoutReadbackOutcome::NotDue => {
                         self.scanout_readback_throttled_count =
@@ -490,11 +461,10 @@ impl VirtioGpu {
                 self.composite_blob_scanout(mem, rect);
                 self.publish_scanout_fb_damage(rect);
             }
-            response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
-            return;
+            return Ok(());
         }
         self.publish_scanout_fb();
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, hdr);
+        Ok(())
     }
 
     pub(crate) fn composite_blob_scanout(&mut self, mem: &dyn GuestMemoryMut, rect: Rect) {

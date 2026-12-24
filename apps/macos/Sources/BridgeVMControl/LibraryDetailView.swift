@@ -16,8 +16,19 @@ struct LibraryDetailView: View {
             HvfEngineView(session: library.experimentalHvfRuntimeSession())
         } else if let detail = library.selectedDetail {
             if library.shouldShowWindowsInstall(for: detail.config) {
-                HvfWindowsInstallPreparationView(config: detail.config, library: library)
-                    .id(detail.config.slug)
+                if library.canShowWindowsInstall(for: detail.config) {
+                    HvfWindowsInstallView(config: detail.config, library: library,
+                                          session: library.windowsInstallSession(for: detail.config))
+                        .id(detail.config.slug)
+                } else {
+                    VStack(spacing: 12) {
+                        Text(LibraryModel.unreadableInstallRequest).foregroundColor(.secondary)
+                        Button("Check Again") { library.reload() }
+                    }
+                    .padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("bridgevm.windows.install.preparation.failed")
+                }
             } else if let session = library.hvfRuntimeDetailSession(for: detail.config) {
                 HvfEngineView(session: session).id(ObjectIdentifier(session))
             } else {
@@ -28,5 +39,21 @@ struct LibraryDetailView: View {
         } else {
             LibraryEmptyState()
         }
+    }
+}
+
+struct RetainedControlDetailView: View {
+    @ObservedObject var library: LibraryModel
+    let record: LibraryRetainedControlRecord
+
+    var body: some View {
+        record.descriptor.detail { library.dismissRetainedControl(record.id) }
+    }
+}
+
+struct LibraryEmptyState: View {
+    var body: some View {
+        ContentUnavailableView("Select a virtual machine", systemImage: "desktopcomputer",
+            description: Text("Choose a VM from the list to see its status and settings."))
     }
 }

@@ -17,7 +17,6 @@ final class NativeRuntimeAppControlRouter {
 
     /// The request was decoded and checked once by the server (peer, size, library); it is trusted here.
     func handle(_ request: NativeRuntimeControlRequest, context: NativeRuntimeRequestContext) throws -> NativeRuntimeControlResponse {
-        guard NativeLibraryReader.isCanonicalID(request.vmID) else { throw NativeRuntimeError.invalidMessage }
         switch request.operation {
         case .pause, .resume, .suspend:
             return try changePause(request, context: context)

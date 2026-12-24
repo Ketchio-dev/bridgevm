@@ -7,7 +7,7 @@ import XCTest
 final class HvfGUIStartTests: XCTestCase {
     func testReservationPrecedesEditedConfigurationPublicationAndBlocksOtherEntrypoints() async throws {
         let gate = HvfGUIStartGate()
-        let f = try HvfGUIStartFixture(rejectLaunch: true, probeGate: gate)
+        let f = try HvfGUIStartFixture(probeGate: gate)
         do {
             var callbacks = 0
             let observer = f.session.$config.dropFirst().sink { _ in
@@ -15,7 +15,6 @@ final class HvfGUIStartTests: XCTestCase {
                 XCTAssertTrue(f.session.hasPendingGUIStart)
                 XCTAssertNil(f.session.reserveRuntimeMutation(kind: .snapshot))
                 XCTAssertFalse(f.session.acceptStartConfiguration(f.base.config))
-                if case .refused = f.session.start() {} else { XCTFail("Synchronous start reentered") }
                 if case .refused = f.session.requestGUIStart(configuration: f.base.config) {} else { XCTFail("GUI start reentered") }
             }
             defer { observer.cancel() }
@@ -27,14 +26,14 @@ final class HvfGUIStartTests: XCTestCase {
             XCTAssertTrue(f.session.hasActiveRuntimeWork); XCTAssertEqual(f.session.connectionState, .stopped)
             gate.release(); try await f.wait { !ticket.workerPending }
             XCTAssertFalse(gate.state.expired); XCTAssertEqual(f.effects.snapshot.launches, 1)
-            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: edited.evidenceDir).appendingPathComponent("launch-manifest.json")), Data(edited.launchManifestJSON().utf8))
+            XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: edited.evidenceDir).appendingPathComponent("launch-manifest.json")), try edited.launchManifestJSON())
         } catch { await f.clean(); throw error }
         await f.clean()
     }
 
     func testBlockedInteractiveKeyLookupLeavesMainActorAvailableAndOwnsReservation() async throws {
         let gate = HvfGUIStartGate()
-        let f = try HvfGUIStartFixture(encrypted: true, rejectLaunch: true, keyGate: gate)
+        let f = try HvfGUIStartFixture(encrypted: true, keyGate: gate)
         do {
             let ticket = try f.start()
             try await f.wait { gate.state.entered }
@@ -46,7 +45,7 @@ final class HvfGUIStartTests: XCTestCase {
             XCTAssertEqual(f.effects.snapshot.launches, 0)
             XCTAssertTrue(f.effects.snapshot.offMain.allSatisfy { $0 })
             gate.release(); try await f.wait { !ticket.workerPending }
-            XCTAssertEqual(f.effects.snapshot.keyCreation, [true]); XCTAssertEqual(f.effects.snapshot.existingReads, 0)
+            XCTAssertEqual(f.effects.snapshot.keyCreation, [true])
         } catch { await f.clean(); throw error }
         await f.clean()
     }

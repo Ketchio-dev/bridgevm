@@ -133,87 +133,10 @@ def apply(document: Path, body: str) -> str:
     return header + block + "\n"
 
 
-def _self_test() -> int:
-    checks = 0
-
-    def expect_error(registry: dict, fragment: str, description: str,
-                     capabilities: dict | None = None) -> None:
-        nonlocal checks
-        checks += 1
-        try:
-            validate(registry, capabilities)
-        except ClaimError as error:
-            if fragment not in str(error):
-                print(f"FAIL: {description}: wrong message {error}", file=sys.stderr)
-                raise SystemExit(1)
-        else:
-            print(f"FAIL: {description}", file=sys.stderr)
-            raise SystemExit(1)
-
-    relaxed = [{"feature": "geometryShader", "provided": False}]
-
-    expect_error(
-        {"relaxed_features": relaxed,
-         "conformance": {"claim": "Full D3D11", "full_fl11_0": True}},
-        "cannot claim full FL11_0",
-        "a full-FL11_0 claim with a relaxed feature must be refused",
-    )
-    expect_error(
-        {"relaxed_features": relaxed,
-         "conformance": {"claim": "D3D11 compatible", "full_fl11_0": False}},
-        "does not identify the subset as experimental or a future path",
-        "a confident claim with a relaxed feature must be refused",
-    )
-    expect_error(
-        {"relaxed_features": [], "conformance": {"claim": "x", "full_fl11_0": True},
-         "titles": [{"title": "T", "meets_gate": True, "samples": 0}]},
-        "no samples",
-        "meeting a gate with no samples must be refused",
-    )
-    expect_error(
-        {"relaxed_features": [], "conformance": {"claim": "x", "full_fl11_0": True},
-         "titles": [{"title": "T", "meets_gate": True, "samples": 10,
-                     "fps_p50": 20.0, "fps_gate": 30.0}]},
-        "claims to meet a 30.0 FPS gate at 20.0",
-        "meeting a gate below its threshold must be refused",
-    )
-
-    checks += 1
-    validate({
-        "relaxed_features": relaxed,
-        "conformance": {"claim": "D3D11 compatibility is a Graphics Lab future path, excluded from General Preview and v1",
-                        "full_fl11_0": False},
-        "titles": [{"title": "T", "meets_gate": False, "samples": 0,
-                    "fps_p50": None, "fps_gate": 30.0}],
-    })
-
-    checks += 1
-    validate({"relaxed_features": [], "conformance": {"claim": "Full", "full_fl11_0": True}})
-
-    for state, meets in (("PROVEN", False), ("OPEN", True)):
-        expect_error(
-            {"relaxed_features": [], "conformance": {"claim": "Experimental D3D11-compatible subset"},
-             "titles": [{"criterion_id": "A2", "api": "Vulkan", "meets_gate": meets,
-                         "samples": 1, "evidence": "a"},
-                        {"criterion_id": "A3", "api": "D3D11", "meets_gate": True,
-                         "samples": 1, "evidence": "b"}]},
-            "state and compatibility", f"{state} capability must agree with its row",
-            {"wording": {"graphics_d3d11": "Experimental D3D11-compatible subset"},
-             "criteria": [{"id": "A2", "state": state, "evidence_paths": ["a"]},
-                          {"id": "A3", "state": "PROVEN", "evidence_paths": ["b"]}]})
-
-    print(f"PASS: render-graphics-compatibility self-test ({checks} checks)")
-    return 0
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
-
-    if args.self_test:
-        return _self_test()
 
     registry = json.loads(REGISTRY.read_text())
     capabilities = json.loads(CAPABILITIES.read_text())

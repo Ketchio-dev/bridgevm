@@ -10,7 +10,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
         let operation = NativeInstallOperation(operationID: UUID())
         let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan(),
             validate: { [probe = fixture.validator] in probe.validate($0) }, schedule: fixture.queue.enqueue,
-            execution: .init(process: fixture.process), recovery: .init(inspect: { _ in .fresh }))
+            execution: .init(process: fixture.process))
         fixture.session = session
         var publications = 0
         let subscription = session.$stage.sink { stage in
@@ -18,7 +18,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             publications += 1
             XCTAssertTrue(operation.reservesWork)
             do {
-                let observed = try operation.observation()
+                let observed = operation.observation()
                 XCTAssertEqual(observed.phase, .validating)
                 XCTAssertTrue(observed.sessionRunning)
                 XCTAssertTrue(observed.canCancel)
@@ -38,7 +38,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             let operation = NativeInstallOperation(operationID: UUID())
             let session = HvfWindowsInstallSession(plan: HvfWindowsInstallTestSupport.plan(),
                 validate: { [probe = fixture.validator] in probe.validate($0) }, schedule: fixture.queue.enqueue,
-                execution: .init(process: fixture.process), recovery: .init(inspect: { _ in .fresh }))
+                execution: .init(process: fixture.process))
             fixture.session = session
             if retry { session.finish(.failed("previous synthetic attempt")) }
             var publications = 0
@@ -46,18 +46,18 @@ final class NativeInstallOperationStartTests: XCTestCase {
                 guard stage == .validating else { return }
                 publications += 1
                 do {
-                    let validating = try operation.observation()
+                    let validating = operation.observation()
                     XCTAssertEqual(validating.phase, .validating)
                     XCTAssertTrue(operation.cancel())
-                    XCTAssertEqual(try operation.observation().phase, .cancelling)
+                    XCTAssertEqual(operation.observation().phase, .cancelling)
                 } catch { XCTFail("Retry observation is invalid: \(error)") }
             }
             defer { subscription.cancel() }
             XCTAssertTrue(operation.start(session))
-            XCTAssertEqual(try operation.observation().phase, .cancelling)
+            XCTAssertEqual(operation.observation().phase, .cancelling)
             await fixture.waitForAcknowledgment()
             XCTAssertEqual(publications, 1)
-            XCTAssertEqual(try operation.observation().phase, .cancelled)
+            XCTAssertEqual(operation.observation().phase, .cancelled)
             XCTAssertEqual(fixture.validator.snapshot.calls, 0)
             XCTAssertTrue(fixture.queue.jobs.isEmpty)
         }
@@ -70,15 +70,15 @@ final class NativeInstallOperationStartTests: XCTestCase {
             execution: .init(process: process))
         session.attemptActive = true
         session.commitStarted = true
-        session.transition(to: .finalizing)
+        session.stage = .finalizing
         operation.adopt(session)
         XCTAssertFalse(operation.cancel())
         XCTAssertFalse(session.cancelled)
         XCTAssertEqual(process.cancellations, 0)
-        XCTAssertEqual(try operation.observation().phase, .finalizing)
+        XCTAssertEqual(operation.observation().phase, .finalizing)
         XCTAssertTrue(operation.reservesWork)
         session.finish(.done)
-        XCTAssertEqual(try operation.observation().phase, .done)
+        XCTAssertEqual(operation.observation().phase, .done)
         XCTAssertFalse(operation.reservesWork)
     }
 
@@ -94,7 +94,7 @@ final class NativeInstallOperationStartTests: XCTestCase {
             XCTAssertFalse(operation.start(session))
             XCTAssertEqual(session.stage, .idle)
             XCTAssertEqual(process.resets, 0)
-            XCTAssertEqual(try operation.observation().phase, cancelled ? .cancelled : .failed)
+            XCTAssertEqual(operation.observation().phase, cancelled ? .cancelled : .failed)
         }
     }
 }

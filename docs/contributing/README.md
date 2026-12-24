@@ -52,21 +52,18 @@ After updating the registry, run:
 ```sh
 python3 scripts/render-capability-status.py
 python3 scripts/render-capability-status.py --check
-bash scripts/check-capability-registry.sh
 ```
 
 ## Documentation changes
 
 Link new guides from the relevant documentation index. When useful, describe a
 document's status in the document itself; no separate catalog is required.
-Current documents must not cite a path, command flag, or repository commit that
-does not exist.
+Current documents must not cite a path that does not exist.
 
 Run:
 
 ```sh
 bash scripts/check-documentation-system.sh
-python3 scripts/check-doc-references.py
 ```
 
 ## Definition of done

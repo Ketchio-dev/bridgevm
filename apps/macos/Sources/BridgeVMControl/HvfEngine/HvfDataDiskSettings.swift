@@ -59,11 +59,7 @@ struct HvfDataDiskSettings: View {
             } message: { _ in
                 Text("Windows no longer has this drive, and its file, with everything on it, moves to the Trash.")
             }
-            .alert("Data disks", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("Data disks", $message)
         }
     }
 

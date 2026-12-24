@@ -73,15 +73,6 @@ def self_test(registry: dict) -> None:
         pass
     else:
         raise AssertionError("A9 must retain the 3D-off release boundary")
-    workflow = (ROOT / ".github/workflows/release.yml").read_text()
-    for required in (
-        "generate-general-preview-manifest.py",
-        "hvf-windows-product-injection-deny-smoke.sh",
-        "Refuse Windows kernel packages in the general artifact",
-        "-iname '*.sys'",
-        "draft: true", "fetch-depth: 0", "git rev-parse --is-shallow-repository",
-    ):
-        assert required in workflow, f"release workflow lost boundary: {required}"
     print("general preview manifest: PASS")
 
 

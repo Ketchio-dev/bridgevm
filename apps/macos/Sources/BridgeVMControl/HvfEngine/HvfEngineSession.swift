@@ -175,8 +175,6 @@ final class HvfEngineSession: ObservableObject {
     let inputDriver = HvfSessionInputDriver()
     var scrollAccumulator = HvfScrollAccumulator() // the scroll fraction not yet sent to the guest
     let appPacing = HvfAppPacingRecords() // the session's app-side display and input records
-    var stopCommandSent = false
-    var stopDeadline: Date?
     var attachedToExistingProcess = false { didSet { attachedLivenessGeneration &+= 1 } }
     var nextAttachedLivenessCheck = Date.distantPast
     private var attachedLivenessGeneration: UInt64 = 0 // a late lookup answers for an earlier attachment
@@ -229,7 +227,6 @@ final class HvfEngineSession: ObservableObject {
 
     deinit {
         timer?.invalidate()
-        if ownedController == nil { process?.terminate() }
         liveInputFile.close()
         let id = sleepPreventionID, power = sleepPrevention
         Task { @MainActor in power.update(id, active: false) }
@@ -263,7 +260,7 @@ final class HvfEngineSession: ObservableObject {
 
     func poll() {
         defer { updateSleepPrevention() }
-        if guiStartCleanupOnly { pollGUIStartCleanup(); return }
+        if guiStartCleanupOnly { ownedController?.tick(); return }
         let lines = consumeRunLog()
         expireUnacknowledgedReset()
         expireUnansweredPause()
@@ -275,8 +272,6 @@ final class HvfEngineSession: ObservableObject {
         if let controller = ownedController {
             controller.tick()
             if controller.teardownConfirmed { return }
-        } else if let process, !process.isRunning {
-            markStopped(); return
         }
         if attachedToExistingProcess, !attachedLivenessLookupInFlight,
            HvfAttachedLivenessSchedule.isDue(now: Date(), next: nextAttachedLivenessCheck) {
@@ -286,7 +281,6 @@ final class HvfEngineSession: ObservableObject {
         flushDisplayResize()
         pollOrderedInput(lines: lines)
         sendDueGuestCaret()
-        pollLegacyStop()
     }
 
     /// Resolve paste and caret replies before applying agent state. App Windows and ordered
@@ -350,8 +344,6 @@ final class HvfEngineSession: ObservableObject {
         agentUpdateNotice.reset()
         fileDrops.reset()
         clipboardImageNotice.reset()
-        stopCommandSent = false
-        stopDeadline = nil
         if disc != nil { disc = nil }
         if forceStopTarget != nil { forceStopTarget = nil }
         if stopWait != nil { stopWait = nil }
@@ -400,8 +392,6 @@ final class HvfEngineSession: ObservableObject {
         printNotice.show(nil)
         printSetupFailureShown = false
         guestLinkNotice.show(nil)
-        stopCommandSent = false
-        stopDeadline = nil
         guestBootChanged()
         liveInputWriteFailureReported = false
         driveDisconnected = false

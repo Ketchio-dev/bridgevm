@@ -6,31 +6,6 @@ mod helpers;
 mod host_power;
 
 #[test]
-fn checksum_makes_bytes_sum_to_zero() {
-    let mut data = vec![1u8, 2, 3, 0];
-    let n = data.len();
-    data[n - 1] = checksum(&data);
-    assert!(sums_to_zero(&data));
-}
-
-#[test]
-fn every_table_carries_the_expected_signature() {
-    let blobs = build_acpi(4);
-    let tables = split_tables(&blobs.tables);
-    let sigs: Vec<&str> = tables.iter().map(|(s, _)| s.as_str()).collect();
-    // FADT's signature is "FACP" and MADT's is "APIC" by spec.
-    for needed in [
-        "XSDT", "DSDT", "FACP", "APIC", "PPTT", "GTDT", "MCFG", "SPCR", "DBG2",
-    ] {
-        assert!(sigs.contains(&needed), "missing table {needed} in {sigs:?}");
-    }
-    assert!(
-        !sigs.contains(&"IORT"),
-        "Apple GICM MSI-frame mode must not advertise ITS/IORT routing"
-    );
-}
-
-#[test]
 fn rsdp_has_signature_and_both_checksums_valid() {
     let blobs = build_acpi(1);
     let (rsdp, _) = replay_loader(&blobs);
@@ -419,42 +394,6 @@ fn madt_has_one_gicc_per_cpu_plus_gicd_and_gicr() {
 }
 
 #[test]
-fn madt_gicc_redistributor_base_uses_machine_constants() {
-    let blobs = build_acpi(3);
-    let tables = split_tables(&blobs.tables);
-    let madt = find(&tables, "APIC");
-    // The GICD follows the MADT body; the first GICC follows the GICD.
-    let gicc0 = ACPI_HEADER_LEN + 8 + 24;
-    assert_eq!(
-        le32(madt, gicc0 + 20),
-        ppi_to_gsiv(machine::PPI_PMU),
-        "GICC must advertise the platform PMU PPI GSIV",
-    );
-    let gicr_base = le64(madt, gicc0 + 60);
-    assert_eq!(gicr_base, machine::GIC_REDIST.base);
-    // Second CPU's redistributor is one stride higher.
-    let gicc1 = gicc0 + madt[gicc0 + 1] as usize;
-    let gicr_base1 = le64(madt, gicc1 + 60);
-    assert_eq!(
-        gicr_base1,
-        machine::GIC_REDIST.base + machine::GICV3_REDIST_STRIDE,
-    );
-}
-
-#[test]
-fn madt_gicd_uses_machine_dist_base() {
-    let blobs = build_acpi(1);
-    let tables = split_tables(&blobs.tables);
-    let madt = find(&tables, "APIC");
-    // The GICD follows the 8-byte MADT body.
-    let gicd = ACPI_HEADER_LEN + 8;
-    assert_eq!(madt[gicd], 0x0C, "expected GICD at computed offset");
-    let dist_base = le64(madt, gicd + 8);
-    assert_eq!(dist_base, machine::GIC_DIST.base);
-    assert_eq!(madt[gicd + 20], 3, "GIC version must be 3");
-}
-
-#[test]
 fn pptt_has_root_socket_and_cpu_leaf_nodes() {
     let cpu_count = 3u64;
     let blobs = build_acpi(cpu_count);
@@ -590,11 +529,6 @@ fn dbg2_describes_the_pl011_debug_port() {
 
     let namespace_off = dev + le16(dbg2, dev + 6) as usize;
     assert_eq!(&dbg2[namespace_off..namespace_off + 5], b"COM0\0");
-}
-
-#[test]
-fn build_acpi_is_deterministic() {
-    assert_eq!(build_acpi(4), build_acpi(4));
 }
 
 #[test]

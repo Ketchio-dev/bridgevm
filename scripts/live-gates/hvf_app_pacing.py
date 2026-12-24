@@ -8,8 +8,7 @@ skipped vsyncs, each new frame's hold in vsyncs and its content age from the BVF
 target vsync (actual presentation and missed Core Animation deadlines are unobserved), frames that
 never reached the layer, the longest tick and the main thread's stalls over 50 ms. The input record counts
 admissions, queue depth, coalesced pointer moves and send-to-receipt round trips. Buckets hold a value at most their
-bound in the unit printed. The T17 journey keeps its first run's file, whose records join the private lane result
-under first_run_host_records (product_e2e_host_records.py); app_pacing_diagnostics.py summarises either. Nothing
+bound in the unit printed. app_pacing_diagnostics.py summarises the file. Nothing
 requires the records or reads their values to decide anything.
 """
 
@@ -42,11 +41,6 @@ FILE_LIMIT = 64 * 1024
 
 class PacingError(ValueError):
     """No reconciled app pacing record can be reported."""
-
-
-def lane_name(prefix: str) -> str:
-    """`app display pacing:` as app_display_pacing, the name the lane result uses."""
-    return prefix[:-1].lower().replace(" ", "_")
 
 
 def fits(counts: list[int], longest: int, bounds: tuple) -> bool:

@@ -11,9 +11,7 @@ format (hvf-terminal-stop-contract.py ties it to final_report.rs) still passes.
 from __future__ import annotations
 
 import importlib.util
-import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -25,7 +23,6 @@ CLI = LIVE_GATES / "hvf_terminal_evidence.py"
 SHELL = ROOT / "scripts/hvf-terminal-report.sh"
 sys.path.insert(0, str(LIVE_GATES))
 import windows_product_e2e_guest_evidence as guest_evidence  # noqa: E402
-from hvf_guest_shutdown import guest_shutdown_observed  # noqa: E402
 from hvf_stop_line import SYSTEM_OFF  # noqa: E402
 from hvf_terminal_report import LOG_LIMIT, system_off_offset  # noqa: E402
 
@@ -153,20 +150,6 @@ class StopReadersContract(unittest.TestCase):
         return subprocess.run([sys.executable, str(CLI), "--require-system-off", str(log)], capture_output=True,
                               timeout=120).returncode
 
-    def test_packaged_runner_uses_the_shell_binding(self):
-        runner = (ROOT / "scripts/run-hvf-windows-installed-boot-runner.sh").read_text(encoding="utf-8")
-        self.assertEqual(runner.count('/bin/bash "$ROOT/scripts/hvf-terminal-report.sh" --require-system-off '
-                                      '"$EVIDENCE_DIR/run.log"'), 3)
-        self.assertNotIn("(system off)", runner)
-        for gate in ("write_host_pause_resume_gate", "write_agent_shutdown_gate", "write_agent_service_gate"):
-            self.assertNotIn("python3", re.search(rf"^{gate}\(\) {{\n.*?^}}\n", runner, re.M | re.S)[0], gate)
-        installer = ROOT / "apps/macos/scripts/install-installed-boot-modules.sh"
-        self.assertIn("hvf-terminal-report.sh; do", installer.read_text())
-        package = ROOT / "apps/macos/scripts/package-hvf-control-app.sh"
-        self.assertIn("install_installed_boot_modules", package.read_text())
-        self.assertEqual(SHELL.read_text(encoding="utf-8").splitlines()[0], "#!/bin/bash")
-        self.assertTrue(os.access(SHELL, os.X_OK))
-
     def test_cli_requires_the_final_report_stop(self):
         def reader(directory: Path) -> bool:
             result = subprocess.run([sys.executable, str(CLI), "--require-system-off", str(directory / "run.log")],
@@ -177,29 +160,12 @@ class StopReadersContract(unittest.TestCase):
         self.assertFalse(reader(ROOT / "missing-run-log-directory"))
         self.assertNotEqual(subprocess.run([sys.executable, str(CLI)], capture_output=True, timeout=30).returncode, 0)
 
-    def runner_gate(self, setup: str, output: str) -> None:
+    def test_installed_boot_wrapper(self):
         def reader(directory: Path) -> bool:
-            script = ('set -euo pipefail; source scripts/run-hvf-windows-installed-boot-runner.sh; EVIDENCE_DIR="$1"; '
-                      f'RUN_STATUS=0; {setup}; cat "$EVIDENCE_DIR/{output}"')
-            text = subprocess.run(["bash", "-c", script, "gate", str(directory)], cwd=ROOT, check=True, timeout=30,
-                                  env={**os.environ, "ROOT": str(ROOT)}, capture_output=True, text=True).stdout
-            self.assertEqual(text.count("guest_system_off="), 1, text)
-            return "guest_system_off=true\n" in text
+            script = 'source scripts/run-hvf-windows-installed-boot.sh; EVIDENCE_DIR="$1"; guest_ended_cleanly'
+            return subprocess.run(["bash", "-c", script, "gate", str(directory)], cwd=ROOT,
+                                  capture_output=True, timeout=30).returncode == 0
         self.assert_binds(reader)
-
-    def test_runner_agent_shutdown_gate(self):
-        self.runner_gate("SHUTDOWN_AFTER_AGENT_READY=1; write_agent_shutdown_gate", "agent-shutdown-gate.txt")
-
-    def test_runner_agent_service_gate(self):
-        self.runner_gate('AGENT_SERVICE_CONTROL="$1/app.ctl"; AGENT_SERVICE_COMMAND=whoami; write_agent_service_gate',
-                         "agent-service-gate.txt")
-
-    def test_runner_host_pause_resume_gate(self):
-        observation = r"service_ready=true\nduring_state=T\nlog_stable_while_stopped=true\n" \
-            r"continue_signal_sent=true\npost_resume_command_ok=true\n"
-        self.runner_gate(f"HOST_PAUSE_RESUME_PROOF_MS=200; HOST_PAUSE_RESUME_CONTROL_STATUS=0; "
-                         f"printf '{observation}' > \"$(host_pause_resume_observation_path)\"; "
-                         "write_host_pause_resume_gate", "host-pause-resume-gate.txt")
 
     def test_snapshot_lifecycle_shutdown(self):
         def reader(directory: Path) -> bool:
@@ -231,11 +197,6 @@ class StopReadersContract(unittest.TestCase):
         self.assertEqual(self.accepted(reader, {"genuine": GENUINE}), ["genuine"])
         self.assertEqual(self.accepted(reader, FORGED_AUDIO), [])
 
-    def test_guest_input_shutdown_uses_the_shared_binding(self):
-        source = (LIVE_GATES / "run-guest-input-live.py").read_text(encoding="utf-8")
-        self.assertIn('receipt["clean_shutdown"] = guest_shutdown_observed(status, boot / "run.log")', source)
-        self.assertNotIn("(system off)", source)
-        self.assert_binds(lambda directory: guest_shutdown_observed(0, directory / "run.log"))
 
 
 if __name__ == "__main__":

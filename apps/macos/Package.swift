@@ -29,7 +29,6 @@ let package = Package(
             dependencies: ["BridgeVMControl", "BridgeVME2EContract", "BridgeVMRuntimeIO", "BridgeVMWindowProtocol"],
             path: "Tests/BridgeVMControlTests"
         ),
-        .testTarget(name: "BridgeVMAppUIHostTests", dependencies: ["BridgeVMControl"]),
         .testTarget(name: "BridgeVMProductE2ETests", dependencies: ["BridgeVMProductE2E", "BridgeVME2EContract"])
     ]
 )

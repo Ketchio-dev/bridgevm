@@ -31,7 +31,6 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
             guestShutdown: HvfOwnedGuestShutdown(path: session.config.ctlFilePath, queue: DispatchQueue(label: "3d-status")), now: { 100 })
         func status() throws -> NativeRuntimeSessionObservation {
             let value = try XCTUnwrap(library.runtimeObservations(slug: config.slug, requestedConfigurationIdentity: nil).first)
-            try NativeRuntimeCodec.validate(value, saved: .init(state: .missing, digest: nil))
             return try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self,
                 from: NativeRuntimeCodec.encode(value), limit: 8192)
         }
@@ -59,11 +58,9 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
         XCTAssertEqual(json?["d3d11ForwardingAdvertised"] as? Bool, true)
         session.handle(.unknown("virtio-gpu: 3D graphics could not start (failed); using the standard display"))
         XCTAssertNil(try dashboardLabel())
-        var full = try status()
+        let full = try status()
         XCTAssertEqual(full.graphicsMode, .basic3DOff)
         XCTAssertNil(full.d3d11ForwardingAdvertised)
-        full.d3d11ForwardingAdvertised = true
-        XCTAssertThrowsError(try NativeRuntimeCodec.validate(full, saved: .init(state: .missing, digest: nil)))
     }
 
     func testMissingFieldKeepsOldV1ResponseDecodable() throws {
@@ -75,24 +72,5 @@ final class NativeRuntimeGraphicsStatusTests: XCTestCase {
         let bytes = try NativeRuntimeCodec.encode(value)
         XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("graphicsMode"))
         XCTAssertEqual(try NativeRuntimeCodec.decode(NativeRuntimeSessionObservation.self, from: bytes, limit: 8192), value)
-        try NativeRuntimeCodec.validate(value, saved: .init(state: .missing, digest: nil))
-    }
-
-    func testGraphicsClaimMustMatchOwnershipEvidence() throws {
-        let process = NativeRuntimeProcessObservation(token: UUID().uuidString, processID: 42)
-        let accepted: [(NativeRuntimeSessionObservation.Ownership, NativeRuntimeSessionObservation.GraphicsMode)] = [
-            (.owned, .basic3DOff), (.owned, .experimental3D), (.attachedObservation, .unverified)]
-        for (ownership, mode) in accepted {
-            let value = NativeRuntimeSessionObservation(
-                ownership: ownership, connectionState: "booting", acceptedConfigurationDigest: nil,
-                configurationMatch: .unknown, ownedProcess: ownership == .owned ? process : nil,
-                lastOwnedExit: nil, graphicsMode: mode)
-            try NativeRuntimeCodec.validate(value, saved: .init(state: .missing, digest: nil))
-        }
-        let rejected = NativeRuntimeSessionObservation(
-            ownership: .attachedObservation, connectionState: "booting", acceptedConfigurationDigest: nil,
-            configurationMatch: .unknown, ownedProcess: nil, lastOwnedExit: nil, graphicsMode: .experimental3D)
-        XCTAssertThrowsError(try NativeRuntimeCodec.validate(
-            rejected, saved: .init(state: .missing, digest: nil)))
     }
 }

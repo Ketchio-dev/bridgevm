@@ -21,7 +21,7 @@ impl VirtioMmioBlock {
         descs: &mut Vec<Descriptor>,
         read_buf: &mut Vec<u8>,
     ) -> RequestCompletion {
-        if !Self::descriptor_chain_into(mem, self.queue_num, self.queue_desc, head, descs) {
+        if !descriptor_chain_into(mem, self.queue_desc, self.queue_num, head, descs) {
             return RequestCompletion { written_len: 0 };
         }
         let Some(layout) = RequestLayout::parse(descs) else {

@@ -6,96 +6,77 @@ import Foundation
 /// temporary directory could be pre-created, linked or read by other local users.
 enum HvfWindowsInstallStaging {
     static let directoryName = "hvf-install-staging"
-    static let targetName = "target.raw", varsName = "vars.fd", evidenceName = "evidence"
+    static let evidenceName = "evidence"
 
-    static func root(bundle: URL) -> URL {
-        bundle.appendingPathComponent("metadata/\(directoryName)", isDirectory: true)
-    }
-
-    /// Fresh attempts only: the pipeline has just proven no finalization journal owns these inputs.
     static func prepare(_ plan: HvfWindowsInstallPlan) throws {
         guard let targetBytes = plan.freshTargetSizeBytes else {
-            throw HvfWindowsInstallFinalizationError.invalidState(HvfWindowsInstallPlan.unrepresentableDiskSizeMessage)
+            throw Failure(HvfWindowsInstallPlan.unrepresentableDiskSizeMessage)
         }
-        try prepareValidated(plan, targetBytes: targetBytes)
+        let fm = FileManager.default
+        let files = HvfWindowsInstallFiles(bundlePath: plan.bundlePath)
+        // Nobody else may write here, or they could swap staging out from under the runner.
+        for directory in [files.bundle, files.metadata] {
+            guard owned(directory, privately: true) else {
+                throw Failure("The installation folder must be owned by the current user and writable only by that user: \(directory.path)")
+            }
+        }
+        if (try? fm.attributesOfItem(atPath: files.staging.path)) != nil {
+            guard owned(files.staging) else { throw Failure("Rejected an unexpected entry at \(files.staging.path)") }
+            try fm.removeItem(at: files.staging)
+        }
+        try? fm.removeItem(at: files.earlierTransaction)
+        for directory in [files.staging, files.evidence] {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        let seed = try HvfWindowsBootSeed.bundledSeed()
+        for (url, contents) in [(files.stagedVars, seed), (files.stagedDisk, Data())] {
+            guard fm.createFile(atPath: url.path, contents: contents, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        let target = try FileHandle(forWritingTo: files.stagedDisk)
+        try target.truncate(atOffset: targetBytes)
+        try target.close()
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = files.staging
+        try? url.setResourceValues(values)
     }
 
     /// Cancelled or failed fresh attempts drop the large media; the evidence stays for diagnosis.
-    static func discardMedia(_ plan: HvfWindowsInstallPlan) throws {
-        guard let staging = try HvfWindowsInstallPrivateDirectory
-            .metadata(of: URL(fileURLWithPath: plan.bundlePath)).existingDirectory(directoryName) else { return }
-        for name in [targetName, varsName] { try staging.unlink(name) }
+    static func discardMedia(_ plan: HvfWindowsInstallPlan) {
+        let files = HvfWindowsInstallFiles(bundlePath: plan.bundlePath)
+        guard owned(files.staging) else { return }
+        for url in [files.stagedDisk, files.stagedVars] { try? FileManager.default.removeItem(at: url) }
     }
 
-    /// After commit the bundle keeps only logs/install-run.log.
-    static func discard(_ paths: HvfWindowsInstallFinalizationPaths) throws {
-        try HvfWindowsInstallPrivateDirectory.metadata(of: paths.bundle).removeTree(directoryName)
-    }
-
-    /// A source already cloned into the transaction. This bundle's staged media are
-    /// unlinked through the staging directory's descriptor, never through its path.
-    static func consume(_ source: URL, paths: HvfWindowsInstallFinalizationPaths) throws {
-        guard [paths.stagingDisk.path, paths.stagingVars.path].contains(source.path) else {
-            return try HvfWindowsInstallDurability.durableRemove(source)
-        }
-        try HvfWindowsInstallPrivateDirectory.metadata(of: paths.bundle)
-            .existingDirectory(directoryName)?.unlink(source.lastPathComponent)
-    }
-
-    /// Current journals name this bundle's staging media. Journals sealed by an
-    /// earlier build name its fixed shared-/tmp files and remain resumable.
-    static func admitsJournalSources(_ journal: HvfWindowsInstallFinalizationJournal,
-                                     paths: HvfWindowsInstallFinalizationPaths) -> Bool {
-        let recorded = [journal.sourceDiskPath, journal.sourceVarsPath]
-        return recorded == [paths.stagingDisk.path, paths.stagingVars.path]
-            || recorded == ["/tmp/bridgevm-appinstall-\(paths.slug)-target.raw",
-                            "/tmp/bridgevm-appinstall-\(paths.slug)-vars.fd"]
-    }
-
-    /// Digests prove the bytes; ownership proves no other local user supplied the file.
-    static func requireOwnedSource(_ url: URL) throws {
+    /// A real directory of this user, not a link to one.
+    private static func owned(_ url: URL, privately: Bool = false) -> Bool {
         var info = stat()
-        guard lstat(url.path, &info) == 0 else {
-            throw HvfWindowsInstallFinalizationError.missingArtifact(url.path)
+        return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == geteuid()
+            && (!privately || info.st_mode & 0o022 == 0)
+    }
+
+    struct Failure: LocalizedError {
+        let errorDescription: String?
+        init(_ message: String) { errorDescription = message }
+    }
+}
+
+/// Two VMs of one library can need the same setup-file image; only one builds it at a time.
+final class HvfWindowsInstallSourceLock {
+    private let descriptor: Int32
+
+    init(sourceImagePath: String) throws {
+        let lock = URL(fileURLWithPath: sourceImagePath + ".lock")
+        try FileManager.default.createDirectory(at: lock.deletingLastPathComponent(), withIntermediateDirectories: true)
+        descriptor = open(lock.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { throw DurableFile.posixError() }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(descriptor)
+            throw HvfWindowsInstallStaging.Failure("Another task is preparing the same Windows installation files.")
         }
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid() else {
-            throw HvfWindowsInstallFinalizationError.unsafePath(url.path)
-        }
     }
-}
 
-extension HvfWindowsInstallFinalizationPaths {
-    var staging: URL { HvfWindowsInstallStaging.root(bundle: bundle) }
-    var stagingDisk: URL { staging.appendingPathComponent(HvfWindowsInstallStaging.targetName, isDirectory: false) }
-    var stagingVars: URL { staging.appendingPathComponent(HvfWindowsInstallStaging.varsName, isDirectory: false) }
-    var stagingEvidence: URL { staging.appendingPathComponent(HvfWindowsInstallStaging.evidenceName, isDirectory: true) }
-    var stagingLog: URL { stagingEvidence.appendingPathComponent("run.log", isDirectory: false) }
-    var bundleInstallLog: URL { bundle.appendingPathComponent("logs/install-run.log", isDirectory: false) }
-}
-
-extension HvfWindowsInstallPlan {
-    /// The same paths finalization seals, so the journal names exactly what the runner was given.
-    private var finalizationPaths: HvfWindowsInstallFinalizationPaths {
-        HvfWindowsInstallFinalization.paths(slug: slug, libraryRoot: libraryRoot, bundlePath: bundlePath)
-    }
-    var stagingDirectory: String { finalizationPaths.staging.path }
-    var stagingTargetPath: String { finalizationPaths.stagingDisk.path }
-    var stagingVarsPath: String { finalizationPaths.stagingVars.path }
-    var stagingEvidenceDir: String { finalizationPaths.stagingEvidence.path }
-}
-
-extension HvfWindowsInstallStaging {
-    static func prepareValidated(_ plan: HvfWindowsInstallPlan, targetBytes: UInt64) throws {
-        let seed = try HvfWindowsBootSeed.bundledSeed()
-        let metadata = try HvfWindowsInstallPrivateDirectory.metadata(of: URL(fileURLWithPath: plan.bundlePath))
-        try metadata.removeTree(directoryName)
-        let staging = try metadata.makeDirectory(directoryName)
-        _ = try staging.makeDirectory(evidenceName)
-        try staging.createFile(varsName) { try $0.write(contentsOf: seed) }
-        try staging.createFile(targetName) { try $0.truncate(atOffset: targetBytes) }
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        var url = staging.url
-        try? url.setResourceValues(values)
-    }
+    deinit { close(descriptor) }
 }

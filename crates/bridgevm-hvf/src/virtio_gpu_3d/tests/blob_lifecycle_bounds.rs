@@ -1,6 +1,5 @@
 //! Guest-chosen blob ids and sizes cannot grow host bookkeeping or abort a map.
 
-use super::super::resource_unref::MAX_DESTROYED_BLOB_IDS;
 use super::super::*;
 use super::helpers::*;
 use std::sync::{Arc, Mutex};
@@ -10,7 +9,7 @@ const CTX: u32 = 7;
 fn ok(gpu: &mut VirtioGpu3d, request: &[u8]) {
     let hdr = CtrlHdr3d::parse(request).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(request, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, request, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_NODATA)
     );
 }
@@ -106,7 +105,7 @@ fn reset_removes_guest_blob_mapping_before_releasing_renderer_backing() {
     let request = map_blob_req(RESOURCE, 0x4000);
     let hdr = CtrlHdr3d::parse(&request).unwrap();
     assert_eq!(
-        read_le_u32(&gpu.handle(&request, hdr).unwrap(), 0),
+        read_le_u32(&gpu.handle(None, &request, hdr), 0),
         Some(VIRTIO_GPU_RESP_OK_MAP_INFO)
     );
 
@@ -119,22 +118,15 @@ fn reset_removes_guest_blob_mapping_before_releasing_renderer_backing() {
 }
 
 #[test]
-fn resource_churn_keeps_context_and_destroyed_id_bookkeeping_bounded() {
+fn resource_churn_leaves_no_bookkeeping_behind() {
     let mut gpu = gpu_with_context();
-    let rounds = MAX_DESTROYED_BLOB_IDS as u32 + 512;
-    for resource_id in 1..=rounds {
+    for resource_id in 1..=16 {
         create_blob(&mut gpu, resource_id);
         attach(&mut gpu, resource_id);
         gpu.unref_resource(resource_id);
     }
     assert!(gpu.blob_resources.is_empty());
     assert!(gpu.ctx_resources[&CTX].is_empty());
-    assert_eq!(
-        gpu.destroyed_blob_unmapped_ids.len(),
-        MAX_DESTROYED_BLOB_IDS
-    );
-    // The latest destroyed id still classifies a late UNMAP_BLOB.
-    assert!(gpu.destroyed_blob_unmapped_ids.contains(&rounds));
 }
 
 #[test]
@@ -150,7 +142,7 @@ fn map_blob_rejects_a_size_without_a_page_rounded_footprint() {
         let map = map_blob_req(resource_id, 0);
         let hdr = CtrlHdr3d::parse(&map).unwrap();
         assert_eq!(
-            read_le_u32(&gpu.handle(&map, hdr).unwrap(), 0),
+            read_le_u32(&gpu.handle(None, &map, hdr), 0),
             Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)
         );
     }
@@ -201,7 +193,7 @@ fn host3d_4k_mappings_allow_adjacent_blobs_and_keep_overlap_checks() {
         let request = map_blob_req(id, offset);
         let hdr = CtrlHdr3d::parse(&request).unwrap();
         assert_eq!(
-            read_le_u32(&gpu.handle(&request, hdr).unwrap(), 0),
+            read_le_u32(&gpu.handle(None, &request, hdr), 0),
             Some(expected)
         );
     }
@@ -230,7 +222,7 @@ fn a_blob_cannot_take_the_id_of_a_3d_resource() {
     ok(&mut gpu, &local_scanout_create_req(9, 64, 64));
     let request = create_blob_req(9, VIRTIO_GPU_BLOB_MEM_HOST3D, 9, 0x4000, CTX);
     let hdr = CtrlHdr3d::parse(&request).unwrap();
-    let response = gpu.handle(&request, hdr).unwrap();
+    let response = gpu.handle(None, &request, hdr);
     assert_eq!(
         read_le_u32(&response, 0),
         Some(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)

@@ -1,7 +1,8 @@
 use super::{
     event::{USB_STS_EINT, XHCI_INTERRUPTER_COUNT},
     ports::{port_reg, post_hcrst_ports},
-    trace, XhciController, USB_CMD_HCRST,
+    trace::xhci_trace,
+    XhciController, USB_CMD_HCRST,
 };
 
 const INTERRUPTER_REG_BASE: u64 = 0x1020;
@@ -116,7 +117,7 @@ impl XhciController {
         match offset {
             0x40 => {
                 if value & USB_CMD_HCRST != 0 {
-                    trace::host_controller_reset(value);
+                    xhci_trace!("USBCMD HCRST observed usb_command={value:#x}");
                     self.ports = post_hcrst_ports(self.ports);
                     self.reset_programmed_state();
                     if self.ports.iter().any(|port| port.has_change()) {

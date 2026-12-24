@@ -35,3 +35,32 @@ enum LibraryDeletionKeyArchive {
             + "its TPM key from your keychain. Give your next VM a different name so it doesn’t reuse that key.")
     }
 }
+
+enum LibraryDeletionOutcome: Equatable {
+    case deleted
+    case running
+    case failed
+}
+
+enum LibraryDeletionAction {
+    static func perform(isRunning: () -> Bool, delete: () -> Bool) -> LibraryDeletionOutcome {
+        guard !isRunning() else { return .running }
+        return delete() ? .deleted : .failed
+    }
+}
+
+enum LibraryDeletionProtection: Equatable {
+    case nativeMediaLease
+    case registration
+
+    static func mode(for config: VMConfig) -> Self {
+        config.engineKind == .hvfEngine ? .nativeMediaLease : .registration
+    }
+
+    static func delete(_ config: VMConfig, rootURL: URL) -> Bool {
+        switch mode(for: config) {
+        case .nativeMediaLease: return HvfProtectedTransfers.delete(config, rootURL: rootURL)
+        case .registration: return LibraryDeletionReferences.delete(config, rootURL: rootURL)
+        }
+    }
+}

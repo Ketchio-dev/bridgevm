@@ -146,10 +146,7 @@ impl Record {
                 "restore ownership record exceeds its size limit",
             ));
         }
-        // Typed parsing rejects duplicate/unknown fields; the shape check also
-        // rejects serde's otherwise accepted positional struct arrays.
         let record: Record = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-        object_shapes(&bytes)?;
         record.expected_manifest()?;
         let pin = fs::symlink_metadata(candidate.join(PIN_NAME))?;
         private_record(&pin, root_metadata.uid())?;
@@ -324,51 +321,6 @@ fn private_record(metadata: &fs::Metadata, owner: u32) -> io::Result<()> {
         return Err(io::Error::other(
             "invalid private pinned restore ownership record",
         ));
-    }
-    Ok(())
-}
-
-fn object_shapes(bytes: &[u8]) -> io::Result<()> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| io::Error::other("restore record must be an object"))?;
-    for name in ["root", "record", "stage", "disk", "vars", "manifest"] {
-        let member = object
-            .get(name)
-            .and_then(|value| value.as_object())
-            .ok_or_else(|| io::Error::other("restore record identity must be an object"))?;
-        if ["disk", "vars", "manifest"].contains(&name)
-            && !member
-                .get("identity")
-                .is_some_and(|value| value.is_object())
-        {
-            return Err(io::Error::other(
-                "restore member identity must be an object",
-            ));
-        }
-    }
-    if let Some(previous) = object.get("previous") {
-        let previous = previous
-            .as_object()
-            .ok_or_else(|| io::Error::other("previous restore generation must be an object"))?;
-        if !previous
-            .get("directory")
-            .is_some_and(|value| value.is_object())
-        {
-            return Err(io::Error::other(
-                "previous restore directory identity must be an object",
-            ));
-        }
-        for name in ["disk", "vars", "manifest", "pin"] {
-            if let Some(value) = previous.get(name).filter(|value| !value.is_null()) {
-                if !value.get("identity").is_some_and(|value| value.is_object()) {
-                    return Err(io::Error::other(
-                        "previous restore member identity must be an object",
-                    ));
-                }
-            }
-        }
     }
     Ok(())
 }

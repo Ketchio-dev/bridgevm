@@ -4,14 +4,11 @@ use super::*;
 use crate::fwcfg::GuestMemoryMut;
 use crate::msix::MsixTable;
 use crate::pcie::VIRTIO_GPU_MSIX_VECTOR_COUNT;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 use crate::virtio_gpu_3d::GpuShmMapPort;
 use crate::virtio_gpu_3d::VirtioGpu3dBackend;
 use std::sync::Arc;
 use std::time::Duration;
-
-pub type VirtioGpuResult = VirtioPciResult;
-
-pub type VirtioPciGpuOp = VirtioPciOp;
 
 #[derive(Debug)]
 pub struct VirtioPciGpu {
@@ -132,12 +129,7 @@ impl VirtioPciGpu {
         self.gpu.scanout_bound()
     }
 
-    pub fn access(
-        &mut self,
-        offset: u64,
-        op: VirtioPciGpuOp,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioGpuResult {
+    pub fn access(&mut self, offset: u64, op: MmioOp, mem: &mut dyn GuestMemoryMut) -> MmioOutcome {
         self.gpu.pci_access(offset, op, mem)
     }
 }

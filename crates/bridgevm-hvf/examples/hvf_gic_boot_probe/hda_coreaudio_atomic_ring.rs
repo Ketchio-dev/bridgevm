@@ -5,31 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 
 const FRAME_BYTES: usize = 4;
 
-/// Complete-frame publication, shared by the atomic ring and the framing contracts.
-pub(super) trait PcmQueue {
-    fn len(&self) -> usize;
-    fn publish_parts(&mut self, first: &[u8], second: &[u8], capacity: usize) -> bool;
-    fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], source: usize, capacity: usize) -> bool;
-}
-
-#[cfg(test)]
-impl PcmQueue for std::collections::VecDeque<u8> {
-    fn len(&self) -> usize {
-        self.len()
-    }
-    fn publish_parts(&mut self, first: &[u8], second: &[u8], capacity: usize) -> bool {
-        if first.len() + second.len() > capacity.saturating_sub(self.len()) {
-            return false;
-        }
-        self.extend(first.iter().copied());
-        self.extend(second.iter().copied());
-        true
-    }
-    fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], _: usize, capacity: usize) -> bool {
-        self.publish_parts(padded, &[], capacity)
-    }
-}
-
 pub(super) struct AtomicPcmRing {
     slots: Box<[AtomicU32]>,
     // Like the PCM slots, published by head and reusable only after tail.
@@ -135,15 +110,13 @@ impl Producer<'_> {
             end: head.wrapping_add(frames),
         })
     }
-}
 
-impl PcmQueue for Producer<'_> {
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         let head = self.ring.head.load(Ordering::Relaxed);
         head.wrapping_sub(self.ring.tail.load(Ordering::Acquire)) * FRAME_BYTES
     }
 
-    fn publish_parts(&mut self, first: &[u8], second: &[u8], capacity: usize) -> bool {
+    pub(super) fn publish_parts(&mut self, first: &[u8], second: &[u8], capacity: usize) -> bool {
         let Some(publication) = self.prepare_parts(first, second, capacity) else {
             return false;
         };
@@ -151,7 +124,12 @@ impl PcmQueue for Producer<'_> {
         true
     }
 
-    fn publish_tail(&mut self, padded: &[u8; FRAME_BYTES], source: usize, capacity: usize) -> bool {
+    pub(super) fn publish_tail(
+        &mut self,
+        padded: &[u8; FRAME_BYTES],
+        source: usize,
+        capacity: usize,
+    ) -> bool {
         let Some(publication) = self.prepare_parts(padded, &[], capacity) else {
             return false;
         };

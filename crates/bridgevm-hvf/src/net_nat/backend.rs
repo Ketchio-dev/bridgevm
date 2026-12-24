@@ -65,20 +65,8 @@ pub(crate) const DHCP_OFFER: u8 = 2;
 pub(crate) const DHCP_REQUEST: u8 = 3;
 pub(crate) const DHCP_ACK: u8 = 5;
 pub(crate) const DHCP_LEASE_SECONDS: u32 = 86_400;
-pub(crate) const DHCP_REPLY_FIXED_LEN: usize = 240;
-pub(crate) const DHCP_REPLY_OPTIONS_LEN: usize = 3 + (5 * 6) + 1;
-pub(crate) const DHCP_REPLY_PAYLOAD_LEN: usize = DHCP_REPLY_FIXED_LEN + DHCP_REPLY_OPTIONS_LEN;
-#[cfg(test)]
-pub(crate) const DHCP_OPT_REQUESTED_IP: u8 = 50;
-
-/// Stage 2b extension seam for internet-bound IPv4 traffic.
-///
-/// `packet.bytes` is the guest's IPv4 datagram with the Ethernet header
-/// already stripped. The stage 2a implementation uses
-/// `QueuedOutboundIpv4Handler`, which stores those datagrams for deterministic
-/// tests. Stage 2b should implement this trait by translating outbound TCP/UDP
-/// flows to host sockets and feeding socket completions back into the NAT
-/// receive queue as Ethernet-framed IPv4 packets.
+/// Where IPv4 traffic beyond the gateway goes: host sockets in the VM, a plain
+/// queue in tests and the fuzzer.
 pub trait OutboundIpv4Handler {
     fn handle_outbound_ipv4(&mut self, packet: &Ipv4Packet<'_>);
     fn poll_host_sockets(
@@ -93,6 +81,17 @@ pub trait OutboundIpv4Handler {
     }
     fn dns_server_changes(&self) -> u64 {
         0
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct QueuedOutboundIpv4Handler {
+    pub(crate) packets: VecDeque<Vec<u8>>,
+}
+
+impl OutboundIpv4Handler for QueuedOutboundIpv4Handler {
+    fn handle_outbound_ipv4(&mut self, packet: &Ipv4Packet<'_>) {
+        self.packets.push_back(packet.bytes.to_vec());
     }
 }
 
@@ -116,11 +115,11 @@ impl NatBackend<QueuedOutboundIpv4Handler> {
     }
 
     pub fn poll_outbound_ipv4(&mut self) -> Option<Vec<u8>> {
-        self.outbound_ipv4.pop_front()
+        self.outbound_ipv4.packets.pop_front()
     }
 
     pub fn queued_outbound_ipv4_len(&self) -> usize {
-        self.outbound_ipv4.len()
+        self.outbound_ipv4.packets.len()
     }
 }
 
@@ -142,14 +141,6 @@ impl<H> NatBackend<H> {
         self.reply_queue.len()
     }
 
-    pub fn outbound_ipv4_handler(&self) -> &H {
-        &self.outbound_ipv4
-    }
-
-    pub fn outbound_ipv4_handler_mut(&mut self) -> &mut H {
-        &mut self.outbound_ipv4
-    }
-
     pub fn stats(&self) -> NatStats
     where
         H: OutboundIpv4Handler,
@@ -167,15 +158,13 @@ impl<H> NatBackend<H> {
 
 impl<H: OutboundIpv4Handler + Send> NetBackend for NatBackend<H> {
     fn transmit(&mut self, frame: &[u8]) {
-        self.stats.guest_frames = self.stats.guest_frames.saturating_add(1);
+        self.stats.guest_frames += 1;
         let Some(eth) = EthernetFrame::parse(frame) else {
-            self.stats.dropped_malformed_frames =
-                self.stats.dropped_malformed_frames.saturating_add(1);
+            self.stats.dropped_malformed_frames += 1;
             return;
         };
         if eth.payload.len() > ETHERNET_PAYLOAD_MTU {
-            self.stats.dropped_oversize_frames =
-                self.stats.dropped_oversize_frames.saturating_add(1);
+            self.stats.dropped_oversize_frames += 1;
             return;
         }
         if self.guest_mac.is_none() {
@@ -186,11 +175,10 @@ impl<H: OutboundIpv4Handler + Send> NetBackend for NatBackend<H> {
             ETHERTYPE_ARP => self.handle_arp(&eth),
             ETHERTYPE_IPV4 => self.handle_ipv4(&eth),
             ETHERTYPE_IPV6 => {
-                self.stats.dropped_unsupported_ipv6 =
-                    self.stats.dropped_unsupported_ipv6.saturating_add(1);
+                self.stats.dropped_unsupported_ipv6 += 1;
             }
             _ => {
-                self.stats.other = self.stats.other.saturating_add(1);
+                self.stats.other += 1;
             }
         }
     }
@@ -210,7 +198,7 @@ impl<H: OutboundIpv4Handler + Send> NetBackend for NatBackend<H> {
 
     fn poll_host_sockets(&mut self) {
         if self.reply_queue.len() >= REPLY_BACKLOG_SKIPS_SWEEP {
-            self.stats.sweeps_deferred = self.stats.sweeps_deferred.saturating_add(1);
+            self.stats.sweeps_deferred += 1;
             return;
         }
         self.outbound_ipv4.poll_host_sockets(
@@ -224,22 +212,21 @@ impl<H: OutboundIpv4Handler + Send> NetBackend for NatBackend<H> {
 impl<H: OutboundIpv4Handler> NatBackend<H> {
     pub(crate) fn handle_arp(&mut self, eth: &EthernetFrame<'_>) {
         let Some(request) = ArpPacket::parse(eth.payload) else {
-            self.stats.dropped_malformed_frames =
-                self.stats.dropped_malformed_frames.saturating_add(1);
+            self.stats.dropped_malformed_frames += 1;
             return;
         };
         if request.opcode != ARP_OPCODE_REQUEST {
-            self.stats.other = self.stats.other.saturating_add(1);
+            self.stats.other += 1;
             return;
         }
-        self.stats.arp_requests = self.stats.arp_requests.saturating_add(1);
+        self.stats.arp_requests += 1;
         if request.target_ip != GATEWAY_IP && request.target_ip != DNS_IP {
             return;
         }
         let reply_ip = request.target_ip;
 
         let Some(dst_mac) = self.guest_mac else {
-            self.stats.dropped_no_guest_mac = self.stats.dropped_no_guest_mac.saturating_add(1);
+            self.stats.dropped_no_guest_mac += 1;
             return;
         };
         self.queue_reply(build_arp_reply_frame(
@@ -249,41 +236,39 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
             request.sender_mac,
             request.sender_ip,
         ));
-        self.stats.arp_replies = self.stats.arp_replies.saturating_add(1);
+        self.stats.arp_replies += 1;
     }
 
     pub(crate) fn handle_ipv4(&mut self, eth: &EthernetFrame<'_>) {
         let Some(packet) = Ipv4Packet::parse(eth.payload) else {
-            self.stats.dropped_malformed_frames =
-                self.stats.dropped_malformed_frames.saturating_add(1);
+            self.stats.dropped_malformed_frames += 1;
             return;
         };
         if packet.flags_fragment & IPV4_FRAGMENT_MASK != 0 {
-            self.stats.dropped_ipv4_fragments = self.stats.dropped_ipv4_fragments.saturating_add(1);
+            self.stats.dropped_ipv4_fragments += 1;
             return;
         }
 
         if packet.protocol == IPV4_PROTOCOL_UDP {
             let Some(udp) = UdpDatagram::parse(packet.payload) else {
-                self.stats.dropped_malformed_frames =
-                    self.stats.dropped_malformed_frames.saturating_add(1);
+                self.stats.dropped_malformed_frames += 1;
                 return;
             };
             if udp.src_port == DHCP_CLIENT_PORT && udp.dst_port == DHCP_SERVER_PORT {
-                self.handle_dhcp(&packet, &udp);
+                self.handle_dhcp(&udp);
                 return;
             }
             if packet.dst == DNS_IP && udp.dst_port == 53 {
-                self.stats.dns_queries = self.stats.dns_queries.saturating_add(1);
+                self.stats.dns_queries += 1;
             } else {
-                self.stats.udp_datagrams = self.stats.udp_datagrams.saturating_add(1);
+                self.stats.udp_datagrams += 1;
             }
             if (packet.dst == DNS_IP && udp.dst_port == 53)
                 || is_non_local_ipv4_destination(packet.dst)
             {
                 self.outbound_ipv4.handle_outbound_ipv4(&packet);
             } else {
-                self.stats.other = self.stats.other.saturating_add(1);
+                self.stats.other += 1;
             }
             return;
         }
@@ -302,24 +287,24 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
                 || packet.dst == GATEWAY_IP
                 || packet.dst == DNS_IP)
         {
-            self.stats.tcp_segments = self.stats.tcp_segments.saturating_add(1);
+            self.stats.tcp_segments += 1;
             self.outbound_ipv4.handle_outbound_ipv4(&packet);
         } else {
-            self.stats.other = self.stats.other.saturating_add(1);
+            self.stats.other += 1;
         }
     }
 
-    pub(crate) fn handle_dhcp(&mut self, packet: &Ipv4Packet<'_>, udp: &UdpDatagram<'_>) {
+    pub(crate) fn handle_dhcp(&mut self, udp: &UdpDatagram<'_>) {
         let Some(request) = DhcpRequest::parse(udp.payload) else {
             return;
         };
         let reply_type = match request.message_type {
             DHCP_DISCOVER => {
-                self.stats.dhcp_discover = self.stats.dhcp_discover.saturating_add(1);
+                self.stats.dhcp_discover += 1;
                 DHCP_OFFER
             }
             DHCP_REQUEST => {
-                self.stats.dhcp_request = self.stats.dhcp_request.saturating_add(1);
+                self.stats.dhcp_request += 1;
                 DHCP_ACK
             }
             _ => return,
@@ -327,50 +312,45 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
 
         let dst_ip = dhcp_reply_destination(&request);
         let Some(dst_mac) = self.guest_mac else {
-            self.stats.dropped_no_guest_mac = self.stats.dropped_no_guest_mac.saturating_add(1);
+            self.stats.dropped_no_guest_mac += 1;
             return;
         };
-        let Some(frame) = build_dhcp_reply_frame(
-            dst_mac,
-            GATEWAY_MAC,
-            dst_ip,
-            &request,
-            reply_type,
-            packet.identification,
-        ) else {
+        let Some(frame) =
+            build_dhcp_reply_frame(dst_mac, GATEWAY_MAC, dst_ip, &request, reply_type)
+        else {
             return;
         };
         self.queue_reply(frame);
         self.stats.dhcp_lease_ip = GUEST_IP;
         if reply_type == DHCP_OFFER {
-            self.stats.dhcp_offers = self.stats.dhcp_offers.saturating_add(1);
+            self.stats.dhcp_offers += 1;
         } else {
-            self.stats.dhcp_acks = self.stats.dhcp_acks.saturating_add(1);
+            self.stats.dhcp_acks += 1;
         }
     }
 
     pub(crate) fn handle_icmp(&mut self, packet: &Ipv4Packet<'_>) {
         match classify_icmp_echo(packet.dst, packet.payload) {
             IcmpEchoRoute::Gateway => {
-                self.stats.icmp_echo = self.stats.icmp_echo.saturating_add(1);
+                self.stats.icmp_echo += 1;
                 if self.queue_gateway_icmp_echo_reply(packet) {
-                    self.stats.icmp_replies = self.stats.icmp_replies.saturating_add(1);
+                    self.stats.icmp_replies += 1;
                 }
             }
             IcmpEchoRoute::External => {
-                self.stats.icmp_echo = self.stats.icmp_echo.saturating_add(1);
-                self.stats.icmp_forwarded = self.stats.icmp_forwarded.saturating_add(1);
+                self.stats.icmp_echo += 1;
+                self.stats.icmp_forwarded += 1;
                 self.outbound_ipv4.handle_outbound_ipv4(packet);
             }
             IcmpEchoRoute::Other => {
-                self.stats.other = self.stats.other.saturating_add(1);
+                self.stats.other += 1;
             }
         }
     }
 
     pub(crate) fn queue_gateway_icmp_echo_reply(&mut self, packet: &Ipv4Packet<'_>) -> bool {
         let Some(dst_mac) = self.guest_mac else {
-            self.stats.dropped_no_guest_mac = self.stats.dropped_no_guest_mac.saturating_add(1);
+            self.stats.dropped_no_guest_mac += 1;
             return false;
         };
         let Some(frame) = build_icmp_echo_reply_frame(

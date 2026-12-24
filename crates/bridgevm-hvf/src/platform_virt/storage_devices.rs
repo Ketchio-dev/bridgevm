@@ -8,11 +8,9 @@ use crate::nvme::NvmeCommandTrace;
 use crate::nvme::NvmeIo;
 use crate::virtio_blk::VirtioBlockRequestTrace;
 use crate::virtio_blk::VirtioMmioBlock;
-use crate::virtio_blk::VirtioMmioBlockResult;
 use crate::virtio_blk::VirtioMmioBlockStats;
 use crate::virtio_blk::VirtioPciBlock;
-use crate::virtio_blk::VirtioPciBlockOp;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -176,16 +174,7 @@ impl VirtPlatform {
         let Some(dev) = self.pci_boot_media.as_mut() else {
             return MmioOutcome::KnownUnimplemented("virtio-blk-pci");
         };
-        let result = match op {
-            MmioOp::Read { size } => dev.msix_bar_access(offset, VirtioPciBlockOp::Read { size }),
-            MmioOp::Write { size, value } => {
-                dev.msix_bar_access(offset, VirtioPciBlockOp::Write { size, value })
-            }
-        };
-        match result {
-            VirtioMmioBlockResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioMmioBlockResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        dev.msix_bar_access(offset, op)
     }
 
     pub(crate) fn pci_boot_media_access(
@@ -198,21 +187,13 @@ impl VirtPlatform {
             return MmioOutcome::KnownUnimplemented("virtio-blk-pci");
         };
         let old_irq = dev.interrupt_line_level();
-        let result = match op {
-            MmioOp::Read { size } => dev.access(offset, VirtioPciBlockOp::Read { size }, mem),
-            MmioOp::Write { size, value } => {
-                dev.access(offset, VirtioPciBlockOp::Write { size, value }, mem)
-            }
-        };
+        let result = dev.access(offset, op, mem);
         let new_irq = dev.interrupt_line_level();
         if old_irq != new_irq {
             self.pending_spi_levels
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), new_irq));
         }
-        match result {
-            VirtioMmioBlockResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioMmioBlockResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        result
     }
 
     pub(crate) fn pci_boot_media_legacy_pio_access(
@@ -225,23 +206,13 @@ impl VirtPlatform {
             return MmioOutcome::KnownUnimplemented("virtio-blk-pci");
         };
         let old_irq = dev.interrupt_line_level();
-        let result = match op {
-            MmioOp::Read { size } => {
-                dev.legacy_io_access(offset, VirtioPciBlockOp::Read { size }, mem)
-            }
-            MmioOp::Write { size, value } => {
-                dev.legacy_io_access(offset, VirtioPciBlockOp::Write { size, value }, mem)
-            }
-        };
+        let result = dev.legacy_io_access(offset, op, mem);
         let new_irq = dev.interrupt_line_level();
         if old_irq != new_irq {
             self.pending_spi_levels
                 .push((machine::spi_to_intid(machine::SPI_PCIE_INTA), new_irq));
         }
-        match result {
-            VirtioMmioBlockResult::ReadValue(v) => MmioOutcome::ReadValue(v),
-            VirtioMmioBlockResult::WriteAck => MmioOutcome::WriteAck,
-        }
+        result
     }
 
     /// FLUSH runs on the NVMe worker thread (live VMM only).
@@ -378,5 +349,13 @@ impl VirtPlatform {
                 MmioOutcome::WriteAck
             }
         }
+    }
+
+    pub fn export_nvme_disk_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
+        self.nvme.export_disk_into(out)
+    }
+
+    pub fn export_nvme_second_namespace_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
+        self.nvme.export_second_namespace_into(out)
     }
 }

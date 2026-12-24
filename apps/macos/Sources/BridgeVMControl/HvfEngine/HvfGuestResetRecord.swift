@@ -1,9 +1,8 @@
 /// Guest reset records as the HVF runtime prints them into run.log. Product runs
 /// set BRIDGEVM_EXIT_ON_RESET=1, so the helper prints `processRecreation`, exits
 /// 42 and the next generation appends to the same log; the installed-boot
-/// wrapper reboots in process instead. tests/integration/hvf-reset-record-contract.py
-/// rebuilds these values from the Rust format strings. Guest serial also reaches
-/// run.log, so only whole records match.
+/// wrapper reboots in process instead. Guest serial also reaches run.log, so
+/// only whole records match.
 enum HvfGuestResetRecord {
     static let processRecreation = "stop: PSCI 0x84000009 exiting for process recreation (exit 42)"
     /// Followed by `{reboot}/{max}`.

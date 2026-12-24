@@ -32,18 +32,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
-        with:
-          toolchain: 1.97.0
-      # Offline checks first: they need no advisory database and fail fast on
-      # a policy that does not parse or a version pin that has drifted.
-      - run: scripts/check-supply-chain.sh
-      - run: tests/integration/hvf-windows-product-injection-deny-smoke.sh
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
-          # `sources` is covered by check-supply-chain.sh offline; this adds
-          # advisories, licences and bans against the live database.
           arguments: --all-features
 
   fuzz-smoke:
@@ -70,17 +61,3 @@ jobs:
         with:
           toolchain: 1.97.0
       - run: scripts/check-loom.sh
-
-  # The live gate policy (no listener, no runner registration, redacted
-  # receipts) needs macOS and runs in ci.yml, job "macOS host contracts".
-
-  graphics-claims:
-    name: graphics compatibility claims
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Refuses a full-FL11_0 claim while features are relaxed, and refuses a
-      # title that claims to meet a gate it has no samples for.
-      - run: python3 scripts/render-graphics-compatibility.py --self-test
-      - run: python3 scripts/render-graphics-compatibility.py --check

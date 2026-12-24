@@ -25,11 +25,7 @@ struct HvfHardwareCursorToggle: View {
                     Text(Self.note).font(.caption).foregroundColor(.secondary)
                 }
             }
-            .alert("Pointer settings", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-                Button("OK") { message = nil }
-            } message: {
-                Text(message ?? "")
-            }
+            .settingAlert("Pointer settings", $message)
         }
     }
 

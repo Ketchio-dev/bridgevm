@@ -93,5 +93,5 @@ private final class FailedImportScreenUI: T17UIControlling {
     func choose(path: String, from identifier: String, timeout: TimeInterval) throws { throw missing(identifier) }
     func text(_ identifier: String, timeout: TimeInterval) throws -> String { throw missing(identifier) }
     func clickDisplaySurface(at spot: CGPoint, timeout: TimeInterval) throws { throw missing("display") }
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

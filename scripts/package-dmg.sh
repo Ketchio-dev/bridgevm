@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# Produce a compressed .dmg for a packaged BridgeVM app.
-#
-# The dmg is the conventional-looking install path. Unlike the tarball it DOES
-# acquire com.apple.quarantine when downloaded by a browser, so docs/install.md
-# walks the user through the one-time "Open Anyway" flow.
+# Produce a compressed .dmg for a packaged BridgeVM app. A browser download of it is quarantined,
+# so docs/install.md walks through the one-time "Open Anyway".
 set -euo pipefail
-
-usage() { echo "usage: $0 --app <path/to/BridgeVM.app> --output <path/to/out.dmg>" >&2; exit 2; }
-
-APP="" OUT=""
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --app) APP=$2; shift 2 ;;
-    --output) OUT=$2; shift 2 ;;
-    *) usage ;;
-  esac
+[[ $# == 4 && "$1" == --app && "$3" == --output ]] || { echo "usage: $0 --app BridgeVM.app --output OUT.dmg" >&2; exit 2; }
+APP="$2" OUT="$4"
+[[ ! -e "$OUT" && ! -L "$OUT" ]] || { echo "FAIL: output already exists: $OUT" >&2; exit 1; }
+codesign --verify --deep --strict "$APP"
+mkdir -p "$(dirname "$OUT")"
+work="$(mktemp -d "$(dirname "$OUT")/.bridgevm-package.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/volume"
+cp -R "$APP" "$work/volume/"
+ln -s /Applications "$work/volume/Applications"
+hdiutil create -volname BridgeVM -srcfolder "$work/volume" -format UDZO "$work/app.dmg"
+# A freshly made image is sometimes still busy on hosted runners; only that error is retried.
+for delay in 0.5 1 last; do
+  if hdiutil verify "$work/app.dmg" 2> "$work/error"; then break; fi
+  cat "$work/error" >&2
+  [[ "$delay" != last ]] && grep -Fq 'Resource temporarily unavailable' "$work/error" || exit 1
+  sleep "$delay"
 done
-[[ -n "$APP" && -n "$OUT" ]] || usage
-[[ -d "$APP" ]] || { echo "FAIL: app bundle not found: $APP" >&2; exit 1; }
-
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$SCRIPT_DIR/package_artifact.py" dmg "$APP" "$OUT"
+mv "$work/app.dmg" "$OUT"
+shasum -a 256 "$OUT"

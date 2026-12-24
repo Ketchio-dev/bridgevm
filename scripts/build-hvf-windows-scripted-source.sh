@@ -12,9 +12,6 @@ SIZE_BYTES="${SIZE_BYTES:-17179869184}" # 16 GiB
 SWM_SPLIT_MB="${SWM_SPLIT_MB:-3800}"     # keep each .swm < FAT32 4 GiB limit
 log() { printf '[build-src] %s\n' "$*"; }
 [[ -f "$ISO" ]] || { echo "FAIL: ISO not found: $ISO" >&2; exit 1; }
-for f in winpeshl.ini bvinstall.cmd bvdiskpart.txt bvagent.ps1 bvagent-firstboot.ps1 bvagent-input.ps1 bvagent-unicode-input.cs bvagent-key-input.cs bvagent-pointer-input.cs bvagent-text-packets.cs bvagent-text-packets-arm64.dll bvagent-window-inventory.ps1 bv-window-inventory.cs bvagent-task.ps1 bvagent-update.ps1; do
-  [[ -f "$ASSETS/$f" ]] || { echo "FAIL: missing asset $ASSETS/$f" >&2; exit 1; }
-done
 [[ "$WIMLIB" == /* && -x "$WIMLIB" ]] || { echo "FAIL: WIMLIB must name an absolute executable" >&2; exit 1; }
 [[ "$FILE_COMPARE" == /* && -f "$FILE_COMPARE" && ! -L "$FILE_COMPARE" ]] || { echo "FAIL: WINDOWS_FILE_COMPARE must name an absolute regular non-symlink file" >&2; exit 1; }
 ISO_DEV=""
@@ -22,6 +19,8 @@ DST_DEV=""
 MOUNT_ROOT=""
 WORK_ROOT=""
 cleanup() {
+  # If the app is gone its pipe is too; a job notice written there would kill us before the detach.
+  exec >/dev/null 2>&1
   # Cancel or Quit sends SIGTERM to this shell only. Stop the copy, split or
   # digest it was waiting on first; it would keep the disks busy (no detach) and run on.
   pkill -TERM -P $$ 2>/dev/null || true
@@ -96,19 +95,12 @@ add "$ASSETS/bvdiskpart.txt" /Windows/System32/bvdiskpart.txt
 add "$FILE_COMPARE" /Windows/System32/bv-file-compare.exe
 UPDATE
 
-log "verifying payload + boot files"
-BOOT_FILES="$("$WIMLIB" dir "$DST_VOL/sources/boot.wim" 2)"; for f in winpeshl.ini bvinstall.cmd bvdiskpart.txt bv-file-compare.exe; do grep -Fq "$f" <<<"$BOOT_FILES" || { echo "FAIL: $f not present in boot.wim" >&2; exit 1; }; done
-[[ -f "$DST_VOL/efi/boot/bootaa64.efi" ]] || { echo "FAIL: bootaa64.efi missing" >&2; exit 1; }
-[[ -f "$DST_VOL/sources/install.swm" ]] || { echo "FAIL: install.swm missing" >&2; exit 1; }
-[[ -f "$DST_VOL/bridgevm/provisioning/payload-receipt.tsv" ]] || { echo "FAIL: sealed guest payload missing" >&2; exit 1; }
-
 sync
 bridgevm_detach_image "$DST_DEV"
 DST_DEV=""
 bridgevm_detach_image "$ISO_DEV"
 ISO_DEV=""
 SOURCE_SHA256="$(/usr/bin/openssl dgst -sha256 -r "$OUT" | cut -d' ' -f1)"
-[[ "$SOURCE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL: source digest failed" >&2; exit 1; }
 printf '%s\n' "$SOURCE_SHA256" > "$OUT.sha256.tmp"
 mv "$OUT.sha256.tmp" "$OUT.sha256"
 

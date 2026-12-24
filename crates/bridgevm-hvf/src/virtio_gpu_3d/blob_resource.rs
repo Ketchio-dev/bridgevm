@@ -12,14 +12,11 @@ pub(crate) fn resolve_blob_iovecs_into(
     out.reserve(backing.len());
     for entry in backing {
         let len = entry.len as usize;
-        let Some(host_ptr) = mem.host_ptr(entry.addr, len) else {
+        let host_ptr = mem.host_ptr(entry.addr, len);
+        let Some(host_ptr) = host_ptr.filter(|ptr| !ptr.is_null()) else {
             out.truncate(start);
             return false;
         };
-        if host_ptr.is_null() {
-            out.truncate(start);
-            return false;
-        }
         out.push(BlobHostIovec { host_ptr, len });
     }
     true
@@ -29,6 +26,16 @@ pub(crate) fn resolve_blob_iovecs_into(
 pub struct BlobMemEntry {
     pub addr: u64,
     pub len: u32,
+}
+
+/// The `count` struct virtio_gpu_mem_entry at the start of `bytes`.
+pub(crate) fn read_mem_entries(bytes: &[u8], count: u32) -> Option<Vec<BlobMemEntry>> {
+    let bytes = bytes.get(..(count as usize).checked_mul(MEM_ENTRY_LEN)?)?;
+    let entry = |entry: &[u8]| BlobMemEntry {
+        addr: u64::from_le_bytes(entry[..8].try_into().unwrap()),
+        len: u32::from_le_bytes(entry[8..12].try_into().unwrap()),
+    };
+    Some(bytes.chunks_exact(MEM_ENTRY_LEN).map(entry).collect())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -59,97 +66,54 @@ impl VirtioGpu3d {
         })
     }
 
-    pub(crate) fn resource_create_blob_into(
+    pub(crate) fn resource_create_blob(
         &mut self,
         mem: Option<&dyn GuestMemoryMut>,
         request: &[u8],
         hdr: CtrlHdr3d,
-        out: &mut Vec<u8>,
-    ) {
-        if request.len() < RESOURCE_CREATE_BLOB_LEN {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        if self.backend.is_none() {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let resource_id = read_le_u32(request, 24).unwrap_or(0);
-        let blob_mem = read_le_u32(request, 28).unwrap_or(0);
-        let blob_flags = read_le_u32(request, 32).unwrap_or(0);
-        let nr_entries = read_le_u32(request, 36).unwrap_or(0);
-        let blob_id = read_le_u64(request, 40).unwrap_or(0);
-        let size = read_le_u64(request, 48).unwrap_or(0);
-        // Ids are unique across 2D, 3D and blob resources, as for RESOURCE_CREATE_3D.
-        if resource_id == 0 || size == 0 || self.resource_exists(resource_id) {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        if blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D_GUEST {
-            venus_start_trace_reject("create_blob", "blob_mem HOST3D_GUEST unsupported");
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        if blob_mem != VIRTIO_GPU_BLOB_MEM_HOST3D && blob_mem != VIRTIO_GPU_BLOB_MEM_GUEST {
-            venus_start_trace_reject("create_blob", "blob_mem invalid");
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let Some(entries_len) = (nr_entries as usize).checked_mul(MEM_ENTRY_LEN) else {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
+    ) -> Result<(), u32> {
+        let [resource_id, blob_mem, blob_flags, nr_entries] = read_words(request, 24)?;
+        let (Some(blob_id), Some(size)) = (read_le_u64(request, 40), read_le_u64(request, 48))
+        else {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         };
-        if request.len().saturating_sub(RESOURCE_CREATE_BLOB_LEN) < entries_len {
-            response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-            return;
-        }
-        let mut backing = Vec::with_capacity(nr_entries as usize);
-        let mut offset = RESOURCE_CREATE_BLOB_LEN;
-        for _ in 0..nr_entries {
-            let Some(addr) = read_le_u64(request, offset) else {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-                return;
-            };
-            let Some(len) = read_le_u32(request, offset + 8) else {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-                return;
-            };
-            backing.push(BlobMemEntry { addr, len });
-            offset += MEM_ENTRY_LEN;
-        }
-        self.host_iovecs_scratch.clear();
-        if blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST {
-            let Some(mem) = mem else {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-                return;
-            };
-            if !resolve_blob_iovecs_into(mem, &backing, &mut self.host_iovecs_scratch) {
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
-                return;
-            }
-        }
-        if blob_mem == VIRTIO_GPU_BLOB_MEM_HOST3D || blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST {
-            let args = CreateBlobArgs {
-                ctx_id: hdr.ctx_id,
-                resource_id,
+        // Ids are unique across 2D, 3D and blob resources, as for RESOURCE_CREATE_3D.
+        if resource_id == 0
+            || size == 0
+            || self.resource_exists(resource_id)
+            || !matches!(
                 blob_mem,
-                blob_flags,
-                blob_id,
-                size,
-                iovecs: &self.host_iovecs_scratch,
-            };
-            let created = self.backend.as_mut().unwrap().create_blob(args);
-            self.host_iovecs_scratch.clear();
-            if !created {
-                venus_start_trace_reject("create_blob", "backend create_blob failed");
-                response_hdr_into(out, VIRTIO_GPU_RESP_ERR_UNSPEC, Some(hdr));
-                return;
-            }
+                VIRTIO_GPU_BLOB_MEM_HOST3D | VIRTIO_GPU_BLOB_MEM_GUEST
+            )
+        {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
         }
-        // A reused id starts a new lifecycle; stale destroyed-id classification
-        // must not label its future late unmaps.
-        self.destroyed_blob_mapped_ids.remove(&resource_id);
-        self.destroyed_blob_unmapped_ids.remove(&resource_id);
+        let backing = read_mem_entries(&request[RESOURCE_CREATE_BLOB_LEN..], nr_entries)
+            .ok_or(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER)?;
+        let Some(backend) = self.backend.as_mut() else {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
+        };
+        self.host_iovecs_scratch.clear();
+        if blob_mem == VIRTIO_GPU_BLOB_MEM_GUEST
+            && !mem.is_some_and(|mem| {
+                resolve_blob_iovecs_into(mem, &backing, &mut self.host_iovecs_scratch)
+            })
+        {
+            return Err(VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER);
+        }
+        let created = backend.create_blob(CreateBlobArgs {
+            ctx_id: hdr.ctx_id,
+            resource_id,
+            blob_mem,
+            blob_flags,
+            blob_id,
+            size,
+            iovecs: &self.host_iovecs_scratch,
+        });
+        self.host_iovecs_scratch.clear();
+        if !created {
+            return Err(VIRTIO_GPU_RESP_ERR_UNSPEC);
+        }
         self.blob_resources.insert(
             resource_id,
             BlobResource {
@@ -159,6 +123,6 @@ impl VirtioGpu3d {
                 backing,
             },
         );
-        response_hdr_into(out, VIRTIO_GPU_RESP_OK_NODATA, Some(hdr));
+        Ok(())
     }
 }

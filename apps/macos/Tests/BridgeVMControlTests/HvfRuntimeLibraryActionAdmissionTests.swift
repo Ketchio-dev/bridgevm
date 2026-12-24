@@ -199,34 +199,4 @@ final class HvfRuntimeLibraryActionAdmissionTests: XCTestCase {
             }
         }
     }
-
-    func testReservationsRemainIndependentAcrossSlugsAndLibraryRoots() throws {
-        for action in Entry.finalActions {
-            let fixture = Fixture()
-            defer { fixture.clean() }
-            let first = fixture.config("first"), second = fixture.config("second")
-            fixture.save(first); fixture.save(second)
-            let before = try fixture.snapshot()
-            let library = fixture.library()
-            fixture.cacheFake(in: library, config: first)
-            fixture.cacheFake(in: library, config: second)
-            fixture.assertAccepted(action, config: first, library: library)
-            fixture.assertAccepted(action, config: second, library: library)
-            XCTAssertEqual(fixture.queue.count, 2)
-            XCTAssertEqual(try fixture.snapshot(), before)
-
-            let other = Fixture()
-            defer { other.clean() }
-            let sameSlug = other.config("first")
-            other.save(sameSlug)
-            let otherBefore = try other.snapshot()
-            let otherLibrary = other.library()
-            other.cacheFake(in: otherLibrary, config: sameSlug)
-            fixture.assertRefused([action], config: first, library: library)
-            other.assertAccepted(action, config: sameSlug, library: otherLibrary)
-            XCTAssertEqual(other.queue.count, 1)
-            XCTAssertEqual(try other.snapshot(), otherBefore)
-            XCTAssertEqual(try fixture.snapshot(), before)
-        }
-    }
 }

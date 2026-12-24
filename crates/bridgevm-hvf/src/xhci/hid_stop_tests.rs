@@ -1,9 +1,4 @@
-use super::configure_endpoint_pointer_tests::{
-    setup_configure_endpoint_with_pointer, DCI5_BUFFER, DCI5_RING,
-};
-use super::configure_endpoint_tests::{
-    write_dci3_normal_trb, DCI3_BUFFER, DCI3_RING, OUTPUT_CONTEXT,
-};
+use super::hid_test_support::*;
 use super::test_support::{
     command_control, TestRam, CMD_RING, DOORBELL_BASE, EVENT_RING, TRB_SIZE,
 };
@@ -146,7 +141,7 @@ fn hid_stop_blocks_dma_until_doorbell_and_set_dequeue_resumes_at_new_ring() {
         assert_eq!(x.event_lifecycle_stats.transfer_event_posts, events);
         let new_ring = 0x6600;
         let new_buffer = 0x6c00;
-        write_dci3_normal_trb(&mut m, new_ring, new_buffer, false);
+        write_normal_trb(&mut m, new_ring, new_buffer, false);
         command(&mut x, &mut m, 16, ep, new_ring);
         assert_eq!(m.read_u64(context + 8), new_ring);
         assert_eq!(m.read_u32(context) & 7, 3);

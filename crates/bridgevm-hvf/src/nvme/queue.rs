@@ -196,59 +196,24 @@ impl NvmeController {
             if self.hold_if_full(qid as u16, cqid, &cmd, result.status) {
                 continue;
             }
-            if nvme_trace_enabled() {
-                let kind = if qid == 0 { "admin" } else { "io" };
-                println!(
-                    "NVME {kind} qid={qid} cid={} op={:#04x} nsid={} cdw10={:#010x} cdw11={:#010x} cdw12={:#010x} prp1={:#x} prp2={:#x} status={:#06x}",
-                    cmd.command_id,
-                    cmd.opcode,
-                    cmd.nsid,
-                    cmd.cdw10,
-                    cmd.cdw11,
-                    cmd.cdw12,
-                    cmd.prp1,
-                    cmd.prp2,
-                    result.status
-                );
-            }
             let (completion_posted, completion) = if result.complete {
                 self.post_completion(cqid, qid as u16, &cmd, result.status, mem)
             } else {
                 (false, None)
             };
             self.record_command_trace(NvmeCommandTrace {
-                sqid: qid as u16,
-                cqid,
                 sq_head: head,
                 sq_tail: tail,
                 sq_entry_gpa: entry_gpa,
-                opcode: cmd.opcode,
-                command_id: cmd.command_id,
-                nsid: cmd.nsid,
-                prp1: cmd.prp1,
-                prp2: cmd.prp2,
-                cdw10: cmd.cdw10,
-                cdw11: cmd.cdw11,
-                cdw12: cmd.cdw12,
-                cdw13: cmd.cdw13,
-                cdw14: cmd.cdw14,
-                cdw15: cmd.cdw15,
-                status: result.status,
-                completion_posted,
-                completion: completion.map(|c| NvmeCompletionTrace {
-                    cqid: c.cqid,
-                    vector: c.vector,
-                }),
+                ..NvmeCommandTrace::new(
+                    (qid as u16, cqid),
+                    &cmd,
+                    result.status,
+                    completion_posted,
+                    completion,
+                )
             });
-            if let Some(completion) = completion {
-                if nvme_trace_enabled() {
-                    println!(
-                        "NVME completion cid={} sqid={} cqid={} vector={}",
-                        cmd.command_id, qid, completion.cqid, completion.vector
-                    );
-                }
-                completions.push(completion);
-            }
+            completions.extend(completion);
         }
     }
 
@@ -263,29 +228,16 @@ impl NvmeController {
         mem: &mut dyn GuestMemoryMut,
     ) -> (bool, Option<NvmeCompletionEvent>) {
         let dw0 = std::mem::take(&mut self.last_feature_result);
-        let (base, tail, size, phase, sq_head, interrupt_vector, interrupts_enabled) =
-            match self.cqs.get(cqid as usize) {
-                Some(Some(cq)) => {
-                    let sq_head = match self.sqs.get(sqid as usize) {
-                        Some(Some(sq)) => sq.head,
-                        _ => 0,
-                    };
-                    (
-                        cq.base,
-                        cq.tail,
-                        cq.size,
-                        cq.phase,
-                        sq_head,
-                        cq.interrupt_vector,
-                        cq.interrupts_enabled,
-                    )
-                }
-                _ => return (false, None),
-            };
+        let sq_head = match self.sqs.get(usize::from(sqid)) {
+            Some(Some(sq)) => sq.head,
+            _ => 0,
+        };
+        let Some(Some(cq)) = self.cqs.get_mut(usize::from(cqid)) else {
+            return (false, None);
+        };
 
         // Status field (CDW3 bits 31:17 = status code, bit 16 = phase tag).
-        let phase_bit = u16::from(phase);
-        let status_field = (status << 1) | phase_bit;
+        let status_field = (status << 1) | u16::from(cq.phase);
 
         let mut entry = [0u8; 16];
         entry[0..4].copy_from_slice(&dw0.to_le_bytes()); // command-specific DW0
@@ -300,7 +252,7 @@ impl NvmeController {
         // silicon is weakly ordered), so the dword holding the phase goes last, after a release
         // fence that orders every earlier store before it: the data this command moved, here or
         // on a worker whose handoff this thread acquired, and the rest of the entry.
-        let entry_gpa = base + u64::from(tail) * CQ_ENTRY_SIZE;
+        let entry_gpa = cq.base + u64::from(cq.tail) * CQ_ENTRY_SIZE;
         if !mem.write_bytes(entry_gpa, &entry[..12]) {
             return (false, None);
         }
@@ -310,19 +262,26 @@ impl NvmeController {
         }
 
         // Advance the CQ tail, toggling the phase tag when it wraps.
-        let new_tail = (tail + 1) % size;
-        if let Some(Some(cq)) = self.cqs.get_mut(cqid as usize) {
-            cq.tail = new_tail;
-            if new_tail == 0 {
-                cq.phase = !cq.phase;
-            }
+        cq.tail = (cq.tail + 1) % cq.size;
+        if cq.tail == 0 {
+            cq.phase = !cq.phase;
         }
-        (
-            true,
-            interrupts_enabled.then_some(NvmeCompletionEvent {
-                cqid,
-                vector: interrupt_vector,
-            }),
-        )
+        let event = cq.interrupts_enabled.then_some(NvmeCompletionEvent {
+            cqid,
+            vector: cq.interrupt_vector,
+        });
+        (true, event)
+    }
+
+    pub(crate) fn cq_has_space(&self, cqid: u16) -> bool {
+        let Some(Some(cq)) = self.cqs.get(usize::from(cqid)) else {
+            return false;
+        };
+        // NVMe 1.4 section 4.1 reserves one slot: next tail == head is full.
+        // Flushes in flight hold a slot each for their later completion.
+        let (size, tail, head) = (u32::from(cq.size), u32::from(cq.tail), u32::from(cq.head));
+        let used = (tail + size - head) % size.max(1);
+        let held = u32::from(self.flush_reserved_slots(cqid));
+        size >= 2 && tail < size && head < size && used + 1 + held < size
     }
 }

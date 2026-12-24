@@ -41,7 +41,6 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
             return XCTFail("dashboard start refused")
         }
         XCTAssertFalse(ticket.configuration.clipboardSync)
-        XCTAssertFalse(ticket.configuration.wrapperArguments().contains("--agent-clipboard-sync"))
         XCTAssertFalse(session.config.clipboardSync)
         try await drain { session.hasPendingGUIStart }
     }
@@ -64,7 +63,6 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         let result = library.requestCLIStart(vmID: current.slug)
         guard case let .accepted(ticket, _) = result else { return XCTFail("CLI start refused: \(result)") }
         XCTAssertFalse(ticket.configuration.clipboardSync)
-        XCTAssertFalse(ticket.configuration.wrapperArguments().contains("--agent-clipboard-sync"))
         try await drain { ticket.workerPending }
     }
 
@@ -79,7 +77,6 @@ final class HvfClipboardSyncPreferenceTests: XCTestCase {
         XCTAssertEqual(decoded, try NativeLibraryReader.readConfig(rootURL: fixture.root, id: saved.slug))
         let launch = try XCTUnwrap(HvfEngineConfig.libraryVM(decoded, rootURL: fixture.root))
         XCTAssertTrue(launch.clipboardSync)
-        XCTAssertTrue(launch.wrapperArguments().contains("--agent-clipboard-sync"))
         var pending = decoded; pending.installPending = true
         XCTAssertTrue(HvfWindowsBackend(pending, processIsRunning: { _ in false }, libraryRoot: fixture.root)
             .makeHvfEngineConfig().clipboardSync, "Backend fallback keeps the default")

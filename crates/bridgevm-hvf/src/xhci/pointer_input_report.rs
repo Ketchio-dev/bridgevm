@@ -1,3 +1,5 @@
+use std::collections::VecDeque;
+
 use super::XhciController;
 
 pub(super) const HID_ABSOLUTE_POINTER_REPORT_LEN: u32 = 6;
@@ -5,7 +7,6 @@ pub const XHCI_HID_ABSOLUTE_POINTER_REPORT_BYTES: u32 = HID_ABSOLUTE_POINTER_REP
 const POINTER_AXIS_MAX: u16 = 0x7fff;
 /// A gesture repeats a report to hold it for that many pacing intervals.
 pub(super) const MAX_POINTER_INPUT_ACTIONS: usize = 128;
-const MAX_POINTER_INPUT_REPORTS: usize = MAX_POINTER_INPUT_ACTIONS * 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PointerPosition {
@@ -106,26 +107,14 @@ pub(super) struct PointerInputReport {
 }
 
 impl PointerInputReport {
-    const EMPTY: Self = Self {
-        position: PointerPosition::center(),
-        buttons: 0,
-        wheel: 0,
-        kind: PointerInputReportKind::Move,
-    };
-
     pub(super) const fn bytes(self) -> [u8; 6] {
         self.position.report(self.buttons, self.wheel)
-    }
-    pub(super) const fn kind(self) -> PointerInputReportKind {
-        self.kind
     }
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct PointerInputReportQueue {
-    reports: [PointerInputReport; MAX_POINTER_INPUT_REPORTS],
-    head: usize,
-    len: usize,
+    reports: VecDeque<PointerInputReport>,
     current_position: PointerPosition,
     current_buttons: u8,
 }
@@ -133,9 +122,7 @@ pub(super) struct PointerInputReportQueue {
 impl Default for PointerInputReportQueue {
     fn default() -> Self {
         Self {
-            reports: [PointerInputReport::EMPTY; MAX_POINTER_INPUT_REPORTS],
-            head: 0,
-            len: 0,
+            reports: VecDeque::new(),
             current_position: PointerPosition::center(),
             current_buttons: 0,
         }
@@ -143,12 +130,8 @@ impl Default for PointerInputReportQueue {
 }
 
 impl PointerInputReportQueue {
-    fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     pub(super) fn peek(&self) -> Option<PointerInputReport> {
-        (!self.is_empty()).then_some(self.reports[self.head])
+        self.reports.front().copied()
     }
 
     pub(super) fn idle_report(&self) -> [u8; 6] {
@@ -156,21 +139,11 @@ impl PointerInputReportQueue {
     }
 
     pub(super) fn pop_front(&mut self) {
-        if self.len == 0 {
-            return;
-        }
-        self.head = (self.head + 1) % self.reports.len();
-        self.len -= 1;
-        if self.len == 0 {
-            self.head = 0;
-        }
+        self.reports.pop_front();
     }
 
     pub(super) fn clear(&mut self) {
-        self.head = 0;
-        self.len = 0;
-        self.current_position = PointerPosition::center();
-        self.current_buttons = 0;
+        *self = Self::default();
     }
 
     fn record_emitted_position(&mut self, report: PointerInputReport) {
@@ -191,72 +164,44 @@ impl PointerInputReportQueue {
                 max: MAX_POINTER_INPUT_ACTIONS,
             });
         }
-        if !self.is_empty() {
+        if !self.reports.is_empty() {
             return Err(XhciPointerInputQueueError::Busy);
         }
         let mut buttons = self.current_buttons;
+        use PointerInputReportKind::{Button, Move, Release, Wheel};
         for action in actions {
-            match *action {
-                PointerInputAction::Move(position) => {
-                    self.push_back(PointerInputReport {
-                        position,
-                        buttons,
-                        wheel: 0,
-                        kind: PointerInputReportKind::Move,
-                    });
-                }
+            let (position, wheel, kind) = match *action {
+                PointerInputAction::Move(position) => (position, 0, Move),
                 PointerInputAction::Click(position) => {
-                    self.push_back(PointerInputReport {
+                    self.reports.push_back(PointerInputReport {
                         position,
                         buttons: buttons | 1,
                         wheel: 0,
-                        kind: PointerInputReportKind::Button,
+                        kind: Button,
                     });
-                    self.push_back(PointerInputReport {
-                        position,
-                        buttons,
-                        wheel: 0,
-                        kind: PointerInputReportKind::Release,
-                    });
+                    (position, 0, Release)
                 }
                 PointerInputAction::Press {
                     position,
                     buttons: requested,
                 } => {
                     buttons = requested & 0x07;
-                    self.push_back(PointerInputReport {
-                        position,
-                        buttons,
-                        wheel: 0,
-                        kind: PointerInputReportKind::Button,
-                    });
+                    (position, 0, Button)
                 }
                 PointerInputAction::Release(position) => {
                     buttons = 0;
-                    self.push_back(PointerInputReport {
-                        position,
-                        buttons,
-                        wheel: 0,
-                        kind: PointerInputReportKind::Release,
-                    });
+                    (position, 0, Release)
                 }
-                PointerInputAction::Scroll { position, delta } => {
-                    self.push_back(PointerInputReport {
-                        position,
-                        buttons,
-                        wheel: delta,
-                        kind: PointerInputReportKind::Wheel,
-                    });
-                }
-            }
+                PointerInputAction::Scroll { position, delta } => (position, delta, Wheel),
+            };
+            self.reports.push_back(PointerInputReport {
+                position,
+                buttons,
+                wheel,
+                kind,
+            });
         }
-        Ok(self.len)
-    }
-
-    fn push_back(&mut self, report: PointerInputReport) {
-        let index = (self.head + self.len) % self.reports.len();
-        self.reports[index] = report;
-        self.len += 1;
+        Ok(self.reports.len())
     }
 }
 
@@ -267,14 +212,8 @@ impl XhciController {
     ) -> Result<(), XhciPointerInputQueueError> {
         match self.pointer_input_report_queue.queue_actions(actions) {
             Ok(queued_reports) => {
-                self.pointer_input_report_stats.queued_actions = self
-                    .pointer_input_report_stats
-                    .queued_actions
-                    .saturating_add(actions.len() as u64);
-                self.pointer_input_report_stats.queued_reports = self
-                    .pointer_input_report_stats
-                    .queued_reports
-                    .saturating_add(queued_reports as u64);
+                self.pointer_input_report_stats.queued_actions += actions.len() as u64;
+                self.pointer_input_report_stats.queued_reports += queued_reports as u64;
                 Ok(())
             }
             Err(error) => {
@@ -289,7 +228,7 @@ impl XhciController {
     }
 
     pub(crate) fn has_queued_pointer_input_report(&self) -> bool {
-        !self.pointer_input_report_queue.is_empty()
+        !self.pointer_input_report_queue.reports.is_empty()
     }
 
     pub(super) fn record_pointer_input_report_emitted(&mut self, report: PointerInputReport) {
@@ -306,25 +245,13 @@ impl XhciController {
     }
 
     fn record_pointer_input_queue_rejection(&mut self, error: XhciPointerInputQueueError) {
+        let stats = &mut self.pointer_input_report_stats;
         match error {
-            XhciPointerInputQueueError::EmptySequence => {
-                self.pointer_input_report_stats.empty_sequence_rejections = self
-                    .pointer_input_report_stats
-                    .empty_sequence_rejections
-                    .saturating_add(1);
-            }
+            XhciPointerInputQueueError::EmptySequence => stats.empty_sequence_rejections += 1,
             XhciPointerInputQueueError::TooManyActions { .. } => {
-                self.pointer_input_report_stats.too_many_action_rejections = self
-                    .pointer_input_report_stats
-                    .too_many_action_rejections
-                    .saturating_add(1);
+                stats.too_many_action_rejections += 1;
             }
-            XhciPointerInputQueueError::Busy => {
-                self.pointer_input_report_stats.busy_rejections = self
-                    .pointer_input_report_stats
-                    .busy_rejections
-                    .saturating_add(1);
-            }
+            XhciPointerInputQueueError::Busy => stats.busy_rejections += 1,
         }
     }
 }

@@ -35,7 +35,7 @@ def tree_hash(root: Path, *, allow_symlinks: bool) -> str:
     return hashlib.sha256(b"".join(records)).hexdigest()
 
 def verify(path: Path) -> dict:
-    try: mode, assets, inputs = parse(path)
+    try: mode, assets = parse(path)
     except (OSError, UnicodeError, ManifestError) as error:
         return {"valid": False, "verified": False, "campaign_mode": "pilot",
                 "failure_code": "internal-error", "detail": str(error), "assets": {}}
@@ -61,7 +61,7 @@ def verify(path: Path) -> dict:
             return {"valid": True, "verified": False, "campaign_mode": mode,
                     "failure_code": "hash-mismatch", "detail": key, "assets": public}
     return {"valid": True, "verified": True, "campaign_mode": mode,
-            "failure_code": "none", "detail": "none", "assets": public, **inputs}
+            "failure_code": "none", "detail": "none", "assets": public}
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

@@ -504,25 +504,6 @@ fn oversized_plain_and_escaped_vm_ids_refuse_and_keep_the_previous_snapshot() {
 }
 
 #[test]
-fn exactly_bounded_plain_and_escaped_manifests_round_trip_after_creation() {
-    let available = available_vm_id_bytes();
-    let controls = "\0".repeat(available / 6) + &"x".repeat(available % 6);
-    for (name, vm_id) in [("ascii", "x".repeat(available)), ("controls", controls)] {
-        let scratch = Scratch::new(&format!("create-manifest-boundary-{name}"));
-        let disk = scratch.write("disk", b"disk");
-        let vars = scratch.write("vars", b"vars");
-        let snapshot = scratch.path("snapshot");
-        let manifest = create_snapshot(&disk, &vars, &snapshot, &vm_id).unwrap();
-        assert_eq!(
-            fs::metadata(snapshot.join(MANIFEST_NAME)).unwrap().len(),
-            MANIFEST_LIMIT
-        );
-        assert_eq!(verify_snapshot(&snapshot).unwrap(), manifest);
-        assert_eq!(manifest.vm_id, vm_id);
-    }
-}
-
-#[test]
 fn final_serialized_size_is_rechecked_and_failed_fill_is_removed() {
     let scratch = Scratch::new("create-manifest-final-limit");
     let disk = scratch.write("disk", b"disk");
@@ -597,25 +578,6 @@ fn creation_refuses_outputs_containing_the_selected_managed_generation() {
     );
     assert_eq!(fs::read(selected_disk).unwrap(), b"own-disk");
     assert_eq!(fs::read(selected_vars).unwrap(), b"own-vars");
-    assert_eq!(fs::read(disk).unwrap(), b"own-disk");
-    assert_eq!(fs::read(vars).unwrap(), b"own-vars");
-}
-
-#[test]
-fn parent_aliases_preserve_normal_creation_and_overlap_refusal() {
-    let s = Scratch::new("create-parent-alias");
-    fs::create_dir(s.path("outputs")).unwrap();
-    std::os::unix::fs::symlink(s.path("outputs"), s.path("alias")).unwrap();
-    let disk = s.write("disk", b"own-disk");
-    let vars = s.write("vars", b"own-vars");
-    let manifest = create_snapshot(&disk, &vars, &s.path("alias/snapshot"), "vm").unwrap();
-    assert_eq!(
-        verify_snapshot(&s.path("outputs/snapshot")).unwrap(),
-        manifest
-    );
-    fs::create_dir(s.path("outputs/.other.staging")).unwrap();
-    let disk = s.write("outputs/.other.staging/source-disk", b"own-disk");
-    assert!(create_snapshot(&disk, &vars, &s.path("alias/other"), "vm").is_err());
     assert_eq!(fs::read(disk).unwrap(), b"own-disk");
     assert_eq!(fs::read(vars).unwrap(), b"own-vars");
 }

@@ -7,7 +7,6 @@ final class NativeInstallOwnedAdoptionFixture {
     let store = HvfWindowsInstallStoreFixture()
     let queue = HvfWindowsInstallPipelineQueue()
     let validator = HvfWindowsInstallValidationProbe()
-    let inspection = HvfWindowsInstallValidationProbe()
     let process = NativeInstallOwnedAdoptionProcess()
     var session: HvfWindowsInstallSession?
     var onValidating: ((HvfWindowsInstallSession) -> Void)?
@@ -23,9 +22,7 @@ final class NativeInstallOwnedAdoptionFixture {
                 finalize: { [unowned self] _ in finalizations += 1 })
             let value = HvfWindowsInstallSession(plan: plan,
                 validate: { [validator] in validator.validate($0) }, schedule: queue.enqueue,
-                execution: execution, recovery: .init(inspect: { [inspection] plan in
-                    _ = inspection.validate(plan); return .fresh
-                }, recover: { _, _ in throw CocoaError(.featureUnsupported) }))
+                execution: execution)
             if refuseStart { value.finish(.done) }
             session = value
             subscription = value.$stage.sink { [weak self, weak value] stage in

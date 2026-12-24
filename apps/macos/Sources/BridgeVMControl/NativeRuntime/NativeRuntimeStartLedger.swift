@@ -95,8 +95,6 @@ final class NativeRuntimeStartLedger {
         if record.proof != nil { return make(.started) }
         let session = record.session
         guard let controller = session?.ownedController, controller.identity == identity else {
-            // A debug-only legacy launch has no supervisor to confirm startup; it is still running.
-            if session?.ownedController == nil, session?.process?.isRunning == true { return make(.awaitingStartup) }
             return make(.failed, failure: "Windows stopped before BridgeVM could confirm startup. Try starting it again.")
         }
         if controller.ledger.ready, let child = controller.ledger.initialHelper, let target {

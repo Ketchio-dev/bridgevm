@@ -1,16 +1,9 @@
 //! Host-side block backing store: in-memory and raw-file with COW overlay, range validation, flush, export.
 
-#[path = "disk_export.rs"]
-mod disk_export;
-#[path = "disk_overlay.rs"]
-mod disk_overlay;
-#[path = "disk_stream.rs"]
-mod disk_stream;
 use super::*;
-use disk_export::DEFAULT_OVERLAY_QUOTA_BYTES;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
-use std::io;
+use std::io::{self, Write};
 // Positional I/O: seek mutates the description's shared offset, so two paths
 // on the same File race even when each is correct. *_at carry it per call.
 use std::os::unix::fs::FileExt;
@@ -22,6 +15,11 @@ pub(crate) fn rounded_disk_len(bytes: usize) -> usize {
 }
 
 pub(crate) const FILE_OVERLAY_CHUNK_SIZE: u64 = PAGE_SIZE_U64;
+
+/// Copy-on-write overlay ceiling. Larger than any read-only boot writes in
+/// practice (tens of megabytes) and far below a run's host RAM, so hitting it
+/// means something is wrong rather than merely busy.
+const DEFAULT_OVERLAY_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 pub(crate) const EXPORT_CHUNK_SIZE: usize = 1024 * 1024;
 
@@ -141,6 +139,19 @@ impl DiskBackend {
         }
     }
 
+    /// Write the current image, overlay included, to `out`.
+    pub(crate) fn export_into(&mut self, out: &mut dyn Write) -> io::Result<u64> {
+        let len = self.byte_len();
+        let mut offset = 0u64;
+        while offset < len {
+            let chunk_len = (len - offset).min(EXPORT_CHUNK_SIZE as u64) as usize;
+            let chunk = self.read_at(offset, chunk_len)?;
+            out.write_all(&chunk)?;
+            offset += chunk_len as u64;
+        }
+        Ok(len)
+    }
+
     /// Sync for a guest FLUSH or FUA write run inline: durable unless the
     /// mode is fast (`flush_mode::sync_inline`).
     pub(crate) fn flush(&mut self) -> io::Result<()> {
@@ -220,5 +231,67 @@ impl RawFileDisk {
             dst[dst_off..dst_off + copy_len].copy_from_slice(&chunk[src..src + copy_len]);
         }
         Ok(())
+    }
+
+    pub(crate) fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        if self.write_back {
+            #[cfg(test)]
+            crate::nvme::disk_full::faults::check(
+                std::os::fd::AsRawFd::as_raw_fd(&*self.file),
+                crate::nvme::disk_full::faults::Op::Write,
+            )?;
+            self.file.write_all_at(data, offset)?;
+            return Ok(());
+        }
+
+        let mut copied = 0usize;
+        while copied < data.len() {
+            let abs = offset + copied as u64;
+            let chunk_base = (abs / FILE_OVERLAY_CHUNK_SIZE) * FILE_OVERLAY_CHUNK_SIZE;
+            let chunk_len = self.chunk_len(chunk_base)?;
+            let chunk_off = (abs - chunk_base) as usize;
+            let copy_len = (data.len() - copied).min(chunk_len - chunk_off);
+
+            if !self.overlay.contains_key(&chunk_base) {
+                let projected = self.overlay_bytes + chunk_len as u64;
+                if projected > self.overlay_quota_bytes {
+                    return Err(io::Error::new(
+                        io::ErrorKind::OutOfMemory,
+                        format!(
+                            "copy-on-write overlay would reach {projected} bytes, over the {} byte quota",
+                            self.overlay_quota_bytes
+                        ),
+                    ));
+                }
+                let mut chunk = vec![0u8; chunk_len];
+                if chunk_off != 0 || copy_len != chunk_len {
+                    #[cfg(test)]
+                    {
+                        self.overlay_backing_reads += 1;
+                    }
+                    self.file.read_exact_at(&mut chunk, chunk_base)?;
+                }
+                self.overlay.insert(chunk_base, chunk);
+                self.overlay_bytes = projected;
+            }
+            let chunk = self.overlay.get_mut(&chunk_base).unwrap();
+            chunk[chunk_off..chunk_off + copy_len]
+                .copy_from_slice(&data[copied..copied + copy_len]);
+            copied += copy_len;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn chunk_len(&self, chunk_base: u64) -> io::Result<usize> {
+        if chunk_base >= self.len {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "overlay chunk starts past the NVMe image",
+            ));
+        }
+        Ok((self.len - chunk_base).min(FILE_OVERLAY_CHUNK_SIZE) as usize)
     }
 }

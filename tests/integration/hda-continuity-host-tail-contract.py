@@ -6,10 +6,8 @@ record whose exact field set B7 and T17 parse. Every reader of the final
 report's post-footer host tail admits at most one well-formed record there,
 after a stats record, counted against the unchanged 16-record and 4 KiB
 bounds. A log from before the record reads as it did and nothing requires
-one; the stats record, the B7 receipt and the A5 classifier input are
-unchanged. hda_continuity.py reports the record and refuses one whose
-counters do not reconcile. HvfHostTailTests.swift runs these cases on the
-Swift twins.
+one; the stats record is unchanged. hda_continuity.py reports the record and refuses one whose
+counters do not reconcile.
 """
 
 from __future__ import annotations
@@ -43,7 +41,6 @@ def load(name: str, path: Path):
 READERS = load("hvf_stop_readers_contract", ROOT / "tests/integration/hvf-stop-readers-contract.py")
 T17_TAIL = load("t17_terminal_report_tail_test", ROOT / "tests/integration/t17-terminal-report-tail-test.py")
 B7 = load("bridgevm_b7_lane_continuity", ROOT / "scripts/audio-teardown-result.py")
-A5 = load("bridgevm_a5_classifier_continuity", ROOT / "scripts/audio-playback-result.py")
 CONTINUITY = ("hda CoreAudio continuity: active_callbacks=412 underrun_callbacks=9 underrun_frames=2160 "
               "contention_callbacks=1 gaps=4 max_gap_frames=960 stream_stops=1 callback_frames=480")
 SILENT = CONTINUITY.split(" active_callbacks=")[0] + "".join(
@@ -62,7 +59,7 @@ MALFORMED = {
     "a trailing space": CONTINUITY + " ",
     "a carriage return": CONTINUITY + "\r",
 }
-# Audio-shaped host tails B7, T17 and A5 read, and whether every tail reader admits them.
+# Audio-shaped host tails B7 and T17 read, and whether every tail reader admits them.
 AUDIO = {
     "no record, as every log before it": (TEARDOWN, True),
     "one record after the stats": (TEARDOWN + CONTINUITY + "\n", True),
@@ -117,10 +114,6 @@ class ContinuityHostTailContract(unittest.TestCase):
         teardown = (PROBE / "hda_coreaudio_teardown.rs").read_text(encoding="utf-8")
         stat_fields = re.search(r'"hda CoreAudio stats: ([^"]*)"', teardown)[1]
         self.assertEqual(tuple(re.findall(r"([a-z_]+)=\{", stat_fields)), B7.STAT_FIELDS, "the stats record is unchanged")
-        swift = (ROOT / "apps/macos/Sources/BridgeVMProductE2E/HvfHostTail.swift").read_text(encoding="utf-8")
-        fields = re.search(r"static let continuityFields = \[(.*?)\]", swift, re.S)[1]
-        self.assertEqual(tuple(re.findall(r'"([a-z_]+)"', fields)), hvf_host_tail.CONTINUITY_FIELDS)
-        self.assertIn('" \\($0)=(0|[1-9][0-9]{0,19})"', swift)
         shell = (ROOT / "scripts/hvf-terminal-report.sh").read_text(encoding="utf-8")
         value = re.search(r" n='([^']*)'\n", shell)[1]
         [pattern] = re.findall(r'-e "(hda CoreAudio continuity:[^"]*)"', shell)
@@ -142,9 +135,7 @@ class ContinuityHostTailContract(unittest.TestCase):
                     t17 = admitted and name not in VIRGL_TAILS
                     self.assertEqual(hvf_host_tail.bounded_host_shutdown_tail(tail), t17)
 
-    def test_b7_t17_and_a5_read_the_unchanged_stats_record(self):
-        verifier = ROOT / "scripts/verify-audio-playback.sh"
-        [stats_line] = [line for line in verifier.read_text(encoding="utf-8").splitlines() if line.startswith("STATS=")]
+    def test_b7_and_t17_read_the_unchanged_stats_record(self):
         nonce, receipts = "a" * 64, {}
         with tempfile.TemporaryDirectory() as temp:
             log, result = Path(temp) / "run.log", Path(temp) / "playback-result.txt"
@@ -152,18 +143,14 @@ class ContinuityHostTailContract(unittest.TestCase):
             for name, (tail, admitted) in AUDIO.items():
                 with self.subTest(name):
                     log.write_text(audio_log(tail), encoding="utf-8")
-                    a5 = run("bash", "-c", f'set -euo pipefail; RUN_LOG="$1"; {stats_line}; printf %s "$STATS"', "a5", str(log))
                     if admitted:
                         receipts[name] = B7.validate(log, result, 0, nonce, 1)
                         guest_evidence._audio(log.read_bytes())
-                        self.assertEqual(a5.stdout, STATS.rstrip("\n"))
-                        self.assertEqual(A5.validate_result(0, a5.stdout), (96000, 0, 0))
                         continue
                     with self.assertRaises(B7.AudioTeardownError):
                         B7.validate(log, result, 0, nonce, 1)
                     with self.assertRaises(ValueError):
                         guest_evidence._audio(log.read_bytes())
-                    self.assertEqual(a5.stdout, "")
         old = receipts.pop("no record, as every log before it")
         for name, receipt in receipts.items():
             self.assertEqual(receipt.keys(), old.keys(), f"{name}: the B7 receipt format is unchanged")

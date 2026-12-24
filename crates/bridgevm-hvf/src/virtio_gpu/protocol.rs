@@ -1,6 +1,5 @@
 //! virtio-gpu wire format: command/response opcodes, pixel formats, control header, rectangles.
 
-use super::*;
 use crate::virtio_gpu_3d;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_ATTACH_RESOURCE;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_CTX_CREATE;
@@ -15,7 +14,6 @@ use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_RESOURCE_UNMAP_BLOB;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_SUBMIT_3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_TRANSFER_FROM_HOST_3D;
 use crate::virtio_gpu_3d::VIRTIO_GPU_CMD_TRANSFER_TO_HOST_3D;
-use crate::virtio_gpu_3d::VIRTIO_GPU_FLAG_FENCE;
 
 pub(crate) const DEVICE_ID_GPU: u32 = 16;
 
@@ -70,14 +68,9 @@ pub(crate) const FORMAT_R8G8B8X8_UNORM: u32 = 134;
 
 pub(crate) const SET_SCANOUT_BLOB_LEN: usize = 24 + 16 + 4 + 4 + 4 + 4 + 4 + 4 + 16 + 16;
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CtrlHdr {
-    pub(crate) typ: u32,
-    pub(crate) flags: u32,
-    pub(crate) fence_id: u64,
-    pub(crate) ctx_id: u32,
-    pub(crate) padding: u32,
-}
+pub(crate) use crate::virtio_gpu_3d::{
+    read_le_u32, read_le_u64, response_hdr_into, CtrlHdr3d as CtrlHdr,
+};
 
 pub(crate) fn union_rect(a: Rect, b: Rect) -> Rect {
     if a.width == 0 || a.height == 0 {
@@ -106,22 +99,6 @@ pub(crate) struct Rect {
     pub(crate) y: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
-}
-
-pub(crate) fn response_hdr_into(out: &mut Vec<u8>, typ: u32, request: Option<CtrlHdr>) {
-    let hdr = request.map_or(
-        CtrlHdr {
-            typ,
-            flags: 0,
-            fence_id: 0,
-            ctx_id: 0,
-            padding: 0,
-        },
-        |hdr| hdr.response(typ),
-    );
-    out.clear();
-    out.reserve(24);
-    hdr.append_to(out);
 }
 
 /// Commands whose backend call can leave rendering or transfer work in flight.
@@ -217,46 +194,4 @@ pub(crate) fn blob_format_supported(format: u32) -> bool {
             format,
             FORMAT_R8G8B8A8_UNORM | FORMAT_R8G8B8X8_UNORM | FORMAT_R10G10B10A2_UNORM
         )
-}
-
-impl CtrlHdr {
-    pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
-        Some(Self {
-            typ: read_le_u32(bytes, 0)?,
-            flags: read_le_u32(bytes, 4)?,
-            fence_id: read_le_u64(bytes, 8)?,
-            ctx_id: read_le_u32(bytes, 16)?,
-            padding: read_le_u32(bytes, 20)?,
-        })
-    }
-
-    pub(crate) fn response(self, typ: u32) -> Self {
-        Self {
-            typ,
-            flags: self.flags & VIRTIO_GPU_FLAG_FENCE,
-            fence_id: if self.flags & VIRTIO_GPU_FLAG_FENCE != 0 {
-                self.fence_id
-            } else {
-                0
-            },
-            ctx_id: self.ctx_id,
-            padding: self.padding,
-        }
-    }
-
-    pub(crate) fn ring_idx(self) -> u8 {
-        if self.flags & virtio_gpu_3d::VIRTIO_GPU_FLAG_INFO_RING_IDX != 0 {
-            (self.padding & 0xff) as u8
-        } else {
-            0
-        }
-    }
-
-    pub(crate) fn append_to(self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.typ.to_le_bytes());
-        out.extend_from_slice(&self.flags.to_le_bytes());
-        out.extend_from_slice(&self.fence_id.to_le_bytes());
-        out.extend_from_slice(&self.ctx_id.to_le_bytes());
-        out.extend_from_slice(&self.padding.to_le_bytes());
-    }
 }

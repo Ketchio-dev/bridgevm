@@ -52,17 +52,11 @@ pub const STATUS_CAP_LIST: u16 = 1 << 4;
 /// treats a `0xFFFF_FFFF` vendor/device read as "slot empty".
 pub const NO_DEVICE: u64 = 0xFFFF_FFFF;
 
-// ---- The ECAM device --------------------------------------------------------
-
-// ---- sub-dword access helpers -----------------------------------------------
-
-/// All-ones for an access of `size` bytes (1, 2, 4 -> 0xFF, 0xFFFF, 0xFFFFFFFF;
-/// any other width clamps to a 32-bit all-ones, matching a full-dword read).
+/// All-ones for an access of `size` bytes; any width but 1 or 2 is a dword.
 pub(crate) fn all_ones(size: u8) -> u64 {
     match size {
         1 => 0xFF,
         2 => 0xFFFF,
-        4 => 0xFFFF_FFFF,
         _ => 0xFFFF_FFFF,
     }
 }
@@ -70,31 +64,13 @@ pub(crate) fn all_ones(size: u8) -> u64 {
 /// Extract the `size`-byte field at byte offset `reg` from a 32-bit dword
 /// (little-endian config space).
 pub(crate) fn extract(dword: u32, reg: u16, size: u8) -> u64 {
-    let byte = (reg & 0x3) as u32;
-    let shift = byte * 8;
-    let value = (dword >> shift) as u64;
-    match size {
-        1 => value & 0xFF,
-        2 => value & 0xFFFF,
-        4 => value & 0xFFFF_FFFF,
-        _ => value & 0xFFFF_FFFF,
-    }
+    u64::from(dword >> ((reg & 0x3) * 8)) & all_ones(size)
 }
 
 /// Merge a `size`-byte `value` written at byte offset `reg` into an existing
 /// `dword` (read-modify-write for sub-dword config writes).
 pub(crate) fn insert(dword: u32, reg: u16, size: u8, value: u64) -> u32 {
-    let byte = (reg & 0x3) as u32;
-    let shift = byte * 8;
-    let width_mask: u32 = match size {
-        1 => 0xFF,
-        2 => 0xFFFF,
-        4 => 0xFFFF_FFFF,
-        _ => 0xFFFF_FFFF,
-    };
-    let field_mask = width_mask.checked_shl(shift).unwrap_or(0);
-    let placed = ((value as u32) & width_mask)
-        .checked_shl(shift)
-        .unwrap_or(0);
-    (dword & !field_mask) | placed
+    let shift = (reg & 0x3) * 8;
+    let mask = all_ones(size) as u32;
+    (dword & !(mask << shift)) | ((value as u32 & mask) << shift)
 }

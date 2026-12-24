@@ -1,17 +1,18 @@
 use crate::fwcfg::GuestMemoryMut;
 
-use super::XhciController;
+use super::{
+    event::TRB_TYPE_COMMAND_COMPLETION_EVENT,
+    hid_endpoint::{DCI3, DCI5, EP0, EP_STATE_DISABLED, EP_STATE_HALTED, EP_STATE_STOPPED},
+    trb::{
+        read_trb, trb_type, Trb, COMPLETION_CODE_SUCCESS, MAX_LINK_TRBS_PER_DOORBELL,
+        TRB_LINK_TOGGLE_CYCLE, TRB_SIZE, TRB_TYPE_LINK, TRB_TYPE_SHIFT,
+    },
+    XhciController,
+};
 
 const DOORBELL0: u64 = 0x2000;
-const TRB_SIZE: usize = 16;
-const TRB_SIZE_BYTES: u64 = 16;
-const COMMAND_RING_POINTER_MASK: u64 = !0x3f;
-const LINK_TRB_POINTER_MASK: u64 = !0xf;
-const TRB_CYCLE: u32 = 1;
-const TRB_LINK_TOGGLE_CYCLE: u32 = 1 << 1;
-const TRB_TYPE_SHIFT: u32 = 10;
-const TRB_TYPE_MASK: u32 = 0x3f;
-const TRB_TYPE_LINK: u32 = 6;
+/// Slot 1, the only device: the keyboard and pointer.
+const SLOT1_DOORBELL: u64 = DOORBELL0 + 4;
 const TRB_TYPE_ENABLE_SLOT: u32 = 9;
 const TRB_TYPE_DISABLE_SLOT: u32 = 10;
 const TRB_TYPE_ADDRESS_DEVICE: u32 = 11;
@@ -22,28 +23,40 @@ const TRB_TYPE_STOP_ENDPOINT: u32 = 15;
 const TRB_TYPE_SET_TR_DEQUEUE_POINTER: u32 = 16;
 const TRB_TYPE_RESET_DEVICE: u32 = 17;
 const TRB_TYPE_NO_OP_COMMAND: u32 = 23;
-const TRB_TYPE_COMMAND_COMPLETION_EVENT: u32 = 33;
-const COMPLETION_CODE_SUCCESS: u32 = 1;
 const COMPLETION_CODE_SLOT_NOT_ENABLED: u32 = 11;
 const COMPLETION_CODE_ENDPOINT_NOT_ENABLED: u32 = 12;
 const COMPLETION_CODE_CONTEXT_STATE: u32 = 19;
 const ADDRESS_DEVICE_BSR: u32 = 1 << 9;
 const SLOT_ID: u32 = 1;
-const COMMAND_SLOT_ID_SHIFT: u32 = 24;
-const COMMAND_SLOT_ID_MASK: u32 = 0xff;
-const COMMAND_ENDPOINT_ID_SHIFT: u32 = 16;
-const COMMAND_ENDPOINT_ID_MASK: u32 = 0x1f;
-const ENDPOINT_ID_EP0: u32 = 1;
-const ENDPOINT_ID_DCI3: u32 = 3;
-const ENDPOINT_ID_DCI5: u32 = 5;
-const TR_DEQUEUE_POINTER_MASK: u64 = !0xf;
-const MAX_LINK_TRBS_PER_DOORBELL: usize = 8;
 
 pub(super) const fn is_command_doorbell(offset: u64, size: u8) -> bool {
     offset == DOORBELL0 && size == 4
 }
 
+pub(super) const fn is_slot_doorbell(offset: u64, size: u8) -> bool {
+    offset == SLOT1_DOORBELL && size == 4
+}
+
 impl XhciController {
+    pub(super) fn process_slot_doorbell(
+        &mut self,
+        target: u64,
+        mem: &mut dyn GuestMemoryMut,
+    ) -> bool {
+        match (target & 0xff) as u32 {
+            EP0 => self.process_ep0_doorbell(mem),
+            DCI3 => {
+                self.restart_hid(mem, DCI3);
+                self.process_dci3_interrupt_in_transfer_after_doorbell(mem)
+            }
+            DCI5 => {
+                self.restart_hid(mem, DCI5);
+                self.process_dci5_interrupt_in_transfer_after_doorbell(mem)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn write_crcr_low(&mut self, value: u32) {
         self.crcr = (self.crcr & !0xffff_ffff) | u64::from(value);
         self.sync_command_ring_from_crcr();
@@ -56,43 +69,36 @@ impl XhciController {
 
     pub(super) fn process_command_doorbell(&mut self, mem: &mut dyn GuestMemoryMut) -> bool {
         for _ in 0..MAX_LINK_TRBS_PER_DOORBELL {
-            let command_trb = self.command_dequeue;
-            if command_trb == 0 {
+            if self.command_dequeue == 0 {
                 return false;
             }
-            let mut raw_command = [0u8; TRB_SIZE];
-            if !mem.read_into(command_trb, &mut raw_command) {
+            let Some(command) = read_trb(mem, self.command_dequeue)
+                .filter(|command| command.has_cycle(self.command_cycle))
+            else {
                 return false;
+            };
+            if trb_type(command.control) != TRB_TYPE_LINK {
+                return self.execute_command(mem, command);
             }
-            let [p0, p1, p2, p3, p4, p5, p6, p7, _, _, _, _, c0, c1, c2, c3] = raw_command;
-            let parameter = u64::from_le_bytes([p0, p1, p2, p3, p4, p5, p6, p7]);
-            let control = u32::from_le_bytes([c0, c1, c2, c3]);
-            let expected_cycle = if self.command_cycle { TRB_CYCLE } else { 0 };
-            if control & TRB_CYCLE != expected_cycle {
-                return false;
-            }
-            if trb_type(control) != TRB_TYPE_LINK {
-                return self.execute_command(mem, command_trb, parameter, control);
-            }
-            self.command_dequeue = parameter & LINK_TRB_POINTER_MASK;
-            if control & TRB_LINK_TOGGLE_CYCLE != 0 {
+            self.command_dequeue = command.link_target();
+            if command.control & TRB_LINK_TOGGLE_CYCLE != 0 {
                 self.command_cycle = !self.command_cycle;
             }
         }
         false
     }
 
-    /// Runs the command TRB at `command_trb`. Returns whether its Command
+    /// Runs the command. Returns whether its Command
     /// Completion Event was posted; only then does the ring move past it.
-    fn execute_command(
-        &mut self,
-        mem: &mut dyn GuestMemoryMut,
-        command_trb: u64,
-        parameter: u64,
-        control: u32,
-    ) -> bool {
-        let slot_id = command_slot_id(control);
-        let endpoint_id = command_endpoint_id(control);
+    fn execute_command(&mut self, mem: &mut dyn GuestMemoryMut, command: Trb) -> bool {
+        let Trb {
+            gpa: command_trb,
+            parameter,
+            control,
+            ..
+        } = command;
+        let slot_id = control >> 24;
+        let endpoint_id = (control >> 16) & 0x1f;
         match trb_type(control) {
             TRB_TYPE_ENABLE_SLOT => {
                 self.complete_command(mem, command_trb, SLOT_ID, COMPLETION_CODE_SUCCESS)
@@ -181,11 +187,11 @@ impl XhciController {
             return COMPLETION_CODE_ENDPOINT_NOT_ENABLED;
         };
         match self.hid_endpoints[i].state {
-            0 => COMPLETION_CODE_ENDPOINT_NOT_ENABLED,
-            2 => {
+            EP_STATE_DISABLED => COMPLETION_CODE_ENDPOINT_NOT_ENABLED,
+            EP_STATE_HALTED => {
                 self.hid_endpoints[i].pending = None;
-                self.hid_endpoints[i].state = 3;
-                self.publish_hid_state(mem, endpoint_id);
+                self.hid_endpoints[i].state = EP_STATE_STOPPED;
+                self.write_output_ep_state(mem, endpoint_id, EP_STATE_STOPPED);
                 COMPLETION_CODE_SUCCESS
             }
             _ => COMPLETION_CODE_CONTEXT_STATE,
@@ -201,7 +207,7 @@ impl XhciController {
     ) -> bool {
         if slot_id == SLOT_ID {
             if let Some(i) = Self::hid_index(endpoint_id) {
-                if self.hid_endpoints[i].state == 0 {
+                if self.hid_endpoints[i].state == EP_STATE_DISABLED {
                     let code = COMPLETION_CODE_ENDPOINT_NOT_ENABLED;
                     return self.complete_command(mem, command_trb, slot_id, code);
                 }
@@ -211,7 +217,7 @@ impl XhciController {
             }
         }
         let posted = self.complete_command(mem, command_trb, slot_id, COMPLETION_CODE_SUCCESS);
-        if posted && slot_id == SLOT_ID && endpoint_id == ENDPOINT_ID_EP0 {
+        if posted && slot_id == SLOT_ID && endpoint_id == EP0 {
             self.write_slot1_ep0_output_stopped(mem);
         }
         posted
@@ -228,8 +234,8 @@ impl XhciController {
         if slot_id == SLOT_ID {
             if let Some(i) = Self::hid_index(endpoint_id) {
                 let state = self.hid_endpoints[i].state;
-                if state != 3 {
-                    let code = if state == 0 {
+                if state != EP_STATE_STOPPED {
+                    let code = if state == EP_STATE_DISABLED {
                         COMPLETION_CODE_ENDPOINT_NOT_ENABLED
                     } else {
                         COMPLETION_CODE_CONTEXT_STATE
@@ -249,29 +255,15 @@ impl XhciController {
         endpoint_id: u32,
         raw_dequeue: u64,
     ) {
-        let dequeue = raw_dequeue & TR_DEQUEUE_POINTER_MASK;
-        let dcs = raw_dequeue & 1 != 0;
         match endpoint_id {
-            ENDPOINT_ID_EP0 => {
-                self.slot1_ep0_dequeue = dequeue;
-                self.slot1_ep0_dcs = dcs;
-                self.write_slot1_ep0_output_dequeue(mem);
+            EP0 => {
+                self.slot1_ep0_dequeue = raw_dequeue & !0xf;
+                self.slot1_ep0_dcs = raw_dequeue & 1 != 0;
             }
-            ENDPOINT_ID_DCI3 => {
-                self.slot1_dci3_dequeue = dequeue;
-                self.slot1_dci3_ring_base = dequeue;
-                self.slot1_dci3_dcs = dcs;
-                self.slot1_dci3_two_entry_queue_rearm = false;
-                self.write_slot1_dci3_output_dequeue(mem);
-            }
-            ENDPOINT_ID_DCI5 => {
-                self.slot1_dci5_dequeue = dequeue;
-                self.slot1_dci5_ring_base = dequeue;
-                self.slot1_dci5_dcs = dcs;
-                self.write_slot1_dci5_output_dequeue(mem);
-            }
-            _ => {}
+            DCI3 | DCI5 => self.set_hid_ring(endpoint_id, raw_dequeue),
+            _ => return,
         }
+        self.write_output_dequeue(mem, endpoint_id);
     }
 
     /// winload resets the BSR-addressed device before the full Address
@@ -301,7 +293,8 @@ impl XhciController {
         slot_id: u32,
         code: u32,
     ) -> bool {
-        let posted = self.post_event(mem, command_trb, code << 24, event_control(slot_id));
+        let event_control = (slot_id << 24) | (TRB_TYPE_COMMAND_COMPLETION_EVENT << TRB_TYPE_SHIFT);
+        let posted = self.post_event(mem, command_trb, code << 24, event_control);
         if posted {
             self.advance_command_dequeue(command_trb);
         }
@@ -309,30 +302,14 @@ impl XhciController {
     }
 
     fn advance_command_dequeue(&mut self, command_trb: u64) {
-        if let Some(next) = command_trb.checked_add(TRB_SIZE_BYTES) {
+        if let Some(next) = command_trb.checked_add(TRB_SIZE) {
             self.command_dequeue = next;
             self.crcr = next | u64::from(self.command_cycle);
         }
     }
 
     fn sync_command_ring_from_crcr(&mut self) {
-        self.command_dequeue = self.crcr & COMMAND_RING_POINTER_MASK;
+        self.command_dequeue = self.crcr & !0x3f;
         self.command_cycle = self.crcr & 1 != 0;
     }
-}
-
-fn trb_type(control: u32) -> u32 {
-    (control >> TRB_TYPE_SHIFT) & TRB_TYPE_MASK
-}
-
-fn command_slot_id(control: u32) -> u32 {
-    (control >> COMMAND_SLOT_ID_SHIFT) & COMMAND_SLOT_ID_MASK
-}
-
-fn command_endpoint_id(control: u32) -> u32 {
-    (control >> COMMAND_ENDPOINT_ID_SHIFT) & COMMAND_ENDPOINT_ID_MASK
-}
-
-fn event_control(slot_id: u32) -> u32 {
-    (slot_id << COMMAND_SLOT_ID_SHIFT) | (TRB_TYPE_COMMAND_COMPLETION_EVENT << TRB_TYPE_SHIFT)
 }

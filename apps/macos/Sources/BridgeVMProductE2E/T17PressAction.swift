@@ -1,37 +1,23 @@
 import ApplicationServices
 import Foundation
 
+/// Presses a control once it is enabled. Only `cannotComplete`, a refusal while another app is in front,
+/// is pressed again, after the product is brought forward.
 enum T17PressAction {
-    static let targetRole = kAXButtonRole as String
-
     static func perform(identifier: String, timeout: TimeInterval, enabled: () throws -> Bool?,
-                        press: () -> AXError, activate: () -> Bool, retry: () -> AXError,
-                        frontmost: () -> Bool, now: () -> Date = Date.init,
+                        press: () -> AXError, activate: () -> Bool, now: () -> Date = Date.init,
                         pause: () -> Void = { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }) throws {
         let deadline = now().addingTimeInterval(timeout)
+        var status: AXError?
         repeat {
-            guard let isEnabled = try enabled() else {
-                throw T17Blocker(code: "ui-element-missing", detail: "identified UI element has no AXEnabled value: \(identifier)")
+            if try enabled() == true {
+                status = press()
+                if status == .success { return }
+                guard status == .cannotComplete, activate() else { break }
             }
-            guard isEnabled else { pause(); continue }
-            guard now() < deadline else { throw T17Blocker(code: "ui-element-missing", detail: "identified UI element readiness timed out: \(identifier); timeout_s=\(timeout)") }
-            let first = press()
-            if first == .success { return }
-            guard first == .cannotComplete else { throw failure(identifier, first, nil, nil, 1, frontmost()) }
-            let activated = activate()
-            guard activated else { throw failure(identifier, first, nil, false, 1, frontmost()) }
-            var last: AXError?, attempts = 1
-            repeat {
-                pause(); if now() >= deadline { break }
-                last = retry(); attempts += 1
-                if last == .success { return }
-            } while last == .cannotComplete && now() < deadline
-            throw failure(identifier, first, last, true, attempts, frontmost())
+            pause()
         } while now() < deadline
-        throw T17Blocker(code: "ui-element-missing", detail: "identified UI element remained disabled: \(identifier); timeout_s=\(timeout)")
-    }
-
-    private static func failure(_ id: String, _ first: AXError, _ last: AXError?, _ activated: Bool?, _ attempts: Int, _ frontmost: Bool) -> T17Blocker {
-        T17Blocker(code: "ui-element-missing", detail: "AXPress failed: \(id); first_ax_error=\(first.rawValue); retry_ax_error=\(last.map { String($0.rawValue) } ?? "not-attempted"); activation_succeeded=\(activated.map { String($0) } ?? "not-attempted"); frontmost=\(frontmost); attempts=\(attempts)")
+        throw T17Blocker(code: "ui-element-missing", detail: status.map { "AXPress failed: \(identifier); ax_error=\($0.rawValue)" }
+            ?? "identified UI element remained disabled: \(identifier); timeout_s=\(timeout)")
     }
 }

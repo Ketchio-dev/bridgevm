@@ -6,10 +6,7 @@ use crate::msix::{MsixMessage, MsixTable};
 use crate::pcie::VIRTIO_CONSOLE_MSIX_PBA_OFFSET;
 use crate::pcie::VIRTIO_CONSOLE_MSIX_TABLE_OFFSET;
 use crate::pcie::VIRTIO_CONSOLE_MSIX_VECTOR_COUNT;
-
-pub type VirtioConsoleResult = VirtioPciResult;
-
-pub type VirtioPciConsoleOp = VirtioPciOp;
+use crate::platform_virt::{MmioOp, MmioOutcome};
 
 #[derive(Debug)]
 pub struct VirtioPciConsole {
@@ -54,16 +51,11 @@ impl VirtioPciConsole {
         self.console.poll(mem)
     }
 
-    pub fn access(
-        &mut self,
-        offset: u64,
-        op: VirtioPciConsoleOp,
-        mem: &mut dyn GuestMemoryMut,
-    ) -> VirtioConsoleResult {
+    pub fn access(&mut self, offset: u64, op: MmioOp, mem: &mut dyn GuestMemoryMut) -> MmioOutcome {
         self.console.pci_access(offset, op, mem)
     }
 
-    pub fn msix_bar_access(&mut self, offset: u64, op: VirtioPciConsoleOp) -> VirtioConsoleResult {
+    pub fn msix_bar_access(&mut self, offset: u64, op: MmioOp) -> MmioOutcome {
         msix_bar_access(
             &mut self.msix,
             VIRTIO_CONSOLE_MSIX_TABLE_OFFSET,

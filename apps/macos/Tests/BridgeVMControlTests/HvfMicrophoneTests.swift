@@ -13,7 +13,7 @@ private final class FakeMicrophonePermission: HvfMicrophonePermission {
 final class HvfMicrophoneTests: XCTestCase {
     private func ownedArguments(_ config: HvfEngineConfig, _ permission: FakeMicrophonePermission) -> [String] {
         config.runnerArguments(manifestPath: "m", runnerPath: "r", firmwareCodePath: "f", probePath: "p",
-                               ownedRuntime: true, microphone: permission)
+                               microphone: permission)
     }
 
     /// Off until the user turns it on; on, the VM gets the microphone only with macOS's permission.
@@ -26,7 +26,6 @@ final class HvfMicrophoneTests: XCTestCase {
         let allowed = FakeMicrophonePermission(.authorized), refused = FakeMicrophonePermission(.denied)
         XCTAssertFalse(session.config.microphoneEnabled, "An absent key keeps the microphone off")
         XCTAssertFalse(ownedArguments(session.config, allowed).contains("--helper-hda-microphone"))
-        XCTAssertFalse(session.config.wrapperArguments(microphone: allowed).contains("--hda-microphone"))
 
         XCTAssertTrue(session.applyMicrophoneToggle(true, permission: allowed) { _ in XCTFail("no notice") } == (true, nil))
         let latest = library.latestConfiguration(for: saved)
@@ -35,11 +34,9 @@ final class HvfMicrophoneTests: XCTestCase {
             e2eHostDiagnosticStopAdmitted: library.e2eHostDiagnosticStopAdmitted))
         XCTAssertTrue(launch.microphoneEnabled)
         XCTAssertTrue(ownedArguments(launch, allowed).contains("--helper-hda-microphone"))
-        XCTAssertTrue(launch.wrapperArguments(microphone: allowed).contains("--hda-microphone"))
         // Without macOS's permission the VM still starts, with sound, and Windows records silence.
         XCTAssertFalse(ownedArguments(launch, refused).contains("--helper-hda-microphone"))
         XCTAssertTrue(ownedArguments(launch, refused).contains("--helper-hda"))
-        XCTAssertFalse(launch.wrapperArguments(microphone: refused).contains("--hda-microphone"))
         XCTAssertEqual(HvfMicrophoneNotice.text(.denied), HvfMicrophoneNotice.denied)
         XCTAssertNil(HvfMicrophoneNotice.text(.authorized))
 

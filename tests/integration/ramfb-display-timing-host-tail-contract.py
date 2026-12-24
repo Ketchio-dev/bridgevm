@@ -10,8 +10,7 @@ one well-formed record there, against the unchanged 16-record and 4 KiB bounds
 that the widest tail with it still fits, and refuses it anywhere else, twice or
 malformed. The HDA readers read the same values with it, and every log from
 before it reads as it did: hda-diagnostics-host-tail-contract.py and the other
-tail contracts run unchanged. HvfHostDisplayTests.swift runs these cases on the
-Swift twins.
+tail contracts run unchanged.
 """
 
 from __future__ import annotations
@@ -98,10 +97,6 @@ class DisplayHostTailContract(unittest.TestCase):
     def test_every_reader_names_the_fields_the_probe_prints(self):
         text = HDA.printed(PROBE / "ramfb_display_timing.rs", display.DISPLAY_PREFIX)
         self.assertEqual(tuple(re.findall(r" ([a-z0-9_]+)=\{", text)), display.DISPLAY_FIELDS)
-        swift = (ROOT / "apps/macos/Sources/BridgeVMProductE2E/HvfHostDisplay.swift").read_text(encoding="utf-8")
-        [(prefix, fields)] = re.findall(r'\("([^"]+:)", \[(.*?)\]\)', swift, re.S)
-        self.assertEqual((prefix, tuple(re.findall(r'"([a-z0-9_]+)"', fields))),
-                         (display.DISPLAY_PREFIX, display.DISPLAY_FIELDS))
         shell = (ROOT / "scripts/hvf-terminal-report.sh").read_text(encoding="utf-8")
         values = dict(re.findall(r" (ms|n)='([^']*)'", shell))
         [pattern] = re.findall(r'-e "(' + re.escape(display.DISPLAY_PREFIX) + r'[^"]*)"', shell)

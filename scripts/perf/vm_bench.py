@@ -204,7 +204,7 @@ class BridgeVM(Engine):
             # for the whole run; the product never enables it, so keep it out of the idle numbers.
             "--boot-timer-desktop-agent", "--boot-timer-ramfb-ms", str(self.args.boot_timer_ms),
             "--agent-service-control", str(self.ctl),
-            "--watchdog-ms", "3600000", "--no-guest-disk-harvest",
+            "--watchdog-ms", "3600000",
         ] + (["--virtio-net"] if self.args.net else []) + (
             [] if self.args.no_xhci else ["--enable-xhci", "--input-control", str(self.input_ctl)])
         self.display_fb = evidence / "display.fb"

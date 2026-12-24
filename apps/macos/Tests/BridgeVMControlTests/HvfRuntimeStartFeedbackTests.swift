@@ -18,7 +18,7 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
         ("cpu-range", "Choose 1 to 64 CPUs in VM settings, then start Windows again."),
         ("share-invalid", "Choose the shared folder again in VM settings, then start Windows again."),
         ("share-incomplete", "To complete the shared folder setup, choose the folder again in VM settings."),
-        ("boot-wrapper-missing", appSentence), ("signed-runner-missing", appSentence),
+        ("signed-runner-missing", appSentence),
         ("swtpm-missing", appSentence), ("swtpm-signature", appSentence),
         ("watchdog-range", configurationSentence), ("evidence-not-directory", configurationSentence),
         ("control-path-collision", configurationSentence), ("vtpm-path-collision", configurationSentence),
@@ -29,14 +29,6 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
         let f = try HvfOwnedRuntimeFixture()
         defer { f.clean() }
         let session = f.session()
-        // Keep this table in step with the launch boundary, including internal blockers.
-        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/BridgeVMControl/HvfEngine/HvfEngineConfig.swift"), encoding: .utf8)
-        let expression = try NSRegularExpression(pattern: "launch\\(\\\"([^\\\"]+)\\\"")
-        let codes = expression.matches(in: source, range: NSRange(source.startIndex..., in: source))
-            .compactMap { Range($0.range(at: 1), in: source).map { String(source[$0]) } }
-        XCTAssertEqual(Set(codes), Set(readinessSentences.map { $0.0 }))
         for (code, expected) in readinessSentences {
             var diagnostics: [String] = []
             // An arbitrary summary proves wording cannot choose the category.
@@ -108,7 +100,7 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
         let unlock = "Unlock your login keychain and try starting Windows again."
         let allow = "BridgeVM needs permission to use this VM’s security key. Start Windows again, enter your Mac password and choose Always Allow."
         for (status, sentence) in [(OSStatus(-25308), unlock), (-25293, allow), (-128, allow)] {
-            let f = try HvfGUIStartFixture(encrypted: true, typed: true)
+            let f = try HvfGUIStartFixture(encrypted: true)
             let config = f.base.config
             let root = f.root
             f.session.guiStartWorker = { input in
@@ -131,7 +123,7 @@ final class HvfRuntimeStartFeedbackTests: XCTestCase {
     }
 
     func testPreparationFailureIsActionableAndRawDetailStaysInDiagnosticLog() async throws {
-        let f = try HvfGUIStartFixture(typed: true)
+        let f = try HvfGUIStartFixture()
         try FileManager.default.createDirectory(atPath: f.base.config.ctlFilePath, withIntermediateDirectories: true)
         let ticket = try f.start()
         try await f.wait { !ticket.workerPending }

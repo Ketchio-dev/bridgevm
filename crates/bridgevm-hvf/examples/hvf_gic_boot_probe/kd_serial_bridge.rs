@@ -15,41 +15,12 @@
 //! Enable with `BRIDGEVM_KD_SERIAL_SOCKET=<path>`: the probe binds a Unix
 //! listener there, accepts one non-blocking connection, and on each drain
 //! forwards guest-TX bytes to the socket and socket bytes to guest-RX.
-//!
-//! The pure byte-plumbing (`KdSerialPump`) is separated from the socket I/O so
-//! it can be unit-tested without a live guest or a real WinDbg peer.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use bridgevm_hvf::platform_virt::VirtPlatform;
-
-/// The transfer a single bridge tick moves in each direction. Pure and
-/// side-effect-free so it can be exercised without sockets or a guest.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct KdSerialTransfer {
-    /// Guest transmit bytes to forward to the debugger socket.
-    pub to_debugger: Vec<u8>,
-    /// Debugger bytes to inject into the guest UART receive path.
-    pub to_guest: Vec<u8>,
-}
-
-/// Pure byte pump: given what the guest emitted and what the debugger sent,
-/// decide what crosses in each direction. Kept trivial on purpose — KDCOM does
-/// its own framing/checksums end to end, so the transport is a raw byte pipe;
-/// the value of isolating it is a deterministic unit test of the plumbing.
-#[derive(Debug, Default)]
-pub struct KdSerialPump;
-
-impl KdSerialPump {
-    pub fn tick(guest_tx: Vec<u8>, debugger_rx: Vec<u8>) -> KdSerialTransfer {
-        KdSerialTransfer {
-            to_debugger: guest_tx,
-            to_guest: debugger_rx,
-        }
-    }
-}
 
 // 1 MiB leaves ample room for a burst of KD packets, without letting an
 // attached debugger that stops reading retain unlimited untrusted guest TX.
@@ -173,23 +144,16 @@ impl KdSerialBridge {
             }
         }
 
-        if std::env::var_os("BRIDGEVM_TRACE_PL011").is_some() && !debugger_rx.is_empty() {
-            eprintln!(
-                "kd-serial: peer.read {} byte(s) from debugger first=0x{:02x}",
-                debugger_rx.len(),
-                debugger_rx[0]
-            );
-        }
-        let transfer = KdSerialPump::tick(platform.take_uart_output(), debugger_rx);
-        if !transfer.to_guest.is_empty() {
-            platform.push_uart_input(&transfer.to_guest);
+        let guest_tx = platform.take_uart_output();
+        if !debugger_rx.is_empty() {
+            platform.push_uart_input(&debugger_rx);
         }
         if !peer_alive {
             self.pending_tx.clear();
             eprintln!("kd-serial: debugger disconnected");
             return;
         }
-        if pump_tx(&mut self.pending_tx, &transfer.to_debugger, Some(&mut peer), |line| eprintln!("{line}")) {
+        if pump_tx(&mut self.pending_tx, &guest_tx, Some(&mut peer), |line| eprintln!("{line}")) {
             self.peer = Some(peer);
         }
     }
@@ -220,6 +184,7 @@ impl Drop for KdSerialBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bridgevm_hvf::platform_virt::{MmioOp, MmioOutcome};
 
     #[test]
     fn blocked_debugger_is_disconnected_once_at_tx_ceiling() {
@@ -275,82 +240,25 @@ mod tests {
     }
 
     #[test]
-    fn pump_forwards_guest_tx_to_debugger_and_debugger_rx_to_guest() {
-        let transfer = KdSerialPump::tick(b"guest->dbg".to_vec(), b"dbg->guest".to_vec());
-        assert_eq!(transfer.to_debugger, b"guest->dbg");
-        assert_eq!(transfer.to_guest, b"dbg->guest");
-    }
-
-    #[test]
-    fn pump_is_a_raw_byte_pipe_that_preserves_empty_directions() {
-        let only_tx = KdSerialPump::tick(b"\x00\xff\x5a".to_vec(), Vec::new());
-        assert_eq!(only_tx.to_debugger, vec![0x00, 0xff, 0x5a]);
-        assert!(only_tx.to_guest.is_empty());
-
-        let only_rx = KdSerialPump::tick(Vec::new(), b"\x62\x30".to_vec());
-        assert!(only_rx.to_debugger.is_empty());
-        assert_eq!(only_rx.to_guest, vec![0x62, 0x30]);
-    }
-
-    #[test]
-    fn bridge_round_trips_bytes_through_a_real_socket() {
-        let dir = std::env::temp_dir();
-        // Deterministic-ish unique path without Date/rand (unavailable here):
-        // process id + the listener addr are enough for a test-local socket.
-        let path = dir.join(format!("bridgevm-kd-test-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+    fn the_bridge_moves_bytes_both_ways_over_a_real_socket() {
+        let path = std::env::temp_dir().join(format!("bridgevm-kd-{}.sock", std::process::id()));
         let mut bridge = KdSerialBridge::bind(&path).expect("bind kd bridge");
-
-        // A debugger connects and sends a byte.
         let mut client = UnixStream::connect(&path).expect("connect debugger");
-        client.set_nonblocking(true).expect("nonblock client");
-        client.write_all(b"\x62\x62\x62\x62").expect("send breakin");
-
-        // Give the accept + first read a couple of ticks; the platform is not
-        // needed for the socket half, so drive the pump's socket path directly.
-        bridge.accept_if_needed();
-        assert!(bridge.peer.is_some(), "bridge accepted the debugger");
-
-        let mut got = Vec::new();
-        for _ in 0..8 {
-            let mut buf = [0u8; 64];
-            match bridge.peer.as_mut().unwrap().read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    got.extend_from_slice(&buf[..n]);
-                    break;
-                }
-                Err(ref e) if e.kind() == ErrorKind::WouldBlock => {
-                    std::thread::yield_now();
-                }
-                Err(e) => panic!("read: {e}"),
-            }
+        client.write_all(b"\x62\x30").unwrap();
+        let mut platform = VirtPlatform::new(Default::default());
+        let mut mem = bridgevm_hvf::platform_virt::FlatGuestRam::new(0, 0);
+        let uart = bridgevm_hvf::machine::UART.base;
+        let mut uart_access = |op| platform.on_mmio(uart, op, &mut mem);
+        for byte in *b"KD" {
+            uart_access(MmioOp::Write { size: 1, value: byte.into() });
         }
-        assert_eq!(
-            got, b"\x62\x62\x62\x62",
-            "debugger bytes reached the bridge"
-        );
-
-        // Bridge writes guest TX back to the debugger.
-        bridge
-            .peer
-            .as_mut()
-            .unwrap()
-            .write_all(b"KDBG")
-            .expect("write to debugger");
-        let mut client_got = Vec::new();
-        for _ in 0..8 {
-            let mut buf = [0u8; 64];
-            match client.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    client_got.extend_from_slice(&buf[..n]);
-                    break;
-                }
-                Err(ref e) if e.kind() == ErrorKind::WouldBlock => std::thread::yield_now(),
-                Err(e) => panic!("client read: {e}"),
-            }
+        bridge.pump(&mut platform);
+        let mut sent = [0; 2];
+        client.read_exact(&mut sent).unwrap();
+        assert_eq!(&sent, b"KD");
+        for byte in [0x62, 0x30] {
+            let read = platform.on_mmio(uart, MmioOp::Read { size: 1 }, &mut mem);
+            assert_eq!(read, MmioOutcome::ReadValue(byte));
         }
-        assert_eq!(client_got, b"KDBG");
     }
 }

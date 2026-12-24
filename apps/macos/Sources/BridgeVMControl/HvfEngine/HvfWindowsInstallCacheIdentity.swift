@@ -36,27 +36,26 @@ enum HvfWindowsInstallCacheIdentity {
     }
 
     private static func update(_ hasher: inout SHA256, withFile path: String?) {
-        let attributes = path.flatMap { try? FileManager.default.attributesOfItem(atPath: $0) }
-        guard let path, attributes?[.type] as? FileAttributeType == .typeRegular,
-              let handle = FileHandle(forReadingAtPath: path) else {
-            hasher.update(data: Data("absent\n".utf8))
-            return
-        }
-        defer { try? handle.close() }
-        do {
-            while true {
-                let chunk = try autoreleasepool { try handle.read(upToCount: 1024 * 1024) ?? Data() }
-                if chunk.isEmpty { break }
-                hasher.update(data: chunk)
-            }
-        } catch {
-            hasher.update(data: Data("read-error\n".utf8))
-        }
+        if path.flatMap({ try? hash($0, into: &hasher) }) == nil { hasher.update(data: Data("absent\n".utf8)) }
     }
-}
 
-extension HvfWindowsInstallCacheIdentity {
     static func sha256File(_ path: String) -> String? {
-        try? HvfWindowsStableFileDigest.compute(path)
+        var hasher = SHA256()
+        guard (try? hash(path, into: &hasher)) != nil else { return nil }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The path can be the user's choice: never follow a link or wait on a FIFO.
+    private static func hash(_ path: String, into hasher: inout SHA256) throws {
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { throw DurableFile.posixError() }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        while let chunk = try autoreleasepool(invoking: { try handle.read(upToCount: 8 << 20) }), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
     }
 }

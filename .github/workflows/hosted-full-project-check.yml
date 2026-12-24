@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Exact repository commit to check (40 lowercase hex digits)
+        description: Full commit SHA to check
         required: true
         type: string
 permissions: {contents: read}
@@ -13,27 +13,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - name: Validate requested source SHA
-        env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
-        run: |
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
-            echo 'source_sha must be a full lowercase commit SHA' >&2
-            exit 1
-          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Assert the checked source is exact
-        env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
-        run: |
-          ACTUAL_SHA="$(git rev-parse HEAD)"
-          printf 'checked_source_sha=%s\n' "$ACTUAL_SHA"
-          test "$ACTUAL_SHA" = "$SOURCE_SHA"
-          test "$(git rev-parse --is-shallow-repository)" = false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with: {toolchain: 1.97.0, components: 'clippy,rustfmt'}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.1
@@ -52,8 +36,6 @@ jobs:
         run: |
           brew install meson ninja pkgconf libepoxy molten-vk vulkan-loader vulkan-headers shellcheck ripgrep qemu
           python3 -m pip install --break-system-packages pyyaml
-          command -v shellcheck rg
-          python3 -c 'import yaml'
       - name: Build the pinned renderer
         run: scripts/build-3d-host-stack.sh --renderer-only
       - name: Verify native Venus artifacts

@@ -53,6 +53,15 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
                 + "\"kind\":\"\(kind)\",\"runnerPID\":\(process.processIdentifier),\"addedLater\":{\"x\":[1,2]},"
                 + "\"runToken\":\"\(controller.identity.token.uuidString.lowercased())\",\"schemaVersion\":1,\(body)}").utf8))
         }
+        /// Makes this run the session's own, as a finished start does.
+        func bind(_ session: HvfEngineSession) {
+            session.process = process; session.ownedController = controller
+            session.ownedProcessIdentity = controller.identity
+            controller.onChange = { [weak session, token = controller.identity.token] in
+                session?.ownedRuntimeChanged(token: token)
+            }
+            session.connectionState = .booting
+        }
         func exit() async throws {
             try gate.fileHandleForWriting.close()
             let deadline = ProcessInfo.processInfo.systemUptime + 2
@@ -153,16 +162,16 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         XCTAssertFalse(f.controller.mayHaveOwnedWork, "a valid complete and exit still release ownership")
     }
 
-    func testDuplicateCompleteAfterRunnerExitInvalidatesProofAndKeepsOwnership() async throws {
+    /// The next start opens the disk again: a helper the runner could not reap is never a clean stop.
+    func testACompleteThatLeftAChildRunningIsACleanupFailure() async throws {
         let f = try Fixture(); defer { f.clean() }
         f.controller.receive(.message(try f.event("ready", sequence: 1)))
         let ticket = try f.stop()
-        let complete = try f.event("complete-not-admitted", sequence: 2, success: true)
-        f.controller.receive(.message(complete)); try await f.exit()
-        f.controller.receive(.message(complete)); f.controller.receive(.eof)
-        XCTAssertFalse(ticket.observation.isComplete)
-        XCTAssertEqual(ticket.observation.failure, .protocolInvalid)
-        XCTAssertTrue(f.controller.mayHaveOwnedWork)
+        f.controller.receive(.message(try f.decoded("complete", sequence: 2, "\"complete\":{\"outcome\":\"finished\","
+            + "\"cause\":\"normalExit\",\"helper\":{\"reapedCount\":0,\"spawnedCount\":1},\"swtpm\":{\"reapedCount\":0,"
+            + "\"spawnedCount\":0},\"mediaLeaseDisposition\":\"releasedAfterReap\",\"runtimeDirectoryDisposition\":\"removed\"}")))
+        try await f.exit(); f.controller.receive(.eof)
+        XCTAssertEqual(ticket.observation.failure, .cleanupFailed)
     }
 
     func testAlreadyClosedControlInputStillAllowsQueuedSpontaneousCompletion() async throws {
@@ -186,7 +195,6 @@ final class HvfOwnedRuntimeControllerTests: XCTestCase {
         XCTAssertTrue(first === second)
         XCTAssertEqual(first.observation.phase, .cancelling)
         XCTAssertEqual(first.observation.deadlineUptime, 112)
-        XCTAssertEqual(f.controller.ledger.stopOperationID, first.operationID)
         let wrong = HvfOwnedRuntimeIdentity(token: UUID(), processID: f.process.processIdentifier)
         guard case .refused(.targetMismatch) = f.controller.requestStop(target: wrong, operationID: first.operationID) else {
             return XCTFail("Wrong target must not control the retained run")

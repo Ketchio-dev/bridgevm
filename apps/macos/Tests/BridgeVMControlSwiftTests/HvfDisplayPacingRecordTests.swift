@@ -33,7 +33,7 @@ struct HvfDisplayPacingRecordTests {
         return record
     }
 
-    /// The sample record scripts/live-gates tests and T17FirstRunAppPacingTests.swift also pin.
+    /// The sample record tests/integration/app-pacing-diagnostics-test.py also pins.
     static let sample = "app display pacing: ticks=12 presented=6 repeated=6 busy=0 unmapped=0 iosurface=0 "
         + "first_frames=1 skipped=0 period_min_us=15625 period_max_us=15625 missed_vsyncs=0 max_tick_gap_ms=15 "
         + "hold_1=0 hold_2=5 hold_3=0 hold_4=0 hold_5=0 hold_6=0 hold_gt_6=0 age_le_8ms=0 age_le_17ms=0 "

@@ -40,15 +40,21 @@ enum HvfTerminalReport {
         var end = log.count
         for _ in 0...HvfHostTail.maxLines {
             if end >= footer.count, log[(end - footer.count)..<end] == footer {
-                let records = String(decoding: log[end...], as: UTF8.self).split(separator: "\n")
-                return log.count - end <= HvfHostTail.maxBytes && HvfHostTail.continuityPlaced(records) ? end - footer.count : nil
+                return log.count - end <= HvfHostTail.maxBytes ? end - footer.count : nil
             }
             guard end > 0, log[end - 1] == 10 else { return nil }
             let start = log.range(of: newline, options: .backwards, in: 0..<(end - 1))?.upperBound ?? 0
             guard let record = String(data: log[start..<(end - 1)], encoding: .ascii),
-                  HvfHostTail.lines.contains(where: { record.range(of: $0, options: .regularExpression) != nil }) else { return nil }
+                  HvfHostTail.isRecord(record, afterRenderer: true) else { return nil }
             end = start
         }
         return nil
+    }
+
+    /// The host records after a bound report's footer, the last one in the log: guest copies before the report
+    /// or inside its counted tail are not among them.
+    static func hostTail(in data: Data) -> Data? {
+        guard stop(in: data) != nil, let footer = data.range(of: footer, options: .backwards) else { return nil }
+        return Data(data[footer.upperBound...])
     }
 }

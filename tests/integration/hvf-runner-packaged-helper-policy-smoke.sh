@@ -25,8 +25,14 @@ fake_helper="$store/fake-checkout/fake-helper"
 marker="$store/helper-executed"
 printf '#!/bin/sh\nprintf executed > "%s"\n' "$marker" > "$fake_helper"
 chmod +x "$fake_helper"
+owned=(--helper-evidence-dir "$store/evidence" --owned-runtime-stdio)
 expect_refused 'checkout helper' 'requires packaged app topology' \
-  "$runner" --launch-spec "$store/launch.json" --helper "$fake_helper"
+  "$runner" --launch-spec "$store/launch.json" --helper "$fake_helper" "${owned[@]}"
+expect_refused 'PATH helper' 'release helper executable path must be absolute: --helper' \
+  env PATH="$store/fake-checkout:$PATH" "$runner" --launch-spec "$store/launch.json" --helper fake-helper "${owned[@]}"
+expect_refused 'PATH swtpm' 'release helper executable path must be absolute: --helper-swtpm-bin' \
+  env PATH="$store/fake-checkout:$PATH" "$runner" --launch-spec "$store/launch.json" --helper /usr/bin/true \
+    "${owned[@]}" --helper-vtpm-state "$store/tpm" --helper-swtpm-bin fake-helper
 [[ ! -e "$marker" ]] || fail 'checkout helper executed'
 expect_refused 'validation-only launch' 'read launch manifest' \
   "$runner" --launch-spec "$store/absent.json"
@@ -57,23 +63,23 @@ codesign --force --deep --sign - "$app" >/dev/null
 codesign --verify --deep --strict "$app" >/dev/null 2>&1 || fail 'signed fixture failed deep strict verification'
 
 expect_refused 'signed bundled probe' 'read launch manifest' \
-  "$bundle_runner" --launch-spec "$store/absent.json" --helper "$probe"
+  "$bundle_runner" --launch-spec "$store/absent.json" --helper "$probe" "${owned[@]}"
 mkdir -p "$store/tpm"
 expect_refused 'signed bundled swtpm' 'read launch manifest' \
-  "$bundle_runner" --launch-spec "$store/absent.json" --helper "$probe" \
+  "$bundle_runner" --launch-spec "$store/absent.json" --helper "$probe" "${owned[@]}" \
     --helper-vtpm-state "$store/tpm" --helper-swtpm-bin "$swtpm"
 expect_refused 'missing bundled swtpm' 'requires explicit packaged --helper-swtpm-bin' \
-  "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe" \
+  "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe" "${owned[@]}" \
     --helper-vtpm-state "$store/tpm"
 expect_refused 'arbitrary absolute swtpm' 'release --helper-swtpm-bin must use the packaged app executable' \
-  "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe" \
+  "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe" "${owned[@]}" \
     --helper-vtpm-state "$store/tpm" --helper-swtpm-bin "$fake_helper"
 [[ ! -e "$marker" ]] || fail 'arbitrary swtpm executed'
 
 rm "$probe"
 ln -s "$fake_helper" "$probe"
 expect_refused 'symlinked bundled probe' 'release --helper must use the packaged app executable' \
-  "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe"
+  "$bundle_runner" --launch-spec "$store/launch.json" --helper "$probe" "${owned[@]}"
 [[ ! -e "$marker" ]] || fail 'symlinked probe executed'
 
 echo 'release runner packaged helper policy: PASS (signed bundle accepted; external and symlinked executables refused)'

@@ -47,5 +47,5 @@ private final class ControlUI: T17UIControlling {
     func text(_ identifier: String, timeout: TimeInterval) throws -> String { "" }
     func optionalTexts(_ identifiers: Set<String>) throws -> [String: String] { [:] }
     func clickDisplaySurface(at spot: CGPoint, timeout: TimeInterval) throws {}
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

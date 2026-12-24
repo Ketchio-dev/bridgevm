@@ -22,7 +22,7 @@ final class T17InputChallengeTests: XCTestCase {
             + "BVAGENT SHARE host->guest bv-product-e2e.ps1 bytes=1 t=2\n").utf8).write(to: log)
         let ui = GuestUI(runLog: log, ready: ready, readyBody: readyBody, readyDelay: 0.6,
                          output: share.appendingPathComponent("t17-keyboard-pointer-5c5c5c5c5c5c.txt"))
-        let journey = T17GuestJourney(request: Request(root: root, nonce: nonce), ui: ui, fileManager: .default, tpm: T17TPMEvidenceLog())
+        let journey = T17GuestJourney(request: Request(root: root, nonce: nonce), ui: ui, fileManager: .default)
         XCTAssertThrowsError(try journey.run(firstReady: "BVAGENT READY T17 v3-share2") { throw Stop.after($0) }) {
             XCTAssertEqual($0 as? Stop, .after(.keyboardPointer))
         }
@@ -80,9 +80,10 @@ final class T17InputChallengeTests: XCTestCase {
     }
 }
 
-private enum Stop: Error, Equatable { case after(T17GuestStage) }
+private enum Stop: Error, Equatable { case after(T17Stage) }
 
 private struct Request: T17JourneyRequest {
+    var laneRoot: String { "" }; var appBundlePath: String { "" }; var appExecutablePath: String { "" }
     let root: URL; let nonce: String
     var jobID: String { "t17-input" }; var commit: String { String(repeating: "0", count: 40) }
     var lane: Int { 1 }; var vmSlug: String { "t17-input" }
@@ -92,7 +93,6 @@ private struct Request: T17JourneyRequest {
     var varsPath: String { root.appendingPathComponent("bundle/metadata/hvf-vars.fd").path }
     var snapshotPath: String { root.appendingPathComponent("bundle/metadata/snapshots/latest.snapshot").path }
     var guestEvidencePath: String { root.appendingPathComponent("bundle/metadata/product-e2e-guest-evidence.json").path }
-    var bundlePath: String { root.appendingPathComponent("bundle").path }
 }
 
 /// Models the guest: the launcher replies at once, and the challenge form is shown later.
@@ -133,5 +133,5 @@ private final class GuestUI: T17UIControlling {
     func choose(path: String, from identifier: String, timeout: TimeInterval) throws {}
     func text(_ identifier: String, timeout: TimeInterval) throws -> String { "" }
     func optionalTexts(_ identifiers: Set<String>) throws -> [String: String] { [:] }
-    func textSnapshot() -> [String] { [] }
+    func displayPresses() -> String? { nil }
 }

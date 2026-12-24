@@ -184,9 +184,7 @@ Vulkan ICD under `share/vulkan`, which is a symlink into the headers formula and
 contains no ICD. Neither failed loudly; they simply resolved to nothing.
 
 Ask of every absolute default whether the file is there right now. It takes one
-loop over the tree and it found both. `scripts/check-shell-scripts.sh` rejects
-version-pinned Cellar paths, which is the half of this that can be automated;
-the rest needs the question asked.
+loop over the tree and it found both.
 
 An idea that measures negligible is a result, not a failure: record the number
 and move on. Several candidates were rejected that way -- a per-window image
@@ -200,7 +198,8 @@ in ten.
 bash scripts/check-documentation-system.sh
 cargo test --workspace
 scripts/run-swift-tests.sh
-scripts/run-xctest-shim-suites.sh
+scripts/run-app-tests.sh
+scripts/run-contracts.sh
 ```
 
 Run the narrow test first during iteration. The full commands are handoff gates,
@@ -219,37 +218,6 @@ open until their dated live receipts exist.
 
 There is no per-file size budget. Split a file when that makes it easier to
 work with, not to satisfy a gate.
-
-### Gates that defend the gates
-
-Several checks exist because a gate that cannot fail is worse than no gate: it
-converts an unexamined area into a claim. Each was added after the defect it
-describes was observed, not anticipated.
-
-| Check | What went wrong without it |
-|---|---|
-| `scripts/check-shell-scripts.sh` | Five gate scripts ran `cd "$ROOT"` unchecked with no `set -e`, so a failed `cd` left them checking the wrong tree and still exiting 0. |
-| `scripts/check-tests-are-reachable.py` | A test file that no `mod`, `#[path]` or `include!` reaches never compiles, and nothing reports it: a test that does not exist cannot fail. |
-| `scripts/check-swift-force-casts.py` | `try!` and `as!` crash the app instead of surfacing an error, and a hardcoded home path picks a file the user never chose. |
-| `scripts/check-python-scripts.py` | A syntax error in a Python gate surfaces only when something runs it, which for a gate can be days later. |
-| `scripts/check-workflow-yaml.py` | A workflow that does not parse does not run, and a deleted job leaves no trace in a green result. |
-| `scripts/check-supply-chain.sh` | A git or path dependency would put code outside the locked registry into a release. |
-| `scripts/check-fuzz-smoke.sh` | Without it the parser corpus only runs where `cargo fuzz` is installed, making the seeds decoration. |
-| `scripts/check-loom.sh` | A `--cfg loom` typo compiles every interleaving model to nothing and passes. |
-| The README disclosure in `scripts/check-attribution-honesty.sh` | Deleting the known-defect paragraph passed every other gate. |
-
-When adding one, mutate it in both directions before trusting it: inject the
-defect and watch it fail, then remove the defect and watch it pass. A gate whose
-failing direction was never exercised has not been shown to work.
-
-Two checks are deliberately outside both `scripts/check-project.sh` and CI,
-because each needs hardware neither has:
-[`scripts/check-hvf-windows-p3-gpu-readiness.sh`](../scripts/check-hvf-windows-p3-gpu-readiness.sh)
-and
-[`scripts/check-hvf-windows-viogpu3d-package.sh`](../scripts/check-hvf-windows-viogpu3d-package.sh)
-inspect a real Windows guest and its driver package. Everything else that starts
-with `check-` runs in one or the other; a new gate that runs in neither is
-enforced only by memory.
 
 Hosted CI runs in `.github/workflows/ci.yml` and is authoritative. Check it
 after pushing — `gh run list --limit 1` — and fix a red run before continuing.

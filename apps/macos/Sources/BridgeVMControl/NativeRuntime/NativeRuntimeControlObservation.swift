@@ -1,10 +1,7 @@
 import Foundation
 
 extension NativeRuntimeStopObservation {
-    init(_ value: HvfOwnedStopObservation) throws {
-        if let operationID = value.supervisorComplete?.operationID, UUID(uuidString: operationID) == nil {
-            throw NativeRuntimeError.invalidMessage
-        }
+    init(_ value: HvfOwnedStopObservation) {
         self.operationID = value.operationID.uuidString
         phase = value.phase
         acceptedUptime = value.acceptedUptime

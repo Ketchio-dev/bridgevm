@@ -1,445 +1,506 @@
-//! `bridgevm hvf virtio-gpu-trace-report`: reads a virtio-gpu JSONL trace into a
-//! [`VirtioGpuTraceReport`] and lists its gate blockers.
-
-mod trace_metrics;
-mod trace_report_print;
-
-pub(crate) use trace_metrics::*;
-pub(crate) use trace_report_print::*;
+//! `bridgevm hvf virtio-gpu-trace-report`: summarizes a virtio-gpu JSONL trace
+//! and lists what keeps it from passing the Windows 3D gate.
 
 use crate::*;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) const VIRTIO_GPU_TRACE_FEATURE_VIRGL: u64 = 1 << 0;
-pub(crate) const VIRTIO_GPU_TRACE_FEATURE_RESOURCE_BLOB: u64 = 1 << 3;
-pub(crate) const VIRTIO_GPU_TRACE_FEATURE_CONTEXT_INIT: u64 = 1 << 4;
-pub(crate) const VIRTIO_TRACE_FEATURE_VERSION_1: u64 = 1 << 0;
-pub(crate) const VIRTIO_GPU_TRACE_CAPSET_VIRGL: u64 = 1;
-pub(crate) const VIRTIO_GPU_TRACE_CAPSET_VIRGL2: u64 = 2;
-pub(crate) const VIRTIO_GPU_TRACE_CAPSET_VENUS: u64 = 4;
+/// VIRGL, RESOURCE_BLOB and CONTEXT_INIT.
+const VENUS_FEATURES: u64 = 1 << 0 | 1 << 3 | 1 << 4;
+const VERSION_1: u64 = 1 << 0;
 
-#[derive(Debug, Default)]
-pub(crate) struct VirtioGpuTraceReport {
-    pub(crate) lines: usize,
-    pub(crate) events: usize,
-    pub(crate) invalid_lines: Vec<usize>,
-    pub(crate) device_init: bool,
-    pub(crate) backend_3d: bool,
-    pub(crate) backend_attached: bool,
-    pub(crate) queue_notify: bool,
-    pub(crate) device_features_word0: Option<u64>,
-    pub(crate) device_features_word1: Option<u64>,
-    pub(crate) driver_features_word0: Option<u64>,
-    pub(crate) driver_features_word1: Option<u64>,
-    pub(crate) capset_info_ok: bool,
-    pub(crate) virgl_capset_info_ok: bool,
-    pub(crate) venus_capset_info_ok: bool,
-    pub(crate) capset_ok: bool,
-    pub(crate) virgl_capset_ok: bool,
-    pub(crate) venus_capset_ok: bool,
-    pub(crate) resource_create_3d_ok: bool,
-    pub(crate) resource_attach_backing_ok: bool,
-    pub(crate) blob_create_ok: bool,
-    pub(crate) ctx_create_ok: bool,
-    pub(crate) virgl_ctx_create_ok: bool,
-    pub(crate) venus_ctx_create_ok: bool,
-    pub(crate) submit_3d_ok: bool,
-    pub(crate) submit_3d_nonzero_ok: bool,
-    pub(crate) fenced_command: bool,
-    pub(crate) fence_create: bool,
-    pub(crate) backend_fence_parked: bool,
-    pub(crate) fence_complete: bool,
-    pub(crate) fence_deliver: bool,
-    pub(crate) resource_flush_commands: u64,
-    pub(crate) scanout_readbacks: u64,
-    pub(crate) scanout_readback_throttled: u64,
-    pub(crate) scanout_readback_bytes: u64,
-    pub(crate) scanout_readback_nanoseconds: u64,
-    pub(crate) scanout_readback_max_nanoseconds: u64,
-    pub(crate) scanout_readback_transfer_nanoseconds: u64,
-    pub(crate) scanout_readback_composite_nanoseconds: u64,
-    pub(crate) scanout_readbacks_deferred: u64,
-    pub(crate) scanout_blits: u64,
-    pub(crate) scanout_blit_nanoseconds: u64,
-    pub(crate) iosurface_verify_matched: u64,
-    pub(crate) iosurface_verify_mismatched: u64,
-    pub(crate) command_durations_ns: Vec<u64>,
-    pub(crate) command_durations_by_name: std::collections::BTreeMap<String, Vec<u64>>,
-    pub(crate) submit_3d_failures: std::collections::BTreeMap<SubmitFailureKey, u64>,
-    pub(crate) error_responses: Vec<String>,
+#[derive(Default)]
+struct Report {
+    lines: usize,
+    events: usize,
+    invalid_lines: Vec<String>,
+    /// What the trace showed at least once, under the name it is printed with.
+    seen: BTreeSet<&'static str>,
+    device_features: [Option<u64>; 2],
+    driver_features: [Option<u64>; 2],
+    durations: Vec<u64>,
+    durations_by_name: BTreeMap<String, Vec<u64>>,
+    submit_failures: BTreeMap<String, u64>,
+    errors: Vec<String>,
+    readbacks: u64,
+    readback_bytes: u64,
+    readback_ns: u64,
+    readback_max_ns: u64,
+    transfer_ns: u64,
+    composite_ns: u64,
+    deferred: u64,
+    throttled: u64,
+    blits: u64,
+    blit_ns: u64,
+    verify_matched: u64,
+    verify_mismatched: u64,
 }
 
-impl VirtioGpuTraceReport {
-    pub(crate) fn observe(&mut self, value: &serde_json::Value, line_number: usize) {
-        match json_str(value, "event") {
-            Some("device_init") => {
-                self.device_init = true;
-                self.backend_3d |= json_bool(value, "backend_3d").unwrap_or(false);
+pub(crate) fn run(args: &HvfVirtioGpuTraceReportArgs) -> Result<()> {
+    let file = fs::File::open(&args.trace)
+        .with_context(|| format!("failed to open virtio-gpu trace {}", args.trace.display()))?;
+    let report = Report::read(BufReader::new(file))?;
+    let blockers = report.blockers();
+    print!("{}", report.text(args, &blockers));
+    if args.require_p3_gate && !blockers.is_empty() {
+        bail!("virtio-gpu P3 trace gate failed: {}", blockers.join("; "));
+    }
+    Ok(())
+}
+
+fn text<'a>(event: &'a Value, key: &str) -> &'a str {
+    event[key].as_str().unwrap_or("UNKNOWN")
+}
+
+fn number(event: &Value, key: &str) -> u64 {
+    event[key].as_u64().unwrap_or(0)
+}
+
+fn flag(event: &Value, key: &str) -> bool {
+    event[key].as_bool().unwrap_or(false)
+}
+
+impl Report {
+    fn read(trace: impl BufRead) -> Result<Self> {
+        let mut report = Self::default();
+        for (index, line) in trace.lines().enumerate() {
+            let number = index + 1;
+            let line = line.with_context(|| format!("failed to read trace line {number}"))?;
+            if line.trim().is_empty() {
+                continue;
             }
-            Some("backend_attached") => {
-                self.backend_attached = true;
+            report.lines += 1;
+            match serde_json::from_str(&line) {
+                Ok(event) => {
+                    report.events += 1;
+                    report.observe(&event, number);
+                }
+                Err(_) => report.invalid_lines.push(number.to_string()),
             }
-            Some("common_read") => {
-                if json_str(value, "field") == Some("device_features") {
-                    match json_u64(value, "device_features_sel") {
-                        Some(0) => self.device_features_word0 = json_u64(value, "value"),
-                        Some(1) => self.device_features_word1 = json_u64(value, "value"),
-                        _ => {}
-                    }
+        }
+        Ok(report)
+    }
+
+    fn see(&mut self, fact: &'static str, seen: bool) {
+        if seen {
+            self.seen.insert(fact);
+        }
+    }
+
+    fn observe(&mut self, event: &Value, line: usize) {
+        match text(event, "event") {
+            "device_init" => {
+                self.see("Device initialized", true);
+                self.see("3D backend attached", flag(event, "backend_3d"));
+            }
+            "backend_attached" => self.see("3D backend attached", true),
+            "common_read" if text(event, "field") == "device_features" => {
+                if let Some(word) = self
+                    .device_features
+                    .get_mut(number(event, "device_features_sel") as usize)
+                {
+                    *word = event["value"].as_u64();
                 }
             }
-            Some("driver_features") => match json_u64(value, "select") {
-                Some(0) => self.driver_features_word0 = json_u64(value, "accepted"),
-                Some(1) => self.driver_features_word1 = json_u64(value, "accepted"),
-                _ => {}
-            },
-            Some("queue_notify") => {
-                self.queue_notify |= json_bool(value, "valid").unwrap_or(true);
-            }
-            Some("command") => self.observe_command(value, line_number),
-            Some("fence_create") => {
-                self.fence_create = true;
-                self.backend_fence_parked |= json_bool(value, "backend_accepted").unwrap_or(false)
-                    && json_str(value, "outcome") == Some("parked");
-            }
-            Some("fence_complete") => self.fence_complete = true,
-            Some("fence_deliver") => self.fence_deliver = true,
-            Some("scanout_readback") => {
-                self.scanout_readbacks = self.scanout_readbacks.saturating_add(1);
-                self.scanout_readback_bytes = self
-                    .scanout_readback_bytes
-                    .saturating_add(json_u64(value, "bytes").unwrap_or(0));
-                let duration_ns = json_u64(value, "duration_ns").unwrap_or(0);
-                self.scanout_readback_nanoseconds = self
-                    .scanout_readback_nanoseconds
-                    .saturating_add(duration_ns);
-                self.scanout_readback_max_nanoseconds =
-                    self.scanout_readback_max_nanoseconds.max(duration_ns);
-                self.scanout_readback_transfer_nanoseconds = self
-                    .scanout_readback_transfer_nanoseconds
-                    .saturating_add(json_u64(value, "transfer_ns").unwrap_or(0));
-                self.scanout_readback_composite_nanoseconds = self
-                    .scanout_readback_composite_nanoseconds
-                    .saturating_add(json_u64(value, "composite_ns").unwrap_or(0));
-                if json_u64(value, "deferred").unwrap_or(0) == 1 {
-                    self.scanout_readbacks_deferred =
-                        self.scanout_readbacks_deferred.saturating_add(1);
+            "driver_features" => {
+                if let Some(word) = self
+                    .driver_features
+                    .get_mut(number(event, "select") as usize)
+                {
+                    *word = event["accepted"].as_u64();
                 }
             }
-            Some("scanout_readback_throttled") => {
-                self.scanout_readback_throttled = self.scanout_readback_throttled.saturating_add(1);
+            "queue_notify" => self.see(
+                "Queue notify observed",
+                event["valid"].as_bool().unwrap_or(true),
+            ),
+            "command" => self.observe_command(event, line),
+            "fence_create" => {
+                self.see("Fence create observed", true);
+                self.see(
+                    "Backend-parked fence observed",
+                    flag(event, "backend_accepted") && text(event, "outcome") == "parked",
+                );
             }
-            Some("scanout_blit") => {
-                self.scanout_blits = self.scanout_blits.saturating_add(1);
-                self.scanout_blit_nanoseconds = self
-                    .scanout_blit_nanoseconds
-                    .saturating_add(json_u64(value, "duration_ns").unwrap_or(0));
+            "fence_complete" => self.see("Fence complete observed", true),
+            "fence_deliver" => self.see("Fence deliver observed", true),
+            "scanout_readback" => {
+                let duration = number(event, "duration_ns");
+                self.readbacks += 1;
+                self.readback_bytes += number(event, "bytes");
+                self.readback_ns += duration;
+                self.readback_max_ns = self.readback_max_ns.max(duration);
+                self.transfer_ns += number(event, "transfer_ns");
+                self.composite_ns += number(event, "composite_ns");
+                self.deferred += u64::from(number(event, "deferred") == 1);
             }
-            Some("scanout_iosurface_verify") => {
-                if json_bool(value, "matched").unwrap_or(false) {
-                    self.iosurface_verify_matched = self.iosurface_verify_matched.saturating_add(1);
-                } else {
-                    self.iosurface_verify_mismatched =
-                        self.iosurface_verify_mismatched.saturating_add(1);
-                }
+            "scanout_readback_throttled" => self.throttled += 1,
+            "scanout_blit" => {
+                self.blits += 1;
+                self.blit_ns += number(event, "duration_ns");
             }
+            "scanout_iosurface_verify" if flag(event, "matched") => self.verify_matched += 1,
+            "scanout_iosurface_verify" => self.verify_mismatched += 1,
             _ => {}
         }
     }
 
-    pub(crate) fn observe_command(&mut self, value: &serde_json::Value, line_number: usize) {
-        let name = json_str(value, "name").unwrap_or("UNKNOWN");
-        let response = json_str(value, "response_name").unwrap_or("UNKNOWN");
-        if let Some(duration_ns) = json_u64(value, "duration_ns") {
-            self.command_durations_ns.push(duration_ns);
-            self.command_durations_by_name
-                .entry(name.to_string())
+    fn observe_command(&mut self, event: &Value, line: usize) {
+        let name = text(event, "name");
+        let response = text(event, "response_name");
+        if let Some(duration) = event["duration_ns"].as_u64() {
+            self.durations.push(duration);
+            self.durations_by_name
+                .entry(name.into())
                 .or_default()
-                .push(duration_ns);
+                .push(duration);
         }
-        if name == "RESOURCE_FLUSH" {
-            self.resource_flush_commands = self.resource_flush_commands.saturating_add(1);
-        }
-        if json_bool(value, "fenced").unwrap_or(false) {
-            self.fenced_command = true;
-        }
+        self.see("Fenced command observed", flag(event, "fenced"));
         match (name, response) {
             ("GET_CAPSET_INFO", "OK_CAPSET_INFO") => {
-                self.capset_info_ok = true;
-                if let Some(capset_id) = json_u64(value, "response_capset_id") {
-                    self.virgl_capset_info_ok |= is_virgl_capset(capset_id);
-                    self.venus_capset_info_ok |= capset_id == VIRTIO_GPU_TRACE_CAPSET_VENUS;
-                }
+                let capset = number(event, "response_capset_id");
+                self.see("GET_CAPSET_INFO OK", true);
+                self.see(
+                    "GET_CAPSET_INFO VIRGL/VIRGL2 id 1/2",
+                    matches!(capset, 1 | 2),
+                );
+                self.see("GET_CAPSET_INFO VENUS id 4", capset == 4);
             }
             ("GET_CAPSET", "OK_CAPSET") => {
-                self.capset_ok = true;
-                if let Some(capset_id) = json_u64(value, "capset_id") {
-                    self.virgl_capset_ok |= is_virgl_capset(capset_id);
-                    self.venus_capset_ok |= capset_id == VIRTIO_GPU_TRACE_CAPSET_VENUS;
-                }
+                let capset = number(event, "capset_id");
+                self.see("GET_CAPSET OK", true);
+                self.see("GET_CAPSET VIRGL/VIRGL2 id 1/2", matches!(capset, 1 | 2));
+                self.see("GET_CAPSET VENUS id 4", capset == 4);
             }
-            ("RESOURCE_CREATE_BLOB", "OK_NODATA") => self.blob_create_ok = true,
-            ("RESOURCE_CREATE_3D", "OK_NODATA") => self.resource_create_3d_ok = true,
-            ("RESOURCE_ATTACH_BACKING", "OK_NODATA") => self.resource_attach_backing_ok = true,
+            ("RESOURCE_CREATE_BLOB", "OK_NODATA") => self.see("RESOURCE_CREATE_BLOB OK", true),
+            ("RESOURCE_CREATE_3D", "OK_NODATA") => self.see("RESOURCE_CREATE_3D OK", true),
+            ("RESOURCE_ATTACH_BACKING", "OK_NODATA") => {
+                self.see("RESOURCE_ATTACH_BACKING OK", true)
+            }
             ("CTX_CREATE", "OK_NODATA") => {
-                self.ctx_create_ok = true;
-                if let Some(context_init) = json_u64(value, "context_init") {
-                    let capset_id = context_init & 0xff;
-                    self.virgl_ctx_create_ok |= is_virgl_capset(capset_id);
-                    self.venus_ctx_create_ok |= capset_id == VIRTIO_GPU_TRACE_CAPSET_VENUS;
-                }
+                let capset = number(event, "context_init") & 0xff;
+                self.see("CTX_CREATE OK", true);
+                self.see(
+                    "CTX_CREATE VIRGL/VIRGL2 context_init",
+                    matches!(capset, 1 | 2),
+                );
+                self.see("CTX_CREATE VENUS context_init", capset == 4);
             }
             ("SUBMIT_3D", "OK_NODATA") => {
-                self.submit_3d_ok = true;
-                self.submit_3d_nonzero_ok |=
-                    json_u64(value, "submit_size").is_some_and(|size| size > 0);
+                self.see("SUBMIT_3D OK", true);
+                self.see("SUBMIT_3D non-empty", number(event, "submit_size") > 0);
             }
             _ => {}
         }
         if response.starts_with("ERR_") {
-            let seq = json_u64(value, "seq")
-                .map(|seq| seq.to_string())
-                .unwrap_or_else(|| "?".to_string());
-            self.error_responses.push(format!(
-                "line {line_number}, seq {seq}: {name} -> {response}"
-            ));
+            let label = |key: &str| match &event[key] {
+                Value::Null => "unknown".to_string(),
+                value => value.to_string(),
+            };
+            let sequence = event["seq"].as_u64().map_or("?".into(), |n| n.to_string());
+            self.errors
+                .push(format!("line {line}, seq {sequence}: {name} -> {response}"));
             if name == "SUBMIT_3D" {
-                let command_id = json_u64(value, "renderer_command_id")
-                    .or_else(|| json_u64(value, "submit_first_command_id"));
-                let key = SubmitFailureKey {
-                    response: response.to_string(),
-                    renderer_status: json_i64(value, "renderer_status"),
-                    command_id,
-                    resource_id: json_u64(value, "renderer_resource_id"),
-                    resource_found: json_bool(value, "renderer_resource_found"),
-                    resource_backed: json_bool(value, "renderer_resource_backed"),
+                let command = if event["renderer_command_id"].is_null() {
+                    "submit_first_command_id"
+                } else {
+                    "renderer_command_id"
                 };
-                *self.submit_3d_failures.entry(key).or_default() += 1;
+                let failure = format!(
+                    "response={response} renderer_status={} command={} resource={} found={} backed={}",
+                    label("renderer_status"),
+                    label(command),
+                    label("renderer_resource_id"),
+                    label("renderer_resource_found"),
+                    label("renderer_resource_backed"),
+                );
+                *self.submit_failures.entry(failure).or_default() += 1;
             }
         }
     }
 
-    pub(crate) fn has_3d_backend(&self) -> bool {
-        self.backend_3d || self.backend_attached
+    fn accepted(&self, word: usize, features: u64) -> bool {
+        self.driver_features[word].is_some_and(|accepted| accepted & features == features)
     }
 
-    pub(crate) fn accepted_venus_features(&self) -> bool {
-        let required = VIRTIO_GPU_TRACE_FEATURE_VIRGL
-            | VIRTIO_GPU_TRACE_FEATURE_RESOURCE_BLOB
-            | VIRTIO_GPU_TRACE_FEATURE_CONTEXT_INIT;
-        self.driver_features_word0
-            .is_some_and(|features| features & required == required)
-    }
-
-    pub(crate) fn accepted_version_1(&self) -> bool {
-        self.driver_features_word1
-            .is_some_and(|features| features & VIRTIO_TRACE_FEATURE_VERSION_1 != 0)
-    }
-
-    pub(crate) fn fence_lifecycle_observed(&self) -> bool {
-        self.fenced_command && self.fence_create && (self.fence_complete || self.fence_deliver)
-    }
-
-    pub(crate) fn scanout_readback_average_us(&self) -> f64 {
-        if self.scanout_readbacks == 0 {
-            return 0.0;
-        }
-        self.scanout_readback_nanoseconds as f64 / self.scanout_readbacks as f64 / 1_000.0
-    }
-
-    pub(crate) fn scanout_readback_phase_average_us(&self, phase_nanoseconds: u64) -> f64 {
-        if self.scanout_readbacks == 0 {
-            return 0.0;
-        }
-        phase_nanoseconds as f64 / self.scanout_readbacks as f64 / 1_000.0
-    }
-
-    pub(crate) fn scanout_readback_effective_gbps(&self) -> f64 {
-        if self.scanout_readback_nanoseconds == 0 {
-            return 0.0;
-        }
-        self.scanout_readback_bytes as f64 / self.scanout_readback_nanoseconds as f64
-    }
-
-    pub(crate) fn command_percentile_us(&self, numerator: usize, denominator: usize) -> f64 {
-        percentile_ns(&self.command_durations_ns, numerator, denominator) as f64 / 1_000.0
-    }
-
-    pub(crate) fn named_command_percentile_us(
-        &self,
-        name: &str,
-        numerator: usize,
-        denominator: usize,
-    ) -> f64 {
-        self.command_durations_by_name
-            .get(name)
-            .map_or(0, |values| percentile_ns(values, numerator, denominator)) as f64
-            / 1_000.0
-    }
-
-    pub(crate) fn scanout_throttle_percent(&self) -> f64 {
-        let observed = self
-            .scanout_readbacks
-            .saturating_add(self.scanout_readback_throttled);
-        if observed == 0 {
-            return 0.0;
-        }
-        self.scanout_readback_throttled as f64 / observed as f64 * 100.0
-    }
-
-    /// Both `--protocol auto` and `venus` gate on the Venus identity: the
-    /// HVF runtime has no other 3D protocol.
-    pub(crate) fn p3_blockers(&self) -> Vec<String> {
+    /// The runtime's only 3D protocol is Venus, so every trace is held to it.
+    fn blockers(&self) -> Vec<String> {
+        let seen = |fact| self.seen.contains(fact);
+        let fences = seen("Fenced command observed")
+            && seen("Fence create observed")
+            && (seen("Fence complete observed") || seen("Fence deliver observed"));
         let mut blockers = Vec::new();
         if !self.invalid_lines.is_empty() {
             blockers.push(format!(
                 "invalid JSONL trace lines present: {}",
-                self.invalid_lines
-                    .iter()
-                    .map(|line| line.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                self.invalid_lines.join(", ")
             ));
         }
-        if self.events == 0 {
-            blockers.push("trace contains no parsed events".to_string());
-        }
-        if !self.device_init {
-            blockers.push("missing device_init event".to_string());
-        }
-        if !self.has_3d_backend() {
-            blockers.push("3D backend not attached in trace".to_string());
-        }
-        if !self.accepted_version_1() {
-            blockers.push("driver did not accept VIRTIO_F_VERSION_1".to_string());
-        }
-        if !self.queue_notify {
-            blockers.push("missing valid virtio-gpu queue_notify".to_string());
-        }
-        if !self.capset_info_ok {
-            blockers.push("missing successful GET_CAPSET_INFO".to_string());
-        }
-        if !self.capset_ok {
-            blockers.push("missing successful GET_CAPSET".to_string());
-        }
-        if !self.ctx_create_ok {
-            blockers.push("missing successful CTX_CREATE".to_string());
-        }
-        if !self.submit_3d_ok {
-            blockers.push("missing successful SUBMIT_3D".to_string());
-        }
-        if !self.submit_3d_nonzero_ok {
-            blockers.push("missing successful non-empty SUBMIT_3D".to_string());
-        }
-        if !self.backend_fence_parked {
-            blockers.push("missing backend-parked renderer fence".to_string());
-        }
-        if !self.fence_lifecycle_observed() {
-            blockers
-                .push("missing fenced command plus fence create/completion/delivery".to_string());
-        }
-        blockers.extend(self.venus_protocol_blockers());
-        blockers
-    }
-
-    pub(crate) fn venus_protocol_blockers(&self) -> Vec<String> {
-        let mut blockers = Vec::new();
-        if !self.accepted_venus_features() {
-            blockers
-                .push("driver did not accept VIRGL, RESOURCE_BLOB, and CONTEXT_INIT".to_string());
-        }
-        if !self.blob_create_ok {
-            blockers.push("missing successful RESOURCE_CREATE_BLOB".to_string());
-        }
-        if !self.venus_capset_info_ok {
-            blockers.push("GET_CAPSET_INFO did not report VENUS capset id 4".to_string());
-        }
-        if !self.venus_capset_ok {
-            blockers.push("missing successful GET_CAPSET for VENUS capset id 4".to_string());
-        }
-        if !self.venus_ctx_create_ok {
-            blockers.push("missing CTX_CREATE with VENUS context_init low byte 4".to_string());
-        }
-        blockers
-    }
-
-    pub(crate) fn selected_protocol(&self, protocol: VirtioGpuTraceProtocolChoice) -> &'static str {
-        match protocol {
-            _ if self.venus_protocol_blockers().is_empty() => "venus",
-            VirtioGpuTraceProtocolChoice::Venus => "venus-missing",
-            VirtioGpuTraceProtocolChoice::Auto => "unknown",
-        }
-    }
-}
-
-pub(crate) fn is_virgl_capset(capset_id: u64) -> bool {
-    capset_id == VIRTIO_GPU_TRACE_CAPSET_VIRGL || capset_id == VIRTIO_GPU_TRACE_CAPSET_VIRGL2
-}
-
-pub(crate) fn analyze_virtio_gpu_trace(path: &Path) -> Result<VirtioGpuTraceReport> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("failed to open virtio-gpu trace {}", path.display()))?;
-    let mut report = VirtioGpuTraceReport::default();
-    for (index, line) in BufReader::new(file).lines().enumerate() {
-        let line_number = index + 1;
-        let line = line.with_context(|| format!("failed to read trace line {line_number}"))?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        report.lines += 1;
-        match serde_json::from_str::<serde_json::Value>(&line) {
-            Ok(value) => {
-                report.events += 1;
-                report.observe(&value, line_number);
+        for (passed, blocker) in [
+            (self.events > 0, "trace contains no parsed events"),
+            (seen("Device initialized"), "missing device_init event"),
+            (
+                seen("3D backend attached"),
+                "3D backend not attached in trace",
+            ),
+            (
+                self.accepted(1, VERSION_1),
+                "driver did not accept VIRTIO_F_VERSION_1",
+            ),
+            (
+                seen("Queue notify observed"),
+                "missing valid virtio-gpu queue_notify",
+            ),
+            (
+                seen("GET_CAPSET_INFO OK"),
+                "missing successful GET_CAPSET_INFO",
+            ),
+            (seen("GET_CAPSET OK"), "missing successful GET_CAPSET"),
+            (seen("CTX_CREATE OK"), "missing successful CTX_CREATE"),
+            (seen("SUBMIT_3D OK"), "missing successful SUBMIT_3D"),
+            (
+                seen("SUBMIT_3D non-empty"),
+                "missing successful non-empty SUBMIT_3D",
+            ),
+            (
+                seen("Backend-parked fence observed"),
+                "missing backend-parked renderer fence",
+            ),
+            (
+                fences,
+                "missing fenced command plus fence create/completion/delivery",
+            ),
+        ]
+        .into_iter()
+        .chain(self.venus())
+        {
+            if !passed {
+                blockers.push(blocker.into());
             }
-            Err(_) => report.invalid_lines.push(line_number),
         }
+        blockers
     }
-    Ok(report)
+
+    fn venus(&self) -> [(bool, &'static str); 5] {
+        let seen = |fact| self.seen.contains(fact);
+        [
+            (
+                self.accepted(0, VENUS_FEATURES),
+                "driver did not accept VIRGL, RESOURCE_BLOB, and CONTEXT_INIT",
+            ),
+            (
+                seen("RESOURCE_CREATE_BLOB OK"),
+                "missing successful RESOURCE_CREATE_BLOB",
+            ),
+            (
+                seen("GET_CAPSET_INFO VENUS id 4"),
+                "GET_CAPSET_INFO did not report VENUS capset id 4",
+            ),
+            (
+                seen("GET_CAPSET VENUS id 4"),
+                "missing successful GET_CAPSET for VENUS capset id 4",
+            ),
+            (
+                seen("CTX_CREATE VENUS context_init"),
+                "missing CTX_CREATE with VENUS context_init low byte 4",
+            ),
+        ]
+    }
+
+    fn text(&self, args: &HvfVirtioGpuTraceReportArgs, blockers: &[String]) -> String {
+        let mut rows = vec![
+            "BridgeVM HVF virtio-gpu trace report".to_string(),
+            format!("Trace: {}", args.trace.display()),
+        ];
+        let mut row = |label: &str, value: String| rows.push(format!("{label}: {value}"));
+        let seen = |fact: &str| self.seen.contains(fact).to_string();
+        let word = |word: Option<u64>| word.map_or("missing".into(), |word| format!("{word:#x}"));
+        let (requested, missing) = match args.protocol {
+            VirtioGpuTraceProtocolChoice::Auto => ("auto", "unknown"),
+            VirtioGpuTraceProtocolChoice::Venus => ("venus", "venus-missing"),
+        };
+        let venus = self.venus().iter().all(|(passed, _)| *passed);
+        row("Requested protocol", requested.into());
+        row(
+            "Selected protocol",
+            if venus { "venus" } else { missing }.into(),
+        );
+        row("Non-empty lines", self.lines.to_string());
+        row("Parsed events", self.events.to_string());
+        row("Invalid lines", self.invalid_lines.len().to_string());
+        for fact in ["Device initialized", "3D backend attached"] {
+            row(fact, seen(fact));
+        }
+        row("Device feature word0", word(self.device_features[0]));
+        row("Device feature word1", word(self.device_features[1]));
+        row("Driver feature word0", word(self.driver_features[0]));
+        row("Driver feature word1", word(self.driver_features[1]));
+        row(
+            "VENUS feature set accepted",
+            self.accepted(0, VENUS_FEATURES).to_string(),
+        );
+        row(
+            "VIRTIO_F_VERSION_1 accepted",
+            self.accepted(1, VERSION_1).to_string(),
+        );
+        for fact in [
+            "Queue notify observed",
+            "GET_CAPSET_INFO OK",
+            "GET_CAPSET_INFO VIRGL/VIRGL2 id 1/2",
+            "GET_CAPSET_INFO VENUS id 4",
+            "GET_CAPSET OK",
+            "GET_CAPSET VIRGL/VIRGL2 id 1/2",
+            "GET_CAPSET VENUS id 4",
+            "RESOURCE_CREATE_3D OK",
+            "RESOURCE_ATTACH_BACKING OK",
+            "RESOURCE_CREATE_BLOB OK",
+            "CTX_CREATE OK",
+            "CTX_CREATE VIRGL/VIRGL2 context_init",
+            "CTX_CREATE VENUS context_init",
+            "SUBMIT_3D OK",
+            "SUBMIT_3D non-empty",
+        ] {
+            row(fact, seen(fact));
+        }
+        row(
+            "Command duration p50/p95/p99 us",
+            percentiles(&self.durations),
+        );
+        for name in ["SUBMIT_3D", "RESOURCE_FLUSH"] {
+            let durations = self.durations_by_name.get(name);
+            row(
+                &format!("{name} duration p50/p95/p99 us"),
+                percentiles(durations.map_or(&[], Vec::as_slice)),
+            );
+        }
+        let failures = self
+            .submit_failures
+            .iter()
+            .map(|(failure, count)| format!("count={count} {failure}"));
+        row(
+            "SUBMIT_3D failure groups",
+            counted(failures.collect(), usize::MAX),
+        );
+        for fact in [
+            "Fenced command observed",
+            "Fence create observed",
+            "Backend-parked fence observed",
+            "Fence complete observed",
+            "Fence deliver observed",
+        ] {
+            row(fact, seen(fact));
+        }
+        let average_us = |ns, count| format!("{:.3}", ratio(ns, count) / 1_000.0);
+        row("Scanout readbacks", self.readbacks.to_string());
+        row("Scanout throttled flushes", self.throttled.to_string());
+        row("Scanout readback bytes", self.readback_bytes.to_string());
+        row("Scanout readback duration ns", self.readback_ns.to_string());
+        row(
+            "Scanout readback average us",
+            average_us(self.readback_ns, self.readbacks),
+        );
+        row(
+            "Scanout readback max us",
+            average_us(self.readback_max_ns, 1),
+        );
+        row(
+            "Scanout readback transfer avg us",
+            average_us(self.transfer_ns, self.readbacks),
+        );
+        row(
+            "Scanout readback composite avg us",
+            average_us(self.composite_ns, self.readbacks),
+        );
+        row(
+            "Scanout readbacks deferred-serviced",
+            self.deferred.to_string(),
+        );
+        row("Scanout IOSurface blits", self.blits.to_string());
+        row(
+            "Scanout IOSurface blit avg us",
+            average_us(self.blit_ns, self.blits),
+        );
+        row(
+            "Scanout IOSurface verify",
+            format!(
+                "{} matched / {} mismatched",
+                self.verify_matched, self.verify_mismatched
+            ),
+        );
+        row(
+            "Scanout readback effective GB/s",
+            format!("{:.3}", ratio(self.readback_bytes, self.readback_ns)),
+        );
+        let throttled = ratio(self.throttled, self.readbacks + self.throttled) * 100.0;
+        row("Scanout throttle ratio", format!("{throttled:.2}%"));
+        row("Error responses", counted(self.errors.clone(), 5));
+        row(
+            "P3 Windows 3D trace gate",
+            if blockers.is_empty() { "PASS" } else { "FAIL" }.into(),
+        );
+        if blockers.is_empty() {
+            row("Blockers", "none".into());
+        } else {
+            rows.push(format!("Blockers:\n- {}", blockers.join("\n- ")));
+        }
+        rows.join("\n") + "\n"
+    }
 }
 
-pub(crate) fn json_str<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    value.get(key)?.as_str()
+fn ratio(value: u64, count: u64) -> f64 {
+    if count == 0 {
+        0.0
+    } else {
+        value as f64 / count as f64
+    }
+}
+
+/// `none`, or how many there are and the first `shown` of them.
+fn counted(items: Vec<String>, shown: usize) -> String {
+    if items.is_empty() {
+        return "none".into();
+    }
+    let list: Vec<_> = items.iter().take(shown).map(String::as_str).collect();
+    format!("{}\n- {}", items.len(), list.join("\n- "))
+}
+
+fn percentiles(durations: &[u64]) -> String {
+    let mut sorted = durations.to_vec();
+    sorted.sort_unstable();
+    [50, 95, 99]
+        .map(|percent| {
+            let rank = (sorted.len() * percent).div_ceil(100).max(1);
+            let ns = sorted.get(rank - 1).copied().unwrap_or(0);
+            format!("{:.3}", ns as f64 / 1_000.0)
+        })
+        .join(" / ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn unique_trace_path(prefix: &str) -> PathBuf {
-        let mut path = std::env::temp_dir();
-        path.push(format!(
-            "{prefix}-{}-{}.jsonl",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        path
-    }
-
     #[test]
-    fn virtio_gpu_trace_report_aggregates_scanout_readbacks() {
-        let path = unique_trace_path("bridgevm-cli-virtio-gpu-scanout");
-        fs::write(
-            &path,
-            r#"{"event":"scanout_readback","bytes":4096000,"duration_ns":800000}
+    fn scanout_readbacks_are_totalled() {
+        let trace = r#"{"event":"scanout_readback","bytes":4096000,"duration_ns":800000}
 {"event":"scanout_readback_throttled"}
 {"event":"scanout_readback","bytes":4096000,"duration_ns":1200000}
-"#,
-        )
-        .unwrap();
-
-        let report = analyze_virtio_gpu_trace(&path).unwrap();
-        let _ = fs::remove_file(path);
-
-        assert_eq!(report.scanout_readbacks, 2);
-        assert_eq!(report.scanout_readback_throttled, 1);
-        assert_eq!(report.scanout_readback_bytes, 8_192_000);
-        assert_eq!(report.scanout_readback_nanoseconds, 2_000_000);
-        assert_eq!(report.scanout_readback_max_nanoseconds, 1_200_000);
-        assert!((report.scanout_readback_average_us() - 1_000.0).abs() < f64::EPSILON);
-        assert!((report.scanout_readback_effective_gbps() - 4.096).abs() < f64::EPSILON);
-        assert!((report.scanout_throttle_percent() - 100.0 / 3.0).abs() < 1e-12);
+"#;
+        let args = HvfVirtioGpuTraceReportArgs {
+            trace: "trace.jsonl".into(),
+            protocol: VirtioGpuTraceProtocolChoice::Auto,
+            require_p3_gate: false,
+        };
+        let text = Report::read(trace.as_bytes()).unwrap().text(&args, &[]);
+        for row in [
+            "Scanout readbacks: 2",
+            "Scanout throttled flushes: 1",
+            "Scanout readback average us: 1000.000",
+            "Scanout readback max us: 1200.000",
+            "Scanout readback effective GB/s: 4.096",
+            "Scanout throttle ratio: 33.33%",
+        ] {
+            assert!(text.lines().any(|line| line == row), "{row}\n{text}");
+        }
     }
 }

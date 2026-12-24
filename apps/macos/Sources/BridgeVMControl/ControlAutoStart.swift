@@ -16,8 +16,7 @@ enum ControlAutoStart {
     /// One that is not ready (its disk on a drive that is not connected) is left to the start,
     /// which says why in the library as the Start button does.
     static func isStartable(_ config: VMConfig, library: LibraryModel) -> Bool {
-        guard config.engineKind == .hvfEngine, config.installPending != true, !library.shouldShowWindowsInstall(for: config),
-              !HvfWindowsInstallTransactionResidue.isPresent(config, rootURL: library.rootURL) else { return false }
+        guard config.engineKind == .hvfEngine, config.installPending != true, !library.shouldShowWindowsInstall(for: config) else { return false }
         guard let session = library.hvfRuntimeDetailSession(for: config),
               !session.hasActiveRuntimeWork, !session.hasRetainedAttachment,
               !session.processIsRunning(session.config.targetDiskPath) else { return false }
@@ -70,7 +69,9 @@ extension HvfEngineSession {
     /// Saves now while stopped; while Windows runs, records it for the stop (HvfHostSettingLiveSave).
     func setStartWithBridgeVM(_ enabled: Bool,
         publish: RegistrationPublish = { VMRegistrationWriter.commit($0, to: $1) }) -> String? {
-        let change: HvfHostSettingLiveSave.Change = { $0.startWithBridgeVM = enabled }
+        let change: HvfHostSettingLiveSave.Change = {
+            if ($0.startWithBridgeVM ?? false) != enabled { $0.startWithBridgeVM = enabled }
+        }
         if let slug = HvfHostSettingLiveSave.liveSlug(self) {
             HvfHostSettingLiveSave.record("Start when BridgeVM opens", for: slug, change)
             objectWillChange.send()

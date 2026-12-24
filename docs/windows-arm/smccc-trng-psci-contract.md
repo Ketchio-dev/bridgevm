@@ -79,7 +79,7 @@ the host, so release media must be regenerated rather than audited.
 ## PSCI — implemented (A13)
 
 The state logic lives in `bridgevm_hvf::psci` as pure functions over the
-topology, and `psci_adapter.rs` supplies the probe's locking and tracing. Both
+topology, and `psci_adapter.rs` supplies the probe's locking. Both
 vCPU run loops call the same adapter.
 
 ### `CPU_ON` state table

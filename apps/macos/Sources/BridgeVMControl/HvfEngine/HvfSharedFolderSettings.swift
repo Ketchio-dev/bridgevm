@@ -57,13 +57,7 @@ struct HvfSharedFolderSettings: View {
         }
         .disabled(isDisabled)
         .onChange(of: focusedField) { old, _ in if old != nil { commitDraft() } }
-        .alert("Shared folder settings", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
-        )) {
-            Button("OK") { message = nil }
-        } message: {
-            Text(message ?? "")
-        }
+        .settingAlert("Shared folder settings", $message)
     }
 
     /// Turning sharing on only reveals the fields; nothing is shared until a folder is chosen.

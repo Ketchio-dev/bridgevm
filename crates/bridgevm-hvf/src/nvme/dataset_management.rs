@@ -168,17 +168,16 @@ impl NvmeController {
         dst: &mut [u8],
         mem: &dyn GuestMemoryMut,
     ) -> bool {
-        let mut spans = std::mem::take(&mut self.prp_spans_scratch);
-        spans.clear();
-        let mut ok = prp_spans_into(cmd, dst.len(), mem, &mut spans, &mut self.io_scratch);
+        let Some(segments) = self.guest_segments(cmd, dst.len(), mem) else {
+            return false;
+        };
         let mut offset = 0;
-        for &(gpa, len) in &spans {
-            ok = ok && mem.read_into(gpa, &mut dst[offset..offset + len]);
+        let read = segments.iter().all(|&(gpa, len)| {
             offset += len;
-        }
-        spans.clear();
-        self.prp_spans_scratch = spans;
-        ok
+            mem.read_into(gpa, &mut dst[offset - len..offset])
+        });
+        self.io_segments_scratch = segments;
+        read
     }
 }
 

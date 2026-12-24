@@ -12,17 +12,41 @@ enum T17DisplayClick {
         let frame: CGRect?
     }
 
+    /// The display letterboxes the guest image, so a spot on the guest screen maps through the aspect-fitted
+    /// image, whose size is the surface's accessibility value, `<width> by <height> pixels`.
     static func point(for target: Target, at spot: CGPoint = CGPoint(x: 0.5, y: 0.5)) -> CGPoint? {
-        guard target.focused, let guest = T17DisplayImageRect.guestSize(target.value), let frame = target.frame else { return nil }
-        return T17DisplayImageRect.point(spot, guest: guest, in: frame)
+        let parts = (target.value ?? "").replacingOccurrences(of: " pixels", with: "").components(separatedBy: " by ").compactMap(Int.init)
+        guard target.focused, let frame = target.frame, frame.width > 0, frame.height > 0,
+              parts.count == 2, parts[0] > 0, parts[1] > 0 else { return nil }
+        let scale = min(frame.width / CGFloat(parts[0]), frame.height / CGFloat(parts[1]))
+        return CGPoint(x: frame.midX + (spot.x - 0.5) * CGFloat(parts[0]) * scale,
+                       y: frame.midY + (spot.y - 0.5) * CGFloat(parts[1]) * scale)
     }
 
     static func click(at spot: CGPoint, timeout: TimeInterval, read: () -> Target?, post: (CGPoint) -> Bool,
                       now: () -> Date = Date.init,
                       pause: () -> Void = { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) },
                       coveredBy: (CGPoint) -> String? = { _ in nil }) throws {
-        try T17DisplayClickWait.perform(spot: spot, timeout: timeout, read: read, post: post, now: now, pause: pause,
-                                        coveredBy: coveredBy)
+        let deadline = now().addingTimeInterval(timeout)
+        var cover: String?
+        while now() < deadline {
+            if let point = read().flatMap({ self.point(for: $0, at: spot) }) {
+                // The click is a system-wide event: withhold it while another app's
+                // window (for example the operator's own VM) is on top at that point.
+                cover = coveredBy(point)
+                if cover == nil, now() < deadline {
+                    guard post(point) else {
+                        throw T17Blocker(code: "ui-element-missing", detail: "display click events could not be created")
+                    }
+                    return
+                }
+            }
+            pause()
+        }
+        if let cover {
+            throw T17Blocker(code: "display-covered", detail: "another app's window (\(cover)) covers the guest display; click withheld")
+        }
+        throw T17Blocker(code: "ui-element-missing", detail: "guest display surface did not present a frame in the focused window")
     }
 
     /// The owner of the topmost visible on-screen window under a global point

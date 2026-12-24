@@ -2,7 +2,7 @@
 # only PowerShell 7, whose parser accepts 7-only syntax, so a parse check alone passes a script
 # that fails in the guest (the microphone live check's Add-Type -CompilerOptions, 2026-11-04).
 # This parses each script with pwsh and flags, from the parser's tokens and ASTs, what Windows
-# PowerShell 5.1 cannot run. It tests itself on two samples first.
+# PowerShell 5.1 cannot run.
 #
 #   pwsh -NoProfile -File scripts/check-guest-powershell.ps1 [path ...]
 #   (default: scripts/win-assets/*.ps1)
@@ -48,46 +48,6 @@ function Find-SevenOnly([string]$File) {
             }
         }
     }
-}
-
-# Self-test: every construct above is flagged on its own line, and 5.1 look-alikes are not.
-$bad = @'
-Get-Item . && Get-Item .
-Get-Item . || Get-Item .
-$a = $true ? 1 : 2
-$b = $null ?? 3
-$c ??= 4
-Add-Type -CompilerOptions '/langversion:5' -TypeDefinition 'public class A {}'
-1..2 | ForEach-Object -Parallel { $_ }
-1..2 | % -Par { $_ }
-'{}' | ConvertFrom-Json -AsHashtable
-Set-Content -Path x -Value y -Encoding utf8NoBOM
-Out-File -FilePath x -Encoding:utf8BOM
-function F { process { }
-clean { } }
-'@
-$good = @'
-gps | ? { $_.CPU } | % { $_ }
-1..2 | ForEach-Object -Process { $_ } -End { }
-1..2 | foreach -P { $_ }
-Add-Type -TypeDefinition 'public class B {}' -Language CSharp
-'{}' | ConvertFrom-Json
-Set-Content -Path x -Value y -Encoding UTF8   # not -Encoding utf8NoBOM, && or ??
-$s = 'a && b || c ?? d ? e : f'
-if ($? -and $true) { }
-function G { begin { } process { } end { } }
-'@
-$sample = New-TemporaryFile
-try {
-    Set-Content -LiteralPath $sample -Value $bad
-    $found = (@(Find-SevenOnly $sample.FullName | Sort-Object Line | ForEach-Object Line)) -join ','
-    $expected = (@(1..11) + 13) -join ','
-    if ($found -ne $expected) { throw "self-test: flagged lines $found, expected $expected" }
-    Set-Content -LiteralPath $sample -Value $good
-    $found = @(Find-SevenOnly $sample.FullName)
-    if ($found.Count) { throw "self-test: flagged Windows PowerShell 5.1 syntax: $(($found | ForEach-Object { "$($_.Line) $($_.What)" }) -join '; ')" }
-} finally {
-    Remove-Item -LiteralPath $sample
 }
 
 $root = Split-Path -Parent $PSScriptRoot

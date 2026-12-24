@@ -51,7 +51,7 @@ fn a_udp_reply_over_the_mtu_reaches_the_guest_whole_as_ipv4_fragments() {
         );
         let ip = &frame[14..34];
         assert_eq!(
-            ipv4_header_checksum(ip),
+            internet_checksum(ip),
             0,
             "header checksum of fragment {index}"
         );

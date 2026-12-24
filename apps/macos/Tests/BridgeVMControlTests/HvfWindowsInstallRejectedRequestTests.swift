@@ -23,7 +23,7 @@ final class HvfWindowsInstallRejectedRequestTests: XCTestCase {
                 }, runtimeSessionFactory: { runtimeConfig in
                     f.runtimeCreations += 1
                     return f.makeRuntime(runtimeConfig)
-                }, installPreparation: .init(repoRoot: f.installRepo),
+                }, installRepoRoot: f.installRepo,
                 actionScheduler: f.queue.enqueue, modelFactory: { config in
                     f.modelCreations += 1
                     return ControlModel(config: config, backend: f.backend(config), startsAutomatically: false)
@@ -31,17 +31,9 @@ final class HvfWindowsInstallRejectedRequestTests: XCTestCase {
             library.selectedID = config.slug
             let before = try f.snapshot()
             let body = LibraryDetailView(library: library).body
-            let preparation = library.windowsInstallPreparation(for: config)
-            await preparation.preparationTask?.value
-            let host = try XCTUnwrap(values(HvfWindowsInstallPreparationView.self, in: body).first)
-            XCTAssertTrue(host.preparation === preparation)
             XCTAssertTrue(values(HvfEngineView.self, in: body).isEmpty)
-            if case let .failed(message) = host.preparation.state {
-                XCTAssertTrue(message.contains("installation settings"))
-            } else {
-                XCTFail("Rejected metadata must show preparation failure: \(kind)")
-            }
-            XCTAssertTrue(values(HvfWindowsInstallView.self, in: host.body).isEmpty)
+            XCTAssertTrue(values(HvfWindowsInstallView.self, in: body).isEmpty, kind)
+            XCTAssertTrue(values(String.self, in: body).contains { $0.contains("installation settings") }, kind)
             XCTAssertEqual(created, 0)
             XCTAssertEqual(scheduled, 0)
             XCTAssertEqual(f.runtimeCreations, 0)
@@ -51,6 +43,12 @@ final class HvfWindowsInstallRejectedRequestTests: XCTestCase {
             XCTAssertEqual(try f.snapshot(), before)
             if kind == "fifo" { XCTAssertEqual(lstatType(requestURL), S_IFIFO) }
             if kind == "symlink" { XCTAssertEqual(lstatType(requestURL), S_IFLNK) }
+
+            // Check Again reads the library again; a repaired request then shows the install.
+            try? FileManager.default.removeItem(at: requestURL)
+            f.saveRequest(config)
+            library.reload()
+            XCTAssertEqual(values(HvfWindowsInstallView.self, in: LibraryDetailView(library: library).body).count, 1, kind)
         }
     }
 
