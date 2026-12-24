@@ -88,11 +88,11 @@ class SocketConsole(Console):
                 and type(request["includePermissions"]) is bool):
             reply = self.answer(child, {"command": "status"})
             return dict(reply, launcherPermissions=permissions) if request["includePermissions"] else reply
-        if command in ("request-power-button", "key", "click", "resize", "scroll"):
+        if command in ("request-power-button", "key", "text", "click", "resize", "scroll"):
             if request.pop("sessionId", None) != self.session:
                 return {"ok": False, "error": "stale-session"}
             # A disabled action never reaches frame validation or the write queue.
-            if command != "request-power-button" and not permissions["input" if command == "key" else command]:
+            if command != "request-power-button" and not permissions["input" if command in ("key", "text") else command]:
                 return {"ok": False, "error": "invalid-request"}
             if command in ("click", "resize", "scroll"):
                 return self.frame_action(child, request, can_reply)
