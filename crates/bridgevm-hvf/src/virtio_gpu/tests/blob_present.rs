@@ -343,7 +343,8 @@ fn unref_releases_a_kept_mapping_and_disable_releases_the_rest() {
 const RGBA8: u32 = 67;
 const RGBX8: u32 = 134;
 const RGB10A2: u32 = 8;
-const BLOB_FORMATS: [u32; 4] = [FORMAT_B8G8R8A8_UNORM, RGBA8, RGBX8, RGB10A2];
+const XRGB8: u32 = 4;
+const BLOB_FORMATS: [u32; 5] = [FORMAT_B8G8R8A8_UNORM, RGBA8, RGBX8, RGB10A2, XRGB8];
 
 /// Pixel `i` of frame `seed`: red, green and blue always differ, so an
 /// exchanged pair of channels cannot pass.
@@ -360,6 +361,7 @@ fn draw_format(buffer: &mut [u8], format: u32, seed: u8) -> Vec<u8> {
         let ten = |v: u8| (u32::from(v) * 1023 + 127) / 255;
         pixel.copy_from_slice(&match format {
             RGBA8 | RGBX8 => [r, g, b, 0xff],
+            XRGB8 => [0xff, r, g, b],
             RGB10A2 => (ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30).to_le_bytes(),
             _ => [b, g, r, 0xff],
         });
@@ -374,7 +376,7 @@ fn bind(dev: &mut VirtioPciGpu, mem: &mut TestMem, id: u32, height: u32, format:
 }
 
 #[test]
-fn every_windows_primary_format_is_shown_in_its_own_colours() {
+fn every_scanout_format_is_shown_in_its_own_colours() {
     for format in BLOB_FORMATS {
         for unlocked in [false, true] {
             let Guest {
@@ -546,4 +548,45 @@ fn a_blob_scanout_the_device_cannot_show_right_is_refused() {
         assert!(!accepted(format, H, STRIDE, 1));
         assert!(!accepted(format, H, u32::MAX, u32::MAX));
     }
+}
+
+/// Create HOST3D blob `id` of `size` bytes whose mapping holds `mapped`, then
+/// try to scan out a whole `W`x`H` frame of it.
+fn bind_blob_of(size: usize, mapped: usize) -> (Guest, u32) {
+    let mut guest = guest_with_blobs(&[]);
+    let mut pixels = vec![0x55u8; SIZE];
+    guest.backend.lock().unwrap().mapped.insert(
+        57,
+        virtio_gpu_3d::MappedBlob {
+            host_ptr: pixels.as_mut_ptr(),
+            size: mapped,
+            map_info: 0,
+        },
+    );
+    guest.buffers.push(pixels);
+    let create = create_blob_req(57, VIRTIO_GPU_BLOB_MEM_HOST3D, size as u64, &[]);
+    command(&mut guest.dev, &mut guest.mem, &create);
+    let set = set_scanout_blob_req(57, W, H, FORMAT_B8G8R8A8_UNORM, STRIDE, 0);
+    let reply = submit_control(&mut guest.dev, &mut guest.mem, &set, 24);
+    (guest, read_le_u32(&reply, 0).unwrap())
+}
+
+#[test]
+fn a_blob_mapped_shorter_than_its_size_is_not_scanned_out() {
+    assert_eq!(bind_blob_of(SIZE, SIZE).1, VIRTIO_GPU_RESP_OK_NODATA);
+    let (guest, reply) = bind_blob_of(SIZE, SIZE - 1);
+    assert_eq!(reply, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    assert!(!guest.dev.gpu.scanout_bound());
+    let backend = guest.backend.lock().unwrap();
+    assert_eq!(backend.scanout_maps, [57], "refused for its mapping");
+    assert_eq!(backend.unmapped, [57], "and the mapping is released");
+}
+
+#[test]
+fn a_frame_larger_than_its_blob_is_refused_before_mapping_it() {
+    // The mapping alone would hold the frame.
+    let (guest, reply) = bind_blob_of(SIZE - 1, SIZE);
+    assert_eq!(reply, VIRTIO_GPU_RESP_ERR_UNSPEC);
+    assert!(!guest.dev.gpu.scanout_bound());
+    assert!(guest.backend.lock().unwrap().scanout_maps.is_empty());
 }

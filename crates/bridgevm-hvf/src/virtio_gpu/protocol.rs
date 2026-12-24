@@ -53,21 +53,20 @@ pub(crate) const VIRTIO_GPU_RESP_OK_EDID: u32 = 0x1104;
 
 pub(crate) const VIRTIO_GPU_RESP_ERR_UNSPEC: u32 = 0x1200;
 
+// virtio_gpu.h names formats by their bytes in memory, first byte first.
 pub(crate) const FORMAT_B8G8R8A8_UNORM: u32 = 1;
 
 pub(crate) const FORMAT_B8G8R8X8_UNORM: u32 = 2;
 
-pub(crate) const FORMAT_X8R8G8B8_UNORM: u32 = 3;
+pub(crate) const FORMAT_A8R8G8B8_UNORM: u32 = 3;
 
-pub(crate) const FORMAT_R8G8B8X8_UNORM: u32 = 4;
+pub(crate) const FORMAT_X8R8G8B8_UNORM: u32 = 4;
 
-/// The virtio numbers of the RGBA8, RGBX8 and R10G10B10A2 primaries that the
-/// Windows driver offers beside BGRA8.
-pub(crate) const FORMAT_BLOB_R8G8B8A8: u32 = 67;
+pub(crate) const FORMAT_R8G8B8A8_UNORM: u32 = 67;
 
-pub(crate) const FORMAT_BLOB_R10G10B10A2: u32 = 8;
+pub(crate) const FORMAT_R10G10B10A2_UNORM: u32 = 8;
 
-pub(crate) const FORMAT_BLOB_R8G8B8X8: u32 = 134;
+pub(crate) const FORMAT_R8G8B8X8_UNORM: u32 = 134;
 
 pub(crate) const SET_SCANOUT_BLOB_LEN: usize = 24 + 16 + 4 + 4 + 4 + 4 + 4 + 4 + 16 + 16;
 
@@ -204,8 +203,8 @@ pub(crate) fn format_supported(format: u32) -> bool {
         format,
         FORMAT_B8G8R8A8_UNORM
             | FORMAT_B8G8R8X8_UNORM
+            | FORMAT_A8R8G8B8_UNORM
             | FORMAT_X8R8G8B8_UNORM
-            | FORMAT_R8G8B8X8_UNORM
     )
 }
 
@@ -216,7 +215,7 @@ pub(crate) fn blob_format_supported(format: u32) -> bool {
     format_supported(format)
         || matches!(
             format,
-            FORMAT_BLOB_R8G8B8A8 | FORMAT_BLOB_R8G8B8X8 | FORMAT_BLOB_R10G10B10A2
+            FORMAT_R8G8B8A8_UNORM | FORMAT_R8G8B8X8_UNORM | FORMAT_R10G10B10A2_UNORM
         )
 }
 
