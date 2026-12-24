@@ -70,6 +70,11 @@ final class HvfAppWindowsController {
     private var stack: [String] = [] // the shown windows' ids as last stacked, front first
     private var foreground: String? // the window Windows last reported in front
     private var macWindows: [String: any HvfAppMacWindow] = [:]
+    /// While a list is applied, and whether AppKit picked a key window meanwhile: it does when the key one closes. The
+    /// user chose nothing, so Windows is told nothing (a WINFOCUS took the keys from the window Windows had just put
+    /// in front, such as an app's main window after its splash screen), and Windows' foreground window is made key.
+    private var applying = false
+    private var appKitPickedKey = false
     /// The last list showed no window at all (none open, minimized or popped up).
     private(set) var isEmpty = false
     /// The last list showed a shell flyout or a notification (a popup without an owner): Start's bottom row is where
@@ -281,7 +286,10 @@ final class HvfAppWindowsController {
     /// of focus changes with nothing typed between them goes.
     func act(_ action: HvfAppWindowAction, on id: String) {
         guard isActive, let session, let window = windows.first(where: { $0.id == id }) else { return }
-        if action == .becameKey { onKeyWindow?() }
+        if action == .becameKey {
+            onKeyWindow?()
+            if applying { appKitPickedKey = true; return }
+        }
         if case let .moved(mac) = action {
             // Windows moves the window there (WINBOUNDS takes the visible frame) and says so; the newest Mac frame wins,
             // even one back where Windows last listed it (a move there and back). Not a window Windows minimized.
@@ -335,6 +343,9 @@ final class HvfAppWindowsController {
     private func apply(_ next: [HvfAppWindow]) {
         let changes = HvfAppWindows.changes(from: windows, to: next)
         windows = next // first: a window the factory miniaturizes to follow the guest reports it, and sends nothing
+        applying = true
+        appKitPickedKey = false
+        defer { applying = false }
         var made: Set<String> = []
         for change in changes {
             switch change {
@@ -356,7 +367,7 @@ final class HvfAppWindowsController {
         // A foreground window made again is made key again. First: making it key brings it to the front of the Mac's
         // windows, over a notification or an always-on-top window Windows keeps above it, so the restack follows.
         let front = next.first { $0.foreground && !$0.minimized && !$0.popup }?.id
-        let activated = front.map { $0 != foreground || made.contains($0) } ?? false
+        let activated = front.map { $0 != foreground || made.contains($0) || appKitPickedKey } ?? false
         // Made key here, the Virtual Machine menu acts on this VM too, as after a click (`.becameKey`).
         let madeKey = activated && front.flatMap { macWindows[$0] }?.activate() == true
         if madeKey { onKeyWindow?() }

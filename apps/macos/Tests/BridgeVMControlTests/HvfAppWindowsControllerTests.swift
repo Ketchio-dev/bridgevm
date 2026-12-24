@@ -31,7 +31,8 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         func orderFront() {}
         func windowsAnswered() { answers += 1 }
         func activate() -> Bool { activations += 1; return becomesKey }
-        func close() { closed = true }
+        var onClose: () -> Void = {}
+        func close() { closed = true; onClose() }
     }
 
     private final class FakeFactory: HvfAppWindowFactory {
@@ -630,6 +631,26 @@ final class HvfAppWindowsControllerTests: XCTestCase {
         try rig.answer([("43", 50, 50, 640, 480, "Word"), ("42", 0, 0, 640, 480, "Mail")], foreground: "43")
         XCTAssertEqual([mail.activations, word.activations], [1, 1])
         XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "following Windows sends no WINFOCUS back")
+        rig.controller.leave()
+    }
+
+    /// An app's splash screen closes as its main window opens, over Mail. AppKit makes another window key as the key one
+    /// closes; told to Windows as a click there, that took the keys from the new main window and put it behind Mail.
+    func testAKeyWindowClosingMovesNoFocusInWindows() throws {
+        let rig = try Rig(); defer { rig.clean() }
+        XCTAssertTrue(rig.controller.enter())
+        let mailRow = ("42", 0, 0, 640, 480, "Mail")
+        try rig.answer([("43", 50, 50, 300, 200, "Splash"), mailRow], foreground: "43")
+        let mail = try XCTUnwrap(rig.factory.window("42")), splash = try XCTUnwrap(rig.factory.window("43"))
+        splash.onClose = { mail.act(.becameKey) } // as AppKit does, before close returns
+
+        try rig.log("BVAGENT WINCHANGED\n")
+        try rig.answer([("44", 20, 20, 800, 600, "Word"), mailRow], foreground: "44")
+        XCTAssertTrue(splash.closed)
+        XCTAssertFalse(rig.agent.contains { $0.hasPrefix("WINFOCUS") }, "\(rig.agent)")
+        XCTAssertEqual(rig.factory.window("44")?.activations, 1)
+        mail.act(.becameKey) // the user's click
+        XCTAssertEqual(rig.agent.last, "WINFOCUS 42")
         rig.controller.leave()
     }
 
