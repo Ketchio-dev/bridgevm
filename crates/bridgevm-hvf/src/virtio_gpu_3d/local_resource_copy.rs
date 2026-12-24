@@ -192,6 +192,13 @@ enum CopySource {
 }
 
 impl LocalCopy {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.regions
+            .iter()
+            .map(|copy| u64::from(copy.region.width) * u64::from(copy.region.height) * 4)
+            .sum()
+    }
+
     /// Copy the pixels. The blobs must still be mapped.
     pub(crate) fn run(&self, mem: &dyn GuestMemoryMut) {
         let mut scratch = Vec::new();

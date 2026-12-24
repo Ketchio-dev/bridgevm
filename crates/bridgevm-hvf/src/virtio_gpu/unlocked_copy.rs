@@ -120,6 +120,27 @@ struct CopyChain {
     response: Vec<u8>,
 }
 
+/// A guest-memory blt or flush up to this size (128x128 pixels) is copied under
+/// the lock: a few microseconds, about what a second hold and an interrupt of
+/// its own would cost. Reasoned from the 4 MB frame copy's 271 us, not measured.
+const SMALL_COPY_BYTES: u64 = 64 << 10;
+
+impl CopyWork {
+    fn is_small(&self, rect: Rect) -> bool {
+        let bytes = match self {
+            Self::Local(copy) => copy.bytes(),
+            Self::Flush {
+                source: FlushSource::Guest { .. },
+                width,
+                height,
+                ..
+            } => u64::from(rect.width.min(*width)) * u64::from(rect.height.min(*height)) * 4,
+            _ => return false,
+        };
+        bytes <= SMALL_COPY_BYTES
+    }
+}
+
 /// Whether a copy holds the device's pieces.
 #[derive(Debug, Default)]
 pub(crate) enum CopyState {
@@ -205,10 +226,11 @@ impl VirtioGpu {
     }
 
     /// Copy `rect` as `work` says: once the platform unlocks when unlocked
-    /// copies are on, else now.
+    /// copies are on and it is worth it, else now.
     pub(crate) fn start_copy(&mut self, rect: Rect, work: CopyWork, mem: &dyn GuestMemoryMut) {
         // Commands run only while no copy is out (process_queue).
         debug_assert!(!self.copy_pending());
+        let unlocked = self.unlocked_copy && !work.is_small(rect);
         let mut copy = GpuCopy {
             epoch: *lock_epoch(&self.copy_epoch),
             device_epoch: Arc::clone(&self.copy_epoch),
@@ -217,7 +239,7 @@ impl VirtioGpu {
             ran: false,
             chain: None,
         };
-        if self.unlocked_copy {
+        if unlocked {
             self.copy = CopyState::Queued(Box::new(copy));
         } else {
             copy.run(mem);

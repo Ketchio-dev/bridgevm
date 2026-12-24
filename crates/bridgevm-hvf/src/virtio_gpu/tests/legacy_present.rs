@@ -344,6 +344,26 @@ fn a_guest_memory_primary_is_flushed_on_the_queue_thread() {
     assert_eq!(stats.scanout_readbacks, 1);
     assert_eq!(stats.scanout_readback_bytes, LEN as u64);
 
+    // A tiny blt and its flush stay in the pass.
+    mem.write(page(0), &[4, 5, 6, 0xff]);
+    let corner = Rect {
+        width: 7,
+        height: 5,
+        ..whole
+    };
+    submit_control_readable_descs(&mut dev, &mut mem, &[&flush_req(62, corner)], 24);
+    dev.service_queue(&mut mem);
+    assert!(dev.take_copy().is_none(), "an unlock for 140 bytes");
+    assert_eq!(used_idx(&mem), used + 2);
+    assert_eq!(std::fs::read(&path).unwrap()[64..68], [4, 5, 6, 0]);
+    let mut blt = COPY;
+    (blt[11], blt[12]) = (7, 5);
+    submit_control_readable_descs(&mut dev, &mut mem, &[&submit(&blt)], 24);
+    dev.service_queue(&mut mem);
+    assert!(dev.take_copy().is_none(), "an unlock for 140 bytes");
+    assert_eq!(used_idx(&mem), used + 3);
+    assert_eq!(mem.read(page(0), 4), host[..4]);
+
     // A device reset before the run: the pages are the guest's again.
     submit_control_readable_descs(&mut dev, &mut mem, &[&flush], 24);
     dev.service_queue(&mut mem);
@@ -352,8 +372,8 @@ fn a_guest_memory_primary_is_flushed_on_the_queue_thread() {
     mem.write(page(0), &[9; 4]);
     copy.run(&mem);
     dev.finish_copy(copy, &mut mem);
-    assert_eq!(std::fs::read(&path).unwrap()[64..68], [1, 2, 3, 0]);
-    assert_eq!(used_idx(&mem), used + 1, "the old chain is not posted");
+    assert_eq!(std::fs::read(&path).unwrap()[64..68], [4, 5, 6, 0]);
+    assert_eq!(used_idx(&mem), used + 3, "the old chain is not posted");
     assert!(dev.gpu.fb_sink.is_some());
     assert_eq!(dev.gpu.scanout, vec![0; 1280 * 800 * 4]);
     std::fs::remove_file(path).unwrap();
