@@ -22,10 +22,11 @@ extension HvfEngineSession {
         // The Mac screen didn't move, but its guest pixel grid can change. Reuse the
         // screen-change path to remap windows and refresh their guest bounds.
         if let apps = appWindows {
-            let screen = apps.desktop
-            let next = HvfAppWindowsDesktop(visibleFrame: screen.visibleFrame, backingScale: screen.backingScale,
-                                           retina: config.retinaResizeSetting)
-            if next != screen { apps.useDesktop(next); return }
+            func remapped(_ screen: HvfAppWindowsDesktop) -> HvfAppWindowsDesktop {
+                .init(visibleFrame: screen.visibleFrame, backingScale: screen.backingScale, retina: config.retinaResizeSetting)
+            }
+            let next = remapped(apps.desktop), second = apps.second.map(remapped)
+            if next != apps.desktop || second != apps.second { apps.useDesktop(next, second: second); return }
         }
         flushDisplayResize() // Even unchanged pixels can need an explicit 100% scale.
     }

@@ -95,7 +95,7 @@ extension HvfVirtualMachineMenuState {
         if case .connected = session.connectionState { listsWindows = !session.pause.holdsInput }
         windowsAppsUnavailable = HvfGuestStartApps.unavailableReason(session)
         secondDisplay = session.config.usesSecondDisplay
-        secondDisplayAvailable = session.secondDisplay.drawn
+        secondDisplayAvailable = session.secondDisplay.drawn && session.appWindows == nil
         appWindowsOn = session.appWindows != nil || session.appWindowsPending != nil
         appWindowsAvailable = appWindowsOn
             || (HvfAppWindowsController.makeFactory != nil && HvfAppWindowsController.canEnter(session))

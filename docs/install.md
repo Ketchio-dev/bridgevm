@@ -368,8 +368,10 @@ dragged from one display to the other. Closing the window leaves the display on;
 
 Windows can show its sign-in screen on either display. Until you sign in, the
 keyboard works in both windows, but the mouse doesn't work in the second one.
-Files dropped on the second display go to the Windows desktop. App Windows and
-3D graphics aren't available while the setting is on.
+Files dropped on the second display go to the Windows desktop. In App Windows,
+each window shows on the Mac display that has its Windows display; with one Mac
+display, the windows of both show there. 3D graphics aren't available while the
+setting is on.
 
 ## Updating, rolling back, uninstalling
 

@@ -3596,6 +3596,7 @@ while ($true) {
                     elseif (-not (Test-BvSecondDisplay)) { Write-Line $h 'ERR DISPLAY2 none' 'ERR' }
                     else {
                         $shown = [BridgeVM.SecondDisplay]::SetMode($size[0], $size[1]) + "`r`n"
+                        $script:BvDisplay2Sized = $true # WINLIST tells its place
                         if ($size[2]) { $shown += [BridgeVM.SecondDisplay]::SetScale($true, [int]$size[2]) + "`r`n" }
                         Write-CommandResult $h @{ Exit = 0; Out = $shown }
                     }

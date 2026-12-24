@@ -103,7 +103,6 @@ final class HvfSecondDisplayTests: XCTestCase {
     func testItsSizeGoesToTheDeviceAndThenToWindows() throws {
         try withSession { session, _, root in
             XCTAssertTrue(session.secondDisplay.available)
-            XCTAssertFalse(HvfAppWindowsController.canEnter(session), "App Windows shows one desktop")
             let input = root.appendingPathComponent("input.ctl")
             if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
             session.secondDisplay.viewResized(to: CGSize(width: 1600, height: 1000), settled: true)
@@ -178,6 +177,147 @@ final class HvfSecondDisplayTests: XCTestCase {
             XCTAssertEqual(actions.first, "press:16384x16384")
             XCTAssertEqual(actions.last, "release:2/16384x16384")
             XCTAssertFalse(actions.dropFirst().contains { !$0.contains(":2/") }, "\(actions)")
+        }
+    }
+
+    // MARK: App Windows on both displays
+
+    private final class FakeWindow: HvfAppMacWindow {
+        var window: HvfAppWindow, frame: CGRect, crop: CGRect
+        let act: @MainActor (HvfAppWindowAction) -> Void
+        init(_ window: HvfAppWindow, _ frame: CGRect, _ crop: CGRect, _ act: @escaping @MainActor (HvfAppWindowAction) -> Void) {
+            self.window = window; self.frame = frame; self.crop = crop; self.act = act
+        }
+        func update(_ window: HvfAppWindow, frame: CGRect, crop: CGRect) { self.window = window; self.frame = frame; self.crop = crop }
+        func order(behind other: any HvfAppMacWindow) {}
+        func orderFront() {}
+        func activate() -> Bool { false }
+        func windowsAnswered() {}
+        func close() {}
+    }
+
+    private final class FakeFactory: HvfAppWindowFactory {
+        var made: [FakeWindow] = []
+        func makeWindow(for window: HvfAppWindow, frame: CGRect, crop: CGRect, owner: (any HvfAppMacWindow)?,
+                        act: @escaping @MainActor (HvfAppWindowAction) -> Void) -> any HvfAppMacWindow {
+            made.append(FakeWindow(window, frame, crop, act))
+            return made.last!
+        }
+    }
+
+    private static let mainScreen = CGRect(x: 0, y: 0, width: 1440, height: 875)
+    /// The Mac's other screen is left of the main one; Windows has its second display right of the first.
+    private static let leftScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1055)
+
+    private func enter(_ session: HvfEngineSession, _ root: URL, factory: FakeFactory, second: CGRect?) throws -> HvfAppWindowsController {
+        let input = root.appendingPathComponent("input.ctl")
+        if !FileManager.default.fileExists(atPath: input.path) { try Data().write(to: input) }
+        func desktop(_ frame: CGRect) -> HvfAppWindowsDesktop { .init(visibleFrame: frame, backingScale: 1, retina: nil) }
+        let controller = HvfAppWindowsController(session: session, factory: factory, desktop: desktop(Self.mainScreen)) { _ in }
+        controller.secondDesktop = { second.map(desktop) }
+        XCTAssertTrue(controller.enter())
+        return controller
+    }
+
+    private func say(_ text: String, _ session: HvfEngineSession, _ root: URL) throws {
+        let handle = try FileHandle(forWritingTo: root.appendingPathComponent("run.log"))
+        try handle.seekToEnd(); try handle.write(contentsOf: Data(text.utf8)); try handle.close()
+        session.poll()
+    }
+
+    /// Notepad on Windows' second display, right of the first, and Mail on the first.
+    private func list(_ session: HvfEngineSession, _ root: URL) throws {
+        let list = try XCTUnwrap(control(session).last { $0.hasPrefix("WINLIST ") })
+        func title(_ text: String) -> String { Data(text.utf8).base64EncodedString() }
+        try say("BVAGENT \(list) WIN 42 7 1540 100 640 480 \(title("Notepad")) d2=1440,0,1920,1055\n"
+            + "BVAGENT \(list) WIN 43 7 10 20 300 200 \(title("Mail"))\nBVAGENT \(list) WINEND\n", session, root)
+    }
+
+    private func control(_ session: HvfEngineSession) throws -> [String] {
+        try String(contentsOfFile: session.config.ctlFilePath, encoding: .utf8).split(separator: "\n").map(String.init)
+    }
+
+    func testAppWindowsPutsEachWindowOnTheMacDisplayOfItsWindowsDisplay() throws {
+        try withSession(negotiated: false) { session, _, root in
+            let factory = FakeFactory()
+            let controller = try enter(session, root, factory: factory, second: Self.leftScreen)
+            defer { controller.leave() }
+            XCTAssertTrue(try String(contentsOf: root.appendingPathComponent("input.ctl"), encoding: .utf8).contains("RESIZE2 1920x1055\n"))
+            try list(session, root)
+            let notepad = try XCTUnwrap(factory.made.first { $0.window.id == "42" })
+            let mail = try XCTUnwrap(factory.made.first { $0.window.id == "43" })
+            XCTAssertEqual(notepad.window.display, .second)
+            XCTAssertEqual(notepad.frame, CGRect(x: -1820, y: 475, width: 640, height: 480))
+            XCTAssertEqual(notepad.crop, CGRect(x: 100, y: 100, width: 640, height: 480), "in that display's own picture")
+            XCTAssertEqual([mail.window.display == .first, mail.frame.minX == 10], [true, true])
+
+            notepad.act(.moved(notepad.frame.offsetBy(dx: 50, dy: 0)))
+            XCTAssertEqual(try control(session).last, "WINBOUNDS 42 1590 100 640 480", "on the same display")
+            mail.act(.moved(CGRect(x: -1000, y: 300, width: 300, height: 200)))
+            XCTAssertEqual(try control(session).last, "WINBOUNDS 43 2360 555 300 200", "taken to the other one, it stays there")
+            notepad.act(.moved(CGRect(x: 200, y: 300, width: 640, height: 480)))
+            XCTAssertEqual(try control(session).last, "WINBOUNDS 42 200 95 640 480", "and back to the first")
+
+            try say("BVAGENT WINCHANGED at=1 move=42,1000,95,640,480\n", session, root) // 440 of 640 on the first
+            XCTAssertEqual(notepad.window.display, .first)
+            XCTAssertEqual(notepad.frame, CGRect(x: 1000, y: 300, width: 640, height: 480))
+            XCTAssertEqual(factory.made.count, 2, "moved, not made again: a drag goes on")
+
+            @MainActor func lists() throws -> Int { try control(session).filter { $0.hasPrefix("WINLIST ") }.count }
+            let before = try lists()
+            try say("| BVDISPLAY2 target=1920x1055 result=0 at=1440,0,1920x1055\n", session, root)
+            XCTAssertEqual(try lists(), before + 1, "its place on Windows' desktop may have changed")
+        }
+    }
+
+    func testOneMacDisplayShowsTheWindowsOfBoth() throws {
+        try withSession(negotiated: false) { session, _, root in
+            session.secondDisplay.viewResized(to: CGSize(width: 1280, height: 720), settled: true)
+            let factory = FakeFactory()
+            let controller = try enter(session, root, factory: factory, second: nil)
+            try list(session, root)
+            let notepad = try XCTUnwrap(factory.made.first { $0.window.id == "42" })
+            XCTAssertEqual(notepad.frame, CGRect(x: 100, y: 295, width: 640, height: 480))
+            notepad.act(.moved(notepad.frame.offsetBy(dx: 0, dy: -10)))
+            XCTAssertEqual(try control(session).last, "WINBOUNDS 42 1540 110 640 480", "it stays on its display")
+            controller.leave()
+            XCTAssertEqual(try control(session).last { $0.hasPrefix("DISPLAY2 ") }, "DISPLAY2 1280 720", "its window's size again")
+        }
+    }
+
+    /// Windows has the second display on the right and the Mac has that screen on the left: the pointer still goes to
+    /// what is under it on the Mac.
+    func testAnAppWindowDraggedToTheOtherMacDisplayGoesThereInWindows() throws {
+        try withSession { session, sent, root in
+            for display in [HvfGuestDisplay.first, .second] {
+                try HvfFramebufferAvailabilityFixture.writeFrame(root.appendingPathComponent(display.framebuffer))
+            }
+            let controller = try enter(session, root, factory: FakeFactory(), second: Self.leftScreen)
+            defer { controller.leave() }
+            try list(session, root)
+            let frame = CGRect(x: 100, y: 300, width: 640, height: 480)
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let view = FBLayerView(session: session, crop: CGRect(x: 0, y: 0, width: 640, height: 480))
+            window.contentView = view
+            view.stopDisplayLink()
+            view.show(NSImage(size: Self.mainScreen.size), guestSize: Self.mainScreen.size)
+            defer { view.teardown(); window.close() }
+            XCTAssertTrue(view.guestInputAvailable)
+            func event(_ type: NSEvent.EventType, _ screen: CGPoint) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: screen.x - 100, y: screen.y - 300), modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 300, y: 700)))
+            let end = CGPoint(x: -960, y: 527.5) // the middle of the left screen
+            view.mouseDragged(with: try event(.leftMouseDragged, end))
+            view.refreshFrame(at: 1)
+            view.show(display: .second) // Windows moved the window there meanwhile
+            view.mouseUp(with: try event(.leftMouseUp, end))
+            let actions = try sent()
+            XCTAssertEqual(actions.count, 3, "\(actions)")
+            XCTAssertTrue(actions.first?.hasPrefix("press:") == true && actions.first?.contains("2/") == false)
+            XCTAssertEqual(Array(actions.dropFirst()), ["move:2/16384x16384", "release:2/16384x16384"])
         }
     }
 }

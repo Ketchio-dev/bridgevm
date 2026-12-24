@@ -25,6 +25,8 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     /// The window's points, or with Retina resolution its backing pixels, as the first display's.
     private(set) var resize = HvfDisplayResizeRequest()
     private(set) var window: NSWindow?
+    /// Where it is on Windows' desktop, in guest pixels, while App Windows lists the windows.
+    var place: CGRect?
     /// Windows has drawn on the display in this run. Once is enough: a window the user closed stays closed.
     private(set) var drawn = false
 
@@ -54,7 +56,7 @@ final class HvfSecondDisplay: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        guard drawn else { return }
+        guard drawn, session.appWindows == nil else { return } // App Windows shows its windows on their own
         let window = window ?? makeWindow()
         self.window = window
         window.orderFront(nil)
