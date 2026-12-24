@@ -128,6 +128,21 @@ print(json.dumps(report))
             self.assertNotIn("lastOwnedExit", await observe())
         self.assertEqual(self.fixture.commands, [])
 
+    async def test_keyboard_guidance_distinguishes_digits_shortcuts_and_holds(self):
+        async with self.client("--vm", self.vm, "--allow", "input") as client:
+            tools = {tool.name: tool.description for tool in (await client.list_tools()).tools}
+            key = tools["bridgevm_key"]
+            for example in ("bridgevm_text", 'text="7"', "ctrl+7", "down:", "up:"):
+                self.assertIn(example, key)
+            self.assertIn("confirmedCodepoints", tools["bridgevm_text"])
+            await self.call(client, "key", vm=self.vm, key="down:ctrl", error=True)
+            self.assertEqual(self.fixture.commands, [])
+            await self.call(client, "key", vm=self.vm, key="ctrl+7")
+            typed = await self.call(client, "text", vm=self.vm, text="7")
+            self.assertEqual(typed["confirmedCodepoints"], 1)
+            self.assertEqual([c.split()[0] for c in self.fixture.commands], ["KEYINPUT", "INPUTCAPS", "TEXTINPUT"])
+            self.assertEqual([base64.b64decode(c.split()[2]) for c in self.fixture.commands[::2]], [b"ctrl+7", b"7"])
+
     async def test_input_info_queries_only_guest_tools(self):
         async with self.client("--vm", self.vm, "--allow", "input-info") as client:
             tools = (await client.list_tools()).tools

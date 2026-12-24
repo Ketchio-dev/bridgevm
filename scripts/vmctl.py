@@ -615,8 +615,15 @@ def parser():
         "app_id", metavar="APP_ID", help="Exact ID returned by apps")
     guest_command("exec").add_argument("--file", type=Path, help="PowerShell source; otherwise read stdin")
     guest_command("input-capabilities", help="Show reported Guest Tools input support without sending input")
-    guest_command("key").add_argument("value", help="e.g. enter, ctrl+v, win+r")
-    source = guest_command("text").add_mutually_exclusive_group(required=True)
+    guest_command("key", help="Send a named key or shortcut, not literal text", description=(
+        "Use lowercase names and modifiers in win, ctrl, alt, shift order. For literal digits, letters or "
+        "punctuation use text, e.g. vmctl.py text MY_VM 7. Prefer one shortcut to a hold. If keyHold is "
+        "supported, pair down:ctrl with up:ctrl. Check Windows before retrying uncertain input."
+    )).add_argument("value", help="e.g. enter, ctrl+7, ctrl+shift+left, win+r")
+    source = guest_command("text", help="Send literal Unicode text, including single digits", description=(
+        "Send text to the focused control, not physical keystrokes. Use key for shortcuts. "
+        "confirmedCodepoints counts guest receipts, not visible text. Check Windows before retrying."
+    )).add_mutually_exclusive_group(required=True)
     source.add_argument("value", nargs="?", help="Unicode text (no clipboard use)")
     source.add_argument("--stdin", action="store_true", help="Read UTF-8 text through EOF, keeping line endings")
     pointer = guest_command("pointer")

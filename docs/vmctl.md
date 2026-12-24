@@ -283,12 +283,21 @@ visible characters. It does not prove what the application consumed. An
 unconfirmed request may still take effect. Check Windows before retrying so
 you don't duplicate text.
 
-`key` accepts the guest key protocol, including `enter`, `ctrl+v`, `win+r`
-and held-key forms such as `down:ctrl` / `up:ctrl`. Both `key` and `pointer`
-require a matching receipt for the full event count. If confirmation fails, check the
-VM before repeating the action. An input receipt confirms event insertion
-or window-message dispatch, depending on the negotiated path; verify the application result separately. It does not
-prove that an arbitrary application changed or saved its document.
+Use `text MY_VM 7` to type a digit, not `key MY_VM 7`. Text sends characters,
+not physical key presses. `key` taps a lowercase named key (`enter`, `space`,
+`left`, `f5`), a modifier (`win`) or a shortcut (`ctrl+7`, `win+r`). Use
+modifiers once each in `win`, `ctrl`, `alt`, `shift` order, as in
+`ctrl+shift+left`. Letters, digits and punctuation need a non-Shift modifier
+in a shortcut (`ctrl+minus`); use `text` for literal characters, including
+uppercase letters. Guest Tools cannot send `ctrl+alt+delete`.
+
+`up` and `down` tap arrows. With `keyHold` support, the CLI also accepts
+`down:ctrl` and `up:ctrl` as separate requests. Pair each hold with a release
+of the same action; a held modifier can affect later input. Prefer a single
+shortcut when possible. Both `key` and `pointer` require a matching receipt
+for the full event count. This confirms insertion, not application handling.
+Check Windows after uncertain input; never automatically resend or substitute
+text for a failed key request.
 
 `exec` runs PowerShell as the existing guest agent user, with that user's
 permissions. `--file` reads UTF-8 with or without a BOM and preserves line

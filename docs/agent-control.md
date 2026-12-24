@@ -202,7 +202,20 @@ Example tool sequence after allowing lifecycle and input:
 
 Pointer coordinates are absolute, 0–32767 on each axis; the center is about
 `{"vm":"dev-vm","action":"click","x":16384,"y":16384}`. Scroll ticks are signed,
-positive up. Keys are single taps or chords, not `down:` or `up:` actions.
+positive up.
+
+To type **7** into a focused text field, use `bridgevm_text` with
+`{"vm":"dev-vm","text":"7"}`, not `bridgevm_key` with `"key":"7"`. Text
+is not a physical key press. If an app needs a button press instead, identify
+the button in a fresh screenshot before clicking it. Check the app first;
+never automatically switch input methods after an uncertain result.
+
+`bridgevm_key` taps one lowercase named key (`enter`, `tab`, `left`, `f5`) or
+shortcut (`ctrl+7`, `ctrl+shift+left`, `win+r`). Order modifiers as `win`,
+`ctrl`, `alt`, `shift`. Use text for bare letters, digits and punctuation or
+their shifted characters. Guest Tools rejects `shift+a` and `ctrl+alt+delete`.
+`up` and `down` tap the arrow keys. The `up:` and
+`down:` hold forms are CLI-only, even if Guest Tools reports `keyHold`.
 
 **Input is powerful:** it can open a shell, run commands, use clipboard shortcuts
 and change files. Restrict it as carefully as `exec`. The Windows user may have

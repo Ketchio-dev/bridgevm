@@ -141,6 +141,14 @@ class NativeCommandTests(unittest.TestCase):
         options = vmctl.parser().parse_args(args)
         self.assertEqual((options.library, options.vm, options.value), ("/A/--library=/B", "pause", "--help"))
 
+    def test_keyboard_guidance_shows_text_for_digits_and_paired_cli_holds(self):
+        with patch("sys.stdout", new=io.StringIO()) as out, self.assertRaises(SystemExit) as done:
+            vmctl.main(["key", "--help"])
+        self.assertEqual(done.exception.code, 0)
+        help_text = " ".join(out.getvalue().split())
+        for example in ("text MY_VM 7", "ctrl+7", "down:ctrl", "up:ctrl"):
+            self.assertIn(example, help_text)
+
     def test_text_requires_exactly_one_source_before_dispatch(self):
         for args in (["text", "work"], ["text", "work", "literal", "--stdin"], ["text", "--stdin", "work", "literal"]):
             with self.subTest(args=args), patch.object(vmctl, "Guest") as guest, patch("sys.stderr", io.StringIO()):
@@ -583,6 +591,13 @@ class GuestJSONTests(unittest.TestCase):
                 guest.return_value.run.return_value = code, output
                 self.assertEqual(self.result(["exec", "work"], status, stdin="Write-Output 'secret'"), {"output": output})
                 guest.return_value.run.assert_called_once()
+
+    def test_unsupported_digit_key_is_not_replayed_as_text(self):
+        with patch.object(vmctl, "Guest") as guest, patch.object(vmctl.uuid, "uuid4", return_value="req"):
+            run = guest.return_value.run
+            run.return_value = 1, "BVINPUT_FAILED req unsupported-key-input"
+            self.result(["key", "work", "7"], 1)
+            run.assert_called_once_with("KEYINPUT req Nw==")
 
     def test_input_and_resize_report_the_checked_result_once(self):
         for verb, value, receipt in [("key", "enter", "BVINPUT_INSERTED req 2"),
