@@ -52,8 +52,8 @@ final class NativeCLISetTests: XCTestCase {
             XCTAssertEqual(parsed.command, .set("vm", setting))
             XCTAssertTrue(parsed.json)
             let other = values == ["network=on"] ? "retina=on" : "network=on"
-            for bad in [["set", "vm"], ["set"] + values, ["set", "../vm"] + values, ["start", "vm"] + values,
-                        ["set", "vm", other] + values, ["set", "vm"] + values + values.suffix(1)] {
+            let prefixes: [[String]] = [["set"], ["set", "../vm"], ["start", "vm"], ["set", "vm", other], ["set", "vm", values[values.count - 1]]]
+            for bad in [["set", "vm"]] + prefixes.map({ $0 + values }) {
                 XCTAssertThrowsError(try NativeCLIOptions.parse(arguments: bad), "Accepted \(bad)")
             }
         }

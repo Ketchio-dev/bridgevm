@@ -429,7 +429,7 @@ namespace BridgeVM {
         $buf = New-Object byte[] 64
         $clock = [Diagnostics.Stopwatch]::StartNew()
         [BridgeVM.BvPushFixture]::CopyLater('push-1', 300)
-        $got = [BridgeVM.BvClipWatch]::Read($r, $buf)
+        do { $got = [BridgeVM.BvClipWatch]::Read($r, $buf) } while ($got -eq -5)  # Who draws the pointer, not the clipboard.
         $ms = $clock.ElapsedMilliseconds
         Assert ($got -eq -1 -and $ms -ge 250 -and $ms -lt 3000) "a clipboard change cancels the waiting read: $got after $ms ms"
         # One copy can move the sequence number again a little later (clipboard

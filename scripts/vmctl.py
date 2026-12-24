@@ -855,7 +855,8 @@ def linux_get(guest, options, folder):
     staged = folder / "file"
     linux_copy(guest, "get", options.path, staged)
     mark = f"0083;{int(time.time()):x};BridgeVM;{str(uuid.uuid4()).upper()}"
-    subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", mark, staged], check=True, capture_output=True)
+    if sys.platform == "darwin":  # The tests also run on Linux.
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", mark, staged], check=True, capture_output=True)
     return staged
 
 

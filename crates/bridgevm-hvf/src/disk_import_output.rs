@@ -83,7 +83,10 @@ impl RawOutput {
 /// A volume that keeps no holes (exFAT) needs the whole virtual size: refuse
 /// before the copy fills the drive. Elsewhere the image takes what it holds.
 fn require_room(file: &File, size: u64) -> io::Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    let holes = true;
     // SAFETY: a plain query on an open descriptor.
+    #[cfg(target_os = "macos")]
     let holes = unsafe { libc::fpathconf(file.as_raw_fd(), libc::_PC_MIN_HOLE_SIZE) } > 0;
     match crate::nvme::volume_of(file) {
         Some((free, _)) if !holes && free < size.saturating_add(MARGIN) => {
