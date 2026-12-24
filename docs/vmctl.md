@@ -86,7 +86,7 @@ health check. Each later command checks the current run independently.
 ## Machine-readable guest results
 
 Add `--json` after `wait-guest`, `apps`, `launch-app`, `windows`, `exec`,
-`input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize` or `screenshot`.
+`input-capabilities`, `caret`, `key`, `text`, `pointer`, `resize`, `frame-size` or `screenshot`.
 Global options such as `--timeout` still
 go before the command.
 
@@ -129,6 +129,18 @@ PowerShell script prints `not ready` and exits 7:
 Usage errors still print usage to stderr and exit 2. Native commands such
 as `list`, `status`, `start` and `stop` keep their own [native JSON schemas
 and exit rules](app-cli.md); they are not wrapped.
+
+## Check frame size without a screenshot
+
+Run `python3 scripts/vmctl.py frame-size MY_VM --json` to read the published
+2D framebuffer header for the current app-owned run. For example,
+`metadata` can be `{"scope":"last-published-2d-frame","width":1440,"height":900}`.
+This reads no pixels, creates no image and sends no command to Windows.
+
+The size can differ from the saved startup resolution. A frame can be stale
+or show firmware, especially during startup or a display change. Do not infer
+Windows DPI, the number of displays or current 3D output. If no stable frame
+is available, check `status` and wait for the display to publish one.
 
 ## Wait for changed pixels
 
