@@ -305,11 +305,6 @@ jobs:
       - name: Linux desktop launcher contracts (APFS, no VM)
         if: ${{ !cancelled() }}
         run: /usr/bin/python3 -B scripts/linux/test-run-desktop.py -v
-      - name: Production Swift input driver transport
-        if: ${{ !cancelled() }}
-        run: |
-          bash scripts/build-production-input-driver.sh "$RUNNER_TEMP/production-input-driver"
-          python3 tests/integration/production-input-driver-test.py "$RUNNER_TEMP/production-input-driver"
       - name: Window inventory restart ordering
         if: ${{ !cancelled() }}
         run: bash scripts/check-window-inventory-restart.sh
@@ -326,10 +321,10 @@ jobs:
       - name: Every guest PowerShell contract
         shell: powershell
         run: |
-          # Two need PowerShell 7 or Python and run in "repository checks"; the
-          # paste one needs the app's output and runs below.
+          # The firstboot stand-ins need PowerShell 7 and run in "repository checks";
+          # the paste contract needs the app's output and runs below.
           $tests = Get-ChildItem scripts/test-*.ps1, tests/integration/*-contract.ps1, tests/integration/guest-tools-installer.ps1 |
-            Where-Object Name -notin test-bvagent-firstboot-acl.ps1, test-guest-input-controller-wire.ps1, clipboard-paste-command-contract.ps1
+            Where-Object Name -notin test-bvagent-firstboot-acl.ps1, clipboard-paste-command-contract.ps1
           $failed = foreach ($test in $tests) {
             Write-Host "== $($test.Name)"
             powershell -NoProfile -ExecutionPolicy Bypass -File $test.FullName | Out-Host
@@ -410,10 +405,8 @@ jobs:
               *.sh) bash "$test" ;;
             esac
           done
-      - name: Guest contracts that need PowerShell 7
-        run: |
-          pwsh -NoProfile -File scripts/test-bvagent-firstboot-acl.ps1
-          pwsh -NoProfile -File scripts/test-guest-input-controller-wire.ps1
+      - name: First-boot folder lock with stand-in ACL commands
+        run: pwsh -NoProfile -File scripts/test-bvagent-firstboot-acl.ps1
 
   stable-advisory:
     name: latest stable advisory

@@ -18,8 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "scripts/win-assets"
 WORKLOAD, LAUNCHER = ASSETS / "bv-product-e2e-bitlocker.ps1", ASSETS / "bv-product-e2e-bitlocker-launch.ps1"
 CONTRACT = ROOT / "tests/integration/t19-bitlocker-guest-contract.ps1"
-RUNNER = ROOT / "tests/integration/windows-guest-pwsh-contracts.ps1"
-WORKFLOW = ROOT / ".github/workflows/agent-caret-contract.yml"
 ALLOWED = {"GetConversionStatus", "GetProtectionStatus", "GetLockStatus", "GetKeyProtectors", "GetKeyProtectorType",
            "GetKeyProtectorPlatformValidationProfile", "ProtectKeyWithTPM", "Encrypt"}
 DENIED = (r"NumericalPassword", r"KeyPackage", r"RecoveryPassword", r"RecoveryInformation", r"ExternalKey",
@@ -139,14 +137,6 @@ class BitLockerGuestContract(unittest.TestCase):
         names = block[:block.index("\ndo\n")].replace("\\\n", " ").split()
         for name in ("bv-product-e2e-bitlocker-launch.ps1", "bv-product-e2e-bitlocker.ps1", "bv-product-e2e-tpm.cs"):
             self.assertEqual(names.count(name), 1, name)
-
-    def test_the_existing_windows_job_runs_both_guest_contracts(self) -> None:
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("        shell: powershell\n        run: tests/integration/windows-guest-pwsh-contracts.ps1\n", workflow)
-        self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", workflow)
-        runner = RUNNER.read_text(encoding="utf-8")
-        self.assertIn("foreach ($Contract in 't17-tpm-pcr-contract.ps1', 't19-bitlocker-guest-contract.ps1') {", runner)
-        self.assertIn("if ($LASTEXITCODE -ne 0) { throw", runner)
 
     @unittest.skipUnless(shutil.which("pwsh"), "pwsh is not installed")
     def test_powershell_contract_passes(self) -> None:

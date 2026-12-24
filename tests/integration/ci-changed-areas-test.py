@@ -23,7 +23,7 @@ INCLUDE = re.compile(r'include(?:_str|_bytes)?!\s*\(\s*(?:concat!\s*\(\s*env!\s*
 CASES = {
     "README.md docs/app-cli-create.md site/styles.css .github/workflows/release.yml": "",
     "scripts/linux/run-desktop.py scripts/perf/vm_bench.py scripts/vmctl.py tests/integration/vmctl-test.py": "contracts",
-    "scripts/live-gates/guest_input_queue.py": "contracts native",
+    "scripts/live-gates/bridgevm-live": "contracts native",
     "scripts/win-assets/bv-window-inventory.cs": "contracts native windows",
     "apps/macos/Sources/BridgeVMControl/BridgeVMMark.swift": "contracts native swift_build",
     "crates/bridgevm-hvf/src/lib.rs": "contracts native rust_build venus",

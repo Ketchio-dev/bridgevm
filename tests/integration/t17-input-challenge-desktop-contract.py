@@ -9,7 +9,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 GUEST = ROOT / "scripts/win-assets/bv-product-e2e.ps1"
 SHARE = ROOT / "apps/macos/Sources/BridgeVMProductE2E/T17InputChallengeShare.swift"
-WINDOWS = ROOT / ".github/workflows/t17-guest-challenge-contract.yml"
 
 
 def challenge() -> str:
@@ -38,12 +37,6 @@ class InputChallengeDesktop(unittest.TestCase):
         share = SHARE.read_text(encoding="utf-8")
         for needle in ('cursor=[0-9]{1,4}x[0-9]{1,4} dismissed=[0-9]{1,2}$"#', "data.count <= 128", '.map { "guest form saw \\($0)" }'):
             self.assertIn(needle, share)
-
-    def test_windows_runner_compiles_the_bindings_and_builds_the_form(self) -> None:
-        workflow = WINDOWS.read_text(encoding="utf-8")
-        self.assertIn("runs-on: windows-2025", workflow)
-        self.assertIn("shell: powershell", workflow)
-        self.assertIn("run: scripts/test-bv-product-e2e-challenge.ps1", workflow)
 
 
 if __name__ == "__main__":
