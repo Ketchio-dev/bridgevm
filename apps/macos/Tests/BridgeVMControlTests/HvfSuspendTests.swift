@@ -67,7 +67,7 @@ final class HvfSuspendTests: XCTestCase {
     func testChangesToTheMachineWaitForASuspendedWindows() throws {
         let (fixture, library, saved, session, state) = try suspendedVM(); defer { fixture.clean() }
         let file = fixture.registration(saved), before = try Data(contentsOf: file)
-        XCTAssertEqual(session.applyResources(memMiB: 8192, cpus: 2).message, HvfSuspend.resumeFirst)
+        XCTAssertEqual(session.applyResources(memMiB: 2048, cpus: 1).message, HvfSuspend.resumeFirst)
         XCTAssertEqual(session.applyNetworkToggle(false).message, HvfSuspend.resumeFirst)
         XCTAssertEqual(session.applyGuestResolution("1920x1080").message, HvfSuspend.resumeFirst)
         XCTAssertEqual(session.applyExperimental3DToggle(true).message, HvfSuspend.resumeFirst)
