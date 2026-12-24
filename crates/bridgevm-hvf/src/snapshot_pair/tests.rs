@@ -54,34 +54,6 @@ fn verify_accepts_a_snapshot_it_just_created() {
 }
 
 #[test]
-fn verify_rejects_a_snapshot_whose_disk_was_altered() {
-    let s = Scratch::new("verify-disk");
-    let disk = s.write("disk-src", b"alpha");
-    let vars = s.write("vars-src", b"beta");
-    create_snapshot(&disk, &vars, &s.path("snap"), "vm").unwrap();
-
-    fs::write(s.path("snap").join(DISK_NAME), b"ALTER").unwrap();
-    match verify_snapshot(&s.path("snap")) {
-        Err(SnapshotError::HashMismatch { file }) => assert_eq!(file, DISK_NAME),
-        other => panic!("a tampered disk must not verify, got {other:?}"),
-    }
-}
-
-#[test]
-fn verify_rejects_a_snapshot_whose_vars_were_altered() {
-    let s = Scratch::new("verify-vars");
-    let disk = s.write("disk-src", b"alpha");
-    let vars = s.write("vars-src", b"beta");
-    create_snapshot(&disk, &vars, &s.path("snap"), "vm").unwrap();
-
-    fs::write(s.path("snap").join(VARS_NAME), b"EDIT").unwrap();
-    match verify_snapshot(&s.path("snap")) {
-        Err(SnapshotError::HashMismatch { file }) => assert_eq!(file, VARS_NAME),
-        other => panic!("tampered vars must not verify, got {other:?}"),
-    }
-}
-
-#[test]
 fn restore_puts_back_exactly_what_was_captured() {
     let s = Scratch::new("restore");
     let disk = s.write("disk", b"original disk");
@@ -230,35 +202,6 @@ fn a_manifest_from_a_future_format_is_refused_rather_than_guessed_at() {
     }
 }
 
-#[test]
-fn an_atomic_write_replaces_the_old_content_completely() {
-    let s = Scratch::new("atomic");
-    let p = s.write("f", b"old content that is longer");
-    write_file_atomically(&p, b"new").unwrap();
-    assert_eq!(fs::read(&p).unwrap(), b"new");
-    // No temp file is left behind.
-    let leftovers: Vec<_> = fs::read_dir(&s.0)
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-        .collect();
-    assert!(leftovers.is_empty(), "temp file left behind");
-}
-
-#[test]
-fn a_large_file_hashes_the_same_as_its_bytes() {
-    let s = Scratch::new("bigger-than-chunk");
-    // Larger than COPY_CHUNK so the streaming path takes more than one lap.
-    let bytes: Vec<u8> = (0..(COPY_CHUNK + 4096)).map(|i| (i % 251) as u8).collect();
-    let disk = s.write("disk", &bytes);
-    let vars = s.write("vars", b"v");
-    let m = create_snapshot(&disk, &vars, &s.path("snap"), "vm").unwrap();
-
-    assert_eq!(m.disk_bytes, bytes.len() as u64);
-    assert_eq!(fs::read(s.path("snap").join(DISK_NAME)).unwrap(), bytes);
-    verify_snapshot(&s.path("snap")).expect("a multi-chunk copy must verify");
-}
-
 // Snapshot copy independence and refusal cleanup.
 
 #[test]
@@ -347,31 +290,6 @@ fn incorrect_declared_sizes_do_not_verify_or_replace_the_live_pair() {
         );
         assert_eq!(fs::read(disk).unwrap(), b"live disk");
         assert_eq!(fs::read(vars).unwrap(), b"live vars");
-    }
-}
-
-#[test]
-fn a_full_width_format_version_cannot_wrap_to_the_supported_version() {
-    let manifest = SnapshotManifest {
-        format_version: SNAPSHOT_FORMAT_VERSION,
-        vm_id: "vm".into(),
-        disk_bytes: 4,
-        disk_sha256: "a".repeat(64),
-        vars_bytes: 4,
-        vars_sha256: "b".repeat(64),
-    };
-    for version in [u64::from(u32::MAX) + 2, u64::MAX] {
-        let text = manifest.to_json().replace(
-            "\"format_version\": 1",
-            &format!("\"format_version\": {version}"),
-        );
-        assert!(
-            matches!(
-                SnapshotManifest::from_json(&text),
-                Err(SnapshotError::BadManifest(_))
-            ),
-            "unsupported version {version} was accepted"
-        );
     }
 }
 

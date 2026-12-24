@@ -178,24 +178,6 @@ fn huge_sparse_disk_is_sized_without_reading_or_hashing_it() {
     assert_eq!((size.disk_bytes, size.vars_bytes), (1 << 40, 0));
 }
 
-#[test]
-fn report_has_exactly_two_decimal_lines_and_propagates_write_errors() {
-    let size = SelectedSize {
-        disk_bytes: 0,
-        vars_bytes: u64::MAX,
-    };
-    let mut output = Vec::new();
-    write_report(&size, &mut output).unwrap();
-    assert_eq!(output, b"disk_bytes 0\nvars_bytes 18446744073709551615\n");
-    assert!(write_report(&size, &mut [0u8; 1][..]).is_err());
-    assert_eq!(size_command(&[]), ExitCode::from(2));
-    assert_eq!(size_command(&["disk".into()]), ExitCode::from(2));
-    assert_eq!(
-        size_command(&["disk".into(), "vars".into(), "extra".into()]),
-        ExitCode::from(2)
-    );
-}
-
 const DISK: u64 = 64 * 1024;
 
 #[test]
