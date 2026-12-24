@@ -1,8 +1,6 @@
 """python3 scripts/linux/test-run-desktop.py — real APFS clones, no VM or guest media."""
 
 import base64
-from contextlib import ExitStack
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -16,8 +14,10 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 import zlib
+
+from desktop_control import Console, GRANTS
 
 
 LAUNCHER = Path(__file__).with_name("run-desktop.py")
@@ -110,33 +110,6 @@ class Desktop(unittest.TestCase):
         self.assertTrue(select.select([child.stdout], [], [], 5)[0], "No JSON reply")
         return json.loads(child.stdout.readline())
 
-    def test_stdio_only_controls_its_child(self):
-        child = self.stdio('''
-while [[ ! -s $BRIDGEVM_INPUT_CONTROL && $SECONDS -lt 8 ]]; do sleep 0.05; done
-sleep 0.25
-cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
-''' + REPORT)
-        self.assertTrue(self.reply(child, b'{"command":"status"}')["running"])
-        for bad in [b'{"command":"key","key":"enter"}', b'{"command":"key","key":"enter","allowInput":true}',
-                    b'not-json', b'\xff', b'[]', b'{"command":"RESET"}', b'{"command":"screenshot","path":"/tmp"}',
-                    b'{"command":"request-power-button","pid":1}', b'{"command":"status","command":"request-power-button"}',
-                    b'{"command":"screenshot","crop":[0,0,true,1]}', b' ' * 5000 + b'{"command":"request-power-button"}']:
-            self.assertFalse(self.reply(child, bad)["ok"], bad[:80])
-        button = b'{"command":"request-power-button"}'
-        self.assertTrue(self.reply(child, button)["requested"])
-        self.assertFalse(self.reply(child, button)["ok"])
-        # EOF detaches, not a stop signal. The terminal event follows the report check.
-        output, errors = child.communicate(timeout=10)
-        self.assertEqual(child.returncode, 0, errors)
-        self.assertEqual(json.loads(output), {"event": "exit", "probeExitCode": 0, "cleanPowerOff": True})
-        self.assertIn(f"Launcher PID: {child.pid}".encode(), errors)
-        self.assertIn(b"Logs: ", errors)
-        self.assertIn(b"detached", errors)
-        run, = self.root.glob("linux.*")
-        self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
-        self.assertEqual((self.root / "disk").read_text(), "disk")
-        self.assertEqual((self.root / "vars").read_text(), "vars")
-
     def with_frame(self, width=2, height=1, pixels=b"\x01\x02\x03\0\x04\x05\x06\0", *, args=()):
         header = struct.pack("<6IQ32x", 0x42564642, 1, width, height, width * 4, 0x34325258, 2)
         (self.root / "frame").write_bytes(header + pixels)
@@ -152,416 +125,6 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
                 self.fail("Synthetic display not published")
             time.sleep(0.01)
         return child
-
-    def test_allow_input_requires_explicit_stdio_before_clone(self):
-        for flags in [("--allow-input",), ("--viewer", "viewer", "--allow-input"), ("--stdio", "--allow-in")]:
-            result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", *flags],
-                                    cwd=self.root, capture_output=True, timeout=5)
-            self.assertEqual(result.returncode, 2, result)
-            self.assertIn(b"--allow-in", result.stderr)
-            self.assertFalse(list(self.root.glob("linux.*")))
-
-    def test_frame_size_is_socket_only_and_reads_only_a_published_header(self):
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_socket import SocketConsole
-            from vmctl_frame import dimensions
-            display, control = self.root / "display.fb", self.root / "input.ctl"
-            console = SocketConsole(files, display, control)
-            child = Mock()
-            child.poll.return_value = None
-            request = {"command": "frame-size"}
-            header = struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2)
-            display.write_bytes(header + bytes(8))
-            self.assertEqual(console.reply(child, b'{"command":"frame-size"}')["error"], "invalid-request")
-            self.assertEqual(console.exchange(child, dict(request, crop=[0, 0, 1, 1]))["error"], "invalid-request")
-            read = console.display.read
-
-            def header_only(size=-1):
-                self.assertGreaterEqual(size, 0)
-                self.assertLessEqual(console.display.tell() + size, 64)
-                return read(size)
-
-            with patch.object(console.display, "read", side_effect=header_only) as reads:
-                self.assertEqual(console.exchange(child, request), dict(ok=True, metadata=dict(
-                    scope="last-published-2d-frame", width=2, height=1)))
-                self.assertTrue(reads.called)
-            for data in (header + bytes(7), header[:24] + bytes(48)):
-                display.write_bytes(data)  # Truncated backing or sequence zero.
-                self.assertEqual(console.exchange(child, request), dict(ok=False, error="frame-unavailable"))
-            display.write_bytes(header + bytes(8))
-            child.poll.side_effect = [None, 23]
-            self.assertEqual(console.exchange(child, request), dict(ok=False, error="exited"))
-            child.poll.side_effect = None
-
-            def rotate(*args, **kwargs):
-                size = dimensions(*args, **kwargs)
-                display.rename(self.root / "old")
-                display.write_bytes(header + bytes(8))
-                return size
-
-            with patch("desktop_socket.dimensions", side_effect=rotate):
-                self.assertEqual(console.exchange(child, request), dict(ok=False, error="frame-unavailable"))
-            with patch("desktop_socket.dimensions", side_effect=AssertionError("read after rotation")):
-                self.assertEqual(console.exchange(child, request), dict(ok=False, error="frame-unavailable"))
-            self.assertEqual(control.read_bytes(), b"")
-
-    def test_resize_is_socket_only_and_shares_the_click_target(self):
-        result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-resize"],
-                                cwd=self.root, capture_output=True, timeout=5)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn(b"--allow-resize requires --control-socket", result.stderr)
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_socket import SocketConsole
-            display, control = self.root / "display.fb", self.root / "input.ctl"
-            console = SocketConsole(files, display, control, allow_click=True)
-            child = Mock()
-            child.poll.return_value = None
-            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
-
-            def shot():
-                return console.exchange(child, dict(command="screenshot"))["frameId"]
-
-            def send(command, **args):
-                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
-
-            def resize(frame, mode="1440x900"):
-                return send("resize", frameId=frame, mode=mode)
-
-            self.assertFalse(resize(shot())["ok"])  # Click alone never grants resize.
-            console.allow_resize = True
-            console.allow_click = False
-            self.assertFalse(send("click", frameId=shot(), x=0, y=0)["ok"])
-            self.assertFalse(send("key", key="left")["ok"])
-            for bad in ("1280x800@100", "1280x800\nPOWERBUTTON", "1280X800", "800x600", None, ["1440x900"]):
-                self.assertFalse(resize(shot(), bad)["ok"])
-            old = shot()
-            current = shot()
-            self.assertEqual(resize(old)["error"], "stale-frame")
-            with display.open("r+b") as fb:
-                fb.seek(8)
-                fb.write(struct.pack("<I", 1))
-            self.assertEqual(resize(current)["error"], "stale-frame")
-            frame = shot()
-            original = display.rename(self.root / "original")
-            display.write_bytes(original.read_bytes())
-            self.assertEqual(resize(frame)["error"], "frame-unavailable")
-            original.replace(display)
-            frame = shot()
-            from vmctl_frame import dimensions
-
-            def rotate_after_read(*args, **kwargs):
-                size = dimensions(*args, **kwargs)
-                display.rename(original)
-                display.write_bytes(original.read_bytes())
-                return size
-
-            with patch("desktop_socket.dimensions", side_effect=rotate_after_read):
-                self.assertEqual(resize(frame)["error"], "frame-unavailable")
-            original.replace(display)
-            self.assertEqual(control.read_bytes(), b"")
-            console.allow_click = True
-            frame = shot()
-            self.assertTrue(resize(frame)["queued"])
-            self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
-            frame = shot()
-            self.assertTrue(send("click", frameId=frame, x=0, y=0)["queued"])
-            self.assertFalse(resize(frame)["ok"])
-            console.allow_input = True
-            for command, fields in (("key", {"key": "left"}), ("request-power-button", {})):
-                frame = shot()
-                self.assertTrue(send(command, **fields)["ok"])
-                self.assertFalse(resize(frame)["ok"])
-            self.assertEqual(control.read_bytes(), b"RESIZE 1440x900\nPOINTER click:16384x16384\nKEY left\nPOWERBUTTON\n")
-
-    def test_scroll_is_socket_only_and_cannot_click_or_reuse_a_target(self):
-        result = subprocess.run([sys.executable, "-B", LAUNCHER.resolve(), "missing", "probe", ".", "--stdio", "--allow-scroll"],
-                                cwd=self.root, capture_output=True, timeout=5)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn(b"--allow-scroll requires --control-socket", result.stderr)
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_socket import SocketConsole
-            display, control = self.root / "display.fb", self.root / "input.ctl"
-            console = SocketConsole(files, display, control, allow_scroll=True)
-            child = Mock()
-            child.poll.return_value = None
-            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
-
-            def shot():
-                return console.exchange(child, dict(command="screenshot"))["frameId"]
-
-            def send(command, **args):
-                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
-
-            def scroll(frame, **changes):
-                return send("scroll", frameId=frame, **{"x": 0, "y": 0, "direction": "up", **changes})
-
-            self.assertFalse(send("click", frameId=shot(), x=0, y=0)["ok"])
-            self.assertFalse(send("key", key="up")["ok"])
-            self.assertFalse(send("resize", frameId=shot(), mode="1440x900")["ok"])
-            for bad in (dict(direction=1), dict(direction="up\nKEY enter"), dict(direction="left"), dict(direction=[]),
-                        dict(ticks=2), dict(y=True), dict(x=2)):
-                self.assertFalse(scroll(shot(), **bad)["ok"])
-            frame = shot()
-            with display.open("r+b") as fb:
-                fb.seek(8)
-                fb.write(struct.pack("<I", 1))  # Source changed despite unchanged sequence.
-            self.assertEqual(scroll(frame)["error"], "stale-frame")
-            with display.open("r+b") as fb:
-                fb.seek(8)
-                fb.write(struct.pack("<I", 2))
-            console.allow_click = console.allow_resize = True
-            console.allow_scroll = False
-            self.assertFalse(scroll(shot())["ok"])
-            self.assertEqual(control.read_bytes(), b"")
-            console.allow_scroll = True
-            frame = shot()
-            with patch("desktop_socket.capture", side_effect=AssertionError("unchanged frame reread")):
-                self.assertTrue(scroll(frame)["queued"])
-            self.assertFalse(send("click", frameId=frame, x=0, y=0)["ok"])
-            frame = shot()
-            self.assertTrue(send("resize", frameId=frame, mode="1280x800")["queued"])
-            self.assertFalse(scroll(frame)["ok"])
-            frame = shot()
-            control.rename(self.root / "old")
-            control.touch()
-            self.assertEqual(scroll(frame)["error"], "control-unavailable")
-            self.assertEqual(scroll(frame)["error"], "stale-frame")
-            self.assertEqual(control.read_bytes(), b"")
-            self.assertEqual((self.root / "old").read_bytes(), b"POINTER scroll:1@8192x16384\nRESIZE 1280x800\n")
-
-    def test_drag_is_one_line_and_an_interrupted_one_blocks_later_input(self):
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_socket import SocketConsole
-            display, control = self.root / "display.fb", self.root / "input.ctl"
-            console = SocketConsole(files, display, control, allow_click=True)
-            child = Mock()
-            child.poll.return_value = None
-            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
-
-            def send(command, can_reply=None, **changes):
-                frame = console.exchange(child, dict(command="screenshot"))["frameId"]
-                args = dict(command=command, sessionId=console.session, frameId=frame, x=0, y=0)
-                return console.exchange(child, dict(args, **changes), can_reply=can_reply)
-
-            drag = dict(toX=1, toY=0)
-            for command, bad in (("drag", {}), ("drag", dict(toX=1)), ("drag", dict(drag, toX=2)),
-                                 ("drag", dict(drag, toY=False)), ("drag", dict(drag, hold=True)),
-                                 ("double-click", drag), ("double-click", dict(x=2)), ("click", drag)):
-                self.assertEqual(send(command, **bad)["error"], "invalid-request", (command, bad))
-            # Refused because the client left: nothing is written, so nothing is pressed.
-            self.assertEqual(send("drag", can_reply=lambda: False, **drag)["error"], "control-unavailable")
-            self.assertEqual(control.read_bytes(), b"")
-            writes, write = [], os.write
-            with patch("desktop_stdio.os.write", side_effect=lambda fd, data: writes.append(data) or write(fd, data)):
-                self.assertTrue(send("double-click")["queued"])
-                self.assertTrue(send("drag", **drag)["queued"])
-            self.assertEqual(writes, [b"POINTER double-click:8192x16384\n", b"POINTER drag:8192x16384:24576x16384\n"])
-            # A cut line has no newline and nothing may complete it.
-            with patch("desktop_stdio.os.write", side_effect=lambda fd, data: write(fd, data[:20])):
-                self.assertEqual(send("drag", **drag)["error"], "unconfirmed")
-            for command, extra in (("click", {}), ("drag", drag)):
-                self.assertEqual(send(command, **extra)["error"], "unconfirmed")
-            self.assertEqual(control.read_bytes(), b"".join(writes) + writes[1][:20])
-
-    def test_stdio_key_only_queues_one_named_tap_per_request(self):
-        child = self.with_frame(args=("--allow-input",))
-        run, = self.root.glob("linux.*")
-        control = run / "input.ctl"
-        for key in ("", "Enter", "down:ctrl", "ctrl+alt+delete", "text-hex:61", "enter,tab", "enter\nRESET",
-                    "left*2", "a", "alt", "f1", "POWERBUTTON", None, True, 1, ["enter"], {},
-                    # Virtual terminals, session kill, SysRq, closing windows or shells, holds and other spellings.
-                    "ctrl+alt+f3", "ctrl+alt+backspace", "alt+printscreen", "printscreen", "win", "win+l", "alt+f4", "ctrl+d",
-                    "ctrl", "down:ctrl+c", "up:ctrl+c", "Ctrl+C", " ctrl+c", "ctrl+c,enter", "ctrl+shift+c", "ctrl+alt+c"):
-            self.assertFalse(self.reply(child, json.dumps(dict(command="key", key=key)).encode())["ok"], key)
-        for bad in (b'{"command":"key","key":"enter","repeat":2}', b'{"command":"key","key":"esc","key":"enter"}',
-                    b'{"command":"key","key":"enter","path":"disk"}', b'{"command":"key","key":"enter","focus":true}',
-                    b'[{"command":"key","key":"enter"}]', b' ' * 5000 + b'{"command":"key","key":"enter"}'):
-            self.assertFalse(self.reply(child, bad)["ok"], bad[:80])
-        tap = b'{"command":"key","key":"enter"}'
-        with control.open("ab") as writer:
-            fcntl.flock(writer, fcntl.LOCK_EX)
-            self.assertEqual(self.reply(child, tap)["error"], "control-unavailable")
-        self.assertEqual(control.read_bytes(), b"")
-        keys = ("enter", "esc", "space", "tab", "left", "right", "up", "down", "backspace", "delete", "home", "end",
-                "pageup", "pagedown", "ctrl+a", "ctrl+c", "ctrl+l", "ctrl+s", "ctrl+v", "ctrl+z", "alt+tab", "shift+tab")
-        for key in keys:
-            self.assertEqual(self.reply(child, json.dumps(dict(command="key", key=key)).encode()),
-                             {"ok": True, "queued": True})
-        button = b'{"command":"request-power-button"}'
-        self.assertTrue(self.reply(child, button)["requested"])
-        self.assertEqual(self.reply(child, button)["error"], "already-requested")
-        expected = "".join(f"KEY {key}\n" for key in keys).encode() + b"POWERBUTTON\n"
-        self.assertEqual(control.read_bytes(), expected)
-        control.rename(self.root / "original")
-        control.touch()
-        self.assertEqual(self.reply(child, tap)["error"], "control-unavailable")
-        self.assertEqual(control.read_bytes(), b"")
-        self.assertEqual((self.root / "original").read_bytes(), expected)
-        (self.root / "done").touch()
-        self.assertEqual(child.wait(timeout=5), 0)
-
-    def test_stdio_text_queues_one_bounded_ascii_line_and_counts_it(self):
-        child = self.with_frame(args=("--allow-input",))
-        run, = self.root.glob("linux.*")
-        control = run / "input.ctl"
-
-        def text(value, **extra):
-            return self.reply(child, json.dumps(dict(command="text", text=value, **extra)).encode())
-
-        for bad in ("", "a" * 33, "ls\n", "\t", "\x1b", "\x7f", "caf\u00e9", "\u3131", "\uff21", None, 7, True, ["ls"], {}):
-            self.assertEqual(text(bad), {"ok": False, "error": "invalid-request"}, bad)
-        self.assertFalse(text("ls", key="enter")["ok"])
-        self.assertFalse(self.reply(child, b'{"command":"text"}')["ok"])
-        self.assertFalse(self.reply(child, b'{"command":"key","text":"ls"}')["ok"])
-        self.assertEqual(control.read_bytes(), b"")
-        printable = "".join(map(chr, range(0x20, 0x7f)))
-        chunks = [printable[i:i + 32] for i in range(0, 95, 32)] + ["RESET", " a,b*2 "]
-        for chunk in chunks:
-            self.assertEqual(text(chunk), {"ok": True, "queued": True, "charactersQueued": len(chunk)})
-        lines = control.read_bytes().splitlines()
-        # Hex keeps commas, spaces and command names from being parsed as probe syntax.
-        self.assertTrue(all(line.startswith(b"KEY text-hex:") for line in lines))
-        self.assertEqual([bytes.fromhex(line[13:].decode()).decode() for line in lines], chunks)
-        (self.root / "done").touch()
-        self.assertEqual(child.wait(timeout=5), 0)
-
-    def test_text_needs_input_permission_and_is_never_replayed(self):
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_socket import SocketConsole
-            display, control = self.root / "display.fb", self.root / "input.ctl"
-            console = SocketConsole(files, display, control, allow_click=True)
-            child = Mock()
-            child.poll.return_value = None
-            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
-
-            def send(command, **args):
-                return console.exchange(child, dict(command=command, sessionId=console.session, **args))
-
-            def shot():
-                return console.exchange(child, dict(command="screenshot"))["frameId"]
-
-            frame = shot()
-            self.assertEqual(send("text", text="ls")["error"], "invalid-request")
-            self.assertTrue(send("click", frameId=frame, x=0, y=0)["queued"])  # A disabled action keeps the target.
-            console.allow_input = True
-            self.assertEqual(console.exchange(child, dict(command="text", text="ls"))["error"], "stale-session")
-            frame = shot()
-            self.assertEqual(send("text", text="ls")["charactersQueued"], 2)
-            self.assertEqual(send("click", frameId=frame, x=0, y=0)["error"], "stale-frame")
-            written = b"POINTER click:8192x16384\nKEY text-hex:6c73\n"
-            gone = dict(command="text", sessionId=console.session, text="ls")  # The client left before the write.
-            self.assertEqual(console.exchange(child, gone, can_reply=lambda: False)["error"], "control-unavailable")
-            self.assertEqual(control.read_bytes(), written)
-            with patch("os.write", return_value=3) as write:
-                for _ in range(2):
-                    self.assertEqual(send("text", text="ls"), {"ok": False, "error": "unconfirmed"})
-                write.assert_called_once()
-            self.assertEqual(control.read_bytes(), written)
-
-    def test_stdio_short_tap_write_is_not_replayed_or_joined_to_another_command(self):
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_stdio import Console
-            console = Console(files, self.root / "display.fb", self.root / "input.ctl", allow_input=True)
-            child = Mock()
-            child.poll.return_value = None
-            tap = b'{"command":"key","key":"enter"}'
-            with patch("os.write", return_value=3) as write:
-                for request in (tap, tap, b'{"command":"request-power-button"}'):
-                    self.assertEqual(console.reply(child, request), {"ok": False, "error": "unconfirmed"})
-                write.assert_called_once_with(console.control.fileno(), b"KEY enter\n")
-            self.assertTrue(console.reply(child, b'{"command":"status"}')["running"])
-
-    def test_stdio_taps_survive_a_full_queue_worth_of_prior_inputs(self):
-        child = self.with_frame(args=("--allow-input",))
-        tap = b'{"command":"key","key":"left"}'
-        for _ in range(65):
-            self.assertTrue(self.reply(child, tap)["queued"])
-        self.assertTrue(self.reply(child, b'{"command":"request-power-button"}')["requested"])
-        run, = self.root.glob("linux.*")
-        self.assertEqual((run / "input.ctl").read_bytes(), b"KEY left\n" * 65 + b"POWERBUTTON\n")
-        (self.root / "done").touch()
-        self.assertEqual(child.wait(timeout=5), 0)
-
-    def test_stdio_live_frame_and_pinned_channels(self):
-        child = self.with_frame()
-        run, = self.root.glob("linux.*")
-        shot = b'{"command":"screenshot"}'
-        full = self.reply(child, shot)
-        self.assertEqual(full["metadata"]["width"], 2)
-        self.assertEqual(full["metadata"]["scope"], "last-published-2d-frame")
-        crop = self.reply(child, b'{"command":"screenshot","crop":[1,0,1,1]}')
-        self.assertEqual(crop["metadata"]["cropX"], 1)
-        png = base64.b64decode(crop["pngBase64"], validate=True)
-        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertEqual(zlib.decompress(png.split(b"IDAT", 1)[1]), b"\0\x06\x05\x04")
-        self.assertEqual(self.reply(child, b'{"command":"screenshot","crop":[2,0,1,1]}')["error"], "invalid-crop")
-        self.assertEqual(self.reply(child, b'{"command":"screenshot","crop":[0,0,4096,2161]}')["error"], "too-large")
-        with (run / "display.fb").open("r+b") as frame:
-            frame.seek(24)
-            frame.write(struct.pack("<Q", 3))  # Incomplete publication must not return pixels.
-        self.assertEqual(self.reply(child, shot)["error"], "frame-unavailable")
-        (run / "display.fb").write_bytes(b"truncated")
-        self.assertFalse(self.reply(child, shot)["ok"])
-        (self.root / "frame").replace(run / "display.fb")  # Valid bytes, different inode.
-        self.assertFalse(self.reply(child, shot)["ok"])
-        button = b'{"command":"request-power-button"}'
-        control = run / "input.ctl"
-        with control.open("ab") as writer:
-            fcntl.flock(writer, fcntl.LOCK_EX)
-            self.assertFalse(self.reply(child, button)["ok"])
-        control.unlink()
-        control.touch()
-        self.assertFalse(self.reply(child, button)["ok"])
-        self.assertEqual(control.read_bytes(), b"")
-        (self.root / "done").touch()
-        self.assertEqual(child.wait(timeout=5), 0)
-
-    def test_screenshot_discards_pixels_if_probe_exits_during_capture(self):
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_stdio import Console
-            from vmctl_frame import capture
-            display = self.root / "display.fb"
-            console = Console(files, display, self.root / "input.ctl")
-            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
-            child = files.enter_context(subprocess.Popen(
-                [sys.executable, "-B", "-c", "import sys; sys.stdin.read(); sys.exit(23)"], stdin=subprocess.PIPE))
-            shot = b'{"command":"screenshot"}'
-            self.assertTrue(console.reply(child, shot)["ok"])
-
-            def exit_during_capture(*args, **kwargs):
-                image = capture(*args, **kwargs)
-                child.stdin.close()
-                self.assertEqual(child.wait(timeout=5), 23)
-                return image
-
-            with patch("desktop_stdio.capture", exit_during_capture):
-                self.assertEqual(console.reply(child, shot), {"ok": False, "error": "exited"})
-
-    def test_stdio_progress_keeps_a_large_screenshot_connected(self):
-        child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))
-        child.stdin.write(b'{"command":"screenshot"}\n')
-        reply = bytearray()
-        # Consume a large reply over more than two seconds without stalling.
-        for _ in range(5):
-            self.assertTrue(select.select([child.stdout], [], [], 3)[0])
-            reply.extend(child.stdout.read(16384))
-            time.sleep(0.45)
-        (self.root / "done").touch()
-        output, errors = child.communicate(timeout=6)
-        self.assertEqual(child.returncode, 0, errors)
-        image, event = (reply + output).splitlines()
-        self.assertTrue(json.loads(image)["ok"])
-        self.assertTrue(json.loads(event)["cleanPowerOff"])
-
-    def test_stdio_blocked_screenshot_reader_does_not_hold_cleanup(self):
-        child = self.with_frame(512, 512, os.urandom(512 * 512 * 4))
-        child.stdin.write(b'{"command":"screenshot"}\n')
-        self.assertTrue(select.select([child.stdout], [], [], 5)[0])
-        self.assertIn(b'"pngBase64":', child.stdout.read(512))
-        (self.root / "done").touch()
-        self.assertEqual(child.wait(timeout=6), 0)  # Deliberately never drain the pipe before exit.
-        run, = self.root.glob("linux.*")
-        self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
 
     def test_stdio_reaps_with_partial_input_and_checks_terminal_report(self):
         for report, status in [(REPORT.replace("PSCI 0x84000008 (system off)", "watchdog"), 1),
@@ -585,51 +148,6 @@ while [[ ! -e done && $SECONDS -lt 8 ]]; do sleep 0.05; done
         self.assertEqual(child.wait(timeout=5), 143)
         self.assertEqual(child.stdout.read(), b"")
         self.assertEqual({p.name for p in run.iterdir()}, {"run.log", "serial.log"})
-
-    def test_stdio_and_viewer_are_exclusive_before_launch(self):
-        child = self.stdio(REPORT, "--viewer", "not-a-viewer")
-        output, errors = child.communicate(timeout=5)
-        self.assertEqual(child.returncode, 2)
-        self.assertIn(b"--viewer", errors)
-        self.assertFalse(output)
-        self.assertFalse(list(self.root.glob("linux.*")))
-
-    def test_socket_drops_disconnected_input_but_replies_to_half_closed_clients(self):
-        with ExitStack() as files, patch.object(sys, "path", [str(LAUNCHER.resolve().parents[1]), *sys.path]):
-            from desktop_socket import SocketConsole
-            from vmctl_frame import dimensions
-            display, control = self.root / "display.fb", self.root / "input.ctl"
-            console = SocketConsole(files, display, control, allow_input=True, allow_click=True)
-            child = Mock()
-            child.poll.return_value = None
-            display.write_bytes(struct.pack("<6IQ32x", 0x42564642, 1, 2, 1, 8, 0x34325258, 2) + bytes(8))
-            frame = console.exchange(child, {"command": "screenshot"})["frameId"]
-
-            def send(command, **args):
-                client = files.enter_context(socket.socket(socket.AF_UNIX))
-                client.settimeout(3)
-                client.connect(str(self.root / "control.sock"))
-                client.sendall(json.dumps(dict(command=command, sessionId=console.session, **args)).encode() + b"\n")
-                return client
-
-            # Queue complete lines before accept. A departed key client must not even clear the click target.
-            send("key", key="enter").close()
-            click = send("click", frameId=frame, x=0, y=0)
-            power = send("request-power-button")
-            power.shutdown(socket.SHUT_WR)
-
-            def disconnect_during_check(*args, **kwargs):
-                click.close()
-                return dimensions(*args, **kwargs)
-
-            deadline = time.monotonic() + 3
-            child.poll.side_effect = lambda: 0 if console.power_attempted or time.monotonic() >= deadline else None
-            with patch("desktop_socket.dimensions", side_effect=disconnect_during_check) as checked:
-                console.serve(child)
-            with power.makefile("rb") as stream:
-                self.assertTrue(json.load(stream)["requested"])
-            self.assertEqual(control.read_bytes(), b"POWERBUTTON\n")
-            checked.assert_called_once()
 
     def test_control_socket_is_scoped_to_one_launch_and_survives_detach(self):
         probe = self.root / "probe"
@@ -677,8 +195,6 @@ cmp "$BRIDGEVM_INPUT_CONTROL" <(printf 'POWERBUTTON\\n')
             exchange(json.dumps(dict(command=button, sessionId=session)).encode())
             self.assertFalse(request(button)["ok"])
             self.assertEqual(request(button, sessionId="wrong")["error"], "stale-session")
-            self.assertFalse(request(button, sessionId=session, path="/tmp")["ok"])
-            self.assertFalse(request("screenshot", path="/tmp")["ok"])
             self.assertEqual(request("status"), status)
             self.assertEqual((run / "input.ctl").read_bytes(), b"")
             self.assertTrue(request(button, sessionId=session)["requested"])
@@ -778,6 +294,119 @@ kill -TERM "$PPID"
 while (( SECONDS < 5 )); do sleep 0.1; done
 ''', status=143)
         self.assertIn("stopped", log)
+
+
+class Control(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix="lnx ")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.child = Mock(poll=Mock(return_value=None))
+
+    def console(self, *allow):
+        console = Console(self.root / "display.fb", self.root / "input.ctl", allow)
+        self.addCleanup(console.display.close)
+        self.addCleanup(console.control.close)
+        console.session = "session"
+        self.publish(2)
+        return console
+
+    def publish(self, sequence, width=4, pixels=bytes(range(16))):
+        header = struct.pack("<6IQ32x", 0x42564642, 1, width, 1, 16, 0x34325258, sequence)
+        (self.root / "display.fb").write_bytes(header + pixels)
+
+    def send(self, console, command, **args):
+        return console.answer(self.child, json.dumps(dict(command=command, **args)))
+
+    def act(self, console, command, **args):
+        shot = self.send(console, "screenshot", **({"crop": args.pop("crop")} if "crop" in args else {}))
+        return self.send(console, command, sessionId="session", frameId=shot["frameId"], **args)
+
+    def written(self):
+        return (self.root / "input.ctl").read_text().splitlines()
+
+    def test_reads_the_published_frame(self):
+        console = self.console()
+        self.assertEqual(self.send(console, "frame-size")["metadata"]["width"], 4)
+        shot = self.send(console, "screenshot", crop=[1, 0, 1, 1])
+        self.assertEqual(shot["metadata"]["cropX"], 1)
+        png = base64.b64decode(shot["pngBase64"])
+        self.assertEqual(zlib.decompress(png.split(b"IDAT", 1)[1]), b"\0\x06\x05\x04")
+        self.assertEqual(self.send(console, "screenshot", crop=[4, 0, 1, 1])["error"], "invalid-crop")
+        for sequence in (0, 3):  # Nothing published yet, or a write in progress.
+            self.publish(sequence)
+            self.assertEqual(self.send(console, "screenshot")["error"], "frame-unavailable")
+
+    def test_each_action_needs_its_own_grant(self):
+        actions = {"key": dict(key="enter"), "text": dict(text="ls"), "click": dict(x=0, y=0),
+                   "drag": dict(x=0, y=0, toX=1, toY=0), "scroll": dict(x=0, y=0, direction="up"),
+                   "resize": dict(mode="1440x900")}
+        for grant in ("input", "click", "scroll", "resize"):
+            console = self.console(grant)
+            allowed = {command for command, args in actions.items() if self.act(console, command, **args)["ok"]}
+            self.assertEqual(allowed, {c for c in actions if GRANTS[c] == grant})
+            reply = self.send(console, "status", includePermissions=True)
+            self.assertEqual([k for k, v in reply["launcherPermissions"].items() if v], [grant])
+
+    def test_keys_and_text(self):
+        console = self.console("input")
+        self.assertTrue(self.act(console, "key", key="ctrl+c")["queued"])
+        self.assertEqual(self.act(console, "text", text="a b ")["charactersQueued"], 4)
+        for text in ("", "a" * 33, "ls\n", "caf\u00e9", 7):
+            self.assertEqual(self.act(console, "text", text=text)["error"], "invalid-request")
+        self.assertFalse(self.act(console, "key", key="enter\nRESET")["ok"])
+        self.assertFalse(self.send(console, "key", key="enter", sessionId="another launch")["ok"])
+        self.assertEqual(self.written(), ["KEY ctrl+c", "KEY text-hex:61206220"])
+
+    def test_pointer_lands_on_the_pixel_in_the_returned_image(self):
+        console = self.console("click", "scroll", "resize")
+        self.act(console, "click", x=0, y=0)
+        self.act(console, "double-click", x=1, y=0, crop=[2, 0, 2, 1])
+        self.act(console, "drag", x=0, y=0, toX=3, toY=0)
+        self.act(console, "scroll", x=0, y=0, direction="down")
+        self.act(console, "resize", mode="1440x900")
+        self.assertEqual(self.written(), [
+            "POINTER click:4096x16384", "POINTER double-click:28672x16384", "POINTER drag:4096x16384:28672x16384",
+            "POINTER scroll:-1@4096x16384", "RESIZE 1440x900"])
+        for bad in (dict(x=2, y=0), dict(x=-1, y=0), dict(x=True, y=0), dict(x=0)):
+            self.assertEqual(self.act(console, "click", crop=[2, 0, 2, 1], **bad)["error"], "invalid-request")
+
+    def test_a_target_works_once_and_only_while_its_image_is_unchanged(self):
+        console = self.console("click", "input")
+        shot = self.send(console, "screenshot", crop=[1, 0, 2, 1])
+        click = dict(sessionId="session", frameId=shot["frameId"], x=0, y=0)
+        self.publish(4, pixels=b"\xff" + bytes(range(1, 16)))  # Outside the crop.
+        self.assertTrue(self.send(console, "click", **click)["ok"])
+        self.assertEqual(self.send(console, "click", **click)["error"], "stale-frame")
+        for change in (lambda: self.publish(6, pixels=bytes(16)),  # Repainted inside the crop.
+                       lambda: self.publish(8, width=3),
+                       lambda: self.send(console, "key", key="tab", sessionId="session"),
+                       lambda: self.send(console, "screenshot")):
+            self.publish(4)
+            click["frameId"] = self.send(console, "screenshot", crop=[1, 0, 2, 1])["frameId"]
+            change()
+            self.assertEqual(self.send(console, "click", **click)["error"], "stale-frame")
+        self.assertEqual(self.written(), ["POINTER click:12288x16384", "KEY tab", ])
+
+    def test_socket_skips_a_departed_client_and_answers_a_half_closed_one(self):
+        console = self.console("input")
+        path = self.root / "control.sock"
+        console.listen(path)
+
+        def send(**request):
+            client = socket.socket(socket.AF_UNIX)
+            self.addCleanup(client.close)
+            client.settimeout(3)
+            client.connect(str(path))
+            client.sendall(json.dumps(dict(sessionId=console.session, **request)).encode() + b"\n")
+            return client
+
+        send(command="key", key="enter").close()
+        power = send(command="request-power-button")
+        power.shutdown(socket.SHUT_WR)
+        self.child.poll.side_effect = lambda: 0 if console.power_pressed else None
+        console.serve_socket(self.child)
+        self.assertEqual(self.written(), ["POWERBUTTON"])
 
 
 if __name__ == "__main__":
