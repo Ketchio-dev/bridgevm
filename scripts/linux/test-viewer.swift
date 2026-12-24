@@ -261,11 +261,31 @@ struct ViewerTests {
         let left = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                     windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
                                     isARepeat: false, keyCode: 0x7b)!
+        // A Command shortcut can reach any of these paths without flagsChanged.
+        // No later Left-up or blur should be needed to end the guest hold.
+        func commandC(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command, timestamp: 0,
+                             windowNumber: 0, context: nil, characters: "c", charactersIgnoringModifiers: "c",
+                             isARepeat: false, keyCode: 0x08)!
+        }
+        let shortcut = commandC(.keyDown)
+        var expected = afterKeys
+        func interrupt(_ action: () -> Void) throws {
+            viewer.keyDown(with: left)
+            action()
+            expected += "KEY down:left\nKEY up:left\n"
+            let actual = try String(contentsOf: ctl, encoding: .utf8)
+            precondition(actual == expected, "Command: \(actual.dropFirst(afterKeys.count))")
+        }
+        try interrupt { precondition(!viewer.performKeyEquivalent(with: shortcut)) }
+        viewer.keyDown(with: shortcut) // Fallthrough must not release twice or send C.
+        try interrupt { viewer.keyDown(with: shortcut) }
+        try interrupt { viewer.keyUp(with: commandC(.keyUp)) }
         window.firstResponder?.keyDown(with: left)
         precondition(window.makeFirstResponder(nil))
         viewer.keyDown(with: left) // A late event after losing focus must not re-press the key.
         let afterFocus = try String(contentsOf: ctl, encoding: .utf8)
-        precondition(afterFocus == afterKeys + "KEY down:left\nKEY up:left\n", "focus: \(afterFocus)")
+        precondition(afterFocus == expected + "KEY down:left\nKEY up:left\n", "focus: \(afterFocus)")
         precondition(shown.last === NSCursor.arrow)
         viewer.mouseDown(with: mouse(.leftMouseDown))
         viewer.mouseUp(with: mouse(.leftMouseUp))
