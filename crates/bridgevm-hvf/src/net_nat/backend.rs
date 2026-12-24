@@ -236,7 +236,6 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
             request.sender_mac,
             request.sender_ip,
         ));
-        self.stats.arp_replies += 1;
     }
 
     pub(crate) fn handle_ipv4(&mut self, eth: &EthernetFrame<'_>) {
@@ -322,24 +321,16 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
         };
         self.queue_reply(frame);
         self.stats.dhcp_lease_ip = GUEST_IP;
-        if reply_type == DHCP_OFFER {
-            self.stats.dhcp_offers += 1;
-        } else {
-            self.stats.dhcp_acks += 1;
-        }
     }
 
     pub(crate) fn handle_icmp(&mut self, packet: &Ipv4Packet<'_>) {
         match classify_icmp_echo(packet.dst, packet.payload) {
             IcmpEchoRoute::Gateway => {
                 self.stats.icmp_echo += 1;
-                if self.queue_gateway_icmp_echo_reply(packet) {
-                    self.stats.icmp_replies += 1;
-                }
+                self.queue_gateway_icmp_echo_reply(packet);
             }
             IcmpEchoRoute::External => {
                 self.stats.icmp_echo += 1;
-                self.stats.icmp_forwarded += 1;
                 self.outbound_ipv4.handle_outbound_ipv4(packet);
             }
             IcmpEchoRoute::Other => {
@@ -348,10 +339,10 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
         }
     }
 
-    pub(crate) fn queue_gateway_icmp_echo_reply(&mut self, packet: &Ipv4Packet<'_>) -> bool {
+    pub(crate) fn queue_gateway_icmp_echo_reply(&mut self, packet: &Ipv4Packet<'_>) {
         let Some(dst_mac) = self.guest_mac else {
             self.stats.dropped_no_guest_mac += 1;
-            return false;
+            return;
         };
         let Some(frame) = build_icmp_echo_reply_frame(
             dst_mac,
@@ -361,10 +352,9 @@ impl<H: OutboundIpv4Handler> NatBackend<H> {
             packet.payload,
             packet.identification,
         ) else {
-            return false;
+            return;
         };
         self.queue_reply(frame);
-        true
     }
 }
 

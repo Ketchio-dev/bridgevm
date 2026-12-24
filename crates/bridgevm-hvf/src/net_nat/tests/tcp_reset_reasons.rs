@@ -42,8 +42,10 @@ fn host_read_error_resets_the_flow_and_logs_why() {
     assert_eq!(take_tcp_reset_log(), [expected]);
 }
 
+/// After a resume Windows still holds connections this process never opened. Unanswered, an app's
+/// next request on one hung until Windows gave up on it.
 #[test]
-fn segment_for_an_unknown_flow_is_counted_and_gets_no_reset() {
+fn a_segment_for_an_unknown_flow_is_reset_at_once() {
     take_tcp_reset_log();
     let mut backend = NatBackend::<HostSocketOutboundIpv4Handler>::new_host_socket();
     backend.transmit(&tcp_guest_frame(
@@ -56,10 +58,16 @@ fn segment_for_an_unknown_flow_is_counted_and_gets_no_reset() {
         b"late",
     ));
     backend.poll_host_sockets();
+    let frame = backend.poll_receive().expect("no RST");
+    let (_, ip, tcp) = parse_ipv4_tcp(&frame);
+    assert_eq!(
+        (ip.src, tcp.src_port, tcp.dst_port),
+        ([127, 0, 0, 1], 8080, 49161)
+    );
+    assert_eq!(tcp.flags, TCP_FLAG_RST | TCP_FLAG_ACK);
+    assert_eq!((tcp.seq, tcp.ack), (0x7000_0000, 0x6000_0004));
     assert!(backend.poll_receive().is_none());
-    let stats = backend.stats();
-    assert_eq!(stats.tcp_noflow_drops, 1);
-    assert_eq!((stats.rst_hostread, stats.rst_connect), (0, 0));
+    assert_eq!(backend.stats().rst_noflow, 1);
     assert!(take_tcp_reset_log().is_empty());
 }
 

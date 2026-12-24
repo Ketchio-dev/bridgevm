@@ -24,7 +24,6 @@ pub struct HostSocketOutboundIpv4Handler {
     pub(crate) tcp_read_scratch: [u8; TCP_MSS],
     pub(crate) icmp_recv_scratch: [u8; HOST_SOCKET_ICMP_RECV_SCRATCH_LEN],
     pub(crate) pending_socket_errors: u64,
-    pub(crate) pending_tcp_noflow_drops: u64,
     pub(crate) dns: DnsUpstream,
     pub(crate) epoch: Instant,
     pub(crate) last_idle_sweep_ms: u64,
@@ -86,7 +85,6 @@ fn reset_flow(
         TCP_FLAG_RST | TCP_FLAG_ACK,
         &[],
     );
-    stats.tcp_segments_out += 1;
     stats.socket_errors += 1;
     note_tcp_reset(stats, reason, key, Some(&flow.stream), Some(error));
 }
@@ -142,7 +140,6 @@ impl HostSocketOutboundIpv4Handler {
             tcp_read_scratch: [0; TCP_MSS],
             icmp_recv_scratch: [0; HOST_SOCKET_ICMP_RECV_SCRATCH_LEN],
             pending_socket_errors: 0,
-            pending_tcp_noflow_drops: 0,
             dns,
             epoch: crate::vm_clock::active_now(),
             last_idle_sweep_ms: 0,
@@ -378,7 +375,19 @@ impl HostSocketOutboundIpv4Handler {
             return;
         }
         let Some(flow) = self.tcp_flows.get_mut(&key) else {
-            self.pending_tcp_noflow_drops = self.pending_tcp_noflow_drops.saturating_add(1);
+            // A connection from before a suspend, or a new one to the gateway: with no answer
+            // Windows retried for 20 seconds before the app could reconnect (RFC 9293 3.10.7.1).
+            if self.pending_tcp_resets.len() < MAX_PENDING_REPLY_FRAMES {
+                let syn_fin = tcp.flags & (TCP_FLAG_SYN | TCP_FLAG_FIN);
+                let len = tcp.payload.len() as u32 + syn_fin.count_ones();
+                self.pending_tcp_resets.push_back(PendingTcpReset {
+                    key,
+                    seq: tcp.ack,
+                    ack: tcp.seq.wrapping_add(len),
+                    reason: TcpResetReason::NoFlow,
+                    error: None,
+                });
+            }
             return;
         };
         flow.last_activity = now;
@@ -469,7 +478,6 @@ impl HostSocketOutboundIpv4Handler {
                             &recv_scratch[..len],
                         );
                         if key.public_dst == DNS_IP && key.public_dst_port == 53 {
-                            stats.dns_replies += 1;
                             if std::mem::take(dns_unreachable) {
                                 crate::host_log::out(DNS_REACHABLE_LINE);
                             }
@@ -482,8 +490,6 @@ impl HostSocketOutboundIpv4Handler {
                                 answered.push(*key);
                                 break;
                             }
-                        } else {
-                            stats.udp_datagrams_out += 1;
                         }
                     }
                     Err(e) if would_block(&e) => {
@@ -525,7 +531,6 @@ impl HostSocketOutboundIpv4Handler {
                 TCP_FLAG_RST | TCP_FLAG_ACK,
                 &[],
             );
-            stats.tcp_segments_out += 1;
             note_tcp_reset(stats, reset.reason, &reset.key, None, reset.error);
         }
         let now = self.now_ms();
@@ -555,7 +560,6 @@ impl HostSocketOutboundIpv4Handler {
                     match flow.syn_due(now) {
                         Some(true) => {
                             flow.queue_syn(key, guest_mac, reply_queue);
-                            stats.tcp_segments_out += 1;
                         }
                         Some(false) => remove_scratch.push(*key),
                         None => {}
@@ -568,7 +572,6 @@ impl HostSocketOutboundIpv4Handler {
                             active = true;
                             flow.state = TcpProxyState::Established;
                             flow.queue_syn_ack(key, guest_mac, reply_queue);
-                            stats.tcp_segments_out += 1;
                             None
                         }
                         Ok(Some(errno)) => Some(HostError::os(errno)),
@@ -589,7 +592,6 @@ impl HostSocketOutboundIpv4Handler {
                             TCP_FLAG_RST | TCP_FLAG_ACK,
                             &[],
                         );
-                        stats.tcp_segments_out += 1;
                         stats.socket_errors += 1;
                         note_tcp_reset(
                             stats,
@@ -629,7 +631,6 @@ impl HostSocketOutboundIpv4Handler {
                             window,
                             &[],
                         );
-                        stats.tcp_segments_out += 1;
                         flow.pending_ack = false;
                         active = true;
                     }
@@ -697,7 +698,6 @@ impl HostSocketOutboundIpv4Handler {
                             key.guest_identifier,
                         ) {
                             reply_queue.push_back(frame);
-                            stats.icmp_external_replies += 1;
                         }
                     }
                     Err(e) if would_block(&e) => break,
@@ -745,9 +745,6 @@ impl OutboundIpv4Handler for HostSocketOutboundIpv4Handler {
                 .saturating_add(self.pending_socket_errors);
             self.pending_socket_errors = 0;
         }
-        stats.tcp_noflow_drops = stats
-            .tcp_noflow_drops
-            .saturating_add(std::mem::take(&mut self.pending_tcp_noflow_drops));
         // Notice a resolver change without waiting for a guest query: a name
         // Windows cached as failed sends none until its cache is flushed.
         let now = self.now_ms();
@@ -757,7 +754,7 @@ impl OutboundIpv4Handler for HostSocketOutboundIpv4Handler {
         }
         self.poll_udp(guest_mac, reply_queue, stats);
         if let Some(guest_mac) = guest_mac {
-            self.accept_forwarded(guest_mac, reply_queue, stats);
+            self.accept_forwarded(guest_mac, reply_queue);
         }
         self.poll_tcp(guest_mac, reply_queue, stats);
         self.poll_icmp(guest_mac, reply_queue, stats);
