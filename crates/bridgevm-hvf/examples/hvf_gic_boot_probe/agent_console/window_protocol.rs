@@ -41,16 +41,15 @@ fn valid_window_record(line: &str) -> bool {
 pub(super) fn handle_window_reply(line: &str, command: &str) -> Option<ReplyProgress> {
     let verb = window_verb(command)?;
     if verb == "WINLIST" {
-        let label = window_list_label(command);
         if line == "WINEND" {
-            println!("BVAGENT {label} WINEND");
+            println!("BVAGENT {command} WINEND");
             return Some(ReplyProgress::Complete);
         }
         if line.starts_with("WIN ") {
             if valid_window_record(line) {
-                println!("BVAGENT {label} {line}");
+                println!("BVAGENT {command} {line}");
             } else {
-                println!("BVAGENT {label} malformed={line}");
+                println!("BVAGENT {command} malformed={line}");
             }
             return Some(ReplyProgress::Incomplete);
         }
@@ -69,21 +68,6 @@ pub(super) fn handle_window_reply(line: &str, command: &str) -> Option<ReplyProg
     } else {
         Some(ReplyProgress::Ignored)
     }
-}
-
-pub(super) fn window_request_id(command: &str) -> Option<&str> {
-    let id = command.strip_prefix("WINLIST ")?;
-    if id.len() != 36 {
-        return None;
-    }
-    id.bytes().enumerate().all(|(index, byte)| {
-        if [8, 13, 18, 23].contains(&index) { byte == b'-' } else { byte.is_ascii_hexdigit() }
-    }).then_some(id)
-}
-
-fn window_list_label(command: &str) -> String {
-    window_request_id(command).map(|id| format!("WINLIST {id}"))
-        .unwrap_or_else(|| "WINLIST".to_string())
 }
 
 /// The run.log line for a `WINCHANGED` notice, stamped `unix_ms`, with the agent's `tokens` (the app

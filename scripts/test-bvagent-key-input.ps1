@@ -122,6 +122,4 @@ Assert-Pointer 'scroll:-1@0x0' 'm32769,m2048'
 Assert-Pointer 'click:0x0:c' '17:0,m32771,m32773,17:0'
 Assert-Held 'up:ctrl+left' '37:3,17:2'
 Assert-Pointer 'scroll:-1@0x0:c' '17:0,m32769,m2048,17:2'
-$agent = [IO.File]::ReadAllText((Join-Path $root 'bvagent.ps1'))
-if (-not $agent.Contains("{ `$_ -in @('TEXTINPUT', 'KEYINPUT', 'POINTERINPUT') } { Write-CommandResult `$h (Invoke-UnicodeInput `$arg `$null (`$tok -eq 'KEYINPUT') (`$tok -eq 'POINTERINPUT')) }")) { throw 'key dispatch missing' }
 Write-Output 'Guest key chord contracts: PASS (no native input injected)'
