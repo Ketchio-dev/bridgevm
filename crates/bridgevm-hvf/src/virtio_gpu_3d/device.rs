@@ -44,6 +44,7 @@ impl VirtioGpu3d {
         self.resource_3d_ids.clear();
         self.resource_3d_info.clear();
         self.local_3d_backing.clear();
+        self.typed_blobs.clear();
         self.blob_resources.clear();
         self.mapped_intervals.clear();
         self.destroyed_blob_mapped_ids.clear();
@@ -77,6 +78,8 @@ pub struct VirtioGpu3d {
     pub(crate) resource_3d_info: BTreeMap<u32, Create3dArgs>,
     pub(crate) local_3d_backing: BTreeMap<u32, Vec<BlobMemEntry>>,
     pub(crate) blob_resources: BTreeMap<u32, BlobResource>,
+    /// Layout the guest gave a HOST3D blob (PIPE_RESOURCE_SET_TYPE).
+    pub(crate) typed_blobs: BTreeMap<u32, TypedBlob>,
     pub(crate) mapped_intervals: BTreeMap<u64, (u64, u32)>,
     pub(crate) destroyed_blob_mapped_ids: BTreeSet<u32>,
     pub(crate) destroyed_blob_unmapped_ids: BTreeSet<u32>,

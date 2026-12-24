@@ -125,6 +125,15 @@ impl VirtioGpu3d {
             response_hdr_into(out, VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER, Some(hdr));
             return;
         }
+        if let Some(done) = self.present_blob_to_local(mem, cmdbuf, hdr.ctx_id) {
+            let typ = if done {
+                VIRTIO_GPU_RESP_OK_NODATA
+            } else {
+                VIRTIO_GPU_RESP_ERR_UNSPEC
+            };
+            response_hdr_into(out, typ, Some(hdr));
+            return;
+        }
         self.dispatch_submit(cmdbuf, hdr, out);
     }
 }
