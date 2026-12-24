@@ -306,7 +306,7 @@ def launch_app(guest, options):
     return report(options, code or 1, error=UNCERTAIN["launch-app"], requested=None)
 
 
-# Exact optional markers from HvfInputCapabilityReceipt. Never return guest-provided names.
+# Exact optional markers from HvfInputCapability. Never return guest-provided names.
 INPUT_FLAGS = {
     "shiftEnterSpace": "BVINPUT_KEYS {} SHIFT_ENTER_SPACE",
     "ctrlShiftChords": "BVINPUT_CHORDS {} CTRL_SHIFT_CHORDS",

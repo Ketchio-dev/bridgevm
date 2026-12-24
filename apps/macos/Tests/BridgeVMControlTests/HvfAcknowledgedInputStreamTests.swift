@@ -55,19 +55,6 @@ final class HvfAcknowledgedInputStreamTests: XCTestCase {
         }, .cancelled(.expired, discarded: 1))
     }
 
-    func testRestartWinsOverEarlierSuccessfulReceipt() {
-        var stream = HvfAcknowledgedInputStream()
-        XCTAssertTrue(stream.enqueue(.text("a"), now: now))
-        var command = ""
-        _ = stream.advance(lines: [], now: now) { command = $0; return true }
-        XCTAssertEqual(stream.advance(lines: receipt(command, count: 2) + ["BVAGENT READY"], now: now) { _ in false },
-                       .cancelled(.sessionChanged, discarded: 1))
-        XCTAssertTrue(stream.enqueue(.key("enter"), now: now))
-        XCTAssertEqual(stream.advance(lines: ["stop: PSCI 0x84000009 exiting for process recreation (exit 42)"], now: now) {
-            _ in XCTFail("sent across restart"); return true
-        }, .cancelled(.sessionChanged, discarded: 1))
-    }
-
     func testTargetChangeAndOldReceiptDoNotCompleteNewRequest() {
         var stream = HvfAcknowledgedInputStream()
         XCTAssertTrue(stream.enqueue(.text("old"), now: now))

@@ -53,4 +53,14 @@ final class HvfModifierTapTests: XCTestCase {
         XCTAssertNil(tap.changed(keyCode: option, flags: .command))
         XCTAssertNil(tap.changed(keyCode: command, flags: []))
     }
+
+    /// macOS keeps the keys of its own shortcuts and of other apps' hotkeys (⌘F3, ⌘Tab left with Esc): the view sees
+    /// only Command go down and up, and that opened Start in Windows.
+    func testAShortcutTheMacTookIsNoTap() {
+        var tap = HvfModifierTap()
+        XCTAssertNil(tap.changed(keyCode: command, flags: .command, keyPresses: 7))
+        XCTAssertNil(tap.changed(keyCode: command, flags: [], keyPresses: 8))
+        XCTAssertNil(tap.changed(keyCode: command, flags: .command, keyPresses: 8))
+        XCTAssertEqual(tap.changed(keyCode: command, flags: [], keyPresses: 8), "win")
+    }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use bridgevm_hvf::xhci::SetupInputAction;
 use std::sync::mpsc;
 
 #[test]
@@ -174,6 +175,7 @@ impl IdleGuest {
         platform.set_xhci_report_interval(Duration::from_millis(
             crate::XHCI_REPORT_INTERVAL_DEFAULT_MS,
         ));
+        platform.set_xhci_text_report_interval(crate::probe_env::XHCI_TEXT_REPORT_INTERVAL);
         Self {
             sim: SimulatedWake::new(),
             input: crate::live_input::LiveInputController::without_file(),
@@ -220,7 +222,7 @@ impl IdleGuest {
 
     fn tap(&mut self) {
         self.platform
-            .queue_xhci_setup_input_actions(&[bridgevm_hvf::xhci::SetupInputAction::Enter])
+            .queue_xhci_setup_input_actions(&[SetupInputAction::Enter])
             .unwrap();
         self.vcpu0_exit(true);
     }
@@ -270,6 +272,30 @@ const TWO_TICKS: Duration = Duration::from_millis(33);
 fn an_idle_guest_gets_every_key_up_on_time() {
     let hold = IdleGuest::new().longest_hold(30, |_| {});
     assert!(hold < TWO_TICKS, "{hold:?}");
+}
+
+#[test]
+fn an_idle_guest_gets_a_text_report_on_every_tick() {
+    let mut guest = IdleGuest::new();
+    guest.poll_keyboard();
+    let text = SetupInputAction::Text {
+        name: "a",
+        modifier: 0,
+        usage: 4,
+    };
+    guest
+        .platform
+        .queue_xhci_setup_input_actions(&[text; 8])
+        .unwrap();
+    guest.vcpu0_exit(true);
+    for sent in 2..=16 {
+        guest.poll_keyboard();
+        let last = guest.sim.now;
+        guest.sleep_until_sent(sent);
+        let gap = guest.sim.now - last;
+        assert!(gap >= crate::probe_env::XHCI_TEXT_REPORT_INTERVAL);
+        assert!(gap < POLL_INTERVAL + Duration::from_millis(1), "{gap:?}");
+    }
 }
 
 #[test]

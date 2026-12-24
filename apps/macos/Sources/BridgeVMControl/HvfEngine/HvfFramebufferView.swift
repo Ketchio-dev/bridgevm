@@ -345,7 +345,7 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// (a full queue behind a request in flight) arms nothing, so its mouse-up sends no lone release to Windows.
     private func armRelease(after outcome: String, at location: CGPoint, button: Int) {
         guard HvfEngineSession.pressAdmitted(outcome), let release = pointerRelease(at: location, button: button) else { return }
-        pointerCapture.arm(window: window, button: button, release: release)
+        pointerCapture.arm(button: button, release: release)
     }
 
     private func notePress(_ outcome: String) {
@@ -520,11 +520,12 @@ final class FBLayerView: HvfFramebufferTextInput {
     /// Teardown, display loss and a move to another window also drop a pending modifier tap. They change the guest
     /// input target for the VM window's view only: an app window's view (`crop`) is one of several over the same
     /// Windows desktop, so its window opening or closing (a dialog, a menu) leaves input queued for the others, and a
-    /// button held in another one, alone. The display going away reaches the VM window's view too.
+    /// button held in another one, alone. The keys held in it go up: its window closes before it resigns key, and
+    /// the key-up may find no view. The display going away reaches the VM window's view too.
     private func cancelGuestInputTarget() {
         cancelModifierTap()
         cancelTextComposition()
-        if crop == nil { session?.cancelOrderedInputTarget() }
+        if crop == nil { session?.cancelOrderedInputTarget() } else if windowIsKey() { session?.releaseHeldKeys() }
     }
 
     /// Window resign and first-responder loss: the tap and the syllable being composed are dropped, a held button

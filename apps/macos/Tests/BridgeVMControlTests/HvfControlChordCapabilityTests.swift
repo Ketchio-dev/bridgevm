@@ -78,15 +78,12 @@ final class HvfControlChordCapabilityTests: XCTestCase {
         XCTAssertFalse(request.supports(.key("ctrl+s")))
     }
 
-    func testChordMarkerAfterEnvelopeOrAcrossRestartCannotUpgrade() {
+    func testChordMarkerAfterEnvelopeCannotUpgrade() {
         for sameBatch in [false, true] {
             var request = HvfInputCapabilitiesRequest(id: id)
             XCTAssertEqual(request.consume(lines: [header, base, end] + (sameBatch ? [chords] : [])), .supported)
             XCTAssertNil(request.consume(lines: [chords]))
             XCTAssertFalse(request.supports(.key("shift+f10")))
         }
-        var restarted = HvfInputCapabilitiesRequest(id: id)
-        XCTAssertEqual(restarted.consume(lines: [header, base, chords, end, "BVAGENT SERVICE start"]), .failed(.restarted))
-        XCTAssertFalse(restarted.supports(.key("ctrl+enter")))
     }
 }

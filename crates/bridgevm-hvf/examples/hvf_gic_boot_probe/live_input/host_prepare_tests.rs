@@ -41,14 +41,8 @@ impl InputFile {
     }
     pub(super) fn controller(&self, now: Instant) -> LiveInputController {
         LiveInputController {
-            source: Some(InputControlFile::from_path(self.path.clone())),
-            offset: 0,
-            lines: Default::default(),
-            host_scanned_to: 0,
-            order: Default::default(),
-            pending: Default::default(),
-            accepted_pointer_moves: 0,
             next_poll: now,
+            ..LiveInputController::new(Some(InputControlFile::from_path(self.path.clone())))
         }
     }
 }
