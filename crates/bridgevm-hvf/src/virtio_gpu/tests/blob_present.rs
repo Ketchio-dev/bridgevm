@@ -343,7 +343,8 @@ fn unref_releases_a_kept_mapping_and_disable_releases_the_rest() {
 const RGBA8: u32 = 67;
 const RGBX8: u32 = 134;
 const RGB10A2: u32 = 8;
-const BLOB_FORMATS: [u32; 4] = [FORMAT_B8G8R8A8_UNORM, RGBA8, RGBX8, RGB10A2];
+const XRGB8: u32 = 4;
+const BLOB_FORMATS: [u32; 5] = [FORMAT_B8G8R8A8_UNORM, RGBA8, RGBX8, RGB10A2, XRGB8];
 
 /// Pixel `i` of frame `seed`: red, green and blue always differ, so an
 /// exchanged pair of channels cannot pass.
@@ -360,6 +361,7 @@ fn draw_format(buffer: &mut [u8], format: u32, seed: u8) -> Vec<u8> {
         let ten = |v: u8| (u32::from(v) * 1023 + 127) / 255;
         pixel.copy_from_slice(&match format {
             RGBA8 | RGBX8 => [r, g, b, 0xff],
+            XRGB8 => [0xff, r, g, b],
             RGB10A2 => (ten(r) | ten(g) << 10 | ten(b) << 20 | 3 << 30).to_le_bytes(),
             _ => [b, g, r, 0xff],
         });
@@ -374,7 +376,7 @@ fn bind(dev: &mut VirtioPciGpu, mem: &mut TestMem, id: u32, height: u32, format:
 }
 
 #[test]
-fn every_windows_primary_format_is_shown_in_its_own_colours() {
+fn every_scanout_format_is_shown_in_its_own_colours() {
     for format in BLOB_FORMATS {
         for unlocked in [false, true] {
             let Guest {

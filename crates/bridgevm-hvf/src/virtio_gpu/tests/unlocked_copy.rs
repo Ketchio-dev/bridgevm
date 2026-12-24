@@ -251,7 +251,7 @@ fn offset_2d_scanout_translates_pixels_and_published_damage() {
     // The 8x4 display shows a window into an 11x6 resource.
     let (rw, rh) = (W + 3, H + 2);
     for unlocked in [false, true] {
-        for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8X8_UNORM] {
+        for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_X8R8G8B8_UNORM] {
             let mut guest = Guest::new(format, unlocked);
             for cmd in [
                 request(VIRTIO_GPU_CMD_RESOURCE_CREATE_2D, &[2, format, rw, rh]),
@@ -350,7 +350,7 @@ fn restore_does_not_reuse_a_previous_scanout_view() {
 
 #[test]
 fn display_fb_is_byte_identical_to_the_inline_copy() {
-    for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_R8G8B8X8_UNORM] {
+    for format in [FORMAT_B8G8R8A8_UNORM, FORMAT_X8R8G8B8_UNORM] {
         let mut inline = Guest::new(format, false);
         let mut unlocked = Guest::new(format, true);
         // Another writer of each file, as the ramfb exporter is.

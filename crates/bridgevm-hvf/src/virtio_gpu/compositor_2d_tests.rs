@@ -48,8 +48,8 @@ fn every_supported_format_matches_the_pixel_reference_for_a_clipped_rectangle() 
     for format in [
         FORMAT_B8G8R8A8_UNORM,
         FORMAT_B8G8R8X8_UNORM,
+        FORMAT_A8R8G8B8_UNORM,
         FORMAT_X8R8G8B8_UNORM,
-        FORMAT_R8G8B8X8_UNORM,
     ] {
         let resource = resource(format, 7, 5);
         let rect = Rect {
@@ -65,6 +65,33 @@ fn every_supported_format_matches_the_pixel_reference_for_a_clipped_rectangle() 
         composite_resource_to_scanout(&mut actual, 9, 6, &resource, None, rect);
 
         assert_eq!(actual, expected, "format {format}");
+    }
+}
+
+/// virtio_gpu.h numbers and byte orders, spelled out: `to_xrgb8888` is the
+/// reference of the other tests, so they cannot see it misread a format.
+#[test]
+fn each_format_number_has_its_own_byte_order() {
+    const PADDING: u8 = 0xee;
+    let (r, g, b) = (0x11, 0x22, 0x33);
+    for (format, pixel) in [
+        (1, [b, g, r, PADDING]),
+        (2, [b, g, r, PADDING]),
+        (3, [PADDING, r, g, b]),
+        (4, [PADDING, r, g, b]),
+        (67, [r, g, b, PADDING]),
+        (134, [r, g, b, PADDING]),
+        // Ten bits of 0, 1023 and 512, red lowest.
+        (8, [0x00, 0xfc, 0x0f, 0xe0]),
+    ] {
+        let expected = if format == 8 {
+            [128, 255, 0, 0]
+        } else {
+            [b, g, r, 0]
+        };
+        let mut shown = [0xa5; 8];
+        convert_row_to_xrgb(&[pixel, pixel].concat(), &mut shown, format);
+        assert_eq!(shown, [expected, expected].concat()[..], "format {format}");
     }
 }
 
