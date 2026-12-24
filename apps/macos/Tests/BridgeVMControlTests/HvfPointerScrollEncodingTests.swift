@@ -40,7 +40,7 @@ final class HvfPointerScrollEncodingTests: XCTestCase {
     }
 
     func testPartialScrollCancelsFollowingKeyWithoutReplay() {
-        var stream = HvfAcknowledgedInputStream()
+        var stream = HvfOrderedInputQueue()
         XCTAssertTrue(stream.enqueue(.pointer("scroll:-128@32767x0"), now: now))
         XCTAssertTrue(stream.enqueue(.key("enter"), now: now))
         var command = ""

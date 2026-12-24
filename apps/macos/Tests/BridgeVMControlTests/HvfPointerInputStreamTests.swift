@@ -24,7 +24,7 @@ final class HvfPointerInputStreamTests: XCTestCase {
         for ticks in [-127, -1, 1, 127] {
             XCTAssertEqual(HvfPointerInputEncoding.eventCount("wheel:\(ticks)"), 1)
         }
-        var stream = HvfAcknowledgedInputStream()
+        var stream = HvfOrderedInputQueue()
         for command in ["", "click", "click:0x0:1", "move:32768x0", "move:0x32768",
                         "move:-1x0", "move:01x0", "move:+1x0", "move:0x", "move:0x0\n",
                         "wheel:0", "wheel:-0", "wheel:128", "wheel:-128", "wheel:+1", "wheel:01",
@@ -35,7 +35,7 @@ final class HvfPointerInputStreamTests: XCTestCase {
     }
 
     func testClickTextAndKeyWaitForTheirOwnInsertionReceipts() {
-        var stream = HvfAcknowledgedInputStream()
+        var stream = HvfOrderedInputQueue()
         let events: [HvfOrderedInputQueue.Event] = [.pointer("click:0x32767"), .text("a"), .key("enter")]
         for event in events { XCTAssertTrue(stream.enqueue(event, now: now)) }
         for verb in ["POINTERINPUT", "TEXTINPUT", "KEYINPUT"] {
@@ -53,7 +53,7 @@ final class HvfPointerInputStreamTests: XCTestCase {
     }
 
     func testPartialClickCancelsFollowingTextWithoutReplay() {
-        var stream = HvfAcknowledgedInputStream()
+        var stream = HvfOrderedInputQueue()
         XCTAssertTrue(stream.enqueue(.pointer("click:1x2"), now: now))
         XCTAssertTrue(stream.enqueue(.text("must not send"), now: now))
         var command = ""
