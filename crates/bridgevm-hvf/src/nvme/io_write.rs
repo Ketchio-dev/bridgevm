@@ -37,7 +37,7 @@ impl NvmeController {
             return SC_WRITE_PROTECTED | SC_DNR;
         }
         let Some((start, len)) = transfer_range(cmd, byte_len) else {
-            return SC_INVALID_FIELD;
+            return SC_LBA_OUT_OF_RANGE | SC_DNR;
         };
         // Deferred punches under these bytes, fetched before this WRITE,
         // return first (punch_order.rs); with none in flight, one branch.
@@ -88,7 +88,7 @@ impl NvmeController {
                 return Some(SC_INVALID_FIELD);
             };
             if let Err(error) = backend.write_at(disk_off, src) {
-                return Some(host_failure(&error, SC_INVALID_FIELD));
+                return Some(transfer_failure(&error, true));
             }
             disk_off += seg_len as u64;
         }
@@ -127,7 +127,7 @@ impl NvmeController {
         } else if let Some(backend) = self.backend_for_nsid_mut(nsid) {
             match backend.write_at(start, &scratch[..len]) {
                 Ok(()) => SC_SUCCESS,
-                Err(error) => host_failure(&error, SC_INVALID_FIELD),
+                Err(error) => transfer_failure(&error, true),
             }
         } else {
             SC_INVALID_FIELD

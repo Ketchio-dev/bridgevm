@@ -32,6 +32,11 @@ impl VirtPlatform {
 
     pub(crate) fn queue_nvme_completion_msix(&mut self) {
         let control = self.pcie.msix_control(NVME_BDF);
+        // Every entry is in guest RAM by now: one message per vector tells of
+        // them all.
+        let completions = &mut self.nvme_completion_scratch;
+        completions.sort_unstable_by_key(|completion| completion.vector);
+        completions.dedup_by_key(|completion| completion.vector);
         for completion in &self.nvme_completion_scratch {
             if let Some(message) =
                 self.nvme
