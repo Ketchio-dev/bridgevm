@@ -79,6 +79,12 @@ namespace BridgeVM {
         private static extern bool IsZoomed(IntPtr hwnd);
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Point { public int X, Y; }
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(Point point);
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll")]
@@ -243,6 +249,25 @@ namespace BridgeVM {
             return new InventoryWindow { Handle = hwnd.ToInt64().ToString(CultureInfo.InvariantCulture), ProcessId = pid,
                 X = bounds.Left, Y = bounds.Top, Width = (int)width, Height = (int)height, Title = title,
                 Exe = ExeName(pid, names) };
+        }
+
+        // The click may land on a child from another process (for example, a hosted app).
+        // Require its top-level window, not its owner: a dialog or a popup is a different target.
+        public static bool WindowHit(string target, int x, int y) {
+            IntPtr previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            if (previous == IntPtr.Zero) return false;
+            try {
+                IntPtr hwnd = GetForegroundWindow();
+                if (hwnd == IntPtr.Zero || IsIconic(hwnd)) return false;
+                InventoryWindow row = ReadShown(hwnd, new Dictionary<uint, string>());
+                if (row == null || x < row.X || y < row.Y || x >= (long)row.X + row.Width || y >= (long)row.Y + row.Height)
+                    return false;
+                string current = String.Format(CultureInfo.InvariantCulture, "{0}:{1}:{2},{3},{4},{5}",
+                    row.Handle, row.ProcessId, row.X, row.Y, row.Width, row.Height);
+                if (current != target) return false;
+                IntPtr hit = WindowFromPoint(new Point { X = x, Y = y });
+                return hit != IntPtr.Zero && GetAncestor(hit, 2) == hwnd && GetForegroundWindow() == hwnd; // GA_ROOT
+            } finally { SetThreadDpiAwarenessContext(previous); }
         }
 
         private static InventoryWindow ReadForeground(IntPtr hwnd, Dictionary<uint, string> names) {

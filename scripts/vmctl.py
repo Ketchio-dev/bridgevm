@@ -617,7 +617,7 @@ def parser():
     pointer.add_argument("value", help="e.g. click:16000x16000 or rightclick:16000x16000; default coordinates 0..32767")
     pointer.add_argument("--expect-run", help="Require the runRef from screenshot --with-run-ref before sending input")
     pointer.add_argument("--expect-window", metavar="HWND:PID:X,Y,WIDTH,HEIGHT", action=SingleOption,
-                         help="Recheck the foreground window and bounds with --pixels and --expect-run")
+                         help="Recheck the window, bounds and hit target with --pixels and --expect-run (updated Guest Tools)")
     pointer.add_argument("--pixels", metavar="WIDTHxHEIGHT",
                          help="Move or click at a zero-based pixel from the top left of the uncropped primary 2D frame. "
                               "Checks size, not freshness. Use only with a single primary display.")
@@ -745,6 +745,7 @@ def main(argv=None):
                 if (rect != f"{x},{y},{width},{height}" or x + width > frame_size[0] or y + height > frame_size[1]
                         or not (x <= px < x + width and y <= py < y + height)):
                     raise ControlError("Check the window bounds and take a new screenshot before sending input.")
+                value += "@" + options.expect_window
             command = input_command(verb, value)
         if options.command == "resize":
             code, output = guest.run(command, vmm=True, expected="DISPLAYMODE " + " ".join(match.groups()))
@@ -753,6 +754,8 @@ def main(argv=None):
         else:
             code, output = guest.run(command)
         if code and frame_size:
+            if options.expect_window is not None:
+                return report(options, code, error="Window input not confirmed. Check for overlays, update Guest Tools and take a new screenshot before trying again.")
             return report(options, code, error="Pixel input not confirmed. Check Guest Tools and the single primary display before trying again.")
         if not code and options.command in ("key", "pointer"):
             request_id = command.split()[1]
