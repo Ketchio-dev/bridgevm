@@ -522,6 +522,7 @@ try {
 
     # Without the watcher every listing enumerates, as before, and a gen never comes back as LSSAME.
     $script:BvShareWatchReady = $false
+    $script:BvShareRootId = $null  # read another way without the watch helper
     Assert ((List).Enumerated -and (List).Enumerated) 'without the watcher every LSR enumerates'
     $unwatched = List '0'
     $again = List $unwatched.Gen
